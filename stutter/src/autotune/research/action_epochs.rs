@@ -20,6 +20,10 @@ pub const MAX_EPOCHS: usize = 8_192;
 pub struct Epoch {
     /// Unix seconds at which the runtime observed the interval.
     pub unix: u64,
+    /// The source's own monotonic milliseconds of the interval (`IntervalRecord::elapsed_ms`), zero where the source
+    /// stated none.
+    #[serde(default)]
+    pub source_ms: u64,
     pub events: u64,
     pub max_ns: u64,
     pub counts: Vec<u64>,
@@ -37,7 +41,14 @@ pub fn population(
 ) -> Option<(Vec<LatencyHistogramBucket>, u64, u64)> {
     let mut buckets = LatencyHistogram::new().snapshot();
     // A stamp that goes back means the record is not one clock's account of one stretch.
-    if epochs.windows(2).any(|pair| pair[1].unix < pair[0].unix) {
+    // The source's clock is held to more: the same or an earlier source interval twice is a duplicate or a restarted
+    // source, whatever second it arrived in.
+    if epochs.windows(2).any(|pair| {
+        pair[1].unix < pair[0].unix
+            || (pair[0].source_ms != 0
+                && pair[1].source_ms != 0
+                && pair[1].source_ms <= pair[0].source_ms)
+    }) {
         return None;
     }
     let (mut max_ns, mut events) = (0u64, 0u64);

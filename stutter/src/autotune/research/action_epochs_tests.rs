@@ -5,6 +5,7 @@ fn epoch(unix: u64, events: u64, max_ns: u64, bucket: usize) -> Epoch {
     counts[bucket] = events;
     Epoch {
         unix,
+        source_ms: 0,
         events,
         max_ns,
         counts,
@@ -86,4 +87,21 @@ fn stamps_that_go_back_give_no_population() {
         epoch(104, 1, 1, 0),
     ];
     assert_eq!(population(&reversed, 0, 1_000), None);
+}
+
+#[test]
+fn a_source_interval_seen_twice_or_a_restarted_source_gives_no_population() {
+    let at = |unix: u64, source_ms: u64| Epoch {
+        source_ms,
+        ..epoch(unix, 1, 1, 0)
+    };
+    assert!(population(&[at(100, 1_000), at(101, 2_000)], 0, 1_000).is_some());
+    // The same source interval again, and a source that began anew, however the arrivals are stamped.
+    assert_eq!(
+        population(&[at(100, 1_000), at(101, 1_000)], 0, 1_000),
+        None
+    );
+    assert_eq!(population(&[at(100, 5_000), at(101, 10)], 0, 1_000), None);
+    // A source that states no clock is judged by arrival alone.
+    assert!(population(&[at(100, 0), at(101, 0)], 0, 1_000).is_some());
 }

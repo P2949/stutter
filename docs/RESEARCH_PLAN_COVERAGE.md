@@ -246,3 +246,5 @@ accepted.
   on many more CPUs than the workers take (the scheduler can move game threads away).
 - Section 5, runtime identity: the mapped-runtime digest covers each file's device and inode as its mapping names them,
   not only its path. Not done: content hashes of every mapped file, mount-namespace binding, and an Off/On comparison.
+- Section 4, source intervals: each epoch keeps the source's own monotonic milliseconds; a repeated or restarted source
+  interval gives no population. Not done: cutting the stretch by source time (it is still cut by arrival second).

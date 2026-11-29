@@ -233,6 +233,7 @@ impl ResidentObserver {
         };
         let mut epoch = Epoch {
             unix: at_unix,
+            source_ms: 0,
             events: 0,
             max_ns: 0,
             counts: vec![0; running.buckets.len()],
@@ -279,6 +280,7 @@ impl ResidentObserver {
             }
             epoch.events = epoch.events.saturating_add(record.samples);
             epoch.max_ns = epoch.max_ns.max(record.max_ns);
+            epoch.source_ms = epoch.source_ms.max(record.elapsed_ms);
             running.max_ns = running.max_ns.max(record.max_ns);
         }
         if epoch.events > 0 {
