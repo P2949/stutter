@@ -439,6 +439,10 @@ pub(crate) struct TimeFacts {
 /// even this minimum cannot fit the remaining active time is certain to overrun.
 pub(crate) const MIN_SHORT_ATTEMPT_SECONDS: u64 = 60;
 
+/// How long the host waits for a finished attempt's process tree to be proven gone. It is spent after the attempt's own
+/// limit, so the worst case of an attempt includes it.
+pub(crate) const SETTLE_WINDOW_SECONDS: u64 = 120;
+
 impl DriverStudyAttempts {
     /// What the active-time admission needs, as plain numbers: the active seconds left in the campaign (its
     /// authorization less what the recorded children spent) and the least one attempt of the short and the long
@@ -478,13 +482,12 @@ impl DriverStudyAttempts {
             remaining,
             short_min: MIN_SHORT_ATTEMPT_SECONDS,
             long_min,
-            short_max: u64::from(self.parent.max_attempt_seconds),
+            short_max: u64::from(self.parent.max_attempt_seconds) + SETTLE_WINDOW_SECONDS,
             long_max: u64::from(
                 self.parent
                     .long_attempt_seconds
                     .unwrap_or(self.parent.max_attempt_seconds),
-            )
-            .max(long_min),
+            ) + SETTLE_WINDOW_SECONDS.max(long_min),
         })
     }
 }

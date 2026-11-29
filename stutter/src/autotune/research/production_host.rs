@@ -190,7 +190,9 @@ fn build_guarded_host(
     .with_transient_launcher(TransientLauncher { manager, prepare })
     .with_settlement_witness(Box::new(witness))
     .with_owned_terminator(Box::new(cleanup))
-    .with_settle_window(Duration::from_secs(120))
+    .with_settle_window(Duration::from_secs(
+        super::driver_attempts::SETTLE_WINDOW_SECONDS,
+    ))
     .with_campaign_dir(intent.digest()?[..16].to_owned())
     .with_disk_reserve(MIN_FREE_BYTES, |path| {
         crate::syscall::statvfs(path).map(|space| space.free_bytes)

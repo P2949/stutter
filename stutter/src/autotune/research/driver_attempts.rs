@@ -694,7 +694,7 @@ mod persistence;
 mod pressure;
 #[path = "driver_attempts_resident.rs"]
 mod resident;
-pub(crate) use persistence::TimeFacts;
+pub(crate) use persistence::{SETTLE_WINDOW_SECONDS, TimeFacts};
 #[cfg(test)]
 #[path = "driver_attempts_tests.rs"]
 mod tests;
