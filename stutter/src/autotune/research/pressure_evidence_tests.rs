@@ -54,17 +54,20 @@ fn good() -> PressureControlEvidence {
             start_ticks: 99,
             uid: 1_000,
             workers: 2,
-            processes: [4_300u32, 4_301]
+            processes: [(4_300u32, 0u32), (4_301, 2)]
                 .into_iter()
-                .map(
-                    |pid| crate::autotune::research::pressure_control::owned_load::LoadProcess {
+                .map(|(pid, cpu)| {
+                    crate::autotune::research::pressure_control::owned_load::LoadProcess {
                         pid: stutter_core::ids::Pid::new(pid),
                         start_ticks: 100,
-                        cpus_allowed: "0-11".into(),
+                        cpus_allowed: cpu.to_string(),
                         cgroup: "/app.slice".into(),
-                    },
-                )
+                        assigned_cpu: Some(cpu),
+                        cpu_ticks: 900,
+                    }
+                })
                 .collect(),
+            target_cpus: "0-11".into(),
             started_unix: 1_000,
             stopped_unix: 1_300,
             all_joined: true,
@@ -272,5 +275,25 @@ fn a_load_without_identified_worker_processes_is_not_owned() {
         edit(&mut evidence);
         let receipt = reconstruct(&evidence).unwrap();
         assert!(!receipt.load_owned_by_campaign);
+    }
+}
+
+#[test]
+fn workers_that_were_not_on_the_games_cpus_or_consumed_nothing_are_no_competition() {
+    let owned = |edit: &dyn Fn(&mut LoadRecord)| {
+        let mut evidence = good();
+        edit(&mut evidence.load);
+        reconstruct(&evidence).unwrap().load_owned_by_campaign
+    };
+    assert!(owned(&|_| {}));
+    for edit in [
+        (|load: &mut LoadRecord| load.target_cpus.clear()) as fn(&mut LoadRecord),
+        |load| load.target_cpus = "4-11".into(),
+        |load| load.processes[0].assigned_cpu = None,
+        // Moved off its CPU before it was stopped.
+        |load| load.processes[0].cpus_allowed = "0-11".into(),
+        |load| load.processes[1].cpu_ticks = 0,
+    ] {
+        assert!(!owned(&edit));
     }
 }

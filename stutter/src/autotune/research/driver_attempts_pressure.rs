@@ -13,7 +13,7 @@ use super::{
         child_study::{ChildStudy, Stage},
         child_verify_rules::processes_of,
         pressure_control::{
-            owned_load::{MAX_SECONDS, MAX_WORKERS},
+            owned_load::{MAX_SECONDS, placement},
             pressure_session::{Plan, PressureSession, Schedule, assemble, record},
         },
         report::AttemptEvidenceV1,
@@ -38,17 +38,42 @@ pub(super) struct PressureRun {
     /// Replaces the worker command.
     #[cfg(test)]
     pub(super) worker: Option<fn() -> std::process::Command>,
+    /// Stands in for the game's allowed CPU list, where there is no game process.
+    #[cfg(test)]
+    pub(super) target_cpus: Option<String>,
 }
 
-fn plan_of(owned_seconds: u32) -> Plan {
-    let cpus = std::thread::available_parallelism().map_or(2, usize::from);
-    Plan {
-        workers: MAX_WORKERS.min(cpus.saturating_sub(1)).max(1),
+/// The load sized and placed for a game allowed on `target` (`Cpus_allowed_list`), or `None` when that cannot be read or
+/// leaves nowhere to put a worker.
+fn plan_of(owned_seconds: u32, target: String) -> Option<(Plan, (String, Vec<u32>))> {
+    let allowed = crate::topology::parse_cpu_list(&target).ok()?;
+    let machine = std::thread::available_parallelism().map_or(1, usize::from);
+    let siblings = |cpu: u32| {
+        std::fs::read_to_string(format!(
+            "/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list"
+        ))
+        .ok()
+        .and_then(|list| crate::topology::parse_cpu_list(list.trim()).ok())
+        .unwrap_or_default()
+    };
+    let cpus = placement(&allowed, siblings, machine);
+    let plan = Plan {
+        workers: cpus.len(),
         baseline_seconds: BASELINE_SECONDS,
         loaded_seconds: u64::from(owned_seconds)
             .min(LOADED_SECONDS)
             .min(MAX_SECONDS - 1),
-    }
+    };
+    (!cpus.is_empty()).then_some((plan, (target, cpus)))
+}
+
+/// The CPUs the kernel lets this process run on.
+fn allowed_cpus(pid: u32) -> Option<String> {
+    std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
+        .map(|list| list.trim().to_owned())
 }
 
 impl DriverStudyAttempts {
@@ -77,8 +102,18 @@ impl DriverStudyAttempts {
         let owner = (study.study_sha256.clone(), attempt);
         if self.pressure.owner.as_ref() != Some(&owner) {
             self.pressure.owner = Some(owner);
-            let session =
-                PressureSession::new(plan_of(self.parent.max_owned_pressure_seconds_per_study));
+            let target = self
+                .host
+                .game_process()
+                .and_then(|game| allowed_cpus(game.pid.as_u32()));
+            #[cfg(test)]
+            let target = self.pressure.target_cpus.clone().or(target);
+            let session = target
+                .and_then(|target| {
+                    plan_of(self.parent.max_owned_pressure_seconds_per_study, target)
+                })
+                .ok_or("PressurePlacementUnknown")
+                .and_then(|(plan, placement)| PressureSession::new(plan, placement));
             #[cfg(test)]
             let session = session.map(|session| match self.pressure.worker {
                 Some(worker) => session.with_worker(Box::new(move |_, _| worker())),

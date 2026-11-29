@@ -55,12 +55,14 @@ pub struct PressureSession {
     plan: Plan,
     /// `None`: this program's own load-worker command.
     worker: Option<Worker>,
+    /// The game's allowed CPU list and the CPU of it each worker is pinned to.
+    placement: (String, Vec<u32>),
     state: State,
     last: u64,
 }
 
 impl PressureSession {
-    pub fn new(plan: Plan) -> Result<Self, &'static str> {
+    pub fn new(plan: Plan, placement: (String, Vec<u32>)) -> Result<Self, &'static str> {
         // The workers' own deadline must outlast the loaded stretch, so it is bounded below their ceiling.
         if plan.baseline_seconds == 0
             || plan.loaded_seconds == 0
@@ -71,6 +73,7 @@ impl PressureSession {
         Ok(Self {
             plan,
             worker: None,
+            placement,
             state: State::Idle,
             last: 0,
         })
@@ -134,10 +137,13 @@ impl PressureSession {
 
     fn start(&self, now: u64) -> Result<OwnedLoad, &'static str> {
         // The workers stop by themselves even if no later tick ever comes.
-        match &self.worker {
+        let mut load = match &self.worker {
             Some(worker) => OwnedLoad::start_with(self.plan.workers, MAX_SECONDS, now, worker),
             None => OwnedLoad::start(self.plan.workers, MAX_SECONDS, now),
-        }
+        }?;
+        let (target, cpus) = &self.placement;
+        load.place(target, cpus)?;
+        Ok(load)
     }
 }
 

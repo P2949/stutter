@@ -27,6 +27,12 @@ pub struct LoadProcess {
     pub cpus_allowed: String,
     /// Its unified-hierarchy cgroup.
     pub cgroup: String,
+    /// The one CPU of the game's allowed set it was pinned to, when the load was placed.
+    #[serde(default)]
+    pub assigned_cpu: Option<u32>,
+    /// CPU time it had consumed when it was stopped, in clock ticks.
+    #[serde(default)]
+    pub cpu_ticks: u64,
 }
 
 /// What a finished load says of itself.
@@ -39,6 +45,9 @@ pub struct LoadRecord {
     pub uid: u32,
     pub workers: u32,
     pub processes: Vec<LoadProcess>,
+    /// The CPUs the game was allowed to run on when the workers were placed on them (`Cpus_allowed_list`).
+    #[serde(default)]
+    pub target_cpus: String,
     pub started_unix: u64,
     pub stopped_unix: u64,
     /// Every worker process was killed and reaped: the load is over, not merely asked to stop.
@@ -73,6 +82,40 @@ fn field(pid: u32, file: &str, prefix: &str) -> String {
                 .find_map(|line| line.strip_prefix(prefix).map(|v| v.trim().to_owned()))
         })
         .unwrap_or_default()
+}
+
+/// User plus system time of a process, in clock ticks (the 14th and 15th fields of its `stat`).
+fn cpu_ticks(pid: u32) -> u64 {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|stat| {
+            let mut fields = stat.rsplit_once(')')?.1.split_whitespace().skip(11);
+            Some(fields.next()?.parse::<u64>().ok()? + fields.next()?.parse::<u64>().ok()?)
+        })
+        .unwrap_or(0)
+}
+
+/// Where to put a load that competes with a game allowed on `allowed`: one logical CPU of each physical core first, then
+/// their siblings, at most `MAX_WORKERS`, and never as many as the machine has (one CPU is always left to the rest).
+pub fn placement(
+    allowed: &[u32],
+    siblings: impl Fn(u32) -> Vec<u32>,
+    machine_cpus: usize,
+) -> Vec<u32> {
+    let mut seen = std::collections::BTreeSet::new();
+    let (mut first, mut rest) = (Vec::new(), Vec::new());
+    for &cpu in allowed {
+        if seen.contains(&cpu) {
+            rest.push(cpu);
+        } else {
+            first.push(cpu);
+            seen.extend(siblings(cpu));
+            seen.insert(cpu);
+        }
+    }
+    first.extend(rest);
+    first.truncate(MAX_WORKERS.min(machine_cpus.saturating_sub(1)));
+    first
 }
 
 impl OwnedLoad {
@@ -116,6 +159,7 @@ impl OwnedLoad {
                 uid: crate::syscall::geteuid(),
                 workers: u32::try_from(workers).map_err(|_| "OwnedLoadSizeRefused")?,
                 processes: Vec::with_capacity(workers),
+                target_cpus: String::new(),
                 started_unix: now_unix,
                 stopped_unix: 0,
                 all_joined: false,
@@ -138,9 +182,33 @@ impl OwnedLoad {
                 start_ticks: started,
                 cpus_allowed: field(id, "status", "Cpus_allowed_list:"),
                 cgroup: field(id, "cgroup", "0::"),
+                assigned_cpu: None,
+                cpu_ticks: 0,
             });
         }
         Ok(load)
+    }
+
+    /// Pin each worker to its own CPU of `cpus`, which are CPUs the game itself may run on (`target`), so the load competes
+    /// where the game runs. Only the load's own children are touched.
+    pub fn place(&mut self, target: &str, cpus: &[u32]) -> Result<(), &'static str> {
+        if cpus.len() != self.children.len() {
+            return Err("OwnedLoadPlacementRefused");
+        }
+        for ((child, cpu), process) in self
+            .children
+            .iter()
+            .zip(cpus)
+            .zip(&mut self.record.processes)
+        {
+            let mask = crate::affinity::CpuMask::parse(&cpu.to_string())
+                .map_err(|_| "OwnedLoadPlacementRefused")?;
+            crate::affinity::set_affinity(stutter_core::ids::Tid::new(child.id()), &mask)
+                .map_err(|_| "OwnedLoadPlacementRefused")?;
+            process.assigned_cpu = Some(*cpu);
+        }
+        self.record.target_cpus = target.to_owned();
+        Ok(())
     }
 
     /// Stop the load, reap every worker, and say so.
@@ -159,6 +227,11 @@ impl OwnedLoad {
     }
 
     fn finish(&mut self, now_unix: u64) {
+        // Read while they still live: where each could run at the end and what it consumed.
+        for (child, process) in self.children.iter().zip(&mut self.record.processes) {
+            process.cpus_allowed = field(child.id(), "status", "Cpus_allowed_list:");
+            process.cpu_ticks = cpu_ticks(child.id());
+        }
         let mut joined = true;
         for mut child in self.children.drain(..) {
             // A worker that already ended is reaped all the same.

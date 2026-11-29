@@ -8,14 +8,30 @@ const PLAN: Plan = Plan {
     loaded_seconds: 20,
 };
 
-fn session(plan: Plan) -> PressureSession {
-    PressureSession::new(plan)
+/// A worker that really consumes CPU, as the load worker does.
+fn busy() -> Command {
+    let mut command = Command::new("sh");
+    command.args(["-c", "while :; do :; done"]);
+    command
+}
+
+/// This process's own allowed list, and `count` CPUs of it (repeating the first where the plan asks for more).
+fn here(count: usize) -> (String, Vec<u32>) {
+    let allowed = std::fs::read_to_string("/proc/self/status")
         .unwrap()
-        .with_worker(Box::new(|_, _| {
-            let mut command = Command::new("sleep");
-            command.arg("30");
-            command
-        }))
+        .lines()
+        .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
+        .unwrap()
+        .trim()
+        .to_owned();
+    let first = crate::topology::parse_cpu_list(&allowed).unwrap()[0];
+    (allowed, vec![first; count])
+}
+
+fn session(plan: Plan) -> PressureSession {
+    PressureSession::new(plan, here(plan.workers.min(8)))
+        .unwrap()
+        .with_worker(Box::new(|_, _| busy()))
 }
 
 fn finished() -> Schedule {
@@ -27,6 +43,8 @@ fn finished() -> Schedule {
     assert_eq!(session.tick(1_020, false), Ok(None));
     assert!(session.loading());
     assert_eq!(session.tick(1_039, false), Ok(None));
+    // Long enough for the worker to be charged CPU time.
+    std::thread::sleep(std::time::Duration::from_millis(200));
     let schedule = session.tick(1_040, false).unwrap().unwrap();
     assert_eq!(session.tick(1_041, false), Err("PressureSessionOver"));
     schedule
@@ -142,7 +160,7 @@ fn a_halt_a_backward_clock_or_a_dead_worker_ends_the_session_without_a_schedule(
     back.tick(1_000, false).unwrap();
     assert_eq!(back.tick(999, false), Err("PressureClockWentBack"));
 
-    let mut dead = PressureSession::new(PLAN)
+    let mut dead = PressureSession::new(PLAN, here(1))
         .unwrap()
         .with_worker(Box::new(|_, _| Command::new("true")));
     dead.tick(1_000, false).unwrap();
@@ -154,10 +172,13 @@ fn a_halt_a_backward_clock_or_a_dead_worker_ends_the_session_without_a_schedule(
 #[test]
 fn an_unbounded_stretch_or_an_oversized_load_is_refused() {
     assert!(
-        PressureSession::new(Plan {
-            loaded_seconds: MAX_SECONDS,
-            ..PLAN
-        })
+        PressureSession::new(
+            Plan {
+                loaded_seconds: MAX_SECONDS,
+                ..PLAN
+            },
+            here(1)
+        )
         .is_err()
     );
     let mut large = session(Plan {

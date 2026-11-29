@@ -58,3 +58,18 @@ fn a_worker_stops_at_its_deadline_and_at_once_when_the_campaign_is_not_its_paren
     assert_eq!(run_worker(30, parent.wrapping_add(1)), 0);
     assert!(started.elapsed() < Duration::from_secs(1));
 }
+
+#[test]
+fn workers_are_spread_over_physical_cores_first_and_never_take_the_whole_machine() {
+    // Eight logical CPUs, CPU n's sibling is n + 4.
+    let siblings = |cpu: u32| vec![cpu % 4, cpu % 4 + 4];
+    assert_eq!(
+        placement(&[0, 1, 2, 3, 4, 5, 6, 7], siblings, 8),
+        [0, 1, 2, 3]
+    );
+    // A game confined to two cores: their first threads, then their siblings.
+    assert_eq!(placement(&[2, 3, 6, 7], siblings, 8), [2, 3, 6, 7]);
+    // A small machine keeps one CPU free.
+    assert_eq!(placement(&[0, 1], |cpu| vec![cpu], 2), [0]);
+    assert!(placement(&[], siblings, 8).is_empty());
+}

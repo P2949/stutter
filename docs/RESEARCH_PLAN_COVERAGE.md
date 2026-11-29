@@ -239,3 +239,8 @@ Each exit 0 in the dev shell: `cargo fmt --all --check`; `cargo clippy --workspa
 `scripts/check-autotune-safety.sh`; `xtask ci` on the push. The NixOS integration branch pins this commit (release binary
 `7b4d91e4…`). A light game was running during these checks, at the owner's request. Offline only: no physical gate is
 accepted.
+- Section 2, worker placement: each load worker is pinned to one CPU the game is allowed on, one per physical core
+  first, never leaving the machine without a free CPU; where it could run and the CPU time it consumed are read before it
+  is stopped, and a control counts as owned competition only when every worker was still on its CPU and consumed time.
+  Not done: a delegated cgroup of their own (needs the service unit), and shaping competition when the game is allowed
+  on many more CPUs than the workers take (the scheduler can move game threads away).

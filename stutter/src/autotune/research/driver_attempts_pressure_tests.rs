@@ -115,10 +115,16 @@ fn rig() -> Rig {
         Box::new(|_| anyhow::bail!("no study is begun")),
     );
     attempts.pressure.worker = Some(|| {
-        let mut command = Command::new("sleep");
-        command.arg("60");
+        let mut command = Command::new("sh");
+        command.args(["-c", "while :; do :; done"]);
         command
     });
+    // The game here is not a real process: its allowed CPUs are this test's own.
+    attempts.pressure.target_cpus = std::fs::read_to_string("/proc/self/status")
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
+        .map(|list| list.trim().to_owned());
     Rig {
         root,
         seen,
@@ -249,6 +255,10 @@ fn a_finished_control_is_sealed_from_the_games_epochs_and_the_verdicts_readers_a
     );
     rig.seen.lock().unwrap().treatment = Some(Treatment::On);
     for now in (1_000..=1_300).step_by(10) {
+        if now == 1_300 {
+            // Long enough for the workers to be charged CPU time.
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
         rig.attempts.tick_pressure(&study, now, true);
     }
     assert!(!rig.attempts.pressure_loading(), "the load was joined");

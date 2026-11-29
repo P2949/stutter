@@ -82,6 +82,19 @@ fn action_of(receipt: &Value) -> Option<ResearchAction> {
     }
 }
 
+/// Every worker was pinned to a CPU the game could run on, still was when it was stopped, and consumed CPU time there:
+/// processes that merely existed are no competition.
+fn placed(load: &LoadRecord) -> bool {
+    let Ok(target) = crate::topology::parse_cpu_list(&load.target_cpus) else {
+        return false;
+    };
+    load.processes.iter().all(|worker| {
+        worker.assigned_cpu.is_some_and(|cpu| {
+            target.contains(&cpu) && worker.cpus_allowed == cpu.to_string() && worker.cpu_ticks > 0
+        })
+    })
+}
+
 /// The receipt this evidence supports, derived and never asserted.
 pub fn reconstruct(
     evidence: &PressureControlEvidence,
@@ -102,7 +115,8 @@ pub fn reconstruct(
         && load
             .processes
             .iter()
-            .all(|worker| worker.pid != load.pid && worker.pid.as_u32() != 0 && worker.start_ticks != 0);
+            .all(|worker| worker.pid != load.pid && worker.pid.as_u32() != 0 && worker.start_ticks != 0)
+        && placed(load);
     // One population before the load, one inside it, each valid.
     let (baseline, loaded) = (&evidence.baseline, &evidence.loaded);
     if baseline.end_unix > load.started_unix
