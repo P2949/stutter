@@ -244,11 +244,14 @@ pub fn driver_from(path: &Path, uid: u32) -> Result<RouteDriver<SessionInput>, &
 /// script and the save as it is now) and the duration, with the phases it covers. Read-only: it hashes the files and sends
 /// nothing to anything.
 pub fn authorization(path: &Path, uid: u32) -> Result<serde_json::Value, &'static str> {
+    let focus = load(path, uid)?.input.focus_kind();
     let driver = driver_from(path, uid)?;
     let definition = driver.definition().map_err(|_| "BlockedSaveUnreadable")?;
     Ok(serde_json::json!({
         "definition_sha256": definition,
         "duration_seconds": driver.total_seconds(),
+        // Whether keys are checked against the isolated session's focus: 'none' means they are not.
+        "focus_check": focus,
         "phases": driver
             .phases()
             .iter()
@@ -296,6 +299,15 @@ fn game_environment(process: SessionProcess) -> Result<Vec<u8>, &'static str> {
 }
 
 impl SessionInput {
+    /// Which compositor the focus check asks ('none' when the session file names no probe).
+    fn focus_kind(&self) -> &'static str {
+        match self.focus_probe {
+            None => "none",
+            Some(Probe::Sway { .. }) => "sway",
+            Some(Probe::Hyprland { .. }) => "hyprland",
+        }
+    }
+
     /// The game, and only the game, has focus in the isolated session; nothing is checked when no probe was named.
     fn check_focus(&self) -> Result<(), &'static str> {
         let (Some(probe), Some(pid)) = (&self.focus_probe, self.game_pid) else {

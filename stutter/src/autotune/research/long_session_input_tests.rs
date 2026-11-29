@@ -374,6 +374,15 @@ fn the_authorization_the_operator_reads_is_exactly_the_definition_and_duration_a
     let unit = unit_for(&driver_on(&config, &clock));
     assert_eq!(authorization["definition_sha256"], unit.definition_sha256);
     assert_eq!(authorization["duration_seconds"], 3);
+    // The operator is told whether keys will be checked against the isolated session's focus.
+    assert_eq!(authorization["focus_check"], "none");
+    let probed = rig.config(|v| {
+        v["focus_probe"] = serde_json::json!({ "swaymsg": "/bin/sh", "sway_socket": "/tmp/s" })
+    });
+    assert_eq!(
+        super::authorization(&probed, uid()).unwrap()["focus_check"],
+        "sway"
+    );
     assert_eq!(
         authorization["phases"],
         serde_json::json!([{ "phase": "travel", "seconds": 2 }, { "phase": "fight", "seconds": 1 }])
