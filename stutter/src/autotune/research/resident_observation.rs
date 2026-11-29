@@ -99,6 +99,18 @@ pub fn verify(bytes: &[u8], processes: &[AttemptProcess]) -> Result<(), &'static
 /// identified, the cgroup and the interval inside the attempt. What the raw window cannot show (the renderer binding, which
 /// the attempt's telemetry receipt gives, and the runnable claim) is checked elsewhere. A summary that differs from its raw
 /// source, or an attempt with no raw window, is refused.
+/// Whether the window names exactly one device and driver behind its one render node.
+fn one_adapter(window: &serde_json::Value) -> bool {
+    let Some(node) = window["gpu_devices"][0].as_str() else {
+        return false;
+    };
+    let wanted = format!("{}{node}=", super::resident_observer::host_probe::HARDWARE);
+    window.as_object().is_some_and(|fields| {
+        let mut named = fields.iter().filter(|(name, _)| name.starts_with(&wanted));
+        matches!((named.next(), named.next()), (Some((_, count)), None) if count.as_u64() > Some(0))
+    })
+}
+
 pub fn matches_windows(
     bytes: &[u8],
     windows: &serde_json::Value,
@@ -139,7 +151,9 @@ pub fn matches_windows(
                     .as_array()
                     .is_none_or(|d| d.len() != 1)
                 // And that device is the one the game itself held open to render.
-                || window["renderer_nodes"] != window["gpu_devices"])
+                || window["renderer_nodes"] != window["gpu_devices"]
+                // And the hardware behind it was read, and was one device throughout.
+                || !one_adapter(window))
         {
             return Err("ResidentObservationGpuNotIdentified");
         }

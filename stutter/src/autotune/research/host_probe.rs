@@ -118,3 +118,87 @@ pub fn render_nodes(root: &std::path::Path, pid: u32) -> std::collections::BTree
         .filter(|name| name.starts_with("renderD"))
         .collect()
 }
+
+/// The prefix of the counter that names the hardware behind a render node.
+pub const HARDWARE: &str = "gpu_hardware:";
+
+/// The device and driver behind a render node, as the kernel's links name them (`0000:03:00.0 amdgpu`): a node name alone
+/// does not say which adapter it was.
+pub fn hardware(root: &std::path::Path, node: &str) -> Option<String> {
+    let device = root.join(format!("sys/class/drm/{node}/device"));
+    let linked = |path: std::path::PathBuf| {
+        std::fs::read_link(path)
+            .ok()?
+            .file_name()?
+            .to_str()
+            .map(str::to_owned)
+    };
+    Some(format!(
+        "{} {}",
+        linked(device.clone())?,
+        linked(device.join("driver"))?
+    ))
+}
+
+/// Count one look at the host under `root` into `counters`: what the host's files show, and the hardware behind each of
+/// the game's render nodes.
+pub fn tally(
+    counters: &mut std::collections::BTreeMap<String, u64>,
+    root: Option<&std::path::Path>,
+    nodes: &std::collections::BTreeSet<String>,
+) {
+    // A test that names no host root has no hardware to read: its render nodes get a fixture identity.
+    #[cfg(test)]
+    let fixture = root.is_none();
+    #[cfg(not(test))]
+    let fixture = false;
+    let root = root.unwrap_or(std::path::Path::new("/"));
+    for (name, counted) in readings(root) {
+        let slot = counters.entry(name.to_owned()).or_insert(0);
+        *slot = slot.saturating_add(u64::from(counted));
+    }
+    for node in nodes {
+        let identity = if fixture {
+            Some("0000:00:00.0 fixture".to_owned())
+        } else {
+            hardware(root, node)
+        };
+        if let Some(identity) = identity {
+            let slot = counters
+                .entry(format!("{HARDWARE}{node}={identity}"))
+                .or_insert(0);
+            *slot = slot.saturating_add(1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod hardware_tests {
+    use super::*;
+
+    #[test]
+    fn a_render_node_is_named_by_the_device_and_driver_it_links_to() {
+        let root = tempfile::tempdir().unwrap();
+        let node = root.path().join("sys/class/drm/renderD128");
+        let pci = root.path().join("devices/0000:03:00.0");
+        std::fs::create_dir_all(&node).unwrap();
+        std::fs::create_dir_all(&pci).unwrap();
+        std::os::unix::fs::symlink(&pci, node.join("device")).unwrap();
+        assert_eq!(hardware(root.path(), "renderD128"), None, "no driver bound");
+        std::os::unix::fs::symlink("/sys/bus/pci/drivers/amdgpu", pci.join("driver")).unwrap();
+        assert_eq!(
+            hardware(root.path(), "renderD128").as_deref(),
+            Some("0000:03:00.0 amdgpu")
+        );
+        let mut counters = Default::default();
+        tally(
+            &mut counters,
+            Some(root.path()),
+            &["renderD128".to_owned()].into(),
+        );
+        assert_eq!(
+            counters.get("gpu_hardware:renderD128=0000:03:00.0 amdgpu"),
+            Some(&1)
+        );
+    }
+}

@@ -308,15 +308,8 @@ impl ResidentObserver {
                 self.game_render_nodes
                     .of(self.host_root.as_deref(), running.target.pid.as_u32()),
             );
-            let host = host_probe::readings(
-                self.host_root
-                    .as_deref()
-                    .unwrap_or(std::path::Path::new("/")),
-            );
-            for (name, counted) in host {
-                let slot = running.host.entry(name.to_owned()).or_insert(0);
-                *slot = slot.saturating_add(u64::from(counted));
-            }
+            let root = self.host_root.as_deref();
+            host_probe::tally(&mut running.host, root, &running.renderer_nodes);
         }
     }
 

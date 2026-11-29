@@ -272,3 +272,5 @@ accepted.
 - Section 5, export permissions: the worker's export was world-readable inside a directory anyone can traverse (`0711`).
   It is now `0600` with an ACL granting read to the controller's user only; a grant that fails leaves it unreadable (the
   study reports that), never public. Not confirmed on the host: no worker with this code has run.
+- Section 5, adapter identity: each look records the PCI device and driver behind the game's render node, and replay
+  requires exactly one for the window's one node. Not done: confirmation on a real run.
