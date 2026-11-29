@@ -56,6 +56,7 @@ pub(super) fn fixture_window(
         elapsed += 20_000;
         observer.observe_intervals_at(
             &[IntervalRecord {
+                psi_read: true,
                 elapsed_ms: elapsed,
                 process_pid: Some(target.pid.as_u32()),
                 class: TaskClass::Game,
@@ -78,6 +79,7 @@ pub(super) fn fixture_window(
         }
         observer.observe_gpu_at(
             &GpuSample {
+                render_node: Some("renderD128".into()),
                 elapsed_ms: elapsed,
                 gpu_busy_percent: Some(60),
                 gpu_clock_mhz: Some(2_000),
@@ -114,7 +116,7 @@ pub(super) fn raw_planner_window(
         "started_unix": started, "ended_unix": ended, "histogram": [], "max_ns": 0,
         "lost_events": 0, "invalid_intervals": 0, "target_changed": false, "epochs": [],
         "epochs_truncated": false, "cpu_samples": 600, "gpu_samples": 600, "cpu_freq_samples": 600,
-        "psi_samples": 600, "unattributed_intervals": 0, "evaluations": 600, "denied_evaluations": 0,
+        "psi_samples": 600, "gpu_devices": ["renderD128"], "gpu_unidentified": 0, "unattributed_intervals": 0, "evaluations": 600, "denied_evaluations": 0,
         "affinity_candidates": 0, "cgroup_candidates": 0,
     })
 }

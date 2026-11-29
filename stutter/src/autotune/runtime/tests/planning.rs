@@ -213,7 +213,10 @@ mod research_action_gate {
         for _ in 0..3 {
             runtime
                 .on_event(MonitorEvent::GpuSample {
-                    sample: Box::default(),
+                    sample: Box::new(crate::recorder::GpuSample {
+                        render_node: Some("renderD128".into()),
+                        ..Default::default()
+                    }),
                 })
                 .unwrap();
         }
@@ -259,6 +262,7 @@ mod research_action_gate {
         for second in 1..=12u64 {
             let game = IntervalRecord {
                 elapsed_ms: second * 1_000,
+                psi_read: true,
                 process_pid: Some(pid),
                 class: TaskClass::Game,
                 samples: 50,
@@ -275,7 +279,10 @@ mod research_action_gate {
                 .unwrap();
             runtime
                 .on_event(MonitorEvent::GpuSample {
-                    sample: Box::default(),
+                    sample: Box::new(crate::recorder::GpuSample {
+                        render_node: Some("renderD128".into()),
+                        ..Default::default()
+                    }),
                 })
                 .unwrap();
             runtime

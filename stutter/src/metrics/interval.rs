@@ -44,6 +44,10 @@ pub struct IntervalRecord {
     pub mem_psi_delta_us: u64,
     #[serde(default)]
     pub mem_psi_spike: bool,
+    /// The kernel's pressure files were read for this interval: without it a zero PSI value is "unknown", not
+    /// "no pressure".
+    #[serde(default)]
+    pub psi_read: bool,
     #[serde(default)]
     pub io_psi_some: f64,
     #[serde(default)]
@@ -178,6 +182,7 @@ pub fn interval_record_from_snapshot(input: IntervalRecordFromSnapshotInput) -> 
         mem_psi_full: psi.map(|p| p.snapshot.mem_full_avg10).unwrap_or(0.0),
         mem_psi_delta_us: psi.and_then(|p| p.mem_stall_delta_us).unwrap_or(0),
         mem_psi_spike: psi.map(|p| p.mem_stall_spike).unwrap_or(false),
+        psi_read: psi.is_some(),
         io_psi_some: psi.map(|p| p.snapshot.io_some_avg10).unwrap_or(0.0),
         io_psi_full: psi.map(|p| p.snapshot.io_full_avg10).unwrap_or(0.0),
         percentile_scope: latency.percentile_scope.clone(),

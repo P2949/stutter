@@ -57,6 +57,9 @@ pub struct AttemptResident {
     /// CPU frequency events the runtime saw while the attempt ran.
     pub cpu_freq_samples: u64,
     pub psi_samples: u64,
+    /// The render devices the GPU samples named, and the samples that named none.
+    pub gpu_devices: std::collections::BTreeSet<String>,
+    pub gpu_unidentified: u64,
     /// Looks at the host (one per interval the game was seen in) that showed each fact the crosswalk observes.
     pub host_samples: std::collections::BTreeMap<String, u64>,
     /// One epoch per interval event of the target, so the stretch while an action was held can be cut out exactly.
@@ -83,6 +86,11 @@ pub struct AttemptResident {
 }
 
 impl AttemptResident {
+    /// Every GPU sample named a device, and all named the same one.
+    pub fn gpu_identified(&self) -> bool {
+        self.gpu_unidentified == 0 && (self.gpu_samples == 0 || self.gpu_devices.len() == 1)
+    }
+
     /// Events in the merged population.
     pub fn events(&self) -> u64 {
         self.histogram
@@ -108,6 +116,8 @@ struct Running {
     gpu: u64,
     cpu_freq: u64,
     psi: u64,
+    gpu_devices: std::collections::BTreeSet<String>,
+    gpu_unidentified: u64,
     host: std::collections::BTreeMap<String, u64>,
     unattributed: u64,
     guard_events: Vec<GuardEvent>,
@@ -161,6 +171,8 @@ impl ResidentObserver {
             gpu: 0,
             cpu_freq: 0,
             psi: 0,
+            gpu_devices: std::collections::BTreeSet::new(),
+            gpu_unidentified: 0,
             host: std::collections::BTreeMap::new(),
             unattributed: 0,
             epochs: Vec::new(),
@@ -217,6 +229,7 @@ impl ResidentObserver {
         let unattributed = records.iter().filter(|r| r.process_pid.is_none()).count();
         running.unattributed = running.unattributed.saturating_add(unattributed as u64);
         let mut seen = false;
+        let mut pressure_read = false;
         for record in records.iter().filter(|r| is_primary_game_class(r.class)) {
             match record.process_pid {
                 Some(pid) if pid == running.target.pid.as_u32() => {}
@@ -227,6 +240,7 @@ impl ResidentObserver {
                 None => continue,
             }
             seen = true;
+            pressure_read |= record.psi_read;
             let canonical = LatencyHistogram::new().snapshot();
             let count = record
                 .histogram
@@ -261,9 +275,19 @@ impl ResidentObserver {
             }
         }
         if seen {
-            // One scheduler and one pressure reading per interval in which the runtime saw the game.
+            // One scheduler reading per interval in which the runtime saw the game, and one pressure reading only when
+            // the kernel's pressure files were really read for it.
             running.cpu = running.cpu.saturating_add(1);
-            running.psi = running.psi.saturating_add(1);
+            running.psi = running.psi.saturating_add(u64::from(pressure_read));
+            // The same PID under another start time is another process: the window is no longer the target's.
+            if crate::telemetry::proc_view::live_process(
+                std::path::Path::new("/proc"),
+                running.target.pid.as_u32(),
+            )
+            .is_some_and(|live| live.start_ticks != running.target.start_ticks)
+            {
+                running.target_changed = true;
+            }
             let host = host_probe::readings(
                 self.host_root
                     .as_deref()
@@ -380,6 +404,7 @@ impl ResidentObserver {
     pub fn observe_gpu_sample(&mut self) {
         if let Some(running) = self.running.as_mut() {
             running.gpu = running.gpu.saturating_add(1);
+            running.gpu_unidentified = running.gpu_unidentified.saturating_add(1);
         }
     }
 
@@ -391,8 +416,14 @@ impl ResidentObserver {
 
     /// As `observe_gpu`, for a sample seen at `at` (unix seconds).
     pub fn observe_gpu_at(&mut self, sample: &GpuSample, at: u64) {
-        self.observe_gpu_sample();
         if let Some(running) = self.running.as_mut() {
+            running.gpu = running.gpu.saturating_add(1);
+            match sample.render_node.as_ref().or(sample.drm_card.as_ref()) {
+                Some(device) => {
+                    running.gpu_devices.insert(device.clone());
+                }
+                None => running.gpu_unidentified = running.gpu_unidentified.saturating_add(1),
+            }
             running.window.push_gpu_sample(sample.clone());
             running.keep(GuardEvent::Gpu {
                 at,
@@ -456,6 +487,8 @@ impl ResidentObserver {
                 gpu_samples: running.gpu,
                 cpu_freq_samples: running.cpu_freq,
                 psi_samples: running.psi,
+                gpu_devices: running.gpu_devices,
+                gpu_unidentified: running.gpu_unidentified,
                 host_samples: running.host,
                 epochs: running.epochs,
                 epochs_truncated: running.epochs_truncated,
@@ -544,7 +577,7 @@ pub fn window_record(window: &AttemptResident) -> serde_json::Value {
         "target_changed": window.target_changed,
         "epochs": window.epochs, "epochs_truncated": window.epochs_truncated,
         "cpu_samples": window.cpu_samples, "gpu_samples": window.gpu_samples, "cpu_freq_samples": window.cpu_freq_samples,
-        "psi_samples": window.psi_samples, "unattributed_intervals": window.unattributed_intervals, "evaluations": window.evaluations,
+        "psi_samples": window.psi_samples, "gpu_devices": window.gpu_devices, "gpu_unidentified": window.gpu_unidentified, "unattributed_intervals": window.unattributed_intervals, "evaluations": window.evaluations,
         "denied_evaluations": window.denied_evaluations,
         "affinity_candidates": window.affinity_candidates, "cgroup_candidates": window.cgroup_candidates,
         "guards": window.guards.map(|g| serde_json::json!({
@@ -573,7 +606,8 @@ pub fn resident_entry(
 ) -> serde_json::Value {
     let mut collector =
         super::evidence_producers::ResidentCollector::new(process.clone(), window.started_unix);
-    collector.renderer_bound(renderer_bound);
+    // The renderer is bound only if every GPU sample named one and the same render device.
+    collector.renderer_bound(renderer_bound && window.gpu_identified());
     collector.cgroup(cgroup);
     collector.owners_identified(owners_identified);
     for _ in 0..window.cpu_samples {

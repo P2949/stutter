@@ -174,6 +174,7 @@ fn every_attempts_observed_window_is_kept_beside_the_study_as_raw_counters() {
                 }
                 resident.lock().unwrap().observe_intervals(
                     &[IntervalRecord {
+                        psi_read: true,
                         process_pid: Some(process.pid.as_u32()),
                         class: TaskClass::Game,
                         samples: 50,
@@ -268,6 +269,7 @@ fn the_sealed_resident_observation_is_derived_only_when_every_attempt_verifies()
             for _ in 0..intervals {
                 observer.observe_intervals(
                     &[IntervalRecord {
+                        psi_read: true,
                         process_pid: Some(target.pid.as_u32()),
                         class: TaskClass::Game,
                         samples: 50,
@@ -277,7 +279,10 @@ fn the_sealed_resident_observation_is_derived_only_when_every_attempt_verifies()
                     }],
                     0,
                 );
-                observer.observe_gpu_sample();
+                observer.observe_gpu(&crate::recorder::GpuSample {
+                    render_node: Some("renderD128".into()),
+                    ..Default::default()
+                });
             }
             observer.end_attempt(6_190);
         }
@@ -403,6 +408,7 @@ fn the_latency_record_is_derived_from_the_runtimes_own_events_and_decides_throug
                 let at = 5_000 + (steps * 20).min(1_190);
                 guard.observe_intervals(
                     &[IntervalRecord {
+                        psi_read: true,
                         elapsed_ms: elapsed,
                         process_pid: Some(process.pid.as_u32()),
                         class: TaskClass::Game,
@@ -424,6 +430,7 @@ fn the_latency_record_is_derived_from_the_runtimes_own_events_and_decides_throug
                 }
                 guard.observe_gpu_at(
                     &GpuSample {
+                        render_node: Some("renderD128".into()),
                         elapsed_ms: elapsed,
                         gpu_busy_percent: Some(60),
                         gpu_clock_mhz: Some(2_000),
@@ -606,6 +613,7 @@ fn a_justified_abstention_stands_on_the_planner_observation_the_runtime_derived_
                     }
                     guard.observe_intervals(
                         &[crate::metrics::IntervalRecord {
+                            psi_read: true,
                             process_pid: Some(target.pid.as_u32()),
                             class: crate::process_tree::TaskClass::Game,
                             samples: 10,

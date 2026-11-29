@@ -20,6 +20,7 @@ fn interval(pid: u32, class: TaskClass, events: u64, delay_ns: u64) -> IntervalR
     }
     let snapshot = histogram.snapshot();
     IntervalRecord {
+        psi_read: true,
         process_pid: Some(pid),
         class,
         samples: events,
@@ -52,7 +53,10 @@ fn observe(window_edit: impl FnOnce(&mut ResidentObserver)) -> AttemptResident {
             ],
             0,
         );
-        observer.observe_gpu_sample();
+        observer.observe_gpu(&crate::recorder::GpuSample {
+            render_node: Some("renderD128".into()),
+            ..Default::default()
+        });
     }
     window_edit(&mut observer);
     observer.freeze(1_090).remove(0)
@@ -435,4 +439,28 @@ fn a_daemon_probe_counts_only_when_the_process_table_was_readable() {
     assert_eq!(count("owner_tuned_samples"), Some(2));
     // A daemon the report never names is unknown, so it never counts.
     assert_eq!(count("owner_bpftune_samples"), Some(0));
+}
+
+#[test]
+fn unread_pressure_and_an_unnamed_or_second_gpu_are_not_counted_as_evidence() {
+    // An interval whose pressure files were not read gives a scheduler sample but no pressure sample.
+    let mut unread = interval(4242, TaskClass::Game, 100, 500_000);
+    unread.psi_read = false;
+    let window = observe(|observer| observer.observe_intervals(&[unread], 0));
+    assert_eq!((window.cpu_samples, window.psi_samples), (13, 12));
+    assert!(window.gpu_identified());
+
+    for node in [None, Some("renderD129".to_owned())] {
+        let window = observe(|observer| {
+            observer.observe_gpu(&crate::recorder::GpuSample {
+                render_node: node.clone(),
+                ..Default::default()
+            });
+        });
+        assert!(!window.gpu_identified(), "{node:?}");
+        assert_eq!(
+            verified(&window, false),
+            Err("ResidentObservationIncomplete")
+        );
+    }
 }

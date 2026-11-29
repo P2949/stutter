@@ -132,6 +132,15 @@ pub fn matches_windows(
                 total.checked_add(bucket["count"].as_u64()?)
             })
             .ok_or(WHY)?;
+        // The GPU samples must be of one named device; a window that cannot show that is not evidence of the renderer.
+        if counted("gpu_samples")? > 0
+            && (counted("gpu_unidentified")? != 0
+                || window["gpu_devices"]
+                    .as_array()
+                    .is_none_or(|d| d.len() != 1))
+        {
+            return Err("ResidentObservationGpuNotIdentified");
+        }
         let same = entry.cpu_samples == counted("cpu_samples")?
             && entry.gpu_samples == counted("gpu_samples")?
             && entry.psi_samples == counted("psi_samples")?
