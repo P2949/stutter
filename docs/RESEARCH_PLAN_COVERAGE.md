@@ -204,3 +204,11 @@ Not done, with the reason, so the next pass starts from the right place:
   `reverted`, `faulted`) and its reason, null when it never said; the bundle exports them beside the independent Off/On
   comparison. Not done: the baseline population, washout and scoring inputs of the live decision, and the replay does not
   yet require a reported end.
+
+## Exact-head offline checks (2026-11-29, `0b563970`)
+
+In the dev shell, each exit 0: `cargo fmt --all --check`; `cargo clippy --workspace --all-targets -- -D warnings`;
+`cargo test -p stutter --lib` (4,571 passed, 31 ignored); `cargo test -p xtask` (621 passed); `xtask release-check`;
+`scripts/check-autotune-safety.sh` (16 filters). `xtask ci` passed on the push of the same commit. NixosConf `affected`
+passed for `600270a` (pins `ee830247`); `fast` and `full` were not run separately. These are offline checks: no physical
+gate (G0-G9) is accepted, and the production-composed synthetic campaign of the audit's section 7 does not exist yet.
