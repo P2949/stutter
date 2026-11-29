@@ -231,3 +231,11 @@ gate (G0-G9) is accepted, and the production-composed synthetic campaign of the 
   isolated session and campaign, and re-checking it during the route.
 - Section 5, features: a factor with no modelled backend witness is decided `BlockedNoFunctionalWitness` instead of
   being given its eight attempts; G7 still treats it as unresolved.
+
+## Exact-head offline checks (2026-11-29, `4f3132fd`)
+
+Each exit 0 in the dev shell: `cargo fmt --all --check`; `cargo clippy --workspace --all-targets -- -D warnings`;
+`cargo test -p stutter --lib` (4,576 passed, 31 ignored); `cargo test -p xtask` (621 passed); `xtask release-check`;
+`scripts/check-autotune-safety.sh`; `xtask ci` on the push. The NixOS integration branch pins this commit (release binary
+`7b4d91e4…`). A light game was running during these checks, at the owner's request. Offline only: no physical gate is
+accepted.
