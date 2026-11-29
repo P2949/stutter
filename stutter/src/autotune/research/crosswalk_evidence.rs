@@ -86,7 +86,10 @@ pub fn verified(
             || artifact.campaign_sha256 != campaign
             || artifact.provider.is_empty()
             || artifact.provider.len() > 64
-            || !matches!(artifact.source_quality.as_str(), "direct" | "derived")
+            || !matches!(
+                artifact.source_quality.as_str(),
+                "direct" | "derived" | "inventory"
+            )
             || artifact.start_unix >= artifact.end_unix
             || artifact.sources.is_empty()
         {

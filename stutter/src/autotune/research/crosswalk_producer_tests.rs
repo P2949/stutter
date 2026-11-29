@@ -207,3 +207,35 @@ fn the_host_facts_are_observed_only_when_every_attempt_looked_at_them_enough_tim
     seen.sort();
     assert_eq!(seen, ["5.20", "5.9"]);
 }
+
+/// A host file that could be read is recorded as inventory, never as a direct observation of an effect.
+#[test]
+fn host_file_readings_are_inventory_and_event_streams_are_direct() {
+    let c = campaign();
+    child(
+        &c,
+        "0123456789abcdef",
+        vec![
+            json!({ "started_unix": 1_000, "ended_unix": 1_100, "topology_samples": 20, "psi_samples": 50 }),
+        ],
+    );
+    produce(&c.file, c.uid, CAMPAIGN).unwrap();
+    let Newest::Found(record) = newest::<Value>(c.dir.path(), "crosswalk-observations", |_| 0)
+    else {
+        panic!("a record is written");
+    };
+    let checked = verified(Some(&record), &c.file, c.uid, CAMPAIGN).unwrap();
+    let quality: std::collections::BTreeMap<String, String> = checked["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["id"].as_str().unwrap().to_owned(),
+                row["source_quality"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(quality["5.9"], "inventory");
+    assert_eq!(quality["5.22"], "direct");
+}

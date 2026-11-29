@@ -23,6 +23,16 @@ use super::{
 };
 
 /// The dossiers produced, with the provider that fed each and the raw counter that shows it.
+/// A reading of a host file or the process list says what exists and could be read: an inventory fact, not an observation
+/// of what it did while the game ran. Event streams and a tool's own answered owner state are direct.
+fn source_quality(provider: &str) -> &'static str {
+    if provider.starts_with("host-") {
+        "inventory"
+    } else {
+        "direct"
+    }
+}
+
 const PRODUCED: [(&str, &str, &str); 19] = [
     ("5.22", "psi-interval-records", "psi_samples"),
     ("5.13", "gpu-sample-events", "gpu_samples"),
@@ -121,7 +131,7 @@ pub fn produce(campaign: &File, uid: u32, campaign_sha256: &str) -> anyhow::Resu
         }
         let artifact = serde_json::to_vec(&json!({
             "schema": 1, "dossier": id, "campaign_sha256": campaign_sha256, "provider": provider,
-            "source_quality": "direct", "start_unix": start, "end_unix": end, "sources": sources,
+            "source_quality": source_quality(provider), "start_unix": start, "end_unix": end, "sources": sources,
         }))?;
         let digest = stutter_core::hash::sha256_hex(&artifact);
         write_once(campaign, &file_name(&digest), &artifact)?;
