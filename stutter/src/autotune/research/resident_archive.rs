@@ -1,0 +1,153 @@
+//! Bounded storage of per-attempt resident evidence. One long attempt alone holds thousands of epochs and far more raw
+//! frame events than a single small record can carry, so every attempt is written to its own chunk file and a small
+//! manifest, published last, names each chunk with its size and digest. A reader accepts nothing but exactly what the
+//! manifest names: a missing, truncated, altered or extra-named chunk refuses the whole archive. Writing is idempotent,
+//! so a persistence interrupted between chunks is completed by the retry, and a conflicting file is never replaced.
+
+use std::fs::File;
+
+use anyhow::Context;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::autotune::research::report_store::{
+    read_private, read_private_bounded, write_new_bounded,
+};
+
+/// The largest chunk: one attempt's rows. Above the observer's own per-attempt event bounds.
+pub const MAX_CHUNK_BYTES: u64 = 32 * 1024 * 1024;
+/// The most attempts one study archive may name; the manifest stays within the small record bound.
+pub const MAX_CHUNKS: usize = 256;
+const MANIFEST_MAX: u64 = 64 * 1024;
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Chunk {
+    file: String,
+    bytes: u64,
+    sha256: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    schema: u32,
+    chunks: Vec<Chunk>,
+}
+
+fn chunk_name(manifest: &str, index: usize) -> String {
+    let stem = manifest.strip_suffix(".json").unwrap_or(manifest);
+    format!("{stem}.{index:03}.json")
+}
+
+/// Publish `bytes` under `name`, or confirm that exactly these bytes are already there.
+fn publish(dir: &File, name: &str, uid: u32, bytes: &[u8], max: u64) -> anyhow::Result<()> {
+    match write_new_bounded(dir, name, bytes, max) {
+        Ok(()) => Ok(()),
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) =>
+        {
+            anyhow::ensure!(
+                read_private_bounded(dir, name, uid, max)? == bytes,
+                "{name} already exists with different content"
+            );
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// The files `rows` would be stored as: each chunk, then the manifest. Nothing is written.
+pub fn encode(manifest: &str, rows: &[Value]) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
+    anyhow::ensure!(
+        rows.len() <= MAX_CHUNKS,
+        "too many attempts for one archive"
+    );
+    let mut files = Vec::with_capacity(rows.len() + 1);
+    let mut chunks = Vec::with_capacity(rows.len());
+    for (index, row) in rows.iter().enumerate() {
+        let bytes = serde_json::to_vec(row)?;
+        anyhow::ensure!(
+            bytes.len() as u64 <= MAX_CHUNK_BYTES,
+            "one attempt's evidence exceeds the chunk bound"
+        );
+        let file = chunk_name(manifest, index);
+        chunks.push(Chunk {
+            file: file.clone(),
+            bytes: bytes.len() as u64,
+            sha256: stutter_core::hash::sha256_hex(&bytes),
+        });
+        files.push((file, bytes));
+    }
+    let index = serde_json::to_vec(&Manifest { schema: 2, chunks })?;
+    anyhow::ensure!(index.len() as u64 <= MANIFEST_MAX, "manifest too large");
+    files.push((manifest.to_owned(), index));
+    Ok(files)
+}
+
+/// Write the encoded files, the manifest (last) making the archive visible.
+pub fn write(dir: &File, uid: u32, files: &[(String, Vec<u8>)]) -> anyhow::Result<()> {
+    for (name, bytes) in files {
+        publish(dir, name, uid, bytes, MAX_CHUNK_BYTES)
+            .with_context(|| format!("archiving {name}"))?;
+    }
+    Ok(())
+}
+
+/// The rows of the archive named `manifest`, and the manifest's own bytes (its digest covers every chunk's digest). An
+/// absent manifest is the usual not-found error.
+pub fn read(dir: &File, manifest: &str, uid: u32) -> anyhow::Result<(Vec<Value>, Vec<u8>)> {
+    let bytes = read_private(dir, manifest, uid)?;
+    let index: Manifest = serde_json::from_slice(&bytes)?;
+    anyhow::ensure!(
+        index.schema == 2 && index.chunks.len() <= MAX_CHUNKS,
+        "unsupported archive manifest"
+    );
+    let mut rows = Vec::with_capacity(index.chunks.len());
+    for (position, chunk) in index.chunks.iter().enumerate() {
+        anyhow::ensure!(
+            chunk.file == chunk_name(manifest, position),
+            "archive manifest names an unexpected file"
+        );
+        // A chunk the manifest names but cannot be read is damage, never mistaken for an absent archive.
+        let data = read_private_bounded(dir, &chunk.file, uid, MAX_CHUNK_BYTES)
+            .map_err(|error| anyhow::anyhow!("archive chunk {}: {error:#}", chunk.file))?;
+        anyhow::ensure!(
+            data.len() as u64 == chunk.bytes
+                && stutter_core::hash::sha256_hex(&data) == chunk.sha256,
+            "archive chunk {} is not what the manifest records",
+            chunk.file
+        );
+        rows.push(serde_json::from_slice(&data)?);
+    }
+    Ok((rows, bytes))
+}
+
+/// The rows as one JSON array, for the replay readers.
+pub fn read_array(dir: &File, manifest: &str, uid: u32) -> anyhow::Result<Value> {
+    Ok(Value::Array(read(dir, manifest, uid)?.0))
+}
+
+#[cfg(test)]
+#[path = "resident_archive_tests.rs"]
+mod tests;
+
+/// Test fixtures: replace the archive named `manifest` in `dir` with `rows`, consistently (as someone with write access
+/// to the study could), so a test can show what the readers still refuse.
+#[cfg(test)]
+pub fn rewrite_for_test(dir: &std::path::Path, manifest: &str, rows: &[Value]) {
+    use std::os::unix::fs::PermissionsExt;
+    for (name, bytes) in encode(manifest, rows).unwrap() {
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+}
+
+#[cfg(test)]
+pub fn rows_for_test(dir: &std::path::Path, manifest: &str) -> Vec<Value> {
+    let file = File::from(crate::syscall::open_dir_no_symlinks(dir).unwrap());
+    read(&file, manifest, crate::syscall::geteuid()).unwrap().0
+}

@@ -108,8 +108,13 @@ pub fn verified(
             )
             .map(std::fs::File::from)
             .map_err(|_| INVALID)?;
-            let windows = read_private(&child, super::resident_observer::WINDOWS_FILE, uid)
-                .map_err(|_| INVALID)?;
+            // The manifest digest covers every chunk digest, and reading checks each chunk against it.
+            let (_, windows) = super::resident_observer::archive::read(
+                &child,
+                super::resident_observer::WINDOWS_FILE,
+                uid,
+            )
+            .map_err(|_| INVALID)?;
             if stutter_core::hash::sha256_hex(&windows) != source.sha256 {
                 return Err(INVALID);
             }

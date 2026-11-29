@@ -645,6 +645,8 @@ impl Running {
 #[path = "host_probe.rs"]
 pub(crate) mod host_probe;
 
+#[path = "resident_archive.rs"]
+pub(crate) mod archive;
 #[path = "guard_events.rs"]
 pub(crate) mod guard_events;
 use guard_events::GuardEvent;

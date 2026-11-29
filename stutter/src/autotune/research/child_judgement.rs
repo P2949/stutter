@@ -265,9 +265,12 @@ pub(super) fn planner_observation_valid(
 ) -> bool {
     let processes = super::child_verify_rules::processes_of(evidence);
     // The observation must stand, and be exactly what the attempts' own raw windows counted.
-    let windows = read_private(dir, super::resident_observer::WINDOWS_FILE, uid)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    let windows = super::resident_observer::archive::read_array(
+        dir,
+        super::resident_observer::WINDOWS_FILE,
+        uid,
+    )
+    .ok();
     read_private(dir, super::planner_observation::FILE, uid).is_ok_and(|bytes| {
         super::planner_observation::verify(&bytes, action, &processes).is_ok()
             && windows.as_ref().is_some_and(|windows| {
@@ -318,19 +321,20 @@ pub(super) fn action_result(
     };
     let (record, windows, receipts) = (
         serde_json::from_slice::<serde_json::Value>(&bytes).ok()?,
-        read(super::resident_observer::WINDOWS_FILE)?,
+        super::resident_observer::archive::read_array(
+            dir,
+            super::resident_observer::WINDOWS_FILE,
+            uid,
+        )
+        .ok()?,
         read("action-receipts.json")?,
     );
     super::action_epochs::record_matches_epochs(&record, &windows, &receipts, &processes).ok()?;
     // And the guard facts are what its archived raw events give over those same stretches.
-    let events: serde_json::Value = serde_json::from_slice(
-        &super::report_store::read_private_bounded(
-            dir,
-            super::resident_observer::guard_events::FILE,
-            uid,
-            super::resident_observer::guard_events::MAX_BYTES,
-        )
-        .ok()?,
+    let events = super::resident_observer::archive::read_array(
+        dir,
+        super::resident_observer::guard_events::FILE,
+        uid,
     )
     .ok()?;
     super::resident_observer::guard_events::record_matches_events(

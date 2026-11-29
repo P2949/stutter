@@ -123,13 +123,11 @@ pub(super) fn raw_planner_window(
 
 /// The raw guard events of `windows`, beside a study, as the resident runtime keeps them.
 pub(super) fn write_guard_events(dir: &std::path::Path, windows: &[AttemptResident]) {
-    use std::os::unix::fs::PermissionsExt;
-    let file = dir.join(crate::autotune::research::resident_observer::guard_events::FILE);
-    let bytes = serde_json::to_vec(
-        &crate::autotune::research::resident_observer::guard_events::record(windows),
-    )
-    .unwrap_or_default();
-    // A write that fails leaves no events file, which the replay under test refuses loudly.
-    let _ = std::fs::write(&file, bytes);
-    let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600));
+    use crate::autotune::research::resident_observer::{archive, guard_events};
+    let events = guard_events::record(windows);
+    archive::rewrite_for_test(
+        dir,
+        guard_events::FILE,
+        events.as_array().map_or(&[][..], Vec::as_slice),
+    );
 }

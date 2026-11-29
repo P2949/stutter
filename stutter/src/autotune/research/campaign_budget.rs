@@ -181,3 +181,28 @@ fn sidecar_bytes(dir: &File, depth: u32) -> anyhow::Result<u64> {
 #[cfg(test)]
 #[path = "campaign_budget_tests.rs"]
 mod tests;
+
+/// Refuse to write `files` into `study` when what the campaign already spent plus the files not yet there would exceed
+/// the evidence bytes the operator authorized. A retry of a partly written archive is not charged twice.
+pub fn ensure_room(
+    studies: &File,
+    study: &File,
+    parent: &super::ResearchIntentV1,
+    files: &[(String, Vec<u8>)],
+) -> anyhow::Result<()> {
+    let fresh: u64 = files
+        .iter()
+        .filter(|(name, _)| crate::syscall::openat_nofollow(study.as_fd(), name).is_err())
+        .map(|(_, bytes)| bytes.len() as u64)
+        .sum();
+    let used = spent(studies, parent.uid, u64::from(parent.max_active_seconds))?;
+    let total = used.evidence_bytes.saturating_add(fresh);
+    if total > parent.max_evidence_bytes {
+        return Err(super::report_store::EvidenceBudgetExceeded {
+            total,
+            limit: parent.max_evidence_bytes,
+        }
+        .into());
+    }
+    Ok(())
+}

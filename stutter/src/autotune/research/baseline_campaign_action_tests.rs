@@ -177,11 +177,11 @@ impl Acting {
                 )
             })
             .collect();
-        let windows = self
-            .running_study()
-            .join(crate::autotune::research::resident_observer::WINDOWS_FILE);
-        std::fs::write(&windows, serde_json::to_vec(&raw).unwrap()).unwrap();
-        std::fs::set_permissions(&windows, std::fs::Permissions::from_mode(0o600)).unwrap();
+        crate::autotune::research::resident_observer::archive::rewrite_for_test(
+            &self.running_study(),
+            crate::autotune::research::resident_observer::WINDOWS_FILE,
+            &raw,
+        );
     }
 
     /// The latency record the collectors counted over the study's eight sessions, sealed beside the running study: each
@@ -249,17 +249,14 @@ impl Acting {
             .iter()
             .map(crate::autotune::research::resident_observer::window_record)
             .collect();
-        for (name, content) in [
-            (
-                crate::autotune::research::resident_observer::WINDOWS_FILE,
-                serde_json::to_vec(&raw).unwrap(),
-            ),
-            (action_latency::FILE, bytes),
-        ] {
-            let file = dir.join(name);
-            std::fs::write(&file, content).unwrap();
-            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
-        }
+        crate::autotune::research::resident_observer::archive::rewrite_for_test(
+            &dir,
+            crate::autotune::research::resident_observer::WINDOWS_FILE,
+            &raw,
+        );
+        let file = dir.join(action_latency::FILE);
+        std::fs::write(&file, bytes).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
 }
 

@@ -505,9 +505,11 @@ fn a_study_in_which_the_action_was_never_applied_is_a_replayable_justified_abste
             )
         })
         .collect();
-    let windows = study_path.join(crate::autotune::research::resident_observer::WINDOWS_FILE);
-    std::fs::write(&windows, serde_json::to_vec(&raw).unwrap()).unwrap();
-    std::fs::set_permissions(&windows, std::fs::Permissions::from_mode(0o600)).unwrap();
+    crate::autotune::research::resident_observer::archive::rewrite_for_test(
+        &study_path,
+        crate::autotune::research::resident_observer::WINDOWS_FILE,
+        &raw,
+    );
     // No `act`: the controller saw nothing to do for the whole study.
     let outcome = run_to_end(&mut runner, &study);
     assert_eq!(outcome.stage_evidence, Some(false));

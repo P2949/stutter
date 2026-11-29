@@ -33,9 +33,11 @@ fn child(campaign: &Campaign, name: &str, rows: Vec<Value>) {
     for path in [campaign.dir.path().join("studies"), dir.clone()] {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
-    let file = dir.join(WINDOWS_FILE);
-    std::fs::write(&file, serde_json::to_vec(&rows).unwrap()).unwrap();
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    crate::autotune::research::resident_observer::archive::rewrite_for_test(
+        &dir,
+        WINDOWS_FILE,
+        &rows,
+    );
 }
 
 fn window(psi: u64, gpu: u64, freq: u64) -> Value {
@@ -127,13 +129,11 @@ fn the_report_reads_the_observation_record_from_the_campaign_directory_the_produ
     for path in [sub.join("studies"), children.clone()] {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
-    let windows = children.join(WINDOWS_FILE);
-    std::fs::write(
-        &windows,
-        serde_json::to_vec(&vec![window(50, 50, 50), window(50, 50, 50)]).unwrap(),
-    )
-    .unwrap();
-    std::fs::set_permissions(&windows, std::fs::Permissions::from_mode(0o600)).unwrap();
+    crate::autotune::research::resident_observer::archive::rewrite_for_test(
+        &children,
+        WINDOWS_FILE,
+        &[window(50, 50, 50), window(50, 50, 50)],
+    );
     produce(&inside.file, inside.uid, CAMPAIGN).unwrap();
     // The study directory above holds no record: the earlier lookup there could never find it.
     assert!(matches!(

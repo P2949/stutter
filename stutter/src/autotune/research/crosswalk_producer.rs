@@ -18,11 +18,8 @@ use std::{fs::File, os::fd::AsFd};
 use serde_json::{Value, json};
 
 use super::{
-    crosswalk::OBSERVATIONS_FILE,
-    crosswalk_evidence::file_name,
-    report_store::{read_private, write_new},
-    resident_observation::MIN_SAMPLES,
-    resident_observer::WINDOWS_FILE,
+    crosswalk::OBSERVATIONS_FILE, crosswalk_evidence::file_name, report_store::write_new,
+    resident_observation::MIN_SAMPLES, resident_observer::WINDOWS_FILE,
 };
 
 /// The dossiers produced, with the provider that fed each and the raw counter that shows it.
@@ -86,13 +83,11 @@ pub fn produce(campaign: &File, uid: u32, campaign_sha256: &str) -> anyhow::Resu
         };
         // A child with no window file kept none (it never observed a game). One whose file is there but cannot be read
         // whole is a gap in the coverage, never a silent skip.
-        let bytes = match read_private(&child, WINDOWS_FILE, uid) {
-            Ok(bytes) => bytes,
+        let (rows, bytes) = match super::resident_observer::archive::read(&child, WINDOWS_FILE, uid)
+        {
+            Ok(archive) => archive,
             Err(error) if is_absent(&error) => continue,
             Err(_) => anyhow::bail!("CrosswalkChildWindowsUnreadable"),
-        };
-        let Ok(Value::Array(rows)) = serde_json::from_slice::<Value>(&bytes) else {
-            anyhow::bail!("CrosswalkChildWindowsUnreadable");
         };
         sources.push(json!({ "child": name, "sha256": stutter_core::hash::sha256_hex(&bytes) }));
         windows.extend(rows);

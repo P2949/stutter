@@ -209,9 +209,11 @@ fn the_resident_observation_is_read_from_each_measuring_childs_own_sealed_record
                 })
             })
             .collect();
-        let windows = path.join(crate::autotune::research::resident_observer::WINDOWS_FILE);
-        std::fs::write(&windows, serde_json::to_vec(&raw).unwrap()).unwrap();
-        std::fs::set_permissions(&windows, std::fs::Permissions::from_mode(0o600)).unwrap();
+        crate::autotune::research::resident_observer::archive::rewrite_for_test(
+            &path,
+            crate::autotune::research::resident_observer::WINDOWS_FILE,
+            &raw,
+        );
     }
     assert_eq!(verify(&run).resident_summary(), Ok(()));
     // An observation that is not what its raw windows counted is refused: one more GPU sample than the runtime saw.
@@ -221,16 +223,26 @@ fn the_resident_observation_is_read_from_each_measuring_childs_own_sealed_record
         .next()
         .unwrap()
         .path();
-    let windows_path = one.join(crate::autotune::research::resident_observer::WINDOWS_FILE);
-    let original = std::fs::read(&windows_path).unwrap();
-    let mut windows: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    let original = crate::autotune::research::resident_observer::archive::rows_for_test(
+        &one,
+        crate::autotune::research::resident_observer::WINDOWS_FILE,
+    );
+    let mut windows = original.clone();
     windows[0]["gpu_samples"] = 59.into();
-    std::fs::write(&windows_path, serde_json::to_vec(&windows).unwrap()).unwrap();
+    crate::autotune::research::resident_observer::archive::rewrite_for_test(
+        &one,
+        crate::autotune::research::resident_observer::WINDOWS_FILE,
+        &windows,
+    );
     assert_eq!(
         verify(&run).resident_summary(),
         Err("ResidentObservationNotFromTheWindows")
     );
-    std::fs::write(&windows_path, original).unwrap();
+    crate::autotune::research::resident_observer::archive::rewrite_for_test(
+        &one,
+        crate::autotune::research::resident_observer::WINDOWS_FILE,
+        &original,
+    );
     assert_eq!(verify(&run).resident_summary(), Ok(()));
     // One corrupt record is named, never read as absent.
     let first = std::fs::read_dir(studies_dir(&run))

@@ -72,13 +72,19 @@ fn a_qualified_action_campaign_is_refused_when_its_measurement_or_receipts_are_a
                 .unwrap(),
             // The raw epochs a window was cut from no longer give the sealed window.
             5 => {
-                let path = dir.join(crate::autotune::research::resident_observer::WINDOWS_FILE);
-                let mut windows: serde_json::Value =
-                    serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-                for window in windows.as_array_mut().unwrap() {
+                let mut windows =
+                    crate::autotune::research::resident_observer::archive::rows_for_test(
+                        &dir,
+                        crate::autotune::research::resident_observer::WINDOWS_FILE,
+                    );
+                for window in &mut windows {
                     window["epochs"] = serde_json::json!([]);
                 }
-                rewrite(&path, &serde_json::to_vec(&windows).unwrap());
+                crate::autotune::research::resident_observer::archive::rewrite_for_test(
+                    &dir,
+                    crate::autotune::research::resident_observer::WINDOWS_FILE,
+                    &windows,
+                );
             }
             // The sealed window itself no longer matches its epochs.
             6 => {
@@ -94,18 +100,22 @@ fn a_qualified_action_campaign_is_refused_when_its_measurement_or_receipts_are_a
             )
             .unwrap(),
             8 => {
-                let path =
-                    dir.join(crate::autotune::research::resident_observer::guard_events::FILE);
-                let mut doc: serde_json::Value =
-                    serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-                for window in doc.as_array_mut().unwrap() {
+                let mut doc = crate::autotune::research::resident_observer::archive::rows_for_test(
+                    &dir,
+                    crate::autotune::research::resident_observer::guard_events::FILE,
+                );
+                for window in &mut doc {
                     for event in window["events"].as_array_mut().unwrap() {
                         if event["kind"] == "frame" {
                             event["event"]["frametime_ms"] = 99.0.into();
                         }
                     }
                 }
-                rewrite(&path, &serde_json::to_vec(&doc).unwrap());
+                crate::autotune::research::resident_observer::archive::rewrite_for_test(
+                    &dir,
+                    crate::autotune::research::resident_observer::guard_events::FILE,
+                    &doc,
+                );
             }
             _ => {
                 receipts.as_array_mut().unwrap().pop();

@@ -52,3 +52,33 @@ fn a_recorded_budget_cannot_be_rewritten_to_something_else() {
     record(&study, &evidence, uid(), 100).unwrap();
     assert!(record(&study, &evidence, uid(), 5).is_err());
 }
+
+#[test]
+fn evidence_files_are_refused_before_writing_when_the_campaign_budget_has_no_room() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let study = tmp.path().join("studies").join("0123456789abcdef");
+    std::fs::create_dir_all(&study).unwrap();
+    for path in [
+        tmp.path().to_path_buf(),
+        tmp.path().join("studies"),
+        study.clone(),
+    ] {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let open =
+        |path: &std::path::Path| File::from(crate::syscall::open_dir_no_symlinks(path).unwrap());
+    let (studies, dir) = (open(&tmp.path().join("studies")), open(&study));
+    let mut parent = crate::autotune::research::tests::intent();
+    parent.uid = crate::syscall::geteuid();
+    parent.max_evidence_bytes = 1_000;
+    let files = vec![("a.json".to_owned(), vec![b'x'; 600])];
+    ensure_room(&studies, &dir, &parent, &files).unwrap();
+    std::fs::write(study.join("a.json"), &files[0].1).unwrap();
+    std::fs::set_permissions(study.join("a.json"), std::fs::Permissions::from_mode(0o600)).unwrap();
+    // A retry of the file already written is not charged twice; another 600 bytes do not fit.
+    ensure_room(&studies, &dir, &parent, &files).unwrap();
+    let more = vec![("b.json".to_owned(), vec![b'y'; 600])];
+    let error = ensure_room(&studies, &dir, &parent, &more).unwrap_err();
+    assert!(error.is::<crate::autotune::research::report_store::EvidenceBudgetExceeded>());
+}

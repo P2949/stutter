@@ -24,8 +24,6 @@ use crate::{
 pub const FILE: &str = "resident-guard-events.json";
 /// Events kept for one attempt; past it the attempt has no cut guard facts (never a sampled subset).
 pub const MAX_EVENTS: usize = 200_000;
-/// The largest events file a study may hold.
-pub const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

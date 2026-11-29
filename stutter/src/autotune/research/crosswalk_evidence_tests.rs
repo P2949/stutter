@@ -22,9 +22,11 @@ fn study() -> Study {
     for path in [dir.path().join("studies"), child.clone()] {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
-    let windows = child.join(crate::autotune::research::resident_observer::WINDOWS_FILE);
-    std::fs::write(&windows, WINDOWS).unwrap();
-    std::fs::set_permissions(&windows, std::fs::Permissions::from_mode(0o600)).unwrap();
+    crate::autotune::research::resident_observer::archive::rewrite_for_test(
+        &child,
+        crate::autotune::research::resident_observer::WINDOWS_FILE,
+        &rows(),
+    );
     let file = std::fs::File::open(dir.path()).unwrap();
     Study {
         dir,
@@ -33,11 +35,27 @@ fn study() -> Study {
     }
 }
 
+fn rows() -> Vec<Value> {
+    serde_json::from_slice(WINDOWS).unwrap()
+}
+
+/// The manifest a child holding `rows()` publishes: what an observation names as its source.
+fn manifest() -> Vec<u8> {
+    crate::autotune::research::resident_observer::archive::encode(
+        crate::autotune::research::resident_observer::WINDOWS_FILE,
+        &rows(),
+    )
+    .unwrap()
+    .pop()
+    .unwrap()
+    .1
+}
+
 fn artifact(dossier: &str) -> Value {
     json!({
         "schema": 1, "dossier": dossier, "campaign_sha256": CAMPAIGN, "provider": "psi",
         "source_quality": "direct", "start_unix": 100, "end_unix": 200,
-        "sources": [{ "child": CHILD, "sha256": stutter_core::hash::sha256_hex(WINDOWS) }],
+        "sources": [{ "child": CHILD, "sha256": stutter_core::hash::sha256_hex(&manifest()) }],
     })
 }
 
@@ -108,15 +126,25 @@ fn an_observation_stands_only_when_its_evidence_reopens_and_matches_the_campaign
     // A child's raw windows altered after the observation was written no longer hash to what the evidence names.
     let digest = store(&study, &artifact("5.1"));
     assert!(check(&study, &record("5.1", &digest)).is_ok());
-    let windows = study
-        .dir
-        .path()
-        .join("studies")
-        .join(CHILD)
-        .join(crate::autotune::research::resident_observer::WINDOWS_FILE);
-    std::fs::write(&windows, b"[{\"attempt\":0,\"gpu_samples\":9999}]").unwrap();
+    let child = study.dir.path().join("studies").join(CHILD);
+    // One chunk altered without its manifest is refused too.
+    let chunk = child.join("resident-windows.000.json");
+    let original = std::fs::read(&chunk).unwrap();
+    std::fs::write(&chunk, b"{\"attempt\":7}").unwrap();
     assert_eq!(check(&study, &record("5.1", &digest)), Err(INVALID));
-    std::fs::write(&windows, WINDOWS).unwrap();
+    std::fs::write(&chunk, original).unwrap();
+    assert!(check(&study, &record("5.1", &digest)).is_ok());
+    crate::autotune::research::resident_observer::archive::rewrite_for_test(
+        &child,
+        crate::autotune::research::resident_observer::WINDOWS_FILE,
+        &[serde_json::json!({ "attempt": 0, "gpu_samples": 9999 })],
+    );
+    assert_eq!(check(&study, &record("5.1", &digest)), Err(INVALID));
+    crate::autotune::research::resident_observer::archive::rewrite_for_test(
+        &child,
+        crate::autotune::research::resident_observer::WINDOWS_FILE,
+        &rows(),
+    );
     // An artifact altered after the digest was named no longer hashes to it.
     let digest = store(&study, &artifact("5.1"));
     let path = study.dir.path().join(file_name(&digest));

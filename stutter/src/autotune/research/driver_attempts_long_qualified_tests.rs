@@ -73,9 +73,11 @@ fn a_long_action_study_with_its_sealed_latency_measurement_qualifies_and_replays
         .iter()
         .map(crate::autotune::research::resident_observer::window_record)
         .collect();
-    let raw_file = path.join(crate::autotune::research::resident_observer::WINDOWS_FILE);
-    std::fs::write(&raw_file, serde_json::to_vec(&raw).unwrap()).unwrap();
-    std::fs::set_permissions(&raw_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    crate::autotune::research::resident_observer::archive::rewrite_for_test(
+        &path,
+        crate::autotune::research::resident_observer::WINDOWS_FILE,
+        &raw,
+    );
     let file = path.join(action_latency::FILE);
     std::fs::write(&file, record(20_000_000, 1_500_000)).unwrap();
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -189,13 +191,9 @@ fn every_attempts_observed_window_is_kept_beside_the_study_as_raw_counters() {
         panic!("the study never ended");
     };
     assert_eq!(outcome.completed, 8);
-    let path = root
-        .path()
-        .join("studies")
-        .join(&study.study_sha256[..16])
-        .join(WINDOWS_FILE);
-    let windows: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    let windows = windows.as_array().unwrap();
+    let path = root.path().join("studies").join(&study.study_sha256[..16]);
+    let windows =
+        crate::autotune::research::resident_observer::archive::rows_for_test(&path, WINDOWS_FILE);
     assert_eq!(windows.len(), 8, "one window per attempt");
     let pids: std::collections::BTreeSet<_> =
         windows.iter().map(|w| w["pid"].as_u64().unwrap()).collect();

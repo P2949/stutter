@@ -2,6 +2,8 @@
 //! observation G3 stands on and the paired runnable-latency record G5 stands on, each derived from what the runtime
 //! counted and written only when its real verifier accepts it.
 
+use anyhow::Context;
+
 use super::{
     super::{
         child_study::{ChildStudy, Stage},
@@ -234,48 +236,22 @@ impl DriverStudyAttempts {
         if windows.is_empty() {
             return Ok(windows);
         }
-        let rows: Vec<serde_json::Value> = windows
-            .iter()
-            .map(super::super::resident_observer::window_record)
-            .collect();
+        use super::super::resident_observer::{WINDOWS_FILE, archive, guard_events, window_record};
         let studies = open_dir(&self.campaign, STUDIES_DIR)?;
         let dir = open_dir(&studies, dir_name(study))?;
-        let bytes = serde_json::to_vec_pretty(&rows)?;
-        match write_new(&dir, super::super::resident_observer::WINDOWS_FILE, &bytes) {
-            Ok(()) => {}
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) =>
-            {
-                anyhow::ensure!(
-                    super::super::report_store::read_private(
-                        &dir,
-                        super::super::resident_observer::WINDOWS_FILE,
-                        self.parent.uid
-                    )? == bytes,
-                    "resident windows not recorded: the existing windows differ"
-                );
-            }
-            Err(error) => return Err(error.context("resident windows not recorded")),
-        }
-        // The raw events behind the guard facts, beside the windows (a larger bound: they are every frame and sample).
-        let events = serde_json::to_vec(&super::super::resident_observer::guard_events::record(
-            &windows,
-        ))?;
-        match super::super::report_store::write_new_bounded(
-            &dir,
-            super::super::resident_observer::guard_events::FILE,
-            &events,
-            super::super::resident_observer::guard_events::MAX_BYTES,
-        ) {
-            Ok(()) => {}
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) => {}
-            Err(error) => return Err(error.context("resident guard events not recorded")),
-        }
+        let uid = self.parent.uid;
+        // The raw events behind the guard facts, then the windows: one bounded chunk per attempt and a digest manifest.
+        let events = guard_events::record(&windows);
+        let mut files = archive::encode(
+            guard_events::FILE,
+            events.as_array().map_or(&[][..], Vec::as_slice),
+        )?;
+        let rows: Vec<serde_json::Value> = windows.iter().map(window_record).collect();
+        files.extend(archive::encode(WINDOWS_FILE, &rows)?);
+        // The bytes are reserved in the campaign's evidence budget before any of them is written.
+        super::super::campaign_budget::ensure_room(&studies, &dir, &self.parent, &files)
+            .context("resident windows not recorded")?;
+        archive::write(&dir, uid, &files).context("resident windows not recorded")?;
         resident
             .lock()
             .map_err(|_| anyhow::anyhow!("the resident observer is poisoned"))?

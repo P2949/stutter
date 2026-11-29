@@ -303,13 +303,21 @@ pub(super) fn resident_status(
             let bytes = serde_json::to_vec(&value).map_err(|_| "ResidentObservationInvalid")?;
             super::resident_observation::verify(&bytes, processes)?;
             // And it is exactly what the attempts' own raw windows counted.
-            match study_file_state(studies, name, uid, super::resident_observer::WINDOWS_FILE) {
-                FileState::Present(windows) => {
+            let windows = crate::syscall::openat_dir_nofollow(studies.as_fd(), name)
+                .ok()
+                .and_then(|dir| {
+                    super::resident_observer::archive::read_array(
+                        &File::from(dir),
+                        super::resident_observer::WINDOWS_FILE,
+                        uid,
+                    )
+                    .ok()
+                });
+            match windows {
+                Some(windows) => {
                     super::resident_observation::matches_windows(&bytes, &windows, processes)
                 }
-                FileState::Absent | FileState::Invalid => {
-                    Err("ResidentObservationNotFromTheWindows")
-                }
+                None => Err("ResidentObservationNotFromTheWindows"),
             }
         }
     }
