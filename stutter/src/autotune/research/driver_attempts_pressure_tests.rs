@@ -272,3 +272,25 @@ fn a_finished_control_is_sealed_from_the_games_epochs_and_the_verdicts_readers_a
     );
     assert_eq!(pressure_control::replay(&campaign, &parent), Ok(()));
 }
+
+/// The gate the controller asks is closed for the whole untreated attempt and the loaded attempt's baseline, and opens
+/// only while the campaign's load runs.
+#[test]
+fn the_gate_permits_the_action_only_while_the_campaigns_load_runs() {
+    use crate::autotune::research::action_gate::ActionGate;
+    let mut rig = rig();
+    let study = rig.study.clone();
+    let gate: crate::autotune::research::action_gate::SharedActionGate =
+        Arc::new(Mutex::new(ActionGate::unarmed(Box::new(|| Some(0)))));
+    rig.attempts.gate = Some(gate.clone());
+    rig.attempts.treatment_study = true;
+    let permitted = |rig: &mut Rig, now: u64, treatment: Treatment| {
+        rig.seen.lock().unwrap().treatment = Some(treatment);
+        rig.attempts.tick_pressure(&study, now, true);
+        rig.attempts.arm_gate_for(&study);
+        gate.lock().unwrap().permit(Some(ACTION), target(), now)
+    };
+    assert!(!permitted(&mut rig, 100, Treatment::Off));
+    assert!(!permitted(&mut rig, 1_000, Treatment::On), "baseline");
+    assert!(permitted(&mut rig, 1_060, Treatment::On), "under load");
+}
