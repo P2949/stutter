@@ -82,6 +82,10 @@ pub fn window_problem(window: &ReplayWindow) -> Option<String> {
     signals.runnable_latency_unavailable_reason
 }
 
+/// Why a claimed improvement is not accepted when the histogram's buckets cannot show it.
+pub const BELOW_RESOLUTION: &str =
+    "the runnable histogram's resolution cannot show the claimed improvement";
+
 /// The production comparison of the candidate (action on) against the baseline (action off). An improvement is
 /// reported only when it survives the histogram's resolution: the candidate's bound must already clear the
 /// frozen improvement from the *bottom* of the baseline's bucket, else the measurement cannot support the claim.
@@ -107,8 +111,7 @@ pub fn replay_pair(baseline: &ReplayWindow, candidate: &ReplayWindow) -> Experim
             .is_some_and(|(floor, upper)| (upper as f64) <= floor as f64 * required);
         if !certain {
             return ExperimentResult::Inconclusive {
-                reason: "the runnable histogram's resolution cannot show the claimed improvement"
-                    .to_owned(),
+                reason: BELOW_RESOLUTION.to_owned(),
             };
         }
     }

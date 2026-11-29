@@ -22,7 +22,7 @@ use crate::{
         comparison::ExperimentResult,
         objective::{
             ObjectiveSignals, WITHIN_THRESHOLDS,
-            runnable_replay::{ReplayWindow, replay_pair, window_problem},
+            runnable_replay::{BELOW_RESOLUTION, ReplayWindow, replay_pair, window_problem},
         },
     },
     metrics::LatencyHistogramBucket,
@@ -288,7 +288,7 @@ pub fn verify(
             ExperimentResult::Improved { .. } => (&mut improved, "improved"),
             ExperimentResult::Regressed { .. } => (&mut regressed, "regressed"),
             // The comparison ran on a valid population but its histogram cannot show the change claimed.
-            ExperimentResult::Inconclusive { reason } if reason.contains("resolution") => {
+            ExperimentResult::Inconclusive { reason } if reason == BELOW_RESOLUTION => {
                 (&mut unresolved, "unresolved")
             }
             ExperimentResult::Inconclusive { reason } if reason.contains(WITHIN_THRESHOLDS) => {
