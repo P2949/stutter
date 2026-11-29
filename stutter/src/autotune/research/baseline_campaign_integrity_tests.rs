@@ -205,7 +205,7 @@ fn the_resident_observation_is_read_from_each_measuring_childs_own_sealed_record
                     "histogram": [{ "upper_bound_ns": null, "count": 5 }], "max_ns": 1,
                     "lost_events": 0, "invalid_intervals": 0, "target_changed": false,
                     "cpu_samples": 60, "gpu_samples": 60, "psi_samples": 60, "unattributed_intervals": 0,
-                    "gpu_devices": ["renderD128"], "gpu_unidentified": 0,
+                    "gpu_devices": ["renderD128"], "gpu_unidentified": 0, "renderer_nodes": ["renderD128"],
                 })
             })
             .collect();

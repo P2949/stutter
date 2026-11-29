@@ -137,7 +137,9 @@ pub fn matches_windows(
             && (counted("gpu_unidentified")? != 0
                 || window["gpu_devices"]
                     .as_array()
-                    .is_none_or(|d| d.len() != 1))
+                    .is_none_or(|d| d.len() != 1)
+                // And that device is the one the game itself held open to render.
+                || window["renderer_nodes"] != window["gpu_devices"])
         {
             return Err("ResidentObservationGpuNotIdentified");
         }

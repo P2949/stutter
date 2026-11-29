@@ -158,3 +158,7 @@ Not done, with the reason, so the next pass starts from the right place:
   held; a receipt without that window yields no comparison. An interval population counts only when it lies wholly inside the stretch (the previous stamp inside, its own not past the
   end), so straddling ones are left out. Not done: the baseline window the controller used, source start times (the
   previous stamp stands in, in whole seconds), and preserving the live comparison itself.
+- P1.3, partly: the renderer binding now needs the one GPU every sample named to be exactly the render device the game
+  process itself held open (read from its descriptor links); the replay refuses a window that does not show it. Not done:
+  renderer authentication for long sessions without the telemetry receipt, owner-policy values bound per attempt, and
+  confirmation on a real run that the game process (not a helper) holds the render node.

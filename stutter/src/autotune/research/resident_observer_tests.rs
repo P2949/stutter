@@ -464,3 +464,44 @@ fn unread_pressure_and_an_unnamed_or_second_gpu_are_not_counted_as_evidence() {
         );
     }
 }
+
+/// One named GPU is the renderer only when the game itself held that device open.
+#[test]
+fn a_gpu_the_game_did_not_open_is_not_its_renderer() {
+    for nodes in [
+        &[][..],
+        &["renderD129"][..],
+        &["renderD128", "renderD129"][..],
+    ] {
+        let mut observer = ResidentObserver::default().with_render_nodes(nodes);
+        observer.arm(target(), Some(0), 1_010);
+        observer.observe_intervals(&[interval(4242, TaskClass::Game, 100, 500_000)], 0);
+        observer.observe_gpu(&crate::recorder::GpuSample {
+            render_node: Some("renderD128".into()),
+            ..Default::default()
+        });
+        assert!(
+            !observer.freeze(1_090).remove(0).gpu_identified(),
+            "{nodes:?}"
+        );
+    }
+}
+
+#[test]
+fn render_nodes_are_read_from_the_process_descriptor_links() {
+    let root = tempfile::tempdir().unwrap();
+    let fd = root.path().join("proc/77/fd");
+    std::fs::create_dir_all(&fd).unwrap();
+    for (name, target) in [
+        ("0", "/dev/null"),
+        ("3", "/dev/dri/renderD128"),
+        ("4", "/dev/dri/card1"),
+        ("5", "/tmp/renderD200"),
+        ("6", "/dev/dri/renderD128"),
+    ] {
+        std::os::unix::fs::symlink(target, fd.join(name)).unwrap();
+    }
+    let nodes =
+        crate::autotune::research::resident_observer::host_probe::render_nodes(root.path(), 77);
+    assert_eq!(nodes.into_iter().collect::<Vec<_>>(), ["renderD128"]);
+}

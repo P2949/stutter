@@ -103,3 +103,18 @@ pub fn readings(root: &Path) -> HostReadings {
 #[cfg(test)]
 #[path = "host_probe_tests.rs"]
 mod tests;
+
+/// The DRM render nodes the process holds open (`renderD128`, ...), from its descriptor links under `root`: the device
+/// the game can render on, read from the kernel and not from any sampler.
+pub fn render_nodes(root: &std::path::Path, pid: u32) -> std::collections::BTreeSet<String> {
+    let Ok(entries) = std::fs::read_dir(root.join(format!("proc/{pid}/fd"))) else {
+        return Default::default();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| std::fs::read_link(entry.path()).ok())
+        .filter(|target| target.parent() == Some(std::path::Path::new("/dev/dri")))
+        .filter_map(|target| target.file_name()?.to_str().map(str::to_owned))
+        .filter(|name| name.starts_with("renderD"))
+        .collect()
+}

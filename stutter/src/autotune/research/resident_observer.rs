@@ -60,6 +60,8 @@ pub struct AttemptResident {
     /// The render devices the GPU samples named, and the samples that named none.
     pub gpu_devices: std::collections::BTreeSet<String>,
     pub gpu_unidentified: u64,
+    /// The render devices the game process itself held open.
+    pub renderer_nodes: std::collections::BTreeSet<String>,
     /// Looks at the host (one per interval the game was seen in) that showed each fact the crosswalk observes.
     pub host_samples: std::collections::BTreeMap<String, u64>,
     /// One epoch per interval event of the target, so the stretch while an action was held can be cut out exactly.
@@ -86,9 +88,11 @@ pub struct AttemptResident {
 }
 
 impl AttemptResident {
-    /// Every GPU sample named a device, and all named the same one.
+    /// Every GPU sample named one and the same device, and it is the one render device the game itself held open.
     pub fn gpu_identified(&self) -> bool {
-        self.gpu_unidentified == 0 && (self.gpu_samples == 0 || self.gpu_devices.len() == 1)
+        self.gpu_unidentified == 0
+            && (self.gpu_samples == 0
+                || (self.gpu_devices.len() == 1 && self.renderer_nodes == self.gpu_devices))
     }
 
     /// Events in the merged population.
@@ -118,6 +122,7 @@ struct Running {
     psi: u64,
     gpu_devices: std::collections::BTreeSet<String>,
     gpu_unidentified: u64,
+    renderer_nodes: std::collections::BTreeSet<String>,
     host: std::collections::BTreeMap<String, u64>,
     unattributed: u64,
     guard_events: Vec<GuardEvent>,
@@ -133,6 +138,7 @@ struct Running {
 #[derive(Debug, Default)]
 pub struct ResidentObserver {
     running: Option<Running>,
+    game_render_nodes: RenderNodes,
     finished: Vec<AttemptResident>,
     /// The clock that stamps an epoch (unix seconds); the system clock unless a test sets another.
     clock: Option<fn() -> u64>,
@@ -173,6 +179,7 @@ impl ResidentObserver {
             psi: 0,
             gpu_devices: std::collections::BTreeSet::new(),
             gpu_unidentified: 0,
+            renderer_nodes: std::collections::BTreeSet::new(),
             host: std::collections::BTreeMap::new(),
             unattributed: 0,
             epochs: Vec::new(),
@@ -199,6 +206,12 @@ impl ResidentObserver {
     /// A root for the host's files, where `/` is not the host the caller means.
     pub fn with_host_root(mut self, root: std::path::PathBuf) -> Self {
         self.host_root = Some(root);
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_render_nodes(mut self, nodes: &[&str]) -> Self {
+        self.game_render_nodes.fixed = Some(nodes.iter().map(|n| (*n).to_owned()).collect());
         self
     }
 
@@ -288,6 +301,10 @@ impl ResidentObserver {
             {
                 running.target_changed = true;
             }
+            running.renderer_nodes.extend(
+                self.game_render_nodes
+                    .of(self.host_root.as_deref(), running.target.pid.as_u32()),
+            );
             let host = host_probe::readings(
                 self.host_root
                     .as_deref()
@@ -489,6 +506,7 @@ impl ResidentObserver {
                 psi_samples: running.psi,
                 gpu_devices: running.gpu_devices,
                 gpu_unidentified: running.gpu_unidentified,
+                renderer_nodes: running.renderer_nodes,
                 host_samples: running.host,
                 epochs: running.epochs,
                 epochs_truncated: running.epochs_truncated,
@@ -552,6 +570,28 @@ fn unix_now() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
+/// Where the game's open render devices are read from.
+#[derive(Debug, Default)]
+pub struct RenderNodes {
+    /// A test's stand-in answer, where no process of the fixture's pid exists.
+    #[cfg(test)]
+    pub(crate) fixed: Option<std::collections::BTreeSet<String>>,
+}
+
+impl RenderNodes {
+    fn of(&self, root: Option<&std::path::Path>, pid: u32) -> std::collections::BTreeSet<String> {
+        // Fixture observers have synthetic pids: they hold the fixtures' one render node unless a test says otherwise.
+        #[cfg(test)]
+        if root.is_none() {
+            return self
+                .fixed
+                .clone()
+                .unwrap_or_else(|| ["renderD128".to_owned()].into());
+        }
+        host_probe::render_nodes(root.unwrap_or(std::path::Path::new("/")), pid)
+    }
+}
+
 /// The unified-hierarchy cgroup of a process from its own `/proc/<pid>/cgroup`, empty when it cannot be read.
 fn cgroup_of(pid: u32) -> String {
     std::fs::read_to_string(format!("/proc/{pid}/cgroup"))
@@ -577,7 +617,7 @@ pub fn window_record(window: &AttemptResident) -> serde_json::Value {
         "target_changed": window.target_changed,
         "epochs": window.epochs, "epochs_truncated": window.epochs_truncated,
         "cpu_samples": window.cpu_samples, "gpu_samples": window.gpu_samples, "cpu_freq_samples": window.cpu_freq_samples,
-        "psi_samples": window.psi_samples, "gpu_devices": window.gpu_devices, "gpu_unidentified": window.gpu_unidentified, "unattributed_intervals": window.unattributed_intervals, "evaluations": window.evaluations,
+        "psi_samples": window.psi_samples, "gpu_devices": window.gpu_devices, "gpu_unidentified": window.gpu_unidentified, "renderer_nodes": window.renderer_nodes, "unattributed_intervals": window.unattributed_intervals, "evaluations": window.evaluations,
         "denied_evaluations": window.denied_evaluations,
         "affinity_candidates": window.affinity_candidates, "cgroup_candidates": window.cgroup_candidates,
         "guards": window.guards.map(|g| serde_json::json!({
