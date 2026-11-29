@@ -343,14 +343,40 @@ impl ChildLedger {
 
     /// The least time the mandatory studies still undecided (other than `except`) can take: what an optional study
     /// must leave untouched.
+    /// The action study the campaign still needs for its supported-action gate: none once any action study qualified,
+    /// otherwise the cheapest undecided one. Further action studies and the feature studies stay optional.
+    pub fn required_action(&self, facts: super::driver_attempts::TimeFacts) -> Option<&str> {
+        let actions = || {
+            self.plan
+                .iter()
+                .filter(|study| matches!(study.stage, Stage::Action(_)))
+        };
+        if actions().any(|study| {
+            matches!(
+                self.results.get(&study.study_sha256),
+                Some((StudyResult::Qualified, _))
+            )
+        }) {
+            return None;
+        }
+        actions()
+            .filter(|study| !self.results.contains_key(&study.study_sha256))
+            .min_by_key(|study| study.least_seconds(facts))
+            .map(|study| study.study_sha256.as_str())
+    }
+
     pub fn undecided_mandatory_floor(
         &self,
         except: &str,
         facts: super::driver_attempts::TimeFacts,
     ) -> u64 {
+        let required = self.required_action(facts);
         self.plan
             .iter()
-            .filter(|study| study.is_mandatory() && study.study_sha256 != except)
+            .filter(|study| {
+                (study.is_mandatory() || required == Some(study.study_sha256.as_str()))
+                    && study.study_sha256 != except
+            })
             .filter(|study| !self.results.contains_key(&study.study_sha256))
             .map(|study| study.least_seconds(facts))
             .fold(0u64, u64::saturating_add)

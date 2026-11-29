@@ -341,7 +341,7 @@ fn authorized_attempt_limit_is_enforced_on_write_and_replay() {
 /// What an optional study must leave untouched is the least time of the mandatory studies still undecided: it shrinks
 /// as the funnel decides them, never includes an optional study, and excludes the study being considered.
 #[test]
-fn the_mandatory_floor_shrinks_as_the_funnel_decides_its_studies_and_never_counts_optional_ones() {
+fn the_mandatory_floor_counts_one_required_action_and_shrinks_as_studies_are_decided() {
     use crate::autotune::research::driver_attempts::TimeFacts;
     let facts = TimeFacts {
         remaining: u64::MAX / 2,
@@ -353,9 +353,11 @@ fn the_mandatory_floor_shrinks_as_the_funnel_decides_its_studies_and_never_count
     let (_root, handle) = dir();
     let plan = studies();
     let mut ledger = ChildLedger::open(handle, crate::syscall::geteuid(), plan.clone()).unwrap();
+    let required = ledger.required_action(facts).map(str::to_owned);
+    assert!(required.is_some(), "one action study is required");
     let all: u64 = plan
         .iter()
-        .filter(|s| s.is_mandatory())
+        .filter(|s| s.is_mandatory() || Some(&s.study_sha256) == required.as_ref())
         .map(|s| s.least_seconds(facts))
         .sum();
     assert!(

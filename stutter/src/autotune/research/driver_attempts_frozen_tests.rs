@@ -200,23 +200,34 @@ fn an_optional_study_is_deferred_when_its_worst_case_would_consume_the_mandatory
     assert!(!would_consume_the_mandatory_reserve(
         action,
         facts(needed),
-        floor
+        floor,
+        false
     ));
     assert!(would_consume_the_mandatory_reserve(
         action,
         facts(needed - 1),
-        floor
+        floor,
+        false
+    ));
+    // The one action study the supported-action gate needs is never refused by the reserve.
+    assert!(!would_consume_the_mandatory_reserve(
+        action,
+        facts(needed - 1),
+        floor,
+        true
     ));
     // With no mandatory work left the reserve is only the terminal verification.
     assert!(!would_consume_the_mandatory_reserve(
         action,
         facts(worst + TERMINAL_RESERVE_SECONDS),
-        0
+        0,
+        false
     ));
     // Mandatory work is never refused by the reserve, however little time is left.
     assert!(!would_consume_the_mandatory_reserve(
         mandatory,
         facts(1),
-        floor
+        floor,
+        false
     ));
 }

@@ -354,9 +354,14 @@ impl FunnelDriver {
             Err(code) => return Ok(Step::Halted(code)),
         };
         let (blocker, selection) = (self.blocker, self.selection.as_ref());
-        // Only an optional study is ever refused by the reserve, and an optional study is not part of the mandatory sum,
+        // Only an optional study is ever refused by the reserve, and an optional study is not part of the required sum,
         // so one floor taken before the step serves every study the step considers.
         let mandatory_floor = self.runner.ledger().undecided_mandatory_floor("", facts);
+        let required = self
+            .runner
+            .ledger()
+            .required_action(facts)
+            .map(str::to_owned);
         let combined = |study: &ChildStudy| {
             blocker(study)
                 .or_else(|| selection.and_then(|select| select(study)))
@@ -372,6 +377,7 @@ impl FunnelDriver {
                         study,
                         facts,
                         mandatory_floor,
+                        required.as_deref() == Some(study.study_sha256.as_str()),
                     )
                     .then_some("DeferredMandatoryReserve")
                 })

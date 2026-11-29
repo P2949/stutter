@@ -449,8 +449,9 @@ impl ChildStudy {
 pub(crate) const TERMINAL_RESERVE_SECONDS: u64 = 600;
 
 impl ChildStudy {
-    /// Whether the study is part of the campaign's mandatory funnel. The action and feature studies are optional
-    /// experiments: they are deferred, never allowed to take the time the mandatory work still needs.
+    /// Whether the study is part of the campaign's baseline funnel. Action and feature studies are not, though the ledger
+    /// reserves one action study for the supported-action gate (`required_action`); the rest are deferred rather than
+    /// allowed to take the time the required work still needs.
     pub(crate) fn is_mandatory(&self) -> bool {
         !matches!(self.stage, Stage::Action(_) | Stage::Feature(_))
     }
@@ -477,14 +478,17 @@ impl ChildStudy {
 }
 
 /// Whether admitting `study` would consume the time the still-undecided mandatory studies and the terminal work need.
-/// Only an optional study is ever refused here: mandatory work runs whenever it is not impossible. An optional study's
-/// worst case must fit beside the least the mandatory remainder and the terminal reserve need.
+/// Only an optional study is ever refused here: mandatory work, including the one action study the supported-action gate
+/// needs (`required`), runs whenever it is not impossible. An optional study's worst case must fit beside the least the
+/// mandatory remainder and the terminal reserve need.
 pub(crate) fn would_consume_the_mandatory_reserve(
     study: &ChildStudy,
     facts: super::driver_attempts::TimeFacts,
     mandatory_floor: u64,
+    required: bool,
 ) -> bool {
-    !study.is_mandatory()
+    !required
+        && !study.is_mandatory()
         && study
             .worst_case_seconds(facts)
             .saturating_add(mandatory_floor)
