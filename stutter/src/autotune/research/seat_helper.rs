@@ -8,7 +8,7 @@
 //!   key a route may use); anything else stops it;
 //! * it tracks every key it holds down, and on end of stream, a refused event or a failed injection it releases every one
 //!   of them, so the session never ends with a key stuck down, and it says whether every release was accepted;
-//! * it acknowledges each key transition it injected, so the sender knows a write was delivered and not merely read.
+//! * it acknowledges each key transition it injected, by number, so the sender knows a write was delivered and not merely read.
 
 use std::{
     collections::BTreeSet,
@@ -18,7 +18,7 @@ use std::{
 use super::{
     EVENT_BYTES, Key,
     isolated_seat::IsolatedSeat,
-    seat_socket_sink::{ACK, decode},
+    seat_socket_sink::{ack, decode},
 };
 
 /// Whatever turns a key transition into a real key event in the isolated session.
@@ -113,8 +113,13 @@ impl<I: Injector> SeatHelper<I> {
                     self.held.remove(&key.code());
                 }
                 injected += 1;
-                // Acknowledged only after the transition was injected.
-                if acks.write_all(&[ACK]).and_then(|()| acks.flush()).is_err() {
+                // Acknowledged only after the transition was injected, under its number on this connection.
+                let sequence = u32::try_from(injected).unwrap_or(u32::MAX);
+                if acks
+                    .write_all(&ack(sequence))
+                    .and_then(|()| acks.flush())
+                    .is_err()
+                {
                     stopped = Some("SinkAckFailed");
                     break 'stream;
                 }

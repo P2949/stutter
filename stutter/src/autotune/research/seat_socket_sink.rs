@@ -4,7 +4,9 @@
 //! events to a helper that runs inside that session: it connects only to a Unix socket whose path, owner and mode are
 //! right and whose kernel-recorded peer is the expected user, names the display the helper's device is bound to
 //! (`BoundSink`, so `IsolatedSink` refuses it unless that is the attested seat), writes whole events with a bounded
-//! timeout, and reports a failed write rather than dropping it (the route then fails instead of passing as clean).
+//! timeout, and reports a failed write rather than dropping it (the route then fails instead of passing as clean). Each
+//! acknowledgement names the transition it is for. A delivery that cannot be proven ends the connection: nothing more is
+//! sent over a stream whose two sides may disagree, and the helper releases what it holds when the stream ends.
 
 use std::{
     io::Write,
@@ -21,14 +23,28 @@ use super::{EVENT_BYTES, EventSink, isolated_seat::BoundSink};
 /// A write that takes longer than this is a failed delivery, and so is an acknowledgement that does not come in time.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// What the helper sends back for each key transition it injected. A write is delivered only when every transition in it
-/// was acknowledged: a helper that read the bytes and injected nothing, or went away, is a failed delivery.
-pub const ACK: u8 = 0x06;
+/// The first byte of what the helper sends back for each key transition it injected. A write is delivered only when every
+/// transition in it was acknowledged: a helper that read the bytes and injected nothing, or went away, is a failed
+/// delivery.
+const ACK: u8 = 0x06;
+
+/// An acknowledgement: `ACK`, then the number of the transition on this connection, counting from one.
+pub const ACK_BYTES: usize = 5;
+
+/// The acknowledgement of the connection's `sequence`th transition.
+pub fn ack(sequence: u32) -> [u8; ACK_BYTES] {
+    let [a, b, c, d] = sequence.to_le_bytes();
+    [ACK, a, b, c, d]
+}
 
 /// Events carried to the helper in the isolated session.
 pub struct SeatSocketSink {
     stream: UnixStream,
     display: String,
+    /// Transitions sent on this connection.
+    sent: u32,
+    /// A delivery could not be proven: the connection is over.
+    terminated: bool,
 }
 
 impl SeatSocketSink {
@@ -61,6 +77,8 @@ impl SeatSocketSink {
         Ok(Self {
             stream,
             display: display.to_owned(),
+            sent: 0,
+            terminated: false,
         })
     }
 }
@@ -71,16 +89,34 @@ impl EventSink for SeatSocketSink {
         if events.is_empty() || !events.len().is_multiple_of(EVENT_BYTES) {
             return Err("SinkEventsNotWhole");
         }
+        if self.terminated {
+            return Err("SinkTransactionTerminated");
+        }
+        let delivered = self.deliver(events);
+        if delivered.is_err() {
+            self.terminated = true;
+            // The helper sees the end of the stream and releases every key it holds.
+            let _ = self.stream.shutdown(std::net::Shutdown::Both);
+        }
+        delivered
+    }
+}
+
+impl SeatSocketSink {
+    fn deliver(&mut self, events: &[u8]) -> Result<(), &'static str> {
         self.stream
             .write_all(events)
             .and_then(|()| self.stream.flush())
             .map_err(|_| "SinkWriteFailed")?;
         // One acknowledgement per key transition (a key event and its report): the helper says it injected each.
-        let mut acks = vec![0u8; events.len() / (2 * EVENT_BYTES)];
-        std::io::Read::read_exact(&mut self.stream, &mut acks)
-            .map_err(|_| "SinkDeliveryUnacknowledged")?;
-        if acks.iter().any(|byte| *byte != ACK) {
-            return Err("SinkDeliveryUnacknowledged");
+        for _ in 0..events.len() / (2 * EVENT_BYTES) {
+            self.sent = self.sent.checked_add(1).ok_or("SinkWriteFailed")?;
+            let mut answer = [0u8; ACK_BYTES];
+            std::io::Read::read_exact(&mut self.stream, &mut answer)
+                .map_err(|_| "SinkDeliveryUnacknowledged")?;
+            if answer != ack(self.sent) {
+                return Err("SinkDeliveryUnacknowledged");
+            }
         }
         Ok(())
     }

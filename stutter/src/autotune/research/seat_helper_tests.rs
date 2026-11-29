@@ -155,7 +155,7 @@ fn the_helper_acknowledges_exactly_the_transitions_it_injected() {
     assert_eq!((served.injected, served.stopped), (3, None));
     assert_eq!(
         acks,
-        [super::super::seat_socket_sink::ACK; 3],
+        [1, 2, 3].map(super::super::seat_socket_sink::ack).concat(),
         "one acknowledgement per injected transition"
     );
     // A transition the device refuses is not acknowledged.

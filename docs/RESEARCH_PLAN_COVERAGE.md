@@ -193,3 +193,7 @@ Not done, with the reason, so the next pass starts from the right place:
   transactions are evicted when full), the replay requires one action, process and token throughout, no fault and
   nothing after the verified end, and the two archived accounts are written and read under a 1 MiB bound (the 64 KiB
   record bound would not have held a study's worth).
+- Section 3, delivery acknowledgements: each acknowledgement names its transition's number on the connection; any
+  delivery that cannot be proven terminates the connection (nothing more is sent) and the helper releases its held keys
+  at the end of the stream. Not done: authenticating the helper's pid, start time, executable and session, and focus
+  enforced at injection.

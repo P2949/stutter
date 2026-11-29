@@ -11,7 +11,7 @@ use super::*;
 use crate::autotune::research::{
     long_receipt::{LongProgress, LongSessionDriver},
     long_session::LongWorkUnit,
-    scripted_input::{EVENT_BYTES, seat_socket_sink::ACK},
+    scripted_input::{EVENT_BYTES, seat_socket_sink::ack},
 };
 
 fn uid() -> u32 {
@@ -99,9 +99,11 @@ impl Rig {
             if let Ok((mut stream, _)) = listener.accept() {
                 // Each key transition is acknowledged, as the real helper does after injecting it.
                 let mut record = [0u8; 2 * EVENT_BYTES];
+                let mut count = 0;
                 while stream.read_exact(&mut record).is_ok() {
                     received.extend_from_slice(&record);
-                    if stream.write_all(&[ACK]).is_err() {
+                    count += 1;
+                    if stream.write_all(&ack(count)).is_err() {
                         break;
                     }
                 }

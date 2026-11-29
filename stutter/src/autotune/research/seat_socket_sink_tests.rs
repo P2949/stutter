@@ -1,5 +1,5 @@
 use std::{
-    io::Read,
+    io::{Read, Write},
     os::unix::{fs::PermissionsExt, net::UnixListener},
 };
 
@@ -92,9 +92,11 @@ fn a_route_reaches_the_helper_only_through_an_attested_seat_whole_and_a_dead_hel
     let helper = std::thread::spawn(move || {
         let mut received = Vec::new();
         let mut record = [0u8; 2 * EVENT_BYTES];
+        let mut count = 0;
         while helper.read_exact(&mut record).is_ok() {
             received.extend_from_slice(&record);
-            if helper.write_all(&[ACK]).is_err() {
+            count += 1;
+            if helper.write_all(&ack(count)).is_err() {
                 break;
             }
         }
@@ -192,4 +194,34 @@ fn the_helper_decodes_exactly_what_a_route_may_send_and_refuses_everything_else(
     let mut no_sync = encode_key(Key::W, true);
     no_sync[16 + EVENT_BYTES..18 + EVENT_BYTES].copy_from_slice(&1u16.to_le_bytes());
     assert_eq!(decode(&no_sync), Err("SinkEventRefused"));
+}
+
+/// An acknowledgement for another transition means the two sides disagree about the stream: the connection ends, the
+/// helper sees it end, and nothing more is sent.
+#[test]
+fn a_wrong_or_stale_acknowledgement_terminates_the_connection() {
+    use crate::autotune::research::scripted_input::encode_key;
+    let dir = tempfile::tempdir().unwrap();
+    let (path, listener) = socket(&dir, 0o600);
+    let mut sink = SeatSocketSink::connect(&path, crate::syscall::geteuid(), "wayland-77").unwrap();
+    let (mut helper, _) = listener.accept().unwrap();
+    let helper = std::thread::spawn(move || {
+        let mut record = [0u8; 2 * EVENT_BYTES];
+        helper.read_exact(&mut record).unwrap();
+        helper.write_all(&ack(1)).unwrap();
+        helper.read_exact(&mut record).unwrap();
+        // The first acknowledgement again, as a stale one would read.
+        helper.write_all(&ack(1)).unwrap();
+        let mut rest = Vec::new();
+        let _ = helper.read_to_end(&mut rest);
+        rest
+    });
+    let press = encode_key(Key::W, true);
+    assert_eq!(sink.write(&press), Ok(()));
+    assert_eq!(
+        sink.write(&encode_key(Key::W, false)),
+        Err("SinkDeliveryUnacknowledged")
+    );
+    assert_eq!(sink.write(&press), Err("SinkTransactionTerminated"));
+    assert!(helper.join().unwrap().is_empty(), "nothing more was sent");
 }
