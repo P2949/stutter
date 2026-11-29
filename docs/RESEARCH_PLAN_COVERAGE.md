@@ -162,3 +162,7 @@ Not done, with the reason, so the next pass starts from the right place:
   process itself held open (read from its descriptor links); the replay refuses a window that does not show it. Not done:
   renderer authentication for long sessions without the telemetry receipt, owner-policy values bound per attempt, and
   confirmation on a real run that the game process (not a helper) holds the render node.
+- P1.1, further: the campaign's load is now separate worker processes (`stutter research load-worker`), each recorded by
+  pid, start time, allowed CPUs and cgroup, killed and reaped on stop or drop, ending at its deadline or when the campaign
+  is no longer its parent; a record without identified workers does not count as owned. Not done: placing them in a
+  delegated cgroup of their own with controlled CPU competition, and the production `PressureStage` and scheduling.

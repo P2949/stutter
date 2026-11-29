@@ -47,6 +47,17 @@ fn good() -> PressureControlEvidence {
             start_ticks: 99,
             uid: 1_000,
             workers: 2,
+            processes: [4_300u32, 4_301]
+                .into_iter()
+                .map(
+                    |pid| crate::autotune::research::pressure_control::owned_load::LoadProcess {
+                        pid: stutter_core::ids::Pid::new(pid),
+                        start_ticks: 100,
+                        cpus_allowed: "0-11".into(),
+                        cgroup: "/app.slice".into(),
+                    },
+                )
+                .collect(),
             started_unix: 1_000,
             stopped_unix: 1_300,
             all_joined: true,
@@ -233,4 +244,19 @@ fn a_sparse_baseline_is_too_few_events_even_when_the_loaded_population_is_large(
         crate::autotune::research::pressure_control::attested(&receipt, &me, receipt.captured_unix),
         Err("PressureControlTooFewEvents")
     );
+}
+
+/// A load whose workers are not identified processes of their own cannot stand as the campaign's.
+#[test]
+fn a_load_without_identified_worker_processes_is_not_owned() {
+    for edit in [
+        (|e: &mut PressureControlEvidence| e.load.processes.clear()) as fn(&mut _),
+        |e| e.load.processes[0].pid = e.load.pid,
+        |e| e.load.processes[1].start_ticks = 0,
+    ] {
+        let mut evidence = good();
+        edit(&mut evidence);
+        let receipt = reconstruct(&evidence).unwrap();
+        assert!(!receipt.load_owned_by_campaign);
+    }
 }

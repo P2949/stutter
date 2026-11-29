@@ -39,6 +39,11 @@ pub enum ResearchClientAction {
         intent: PathBuf,
         study_root: PathBuf,
     },
+    /// One worker of the campaign's own bounded load.
+    LoadWorker {
+        seconds: u64,
+        parent: u32,
+    },
     /// Print the definition digest and duration a long work unit must carry for a session file. Read-only and local.
     SessionDefinition {
         session_file: PathBuf,
@@ -205,6 +210,9 @@ fn request(action: ResearchClientAction, uid: u32) -> anyhow::Result<ResearchReq
         ResearchClientAction::FreezeColdArms { .. } => {
             anyhow::bail!("freeze-cold-arms does not use the resident socket")
         }
+        ResearchClientAction::LoadWorker { .. } => {
+            anyhow::bail!("a load worker does not use the resident socket")
+        }
         ResearchClientAction::SessionDefinition { .. } => {
             anyhow::bail!("session-definition does not use the resident socket")
         }
@@ -348,6 +356,10 @@ pub async fn run(input: ResearchClientInput) -> anyhow::Result<()> {
             physical_cases.as_deref(),
             uid,
         );
+    }
+    if let ResearchClientAction::LoadWorker { seconds, parent } = input.action {
+        crate::autotune::research::pressure_control::owned_load::run_worker(seconds, parent);
+        return Ok(());
     }
     if let ResearchClientAction::SessionDefinition { session_file } = &input.action {
         let authorization =

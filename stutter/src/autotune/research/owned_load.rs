@@ -1,54 +1,103 @@
-//! The bounded CPU load the owned-pressure control applies (PLAN G5). It is the campaign's own: started by the
-//! campaign inside its own process, bounded in size and in time, stopped by the campaign (or by its own deadline if the
-//! campaign never does), and joined, so the record says the load ended and every thread of it was accounted for. It never
-//! touches another process, a device or a file. It is a fixture workload: it exists only so the controller can be shown to
-//! act when pressure does exist, and nothing here decides whether it should run.
+//! The bounded CPU load the owned-pressure control applies (PLAN G5). It is the campaign's own: separate worker
+//! processes the campaign starts, bounded in number and time, each identified by pid and start time with the CPUs and
+//! cgroup it ran in, and killed and reaped when the campaign stops (or drops) it. A worker also ends by itself at its
+//! deadline, and as soon as the campaign process that started it is gone. It never touches another process, a device or
+//! a file, and nothing here decides whether it should run.
 
 use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
-    },
-    thread::JoinHandle,
+    path::Path,
+    process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
 
-/// The most worker threads a control may run: a load is meant to press the scheduler, never to starve the machine.
+/// The most worker processes a control may run: a load is meant to press the scheduler, never to starve the machine.
 pub const MAX_WORKERS: usize = 4;
-/// The longest a control's load may run before its own deadline stops it.
+/// The longest a control's load may run before its workers stop themselves.
 pub const MAX_SECONDS: u64 = 300;
+
+/// One worker process as the kernel showed it when it started.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoadProcess {
+    pub pid: stutter_core::ids::Pid,
+    pub start_ticks: u64,
+    /// `Cpus_allowed_list`, the CPUs it could be placed on.
+    pub cpus_allowed: String,
+    /// Its unified-hierarchy cgroup.
+    pub cgroup: String,
+}
 
 /// What a finished load says of itself.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LoadRecord {
-    /// The process the load ran in (the campaign's own) and its start time.
+    /// The campaign process that started the workers, and its start time.
     pub pid: stutter_core::ids::Pid,
     pub start_ticks: u64,
     pub uid: u32,
     pub workers: u32,
+    pub processes: Vec<LoadProcess>,
     pub started_unix: u64,
     pub stopped_unix: u64,
-    /// Every worker thread was joined: the load is over, not merely asked to stop.
+    /// Every worker process was killed and reaped: the load is over, not merely asked to stop.
     pub all_joined: bool,
 }
 
-/// A running load. Dropping it stops and joins it.
+/// A running load. Dropping it kills and reaps it.
 pub struct OwnedLoad {
-    stop: Arc<AtomicBool>,
-    threads: Vec<JoinHandle<()>>,
-    spins: Arc<AtomicU64>,
-    /// Workers still running, so a test (or the campaign) can see the load really ended.
-    alive: Arc<AtomicUsize>,
+    children: Vec<Child>,
     record: LoadRecord,
 }
 
+/// The worker's own loop: spin until its deadline, or as soon as the process that started it is no longer its parent
+/// (the campaign died). Returns the iterations done.
+pub fn run_worker(seconds: u64, parent: u32) -> u64 {
+    let deadline = Instant::now() + Duration::from_secs(seconds.min(MAX_SECONDS));
+    let mut spins = 0u64;
+    while Instant::now() < deadline && std::os::unix::process::parent_id() == parent {
+        for _ in 0..100_000 {
+            spins = spins.wrapping_add(1);
+            std::hint::black_box(spins);
+        }
+    }
+    spins
+}
+
+fn field(pid: u32, file: &str, prefix: &str) -> String {
+    std::fs::read_to_string(format!("/proc/{pid}/{file}"))
+        .ok()
+        .and_then(|text| {
+            text.lines()
+                .find_map(|line| line.strip_prefix(prefix).map(|v| v.trim().to_owned()))
+        })
+        .unwrap_or_default()
+}
+
 impl OwnedLoad {
-    /// Start `workers` busy threads that stop at `max_seconds` on their own. Refused when the load would be larger than
-    /// the machine can spare (at most `MAX_WORKERS`, and always at least one CPU left free) or longer than `MAX_SECONDS`.
+    /// Start `workers` processes of this program's load-worker command. Refused when the load would be larger than the
+    /// machine can spare (at most `MAX_WORKERS`, always leaving a CPU free) or longer than `MAX_SECONDS`.
     pub fn start(workers: usize, max_seconds: u64, now_unix: u64) -> Result<Self, &'static str> {
+        let program = std::env::current_exe().map_err(|_| "OwnedLoadProgramUnknown")?;
+        Self::start_with(workers, max_seconds, now_unix, &|seconds, parent| {
+            let mut command = Command::new(&program);
+            command
+                .args(["research", "load-worker", "--seconds"])
+                .arg(seconds.to_string())
+                .arg("--parent")
+                .arg(parent.to_string());
+            command
+        })
+    }
+
+    /// As `start`, with the caller's own worker command.
+    pub fn start_with(
+        workers: usize,
+        max_seconds: u64,
+        now_unix: u64,
+        command: &dyn Fn(u64, u32) -> Command,
+    ) -> Result<Self, &'static str> {
         let cpus = std::thread::available_parallelism().map_or(1, usize::from);
         if workers == 0 || workers > MAX_WORKERS || workers >= cpus {
             return Err("OwnedLoadSizeRefused");
@@ -57,72 +106,64 @@ impl OwnedLoad {
             return Err("OwnedLoadDurationRefused");
         }
         let pid = std::process::id();
-        let start_ticks =
-            crate::process_tree::process_starttime_at(std::path::Path::new("/proc"), pid)
-                .ok_or("OwnedLoadIdentityUnknown")?;
-        let stop = Arc::new(AtomicBool::new(false));
-        let spins = Arc::new(AtomicU64::new(0));
-        let alive = Arc::new(AtomicUsize::new(workers));
-        let deadline = Instant::now() + Duration::from_secs(max_seconds);
-        let threads = (0..workers)
-            .map(|_| {
-                let (stop, spins, alive) = (stop.clone(), spins.clone(), alive.clone());
-                std::thread::spawn(move || {
-                    let mut local = 0u64;
-                    while !stop.load(Ordering::Relaxed) && Instant::now() < deadline {
-                        for _ in 0..10_000 {
-                            local = local.wrapping_add(1);
-                            std::hint::black_box(local);
-                        }
-                    }
-                    spins.fetch_add(local, Ordering::Relaxed);
-                    alive.fetch_sub(1, Ordering::SeqCst);
-                })
-            })
-            .collect();
-        Ok(Self {
-            stop,
-            threads,
-            spins,
-            alive,
+        let start_ticks = crate::process_tree::process_starttime_at(Path::new("/proc"), pid)
+            .ok_or("OwnedLoadIdentityUnknown")?;
+        let mut load = Self {
+            children: Vec::with_capacity(workers),
             record: LoadRecord {
                 pid: stutter_core::ids::Pid::new(pid),
                 start_ticks,
                 uid: crate::syscall::geteuid(),
                 workers: u32::try_from(workers).map_err(|_| "OwnedLoadSizeRefused")?,
+                processes: Vec::with_capacity(workers),
                 started_unix: now_unix,
                 stopped_unix: 0,
                 all_joined: false,
             },
-        })
+        };
+        // Any failure drops `load`, which kills and reaps whatever had started.
+        for _ in 0..workers {
+            let child = command(max_seconds, pid)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|_| "OwnedLoadSpawnFailed")?;
+            let id = child.id();
+            load.children.push(child);
+            let started = crate::process_tree::process_starttime_at(Path::new("/proc"), id)
+                .ok_or("OwnedLoadIdentityUnknown")?;
+            load.record.processes.push(LoadProcess {
+                pid: stutter_core::ids::Pid::new(id),
+                start_ticks: started,
+                cpus_allowed: field(id, "status", "Cpus_allowed_list:"),
+                cgroup: field(id, "cgroup", "0::"),
+            });
+        }
+        Ok(load)
     }
 
-    /// Stop the load and join every thread, and say so.
+    /// Stop the load, reap every worker, and say so.
     pub fn stop(mut self, now_unix: u64) -> LoadRecord {
         self.finish(now_unix);
         self.record.clone()
     }
 
     /// How many workers are still running.
-    pub fn alive(&self) -> usize {
-        self.alive.load(Ordering::SeqCst)
-    }
-
-    /// A handle that keeps counting the running workers after the load itself is gone.
-    pub fn alive_handle(&self) -> Arc<AtomicUsize> {
-        self.alive.clone()
-    }
-
-    /// Iterations the workers completed (a load that did nothing is not a load).
-    pub fn spins(&self) -> u64 {
-        self.spins.load(Ordering::Relaxed)
+    pub fn alive(&mut self) -> usize {
+        self.children
+            .iter_mut()
+            .filter_map(|child| child.try_wait().ok())
+            .filter(Option::is_none)
+            .count()
     }
 
     fn finish(&mut self, now_unix: u64) {
-        self.stop.store(true, Ordering::Relaxed);
         let mut joined = true;
-        for thread in self.threads.drain(..) {
-            joined &= thread.join().is_ok();
+        for mut child in self.children.drain(..) {
+            // A worker that already ended is reaped all the same.
+            let _ = child.kill();
+            joined &= child.wait().is_ok();
         }
         self.record.stopped_unix = now_unix.max(self.record.started_unix);
         self.record.all_joined = joined;
@@ -131,7 +172,7 @@ impl OwnedLoad {
 
 impl Drop for OwnedLoad {
     fn drop(&mut self) {
-        if !self.threads.is_empty() {
+        if !self.children.is_empty() {
             self.finish(self.record.started_unix);
         }
     }

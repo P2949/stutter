@@ -94,7 +94,13 @@ pub fn reconstruct(
         && load.started_unix < load.stopped_unix
         && load.all_joined
         && load.pid.as_u32() != 0
-        && load.start_ticks != 0;
+        && load.start_ticks != 0
+        // Every worker is a process of its own, identified, and not the campaign itself.
+        && load.processes.len() == load.workers as usize
+        && load
+            .processes
+            .iter()
+            .all(|worker| worker.pid != load.pid && worker.pid.as_u32() != 0 && worker.start_ticks != 0);
     // One population before the load, one inside it, each valid.
     let (baseline, loaded) = (&evidence.baseline, &evidence.loaded);
     if baseline.end_unix > load.started_unix

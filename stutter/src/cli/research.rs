@@ -62,6 +62,14 @@ enum ResearchCommand {
         #[arg(long)]
         study_root: PathBuf,
     },
+    /// One worker of the campaign's own bounded CPU load: spins until its deadline or until its parent is gone.
+    #[command(hide = true)]
+    LoadWorker {
+        #[arg(long)]
+        seconds: u64,
+        #[arg(long)]
+        parent: u32,
+    },
     /// Print the definition digest and duration a long work unit must carry for a session file (the route, the key script
     /// and the save as it is now). Read-only and local; sends nothing to the game.
     SessionDefinition {
@@ -143,6 +151,9 @@ impl From<ResearchArgs> for ResearchClientInput {
             },
             ResearchCommand::FreezeColdArms { intent, study_root } => {
                 ResearchClientAction::FreezeColdArms { intent, study_root }
+            }
+            ResearchCommand::LoadWorker { seconds, parent } => {
+                ResearchClientAction::LoadWorker { seconds, parent }
             }
             ResearchCommand::SessionDefinition { session_file } => {
                 ResearchClientAction::SessionDefinition { session_file }

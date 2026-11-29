@@ -1,69 +1,60 @@
 use super::*;
 
+/// A stand-in worker that only waits, so the tests do not load the machine.
+fn waiting(_: u64, _: u32) -> Command {
+    let mut command = Command::new("sleep");
+    command.arg("30");
+    command
+}
+
 #[test]
-fn a_load_is_bounded_in_size_and_time_owned_by_this_process_and_joined_when_stopped() {
-    // Refused: no workers, too many, as many as the machine has CPUs, no time, too much time.
+fn a_load_is_bounded_made_of_identified_processes_and_reaped_when_stopped() {
     let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+    let refused = |workers, seconds| OwnedLoad::start_with(workers, seconds, 100, &waiting).err();
+    assert_eq!(refused(0, 5), Some("OwnedLoadSizeRefused"));
+    assert_eq!(refused(MAX_WORKERS + 1, 5), Some("OwnedLoadSizeRefused"));
+    assert_eq!(refused(cpus, 5), Some("OwnedLoadSizeRefused"));
+    assert_eq!(refused(1, 0), Some("OwnedLoadDurationRefused"));
     assert_eq!(
-        OwnedLoad::start(0, 5, 100).err(),
-        Some("OwnedLoadSizeRefused")
-    );
-    assert_eq!(
-        OwnedLoad::start(MAX_WORKERS + 1, 5, 100).err(),
-        Some("OwnedLoadSizeRefused")
-    );
-    assert_eq!(
-        OwnedLoad::start(cpus, 5, 100).err(),
-        Some("OwnedLoadSizeRefused")
-    );
-    assert_eq!(
-        OwnedLoad::start(1, 0, 100).err(),
-        Some("OwnedLoadDurationRefused")
-    );
-    assert_eq!(
-        OwnedLoad::start(1, MAX_SECONDS + 1, 100).err(),
+        refused(1, MAX_SECONDS + 1),
         Some("OwnedLoadDurationRefused")
     );
     if cpus < 2 {
         return;
     }
-    let load = OwnedLoad::start(1, 5, 100).unwrap();
-    // The load is a worker of this very process, running until it is stopped.
+    let mut load = OwnedLoad::start_with(1, 5, 100, &waiting).unwrap();
     assert_eq!(load.alive(), 1);
     let record = load.stop(130);
+    let worker = &record.processes[0];
+    assert_ne!(
+        worker.pid, record.pid,
+        "a separate process, not the campaign's own"
+    );
+    assert!(
+        worker.start_ticks != 0 && !worker.cpus_allowed.is_empty() && !worker.cgroup.is_empty()
+    );
     assert_eq!(record.pid.as_u32(), std::process::id());
-    assert_eq!(record.uid, crate::syscall::geteuid());
     assert_eq!(
         (record.workers, record.started_unix, record.stopped_unix),
         (1, 100, 130)
     );
-    assert!(record.all_joined, "every worker was joined");
-    assert_ne!(record.start_ticks, 0);
+    assert!(record.all_joined);
+    assert!(!Path::new(&format!("/proc/{}", worker.pid.as_u32())).exists());
+    // Dropped without `stop`: killed and reaped by the drop.
+    let load = OwnedLoad::start_with(1, 5, 100, &waiting).unwrap();
+    let id = load.record.processes[0].pid.as_u32();
+    drop(load);
+    assert!(!Path::new(&format!("/proc/{id}")).exists());
 }
 
 #[test]
-fn a_load_the_campaign_never_stops_ends_at_its_own_deadline_and_a_dropped_one_is_joined() {
-    let cpus = std::thread::available_parallelism().map_or(1, usize::from);
-    if cpus < 2 {
-        return;
-    }
-    // Never stopped: the worker ends by itself at its one-second deadline, and the load did work.
-    let load = OwnedLoad::start(1, 1, 100).unwrap();
-    let waited = Instant::now();
-    while load.alive() > 0 && waited.elapsed() < Duration::from_secs(5) {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert_eq!(load.alive(), 0, "the worker ended at its own deadline");
-    assert!(load.spins() > 0, "the load did real work");
-    assert!(load.stop(101).all_joined);
-    // Dropped without `stop`: joined by the drop, so no worker outlives its load.
-    let load = OwnedLoad::start(1, 5, 100).unwrap();
-    let alive = load.alive_handle();
-    assert_eq!(alive.load(Ordering::SeqCst), 1);
-    drop(load);
-    assert_eq!(
-        alive.load(Ordering::SeqCst),
-        0,
-        "the drop joined the worker"
-    );
+fn a_worker_stops_at_its_deadline_and_at_once_when_the_campaign_is_not_its_parent() {
+    let parent = std::os::unix::process::parent_id();
+    let started = Instant::now();
+    assert!(run_worker(1, parent) > 0, "the worker did work");
+    assert!(started.elapsed() >= Duration::from_secs(1));
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let started = Instant::now();
+    assert_eq!(run_worker(30, parent.wrapping_add(1)), 0);
+    assert!(started.elapsed() < Duration::from_secs(1));
 }
