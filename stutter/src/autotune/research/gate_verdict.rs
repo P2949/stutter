@@ -119,12 +119,46 @@ pub(super) fn resolved(study: &Disposition) -> bool {
         || not_indicated(study)
 }
 
+/// Whether the plan already has the path its gate needs, so that this other study of the same kind is spare: one action
+/// study qualified or abstained (the abstention still needs its control) satisfies the supported-action gate, and one
+/// qualified feature study the feature gate. A spare action study may have been deferred for budget, had no build to run
+/// on or abstained; a spare feature study may only have been deferred. A study that failed, or ran and did not qualify
+/// for any other reason, is never spare.
+pub(super) fn spare(study: &Disposition, studies: &[Disposition]) -> bool {
+    let deferred = study.result == Some(StudyResult::DeferredBudget);
+    match study.stage {
+        Stage::Action(_) => {
+            let path = studies.iter().any(|other| {
+                other.study_sha256 != study.study_sha256
+                    && matches!(other.stage, Stage::Action(_))
+                    && (other.result == Some(StudyResult::Qualified) || not_indicated(other))
+            });
+            path && (deferred
+                || (study.result == Some(StudyResult::Blocked)
+                    && study.reason == "BlockedNoEligibleSource"))
+        }
+        Stage::Feature(_) => {
+            deferred
+                && studies.iter().any(|other| {
+                    matches!(other.stage, Stage::Feature(_))
+                        && other.result == Some(StudyResult::Qualified)
+                })
+        }
+        _ => false,
+    }
+}
+
+/// `resolved`, or spare in this plan.
+pub(super) fn resolved_among(study: &Disposition, studies: &[Disposition]) -> bool {
+    resolved(study) || spare(study, studies)
+}
+
 /// `Some(true)` when there is at least one study of the kind and every one is qualified, `Some(false)`
 /// when some is not, `None` when the plan has none.
 fn qualified(studies: &[Disposition], kind: fn(&Stage) -> bool) -> Option<bool> {
     let mut matching = studies.iter().filter(|study| kind(&study.stage)).peekable();
     matching.peek()?;
-    Some(matching.all(resolved))
+    Some(matching.all(|study| resolved_among(study, studies)))
 }
 
 fn gate(gate: &'static str, blockers: Vec<&'static str>) -> GateVerdict {
@@ -306,7 +340,12 @@ fn gates_inner(inputs: &GateInputs<'_>, preparing: bool) -> Vec<GateVerdict> {
     // an owned-pressure control showing the same binary acts when pressure exists. A mere refusal is not it.
     let mut g5_note: Vec<&'static str> = Vec::new();
     let actions: Vec<&Disposition> = studies.iter().filter(|s| action(&s.stage)).collect();
-    if actions.iter().any(|s| not_indicated(s)) {
+    // A qualified action is the real one; an abstention beside it needs no control.
+    if actions.iter().any(|s| not_indicated(s))
+        && !actions
+            .iter()
+            .any(|s| s.result == Some(StudyResult::Qualified))
+    {
         match inputs.pressure_control {
             Ok(()) => g5_note.push("ActionAbstainedNoPressure"),
             Err(reason) => g5.push(reason),
@@ -337,6 +376,13 @@ fn gates_inner(inputs: &GateInputs<'_>, preparing: bool) -> Vec<GateVerdict> {
 
     // G7: effective feature activation per factor (a qualified feature study carries that proof).
     let g7 = study_blockers(studies, feature, "NoFeatureStudy", "FeatureNotQualified");
+    // A feature the budget never reached is not tested: it is said, not hidden behind the ones that were.
+    let g7_note: Vec<&'static str> = studies
+        .iter()
+        .any(|s| feature(&s.stage) && s.result == Some(StudyResult::DeferredBudget))
+        .then_some("FeatureDeferredBudget")
+        .into_iter()
+        .collect();
 
     // G9: the held-out repetition qualified on top of everything a result rests on, with the
     // system restored and no health incident.
@@ -387,7 +433,10 @@ fn gates_inner(inputs: &GateInputs<'_>, preparing: bool) -> Vec<GateVerdict> {
         // A matrix for this very binary stands for G6: physical passes for the benign classes, fixtures for
         // the destructive ones.
         gate("G6", inputs.fault_matrix.err().into_iter().collect()),
-        gate("G7", health(g7)),
+        GateVerdict {
+            notes: g7_note,
+            ..gate("G7", health(g7))
+        },
         gate(
             "G8",
             if inputs.deployment_attested {

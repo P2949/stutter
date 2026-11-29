@@ -49,6 +49,7 @@ fn check(records: &[Value]) -> Result<(), &'static str> {
     verify(
         &serde_json::to_vec(records).unwrap(),
         ResearchAction::CpuAffinityProfile,
+        "boot-1",
         &receipts(),
         &processes(),
     )
@@ -57,11 +58,19 @@ fn check(records: &[Value]) -> Result<(), &'static str> {
 #[test]
 fn every_receipt_is_matched_by_one_complete_transaction_on_its_own_process() {
     assert_eq!(check(export(|_| {}).records()), Ok(()));
-    // Other actions' records interleaved in the chain do not matter.
+    // Another action family's records outside every attempt do not matter.
     let interleaved = export(|e| {
-        e.transaction("other", "cgroup:place:x", (7, 7), (1_150, 1_151, 1_152));
+        e.transaction("other", "cgroup:place:x", (7, 7), (1_950, 1_951, 1_952));
     });
     assert_eq!(check(interleaved.records()), Ok(()));
+    // Applied during an attempt, another family's transaction is an unauthorized apply.
+    let unauthorized = export(|e| {
+        e.transaction("other", "cgroup:place:x", (7, 7), (1_150, 1_151, 1_152));
+    });
+    assert_eq!(
+        check(unauthorized.records()),
+        Err("WorkerTransactionsHaveAnUnaccountedApply")
+    );
 }
 
 #[test]
@@ -102,6 +111,7 @@ fn an_apply_no_receipt_accounts_for_is_a_foreign_action() {
         verify(
             &serde_json::to_vec(once.records()).unwrap(),
             ResearchAction::CpuAffinityProfile,
+            "boot-1",
             &both_one_process,
             &processes()
         ),
@@ -190,6 +200,7 @@ fn an_altered_dropped_or_lossy_export_is_refused_before_anything_is_joined() {
         verify(
             b"not json",
             ResearchAction::CpuAffinityProfile,
+            "boot-1",
             &receipts(),
             &processes()
         ),
@@ -287,4 +298,29 @@ fn a_duplicate_or_foreign_record_of_the_same_transaction_is_refused() {
         check(moved.records()),
         Err("WorkerTransactionsDoNotMatchReceipts")
     );
+}
+
+#[test]
+fn every_record_of_a_claimed_transaction_is_of_the_campaigns_boot_and_inside_the_receipts_window() {
+    let records = export(|_| {}).records().to_vec();
+    assert_eq!(
+        verify(
+            &serde_json::to_vec(&records).unwrap(),
+            ResearchAction::CpuAffinityProfile,
+            "another-boot",
+            &receipts(),
+            &processes()
+        ),
+        Err("WorkerTransactionFromAnotherBoot")
+    );
+    // Applied inside the window, but restored long after the receipt says it was settled, or prepared long before it.
+    for (prepared, restored) in [(1_100, 1_500), (1_000, 1_104)] {
+        let mut export = WorkerExport::default();
+        export.transaction("tx-0", ACTION, (100, 50), (prepared, 1_101, restored));
+        export.transaction("tx-1", ACTION, (101, 51), (2_100, 2_101, 2_104));
+        assert_eq!(
+            check(export.records()),
+            Err("WorkerTransactionOutsideTheReceiptWindow")
+        );
+    }
 }

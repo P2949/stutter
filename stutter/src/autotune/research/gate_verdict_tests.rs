@@ -685,3 +685,6 @@ fn g1_also_needs_a_private_control_socket_held_by_a_live_controller() {
 
 #[path = "gate_exclusion_tests.rs"]
 mod exclusion;
+
+#[path = "gate_verdict_acceptance_tests.rs"]
+mod acceptance;

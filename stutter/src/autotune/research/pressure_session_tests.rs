@@ -77,7 +77,7 @@ fn a_session_is_baseline_then_load_then_joined_and_its_record_attests() {
         &epochs(),
         std::slice::from_ref(&receipt),
         worker,
-        "campaign-a",
+        ("campaign-a", "boot-1"),
         &binary,
         1_041,
     )
@@ -92,7 +92,13 @@ fn a_session_is_baseline_then_load_then_joined_and_its_record_attests() {
     record(&handle, &evidence).unwrap();
     assert!(record(&handle, &evidence).is_err(), "never over a record");
     assert_eq!(
-        crate::autotune::research::pressure_control::status(&handle, "campaign-a", &binary, 1_041),
+        crate::autotune::research::pressure_control::status(
+            &handle,
+            "campaign-a",
+            (0, 2_000),
+            &binary,
+            1_041
+        ),
         Ok(())
     );
 }
@@ -106,7 +112,7 @@ fn an_action_outside_the_loaded_stretch_or_too_few_events_is_no_control() {
             epochs,
             receipts,
             worker,
-            "campaign-a",
+            ("campaign-a", "boot-1"),
             &"aa".repeat(32),
             1_041,
         )

@@ -285,11 +285,13 @@ impl ResearchCoordinator {
                         pressure_control: match (
                             self.open_campaign_study_dir(),
                             crate::autotune::research::deploy_receipt::own_binary_sha256(),
+                            intent.as_ref(),
                         ) {
-                            (Some(campaign), Some(own)) => {
+                            (Some(campaign), Some(own), Some(intent)) => {
                                 crate::autotune::research::pressure_control::status(
                                     &campaign,
                                     &report.intent_sha256,
+                                    (intent.issued_unix_seconds, intent.deadline_unix_seconds),
                                     &own,
                                     std::time::SystemTime::now()
                                         .duration_since(std::time::UNIX_EPOCH)

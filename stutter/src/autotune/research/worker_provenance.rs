@@ -13,8 +13,9 @@
 //! - exactly one transaction of the authorized action was issued for the receipt's own process (pid and start
 //!   ticks), and its lifecycle is, in order, prepared, applied and restored, each successful, inside the receipt's
 //!   window; a transaction of the same action on another process never stands in for it;
-//! - no other transaction of the action was applied during the study's attempts, so nothing the worker did is
-//!   unaccounted for.
+//! - every record of that transaction is of the campaign's own boot, stamped inside the receipt's window, in time order;
+//! - no other transaction, of this or any other action family, was applied during the study's attempts, so nothing the
+//!   worker did is unaccounted for.
 //!
 //! The archive is copied from the worker's export by the resident runtime during a physical run; nothing here
 //! fabricates one.
@@ -79,9 +80,15 @@ fn intact(records: &[Value]) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Exactly prepared, applied, restored, in that order, each successful, all of one boot, action, operation and process:
-/// a repeated, missing or extra record is not the lifecycle of one transaction.
-fn lifecycle_is_exact(records: &[Value], transaction: &str) -> Result<(), &'static str> {
+/// Exactly prepared, applied, restored, in that order, each successful, all of the campaign's boot and of one action,
+/// operation and process, each stamped inside `[from, to]` and none before the one it follows: a repeated, missing, extra
+/// or out-of-window record is not the lifecycle of the receipt's transaction.
+fn lifecycle_is_exact(
+    records: &[Value],
+    transaction: &str,
+    boot_id: &str,
+    (from, to): (u64, u64),
+) -> Result<(), &'static str> {
     let own: Vec<&Value> = records
         .iter()
         .filter(|record| record["transaction"].as_str() == Some(transaction))
@@ -102,6 +109,13 @@ fn lifecycle_is_exact(records: &[Value], transaction: &str) -> Result<(), &'stat
     if events != ["prepared", "applied", "restored"] || !same {
         return Err("WorkerTransactionsDoNotMatchReceipts");
     }
+    if own[0]["boot_id"].as_str() != Some(boot_id) {
+        return Err("WorkerTransactionFromAnotherBoot");
+    }
+    let stamps: Vec<u64> = own.iter().map(|record| seconds(record)).collect();
+    if stamps.iter().any(|at| !(from..=to).contains(at)) || !stamps.is_sorted() {
+        return Err("WorkerTransactionOutsideTheReceiptWindow");
+    }
     Ok(())
 }
 
@@ -109,6 +123,7 @@ fn lifecycle_is_exact(records: &[Value], transaction: &str) -> Result<(), &'stat
 pub fn verify(
     bytes: &[u8],
     action: ResearchAction,
+    boot_id: &str,
     receipts: &Value,
     processes: &[AttemptProcess],
 ) -> Result<(), &'static str> {
@@ -163,15 +178,16 @@ pub fn verify(
         }
         claimed.push(transaction);
         // Its whole lifecycle, searched over every record so that none under another action id is overlooked.
-        lifecycle_is_exact(&records, transaction)?;
+        lifecycle_is_exact(&records, transaction, boot_id, (from, to))?;
     }
-    // A transaction of the action applied during the study's attempts that no receipt claims is a foreign action.
-    let during_attempts = |record: &&&Value| {
+    // Anything applied during the study's attempts that no receipt claims is a foreign action, whatever its family: the
+    // study permits one action, and research suppresses every other autonomous mutation.
+    let during_attempts = |record: &&Value| {
         processes.iter().any(|process| {
             (process.started_unix..=process.completed_unix).contains(&seconds(record))
         })
     };
-    let foreign = mine
+    let foreign = records
         .iter()
         .filter(|record| record["event"] == "applied")
         .filter(during_attempts)

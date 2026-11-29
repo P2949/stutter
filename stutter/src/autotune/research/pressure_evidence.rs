@@ -48,6 +48,8 @@ pub struct PressureControlEvidence {
     /// The campaign (its intent digest) this control was run for; it proves nothing for another one.
     pub campaign_sha256: String,
     pub binary_sha256: String,
+    /// The boot the campaign ran in; the worker's records must be of it.
+    pub boot_id: String,
     pub captured_unix: u64,
     pub load: LoadRecord,
     pub baseline: Population,
@@ -135,6 +137,7 @@ pub fn reconstruct(
         worker_provenance::verify(
             &serde_json::to_vec(&evidence.action.worker_transactions).ok()?,
             action_of(receipt)?,
+            &evidence.boot_id,
             &Value::Array(vec![receipt.clone()]),
             &[process],
         )

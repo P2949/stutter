@@ -32,6 +32,18 @@ fn only_a_fresh_owned_observed_applied_and_restored_control_for_this_binary_atte
     );
     refused(&|r| r.captured_unix = 1, "PressureControlNotFresh");
     refused(
+        &|r| r.captured_unix = NOW + 3_600,
+        "PressureControlFromTheFuture",
+    );
+    // An old control that is also unsound is unsound, never merely old.
+    refused(
+        &|r| {
+            r.captured_unix = 1;
+            r.action_applied = false;
+        },
+        "PressureControlActionNotApplied",
+    );
+    refused(
         &|r| r.load_owned_by_campaign = false,
         "PressureNotOwnedByCampaign",
     );
@@ -59,6 +71,7 @@ fn a_directory_with_no_raw_record_has_no_pressure_control() {
         status(
             &std::fs::File::open(dir.path()).unwrap(),
             "campaign-a",
+            (0, NOW),
             &me,
             NOW
         ),

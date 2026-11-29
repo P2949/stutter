@@ -175,3 +175,15 @@ Not done, with the reason, so the next pass starts from the right place:
   at any tick. Its record is built from the resident observer's per-interval epochs of the game and the controller's
   own action receipt, and is refused unless it attests. Not done: no study of the funnel schedules a session, so no
   production campaign runs one yet.
+
+## Twenty-first audit, section 1 (verification defects)
+
+- Foreground guard: the over-5-ms count is archived per interval event and replayed from it; missing or lossy is no
+  facts, never zero (`guard_events`; `action_latency` refuses an improved game tail beside a worse foreground).
+- Worker provenance: every record of a claimed transaction must be of the campaign's boot, stamped inside the receipt's
+  window and in time order; an apply of any action family during an attempt that no receipt claims is refused.
+- Pressure control: content, campaign time (measured and captured inside the intent's authorization) and present age are
+  judged in that order, so only a sound control can ever read as merely stale.
+- Acceptance model: one qualified (or justifiably abstaining, with its control) action study is the supported-action
+  path; another action study is spare only when deferred, without an eligible build, or abstaining. A deferred feature is
+  spare only beside a qualified one and is named (`FeatureDeferredBudget`). Failed or unqualified studies still block.

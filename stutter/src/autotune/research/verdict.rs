@@ -90,9 +90,15 @@ pub struct VerdictInputs<'a> {
 /// from one with excluded optional features or a justified abstention.
 fn qualification_scope(studies: &[Disposition]) -> &'static str {
     use super::gate_verdict;
-    if studies.iter().any(gate_verdict::legitimately_excluded) {
+    let action_ran = studies.iter().any(|study| {
+        matches!(study.stage, super::child_study::Stage::Action(_))
+            && study.result == Some(super::child_study::StudyResult::Qualified)
+    });
+    if studies.iter().any(|study| {
+        gate_verdict::legitimately_excluded(study) || gate_verdict::spare(study, studies)
+    }) {
         "QualifiedWithExcludedOptionalFeatures"
-    } else if studies.iter().any(gate_verdict::not_indicated) {
+    } else if !action_ran && studies.iter().any(gate_verdict::not_indicated) {
         "QualifiedWithJustifiedAbstention"
     } else {
         "QualifiedEndToEnd"
@@ -131,7 +137,7 @@ fn judge_inner(inputs: &VerdictInputs<'_>, preparing: bool) -> Verdict {
         && inputs
             .child_studies
             .iter()
-            .all(super::gate_verdict::resolved);
+            .all(|study| super::gate_verdict::resolved_among(study, inputs.child_studies));
     let gate_inputs = super::gate_verdict::GateInputs {
         raw_files_verified,
         loaded_runtime_qualified,

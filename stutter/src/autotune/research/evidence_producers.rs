@@ -203,6 +203,9 @@ pub fn action_latency_document(pairs: Vec<Value>) -> Vec<u8> {
         .unwrap_or_default()
 }
 
+/// The boot the fixtures' worker records name: the fixture intent's own.
+const FIXTURE_BOOT: &str = "boot-1";
+
 /// A run of the privileged worker's transaction export, in the format its research export writes: one append-only,
 /// hash-chained record per lifecycle event (`prepared`, `applied`, `restored`, ...), naming the exact transaction and the
 /// process the plan was frozen on. Records are chained from the first one pushed, as the worker chains its own file.
@@ -235,7 +238,7 @@ impl WorkerExport {
         let mut body = json!({
             "seq": self.seq + 1, "prev": self.prev,
             "unix_nanos": (u128::from(at_unix) * 1_000_000_000).to_string(),
-            "boot_id": "b", "event": event, "transaction": transaction, "action_id": action_id,
+            "boot_id": FIXTURE_BOOT, "event": event, "transaction": transaction, "action_id": action_id,
             "operation": "CpuAffinityProfile",
             "process": { "pid": process.0, "start_ticks": process.1 },
             "success": true, "dropped_before": 0,

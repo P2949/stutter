@@ -59,22 +59,35 @@ pub struct PressureControlReceipt {
     pub restored_independently: bool,
 }
 
-/// Why the receipt cannot stand for the control, or `Ok`.
+/// Why the receipt cannot stand for the control now, or `Ok`: its content first, its age only after that.
 pub fn attested(
     receipt: &PressureControlReceipt,
     own_binary_sha256: &str,
     now: u64,
 ) -> Result<(), &'static str> {
+    valid(receipt, own_binary_sha256)?;
+    fresh(receipt, now)
+}
+
+/// Whether the receipt still describes the deployed binary. `PressureControlNotFresh` is only about age, so a reader of
+/// historical evidence may set it aside: everything else has already been checked.
+fn fresh(receipt: &PressureControlReceipt, now: u64) -> Result<(), &'static str> {
+    if receipt.captured_unix > now.saturating_add(60) {
+        return Err("PressureControlFromTheFuture");
+    }
+    if now.saturating_sub(receipt.captured_unix) > MAX_AGE_SECONDS {
+        return Err("PressureControlNotFresh");
+    }
+    Ok(())
+}
+
+/// Why the receipt's content cannot stand for a control by this binary, whenever it was captured.
+fn valid(receipt: &PressureControlReceipt, own_binary_sha256: &str) -> Result<(), &'static str> {
     if receipt.schema != 1 {
         return Err("PressureControlSchemaUnsupported");
     }
     if receipt.binary_sha256 != own_binary_sha256 {
         return Err("PressureControlForAnotherBinary");
-    }
-    if receipt.captured_unix > now.saturating_add(60)
-        || now.saturating_sub(receipt.captured_unix) > MAX_AGE_SECONDS
-    {
-        return Err("PressureControlNotFresh");
     }
     if !receipt.load_owned_by_campaign {
         return Err("PressureNotOwnedByCampaign");
@@ -125,6 +138,7 @@ fn read_in(folder: &std::fs::File, name: &str) -> Result<Option<Vec<u8>>, &'stat
 pub fn status(
     folder: &std::fs::File,
     campaign_sha256: &str,
+    (issued_unix, deadline_unix): (u64, u64),
     own_binary_sha256: &str,
     now: u64,
 ) -> Result<(), &'static str> {
@@ -144,7 +158,15 @@ pub fn status(
             return Err("PressureControlNotFromEvidence");
         }
     }
-    attested(&derived, own_binary_sha256, now)
+    valid(&derived, own_binary_sha256)?;
+    // Measured while this campaign was authorized, and captured only after its load had stopped.
+    if evidence.load.started_unix < issued_unix
+        || evidence.captured_unix < evidence.load.stopped_unix
+        || evidence.captured_unix > deadline_unix
+    {
+        return Err("PressureControlOutsideTheCampaign");
+    }
+    fresh(&derived, now)
 }
 
 #[cfg(test)]

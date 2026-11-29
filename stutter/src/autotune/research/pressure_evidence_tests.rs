@@ -33,7 +33,13 @@ const CAMPAIGN: &str = "campaign-a";
 
 /// The status of the control recorded in the directory at `path`, for this campaign.
 fn status_at(path: &std::path::Path, me: &str, now: u64) -> Result<(), &'static str> {
-    status(&std::fs::File::open(path).unwrap(), CAMPAIGN, me, now)
+    status(
+        &std::fs::File::open(path).unwrap(),
+        CAMPAIGN,
+        (0, u64::MAX),
+        me,
+        now,
+    )
 }
 
 fn good() -> PressureControlEvidence {
@@ -41,6 +47,7 @@ fn good() -> PressureControlEvidence {
         schema: 1,
         campaign_sha256: CAMPAIGN.into(),
         binary_sha256: "aa".repeat(32),
+        boot_id: "boot-1".into(),
         captured_unix: NOW - 10,
         load: LoadRecord {
             pid: stutter_core::ids::Pid::new(4_242),
@@ -220,9 +227,16 @@ fn a_control_recorded_for_another_campaign_proves_nothing_here() {
     .unwrap();
     let folder = std::fs::File::open(dir.path()).unwrap();
     let me = "aa".repeat(32);
-    assert_eq!(status(&folder, CAMPAIGN, &me, NOW), Ok(()));
+    assert_eq!(status(&folder, CAMPAIGN, (0, u64::MAX), &me, NOW), Ok(()));
+    // Measured outside the campaign's own authorization, it is not this campaign's control.
+    for window in [(NOW, u64::MAX), (0, 1)] {
+        assert_eq!(
+            status(&folder, CAMPAIGN, window, &me, NOW),
+            Err("PressureControlOutsideTheCampaign")
+        );
+    }
     assert_eq!(
-        status(&folder, "campaign-b", &me, NOW),
+        status(&folder, "campaign-b", (0, u64::MAX), &me, NOW),
         Err("PressureControlForAnotherCampaign")
     );
 }

@@ -160,7 +160,7 @@ pub fn assemble(
     epochs: &[Epoch],
     receipts: &[Value],
     worker_transactions: Vec<Value>,
-    campaign_sha256: &str,
+    (campaign_sha256, boot_id): (&str, &str),
     binary_sha256: &str,
     now: u64,
 ) -> Result<PressureControlEvidence, &'static str> {
@@ -179,6 +179,7 @@ pub fn assemble(
         schema: 1,
         campaign_sha256: campaign_sha256.to_owned(),
         binary_sha256: binary_sha256.to_owned(),
+        boot_id: boot_id.to_owned(),
         captured_unix: now,
         load: schedule.load.clone(),
         baseline: cut(epochs, schedule.baseline)?,

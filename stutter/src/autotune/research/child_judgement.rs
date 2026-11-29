@@ -229,7 +229,8 @@ pub(super) fn action_replay(
         super::controller_provenance::verify(&journal, action, &receipts, &processes).ok()?;
         // And the privileged worker's own audit must show the apply and the restoration the receipts claim.
         let worker = read_private(dir, super::worker_provenance::FILE, uid).ok()?;
-        super::worker_provenance::verify(&worker, action, &receipts, &processes).ok()?;
+        super::worker_provenance::verify(&worker, action, &intent.boot_id, &receipts, &processes)
+            .ok()?;
         super::worker_provenance::bind_controller_tokens(&journal, &receipts, &worker).ok()?;
         Some(true)
     })()
