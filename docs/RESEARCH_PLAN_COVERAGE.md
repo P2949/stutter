@@ -158,7 +158,9 @@ Not done, with the reason, so the next pass starts from the right place:
 - P0.8, partly: the action comparison and its guard facts are cut to the controller's own scored window (after washout,
   until its decision), carried from the live experiment through the gate into the receipt, within the time the action was
   held; a receipt without that window yields no comparison. An interval population counts only when it lies wholly inside the stretch (the previous stamp inside, its own not past the
-  end), so straddling ones are left out. Not done: the baseline window the controller used, source start times (the
+  end), so straddling ones are left out. The over-5-ms foreground guard, which comes from interval records
+  that the archive did not hold (so a replay read zero), is now archived per interval event with its loss count; a
+  stretch without one, or with a lossy one, yields no guard facts. Not done: the baseline window the controller used, source start times (the
   previous stamp stands in, in whole seconds), and preserving the live comparison itself.
 - P1.3, partly: the renderer binding now needs the one GPU every sample named to be exactly the render device the game
   process itself held open (read from its descriptor links); the replay refuses a window that does not show it. Not done:

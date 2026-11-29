@@ -17,6 +17,7 @@ use crate::{
         },
         rolling_window::RollingWindow,
     },
+    metrics::IntervalRecord,
     recorder::{CpuFreqRecord, FrameEvent, GpuSample},
 };
 
@@ -28,15 +29,47 @@ pub const MAX_EVENTS: usize = 200_000;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum GuardEvent {
-    Frame { at: u64, event: FrameEvent },
-    Gpu { at: u64, sample: GpuSample },
-    CpuFreq { at: u64, event: CpuFreqRecord },
+    Frame {
+        at: u64,
+        event: FrameEvent,
+    },
+    Gpu {
+        at: u64,
+        sample: GpuSample,
+    },
+    CpuFreq {
+        at: u64,
+        event: CpuFreqRecord,
+    },
+    /// One interval event of the runtime, seen at `at`: the over-5-ms count over all its records, as the production
+    /// signal builder sums it, and the events its sources dropped.
+    Interval {
+        at: u64,
+        records: u64,
+        over_5ms: u64,
+        lost: u64,
+    },
 }
 
 impl GuardEvent {
+    /// What one interval event summed over all its records, and what its sources dropped.
+    pub(super) fn interval(at: u64, records: &[IntervalRecord], lost: u64) -> Self {
+        Self::Interval {
+            at,
+            records: records.len() as u64,
+            over_5ms: records
+                .iter()
+                .fold(0u64, |total, record| total.saturating_add(record.over_5ms)),
+            lost,
+        }
+    }
+
     fn at(&self) -> u64 {
         match self {
-            Self::Frame { at, .. } | Self::Gpu { at, .. } | Self::CpuFreq { at, .. } => *at,
+            Self::Frame { at, .. }
+            | Self::Gpu { at, .. }
+            | Self::CpuFreq { at, .. }
+            | Self::Interval { at, .. } => *at,
         }
     }
 }
@@ -56,6 +89,36 @@ pub(super) fn facts_of(window: &RollingWindow, pid: u32) -> Option<GuardFacts> {
     })
 }
 
+/// The foreground over-5-ms count of the stretch: the interval events lying wholly inside it (the previous one's stamp
+/// not before `from`, its own not past `to`, as for the runnable populations). `None` when there is none, when one
+/// carried no record, or when one lost events.
+fn foreground_over(events: &[GuardEvent], from: u64, to: u64) -> Option<u64> {
+    let intervals: Vec<(u64, u64, u64, u64)> = events
+        .iter()
+        .filter_map(|event| match event {
+            GuardEvent::Interval {
+                at,
+                records,
+                over_5ms,
+                lost,
+            } => Some((*at, *records, *over_5ms, *lost)),
+            _ => None,
+        })
+        .collect();
+    let mut counted = None;
+    for pair in intervals.windows(2) {
+        let (previous, (at, records, over_5ms, lost)) = (pair[0].0, pair[1]);
+        if previous < from || at > to {
+            continue;
+        }
+        if records == 0 || lost != 0 {
+            return None;
+        }
+        counted = Some(counted.unwrap_or(0u64).saturating_add(over_5ms));
+    }
+    counted
+}
+
 /// The guard facts over the events seen in `[from, to)` seconds.
 pub fn guards_over(events: &[GuardEvent], pid: u32, from: u64, to: u64) -> Option<GuardFacts> {
     let mut window = RollingWindow::new(std::time::Duration::from_secs(24 * 3_600));
@@ -64,9 +127,13 @@ pub fn guards_over(events: &[GuardEvent], pid: u32, from: u64, to: u64) -> Optio
             GuardEvent::Frame { event, .. } => window.push_frame(event.clone()),
             GuardEvent::Gpu { sample, .. } => window.push_gpu_sample(sample.clone()),
             GuardEvent::CpuFreq { event, .. } => window.push_cpu_freq_event(event.clone()),
+            GuardEvent::Interval { .. } => {}
         }
     }
-    facts_of(&window, pid)
+    Some(GuardFacts {
+        foreground_over_5ms: foreground_over(events, from, to)?,
+        ..facts_of(&window, pid)?
+    })
 }
 
 /// The events document of finished windows, one entry per attempt.

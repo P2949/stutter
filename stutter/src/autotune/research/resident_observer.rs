@@ -239,6 +239,7 @@ impl ResidentObserver {
         };
         running.lost = running.lost.saturating_add(lost_events);
         running.window.push_intervals(records.iter().cloned());
+        running.keep(GuardEvent::interval(at_unix, records, lost_events));
         let unattributed = records.iter().filter(|r| r.process_pid.is_none()).count();
         running.unattributed = running.unattributed.saturating_add(unattributed as u64);
         let mut seen = false;

@@ -148,6 +148,21 @@ fn the_controllers_own_guards_turn_pairs_into_regressions() {
     }))
     .unwrap();
     assert_eq!((slower.regressed, slower.decision), (4, Decision::Revert));
+    // The game's own tail improved in every pair, but the foreground's over-5-ms share rose: refused all the same.
+    let stuttering = check(&record(|v| {
+        for index in 0..4 {
+            v["pairs"][index]["on"]["foreground_over_5ms"] = 500.into();
+        }
+    }))
+    .unwrap();
+    assert_eq!(
+        (
+            stuttering.improved,
+            stuttering.regressed,
+            stuttering.decision
+        ),
+        (0, 4, Decision::Revert)
+    );
     // One regressed pair among improved ones blocks a keep without being a revert.
     let mixed = check(&record(|v| {
         v["pairs"][2]["on"]["foreground_p99_ms"] = 20.0.into()
