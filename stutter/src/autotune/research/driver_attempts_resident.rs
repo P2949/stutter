@@ -23,8 +23,7 @@ impl DriverStudyAttempts {
         evidence: &std::collections::BTreeMap<u32, super::super::report::AttemptEvidenceV1>,
     ) -> anyhow::Result<()> {
         use super::super::{controller_provenance, evidence_archive, worker_provenance};
-        let (Some((archive, audit_path)), Some(action)) =
-            (&self.provenance, study.stage.gated_action())
+        let (Some((archive, audit_path)), Some(_)) = (&self.provenance, study.stage.gated_action())
         else {
             return Ok(());
         };
@@ -33,8 +32,7 @@ impl DriverStudyAttempts {
             .lock()
             .map_err(|_| anyhow::anyhow!("the controller journal archive is poisoned"))?
             .for_processes(&processes);
-        let transactions =
-            evidence_archive::worker_transactions_for(audit_path, action, &processes);
+        let transactions = evidence_archive::worker_transactions_for(audit_path, &processes);
         // A worker export this process cannot read whole is a stated reason, never a silent absence: the action then has
         // no independent corroboration and does not qualify, and the report can say why.
         let unavailable = match (

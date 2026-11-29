@@ -92,12 +92,7 @@ fn the_worker_export_is_read_whole_and_the_run_covering_the_study_is_kept_with_i
         text.push_str(&format!("{record}\n"));
     }
     std::fs::write(&path, &text).unwrap();
-    let kept = worker_transactions_for(
-        &path,
-        ResearchAction::CpuAffinityProfile,
-        &[process(40_000)],
-    )
-    .unwrap();
+    let kept = worker_transactions_for(&path, &[process(40_000)]).unwrap();
     let names: Vec<_> = kept
         .iter()
         .map(|r| r["transaction"].as_str().unwrap().to_owned())
@@ -111,38 +106,20 @@ fn the_worker_export_is_read_whole_and_the_run_covering_the_study_is_kept_with_i
     );
     // No file, or no attempt, has none.
     assert_eq!(
-        worker_transactions_for(
-            &dir.path().join("absent"),
-            ResearchAction::CpuAffinityProfile,
-            &[process(1)]
-        ),
+        worker_transactions_for(&dir.path().join("absent"), &[process(1)]),
         Ok(Vec::new())
     );
-    assert_eq!(
-        worker_transactions_for(&path, ResearchAction::CpuAffinityProfile, &[]),
-        Ok(Vec::new())
-    );
+    assert_eq!(worker_transactions_for(&path, &[]), Ok(Vec::new()));
     // A line that is not a record is an error, never a silent gap; only an unterminated last line (a write in
     // progress) is set aside.
     let mut torn = text.clone();
     torn.push_str("{\"seq\":99,\"ha");
     std::fs::write(&path, &torn).unwrap();
-    assert!(
-        worker_transactions_for(
-            &path,
-            ResearchAction::CpuAffinityProfile,
-            &[process(40_000)]
-        )
-        .is_ok()
-    );
+    assert!(worker_transactions_for(&path, &[process(40_000)]).is_ok());
     let garbled = text.replacen('\n', "\nnot a record\n", 1);
     std::fs::write(&path, garbled).unwrap();
     assert_eq!(
-        worker_transactions_for(
-            &path,
-            ResearchAction::CpuAffinityProfile,
-            &[process(40_000)]
-        ),
+        worker_transactions_for(&path, &[process(40_000)]),
         Err("WorkerTransactionsUnreadable")
     );
 }
@@ -190,14 +167,40 @@ fn a_rotated_worker_export_is_joined_and_missing_history_is_refused_not_ignored(
     // Rotated in the middle of the study's own transaction: both halves are read.
     std::fs::write(previous_of(&path), lines[..4].concat()).unwrap();
     std::fs::write(&path, lines[4..].concat()).unwrap();
-    let kept =
-        worker_transactions_for(&path, ResearchAction::CpuAffinityProfile, &[process(1_000)])
-            .unwrap();
+    let kept = worker_transactions_for(&path, &[process(1_000)]).unwrap();
     assert_eq!(kept.len(), 3);
     // Only records from after the study started remain, and they do not start the chain: events may be gone.
     std::fs::remove_file(previous_of(&path)).unwrap();
     assert_eq!(
-        worker_transactions_for(&path, ResearchAction::CpuAffinityProfile, &[process(1_000)]),
+        worker_transactions_for(&path, &[process(1_000)]),
         Err("WorkerTransactionHistoryRotatedAway")
     );
+}
+
+/// Another action family applied during an attempt, before and after the study's own transactions, is in the run: the
+/// replay cannot refuse what was never archived.
+#[test]
+fn every_apply_during_the_attempts_is_archived_whatever_its_action() {
+    use crate::autotune::research::evidence_producers::WorkerExport;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("research-transactions.jsonl");
+    let mut export = WorkerExport::default();
+    let attempt = process(40_000);
+    let at = attempt.started_unix + 1;
+    export.transaction("early", "cgroup:place:x", (2, 2), (at, at, at));
+    export.transaction(
+        "mine",
+        "cpu-affinity-profile:game",
+        (40_000, 77),
+        (at + 1, at + 1, at + 2),
+    );
+    export.transaction("late", "cgroup:place:x", (3, 3), (at + 3, at + 3, at + 3));
+    let text: String = export.records().iter().map(|r| format!("{r}\n")).collect();
+    std::fs::write(&path, text).unwrap();
+    let kept = worker_transactions_for(&path, &[attempt]).unwrap();
+    let names: std::collections::BTreeSet<_> = kept
+        .iter()
+        .filter_map(|r| r["transaction"].as_str())
+        .collect();
+    assert_eq!(names, ["early", "late", "mine"].into());
 }

@@ -15,7 +15,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use super::{ResearchAction, child_verify::AttemptProcess};
+use super::child_verify::AttemptProcess;
 use crate::autotune::controller_journal::{ControllerJournalRecord, set_journal_tap};
 
 /// The most transactions kept (the oldest are dropped first).
@@ -86,13 +86,6 @@ pub fn install_journal_tap(archive: &SharedJournalArchive) {
     })));
 }
 
-fn prefix(action: ResearchAction) -> &'static str {
-    match action {
-        ResearchAction::CpuAffinityProfile => "cpu-affinity-profile:",
-        ResearchAction::CgroupPlacement => "cgroup:",
-    }
-}
-
 /// The worker's research export: in the worker's runtime directory (the socket's own directory), which the controller
 /// can traverse and the worker alone can write. The root-private home and the worker's full audit stay private. A
 /// worker with no socket directory has no export, and the empty path reads as unavailable.
@@ -110,13 +103,12 @@ pub fn worker_audit_readable(path: &Path) -> Result<(), std::io::ErrorKind> {
         .map_err(|error| error.kind())
 }
 
-/// The contiguous run of the worker's export that covers this action's transactions inside the study's attempts: every
-/// record from the first to the last whose time and action fall in the window, other actions' records between them
-/// included, so the chain can be checked through. A missing file has none; one that cannot be read whole, or any line of
+/// The contiguous run of the worker's export over the study's attempts: every record from the first to the last stamped
+/// inside them, whatever its action, so the chain can be checked through and an apply of another action family before or
+/// after this one's own transactions is in the run the replay judges. A missing file has none; one that cannot be read whole, or any line of
 /// it that is not a record, is an error rather than a silent gap.
 pub fn worker_transactions_for(
     path: &Path,
-    action: ResearchAction,
     processes: &[AttemptProcess],
 ) -> Result<Vec<serde_json::Value>, &'static str> {
     use std::io::Read;
@@ -183,12 +175,7 @@ pub fn worker_transactions_for(
     {
         return Err("WorkerTransactionHistoryRotatedAway");
     }
-    let covered = |record: &serde_json::Value| {
-        (from..=to).contains(&seconds_of(record))
-            && record["action_id"]
-                .as_str()
-                .is_some_and(|id| id.starts_with(prefix(action)))
-    };
+    let covered = |record: &serde_json::Value| (from..=to).contains(&seconds_of(record));
     let first = records.iter().position(covered);
     let last = records.iter().rposition(covered);
     Ok(match (first, last) {

@@ -260,3 +260,6 @@ accepted.
   Keep, revert, null and abstention are in `baseline_campaign_action_tests`; a restart mid-study failing closed is in
   `study_executor_tests`. Not done: one campaign that combines six builds with the long action, pressure control, oracle
   and fault cases at realistic raw volume, and a qualifying pressure control through the funnel.
+- Section 5, worker run: the archived worker export now covers every record stamped during the study's attempts, whatever
+  its action. It used to span only the studied action's own records, so another family's apply before or after them was
+  never judged.
