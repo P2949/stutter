@@ -254,3 +254,9 @@ accepted.
 - Section 3, input completeness: a phase closes only when every step its script scheduled was sent
   (`LongInputIncomplete`), and a session file with a step at or past its phase's end is invalid (such a step used to be
   dropped while the phase was credited). Not done: per-input timing in the receipt.
+- Section 7, synthetic campaigns (`baseline_campaign_six_tests`): six builds through screens, pilots, confirmations,
+  holdouts and the matched CachyOS comparison all qualify and verify; an attempt budget too small for the pilots defers
+  and blocks the rest without running them short; a mid-study cancellation settles and decides nothing it prevented.
+  Keep, revert, null and abstention are in `baseline_campaign_action_tests`; a restart mid-study failing closed is in
+  `study_executor_tests`. Not done: one campaign that combines six builds with the long action, pressure control, oracle
+  and fault cases at realistic raw volume, and a qualifying pressure control through the funnel.

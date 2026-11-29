@@ -306,6 +306,7 @@ fn composed(
     init_arms: Vec<ProtonSource>,
     warms_prefix: bool,
     profile_digest: Option<String>,
+    edit: &dyn Fn(&mut ResearchIntentV1),
 ) -> (
     tempfile::TempDir,
     tempfile::TempDir,
@@ -324,6 +325,7 @@ fn composed(
     parent.deadline_unix_seconds = parent.issued_unix_seconds + 40_000;
     parent.max_active_seconds = 28_000;
     parent.max_attempts = 400;
+    edit(&mut parent);
     let rules: crate::autotune::research::funnel_driver::RuleRegistry = Default::default();
     let host = NativeHost {
         results: results.path().to_path_buf(),
@@ -398,7 +400,7 @@ fn run_campaign_full(
     profile_digest: Option<String>,
 ) -> Finished {
     let (root, results, mut driver, parent, campaign) =
-        composed(init_arms, warms_prefix, profile_digest);
+        composed(init_arms, warms_prefix, profile_digest, &|_| {});
     for _ in 0..4000 {
         match driver.tick(&mut || Ok(())).unwrap() {
             Step::Done => {
@@ -685,3 +687,7 @@ fn every_result_must_have_run_with_the_settings_the_applied_profile_left() {
 
 #[path = "baseline_campaign_settings_tests.rs"]
 mod settings_tests;
+
+/// The campaign with all six authorized builds.
+#[path = "baseline_campaign_six_tests.rs"]
+mod six;
