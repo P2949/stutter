@@ -9,26 +9,12 @@
 use serde::{Deserialize, Serialize};
 
 /// The campaign-owned bounded load itself.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "staged: the campaign starts the load when it runs the control, which waits for the incident to clear"
-    )
-)]
 #[path = "owned_load.rs"]
 pub(crate) mod owned_load;
 /// The raw record of the control and the receipt rebuilt from it.
 #[path = "pressure_evidence.rs"]
 pub(crate) mod pressure_evidence;
 /// The control's tick-driven order of events, and the record built from what it and the controller did.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "staged: no study of the funnel schedules a control yet"
-    )
-)]
 #[path = "pressure_session.rs"]
 pub(crate) mod pressure_session;
 
@@ -132,13 +118,51 @@ fn read_in(folder: &std::fs::File, name: &str) -> Result<Option<Vec<u8>>, &'stat
     Ok(Some(bytes))
 }
 
+/// Replay the campaign's sealed control record for a qualified control study: it is this campaign's, measured inside
+/// its authorization, and its content stands for the binary that measured it. Whether that is the binary deployed now,
+/// and how old it is, are the verdict's questions (`status`), not the study's.
+pub fn replay(
+    folder: &std::fs::File,
+    campaign: &crate::autotune::research::ResearchIntentV1,
+) -> Result<(), &'static str> {
+    let Some(bytes) = read_in(folder, EVIDENCE_FILE)? else {
+        return Err("NoPressureControl");
+    };
+    let evidence: PressureControlEvidence =
+        serde_json::from_slice(&bytes).map_err(|_| "PressureControlUnusable")?;
+    let digest = campaign.digest().map_err(|_| "PressureControlUnusable")?;
+    if evidence.campaign_sha256 != digest || evidence.boot_id != campaign.boot_id {
+        return Err("PressureControlForAnotherCampaign");
+    }
+    let derived = reconstruct(&evidence)?;
+    valid(&derived, &evidence.binary_sha256)?;
+    during(
+        &evidence,
+        (campaign.issued_unix_seconds, campaign.deadline_unix_seconds),
+    )
+}
+
+/// Measured while the campaign was authorized, and captured only after its load had stopped.
+fn during(
+    evidence: &PressureControlEvidence,
+    (issued_unix, deadline_unix): (u64, u64),
+) -> Result<(), &'static str> {
+    if evidence.load.started_unix < issued_unix
+        || evidence.captured_unix < evidence.load.stopped_unix
+        || evidence.captured_unix > deadline_unix
+    {
+        return Err("PressureControlOutsideTheCampaign");
+    }
+    Ok(())
+}
+
 /// The control's status for a campaign directory: `NoPressureControl` when its raw record is not there. The receipt is
 /// derived from that record (the load's lifecycle, the populations before and under it, the gate's receipt and the
 /// worker's export), never read as a claim; a receipt written beside it must say exactly what the record supports.
 pub fn status(
     folder: &std::fs::File,
     campaign_sha256: &str,
-    (issued_unix, deadline_unix): (u64, u64),
+    window: (u64, u64),
     own_binary_sha256: &str,
     now: u64,
 ) -> Result<(), &'static str> {
@@ -159,13 +183,7 @@ pub fn status(
         }
     }
     valid(&derived, own_binary_sha256)?;
-    // Measured while this campaign was authorized, and captured only after its load had stopped.
-    if evidence.load.started_unix < issued_unix
-        || evidence.captured_unix < evidence.load.stopped_unix
-        || evidence.captured_unix > deadline_unix
-    {
-        return Err("PressureControlOutsideTheCampaign");
-    }
+    during(&evidence, window)?;
     fresh(&derived, now)
 }
 

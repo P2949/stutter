@@ -77,7 +77,7 @@ pub fn child_intent(
             parent.factors.contains(&factor),
             "the campaign did not authorize this factor"
         ),
-        Stage::Action(action) => anyhow::ensure!(
+        Stage::Action(action) | Stage::PressureControl(action) => anyhow::ensure!(
             parent.actions.contains(&action),
             "the campaign did not authorize this action"
         ),

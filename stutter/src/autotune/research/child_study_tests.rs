@@ -309,6 +309,7 @@ fn a_small_budget_defers_what_it_cannot_afford_and_never_runs_an_orphan() {
             | Stage::Holdout
             | Stage::MatchedCachyOs
             | Stage::Action(_)
+            | Stage::PressureControl(_)
             | Stage::Feature(_) => {
                 assert_eq!(*what, "blocked")
             }

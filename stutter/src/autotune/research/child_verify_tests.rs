@@ -395,20 +395,47 @@ mod receipts_and_rules {
 
         let ok = built(&parent, confirm); // freezes the same 70/73/67 rule
         let (_keep, studies) = studies_with_child(&name, &ok);
-        assert!(study_checks(&rules, &dispositions, &name, &studies, uid, &parent).is_ok());
+        assert!(
+            study_checks(
+                &rules,
+                &dispositions,
+                &name,
+                (&studies, &studies),
+                uid,
+                &parent
+            )
+            .is_ok()
+        );
 
         // Internally consistent, but not the pilot's: refused.
         let mut other = ok.clone();
         other.confirmation_rule = Some(freeze(&[69.0, 70.0, 71.0]).unwrap());
         let (_keep2, studies2) = studies_with_child(&name, &other);
-        let error = study_checks(&rules, &dispositions, &name, &studies2, uid, &parent)
-            .unwrap_err()
-            .to_string();
+        let error = study_checks(
+            &rules,
+            &dispositions,
+            &name,
+            (&studies2, &studies2),
+            uid,
+            &parent,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(error.contains("frozen rule"), "{error}");
 
         // No pilot froze a rule at all: refused.
         let none = std::collections::BTreeMap::new();
-        assert!(study_checks(&none, &dispositions, &name, &studies, uid, &parent).is_err());
+        assert!(
+            study_checks(
+                &none,
+                &dispositions,
+                &name,
+                (&studies, &studies),
+                uid,
+                &parent
+            )
+            .is_err()
+        );
     }
 }
 

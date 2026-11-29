@@ -16,7 +16,7 @@ impl DriverStudyAttempts {
     /// An Action study arms the gate (once) on the game process the host has sighted and attested,
     /// authorizing only that study's action, for the rest of the campaign's window.
     pub(super) fn arm_gate_for(&mut self, study: &ChildStudy) {
-        let (Some(gate), Stage::Action(action)) = (&self.gate, study.stage) else {
+        let (Some(gate), Some(action)) = (&self.gate, study.stage.gated_action()) else {
             return;
         };
         if self.armed_for.as_deref() != Some(study.study_sha256.as_str())
@@ -39,6 +39,9 @@ impl DriverStudyAttempts {
         // is set after arming, which starts from permitting.
         if self.treatment_study {
             let on = self.host.attempt_treatment() == Some(super::super::Treatment::On);
+            // In a pressure control the action may be applied only while the campaign's load runs.
+            let on = on
+                && (!matches!(study.stage, Stage::PressureControl(_)) || self.pressure_loading());
             if let Ok(mut gate) = gate.lock() {
                 gate.set_attempt_on(on);
             }
@@ -177,8 +180,7 @@ impl DriverStudyAttempts {
         study: &ChildStudy,
         completed: u32,
     ) -> (Option<bool>, bool) {
-        use crate::autotune::research::child_study::Stage;
-        let (Some(gate), Stage::Action(_)) = (&self.gate, study.stage) else {
+        let (Some(gate), Some(_)) = (&self.gate, study.stage.gated_action()) else {
             return (None, false);
         };
         let Some(evidence) = gate.lock().ok().map(|mut gate| gate.disarm()) else {
@@ -223,17 +225,15 @@ impl DriverStudyAttempts {
         evidence: &std::collections::BTreeMap<u32, super::super::report::AttemptEvidenceV1>,
     ) -> (Option<bool>, bool) {
         let (gate, abstained) = self.stage_evidence(study, completed);
-        let checked = match (study.stage, gate) {
-            (Stage::Action(action), Some(true)) => {
-                Some(super::super::child_judgement::action_replay(
-                    study_dir,
-                    self.parent.uid,
-                    self.parent.uid,
-                    action,
-                    intent,
-                    evidence,
-                ))
-            }
+        let checked = match (study.stage.gated_action(), gate) {
+            (Some(action), Some(true)) => Some(super::super::child_judgement::action_replay(
+                study_dir,
+                self.parent.uid,
+                self.parent.uid,
+                action,
+                intent,
+                evidence,
+            )),
             (_, other) => other,
         };
         // An abstention also needs the planner's own observation that it watched every attempt and never proposed the

@@ -1,0 +1,196 @@
+//! The owned-pressure control inside the funnel (PLAN G5). During the loaded attempt of a pressure-control study the
+//! campaign's own session is ticked with the study: a baseline stretch, then its bounded load, then stop and join. The
+//! gate permits the action only while the load runs (`persistence::arm_gate_for`). Anything that ends the attempt early,
+//! or a health stop, ends the session and its load; nothing is recorded for a session that did not finish. When the study
+//! is sealed, the control's raw record is built from that attempt's own epochs, the gate's receipt and the worker's
+//! export, refused unless it attests, and written once into the campaign directory, where the verdict reads it.
+
+use std::collections::BTreeMap;
+
+use super::{
+    super::{
+        Treatment,
+        child_study::{ChildStudy, Stage},
+        child_verify_rules::processes_of,
+        pressure_control::{
+            owned_load::{MAX_SECONDS, MAX_WORKERS},
+            pressure_session::{Plan, PressureSession, Schedule, assemble, record},
+        },
+        report::AttemptEvidenceV1,
+        report_store::{read_private, read_private_bounded},
+        resident_observer::AttemptResident,
+    },
+    DriverStudyAttempts,
+};
+
+/// The stretch without load before it starts.
+const BASELINE_SECONDS: u64 = 60;
+/// The longest the load runs; the intent's own owned-pressure ceiling bounds it further.
+const LOADED_SECONDS: u64 = 240;
+
+#[derive(Default)]
+pub(super) struct PressureRun {
+    /// The study and attempt the session belongs to.
+    owner: Option<(String, u32)>,
+    session: Option<PressureSession>,
+    /// The finished session of a study, with the attempt it loaded.
+    finished: Option<(String, u32, Schedule)>,
+    /// Replaces the worker command.
+    #[cfg(test)]
+    pub(super) worker: Option<fn() -> std::process::Command>,
+}
+
+fn plan_of(owned_seconds: u32) -> Plan {
+    let cpus = std::thread::available_parallelism().map_or(2, usize::from);
+    Plan {
+        workers: MAX_WORKERS.min(cpus.saturating_sub(1)).max(1),
+        baseline_seconds: BASELINE_SECONDS,
+        loaded_seconds: u64::from(owned_seconds)
+            .min(LOADED_SECONDS)
+            .min(MAX_SECONDS - 1),
+    }
+}
+
+impl DriverStudyAttempts {
+    pub(super) fn pressure_loading(&self) -> bool {
+        self.pressure
+            .session
+            .as_ref()
+            .is_some_and(PressureSession::loading)
+    }
+
+    /// Advance the control with the study at `now`; `running` is whether an attempt is running.
+    pub(super) fn tick_pressure(&mut self, study: &ChildStudy, now: u64, running: bool) {
+        if !matches!(study.stage, Stage::PressureControl(_)) {
+            return;
+        }
+        let attempt = (running
+            && self.host.attempt_treatment() == Some(Treatment::On)
+            && self.host.game_process().is_some())
+        .then(|| self.host.attempt_index())
+        .flatten();
+        let Some(attempt) = attempt else {
+            // Not the loaded attempt, or it is over: a running load is stopped and joined by the drop.
+            self.pressure.session = None;
+            return;
+        };
+        let owner = (study.study_sha256.clone(), attempt);
+        if self.pressure.owner.as_ref() != Some(&owner) {
+            self.pressure.owner = Some(owner);
+            let session =
+                PressureSession::new(plan_of(self.parent.max_owned_pressure_seconds_per_study));
+            #[cfg(test)]
+            let session = session.map(|session| match self.pressure.worker {
+                Some(worker) => session.with_worker(Box::new(move |_, _| worker())),
+                None => session,
+            });
+            self.pressure.session = session
+                .inspect_err(|code| log::warn!("pressure control refused: {code}"))
+                .ok();
+        }
+        let halted = self.host.health_blocked();
+        let Some(session) = self.pressure.session.as_mut() else {
+            return;
+        };
+        match session.tick(now, halted) {
+            Ok(None) => {}
+            Ok(Some(schedule)) => {
+                self.pressure.finished = Some((study.study_sha256.clone(), attempt, schedule));
+                self.pressure.session = None;
+            }
+            Err(code) => {
+                log::warn!("pressure control ended without a record: {code}");
+                self.pressure.session = None;
+            }
+        }
+    }
+
+    /// A pressure control's stage evidence is the action evidence and the sealed control record together; any other
+    /// study keeps its own.
+    pub(super) fn with_pressure_control(
+        &self,
+        study: &ChildStudy,
+        checked: Option<bool>,
+        study_dir: &std::fs::File,
+        windows: &[AttemptResident],
+        evidence: &BTreeMap<u32, AttemptEvidenceV1>,
+    ) -> Option<bool> {
+        if !matches!(study.stage, Stage::PressureControl(_)) {
+            return checked;
+        }
+        Some(
+            checked == Some(true)
+                && self.seal_pressure_control(study, study_dir, windows, evidence),
+        )
+    }
+
+    /// Build and write the control's record. `false` when the session did not finish or its record does not attest.
+    fn seal_pressure_control(
+        &self,
+        study: &ChildStudy,
+        study_dir: &std::fs::File,
+        windows: &[AttemptResident],
+        evidence: &BTreeMap<u32, AttemptEvidenceV1>,
+    ) -> bool {
+        let sealed = || -> Result<(), String> {
+            let (owner, attempt, schedule) = self
+                .pressure
+                .finished
+                .as_ref()
+                .ok_or("PressureSessionUnfinished")?;
+            if owner != &study.study_sha256 {
+                return Err("PressureSessionOfAnotherStudy".into());
+            }
+            let process = processes_of(evidence)
+                .into_iter()
+                .find(|process| process.slot == *attempt)
+                .ok_or("PressureAttemptIncomplete")?;
+            let window = windows
+                .iter()
+                .find(|window| {
+                    window.attempt == Some(*attempt)
+                        && window.target.pid == process.pid
+                        && window.target.start_ticks == process.start_ticks
+                        && !window.epochs_truncated
+                        && window.lost_events == 0
+                })
+                .ok_or("PressureAttemptUnobserved")?;
+            let uid = self.parent.uid;
+            let receipts: Vec<serde_json::Value> =
+                read_private(study_dir, "action-receipts.json", uid)
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                    .ok_or("PressureReceiptsMissing")?;
+            let worker: Vec<serde_json::Value> = read_private_bounded(
+                study_dir,
+                super::super::worker_provenance::FILE,
+                uid,
+                super::super::controller_provenance::MAX_BYTES,
+            )
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .ok_or("PressureWorkerExportMissing")?;
+            let binary =
+                super::super::deploy_receipt::own_binary_sha256().ok_or("PressureBinaryUnknown")?;
+            let campaign = self.parent.digest().map_err(|error| error.to_string())?;
+            let built = assemble(
+                schedule,
+                &window.epochs,
+                &receipts,
+                worker,
+                (&campaign, &self.parent.boot_id),
+                &binary,
+                // The record's contents were fixed when the load ended.
+                schedule.loaded.1,
+            )?;
+            record(&self.campaign, &built).map_err(|error| error.to_string())
+        }();
+        sealed
+            .inspect_err(|code| log::warn!("pressure control not sealed: {code}"))
+            .is_ok()
+    }
+}
+
+#[cfg(test)]
+#[path = "driver_attempts_pressure_tests.rs"]
+mod tests;

@@ -119,7 +119,7 @@ fn check(receipts: &[serde_json::Value], drop_completion_of: Option<u32>) -> any
         &std::collections::BTreeMap::new(),
         &dispositions,
         &name(&study),
-        &studies,
+        (&studies, &studies),
         uid,
         &parent,
     )
@@ -199,8 +199,15 @@ fn a_qualified_comparison_over_a_cold_or_unknown_cohort_is_not_comparable_but_a_
         }];
         let rules = std::collections::BTreeMap::new();
         let studies = File::open(root.path()).unwrap();
-        study_checks(&rules, &dispositions, &name(study), &studies, uid, &parent)
-            .map_err(|error| error.to_string())
+        study_checks(
+            &rules,
+            &dispositions,
+            &name(study),
+            (&studies, &studies),
+            uid,
+            &parent,
+        )
+        .map_err(|error| error.to_string())
     };
     // A cold screen is not rejected for its cohort; its missing sealed report still prevents
     // the fixture from claiming that a screen actually qualified.
@@ -324,7 +331,7 @@ fn independent_screen_replay_accepts_compatibility_failures_but_not_integrity_fa
             &Default::default(),
             &dispositions,
             &name(&study),
-            &studies,
+            (&studies, &studies),
             child.uid,
             &parent,
         )

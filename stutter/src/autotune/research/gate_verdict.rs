@@ -117,6 +117,9 @@ pub(super) fn resolved(study: &Disposition) -> bool {
         || legitimately_excluded(study)
         // A justified abstention is a terminal result; G5 separately demands the control that makes it mean something.
         || not_indicated(study)
+        || (matches!(study.stage, Stage::PressureControl(_))
+            && study.result == Some(StudyResult::Blocked)
+            && study.reason == "PressureControlNotNeeded")
 }
 
 /// Whether the plan already has the path its gate needs, so that this other study of the same kind is spare: one action

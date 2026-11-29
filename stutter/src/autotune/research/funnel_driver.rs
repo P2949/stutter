@@ -197,6 +197,8 @@ pub fn production_inputs(
 pub struct FunnelDriver {
     runner: StageRunner,
     executor: HostStudyExecutor<Box<dyn ProfileHook + Send>, DriverStudyAttempts>,
+    /// The actions the campaign authorized.
+    actions: Vec<super::ResearchAction>,
     /// Studies this build cannot run are decided with their blocker, never run or dropped.
     blocker: fn(&ChildStudy) -> Option<&'static str>,
     /// Blockers that depend on the screen's own results (no viable pair or treatment source).
@@ -223,6 +225,7 @@ impl FunnelDriver {
         let ledger = open_for_campaign(campaign, intent.uid, intent)?;
         Ok(Self {
             runner: StageRunner::new(ledger, intent.max_attempts),
+            actions: intent.actions.clone(),
             executor: HostStudyExecutor::new(profiles, attempts),
             blocker,
             selection: None,
@@ -362,7 +365,19 @@ impl FunnelDriver {
             .ledger()
             .required_action(facts)
             .map(str::to_owned);
+        let controls: Vec<super::ResearchAction> = self
+            .actions
+            .iter()
+            .copied()
+            .filter(|action| self.runner.ledger().pressure_control_needed(*action))
+            .collect();
         let combined = |study: &ChildStudy| {
+            let control = matches!(study.stage, super::child_study::Stage::PressureControl(_));
+            if let super::child_study::Stage::PressureControl(action) = study.stage
+                && !controls.contains(&action)
+            {
+                return Some("PressureControlNotNeeded");
+            }
             blocker(study)
                 .or_else(|| selection.and_then(|select| select(study)))
                 .or_else(|| {
@@ -377,7 +392,7 @@ impl FunnelDriver {
                         study,
                         facts,
                         mandatory_floor,
-                        required.as_deref() == Some(study.study_sha256.as_str()),
+                        control || required.as_deref() == Some(study.study_sha256.as_str()),
                     )
                     .then_some("DeferredMandatoryReserve")
                 })

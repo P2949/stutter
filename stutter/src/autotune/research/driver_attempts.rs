@@ -63,6 +63,7 @@ pub struct DriverStudyAttempts {
     init_observed: Option<bool>,
     /// The controller's own `now` for the next tick, overriding the clock (one tick only).
     override_now: Option<u64>,
+    pressure: pressure::PressureRun,
     /// The action gate an action child arms on the sighted game process (absent: never armed).
     gate: Option<SharedActionGate>,
     /// What the resident runtime reports of the game during each attempt (absent: nothing kept).
@@ -134,6 +135,7 @@ impl DriverStudyAttempts {
             applied_settings: Vec::new(),
             init_observed: None,
             override_now: None,
+            pressure: Default::default(),
             gate: None,
             telemetry: None,
             resident: None,
@@ -451,7 +453,7 @@ impl DriverStudyAttempts {
                     &evidence,
                 );
                 action_not_indicated = abstained;
-                checked
+                self.with_pressure_control(study, checked, &study_dir, &windows, &evidence)
             }
         };
         // The gate's receipts are durable now: the action's measurement is cut from the epochs they say it was held over.
@@ -652,6 +654,7 @@ impl StudyAttempts for DriverStudyAttempts {
             None => return Ok(None),
         };
         self.last_step = Some(step.clone());
+        self.tick_pressure(study, now, matches!(step, Step::Running(_)));
         self.arm_gate_for(study);
         self.observe_feature(study, now);
         self.arm_telemetry();
@@ -687,6 +690,8 @@ impl StudyAttempts for DriverStudyAttempts {
 
 #[path = "driver_attempts_persistence.rs"]
 mod persistence;
+#[path = "driver_attempts_pressure.rs"]
+mod pressure;
 #[path = "driver_attempts_resident.rs"]
 mod resident;
 pub(crate) use persistence::TimeFacts;

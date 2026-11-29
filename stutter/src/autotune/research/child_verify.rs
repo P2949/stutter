@@ -380,7 +380,14 @@ pub fn verify_children(
                     )?;
                     // A rule the ledger froze for this pilot must follow from the pilot's own runs.
                     rule_matches_pilot(&rules, &name, studies.as_fd(), uid)?;
-                    study_checks(&rules, &dispositions, &name, &studies, uid, parent)?;
+                    study_checks(
+                        &rules,
+                        &dispositions,
+                        &name,
+                        (campaign, &studies),
+                        uid,
+                        parent,
+                    )?;
                     selection_check(
                         &rules,
                         &dispositions,
@@ -485,7 +492,7 @@ fn study_checks(
     rules: &std::collections::BTreeMap<String, super::pilot_rule::FrozenConfirmationRule>,
     dispositions: &[super::child_ledger::Disposition],
     name: &str,
-    studies: &File,
+    (campaign, studies): (&File, &File),
     uid: u32,
     parent: &ResearchIntentV1,
 ) -> anyhow::Result<()> {
@@ -602,7 +609,13 @@ fn study_checks(
                 "the matched CachyOS study does not run under its own frozen rule"
             );
         }
-        Stage::Action(action) if decided.result == Some(StudyResult::Qualified) => {
+        Stage::Action(action) | Stage::PressureControl(action)
+            if decided.result == Some(StudyResult::Qualified) =>
+        {
+            if matches!(decided.stage, Stage::PressureControl(_)) {
+                super::pressure_control::replay(campaign, parent)
+                    .map_err(|reason| anyhow::anyhow!("{reason}"))?;
+            }
             let receipts = action_receipts(studies, name, uid)
                 .ok_or_else(|| anyhow::anyhow!("a qualified action study has no receipts"))?;
             receipts_valid(&receipts, action, parent.uid)?;

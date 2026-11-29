@@ -139,7 +139,7 @@ fn every_later_study_descends_from_the_screen_of_its_own_profile_and_actions_use
         let screen = screen_of(&intent, study).unwrap();
         assert_eq!(screen.stage, Stage::Screen);
         let expected = match study.stage {
-            Stage::Action(_) | Stage::Feature(_) => Profile::Cpu,
+            Stage::Action(_) | Stage::PressureControl(_) | Stage::Feature(_) => Profile::Cpu,
             _ => study.profile,
         };
         assert_eq!(screen.profile, expected);

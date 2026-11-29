@@ -108,7 +108,7 @@ pub fn select_treatment_source(
 ) -> Option<ProtonSource> {
     let mean = |source: ProtonSource| mean_fps(fps, source);
     match study.stage {
-        Stage::Action(_) => control_of(intent, fps),
+        Stage::Action(_) | Stage::PressureControl(_) => control_of(intent, fps),
         Stage::Feature(factor) => {
             let mut best: Option<(ProtonSource, f64)> = None;
             for tool in &intent.tools {
@@ -136,7 +136,10 @@ pub fn select_treatment_source(
 /// chain, or the CPU screen for the action and feature studies).
 pub fn screen_of(intent: &ResearchIntentV1, study: &ChildStudy) -> anyhow::Result<ChildStudy> {
     let wanted = match study.stage {
-        Stage::Action(_) | Stage::Feature(_) | Stage::MatchedCachyOs => Profile::Cpu,
+        Stage::Action(_)
+        | Stage::PressureControl(_)
+        | Stage::Feature(_)
+        | Stage::MatchedCachyOs => Profile::Cpu,
         _ => study.profile,
     };
     plan(intent)?
@@ -148,7 +151,10 @@ pub fn screen_of(intent: &ResearchIntentV1, study: &ChildStudy) -> anyhow::Resul
 /// The pilot whose repeated whole runs select the confirmation and treatment sources.
 pub fn pilot_of(intent: &ResearchIntentV1, study: &ChildStudy) -> anyhow::Result<ChildStudy> {
     let wanted = match study.stage {
-        Stage::Action(_) | Stage::Feature(_) | Stage::MatchedCachyOs => Profile::Cpu,
+        Stage::Action(_)
+        | Stage::PressureControl(_)
+        | Stage::Feature(_)
+        | Stage::MatchedCachyOs => Profile::Cpu,
         _ => study.profile,
     };
     plan(intent)?

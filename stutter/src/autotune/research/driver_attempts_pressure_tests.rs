@@ -1,0 +1,274 @@
+//! The control through the executor itself: a load only in the loaded attempt, and a sealed record the verdict's own
+//! readers accept, from the resident observer's epochs of the game.
+
+use std::{
+    process::Command,
+    sync::{Arc, Mutex},
+};
+
+use super::*;
+use crate::{
+    autotune::research::{
+        AttemptSlot, ProtonSource, ResearchAction, ResearchIntentV1, ResearchTool,
+        action_child::ChildTarget,
+        child_study::plan,
+        dispatch_context::{ArmSpec, DispatchContextV1},
+        driver::{AttemptHost, Progress},
+        evidence_producers::WorkerExport,
+        long_receipt::{LongSessionRecord, SessionProcess},
+        pressure_control,
+        resident_observer::ResidentObserver,
+        worker_provenance,
+    },
+    metrics::{IntervalRecord, LatencyHistogram},
+    process_tree::TaskClass,
+};
+
+const ACTION: ResearchAction = ResearchAction::CpuAffinityProfile;
+const PID: u32 = 4_242;
+const TICKS: u64 = 99;
+
+#[derive(Default)]
+struct Seen {
+    treatment: Option<Treatment>,
+    health_blocked: bool,
+}
+
+struct Host(Arc<Mutex<Seen>>);
+
+impl AttemptHost for Host {
+    fn safe_window(&mut self) -> bool {
+        true
+    }
+    fn arm_spec(&mut self, _: &AttemptSlot) -> anyhow::Result<ArmSpec> {
+        unreachable!("nothing is launched")
+    }
+    fn launch(&mut self, _: &AttemptSlot, _: &DispatchContextV1) -> anyhow::Result<()> {
+        unreachable!("nothing is launched")
+    }
+    fn poll(&mut self) -> Progress {
+        Progress::Running
+    }
+    fn abort(&mut self) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn attempt_index(&mut self) -> Option<u32> {
+        Some(1)
+    }
+    fn attempt_treatment(&mut self) -> Option<Treatment> {
+        self.0.lock().unwrap().treatment
+    }
+    fn game_process(&mut self) -> Option<ChildTarget> {
+        Some(target())
+    }
+    fn health_blocked(&mut self) -> bool {
+        self.0.lock().unwrap().health_blocked
+    }
+}
+
+fn target() -> ChildTarget {
+    ChildTarget {
+        pid: stutter_core::ids::Pid::new(PID),
+        start_ticks: TICKS,
+        uid: crate::syscall::geteuid(),
+    }
+}
+
+fn parent() -> ResearchIntentV1 {
+    let mut intent = crate::autotune::research::tests::intent();
+    intent.uid = crate::syscall::geteuid();
+    intent.tools.push(ResearchTool {
+        source: ProtonSource::ValveStable,
+        identity_sha256: "b".repeat(64),
+    });
+    intent.actions = vec![ACTION];
+    intent.issued_unix_seconds = 500;
+    intent.deadline_unix_seconds = 10_000;
+    intent
+}
+
+struct Rig {
+    root: tempfile::TempDir,
+    seen: Arc<Mutex<Seen>>,
+    attempts: DriverStudyAttempts,
+    study: ChildStudy,
+}
+
+fn rig() -> Rig {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let seen: Arc<Mutex<Seen>> = Default::default();
+    let parent = parent();
+    let study = plan(&parent)
+        .unwrap()
+        .into_iter()
+        .find(|study| study.stage == Stage::PressureControl(ACTION))
+        .expect("an intent that authorizes owned pressure plans its control");
+    let mut attempts = DriverStudyAttempts::new(
+        std::fs::File::open(root.path()).unwrap(),
+        parent,
+        Box::new(Host(seen.clone())),
+        Box::new(|| 1_300),
+        Box::new(|| Ok(())),
+        Box::new(|_| std::path::PathBuf::new()),
+        Box::new(|_| anyhow::bail!("no study is begun")),
+    );
+    attempts.pressure.worker = Some(|| {
+        let mut command = Command::new("sleep");
+        command.arg("60");
+        command
+    });
+    Rig {
+        root,
+        seen,
+        attempts,
+        study,
+    }
+}
+
+/// One interval a second of the game: 2 ms delays before the load starts at 1060, 9 ms under it.
+fn window() -> Vec<AttemptResident> {
+    let mut observer = ResidentObserver::default();
+    observer.arm(target(), Some(1), 1_000);
+    for at in 999..=1_301u64 {
+        let delay = if at > 1_060 { 9_000_000 } else { 2_000_000 };
+        let mut histogram = LatencyHistogram::new();
+        for _ in 0..100 {
+            histogram.record(delay);
+        }
+        let record = IntervalRecord {
+            process_pid: Some(PID),
+            class: TaskClass::Game,
+            samples: 100,
+            max_ns: delay,
+            histogram: histogram.snapshot(),
+            ..Default::default()
+        };
+        observer.observe_intervals_at(&[record], 0, at);
+    }
+    observer.freeze(1_301)
+}
+
+/// What the study holds when it is sealed: the gate's receipt and the worker's export of the action under the load.
+fn sealed_study(rig: &Rig) -> (std::fs::File, BTreeMap<u32, AttemptEvidenceV1>) {
+    let dir = rig.root.path().join("study");
+    std::fs::create_dir(&dir).unwrap();
+    let handle = std::fs::File::open(&dir).unwrap();
+    let uid = crate::syscall::geteuid();
+    let receipts = serde_json::json!([{
+        "action": "CpuAffinityProfile", "pid": PID, "start_ticks": TICKS, "uid": uid,
+        "permitted_unix": 1_069, "applied_unix": 1_070, "settled_unix": 1_280,
+        "original": { "cpus_allowed": "0-15" }, "restored": { "cpus_allowed": "0-15" },
+    }]);
+    let mut export = WorkerExport::default();
+    export.transaction(
+        "tx",
+        "cpu-affinity-profile:game-main",
+        (PID, TICKS),
+        (1_069, 1_070, 1_280),
+    );
+    for (name, bytes) in [
+        (
+            "action-receipts.json",
+            serde_json::to_vec(&receipts).unwrap(),
+        ),
+        (
+            worker_provenance::FILE,
+            serde_json::to_vec(export.records()).unwrap(),
+        ),
+    ] {
+        crate::autotune::research::report_store::write_new(&handle, name, &bytes).unwrap();
+    }
+    let session = LongSessionRecord {
+        unit_id: "unit".into(),
+        definition_sha256: "a".repeat(64),
+        started_unix: 1_000,
+        ended_unix: 1_301,
+        process: SessionProcess {
+            pid: stutter_core::ids::Pid::new(PID),
+            start_ticks: TICKS,
+            uid,
+        },
+        phases: Vec::new(),
+        max_poll_gap_seconds: Some(1),
+        settled: true,
+        runtime: None,
+    };
+    let evidence = BTreeMap::from([(
+        1,
+        AttemptEvidenceV1 {
+            thermal: None,
+            schema_version: 1,
+            slot_index: 1,
+            average_fps: 1.0,
+            native_completion: None,
+            long_session: Some(Box::new(session)),
+        },
+    )]);
+    (handle, evidence)
+}
+
+#[test]
+fn the_load_runs_only_in_the_loaded_attempt_and_stops_with_it_or_a_health_stop() {
+    let mut rig = rig();
+    let study = rig.study.clone();
+    let at = |rig: &mut Rig, now: u64, treatment: Treatment, running: bool| {
+        rig.seen.lock().unwrap().treatment = Some(treatment);
+        rig.attempts.tick_pressure(&study, now, running);
+        rig.attempts.pressure_loading()
+    };
+    // The untreated attempt never loads, however long it runs.
+    for now in [100, 200, 500] {
+        assert!(!at(&mut rig, now, Treatment::Off, true));
+    }
+    assert!(!at(&mut rig, 1_000, Treatment::On, true), "baseline first");
+    assert!(at(&mut rig, 1_060, Treatment::On, true));
+    // The attempt ending stops the load.
+    assert!(!at(&mut rig, 1_070, Treatment::On, false));
+    // A health stop ends a running load at once.
+    let mut other = self::rig();
+    assert!(!at(&mut other, 1_000, Treatment::On, true));
+    assert!(at(&mut other, 1_060, Treatment::On, true));
+    other.seen.lock().unwrap().health_blocked = true;
+    assert!(!at(&mut other, 1_061, Treatment::On, true));
+    assert!(other.attempts.pressure.finished.is_none());
+}
+
+#[test]
+fn a_finished_control_is_sealed_from_the_games_epochs_and_the_verdicts_readers_accept_it() {
+    let mut rig = rig();
+    let study = rig.study.clone();
+    let windows = window();
+    let (dir, evidence) = sealed_study(&rig);
+    // Without a finished session there is nothing to seal, whatever else is there.
+    assert_eq!(
+        rig.attempts
+            .with_pressure_control(&study, Some(true), &dir, &windows, &evidence),
+        Some(false)
+    );
+    rig.seen.lock().unwrap().treatment = Some(Treatment::On);
+    for now in (1_000..=1_300).step_by(10) {
+        rig.attempts.tick_pressure(&study, now, true);
+    }
+    assert!(!rig.attempts.pressure_loading(), "the load was joined");
+    assert_eq!(
+        rig.attempts
+            .with_pressure_control(&study, Some(true), &dir, &windows, &evidence),
+        Some(true)
+    );
+    let campaign = std::fs::File::open(rig.root.path()).unwrap();
+    let parent = parent();
+    let binary = crate::autotune::research::deploy_receipt::own_binary_sha256().unwrap();
+    assert_eq!(
+        pressure_control::status(
+            &campaign,
+            &parent.digest().unwrap(),
+            (parent.issued_unix_seconds, parent.deadline_unix_seconds),
+            &binary,
+            1_301,
+        ),
+        Ok(())
+    );
+    assert_eq!(pressure_control::replay(&campaign, &parent), Ok(()));
+}

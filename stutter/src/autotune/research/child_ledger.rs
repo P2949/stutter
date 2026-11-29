@@ -343,6 +343,20 @@ impl ChildLedger {
 
     /// The least time the mandatory studies still undecided (other than `except`) can take: what an optional study
     /// must leave untouched.
+    /// Whether the control for `action` is needed: that action study found nothing to do and no action study qualified.
+    pub fn pressure_control_needed(&self, action: super::ResearchAction) -> bool {
+        let decided = |study: &ChildStudy| self.results.get(&study.study_sha256);
+        let qualified = self.plan.iter().any(|study| {
+            matches!(study.stage, Stage::Action(_))
+                && matches!(decided(study), Some((StudyResult::Qualified, _)))
+        });
+        !qualified
+            && self.plan.iter().any(|study| {
+                study.stage == Stage::Action(action)
+                    && matches!(decided(study), Some((StudyResult::Unqualified, reason)) if reason == "ActionNotIndicated")
+            })
+    }
+
     /// The action study the campaign still needs for its supported-action gate: none once any action study qualified,
     /// otherwise the cheapest undecided one. Further action studies and the feature studies stay optional.
     pub fn required_action(&self, facts: super::driver_attempts::TimeFacts) -> Option<&str> {
@@ -374,7 +388,9 @@ impl ChildLedger {
         self.plan
             .iter()
             .filter(|study| {
-                (study.is_mandatory() || required == Some(study.study_sha256.as_str()))
+                (study.is_mandatory()
+                    || required == Some(study.study_sha256.as_str())
+                    || matches!(study.stage, Stage::PressureControl(action) if self.pressure_control_needed(action)))
                     && study.study_sha256 != except
             })
             .filter(|study| !self.results.contains_key(&study.study_sha256))

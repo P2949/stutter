@@ -537,11 +537,20 @@ fn an_action_the_controller_never_applied_is_a_justified_abstention_through_the_
         (Some(StudyResult::Unqualified), "ActionNotIndicated"),
         "{dispositions:?}"
     );
+    // The abstention needs its control, which ran; this controller never acts, so it proves nothing.
+    let control = dispositions
+        .iter()
+        .find(|d| matches!(d.stage, Stage::PressureControl(_)))
+        .expect("the control is planned");
+    assert_eq!(
+        (control.result, control.reason.as_str()),
+        (Some(StudyResult::Unqualified), "PressureControlUnproven"),
+    );
     // Everything else the funnel planned qualified.
     assert!(
         dispositions
             .iter()
-            .filter(|d| !matches!(d.stage, Stage::Action(_)))
+            .filter(|d| !matches!(d.stage, Stage::Action(_) | Stage::PressureControl(_)))
             .all(|d| d.result == Some(StudyResult::Qualified)),
         "{dispositions:?}"
     );

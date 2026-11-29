@@ -23,7 +23,8 @@ impl DriverStudyAttempts {
         evidence: &std::collections::BTreeMap<u32, super::super::report::AttemptEvidenceV1>,
     ) -> anyhow::Result<()> {
         use super::super::{controller_provenance, evidence_archive, worker_provenance};
-        let (Some((archive, audit_path)), Stage::Action(action)) = (&self.provenance, study.stage)
+        let (Some((archive, audit_path)), Some(action)) =
+            (&self.provenance, study.stage.gated_action())
         else {
             return Ok(());
         };

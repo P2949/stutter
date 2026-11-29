@@ -36,6 +36,9 @@ pub enum Stage {
     MatchedCachyOs,
     /// Normal-controller action study (Supported actions only).
     Action(ResearchAction),
+    /// The campaign's owned-pressure control for an action the study before it found nothing to do (PLAN G5): one
+    /// untreated attempt and one whose game competes with the campaign's own bounded load while the action is permitted.
+    PressureControl(ResearchAction),
     /// One fork-local factor at a time.
     Feature(ResearchFactor),
     /// One supervised, non-measuring launch per cold arm so its prefix and settings exist before any
@@ -74,12 +77,24 @@ pub enum StudyArms {
     Single,
 }
 
+impl Stage {
+    /// The action the real controller may apply in this study: an action study's, or the one a pressure control is for.
+    pub fn gated_action(self) -> Option<ResearchAction> {
+        match self {
+            Stage::Action(action) | Stage::PressureControl(action) => Some(action),
+            _ => None,
+        }
+    }
+}
+
 impl ChildStudy {
     /// The treatment a within-source study switches off and on (none for any other study).
     pub fn treatment_spec(&self) -> Option<super::TreatmentSpec> {
         match self.stage {
             Stage::Feature(factor) => Some(super::TreatmentSpec::Factor(factor)),
-            Stage::Action(action) => Some(super::TreatmentSpec::Action(action)),
+            Stage::Action(action) | Stage::PressureControl(action) => {
+                Some(super::TreatmentSpec::Action(action))
+            }
             Stage::Init
             | Stage::Screen
             | Stage::Pilot
@@ -95,7 +110,7 @@ impl ChildStudy {
             Stage::Screen => StudyArms::All,
             Stage::Pilot => StudyArms::Viable,
             Stage::Confirm | Stage::Holdout | Stage::MatchedCachyOs => StudyArms::Pair,
-            Stage::Action(_) | Stage::Feature(_) => StudyArms::Single,
+            Stage::Action(_) | Stage::PressureControl(_) | Stage::Feature(_) => StudyArms::Single,
         }
     }
 }
@@ -108,6 +123,10 @@ const CONFIRM_ATTEMPTS: u32 = 8;
 const HOLDOUT_ATTEMPTS: u32 = 8;
 const FEATURE_ATTEMPTS: u32 = 8;
 const ACTION_ATTEMPTS: u32 = 8;
+/// One block: the untreated attempt and the loaded one.
+const PRESSURE_ATTEMPTS: u32 = 2;
+/// The least owned pressure an intent must authorize per study for a control to be planned.
+pub(crate) const MIN_PRESSURE_SECONDS: u32 = 60;
 
 #[path = "child_study_init.rs"]
 mod init;
@@ -205,6 +224,7 @@ pub fn plan(intent: &ResearchIntentV1) -> anyhow::Result<Vec<ChildStudy>> {
     actions.sort_unstable();
     actions.dedup();
     for action in actions {
+        let controlled = action;
         let deps = dependency_digests(&studies, Profile::Long, Stage::Action(action));
         studies.push(study(
             &digest,
@@ -213,6 +233,18 @@ pub fn plan(intent: &ResearchIntentV1) -> anyhow::Result<Vec<ChildStudy>> {
             ACTION_ATTEMPTS,
             deps,
         )?);
+        // Its control runs only if that study abstains; planned only where the intent authorizes owned pressure.
+        if intent.max_owned_pressure_seconds_per_study >= MIN_PRESSURE_SECONDS {
+            let deps =
+                dependency_digests(&studies, Profile::Long, Stage::PressureControl(controlled));
+            studies.push(study(
+                &digest,
+                Profile::Long,
+                Stage::PressureControl(controlled),
+                PRESSURE_ATTEMPTS,
+                deps,
+            )?);
+        }
     }
     let mut factors = intent.factors.clone();
     factors.sort_unstable();
@@ -260,7 +292,7 @@ fn requires(profile: Profile, stage: Stage) -> Vec<(Profile, Stage)> {
         // The holdout runs under its pilot's rule and only after the confirmation it repeats qualified.
         Stage::Holdout => vec![(profile, Stage::Pilot), (profile, Stage::Confirm)],
         Stage::MatchedCachyOs => vec![(Profile::Cpu, Stage::Pilot)],
-        Stage::Action(_) | Stage::Feature(_) => {
+        Stage::Action(_) | Stage::PressureControl(_) | Stage::Feature(_) => {
             vec![
                 (Profile::Cpu, Stage::Screen),
                 (Profile::Cpu, Stage::Confirm),
@@ -453,7 +485,10 @@ impl ChildStudy {
     /// reserves one action study for the supported-action gate (`required_action`); the rest are deferred rather than
     /// allowed to take the time the required work still needs.
     pub(crate) fn is_mandatory(&self) -> bool {
-        !matches!(self.stage, Stage::Action(_) | Stage::Feature(_))
+        !matches!(
+            self.stage,
+            Stage::Action(_) | Stage::PressureControl(_) | Stage::Feature(_)
+        )
     }
 
     /// The least time the study can take, from the frozen attempt floor.

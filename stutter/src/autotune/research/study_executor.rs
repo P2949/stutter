@@ -398,6 +398,8 @@ fn stage_gap(study: &ChildStudy, outcome: &AttemptsOutcome) -> Option<&'static s
             .then_some("ActionMetricUnavailable");
     }
     match study.stage {
+        // Reached only without stage evidence: the control's record was not built or does not attest.
+        Stage::PressureControl(_) => Some("PressureControlUnproven"),
         // Activation (the treatment reached the game) and function (the feature works) are
         // separate: the first can be observed, the second needs a functional receipt.
         Stage::Feature(_) if outcome.activation == Some(true) => {

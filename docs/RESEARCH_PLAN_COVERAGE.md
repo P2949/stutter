@@ -173,8 +173,7 @@ Not done, with the reason, so the next pass starts from the right place:
 - P1.1, further still: the blocking runner, which a tick-driven controller could not have called, is replaced by a
   session advanced one tick at a time (`pressure_session`): baseline, then the owned load, then stop and join, halting
   at any tick. Its record is built from the resident observer's per-interval epochs of the game and the controller's
-  own action receipt, and is refused unless it attests. Not done: no study of the funnel schedules a session, so no
-  production campaign runs one yet.
+  own action receipt, and is refused unless it attests. Not done at that commit: no study scheduled a session.
 
 ## Twenty-first audit, section 1 (verification defects)
 
@@ -212,3 +211,18 @@ In the dev shell, each exit 0: `cargo fmt --all --check`; `cargo clippy --worksp
 `scripts/check-autotune-safety.sh` (16 filters). `xtask ci` passed on the push of the same commit. NixosConf `affected`
 passed for `600270a` (pins `ee830247`); `fast` and `full` were not run separately. These are offline checks: no physical
 gate (G0-G9) is accepted, and the production-composed synthetic campaign of the audit's section 7 does not exist yet.
+
+## Twenty-first audit, section 2: the pressure control in the funnel
+
+- An intent that authorizes at least 60 s of owned pressure plans one `PressureControl(action)` study per action, a
+  two-attempt Off/On treatment study. It runs only when that action study abstained and none qualified (otherwise it is
+  decided `PressureControlNotNeeded`, which acceptance treats as resolved), and then it is reserved like required work.
+- In the loaded attempt the executor ticks the session (`driver_attempts_pressure`): 60 s baseline, then the owned load
+  for up to 240 s (never past the intent's ceiling); the gate permits the action only while the load runs; the attempt
+  ending or a health stop kills the load. Sealing builds the control record from that attempt's epochs, receipt and
+  worker export, writes it into the campaign directory, and verification replays it for a qualified control.
+- Tests: the abstaining campaign runs the control and reports it unproven when the controller never acts; the executor
+  loads only in the loaded attempt, and a finished session seals a record both verdict readers accept.
+- Not done: a whole-funnel synthetic campaign in which the control qualifies; placement of the workers in a delegated
+  cgroup with CPU competition derived from topology and the game's cpuset; an action the controller keeps is not
+  restored inside the loaded stretch, so such a control reports unproven; diagnosis capture and benign faults.
