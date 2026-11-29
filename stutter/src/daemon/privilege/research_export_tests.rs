@@ -129,3 +129,43 @@ fn a_failed_write_never_fails_the_worker_and_the_gap_is_carried_on_the_next_reco
     // And a worker with no export directory records nothing at all.
     ResearchExport::disabled().record(input(Event::Prepared, "t1"));
 }
+
+/// The export stays bounded: past the limit the file is rotated, one previous file is kept, and the chain runs through
+/// both, also when the worker restarts between the rotation and the next write.
+#[test]
+fn the_export_rotates_and_the_chain_continues_across_files_and_restarts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE);
+    let export = ResearchExport::in_dir(dir.path()).rotating_at(1_000);
+    for _ in 0..3 {
+        export.record(input(Event::Prepared, "t1"));
+    }
+    let both = || {
+        let mut records = lines(&previous_of(&path));
+        records.extend(lines(&path));
+        records
+    };
+    assert!(previous_of(&path).exists());
+    let records = both();
+    assert!(records.windows(2).all(|pair| {
+        pair[1]["prev"] == pair[0]["hash"]
+            && pair[1]["seq"].as_u64() == pair[0]["seq"].as_u64().map(|seq| seq + 1)
+    }));
+    assert_eq!(records.last().unwrap()["seq"], 3);
+    // A restart with only the rotated file left continues from it.
+    std::fs::rename(&path, previous_of(&path)).unwrap();
+    ResearchExport::in_dir(dir.path()).record(input(Event::Applied, "t1"));
+    let records = both();
+    assert_eq!(records.last().unwrap()["seq"], 4);
+    assert_eq!(
+        records.last().unwrap()["prev"],
+        records[records.len() - 2]["hash"]
+    );
+    // Many records never leave more than the two files, each near the bound.
+    let export = ResearchExport::in_dir(dir.path()).rotating_at(1_000);
+    for _ in 0..50 {
+        export.record(input(Event::Prepared, "t2"));
+    }
+    assert!(std::fs::metadata(&path).unwrap().len() <= 1_000);
+    assert!(std::fs::metadata(previous_of(&path)).unwrap().len() <= 1_000);
+}

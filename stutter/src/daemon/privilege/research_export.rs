@@ -19,6 +19,14 @@ use serde_json::{Value, json};
 
 /// The export file inside the worker's runtime directory.
 pub const FILE: &str = "research-transactions.jsonl";
+/// A file past this size is rotated: one previous file is kept, so the export holds at most about twice this.
+pub const ROTATE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Where the file rotated out of `path` is kept.
+pub fn previous_of(path: &Path) -> PathBuf {
+    path.with_extension("previous.jsonl")
+}
+
 /// The `prev` of the first record of a chain.
 pub const GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
@@ -68,6 +76,7 @@ struct State {
 #[derive(Debug)]
 pub(super) struct ResearchExport {
     path: Option<PathBuf>,
+    rotate_bytes: u64,
     state: Mutex<State>,
 }
 
@@ -76,6 +85,7 @@ impl ResearchExport {
     pub(super) fn disabled() -> Self {
         Self {
             path: None,
+            rotate_bytes: ROTATE_BYTES,
             state: Mutex::new(State::default()),
         }
     }
@@ -84,8 +94,15 @@ impl ResearchExport {
     pub(super) fn in_dir(dir: &Path) -> Self {
         Self {
             path: Some(dir.join(FILE)),
+            rotate_bytes: ROTATE_BYTES,
             state: Mutex::new(State::default()),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn rotating_at(mut self, rotate_bytes: u64) -> Self {
+        self.rotate_bytes = rotate_bytes;
+        self
     }
 
     /// Append one lifecycle record. Never fails the caller.
@@ -123,6 +140,17 @@ impl ResearchExport {
         }
         line.extend(serde_json::to_vec(&body).unwrap_or_default());
         line.push(b'\n');
+        // The chain continues across the rotation: the new file's first record names the last of the previous one.
+        if std::fs::metadata(path)
+            .is_ok_and(|meta| meta.len().saturating_add(line.len() as u64) > self.rotate_bytes)
+        {
+            match std::fs::rename(path, previous_of(path)) {
+                Ok(()) => state.torn_tail = false,
+                Err(error) => {
+                    log::warn!("research transaction export could not be rotated: {error}")
+                }
+            }
+        }
         let written = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -154,7 +182,10 @@ impl ResearchExport {
     fn load(path: &Path, state: &mut State) {
         state.loaded = true;
         state.prev = GENESIS.to_owned();
-        let Ok(text) = std::fs::read_to_string(path) else {
+        // A restart between the rotation and the next write leaves only the previous file to continue from.
+        let Ok(text) =
+            std::fs::read_to_string(path).or_else(|_| std::fs::read_to_string(previous_of(path)))
+        else {
             return;
         };
         state.torn_tail = !text.is_empty() && !text.ends_with('\n');

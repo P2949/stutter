@@ -128,19 +128,32 @@ pub fn worker_transactions_for(
         from.saturating_sub(SLACK_SECONDS),
         to.saturating_add(SLACK_SECONDS),
     );
-    let mut file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(_) => return Err("WorkerTransactionsUnreadable"),
+    // The rotated file first, then the current one: the chain runs through both.
+    let read = |path: &Path| -> Result<Option<Vec<u8>>, &'static str> {
+        let mut file = match std::fs::File::open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err("WorkerTransactionsUnreadable"),
+        };
+        let mut bytes = Vec::new();
+        (&mut file)
+            .take(MAX_EXPORT_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "WorkerTransactionsUnreadable")?;
+        if bytes.len() as u64 > MAX_EXPORT_BYTES {
+            return Err("WorkerTransactionsTooLarge");
+        }
+        Ok(Some(bytes))
     };
-    let mut bytes = Vec::new();
-    (&mut file)
-        .take(MAX_EXPORT_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "WorkerTransactionsUnreadable")?;
-    if bytes.len() as u64 > MAX_EXPORT_BYTES {
-        return Err("WorkerTransactionsTooLarge");
+    let previous = read(&crate::daemon::privilege::research_export::previous_of(
+        path,
+    ))?;
+    let current = read(path)?;
+    if previous.is_none() && current.is_none() {
+        return Ok(Vec::new());
     }
+    let mut bytes = previous.unwrap_or_default();
+    bytes.extend(current.unwrap_or_default());
     let mut lines: Vec<&[u8]> = bytes.split(|byte| *byte == b'\n').collect();
     // An unterminated last line is a write in progress, not a record; every other line must be one.
     if !bytes.ends_with(b"\n") {
@@ -153,14 +166,23 @@ pub fn worker_transactions_for(
                 .map_err(|_| "WorkerTransactionsUnreadable")?,
         );
     }
-    let covered = |record: &serde_json::Value| {
-        let seconds = record["unix_nanos"]
+    let seconds_of = |record: &serde_json::Value| {
+        record["unix_nanos"]
             .as_str()
             .and_then(|nanos| nanos.parse::<u128>().ok())
             .map_or(u64::MAX, |nanos| {
                 u64::try_from(nanos / 1_000_000_000).unwrap_or(u64::MAX)
-            });
-        (from..=to).contains(&seconds)
+            })
+    };
+    // History rotated away from before the study means events inside it may be gone: refused, not treated as absent.
+    if records
+        .first()
+        .is_some_and(|record| record["seq"].as_u64() != Some(1) && seconds_of(record) > from)
+    {
+        return Err("WorkerTransactionHistoryRotatedAway");
+    }
+    let covered = |record: &serde_json::Value| {
+        (from..=to).contains(&seconds_of(record))
             && record["action_id"]
                 .as_str()
                 .is_some_and(|id| id.starts_with(prefix(action)))

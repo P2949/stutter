@@ -170,3 +170,32 @@ fn the_workers_export_is_found_in_its_runtime_directory_and_an_unreadable_one_sa
         Err(std::io::ErrorKind::NotFound)
     );
 }
+
+/// The reader joins the rotated and current files, and refuses a study whose start has already rotated away.
+#[test]
+fn a_rotated_worker_export_is_joined_and_missing_history_is_refused_not_ignored() {
+    use crate::{
+        autotune::research::evidence_producers::WorkerExport,
+        daemon::privilege::research_export::previous_of,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("research-transactions.jsonl");
+    let action = "cpu-affinity-profile:game";
+    let mut export = WorkerExport::default();
+    export.transaction("before", action, (1, 1), (100, 101, 102));
+    export.transaction("mine", action, (40_000, 77), (1_000, 1_001, 1_002));
+    let lines: Vec<String> = export.records().iter().map(|r| format!("{r}\n")).collect();
+    // Rotated in the middle of the study's own transaction: both halves are read.
+    std::fs::write(previous_of(&path), lines[..4].concat()).unwrap();
+    std::fs::write(&path, lines[4..].concat()).unwrap();
+    let kept =
+        worker_transactions_for(&path, ResearchAction::CpuAffinityProfile, &[process(1_000)])
+            .unwrap();
+    assert_eq!(kept.len(), 3);
+    // Only records from after the study started remain, and they do not start the chain: events may be gone.
+    std::fs::remove_file(previous_of(&path)).unwrap();
+    assert_eq!(
+        worker_transactions_for(&path, ResearchAction::CpuAffinityProfile, &[process(1_000)]),
+        Err("WorkerTransactionHistoryRotatedAway")
+    );
+}
