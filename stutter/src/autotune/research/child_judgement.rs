@@ -225,16 +225,22 @@ pub(super) fn action_replay(
             return Some(false);
         }
         // The gate's receipts are its own account; the controller's own journal must corroborate every one.
-        let journal = read_private(dir, super::controller_provenance::FILE, uid).ok()?;
+        let journal = read_provenance(dir, super::controller_provenance::FILE, uid)?;
         super::controller_provenance::verify(&journal, action, &receipts, &processes).ok()?;
         // And the privileged worker's own audit must show the apply and the restoration the receipts claim.
-        let worker = read_private(dir, super::worker_provenance::FILE, uid).ok()?;
+        let worker = read_provenance(dir, super::worker_provenance::FILE, uid)?;
         super::worker_provenance::verify(&worker, action, &intent.boot_id, &receipts, &processes)
             .ok()?;
         super::worker_provenance::bind_controller_tokens(&journal, &receipts, &worker).ok()?;
         Some(true)
     })()
     .unwrap_or(false)
+}
+
+/// One of the two archived accounts of a study's actions.
+fn read_provenance(dir: &File, name: &str, uid: u32) -> Option<Vec<u8>> {
+    let max = super::controller_provenance::MAX_BYTES;
+    super::report_store::read_private_bounded(dir, name, uid, max).ok()
 }
 
 /// Whether the action study's own durable abstention record names exactly the completed attempts, says nothing

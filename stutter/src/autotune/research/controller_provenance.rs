@@ -1,9 +1,9 @@
 //! The action gate's receipts are the gate's own account of what it permitted and saw. Whether the controller really
 //! selected, applied, verified and reverted that action is the controller's own journal's to say, so the campaign
-//! keeps an archive of the controller's journal records (`ControllerJournalRecord`, the production type, one final
-//! record per transaction) and the replay joins every receipt to its record: the same transaction, the production
-//! action's id, the very process, a verified rollback of the recorded token and no fault, all inside the attempt the
-//! receipt is attributed to. A receipt the controller's journal does not corroborate, and a journal record for the
+//! keeps an archive of the controller's journal records (`ControllerJournalRecord`, the production type, every state
+//! each transaction was written in, in order) and the replay joins every receipt to its transaction: the same
+//! transaction throughout (action, process, token), no fault at any state, ending in a verified rollback of the recorded
+//! token, all inside the attempt the receipt is attributed to. A receipt the controller's journal does not corroborate, and a journal record for the
 //! game that no receipt accounts for, both refuse the study. The archive is copied from the controller's journal by
 //! the resident runtime during a physical run; nothing here fabricates one.
 
@@ -14,6 +14,8 @@ use crate::autotune::controller_journal::{ControllerJournalRecord, ControllerJou
 
 /// The file, beside the study, holding the archived controller journal records.
 pub const FILE: &str = "controller-journal.json";
+/// The largest archived controller journal or worker run read back: every state of every transaction of a study.
+pub(crate) const MAX_BYTES: u64 = 1024 * 1024;
 
 /// The production action-id prefix of an authorized action.
 fn action_prefix(action: ResearchAction) -> &'static str {
@@ -28,6 +30,41 @@ fn names_process(identity: &str, pid: u64, start_ticks: u64) -> bool {
     identity == prefix || identity.starts_with(&format!("{prefix}:"))
 }
 
+/// Every earlier state of the transaction is of the same action, process and token as its last, none faulted, none
+/// followed a verified end, and their stamps never go back.
+fn consistent(
+    own: &[&ControllerJournalRecord],
+    last: &ControllerJournalRecord,
+) -> Result<(), &'static str> {
+    let mut updated = 0u128;
+    for (index, record) in own.iter().enumerate() {
+        if record.fault_reason.is_some() || record.state == ControllerJournalState::Faulted {
+            return Err("ControllerJournalNotRestored");
+        }
+        if record.state == ControllerJournalState::Reverted && index + 1 != own.len() {
+            return Err("ControllerJournalHistoryInconsistent");
+        }
+        let same = record
+            .action_id
+            .as_ref()
+            .is_none_or(|id| Some(id) == last.action_id.as_ref())
+            && record
+                .target_identity
+                .as_ref()
+                .is_none_or(|target| Some(target) == last.target_identity.as_ref())
+            && record
+                .rollback_token
+                .as_ref()
+                .is_none_or(|token| Some(token) == last.rollback_token.as_ref());
+        let stamp = record.updated_unix_nanos.unwrap_or(updated);
+        if !same || stamp < updated {
+            return Err("ControllerJournalHistoryInconsistent");
+        }
+        updated = stamp;
+    }
+    Ok(())
+}
+
 /// Why the archived journal does not corroborate these receipts, or `Ok`.
 pub fn verify(
     bytes: &[u8],
@@ -38,7 +75,11 @@ pub fn verify(
     let records: Vec<ControllerJournalRecord> =
         serde_json::from_slice(bytes).map_err(|_| "ControllerJournalUnreadable")?;
     let receipts = receipts.as_array().ok_or("ControllerJournalUnreadable")?;
-    if records.len() != receipts.len() {
+    let transactions: std::collections::BTreeSet<Option<&str>> = records
+        .iter()
+        .map(|record| record.experiment_id.as_ref().map(|id| id.as_str()))
+        .collect();
+    if transactions.len() != receipts.len() {
         return Err("ControllerJournalDoesNotMatchReceipts");
     }
     let mut seen = std::collections::BTreeSet::new();
@@ -51,15 +92,20 @@ pub fn verify(
         else {
             return Err("ControllerJournalDoesNotMatchReceipts");
         };
-        let mut matching = records.iter().filter(|record| {
-            record
-                .experiment_id
-                .as_ref()
-                .is_some_and(|id| id.as_str() == transaction)
-        });
-        let (Some(record), None) = (matching.next(), matching.next()) else {
+        let own: Vec<&ControllerJournalRecord> = records
+            .iter()
+            .filter(|record| {
+                record
+                    .experiment_id
+                    .as_ref()
+                    .is_some_and(|id| id.as_str() == transaction)
+            })
+            .collect();
+        // The last state written is how the transaction ended.
+        let Some(&record) = own.last() else {
             return Err("ControllerJournalDoesNotMatchReceipts");
         };
+        consistent(&own, record)?;
         if !seen.insert(transaction.to_owned()) {
             return Err("ControllerJournalDoesNotMatchReceipts");
         }
@@ -84,9 +130,11 @@ pub fn verify(
         {
             return Err("ControllerJournalNotRestored");
         }
-        let (Some(begun), Some(ended)) =
-            (record.phase_started_unix_nanos, record.updated_unix_nanos)
-        else {
+        let begun = own
+            .iter()
+            .filter_map(|record| record.phase_started_unix_nanos)
+            .min();
+        let (Some(begun), Some(ended)) = (begun, record.updated_unix_nanos) else {
             return Err("ControllerJournalNotRestored");
         };
         let process = processes

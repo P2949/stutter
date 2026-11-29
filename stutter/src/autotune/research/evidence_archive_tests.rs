@@ -27,7 +27,7 @@ fn process(pid: u32) -> AttemptProcess {
 }
 
 #[test]
-fn the_tap_keeps_the_last_record_the_journal_durably_wrote_for_each_transaction_and_nothing_else() {
+fn the_tap_keeps_every_state_the_journal_durably_wrote_for_each_transaction_in_order() {
     let _turn = TAP_TEST_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -52,11 +52,13 @@ fn the_tap_keeps_the_last_record_the_journal_durably_wrote_for_each_transaction_
     write_controller_journal_record(&path, &ControllerJournalRecord::clean()).unwrap();
     let mine = archive.lock().unwrap().for_processes(&[process(31_001)]);
     set_journal_tap(None);
-    assert_eq!(mine.len(), 1);
     assert_eq!(
-        mine[0].state,
-        ControllerJournalState::Reverted,
-        "the last state written"
+        mine.iter().map(|record| record.state).collect::<Vec<_>>(),
+        [
+            ControllerJournalState::Applying,
+            ControllerJournalState::Applied,
+            ControllerJournalState::Reverted,
+        ],
     );
     assert_eq!(
         mine[0].experiment_id.as_ref().unwrap().as_str(),

@@ -189,3 +189,7 @@ Not done, with the reason, so the next pass starts from the right place:
   spare only beside a qualified one and is named (`FeatureDeferredBudget`). Failed or unqualified studies still block.
 - Section 3, first item: a long attempt asks its driver whether the unit can be played at all (backend present,
   definition and save match, route length) before Steam is dispatched; a refusal launches nothing.
+- Section 5, journal history: the controller journal archive keeps every state of each transaction in order (whole
+  transactions are evicted when full), the replay requires one action, process and token throughout, no fault and
+  nothing after the verified end, and the two archived accounts are written and read under a 1 MiB bound (the 64 KiB
+  record bound would not have held a study's worth).

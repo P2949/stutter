@@ -77,3 +77,13 @@ fn the_measured_stretch_is_the_controllers_window_within_the_held_time() {
         assert_eq!(treated_interval(&receipt), None, "{receipt}");
     }
 }
+
+#[test]
+fn stamps_that_go_back_give_no_population() {
+    let reversed = [
+        epoch(100, 1, 1, 0),
+        epoch(105, 1, 1, 0),
+        epoch(104, 1, 1, 0),
+    ];
+    assert_eq!(population(&reversed, 0, 1_000), None);
+}

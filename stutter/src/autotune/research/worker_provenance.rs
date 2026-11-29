@@ -230,15 +230,16 @@ pub fn bind_controller_tokens(
         ) else {
             return Err(REFUSED);
         };
+        // The token appears in the states from the apply on; the history check holds them all to one token.
         let token = journal
             .iter()
-            .find(|record| {
+            .filter(|record| {
                 record
                     .experiment_id
                     .as_ref()
                     .is_some_and(|id| id.as_str() == name)
             })
-            .and_then(|record| record.rollback_token.as_ref())
+            .find_map(|record| record.rollback_token.as_ref())
             .ok_or(REFUSED)?;
         let digest = crate::daemon::privilege::rollback_snapshot_digest(token);
         let (from, to) = (

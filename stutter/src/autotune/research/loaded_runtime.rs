@@ -132,13 +132,15 @@ pub fn summarize(maps: &[u8]) -> anyhow::Result<LoadedRuntime> {
         !files.is_empty(),
         "no Wine or Proton runtime files are mapped"
     );
+    // A cut-off root list could hide the very root that is not the arm's: no list is better than a partial one.
+    anyhow::ensure!(roots.len() <= MAX_ROOTS, "too many Proton roots are mapped");
     let joined = files.iter().cloned().collect::<Vec<_>>().join("\n");
     Ok(LoadedRuntime {
         mapped_file_count: files.len().min(u32::MAX as usize) as u32,
         wine_loaded: wine,
         vkd3d_loaded: vkd3d,
         dxvk_loaded: dxvk,
-        proton_roots: roots.into_iter().take(MAX_ROOTS).collect(),
+        proton_roots: roots.into_iter().collect(),
         runtime_paths_sha256: stutter_core::hash::sha256_hex(joined.as_bytes()),
     })
 }
@@ -205,6 +207,14 @@ mod tests {
             summarize(mixed.as_bytes()).unwrap().bind_to(own),
             RuntimeBinding::Mismatched
         );
+    }
+
+    #[test]
+    fn more_roots_than_are_kept_are_refused_rather_than_cut_off() {
+        let maps: String = (0..=MAX_ROOTS)
+            .map(|n| format!("a-b r-xp 0 0:0 {n} /tools/t{n}/files/lib/wine/ntdll.so\n"))
+            .collect();
+        assert!(summarize(maps.as_bytes()).is_err());
     }
 
     #[test]

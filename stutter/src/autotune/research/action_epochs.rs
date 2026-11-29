@@ -28,13 +28,18 @@ pub struct Epoch {
 /// The sum of the epochs lying wholly inside `[from, to]`, as a canonical population: its buckets, its maximum and its
 /// events. An epoch holds what happened since the one before it, so it counts only when that earlier stamp is already
 /// inside the stretch and its own is not past the end; one straddling an edge, and the first (whose start is unknown), is
-/// left out. `None` when a counted epoch is not in the canonical layout (it is refused, never reinterpreted).
+/// left out. `None` when a counted epoch is not in the canonical layout (it is refused, never reinterpreted) or the stamps go
+/// back.
 pub fn population(
     epochs: &[Epoch],
     from: u64,
     to: u64,
 ) -> Option<(Vec<LatencyHistogramBucket>, u64, u64)> {
     let mut buckets = LatencyHistogram::new().snapshot();
+    // A stamp that goes back means the record is not one clock's account of one stretch.
+    if epochs.windows(2).any(|pair| pair[1].unix < pair[0].unix) {
+        return None;
+    }
     let (mut max_ns, mut events) = (0u64, 0u64);
     let inside = epochs
         .windows(2)

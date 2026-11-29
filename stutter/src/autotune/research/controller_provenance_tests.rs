@@ -55,9 +55,10 @@ fn every_receipt_needs_the_controllers_own_corroborating_record_and_no_record_go
         },
         "ControllerJournalDoesNotMatchReceipts",
     );
+    // Nothing may follow a verified end.
     refused(
         &|r| r.push(record(0)),
-        "ControllerJournalDoesNotMatchReceipts",
+        "ControllerJournalHistoryInconsistent",
     );
     refused(
         &|r| r[1] = record(0),
@@ -124,5 +125,45 @@ fn every_receipt_needs_the_controllers_own_corroborating_record_and_no_record_go
             &processes()
         ),
         Err("ControllerJournalUnreadable")
+    );
+}
+
+#[test]
+fn the_whole_history_of_a_transaction_is_one_action_process_and_token_with_no_fault() {
+    // The states written before the end, as the journal writes them: no token before the apply.
+    let earlier = |state: &str, at: u64| {
+        let mut one = record(0);
+        one["state"] = state.into();
+        one["updated_unix_nanos"] = at.into();
+        one.as_object_mut().unwrap().remove("verify_result");
+        if state == "planned" {
+            one.as_object_mut().unwrap().remove("rollback_token");
+        }
+        one
+    };
+    let history = |edit: &dyn Fn(&mut Vec<Value>)| {
+        check(|records| {
+            let mut all = vec![
+                earlier("planned", 1_110_000_000_000),
+                earlier("applied", 1_120_000_000_000),
+            ];
+            edit(&mut all);
+            all.append(records);
+            *records = all;
+        })
+    };
+    assert_eq!(history(&|_| {}), Ok(()));
+    for edit in [
+        (|all: &mut Vec<Value>| all[0]["action_id"] = "cgroup:place:x".into())
+            as fn(&mut Vec<Value>),
+        |all| all[1]["target_identity"] = "pid:7:starttime:7".into(),
+        |all| all[1]["rollback_token"]["restore_path"] = "/x/other.json".into(),
+        |all| all.swap(0, 1),
+    ] {
+        assert_eq!(history(&edit), Err("ControllerJournalHistoryInconsistent"));
+    }
+    assert_eq!(
+        history(&|all| all[1]["fault_reason"] = "boom".into()),
+        Err("ControllerJournalNotRestored")
     );
 }

@@ -60,7 +60,8 @@ impl DriverStudyAttempts {
             if records.is_empty() {
                 break;
             }
-            match write_new(study_dir, name, &bytes) {
+            let max = controller_provenance::MAX_BYTES;
+            match super::super::report_store::write_new_bounded(study_dir, name, &bytes, max) {
                 Ok(()) => {}
                 Err(error)
                     if error

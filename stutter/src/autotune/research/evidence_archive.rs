@@ -34,21 +34,23 @@ pub struct JournalArchive {
 }
 
 impl JournalArchive {
-    /// A record the journal just wrote: the newest one for its transaction replaces the older.
+    /// A record the journal just wrote, kept in order after the transaction's earlier states (an identical rewrite is
+    /// not another state). When full, the oldest transaction goes whole, so no transaction is ever kept in part.
     pub fn record(&mut self, record: &ControllerJournalRecord) {
         let Some(id) = record.experiment_id.as_ref() else {
             return;
         };
-        if let Some(existing) = self
+        let previous = self
             .records
-            .iter_mut()
-            .find(|known| known.experiment_id.as_ref() == Some(id))
-        {
-            *existing = record.clone();
+            .iter()
+            .rev()
+            .find(|known| known.experiment_id.as_ref() == Some(id));
+        if previous == Some(record) {
             return;
         }
-        if self.records.len() >= MAX_RECORDS {
-            self.records.remove(0);
+        while self.records.len() >= MAX_RECORDS {
+            let oldest = self.records[0].experiment_id.clone();
+            self.records.retain(|known| known.experiment_id != oldest);
         }
         self.records.push(record.clone());
     }
