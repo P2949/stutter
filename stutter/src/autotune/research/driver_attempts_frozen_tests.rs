@@ -107,6 +107,7 @@ fn unreadable_spend_is_not_zero_and_a_study_is_refused_only_when_it_is_certain_n
     assert_eq!(runner.time_facts(), Err("BudgetEvidenceUnreadable"));
     // The three answers over one plan.
     let facts = |remaining| TimeFacts {
+        pilot_arms: 2,
         remaining,
         short_min: 60,
         long_min: 1_200,
@@ -187,6 +188,7 @@ fn an_optional_study_is_deferred_when_its_worst_case_would_consume_the_mandatory
     let mandatory = studies.iter().find(|s| s.is_mandatory()).unwrap();
     assert!(!action.is_mandatory());
     let facts = |remaining| TimeFacts {
+        pilot_arms: 2,
         remaining,
         short_min: 60,
         long_min: 1_200,
@@ -230,4 +232,21 @@ fn an_optional_study_is_deferred_when_its_worst_case_would_consume_the_mandatory
         floor,
         false
     ));
+}
+
+#[test]
+fn the_reserve_for_a_pilot_follows_the_viable_arm_count_while_impossibility_does_not() {
+    let facts = |pilot_arms| TimeFacts {
+        pilot_arms,
+        remaining: 10_000,
+        short_min: 60,
+        long_min: 1_200,
+        short_max: 600,
+        long_max: 1_800,
+    };
+    let studies = plan(&super::parent()).unwrap();
+    let pilot = studies.iter().find(|s| s.stage == Stage::Pilot).unwrap();
+    assert_eq!(pilot.least_seconds(facts(2)), 6 * 60);
+    assert_eq!(pilot.least_seconds(facts(6)), 18 * 60);
+    assert_eq!(pilot.least_attempts(), 3);
 }

@@ -429,6 +429,9 @@ impl DriverStudyAttempts {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TimeFacts {
     pub remaining: u64,
+    /// The fewest builds a pilot can run: the smallest viable count its decided screens kept, and two (the least a pilot
+    /// can compare) while none is decided.
+    pub pilot_arms: u32,
     pub short_min: u64,
     pub long_min: u64,
     pub short_max: u64,
@@ -478,8 +481,26 @@ impl DriverStudyAttempts {
             ),
             |unit| u64::from(unit.duration_seconds),
         );
+        let pilot_arms = super::super::child_study::plan(&self.parent)
+            .unwrap_or_default()
+            .iter()
+            .filter(|study| study.stage == super::super::child_study::Stage::Screen)
+            .filter_map(|screen| {
+                let fps = super::super::arm_selection::screen_fps(
+                    &self.campaign,
+                    self.parent.uid,
+                    screen,
+                )
+                .ok()?;
+                u32::try_from(super::super::arm_selection::viable_sources(&self.parent, &fps).len())
+                    .ok()
+            })
+            .min()
+            .unwrap_or(2)
+            .max(2);
         Ok(TimeFacts {
             remaining,
+            pilot_arms,
             short_min: MIN_SHORT_ATTEMPT_SECONDS,
             long_min,
             short_max: u64::from(self.parent.max_attempt_seconds) + SETTLE_WINDOW_SECONDS,

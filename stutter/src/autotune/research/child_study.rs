@@ -467,7 +467,7 @@ pub enum TimeFeasibility {
 
 impl ChildStudy {
     /// The fewest attempts the study can end with. A pilot runs three attempts for each arm that survives screening,
-    /// and the number that survive is not known until its inputs are frozen, so its least is one arm.
+    /// and an arm can fail during the pilot, so its least is one arm.
     pub fn least_attempts(&self) -> u32 {
         match self.stage {
             Stage::Pilot => PILOT_RUNS_PER_ARM,
@@ -491,14 +491,20 @@ impl ChildStudy {
         )
     }
 
-    /// The least time the study can take, from the frozen attempt floor.
+    /// The time to hold back for the study: its attempt floor, and for a pilot the arms its screens say it will start
+    /// with. This sizes the reserve only; whether a study is impossible is judged on `least_attempts`.
     pub(crate) fn least_seconds(&self, facts: super::driver_attempts::TimeFacts) -> u64 {
         let least = if self.profile == Profile::Long {
             facts.long_min
         } else {
             facts.short_min
         };
-        u64::from(self.least_attempts()).saturating_mul(least)
+        let attempts = if self.stage == Stage::Pilot {
+            PILOT_RUNS_PER_ARM.saturating_mul(facts.pilot_arms)
+        } else {
+            self.least_attempts()
+        };
+        u64::from(attempts).saturating_mul(least)
     }
 
     /// The most time the study can take, from its attempt count and the attempt ceiling.

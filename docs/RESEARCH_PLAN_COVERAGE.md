@@ -248,3 +248,6 @@ accepted.
   not only its path. Not done: content hashes of every mapped file, mount-namespace binding, and an Off/On comparison.
 - Section 4, source intervals: each epoch keeps the source's own monotonic milliseconds; a repeated or restarted source
   interval gives no population. Not done: cutting the stretch by source time (it is still cut by arrival second).
+- Section 6, reserve: the time held back for a pilot is sized by the smallest viable arm count its decided screens kept
+  (two while none is decided) and every attempt's worst case includes settlement. Impossibility is still judged on one
+  arm, since an arm can fail during the pilot. Not done: setup time before a launch, and NixOS service changes.

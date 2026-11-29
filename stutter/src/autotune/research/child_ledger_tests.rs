@@ -344,6 +344,7 @@ fn authorized_attempt_limit_is_enforced_on_write_and_replay() {
 fn the_mandatory_floor_counts_one_required_action_and_shrinks_as_studies_are_decided() {
     use crate::autotune::research::driver_attempts::TimeFacts;
     let facts = TimeFacts {
+        pilot_arms: 2,
         remaining: u64::MAX / 2,
         short_min: 60,
         long_min: 1_200,
