@@ -200,7 +200,8 @@ Not done, with the reason, so the next pass starts from the right place:
   and end cursors, and a controller-only read permission.
 - Section 4, live outcome: each action receipt now carries how the controller itself said the experiment ended (`kept`,
   `reverted`, `faulted`) and its reason, null when it never said; the bundle exports them beside the independent Off/On
-  comparison. Not done: the baseline population, washout and scoring inputs of the live decision, and the replay does not
+  comparison. The receipt also carries the objective evidence the decision rested on (its baseline and candidate signals).
+  Not done: the washout boundary beside them, and the replay does not
   yet require a reported end.
 
 ## Exact-head offline checks (2026-11-29, `0b563970`)

@@ -158,7 +158,12 @@ impl AutotuneRuntime {
                 | LiveExperimentEvent::Faulted
         ) && let Ok(mut gate) = gate.lock()
         {
-            gate.note_ended(&context.experiment_id, outcome.event.as_str(), reason);
+            // The comparison the decision rested on: the controller's own baseline and candidate signals.
+            let evidence = serde_json::to_value(&context.objective_evidence).unwrap_or_default();
+            gate.note_ended(
+                &context.experiment_id,
+                (outcome.event.as_str(), reason, evidence),
+            );
         }
     }
 
