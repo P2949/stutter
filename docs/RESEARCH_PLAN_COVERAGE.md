@@ -155,5 +155,6 @@ Not done, with the reason, so the next pass starts from the right place:
   inventory reading does not show.
 - P0.8, partly: the action comparison and its guard facts are cut to the controller's own scored window (after washout,
   until its decision), carried from the live experiment through the gate into the receipt, within the time the action was
-  held; a receipt without that window yields no comparison. Not done: the baseline window the controller used, per-epoch
-  source start times (a population straddling a boundary is not detected), and preserving the live comparison itself.
+  held; a receipt without that window yields no comparison. An interval population counts only when it lies wholly inside the stretch (the previous stamp inside, its own not past the
+  end), so straddling ones are left out. Not done: the baseline window the controller used, source start times (the
+  previous stamp stands in, in whole seconds), and preserving the live comparison itself.

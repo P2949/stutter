@@ -12,25 +12,25 @@ fn epoch(unix: u64, events: u64, max_ns: u64, bucket: usize) -> Epoch {
 }
 
 #[test]
-fn a_population_is_the_epochs_inside_the_half_open_interval_in_the_canonical_layout() {
+fn a_population_is_only_the_epochs_wholly_inside_the_stretch_in_the_canonical_layout() {
     let epochs = [
         epoch(99, 10, 500, 0),
         epoch(100, 20, 900, 1),
         epoch(101, 30, 700, 1),
         epoch(110, 40, 100, 2),
+        epoch(111, 50, 100, 2),
     ];
     let (buckets, max_ns, events) = population(&epochs, 100, 110).unwrap();
-    assert_eq!((events, max_ns), (50, 900));
-    assert_eq!(buckets[1].count, 50);
-    assert_eq!(
-        buckets.iter().map(|b| b.count).sum::<u64>(),
-        50,
-        "the epochs before and at the end of the interval are not counted"
-    );
+    // The one stamped 100 holds the second before the stretch, the one stamped 111 runs past its end.
+    assert_eq!((events, max_ns), (70, 700));
+    assert_eq!((buckets[1].count, buckets[2].count), (30, 40));
+    assert_eq!(buckets.iter().map(|b| b.count).sum::<u64>(), 70);
+    // The first epoch's start is unknown, so it never counts.
+    assert_eq!(population(&epochs[..1], 0, 1_000).unwrap().2, 0);
     // An epoch in another layout is refused, not reinterpreted.
-    let mut odd = epoch(100, 1, 1, 0);
+    let mut odd = epoch(101, 1, 1, 0);
     odd.counts.pop();
-    assert_eq!(population(&[odd], 0, 1_000), None);
+    assert_eq!(population(&[epoch(100, 1, 1, 0), odd], 0, 1_000), None);
 }
 
 #[test]
