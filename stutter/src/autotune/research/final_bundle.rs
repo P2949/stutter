@@ -305,6 +305,28 @@ fn summary(report: &Value, response: &Value) -> String {
     )
 }
 
+/// The measured effect of one qualified feature child: its own off/on comparison over native runs, never the backend
+/// witness. A study without a numeric verdict says why (its status) and states no number.
+fn feature_effect(child: &Value) -> Value {
+    let arm = child.pointer("/report/arms/0");
+    let field = |name: &str| {
+        arm.and_then(|arm| arm.get(name))
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    if field("numeric_verdict").is_null() {
+        return json!({ "status": field("status"), "pairs": field("pairs"), "numeric_verdict": null });
+    }
+    json!({
+        "status": field("status"),
+        "pairs": field("pairs"),
+        "numeric_verdict": field("numeric_verdict"),
+        "mean_effect_percent": field("mean_effect_percent"),
+        "ci_low_percent": field("ci_low_percent"),
+        "ci_high_percent": field("ci_high_percent"),
+    })
+}
+
 /// The verified children, joined to their planned study (profile and stage by digest prefix).
 fn child_rows(response: &Value, with_report: bool) -> Vec<Value> {
     let planned = studies(response);
@@ -346,6 +368,7 @@ fn child_rows(response: &Value, with_report: bool) -> Vec<Value> {
                         && row["problem"].is_null()
                     {
                         row["feature_evidence"] = "BackendWitnessedInUseNotAMeasuredEffect".into();
+                        row["feature_effect"] = feature_effect(child);
                     }
                     if with_report {
                         row["report"] = child.get("report").cloned().unwrap_or(Value::Null);
