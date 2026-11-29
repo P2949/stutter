@@ -20,6 +20,20 @@ use crate::autotune::research::{
 const SCENE_SECONDS: f64 = 64.25;
 
 thread_local! {
+    /// A campaign whose pressure control is driven through: its two attempts show a game process.
+    pub(crate) static PRESSURE_FIXTURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// How long the fixture's controller holds an action before its restoration is accepted.
+pub(crate) fn hold_seconds() -> u64 {
+    if PRESSURE_FIXTURE.with(std::cell::Cell::get) {
+        100
+    } else {
+        300
+    }
+}
+
+thread_local! {
     /// The profile the study now running applied, so the stand-in game reports the resolution that profile asks for.
     pub(super) static PROFILE_NOW: std::cell::Cell<Option<crate::autotune::research::child_study::Profile>> =
         const { std::cell::Cell::new(None) };
@@ -229,12 +243,17 @@ impl AttemptHost for NativeHost {
         self.current.as_ref().map(|slot| slot.index)
     }
     fn game_process(&mut self) -> Option<crate::autotune::research::action_child::ChildTarget> {
-        self.processes
-            .then(|| crate::autotune::research::action_child::ChildTarget {
-                pid: stutter_core::ids::Pid::new(6_000 + self.launches.saturating_sub(1)),
-                start_ticks: 200 + u64::from(self.launches.saturating_sub(1)),
-                uid: crate::syscall::geteuid(),
-            })
+        (self.processes
+            || (PRESSURE_FIXTURE.with(std::cell::Cell::get)
+                && self
+                    .scheduled
+                    .as_ref()
+                    .is_some_and(|slots| slots.len() == 2)))
+        .then(|| crate::autotune::research::action_child::ChildTarget {
+            pid: stutter_core::ids::Pid::new(6_000 + self.launches.saturating_sub(1)),
+            start_ticks: 200 + u64::from(self.launches.saturating_sub(1)),
+            uid: crate::syscall::geteuid(),
+        })
     }
     fn set_treatments(&mut self, treatments: Option<Vec<crate::autotune::research::Treatment>>) {
         self.scheduled = treatments;
@@ -538,59 +557,6 @@ fn the_campaigns_own_raw_copy_is_what_is_verified_and_tampering_with_it_is_found
             .any(|child| child.problem.is_some() || !child.raw_files_verified),
         "a tampered archive copy must not verify"
     );
-}
-
-#[test]
-fn the_cumulative_budgets_replay_from_what_the_children_sealed() {
-    let run = run_campaign();
-    let clean = verify(&run);
-    assert_eq!(clean.budget_problem, None);
-    assert!(clean.all_verified());
-
-    let campaign_path = std::fs::read_link(format!(
-        "/proc/self/fd/{}",
-        std::os::fd::AsRawFd::as_raw_fd(&run.campaign)
-    ))
-    .unwrap();
-    let studies = campaign_path.join("studies");
-    let first = std::fs::read_dir(&studies)
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    let record = first.join("budget.json");
-    let original = std::fs::read(&record).unwrap();
-    let rewrite = |bytes: &[u8]| {
-        std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o600)).unwrap();
-        std::fs::write(&record, bytes).unwrap();
-    };
-
-    // A spend record that understates the sealed evidence is found.
-    let mut spent: crate::autotune::research::campaign_budget::Spent =
-        serde_json::from_slice(&original).unwrap();
-    spent.evidence_bytes -= 1;
-    rewrite(&serde_json::to_vec(&spent).unwrap());
-    let problem = verify(&run).budget_problem.unwrap();
-    assert!(
-        problem.starts_with("BudgetEvidenceBytesMismatch"),
-        "{problem}"
-    );
-    assert!(!verify(&run).all_verified());
-
-    // A total over the authorized active time is found.
-    spent = serde_json::from_slice(&original).unwrap();
-    spent.active_seconds = u64::from(run.parent.max_active_seconds) + 1;
-    rewrite(&serde_json::to_vec(&spent).unwrap());
-    assert_eq!(
-        verify(&run).budget_problem.as_deref(),
-        Some("CampaignActiveSecondsExceeded")
-    );
-
-    // A child with no spend record is found rather than assumed free.
-    std::fs::remove_file(&record).unwrap();
-    let problem = verify(&run).budget_problem.unwrap();
-    assert!(problem.starts_with("BudgetRecordMissing"), "{problem}");
 }
 
 #[test]

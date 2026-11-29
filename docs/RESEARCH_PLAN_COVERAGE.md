@@ -257,11 +257,15 @@ accepted.
 - Section 7, synthetic campaigns (`baseline_campaign_six_tests`): six builds through screens, pilots, confirmations,
   holdouts and the matched CachyOS comparison all qualify and verify; an attempt budget too small for the pilots defers
   and blocks the rest without running them short; a mid-study cancellation settles and decides nothing it prevented.
-  Keep, revert, null and abstention are in `baseline_campaign_action_tests`; a restart mid-study failing closed is in
+  Keep, revert, null and abstention are in the action, qualified and pressure campaign tests; a restart mid-study failing closed is in
   `study_executor_tests`. Not done: one campaign that combines six builds with the long action, pressure control, oracle
-  and fault cases at realistic raw volume, and a qualifying pressure control through the funnel.
+  and fault cases at realistic raw volume.
 - Section 5, worker run: the archived worker export now covers every record stamped during the study's attempts, whatever
   its action. It used to span only the studied action's own records, so another family's apply before or after them was
   never judged.
 - Section 7, combined: six builds through every comparison stage and an applied long action qualify and verify in one
   campaign (`six_builds_and_an_applied_long_action_qualify_in_one_campaign`).
+- Section 2 and 7, the control through the whole funnel (`baseline_campaign_pressure_tests`): the action study abstains,
+  the control runs with the resident observer fed per interval, qualifies and verifies. This found a product defect:
+  independent verification had no replay for the new study kind, so every qualified control would have been refused as
+  `PressureControlUnproven`.

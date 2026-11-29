@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "baseline_campaign_pressure_tests.rs"]
+pub(super) mod pressure;
+
 /// The controller applies the action in every attempt the schedule treats On, each on its own game process, and the
 /// collectors seal the paired runnable-latency measurement before the study ends: the whole production-composed
 /// campaign qualifies the action and independent verification replays the receipts, the measurement and the budget.

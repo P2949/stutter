@@ -101,8 +101,9 @@ pub(super) fn verify_qualification(
             read_private(dir, super::init_receipt::INIT_RECEIPT, uid)
                 .ok()
                 .and_then(|bytes| super::init_receipt::read_init_receipt(&bytes, &arms))
-        } else if let Stage::Action(action) = study.stage {
-            // Rebuilt from the sealed receipts and the schedule, the way the live run derived it from its gate.
+        } else if let Some(action) = study.stage.gated_action() {
+            // Rebuilt from the sealed receipts and the schedule, the way the live run derived it from its gate. A pressure
+            // control's own record is replayed beside this, by the study checks.
             Some(action_replay(
                 dir, uid, parent.uid, action, &intent, &evidence,
             ))

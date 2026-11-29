@@ -277,6 +277,9 @@ impl LongSessionDriver for Route {
         Ok(())
     }
     fn poll(&mut self) -> LongProgress {
+        if qualified::pressure::loaded_attempt_continues(self) {
+            return LongProgress::Running;
+        }
         self.polls += 1;
         if self.polls < 2 {
             if let (Some(acting), Some(process)) = (self.acting.as_mut(), self.sighted) {
@@ -412,7 +415,7 @@ fn build_campaign(
             .with_clock(Box::new(move || {
                 at.load(std::sync::atomic::Ordering::SeqCst)
                     + 1
-                    + 300
+                    + super::baseline_campaign::hold_seconds()
                         * GATE_READS.with(|reads| {
                             let n = reads.get();
                             reads.set(n + 1);
@@ -464,6 +467,7 @@ fn build_campaign(
         production_inputs(campaign.try_clone().unwrap(), parent.clone(), rules.clone()),
     )
     .with_action_gate(gate);
+    let attempts = qualified::pressure::wire(attempts);
     // A feature campaign: the game shows the treatment's environment and the kernel's witness of the factor's backend.
     let attempts = if factor.is_some() {
         let (env_now, witness_now) = (treatment_now.clone(), treatment_now);
@@ -526,92 +530,6 @@ fn run(campaign: &mut Campaign) {
         }
     }
     panic!("the campaign never ended");
-}
-
-#[test]
-fn an_action_the_controller_never_applied_is_a_justified_abstention_through_the_whole_campaign() {
-    let mut run_of = campaign_with_an_action();
-    run(&mut run_of);
-    let dispositions = run_of.driver.dispositions();
-    let action = dispositions
-        .iter()
-        .find(|d| matches!(d.stage, Stage::Action(_)))
-        .expect("the action study is planned");
-    assert_eq!(
-        (action.result, action.reason.as_str()),
-        (Some(StudyResult::Unqualified), "ActionNotIndicated"),
-        "{dispositions:?}"
-    );
-    // The abstention needs its control, which ran; this controller never acts, so it proves nothing.
-    let control = dispositions
-        .iter()
-        .find(|d| matches!(d.stage, Stage::PressureControl(_)))
-        .expect("the control is planned");
-    assert_eq!(
-        (control.result, control.reason.as_str()),
-        (Some(StudyResult::Unqualified), "PressureControlUnproven"),
-    );
-    // Everything else the funnel planned qualified.
-    assert!(
-        dispositions
-            .iter()
-            .filter(|d| !matches!(d.stage, Stage::Action(_) | Stage::PressureControl(_)))
-            .all(|d| d.result == Some(StudyResult::Qualified)),
-        "{dispositions:?}"
-    );
-    // The independent verification replays every child, including the abstention (its own record, no receipts).
-    let results = run_of.results.path().to_path_buf();
-    let verified = crate::autotune::research::child_verify::verify_children(
-        &run_of.campaign,
-        crate::syscall::geteuid(),
-        &run_of.parent,
-        &move |source| results.join(source.dir_name()),
-    )
-    .unwrap();
-    assert!(
-        verified.children.iter().all(|c| c.problem.is_none()),
-        "{:?}",
-        verified.children
-    );
-    assert!(
-        verified.all_verified(),
-        "missing {:?} budget {:?} {:?}",
-        verified.missing,
-        verified.budget_problem,
-        verified
-            .children
-            .iter()
-            .map(|c| (c.study.clone(), c.reconstruction, c.raw_files_verified))
-            .collect::<Vec<_>>()
-    );
-    // A justified abstention applied nothing, so nothing is left to restore: the restoration check accepts it.
-    assert!(verified.actions_restored(&dispositions));
-    // And a campaign without the abstention record is refused at replay.
-    let path = std::fs::read_link(format!(
-        "/proc/self/fd/{}",
-        std::os::fd::AsRawFd::as_raw_fd(&run_of.campaign)
-    ))
-    .unwrap();
-    let study = std::fs::read_dir(path.join("studies"))
-        .unwrap()
-        .flatten()
-        .map(|e| e.path())
-        .find(|p| {
-            p.join(crate::autotune::research::action_coverage::ABSTENTION_RECORD)
-                .is_file()
-        })
-        .expect("the abstention record");
-    std::fs::remove_file(study.join(crate::autotune::research::action_coverage::ABSTENTION_RECORD))
-        .unwrap();
-    let results = run_of.results.path().to_path_buf();
-    let tampered = crate::autotune::research::child_verify::verify_children(
-        &run_of.campaign,
-        crate::syscall::geteuid(),
-        &run_of.parent,
-        &move |source| results.join(source.dir_name()),
-    )
-    .unwrap();
-    assert!(tampered.children.iter().any(|c| c.problem.is_some()));
 }
 
 #[test]
