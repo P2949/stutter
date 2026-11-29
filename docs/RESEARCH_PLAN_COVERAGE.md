@@ -226,3 +226,6 @@ gate (G0-G9) is accepted, and the production-composed synthetic campaign of the 
 - Not done: a whole-funnel synthetic campaign in which the control qualifies; placement of the workers in a delegated
   cgroup with CPU competition derived from topology and the game's cpuset; an action the controller keeps is not
   restored inside the loaded stretch, so such a control reports unproven; diagnosis capture and benign faults.
+- Section 3, helper identity: the session file names the helper executable, and the process behind the socket (by the
+  kernel's peer record) must be running that very file, private to the user or root. Not done: binding the helper to the
+  isolated session and campaign, and re-checking it during the route.

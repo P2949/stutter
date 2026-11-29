@@ -80,6 +80,7 @@ impl Rig {
                     { "at_ms": 0, "key": "e", "down": true }, { "at_ms": 500, "key": "e", "down": false } ] },
             ],
             "save_dir": self.save(), "helper_socket": self.socket(),
+            "helper_executable": std::env::current_exe().unwrap(),
             "live": { "wayland_display": "wayland-1", "x_display": ":0", "session_id": "11" },
             "focus_probe": { "swaymsg": self.swaymsg(), "sway_socket": self.dir.path().join("sway.sock") },
         });

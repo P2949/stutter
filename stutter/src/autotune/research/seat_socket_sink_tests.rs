@@ -225,3 +225,32 @@ fn a_wrong_or_stale_acknowledgement_terminates_the_connection() {
     assert_eq!(sink.write(&press), Err("SinkTransactionTerminated"));
     assert!(helper.join().unwrap().is_empty(), "nothing more was sent");
 }
+
+/// The same user is not enough: the process behind the socket must be the named helper executable.
+#[test]
+fn only_the_named_helper_executable_is_accepted_at_the_other_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let uid = crate::syscall::geteuid();
+    let (path, _listener) = socket(&dir, 0o600);
+    let sink = SeatSocketSink::connect(&path, uid, "wayland-77").unwrap();
+    // The listener here is this test process, so its own executable is the helper.
+    let own = std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap();
+    assert_eq!(sink.require_helper(&own, uid), Ok(()));
+    let other = dir.path().join("other-helper");
+    std::fs::write(&other, b"#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        sink.require_helper(&other, uid),
+        Err("SinkPeerIsNotTheHelper")
+    );
+    // A helper anyone may write, or one that is not there, is not trusted at all.
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o722)).unwrap();
+    assert_eq!(
+        sink.require_helper(&other, uid),
+        Err("SinkHelperNotTrusted")
+    );
+    assert_eq!(
+        sink.require_helper(&dir.path().join("absent"), uid),
+        Err("SinkHelperUnknown")
+    );
+}

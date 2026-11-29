@@ -73,6 +73,8 @@ struct SessionFile {
     script: Vec<PhaseFile>,
     save_dir: PathBuf,
     helper_socket: PathBuf,
+    /// The executable the process behind the socket must be running.
+    helper_executable: PathBuf,
     live: LiveFile,
     /// How to ask the isolated session's Sway-protocol compositor which window has focus; absent means focus is not checked.
     #[serde(default)]
@@ -194,6 +196,7 @@ pub fn load(path: &Path, uid: u32) -> Result<Loaded, &'static str> {
             .any(|step| !script.iter().any(|s| s.phase == step.phase))
         || !parsed.save_dir.is_absolute()
         || !parsed.helper_socket.is_absolute()
+        || !parsed.helper_executable.is_absolute()
     {
         return Err("LongSessionConfigInvalid");
     }
@@ -211,6 +214,7 @@ pub fn load(path: &Path, uid: u32) -> Result<Loaded, &'static str> {
             script_sha256: script_sha256_of(&script),
             script,
             helper_socket: parsed.helper_socket,
+            helper_executable: parsed.helper_executable,
             live,
             logind_dir: PathBuf::from(
                 crate::autotune::research::scripted_input::isolated_seat::LOGIND_SESSIONS,
@@ -269,6 +273,7 @@ pub struct SessionInput {
     script: Vec<PhaseScript>,
     script_sha256: String,
     helper_socket: PathBuf,
+    helper_executable: PathBuf,
     live: LiveSession,
     /// Where logind's session records are read from: the system's directory, unless a test supplies its own.
     logind_dir: PathBuf,
@@ -344,6 +349,7 @@ impl RouteInput for SessionInput {
         // The seat is the game session's own and never the live one; nothing else is attested.
         let seat = attest_confirmed(&environ, &self.live, &self.logind_dir, self.uid)?;
         let sink = SeatSocketSink::connect(&self.helper_socket, self.uid, seat.display())?;
+        sink.require_helper(&self.helper_executable, self.uid)?;
         let sink = IsolatedSink::new(sink, &seat)?;
         self.game_pid = Some(process.pid.as_u32());
         self.inner = Some(ScriptedInput::new(sink, self.script.clone()));
