@@ -135,7 +135,6 @@ impl SeatSocketSink {
         }
         let (pid, _, _) =
             crate::syscall::unix_peer_credentials(&self.stream).map_err(|_| "SinkPeerUnknown")?;
-        let pid = u32::try_from(pid).map_err(|_| "SinkPeerUnknown")?;
         let running =
             std::fs::metadata(format!("/proc/{pid}/exe")).map_err(|_| "SinkPeerUnknown")?;
         if (running.dev(), running.ino()) != (named.dev(), named.ino()) {
