@@ -147,8 +147,8 @@ Not done, with the reason, so the next pass starts from the right place:
   confirmation of the container path layout on a real run.
 - P1.2, partly: the worker export is bounded (rotated at 8 MiB, one previous file, the hash chain running through both and
   across a restart); the reader joins them and refuses a study whose start has rotated away
-  (`WorkerTransactionHistoryRotatedAway`). Not done: explicit campaign start and end cursors, exact legal-transition
-  checking, boot identity in the receipt join, a controller-only read permission instead of world-readable, and the
+  (`WorkerTransactionHistoryRotatedAway`). A claimed transaction must be exactly prepared, applied, restored, each successful, with one
+  boot, action, operation and process, searched over every record. Not done: explicit campaign start and end cursors, a controller-only read permission instead of world-readable, and the
   controller journal archive still keeps only each transaction's final record.
 - P1.8, partly: crosswalk evidence from host files is recorded as `inventory` (an interface existed and was read), not
   `direct`; event streams and answered owner state stay `direct`. Not done: per-dossier closure notes for what each

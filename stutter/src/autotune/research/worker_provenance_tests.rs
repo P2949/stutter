@@ -251,3 +251,40 @@ fn the_controllers_token_digest_must_be_the_transaction_the_worker_applied_on_th
         Err("ControllerTransactionIsNotTheWorkers")
     );
 }
+
+/// A repeated record, or one of the same transaction under another action, boot or process, is not one lifecycle.
+#[test]
+fn a_duplicate_or_foreign_record_of_the_same_transaction_is_refused() {
+    let lifecycle = |extra: (&str, &str, (u32, u64))| {
+        let mut export = WorkerExport::default();
+        export.push("prepared", "tx-0", ACTION, (100, 50), 1_100);
+        export.push("applied", "tx-0", ACTION, (100, 50), 1_101);
+        let (event, action, process) = extra;
+        export.push(event, "tx-0", action, process, 1_102);
+        export.push("restored", "tx-0", ACTION, (100, 50), 1_104);
+        export.transaction("tx-1", ACTION, (101, 51), (2_100, 2_101, 2_104));
+        check(export.records())
+    };
+    for extra in [
+        ("applied", ACTION, (100, 50)),
+        ("prepared", ACTION, (100, 50)),
+        ("applied", "cgroup:place:x", (100, 50)),
+        ("voided", ACTION, (100, 50)),
+    ] {
+        assert_eq!(
+            lifecycle(extra),
+            Err("WorkerTransactionsDoNotMatchReceipts"),
+            "{extra:?}"
+        );
+    }
+    // Restored on another process than the one it was applied to.
+    let mut moved = WorkerExport::default();
+    moved.push("prepared", "tx-0", ACTION, (100, 50), 1_100);
+    moved.push("applied", "tx-0", ACTION, (100, 50), 1_101);
+    moved.push("restored", "tx-0", ACTION, (999, 9), 1_104);
+    moved.transaction("tx-1", ACTION, (101, 51), (2_100, 2_101, 2_104));
+    assert_eq!(
+        check(moved.records()),
+        Err("WorkerTransactionsDoNotMatchReceipts")
+    );
+}

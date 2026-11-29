@@ -79,6 +79,32 @@ fn intact(records: &[Value]) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Exactly prepared, applied, restored, in that order, each successful, all of one boot, action, operation and process:
+/// a repeated, missing or extra record is not the lifecycle of one transaction.
+fn lifecycle_is_exact(records: &[Value], transaction: &str) -> Result<(), &'static str> {
+    let own: Vec<&Value> = records
+        .iter()
+        .filter(|record| record["transaction"].as_str() == Some(transaction))
+        .collect();
+    let events: Vec<&str> = own
+        .iter()
+        .map(|record| record["event"].as_str().unwrap_or(""))
+        .collect();
+    if events.contains(&"restore_failed")
+        || own.iter().any(|record| record["success"] != true)
+        || events == ["prepared", "applied"]
+    {
+        return Err("WorkerTransactionNotRestored");
+    }
+    let same = ["boot_id", "action_id", "operation", "process"]
+        .iter()
+        .all(|field| own.iter().all(|record| record[*field] == own[0][*field]));
+    if events != ["prepared", "applied", "restored"] || !same {
+        return Err("WorkerTransactionsDoNotMatchReceipts");
+    }
+    Ok(())
+}
+
 /// Why the archived worker transactions do not corroborate these receipts, or `Ok`.
 pub fn verify(
     bytes: &[u8],
@@ -136,37 +162,8 @@ pub fn verify(
             return Err("WorkerTransactionsDoNotMatchReceipts");
         }
         claimed.push(transaction);
-        // Its lifecycle, in the worker's own order: prepared, then applied, then restored, each successful.
-        let events: Vec<(&str, bool)> = mine
-            .iter()
-            .filter(|record| record["transaction"].as_str() == Some(transaction))
-            .map(|record| {
-                (
-                    record["event"].as_str().unwrap_or(""),
-                    record["success"] == true,
-                )
-            })
-            .collect();
-        let position = |name: &str| events.iter().position(|(event, _)| *event == name);
-        match (
-            position("prepared"),
-            position("applied"),
-            position("restored"),
-        ) {
-            (Some(prepared), Some(applied), Some(restored))
-                if prepared < applied && applied < restored =>
-            {
-                if events
-                    .iter()
-                    .any(|(event, ok)| matches!(*event, "prepared" | "applied" | "restored") && !ok)
-                    || events.iter().any(|(event, _)| *event == "restore_failed")
-                {
-                    return Err("WorkerTransactionNotRestored");
-                }
-            }
-            (Some(_), Some(_), None) => return Err("WorkerTransactionNotRestored"),
-            _ => return Err("WorkerTransactionsDoNotMatchReceipts"),
-        }
+        // Its whole lifecycle, searched over every record so that none under another action id is overlooked.
+        lifecycle_is_exact(&records, transaction)?;
     }
     // A transaction of the action applied during the study's attempts that no receipt claims is a foreign action.
     let during_attempts = |record: &&&Value| {
