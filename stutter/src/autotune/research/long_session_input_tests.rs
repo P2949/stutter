@@ -30,7 +30,35 @@ impl Rig {
         let save = dir.path().join("save");
         std::fs::create_dir(&save).unwrap();
         std::fs::write(save.join("manual.dat"), b"the save").unwrap();
-        Self { dir }
+        let rig = Self { dir };
+        // A stand-in swaymsg that prints whatever tree the test last wrote (builtins only: it runs with no PATH).
+        let swaymsg = rig.swaymsg();
+        std::fs::write(
+            &swaymsg,
+            format!(
+                "#!/bin/sh\nread -r tree < '{}'\necho \"$tree\"\n",
+                rig.dir.path().join("tree.json").display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&swaymsg, std::fs::Permissions::from_mode(0o700)).unwrap();
+        rig.focus(1);
+        rig
+    }
+
+    fn swaymsg(&self) -> std::path::PathBuf {
+        self.dir.path().join("swaymsg")
+    }
+
+    /// Make the isolated compositor show the window of `pid` as the focused one.
+    fn focus(&self, pid: u32) {
+        let tree = serde_json::json!({ "id": 1, "type": "root", "nodes": [
+            { "id": 3, "type": "workspace", "name": "1", "nodes": [
+                { "id": 9, "type": "con", "pid": pid, "app_id": "x", "focused": true,
+                  "nodes": [], "floating_nodes": [] }
+            ], "floating_nodes": [] }
+        ], "floating_nodes": [] });
+        std::fs::write(self.dir.path().join("tree.json"), format!("{tree}\n")).unwrap();
     }
 
     fn save(&self) -> std::path::PathBuf {
@@ -53,6 +81,7 @@ impl Rig {
             ],
             "save_dir": self.save(), "helper_socket": self.socket(),
             "live": { "wayland_display": "wayland-1", "x_display": ":0", "session_id": "11" },
+            "focus_probe": { "swaymsg": self.swaymsg(), "sway_socket": self.dir.path().join("sway.sock") },
         });
         edit(&mut value);
         let path = self.dir.path().join("session.json");
@@ -250,6 +279,7 @@ fn the_route_is_played_through_the_attested_seat_and_every_key_ends_released() {
     let clock = Arc::new(AtomicU64::new(100));
     let mut driver = driver_on(&rig.config(|_| {}), &clock);
     let (mut child, process) = game(&OWN_SEAT);
+    rig.focus(process.pid.as_u32());
     driver.start(&unit_for(&driver)).unwrap();
     driver.observe_process(Some(process));
     // The first poll binds the input to the game's seat and begins the first phase; nothing is sent before that.
@@ -374,15 +404,16 @@ fn the_authorization_the_operator_reads_is_exactly_the_definition_and_duration_a
     let unit = unit_for(&driver_on(&config, &clock));
     assert_eq!(authorization["definition_sha256"], unit.definition_sha256);
     assert_eq!(authorization["duration_seconds"], 3);
-    // The operator is told whether keys will be checked against the isolated session's focus.
-    assert_eq!(authorization["focus_check"], "none");
-    let probed = rig.config(|v| {
-        v["focus_probe"] = serde_json::json!({ "swaymsg": "/bin/sh", "sway_socket": "/tmp/s" })
+    // The operator is told how focus will be proven, or that it cannot be.
+    assert_eq!(authorization["focus_check"], "sway");
+    let probeless = rig.config(|v| {
+        v.as_object_mut().unwrap().remove("focus_probe");
     });
     assert_eq!(
-        super::authorization(&probed, uid()).unwrap()["focus_check"],
-        "sway"
+        super::authorization(&probeless, uid()).unwrap()["focus_check"],
+        "none"
     );
+    rig.config(|_| {});
     assert_eq!(
         authorization["phases"],
         serde_json::json!([{ "phase": "travel", "seconds": 2 }, { "phase": "fight", "seconds": 1 }])
@@ -443,34 +474,20 @@ fn a_seat_the_environment_claims_but_logind_does_not_show_fails_the_session_befo
     }
 }
 
-/// With a focus probe named, no key is sent unless the compositor of the isolated session shows the game itself focused.
+/// No key is sent unless the compositor of the isolated session shows the game itself focused.
 #[test]
 fn no_key_is_sent_while_something_other_than_the_game_has_focus_in_the_isolated_session() {
-    use std::os::unix::fs::PermissionsExt;
     for game_focused in [true, false] {
         let rig = Rig::new();
-        let swaymsg = rig.dir.path().join("swaymsg");
-        let socket = rig.dir.path().join("sway.sock");
-        let config = rig.config(|value| {
-            value["focus_probe"] = serde_json::json!({ "swaymsg": swaymsg, "sway_socket": socket });
-        });
         let helper = rig.helper();
         let clock = Arc::new(AtomicU64::new(100));
-        let mut driver = driver_on(&config, &clock);
+        let mut driver = driver_on(&rig.config(|_| {}), &clock);
         let (mut child, process) = game(&OWN_SEAT);
-        let focused = if game_focused {
+        rig.focus(if game_focused {
             process.pid.as_u32()
         } else {
             1
-        };
-        let tree = serde_json::json!({ "id": 1, "type": "root", "nodes": [
-            { "id": 3, "type": "workspace", "name": "1", "nodes": [
-                { "id": 9, "type": "con", "pid": focused, "app_id": "x", "focused": true,
-                  "nodes": [], "floating_nodes": [] }
-            ], "floating_nodes": [] }
-        ], "floating_nodes": [] });
-        std::fs::write(&swaymsg, format!("#!/bin/sh\necho '{tree}'\n")).unwrap();
-        std::fs::set_permissions(&swaymsg, std::fs::Permissions::from_mode(0o700)).unwrap();
+        });
         driver.start(&unit_for(&driver)).unwrap();
         driver.observe_process(Some(process));
         let first = driver.poll();
@@ -493,6 +510,58 @@ fn no_key_is_sent_while_something_other_than_the_game_has_focus_in_the_isolated_
         let _ = child.kill();
         let _ = child.wait();
     }
+}
+
+/// Focus that moves away inside a phase stops the session before the next scheduled key, and the held key is released.
+#[test]
+fn focus_lost_between_phase_boundaries_releases_held_keys_and_fails_the_session() {
+    let rig = Rig::new();
+    let helper = rig.helper();
+    let clock = Arc::new(AtomicU64::new(100));
+    let mut driver = driver_on(&rig.config(|_| {}), &clock);
+    let (mut child, process) = game(&OWN_SEAT);
+    rig.focus(process.pid.as_u32());
+    driver.start(&unit_for(&driver)).unwrap();
+    driver.observe_process(Some(process));
+    assert!(matches!(driver.poll(), LongProgress::Running));
+    rig.focus(1);
+    clock.store(101, Ordering::SeqCst);
+    let lost = driver.poll();
+    assert!(
+        matches!(
+            lost,
+            LongProgress::Failed("GameNotFocusedInTheIsolatedSession")
+        ),
+        "{lost:?}"
+    );
+    drop(driver);
+    // W went down while the game had focus and was released; the scheduled steps after the loss were never sent.
+    assert_eq!(keys(&helper.join().unwrap()), [(17, 1), (17, 0)]);
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// A session file that names no probe can be read for authorization, but sends nothing.
+#[test]
+fn without_a_focus_probe_the_session_fails_before_a_key() {
+    let rig = Rig::new();
+    let helper = rig.helper();
+    let clock = Arc::new(AtomicU64::new(100));
+    let config = rig.config(|value| {
+        value.as_object_mut().unwrap().remove("focus_probe");
+    });
+    let mut driver = driver_on(&config, &clock);
+    let (mut child, process) = game(&OWN_SEAT);
+    driver.start(&unit_for(&driver)).unwrap();
+    driver.observe_process(Some(process));
+    assert!(matches!(
+        driver.poll(),
+        LongProgress::Failed("LongInputNoFocusProof")
+    ));
+    drop(std::os::unix::net::UnixStream::connect(rig.socket()));
+    assert!(helper.join().unwrap().is_empty());
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// A focus probe names one compositor completely: a Sway socket or a Hyprland instance, never a mix or half of one.

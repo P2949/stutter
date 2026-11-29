@@ -118,3 +118,11 @@ Not done, with the reason, so the next pass starts from the right place:
   the bytes are checked against the campaign's evidence budget before writing (`campaign_budget::ensure_room`). Tests:
   eight attempts of 1,200 epochs round-trip; interrupted and conflicting writes; truncated, altered and missing chunks; the
   largest frame-event attempt; budget refusal. Not done: a production-composed run of a six-arm campaign at that volume.
+- P0.2 (CP-LONG launched with `-benchmark`) is done: the frozen intent gives each launch a purpose
+  (`user_launcher::launch_purpose`, shared with the long-session host); only a native benchmark asks for the benchmark and
+  a long study without an authorized unit launches nothing (`only_a_native_benchmark_launch_asks_for_the_benchmark`, on
+  the bytes the user manager receives). Not shown: that the game reaches the intended scene.
+- P0.4 (optional focus, checked only at phase start) is done on the controller side: a session without a focus probe
+  sends nothing (`LongInputNoFocusProof`), focus is checked before every delivery, and losing it releases held keys and
+  fails the session. Not done: the helper does not enforce focus at injection time, so a change between check and
+  injection is still possible.

@@ -250,7 +250,7 @@ pub fn authorization(path: &Path, uid: u32) -> Result<serde_json::Value, &'stati
     Ok(serde_json::json!({
         "definition_sha256": definition,
         "duration_seconds": driver.total_seconds(),
-        // Whether keys are checked against the isolated session's focus: 'none' means they are not.
+        // How focus in the isolated session is proven: 'none' means it cannot be, and the session will send nothing.
         "focus_check": focus,
         "phases": driver
             .phases()
@@ -308,10 +308,11 @@ impl SessionInput {
         }
     }
 
-    /// The game, and only the game, has focus in the isolated session; nothing is checked when no probe was named.
+    /// The game, and only the game, has focus in the isolated session. Without a probe that can show it, there is no
+    /// proof, and no proof means no input.
     fn check_focus(&self) -> Result<(), &'static str> {
         let (Some(probe), Some(pid)) = (&self.focus_probe, self.game_pid) else {
-            return Ok(());
+            return Err("LongInputNoFocusProof");
         };
         probe.game_is_focused(pid)
     }
@@ -332,6 +333,9 @@ impl RouteInput for SessionInput {
     }
 
     fn bind(&mut self, process: SessionProcess) -> Result<(), &'static str> {
+        if self.focus_probe.is_none() {
+            return Err("LongInputNoFocusProof");
+        }
         let environ = game_environment(process)?;
         // The seat is the game session's own and never the live one; nothing else is attested.
         let seat = attest_confirmed(&environ, &self.live, &self.logind_dir, self.uid)?;
@@ -356,6 +360,13 @@ impl RouteInput for SessionInput {
     }
 
     fn tick(&mut self, elapsed_ms: u64) -> Result<(), &'static str> {
+        // Focus can move inside a phase, so it is checked again before anything is delivered; losing it releases every
+        // held key and fails the session. (A change between this check and the helper's injection is still possible:
+        // the helper does not check focus itself.)
+        if let Err(code) = self.check_focus() {
+            self.stop();
+            return Err(code);
+        }
         self.inner
             .as_mut()
             .ok_or("LongInputNotBound")?
