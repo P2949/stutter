@@ -30,6 +30,10 @@ pub trait RouteInput: Send {
     fn tick(&mut self, _elapsed_ms: u64) -> Result<(), &'static str> {
         Ok(())
     }
+    /// Whether every step the current phase scheduled has been sent. A phase is not credited with inputs still owed.
+    fn phase_delivered(&self) -> bool {
+        true
+    }
     /// The route is over or abandoned: stop sending anything.
     fn stop(&mut self);
     /// The game process the host attested for this session: an input that must prove where it sends (the seat the game
@@ -253,6 +257,9 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
             // Deliver every step still due in the phase before it closes; one too late to deliver fails the session.
             if let Err(code) = self.input.tick((now - state.phase_started) * 1000) {
                 return self.fail(code);
+            }
+            if !self.input.phase_delivered() {
+                return self.fail("LongInputIncomplete");
             }
             state.phases.push(Phase {
                 name: step.phase.clone(),

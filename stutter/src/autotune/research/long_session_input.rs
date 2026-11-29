@@ -194,6 +194,14 @@ pub fn load(path: &Path, uid: u32) -> Result<Loaded, &'static str> {
         || route
             .iter()
             .any(|step| !script.iter().any(|s| s.phase == step.phase))
+        // A step at or past its phase's end would never be sent.
+        || route.iter().any(|step| {
+            script.iter().filter(|s| s.phase == step.phase).any(|s| {
+                s.steps
+                    .iter()
+                    .any(|key| key.at_ms >= u64::from(step.seconds) * 1000)
+            })
+        })
         || !parsed.save_dir.is_absolute()
         || !parsed.helper_socket.is_absolute()
         || !parsed.helper_executable.is_absolute()
@@ -369,10 +377,13 @@ impl RouteInput for SessionInput {
             .begin_phase(phase)
     }
 
+    fn phase_delivered(&self) -> bool {
+        self.inner.as_ref().is_some_and(RouteInput::phase_delivered)
+    }
+
     fn tick(&mut self, elapsed_ms: u64) -> Result<(), &'static str> {
         // Focus can move inside a phase, so it is checked again before anything is delivered; losing it releases every
-        // held key and fails the session. (A change between this check and the helper's injection is still possible:
-        // the helper does not check focus itself.)
+        // held key and fails the session. The helper asks again at the press itself.
         if let Err(code) = self.check_focus() {
             self.stop();
             return Err(code);

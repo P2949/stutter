@@ -18,11 +18,16 @@ struct Recording {
     sent: Arc<Mutex<Sent>>,
     available: bool,
     refuse_phase: Option<&'static str>,
+    /// Says its phase still owes inputs.
+    owes: bool,
 }
 
 impl RouteInput for Recording {
     fn available(&self) -> bool {
         self.available
+    }
+    fn phase_delivered(&self) -> bool {
+        !self.owes
     }
     fn begin_phase(&mut self, phase: &str) -> Result<(), &'static str> {
         if self.refuse_phase == Some(phase) {
@@ -87,6 +92,7 @@ fn driver(available: bool) -> (RouteDriver<Recording>, Arc<Mutex<Sent>>, Arc<Ato
                 sent: sent.clone(),
                 available,
                 refuse_phase: None,
+                owes: false,
             },
             route(),
             Box::new(move || shared.load(Ordering::SeqCst)),
@@ -207,6 +213,7 @@ fn an_input_the_backend_refuses_and_an_abort_both_stop_sending_inputs() {
             sent: sent.clone(),
             available: true,
             refuse_phase: Some("travel"),
+            owes: false,
         },
         route(),
         Box::new(move || shared.load(Ordering::SeqCst)),
@@ -330,4 +337,32 @@ fn a_closing_phase_is_ticked_to_its_end_and_a_clock_going_back_fails() {
         driver.poll(),
         LongProgress::Failed("LongSessionClockWentBack")
     );
+}
+
+#[test]
+fn a_phase_with_inputs_still_owed_is_not_credited() {
+    let sent: Arc<Mutex<Sent>> = Default::default();
+    let clock = Arc::new(AtomicU64::new(10_000));
+    let at = clock.clone();
+    let mut driver = RouteDriver::new(
+        Recording {
+            sent: sent.clone(),
+            available: true,
+            refuse_phase: None,
+            owes: true,
+        },
+        route(),
+        Box::new(move || at.load(Ordering::SeqCst)),
+    );
+    driver.start(&unit()).unwrap();
+    driver.observe_process(Some(process()));
+    assert_eq!(driver.poll(), LongProgress::Running);
+    let outcome = loop {
+        clock.fetch_add(2, Ordering::SeqCst);
+        match driver.poll() {
+            LongProgress::Running => {}
+            other => break other,
+        }
+    };
+    assert_eq!(outcome, LongProgress::Failed("LongInputIncomplete"));
 }

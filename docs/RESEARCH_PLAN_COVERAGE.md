@@ -251,3 +251,6 @@ accepted.
 - Section 6, reserve: the time held back for a pilot is sized by the smallest viable arm count its decided screens kept
   (two while none is decided) and every attempt's worst case includes settlement. Impossibility is still judged on one
   arm, since an arm can fail during the pilot. Not done: setup time before a launch, and NixOS service changes.
+- Section 3, input completeness: a phase closes only when every step its script scheduled was sent
+  (`LongInputIncomplete`), and a session file with a step at or past its phase's end is invalid (such a step used to be
+  dropped while the phase was credited). Not done: per-input timing in the receipt.

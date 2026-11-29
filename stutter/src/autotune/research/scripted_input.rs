@@ -158,6 +158,11 @@ impl<S: EventSink> ScriptedInput<S> {
 }
 
 impl<S: EventSink> RouteInput for ScriptedInput<S> {
+    fn phase_delivered(&self) -> bool {
+        self.running
+            .is_none_or(|(index, sent)| sent == self.scripts[index].steps.len())
+    }
+
     fn available(&self) -> bool {
         !self.scripts.is_empty()
     }
