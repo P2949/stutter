@@ -15,7 +15,7 @@ pub use descriptor::{ObjectiveDescriptor, ObjectiveFallbackPolicy, ObjectiveMatu
 pub use evidence::ObjectiveEvidence;
 pub use game_runnable_latency::{
     DEFAULT_MAX_REGRESSION_PERCENT, DEFAULT_MIN_IMPROVEMENT_PERCENT, MINIMUM_RUNNABLE_SAMPLES,
-    RunnableSummary, RunnableThresholds, decide_runnable,
+    RunnableSummary, RunnableThresholds, WITHIN_THRESHOLDS, decide_runnable,
 };
 pub use runnable_signal::runnable_signals_for_target;
 

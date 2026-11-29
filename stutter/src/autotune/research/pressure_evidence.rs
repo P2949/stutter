@@ -45,6 +45,8 @@ pub struct ActionRecord {
 #[serde(deny_unknown_fields)]
 pub struct PressureControlEvidence {
     pub schema: u32,
+    /// The campaign (its intent digest) this control was run for; it proves nothing for another one.
+    pub campaign_sha256: String,
     pub binary_sha256: String,
     pub captured_unix: u64,
     pub load: LoadRecord,
@@ -141,7 +143,8 @@ pub fn reconstruct(
         binary_sha256: evidence.binary_sha256.clone(),
         captured_unix: evidence.captured_unix,
         load_owned_by_campaign: owned,
-        scoped_events: baseline_events.saturating_add(loaded_events),
+        // Each population has to carry the sample floor by itself: a large one cannot make up for a sparse one.
+        scoped_events: baseline_events.min(loaded_events),
         baseline_runnable_p95_ms: baseline_p95,
         loaded_runnable_p95_ms: loaded_p95,
         action_applied: held && worker_shows_it,

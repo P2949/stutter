@@ -396,7 +396,9 @@ pub fn build(report: &Value, response: &Value) -> Vec<(&'static str, Vec<u8>)> {
                     match latency.get("decision").and_then(Value::as_str) {
                         Some("keep") => json!("improved"),
                         Some("revert") => json!("regressed"),
-                        _ => json!("no_effect"),
+                        // Only a result whose every pair was a valid measurement states an absence of effect.
+                        Some("null") => json!("no_effect"),
+                        _ => json!("inconclusive"),
                     },
                 ),
                 None => (

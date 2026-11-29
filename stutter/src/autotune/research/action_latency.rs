@@ -20,7 +20,10 @@ use super::{
 use crate::{
     autotune::{
         comparison::ExperimentResult,
-        objective::runnable_replay::{ReplayWindow, replay_pair, window_problem},
+        objective::{
+            WITHIN_THRESHOLDS,
+            runnable_replay::{ReplayWindow, replay_pair, window_problem},
+        },
     },
     metrics::LatencyHistogramBucket,
 };
@@ -87,8 +90,10 @@ pub enum Decision {
     Keep,
     /// Most pairs regressed under the production decision.
     Revert,
-    /// Anything else: a valid measurement that does not show a benefit.
+    /// Every pair was a valid measurement, none regressed, and no majority shows a useful gain.
     Null,
+    /// Neither: some pair regressed without a majority, or could not be decided (unresolved, insufficient or invalid).
+    Inconclusive,
 }
 
 #[derive(Debug, PartialEq)]
@@ -96,8 +101,12 @@ pub struct LatencyResult {
     pub pairs: usize,
     pub improved: usize,
     pub regressed: usize,
-    /// Pairs that are valid measurements showing no effect.
+    /// Pairs that are valid measurements whose change lay inside both thresholds.
     pub no_effect: usize,
+    /// Pairs the production comparison could not decide for another reason (missing signal, too few samples).
+    pub inconclusive: usize,
+    /// Pairs the production comparison refused as invalid.
+    pub invalid: usize,
     /// Pairs whose histogram resolution cannot decide the claimed change: not a null, and not a benefit.
     pub unresolved: usize,
     pub decision: Decision,
@@ -110,10 +119,12 @@ impl LatencyResult {
             "objective": "game_runnable_latency",
             "pairs": self.pairs, "improved": self.improved, "regressed": self.regressed,
             "no_effect": self.no_effect, "unresolved": self.unresolved,
+            "inconclusive": self.inconclusive, "invalid": self.invalid,
             "decision": match self.decision {
                 Decision::Keep => "keep",
                 Decision::Revert => "revert",
                 Decision::Null => "null",
+                Decision::Inconclusive => "inconclusive",
             },
         })
     }
@@ -184,6 +195,7 @@ pub fn verify(
     }
     let (mut improved, mut regressed, mut no_effect, mut unresolved) =
         (0usize, 0usize, 0usize, 0usize);
+    let (mut inconclusive, mut invalid) = (0usize, 0usize);
     for pair in &record.pairs {
         for (slot, identity, window) in [
             (pair.off_slot, &pair.off_process, &pair.off),
@@ -229,7 +241,11 @@ pub fn verify(
             ExperimentResult::Inconclusive { reason } if reason.contains("resolution") => {
                 unresolved += 1;
             }
-            _ => no_effect += 1,
+            ExperimentResult::Inconclusive { reason } if reason.contains(WITHIN_THRESHOLDS) => {
+                no_effect += 1;
+            }
+            ExperimentResult::Inconclusive { .. } => inconclusive += 1,
+            ExperimentResult::Invalid { .. } => invalid += 1,
         }
     }
     let pairs = record.pairs.len();
@@ -237,8 +253,10 @@ pub fn verify(
         Decision::Keep
     } else if regressed * 2 > pairs {
         Decision::Revert
-    } else {
+    } else if regressed + unresolved + inconclusive + invalid == 0 {
         Decision::Null
+    } else {
+        Decision::Inconclusive
     };
     Ok(LatencyResult {
         pairs,
@@ -246,6 +264,8 @@ pub fn verify(
         regressed,
         no_effect,
         unresolved,
+        inconclusive,
+        invalid,
         decision,
     })
 }

@@ -579,6 +579,13 @@ fn a_long_action_studys_measured_runnable_latency_result_reaches_the_bundle() {
         null["outcome_comparison"][0]["numeric_verdict"],
         "no_effect"
     );
+    // A study that could not decide enough pairs states neither a gain nor an absence of effect.
+    let undecided = action(result("inconclusive", 0, 0));
+    assert_eq!(undecided["benefit_demonstrated"], false);
+    assert_eq!(
+        undecided["outcome_comparison"][0]["numeric_verdict"],
+        "inconclusive"
+    );
     // Without a reconstructed result the placeholder is still never a measurement.
     let missing = action(Value::Null);
     assert_eq!(missing["benefit_demonstrated"], false);

@@ -37,6 +37,10 @@ pub struct RunnableSummary {
     pub over_5ms: u64,
 }
 
+/// Marks an inconclusive comparison whose populations were valid and whose change lay inside both thresholds: a measured
+/// absence of a useful effect, as opposed to a comparison that could not be made.
+pub const WITHIN_THRESHOLDS: &str = "did not meet conservative thresholds";
+
 /// The keep/revert decision over two populations. Pure: target identity, data quality and frame
 /// guardrails are checked by the caller.
 pub fn decide_runnable(
@@ -75,7 +79,7 @@ pub fn decide_runnable(
     } else {
         ExperimentResult::Inconclusive {
             reason: format!(
-                "runnable p99 change {change_percent:.2}% did not meet conservative thresholds (improvement {}%, regression {}%); no score fallback",
+                "runnable p99 change {change_percent:.2}% {WITHIN_THRESHOLDS} (improvement {}%, regression {}%); no score fallback",
                 thresholds.min_improvement_percent, thresholds.max_regression_percent
             ),
         }

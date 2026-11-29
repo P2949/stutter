@@ -29,9 +29,17 @@ fn export(transaction: (u64, u64, u64)) -> Vec<Value> {
     export.records().to_vec()
 }
 
+const CAMPAIGN: &str = "campaign-a";
+
+/// The status of the control recorded in the directory at `path`, for this campaign.
+fn status_at(path: &std::path::Path, me: &str, now: u64) -> Result<(), &'static str> {
+    status(&std::fs::File::open(path).unwrap(), CAMPAIGN, me, now)
+}
+
 fn good() -> PressureControlEvidence {
     PressureControlEvidence {
         schema: 1,
+        campaign_sha256: CAMPAIGN.into(),
         binary_sha256: "aa".repeat(32),
         captured_unix: NOW - 10,
         load: LoadRecord {
@@ -60,7 +68,7 @@ fn good() -> PressureControlEvidence {
 fn every_field_of_the_receipt_is_derived_from_the_raw_record_and_it_attests() {
     let receipt = reconstruct(&good()).unwrap();
     assert!(receipt.load_owned_by_campaign);
-    assert_eq!(receipt.scoped_events, 3_000);
+    assert_eq!(receipt.scoped_events, 1_500);
     assert!(receipt.baseline_runnable_p95_ms > 0.0);
     assert!(receipt.loaded_runnable_p95_ms > receipt.baseline_runnable_p95_ms);
     assert!(receipt.action_applied && receipt.restored_independently);
@@ -166,24 +174,63 @@ fn the_action_counts_only_when_the_gate_and_the_worker_agree_it_was_held_and_res
 fn the_status_is_derived_from_the_raw_record_and_a_receipt_beside_it_must_say_the_same() {
     let me = "aa".repeat(32);
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(status(dir.path(), &me, NOW), Err("NoPressureControl"));
+    assert_eq!(status_at(dir.path(), &me, NOW), Err("NoPressureControl"));
     let write = |name: &str, bytes: Vec<u8>| std::fs::write(dir.path().join(name), bytes).unwrap();
     write(EVIDENCE_FILE, b"{".to_vec());
-    assert_eq!(status(dir.path(), &me, NOW), Err("PressureControlUnusable"));
+    assert_eq!(
+        status_at(dir.path(), &me, NOW),
+        Err("PressureControlUnusable")
+    );
     write(EVIDENCE_FILE, serde_json::to_vec(&good()).unwrap());
-    assert_eq!(status(dir.path(), &me, NOW), Ok(()));
+    assert_eq!(status_at(dir.path(), &me, NOW), Ok(()));
     // A receipt that states what the record supports is accepted; one that claims more is not.
     let derived = reconstruct(&good()).unwrap();
     write(FILE, serde_json::to_vec(&derived).unwrap());
-    assert_eq!(status(dir.path(), &me, NOW), Ok(()));
+    assert_eq!(status_at(dir.path(), &me, NOW), Ok(()));
     let mut inflated = derived;
     inflated.scoped_events += 1;
     write(FILE, serde_json::to_vec(&inflated).unwrap());
     assert_eq!(
-        status(dir.path(), &me, NOW),
+        status_at(dir.path(), &me, NOW),
         Err("PressureControlNotFromEvidence")
     );
     // A receipt with no raw record behind it is nothing.
     std::fs::remove_file(dir.path().join(EVIDENCE_FILE)).unwrap();
-    assert_eq!(status(dir.path(), &me, NOW), Err("NoPressureControl"));
+    assert_eq!(status_at(dir.path(), &me, NOW), Err("NoPressureControl"));
+}
+
+#[test]
+fn a_control_recorded_for_another_campaign_proves_nothing_here() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join(EVIDENCE_FILE),
+        serde_json::to_vec(&good()).unwrap(),
+    )
+    .unwrap();
+    let folder = std::fs::File::open(dir.path()).unwrap();
+    let me = "aa".repeat(32);
+    assert_eq!(status(&folder, CAMPAIGN, &me, NOW), Ok(()));
+    assert_eq!(
+        status(&folder, "campaign-b", &me, NOW),
+        Err("PressureControlForAnotherCampaign")
+    );
+}
+
+/// A population below the floor is not made up for by the other one: each side of the comparison needs it.
+#[test]
+fn a_sparse_baseline_is_too_few_events_even_when_the_loaded_population_is_large() {
+    let mut evidence = good();
+    for bucket in &mut evidence.baseline.histogram {
+        bucket.count /= 2;
+    }
+    for bucket in &mut evidence.loaded.histogram {
+        bucket.count *= 10;
+    }
+    let receipt = reconstruct(&evidence).unwrap();
+    assert_eq!(receipt.scoped_events, 750);
+    let me = "aa".repeat(32);
+    assert_eq!(
+        crate::autotune::research::pressure_control::attested(&receipt, &me, receipt.captured_unix),
+        Err("PressureControlTooFewEvents")
+    );
 }

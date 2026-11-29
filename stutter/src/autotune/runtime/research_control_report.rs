@@ -281,13 +281,15 @@ impl ResearchCoordinator {
                             }
                             _ => Err("NoFaultMatrixReceipt"),
                         },
+                        // The control is read from this campaign's own directory, where the runner writes it.
                         pressure_control: match (
-                            self.study_dir.as_deref(),
+                            self.open_campaign_study_dir(),
                             crate::autotune::research::deploy_receipt::own_binary_sha256(),
                         ) {
-                            (Some(study), Some(own)) => {
+                            (Some(campaign), Some(own)) => {
                                 crate::autotune::research::pressure_control::status(
-                                    study,
+                                    &campaign,
+                                    &report.intent_sha256,
                                     &own,
                                     std::time::SystemTime::now()
                                         .duration_since(std::time::UNIX_EPOCH)

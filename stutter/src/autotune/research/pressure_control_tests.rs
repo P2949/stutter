@@ -55,5 +55,13 @@ fn only_a_fresh_owned_observed_applied_and_restored_control_for_this_binary_atte
 fn a_directory_with_no_raw_record_has_no_pressure_control() {
     let me = "aa".repeat(32);
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(status(dir.path(), &me, NOW), Err("NoPressureControl"));
+    assert_eq!(
+        status(
+            &std::fs::File::open(dir.path()).unwrap(),
+            "campaign-a",
+            &me,
+            NOW
+        ),
+        Err("NoPressureControl")
+    );
 }

@@ -87,6 +87,8 @@ fn the_production_decision_over_the_recomputed_populations_decides_keep_revert_o
             regressed: 0,
             no_effect: 0,
             unresolved: 0,
+            inconclusive: 0,
+            invalid: 0,
             decision: Decision::Keep
         })
     );
@@ -106,11 +108,19 @@ fn the_production_decision_over_the_recomputed_populations_decides_keep_revert_o
 }
 
 #[test]
-fn a_change_the_histogram_cannot_resolve_is_no_effect_never_a_manufactured_keep() {
+fn a_change_the_histogram_cannot_resolve_is_inconclusive_never_a_keep_or_a_null() {
     // 10 ms (the 5–10 ms bucket) against 5 ms (the 2–5 ms bucket) reads as 50% to a bucket-bound comparison, but
     // the real tails may differ by a hair across the 5 ms edge: the controller's resolution cannot show a benefit.
     let result = check(&record(|v| v["pairs"] = pairs(10 * MS, 5 * MS))).unwrap();
-    assert_eq!((result.improved, result.decision), (0, Decision::Null));
+    assert_eq!(
+        (
+            result.improved,
+            result.unresolved,
+            result.no_effect,
+            result.decision
+        ),
+        (0, 4, 0, Decision::Inconclusive)
+    );
 }
 
 #[test]
@@ -130,7 +140,7 @@ fn the_controllers_own_guards_turn_pairs_into_regressions() {
     .unwrap();
     assert_eq!(
         (mixed.improved, mixed.regressed, mixed.decision),
-        (3, 1, Decision::Null)
+        (3, 1, Decision::Inconclusive)
     );
     // A throttled or power-limited candidate window is regressed as well.
     for field in ["thermal_degraded", "cpu_power_limited", "gpu_power_limited"] {

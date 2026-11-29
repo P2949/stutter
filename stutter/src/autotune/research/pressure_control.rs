@@ -6,8 +6,6 @@
 //! This module is the contract and the independent reader: the receipt is rebuilt from the control's raw record
 //! (`pressure_evidence`); running the control is a physical run.
 
-use std::path::Path;
-
 use serde::{Deserialize, Serialize};
 
 /// The campaign-owned bounded load itself.
@@ -124,17 +122,22 @@ fn read_in(folder: &std::fs::File, name: &str) -> Result<Option<Vec<u8>>, &'stat
 /// The control's status for a campaign directory: `NoPressureControl` when its raw record is not there. The receipt is
 /// derived from that record (the load's lifecycle, the populations before and under it, the gate's receipt and the
 /// worker's export), never read as a claim; a receipt written beside it must say exactly what the record supports.
-pub fn status(dir: &Path, own_binary_sha256: &str, now: u64) -> Result<(), &'static str> {
-    let folder = std::fs::File::from(
-        crate::syscall::open_dir_no_symlinks(dir).map_err(|_| "PressureControlUnusable")?,
-    );
-    let Some(bytes) = read_in(&folder, EVIDENCE_FILE)? else {
+pub fn status(
+    folder: &std::fs::File,
+    campaign_sha256: &str,
+    own_binary_sha256: &str,
+    now: u64,
+) -> Result<(), &'static str> {
+    let Some(bytes) = read_in(folder, EVIDENCE_FILE)? else {
         return Err("NoPressureControl");
     };
     let evidence: PressureControlEvidence =
         serde_json::from_slice(&bytes).map_err(|_| "PressureControlUnusable")?;
+    if evidence.campaign_sha256 != campaign_sha256 {
+        return Err("PressureControlForAnotherCampaign");
+    }
     let derived = reconstruct(&evidence)?;
-    if let Some(stated) = read_in(&folder, FILE)? {
+    if let Some(stated) = read_in(folder, FILE)? {
         let stated: PressureControlReceipt =
             serde_json::from_slice(&stated).map_err(|_| "PressureControlUnusable")?;
         if stated != derived {

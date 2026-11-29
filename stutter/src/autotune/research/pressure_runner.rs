@@ -9,6 +9,7 @@
 //! stopped and joined (`OwnedLoad` stops on drop), and no record is written for a control that did not finish.
 
 use super::{
+    attested,
     owned_load::OwnedLoad,
     pressure_evidence::{ActionRecord, Population, PressureControlEvidence, reconstruct},
 };
@@ -34,10 +35,10 @@ pub struct Plan {
     pub window_seconds: u64,
 }
 
-/// Run one control and return the raw record the receipt derives from, or why it did not finish. The record is checked
-/// to support a receipt before it is returned.
+/// Run one control and return the raw record the receipt derives from, or why it did not finish or does not attest.
 pub fn run(
     stage: &mut impl PressureStage,
+    campaign_sha256: &str,
     binary_sha256: &str,
     plan: Plan,
 ) -> Result<PressureControlEvidence, &'static str> {
@@ -63,6 +64,7 @@ pub fn run(
     let record = load.stop(stage.now());
     let evidence = PressureControlEvidence {
         schema: 1,
+        campaign_sha256: campaign_sha256.to_owned(),
         binary_sha256: binary_sha256.to_owned(),
         captured_unix: stage.now(),
         load: record,
@@ -70,7 +72,9 @@ pub fn run(
         loaded,
         action,
     };
-    reconstruct(&evidence)?;
+    // A control that would not attest (no action, no restoration, too few events, no pressure seen) is not a control.
+    let receipt = reconstruct(&evidence)?;
+    attested(&receipt, binary_sha256, evidence.captured_unix)?;
     Ok(evidence)
 }
 

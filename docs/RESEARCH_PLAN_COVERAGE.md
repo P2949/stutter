@@ -126,3 +126,10 @@ Not done, with the reason, so the next pass starts from the right place:
   sends nothing (`LongInputNoFocusProof`), focus is checked before every delivery, and losing it releases held keys and
   fails the session. Not done: the helper does not enforce focus at injection time, so a change between check and
   injection is still possible.
+- P0.7 (undecided pairs reported as no effect) is done: a pair is `no_effect` only when the production comparison measured
+  a change inside both thresholds; unresolved, otherwise inconclusive and invalid pairs are counted apart, and the study
+  is `Null` ("no_effect" in the bundle) only when every pair was valid and none regressed, otherwise `Inconclusive`.
+  Production thresholds are unchanged. Not done: the bundle still carries pair counts, not the measured P99 distributions.
+- P1.1, partly: the sample floor applies to each pressure population separately, the runner rejects a control that does
+  not attest, the record names its campaign and is read from that campaign's directory. Not done: the production
+  `PressureStage`, separate bounded workload processes in delegated cgroups, population identity and loss, and scheduling.

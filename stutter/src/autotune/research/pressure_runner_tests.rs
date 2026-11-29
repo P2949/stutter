@@ -93,7 +93,7 @@ const PLAN: Plan = Plan {
 #[test]
 fn a_control_runs_in_order_and_leaves_a_record_that_attests() {
     let mut stage = Fake::new();
-    let evidence = run(&mut stage, &"aa".repeat(32), PLAN).unwrap();
+    let evidence = run(&mut stage, "campaign-a", &"aa".repeat(32), PLAN).unwrap();
     assert_eq!(stage.steps, ["baseline", "under_load"]);
     let receipt = reconstruct(&evidence).unwrap();
     assert_eq!(
@@ -109,7 +109,7 @@ fn a_halt_stops_the_control_before_anything_starts_and_between_steps() {
         let mut stage = Fake::new();
         stage.halt_after = Some(after);
         assert_eq!(
-            run(&mut stage, &"aa".repeat(32), PLAN).err(),
+            run(&mut stage, "campaign-a", &"aa".repeat(32), PLAN).err(),
             Some("PressureControlHalted"),
             "halt after {after} asks"
         );
@@ -125,7 +125,7 @@ fn a_failed_action_leaves_no_record_and_no_load_running() {
     let mut stage = Fake::new();
     stage.fail_under_load = true;
     assert_eq!(
-        run(&mut stage, &"aa".repeat(32), PLAN).err(),
+        run(&mut stage, "campaign-a", &"aa".repeat(32), PLAN).err(),
         Some("ActionRefused")
     );
 }
@@ -138,7 +138,7 @@ fn an_oversized_load_is_refused_and_nothing_is_applied() {
         ..PLAN
     };
     assert_eq!(
-        run(&mut stage, &"aa".repeat(32), plan).err(),
+        run(&mut stage, "campaign-a", &"aa".repeat(32), plan).err(),
         Some("OwnedLoadSizeRefused")
     );
 }
@@ -149,14 +149,15 @@ fn the_record_is_written_once_and_the_status_reads_it_back() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut stage = Fake::new();
-    let evidence = run(&mut stage, &"aa".repeat(32), PLAN).unwrap();
+    let evidence = run(&mut stage, "campaign-a", &"aa".repeat(32), PLAN).unwrap();
     let handle = std::fs::File::open(dir.path()).unwrap();
     record(&handle, &evidence).unwrap();
     // Never over an existing record.
     assert!(record(&handle, &evidence).is_err());
     assert_eq!(
         crate::autotune::research::pressure_control::status(
-            dir.path(),
+            &handle,
+            "campaign-a",
             &"aa".repeat(32),
             evidence.captured_unix
         ),
