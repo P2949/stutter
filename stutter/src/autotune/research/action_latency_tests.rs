@@ -79,9 +79,10 @@ fn check(bytes: &[u8]) -> Result<LatencyResult, &'static str> {
 
 #[test]
 fn the_production_decision_over_the_recomputed_populations_decides_keep_revert_or_null() {
+    let first = check(&record(|_| {})).unwrap();
     assert_eq!(
-        check(&record(|_| {})),
-        Ok(LatencyResult {
+        first,
+        LatencyResult {
             pairs: 4,
             improved: 4,
             regressed: 0,
@@ -89,9 +90,23 @@ fn the_production_decision_over_the_recomputed_populations_decides_keep_revert_o
             unresolved: 0,
             inconclusive: 0,
             invalid: 0,
-            decision: Decision::Keep
-        })
+            decision: Decision::Keep,
+            measured: first.measured.clone(),
+        }
     );
+    // The tails behind the counts: the schedule's own slots, both populations, the production percentiles.
+    assert_eq!(first.measured.len(), 4);
+    let one = first.measured[0];
+    assert_eq!((one.off_slot, one.on_slot, one.outcome), (0, 1, "improved"));
+    assert_eq!((one.off.events, one.on.events), (2_000, 2_000));
+    assert!(one.off.p99_ns > one.on.p99_ns);
+    assert_eq!((one.off.max_ns, one.on.max_ns), (20 * MS, 3 * MS / 2));
+    let json = first.to_json();
+    assert_eq!(
+        json["measured"][0]["off"]["p99_ns"],
+        one.off.p99_ns.unwrap()
+    );
+    assert_eq!(json["percentile_resolution"], "histogram_bucket");
     let result = |off: u64, on: u64| {
         check(&record(|v| v["pairs"] = pairs(off, on)))
             .unwrap()

@@ -21,7 +21,7 @@ use crate::{
     autotune::{
         comparison::ExperimentResult,
         objective::{
-            WITHIN_THRESHOLDS,
+            ObjectiveSignals, WITHIN_THRESHOLDS,
             runnable_replay::{ReplayWindow, replay_pair, window_problem},
         },
     },
@@ -110,6 +110,50 @@ pub struct LatencyResult {
     /// Pairs whose histogram resolution cannot decide the claimed change: not a null, and not a benefit.
     pub unresolved: usize,
     pub decision: Decision,
+    /// What each pair measured, so a reader sees the tails behind the counts.
+    pub measured: Vec<PairMeasurement>,
+}
+
+/// One window's population as the production objective reads its histogram: the percentiles are bucket-resolution
+/// values, never interpolated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tail {
+    pub events: u64,
+    pub p95_ns: Option<u64>,
+    pub p99_ns: Option<u64>,
+    pub max_ns: u64,
+}
+
+impl Tail {
+    fn of(window: &Window) -> Self {
+        let mut signals = ObjectiveSignals::default();
+        signals.set_runnable_latency_from_histogram(&window.histogram, window.max_ns);
+        Self {
+            events: window
+                .histogram
+                .iter()
+                .fold(0u64, |total, bucket| total.saturating_add(bucket.count)),
+            p95_ns: signals.runnable_latency_p95_ns,
+            p99_ns: signals.runnable_latency_p99_ns,
+            max_ns: window.max_ns,
+        }
+    }
+
+    fn to_json(self) -> serde_json::Value {
+        serde_json::json!({
+            "events": self.events, "p95_ns": self.p95_ns, "p99_ns": self.p99_ns, "max_ns": self.max_ns,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PairMeasurement {
+    pub off_slot: u32,
+    pub on_slot: u32,
+    /// The production comparison's reading of this pair alone.
+    pub outcome: &'static str,
+    pub off: Tail,
+    pub on: Tail,
 }
 
 impl LatencyResult {
@@ -120,6 +164,11 @@ impl LatencyResult {
             "pairs": self.pairs, "improved": self.improved, "regressed": self.regressed,
             "no_effect": self.no_effect, "unresolved": self.unresolved,
             "inconclusive": self.inconclusive, "invalid": self.invalid,
+            "percentile_resolution": "histogram_bucket",
+            "measured": self.measured.iter().map(|pair| serde_json::json!({
+                "off_slot": pair.off_slot, "on_slot": pair.on_slot, "outcome": pair.outcome,
+                "off": pair.off.to_json(), "on": pair.on.to_json(),
+            })).collect::<Vec<_>>(),
             "decision": match self.decision {
                 Decision::Keep => "keep",
                 Decision::Revert => "revert",
@@ -196,6 +245,7 @@ pub fn verify(
     let (mut improved, mut regressed, mut no_effect, mut unresolved) =
         (0usize, 0usize, 0usize, 0usize);
     let (mut inconclusive, mut invalid) = (0usize, 0usize);
+    let mut measured = Vec::with_capacity(record.pairs.len());
     for pair in &record.pairs {
         for (slot, identity, window) in [
             (pair.off_slot, &pair.off_process, &pair.off),
@@ -234,19 +284,27 @@ pub fn verify(
         }
         let baseline = replay_window(&pair.off, &pair.off_process);
         let candidate = replay_window(&pair.on, &pair.off_process);
-        match replay_pair(&baseline, &candidate) {
-            ExperimentResult::Improved { .. } => improved += 1,
-            ExperimentResult::Regressed { .. } => regressed += 1,
+        let (count, outcome) = match replay_pair(&baseline, &candidate) {
+            ExperimentResult::Improved { .. } => (&mut improved, "improved"),
+            ExperimentResult::Regressed { .. } => (&mut regressed, "regressed"),
             // The comparison ran on a valid population but its histogram cannot show the change claimed.
             ExperimentResult::Inconclusive { reason } if reason.contains("resolution") => {
-                unresolved += 1;
+                (&mut unresolved, "unresolved")
             }
             ExperimentResult::Inconclusive { reason } if reason.contains(WITHIN_THRESHOLDS) => {
-                no_effect += 1;
+                (&mut no_effect, "no_effect")
             }
-            ExperimentResult::Inconclusive { .. } => inconclusive += 1,
-            ExperimentResult::Invalid { .. } => invalid += 1,
-        }
+            ExperimentResult::Inconclusive { .. } => (&mut inconclusive, "inconclusive"),
+            ExperimentResult::Invalid { .. } => (&mut invalid, "invalid"),
+        };
+        *count += 1;
+        measured.push(PairMeasurement {
+            off_slot: pair.off_slot,
+            on_slot: pair.on_slot,
+            outcome,
+            off: Tail::of(&pair.off),
+            on: Tail::of(&pair.on),
+        });
     }
     let pairs = record.pairs.len();
     let decision = if improved * 2 > pairs && regressed == 0 {
@@ -267,6 +325,7 @@ pub fn verify(
         inconclusive,
         invalid,
         decision,
+        measured,
     })
 }
 

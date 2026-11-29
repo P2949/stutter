@@ -129,7 +129,9 @@ Not done, with the reason, so the next pass starts from the right place:
 - P0.7 (undecided pairs reported as no effect) is done: a pair is `no_effect` only when the production comparison measured
   a change inside both thresholds; unresolved, otherwise inconclusive and invalid pairs are counted apart, and the study
   is `Null` ("no_effect" in the bundle) only when every pair was valid and none regressed, otherwise `Inconclusive`.
-  Production thresholds are unchanged. Not done: the bundle still carries pair counts, not the measured P99 distributions.
+  Production thresholds are unchanged. The result the bundle carries per action child now also lists each pair's outcome
+  with both populations' event count, P95, P99 and maximum as the production objective reads the histogram (bucket
+  resolution, stated as such). Not done: no pooled or interval estimate across pairs.
 - P1.1, partly: the sample floor applies to each pressure population separately, the runner rejects a control that does
   not attest, the record names its campaign and is read from that campaign's directory. Not done: the production
   `PressureStage`, separate bounded workload processes in delegated cgroups, population identity and loss, and scheduling.
