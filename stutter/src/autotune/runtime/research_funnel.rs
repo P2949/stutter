@@ -253,6 +253,7 @@ pub(in crate::autotune::runtime) fn build(
                 long_unit.as_ref(),
                 long_window,
             )
+            .or_else(|| crate::autotune::research::feature_proof::unwitnessable(study))
             .or_else(|| screened(study))
         });
     Ok(FunnelDriver::new(

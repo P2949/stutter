@@ -229,3 +229,5 @@ gate (G0-G9) is accepted, and the production-composed synthetic campaign of the 
 - Section 3, helper identity: the session file names the helper executable, and the process behind the socket (by the
   kernel's peer record) must be running that very file, private to the user or root. Not done: binding the helper to the
   isolated session and campaign, and re-checking it during the route.
+- Section 5, features: a factor with no modelled backend witness is decided `BlockedNoFunctionalWitness` instead of
+  being given its eight attempts; G7 still treats it as unresolved.

@@ -340,3 +340,26 @@ fn a_real_scan_is_complete_and_a_mapped_file_is_hashed_only_by_its_own_inode() {
         None
     );
 }
+
+#[test]
+fn only_a_factor_with_a_modelled_witness_is_given_attempts() {
+    use crate::autotune::research::{ResearchFactor, child_study::plan};
+    let mut intent = crate::autotune::research::tests::intent();
+    intent.tools.push(crate::autotune::research::ResearchTool {
+        source: crate::autotune::research::ProtonSource::ValveStable,
+        identity_sha256: "b".repeat(64),
+    });
+    intent.factors = vec![ResearchFactor::NtSync, ResearchFactor::Hdr];
+    let decided: Vec<_> = plan(&intent)
+        .unwrap()
+        .iter()
+        .filter_map(|study| Some((study.stage, unwitnessable(study)?)))
+        .collect();
+    assert_eq!(
+        decided,
+        [(
+            crate::autotune::research::child_study::Stage::Feature(ResearchFactor::Hdr),
+            "BlockedNoFunctionalWitness"
+        )]
+    );
+}

@@ -56,6 +56,17 @@ pub fn watched(factor: ResearchFactor) -> Vec<&'static str> {
     }
 }
 
+/// A feature study whose factor has no modelled witness could never qualify, so its attempts are not spent: it is decided
+/// `BlockedNoFunctionalWitness`, which acceptance still treats as unresolved (eligible but unproven is not tested).
+pub fn unwitnessable(study: &super::child_study::ChildStudy) -> Option<&'static str> {
+    match study.stage {
+        super::child_study::Stage::Feature(factor) if backend(factor).is_none() => {
+            Some("BlockedNoFunctionalWitness")
+        }
+        _ => None,
+    }
+}
+
 /// The modelled backend witness of a factor, or `None` when its backend is not modelled. Checked against the tools installed on
 /// the research host: `winewayland.drv`/`.so` ship in GE-Proton and the CachyOS tool; `amdxcffx64.dll` ships in Proton
 /// Experimental's `contrib`; `/dev/ntsync` is the kernel's device; the CachyOS tool's `proton` script removes the pipewire
