@@ -23,6 +23,8 @@ pub struct Holding {
     pub experiment_id: ExperimentId,
     pub action: Option<ResearchAction>,
     pub pid: Option<Pid>,
+    /// The seconds the controller scores this experiment (after washout, until it decides), while it is being measured.
+    pub measurement: Option<(u64, u64)>,
 }
 
 /// What the experiment manager and worker report after an event.
@@ -195,6 +197,8 @@ pub struct ActionReceipt {
     pub permitted_unix: u64,
     pub applied_unix: u64,
     pub settled_unix: u64,
+    /// The controller's own scored window for this transaction, when it reported one.
+    pub measured: Option<(u64, u64)>,
     /// The most worker tokens outstanding while the action was applied: at least one, or the root worker never
     /// committed anything for it.
     pub peak_tokens: u32,
@@ -228,6 +232,7 @@ pub struct ActionGate {
     /// most worker tokens seen outstanding while it was. They become the receipt's worker-transaction evidence.
     permitted_at: Option<u64>,
     applied_at: Option<u64>,
+    measured: Option<(u64, u64)>,
     peak_tokens: u32,
     /// The wall clock the timeline is read from (replaceable for tests).
     clock: Box<dyn Fn() -> u64 + Send>,
@@ -293,6 +298,8 @@ impl GateEvidence {
                         "permitted_unix": receipt.permitted_unix,
                         "applied_unix": receipt.applied_unix,
                         "settled_unix": receipt.settled_unix,
+                        "measure_from_unix": receipt.measured.map(|window| window.0),
+                        "measure_until_unix": receipt.measured.map(|window| window.1),
                         "peak_tokens": receipt.peak_tokens,
                         // Threads the original listing had and the complete post-restore listing no longer has: the
                         // witnessed exits that make the live rule and the verifier agree.
@@ -325,6 +332,7 @@ impl ActionGate {
             carried: Vec::new(),
             permitted_at: None,
             applied_at: None,
+            measured: None,
             peak_tokens: 0,
             clock: Box::new(wall_clock),
         }
@@ -358,6 +366,7 @@ impl ActionGate {
             carried: Vec::new(),
             permitted_at: None,
             applied_at: None,
+            measured: None,
             peak_tokens: 0,
             clock: Box::new(wall_clock),
         }
@@ -483,6 +492,7 @@ impl ActionGate {
                 self.transaction = None;
                 self.permitted_at = Some(now_unix);
                 self.applied_at = None;
+                self.measured = None;
                 self.peak_tokens = 0;
                 self.state = State::Requested(grant, action);
                 true
@@ -507,6 +517,7 @@ impl ActionGate {
                 if view.experiment_active || view.kept_actions > 0 {
                     self.applied_at = Some((self.clock)());
                     self.transaction = view.holdings.first().map(|held| held.experiment_id.clone());
+                    self.measured = view.holdings.first().and_then(|held| held.measurement);
                     // The normal path verified its own apply before starting the experiment.
                     self.with_scope(|scope| scope.applied(grant, true));
                     State::Running(action)
@@ -604,6 +615,7 @@ impl ActionGate {
                     permitted_unix: self.permitted_at.take().unwrap_or(0),
                     applied_unix: self.applied_at.take().unwrap_or(0),
                     settled_unix: (self.clock)(),
+                    measured: self.measured.take(),
                     peak_tokens: self.peak_tokens,
                 });
             }

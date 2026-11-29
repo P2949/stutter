@@ -27,6 +27,7 @@ fn view(active: bool, kept: usize, tokens: Option<u32>) -> GateView {
             experiment_id: stutter_core::ids::ExperimentId::new("exp-1"),
             action: Some(CPU),
             pid: Some(stutter_core::ids::Pid::new(4242)),
+            measurement: Some((0, u64::MAX)),
         })
         .collect();
     GateView {
@@ -128,6 +129,7 @@ fn the_runtime_reports_only_experiment_state_and_the_gate_reads_the_workers_toke
         experiment_id: stutter_core::ids::ExperimentId::new("exp-1"),
         action: Some(CPU),
         pid: Some(stutter_core::ids::Pid::new(4242)),
+        measurement: Some((0, u64::MAX)),
     }];
     g.observe_holdings(true, 0, own);
     g.observe_runtime(false, 0); // rolled back while the worker still holds a token
@@ -233,6 +235,7 @@ mod attribution {
             experiment_id: ExperimentId::new(id),
             action: Some(action),
             pid: Some(Pid::new(pid)),
+            measurement: Some((0, u64::MAX)),
         }
     }
 
@@ -626,6 +629,9 @@ fn a_receipt_carries_the_worker_transaction_timeline_the_gate_saw() {
     let receipt = &json[0];
     assert_eq!(receipt["permitted_unix"], NOW + 5);
     assert_eq!(receipt["applied_unix"], NOW + 10);
+    // The receipt carries the window the manager said it scores.
+    assert_eq!(receipt["measure_from_unix"], 0);
+    assert_eq!(receipt["measure_until_unix"], u64::MAX);
     assert_eq!(receipt["settled_unix"], NOW + 70);
     assert_eq!(receipt["peak_tokens"], 2);
     assert!(receipt["exited"].as_array().unwrap().is_empty());

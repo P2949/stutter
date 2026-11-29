@@ -50,7 +50,7 @@ fn the_replayed_action_evidence_needs_a_valid_receipt_on_every_treated_attempt_o
         serde_json::json!({
             "transaction": format!("exp-{slot}"), "action": "CpuAffinityProfile",
             "pid": pid, "start_ticks": ticks, "uid": uid,
-            "permitted_unix": 5_100 + 10 * u64::from(slot), "applied_unix": 5_101 + 10 * u64::from(slot),
+            "permitted_unix": 5_100 + 10 * u64::from(slot), "applied_unix": 5_101 + 10 * u64::from(slot), "measure_from_unix": 0, "measure_until_unix": u64::MAX,
             "settled_unix": 5_102 + 10 * u64::from(slot), "peak_tokens": 1,
             "original": state(pid, ticks), "restored": state(pid, ticks),
         })

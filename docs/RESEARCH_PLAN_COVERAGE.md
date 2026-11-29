@@ -153,3 +153,7 @@ Not done, with the reason, so the next pass starts from the right place:
 - P1.8, partly: crosswalk evidence from host files is recorded as `inventory` (an interface existed and was read), not
   `direct`; event streams and answered owner state stay `direct`. Not done: per-dossier closure notes for what each
   inventory reading does not show.
+- P0.8, partly: the action comparison and its guard facts are cut to the controller's own scored window (after washout,
+  until its decision), carried from the live experiment through the gate into the receipt, within the time the action was
+  held; a receipt without that window yields no comparison. Not done: the baseline window the controller used, per-epoch
+  source start times (a population straddling a boundary is not detected), and preserving the live comparison itself.

@@ -308,6 +308,7 @@ fn run_acting(
                     experiment_id: stutter_core::ids::ExperimentId::new(format!("exp-{pid:?}")),
                     action: Some(ResearchAction::CpuAffinityProfile),
                     pid: Some(pid),
+                    measurement: Some((0, u64::MAX)),
                 }],
             );
             tokens.store(0, std::sync::atomic::Ordering::SeqCst);
@@ -586,6 +587,7 @@ fn act_once(gate: &Shared, process: ChildTarget) {
                 )),
                 action: Some(ResearchAction::CpuAffinityProfile),
                 pid: Some(process.pid),
+                measurement: Some((0, u64::MAX)),
             }],
         );
         tokens.store(0, std::sync::atomic::Ordering::SeqCst);

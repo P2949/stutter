@@ -152,11 +152,22 @@ impl AutotuneRuntime {
             experiment_id: id.clone(),
             action: research_action_of(candidate),
             pid: candidate.target_root_pid().map(Pid::new),
+            measurement: None,
         };
         let holdings: Vec<Holding> = self
             .live_experiments
             .current_experiment()
-            .map(|current| held(&current.experiment_id, &current.candidate))
+            .map(|current| {
+                let seconds =
+                    |nanos: u128| u64::try_from(nanos / 1_000_000_000).unwrap_or(u64::MAX);
+                Holding {
+                    measurement: Some((
+                        seconds(current.washout_until_unix_nanos),
+                        seconds(current.measure_until_unix_nanos),
+                    )),
+                    ..held(&current.experiment_id, &current.candidate)
+                }
+            })
             .into_iter()
             .chain(
                 self.controller

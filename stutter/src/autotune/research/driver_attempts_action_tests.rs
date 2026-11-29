@@ -20,6 +20,7 @@ fn own_holding() -> Vec<crate::autotune::research::action_gate::Holding> {
         experiment_id: stutter_core::ids::ExperimentId::new("exp-1"),
         action: Some(ResearchAction::CpuAffinityProfile),
         pid: Some(game().pid),
+        measurement: Some((0, u64::MAX)),
     }]
 }
 

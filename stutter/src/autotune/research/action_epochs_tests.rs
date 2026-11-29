@@ -35,7 +35,7 @@ fn a_population_is_the_epochs_inside_the_half_open_interval_in_the_canonical_lay
 
 #[test]
 fn the_off_attempt_is_read_over_the_same_offsets_from_its_own_start() {
-    let receipt = serde_json::json!({ "applied_unix": 1_300, "settled_unix": 1_900 });
+    let receipt = serde_json::json!({ "applied_unix": 1_300, "measure_from_unix": 0, "measure_until_unix": u64::MAX, "settled_unix": 1_900 });
     let treated = treated_interval(&receipt).unwrap();
     assert_eq!(treated, (1_300, 1_900));
     // The On attempt started at 1_000 (the action 300 s in); the Off attempt started at 5_000.
@@ -45,8 +45,35 @@ fn the_off_attempt_is_read_over_the_same_offsets_from_its_own_start() {
     );
     // A receipt that never shows a held interval has none.
     assert_eq!(
-        treated_interval(&serde_json::json!({ "applied_unix": 5, "settled_unix": 5 })),
+        treated_interval(
+            &serde_json::json!({ "applied_unix": 5, "measure_from_unix": 0, "measure_until_unix": u64::MAX, "settled_unix": 5 })
+        ),
         None
     );
     assert_eq!(treated_interval(&serde_json::json!({})), None);
+}
+
+/// Only the controller's own scored window is measured, within the time the action was held; a receipt without one
+/// gives no stretch at all.
+#[test]
+fn the_measured_stretch_is_the_controllers_window_within_the_held_time() {
+    let receipt = serde_json::json!({
+        "applied_unix": 1_000, "settled_unix": 1_400,
+        "measure_from_unix": 1_030, "measure_until_unix": 1_330,
+    });
+    assert_eq!(treated_interval(&receipt), Some((1_030, 1_330)));
+    let wider = serde_json::json!({
+        "applied_unix": 1_000, "settled_unix": 1_200,
+        "measure_from_unix": 900, "measure_until_unix": 1_330,
+    });
+    assert_eq!(treated_interval(&wider), Some((1_000, 1_200)));
+    for receipt in [
+        serde_json::json!({ "applied_unix": 1_000, "settled_unix": 1_400 }),
+        serde_json::json!({ "applied_unix": 1_000, "settled_unix": 1_400,
+            "measure_from_unix": null, "measure_until_unix": null }),
+        serde_json::json!({ "applied_unix": 1_000, "settled_unix": 1_100,
+            "measure_from_unix": 1_200, "measure_until_unix": 1_300 }),
+    ] {
+        assert_eq!(treated_interval(&receipt), None, "{receipt}");
+    }
 }

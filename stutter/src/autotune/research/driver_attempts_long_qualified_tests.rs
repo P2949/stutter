@@ -34,7 +34,7 @@ fn a_long_action_study_with_its_sealed_latency_measurement_qualifies_and_replays
         .filter(|p| schedule[p.slot as usize] == Treatment::On)
         .map(|p| {
             serde_json::json!({ "pid": p.pid, "start_ticks": p.start_ticks,
-                                "applied_unix": 5_101 + 10 * u64::from(p.slot),
+                                "applied_unix": 5_101 + 10 * u64::from(p.slot), "measure_from_unix": 0, "measure_until_unix": u64::MAX,
                                 "settled_unix": 5_401 + 10 * u64::from(p.slot) })
         })
         .collect();

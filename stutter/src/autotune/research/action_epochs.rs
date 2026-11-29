@@ -47,13 +47,17 @@ pub fn population(
     Some((buckets, max_ns, events))
 }
 
-/// The seconds the receipt says the action was held, from its application to the accepted restoration.
+/// The seconds the action's effect is measured over: the controller's own scored window (after washout, until its
+/// decision), within the time the receipt shows the action held. Without the controller's window there is none: the whole
+/// applied-to-restored stretch also holds washout and rollback, which are not measurement.
 pub fn treated_interval(receipt: &serde_json::Value) -> Option<(u64, u64)> {
-    let (applied, settled) = (
-        receipt["applied_unix"].as_u64()?,
-        receipt["settled_unix"].as_u64()?,
-    );
-    (applied < settled).then_some((applied, settled))
+    let from = receipt["applied_unix"]
+        .as_u64()?
+        .max(receipt["measure_from_unix"].as_u64()?);
+    let until = receipt["settled_unix"]
+        .as_u64()?
+        .min(receipt["measure_until_unix"].as_u64()?);
+    (from < until).then_some((from, until))
 }
 
 /// The On attempt's treated interval and the Off attempt's same offsets from its own start.

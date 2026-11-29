@@ -86,6 +86,7 @@ impl Acting {
                     )),
                     action: Some(ResearchAction::CpuAffinityProfile),
                     pid: Some(process.pid),
+                    measurement: Some((0, u64::MAX)),
                 }],
             );
             self.tokens.store(0, SeqCst);
@@ -216,7 +217,7 @@ impl Acting {
             .filter(|p| schedule[p.slot as usize] == Treatment::On)
             .map(|p| {
                 serde_json::json!({ "pid": p.pid, "start_ticks": p.start_ticks,
-                    "applied_unix": p.started_unix + 11, "settled_unix": p.started_unix + 311 })
+                    "applied_unix": p.started_unix + 11, "measure_from_unix": 0, "measure_until_unix": u64::MAX, "settled_unix": p.started_unix + 311 })
             })
             .collect();
         let windows: Vec<_> = processes
