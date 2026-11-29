@@ -122,6 +122,12 @@ fn this_build_has_no_driver_and_says_so_instead_of_running_the_benchmark() {
 struct Scripted(Option<LongProgress>);
 
 impl LongSessionDriver for Scripted {
+    fn check(
+        &mut self,
+        _: &crate::autotune::research::long_session::LongWorkUnit,
+    ) -> Result<(), &'static str> {
+        Ok(())
+    }
     fn start(&mut self, _unit: &LongWorkUnit) -> Result<(), &'static str> {
         Ok(())
     }

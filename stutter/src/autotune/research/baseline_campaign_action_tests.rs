@@ -262,6 +262,12 @@ impl Acting {
 }
 
 impl LongSessionDriver for Route {
+    fn check(
+        &mut self,
+        _: &crate::autotune::research::long_session::LongWorkUnit,
+    ) -> Result<(), &'static str> {
+        Ok(())
+    }
     fn observe_process(&mut self, process: Option<SessionProcess>) {
         self.sighted = process;
     }

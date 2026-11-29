@@ -168,6 +168,13 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
             }
             .into());
         }
+        // A session that could never be played is refused before Steam is asked for the game.
+        if let Some((unit, _)) = &long {
+            self.driver.check(unit).map_err(|code| LaunchFailure {
+                class: FailureClass::Environment,
+                code,
+            })?;
+        }
         self.inner.launch(slot, context)?;
         if let Some((unit, window)) = long {
             if let Err(code) = self.driver.start(&unit) {

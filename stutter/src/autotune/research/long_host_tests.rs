@@ -68,6 +68,9 @@ struct Scripted {
 }
 
 impl LongSessionDriver for Scripted {
+    fn check(&mut self, _: &LongWorkUnit) -> Result<(), &'static str> {
+        Ok(())
+    }
     fn start(&mut self, _: &LongWorkUnit) -> Result<(), &'static str> {
         Ok(())
     }
@@ -238,17 +241,9 @@ fn without_a_driver_or_a_unit_a_long_attempt_is_refused_with_its_typed_reason() 
         error.downcast_ref::<LaunchFailure>().unwrap().code,
         "BlockedNoLongSessionDriver"
     );
-    // The refusal is immediate; the launched game is stopped by the driver's stepwise failure path.
+    // A driver that cannot play the unit refuses before Steam is asked for anything.
+    assert_eq!(calls.lock().unwrap().launched, 0, "nothing was launched");
     assert_eq!(calls.lock().unwrap().inner_aborts, 0);
-    assert_eq!(
-        none.abort_step(),
-        crate::autotune::research::steam_host::StopStep::Settled
-    );
-    assert_eq!(
-        calls.lock().unwrap().inner_aborts,
-        1,
-        "the launched game is stopped"
-    );
 
     let (mut unitless, calls) = host(vec![], false);
     let error = unitless.launch(&slot(), &context(false, true)).unwrap_err();

@@ -69,6 +69,8 @@ pub trait LongSessionDriver {
     /// The game process the host has sighted and attested, or `None` when it is not (yet) there. Called on
     /// every poll; a driver that observes the session uses it, one that does not may ignore it.
     fn observe_process(&mut self, _process: Option<SessionProcess>) {}
+    /// Whether this driver could play `unit` at all, decided from what exists before anything is launched.
+    fn check(&mut self, unit: &LongWorkUnit) -> Result<(), &'static str>;
     fn start(&mut self, unit: &LongWorkUnit) -> Result<(), &'static str>;
     fn poll(&mut self) -> LongProgress;
     fn abort(&mut self) -> anyhow::Result<()>;
@@ -77,6 +79,9 @@ pub trait LongSessionDriver {
 impl<D: LongSessionDriver + ?Sized> LongSessionDriver for Box<D> {
     fn observe_process(&mut self, process: Option<SessionProcess>) {
         (**self).observe_process(process);
+    }
+    fn check(&mut self, unit: &LongWorkUnit) -> Result<(), &'static str> {
+        (**self).check(unit)
     }
     fn start(&mut self, unit: &LongWorkUnit) -> Result<(), &'static str> {
         (**self).start(unit)
@@ -93,6 +98,10 @@ impl<D: LongSessionDriver + ?Sized> LongSessionDriver for Box<D> {
 pub struct UnavailableDriver;
 
 impl LongSessionDriver for UnavailableDriver {
+    fn check(&mut self, _unit: &LongWorkUnit) -> Result<(), &'static str> {
+        Err("BlockedNoLongSessionDriver")
+    }
+
     fn start(&mut self, _unit: &LongWorkUnit) -> Result<(), &'static str> {
         Err("BlockedNoLongSessionDriver")
     }

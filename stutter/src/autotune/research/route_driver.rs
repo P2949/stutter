@@ -171,7 +171,7 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
         self.observed = process;
     }
 
-    fn start(&mut self, unit: &LongWorkUnit) -> Result<(), &'static str> {
+    fn check(&mut self, unit: &LongWorkUnit) -> Result<(), &'static str> {
         if !self.input.available() {
             return Err("BlockedNoLongSessionDriver");
         }
@@ -184,6 +184,12 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
         if self.route.is_empty() || self.total_seconds() != u64::from(unit.duration_seconds) {
             return Err("BlockedRouteDoesNotMatchTheUnit");
         }
+        Ok(())
+    }
+
+    fn start(&mut self, unit: &LongWorkUnit) -> Result<(), &'static str> {
+        // Asked again: the save the definition names may have changed since the pre-launch check.
+        self.check(unit)?;
         self.state = Some(Running {
             unit_id: unit.id.clone(),
             definition_sha256: unit.definition_sha256.clone(),

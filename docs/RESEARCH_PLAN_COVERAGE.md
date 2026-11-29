@@ -187,3 +187,5 @@ Not done, with the reason, so the next pass starts from the right place:
 - Acceptance model: one qualified (or justifiably abstaining, with its control) action study is the supported-action
   path; another action study is spare only when deferred, without an eligible build, or abstaining. A deferred feature is
   spare only beside a qualified one and is named (`FeatureDeferredBudget`). Failed or unqualified studies still block.
+- Section 3, first item: a long attempt asks its driver whether the unit can be played at all (backend present,
+  definition and save match, route length) before Steam is dispatched; a refusal launches nothing.

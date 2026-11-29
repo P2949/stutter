@@ -85,6 +85,9 @@ impl<D: LongSessionDriver> LongSessionDriver for Observing<D> {
         *self.1.lock().unwrap() = process;
         self.0.observe_process(process);
     }
+    fn check(&mut self, unit: &LongWorkUnit) -> Result<(), &'static str> {
+        self.0.check(unit)
+    }
     fn start(&mut self, unit: &LongWorkUnit) -> Result<(), &'static str> {
         self.0.start(unit)
     }
@@ -105,6 +108,12 @@ struct Route {
 }
 
 impl LongSessionDriver for Route {
+    fn check(
+        &mut self,
+        _: &crate::autotune::research::long_session::LongWorkUnit,
+    ) -> Result<(), &'static str> {
+        Ok(())
+    }
     fn observe_process(&mut self, process: Option<SessionProcess>) {
         self.sighted = process;
     }
