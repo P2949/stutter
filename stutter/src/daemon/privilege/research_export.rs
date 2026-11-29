@@ -147,7 +147,10 @@ impl ResearchExport {
             match std::fs::rename(path, previous_of(path)) {
                 Ok(()) => state.torn_tail = false,
                 Err(error) => {
-                    log::warn!("research transaction export could not be rotated: {error}")
+                    // The bound holds even so: the record is dropped, which the next one written says.
+                    state.dropped += 1;
+                    log::warn!("research transaction export could not be rotated: {error}");
+                    return;
                 }
             }
         }

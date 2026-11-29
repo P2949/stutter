@@ -197,3 +197,6 @@ Not done, with the reason, so the next pass starts from the right place:
   delivery that cannot be proven terminates the connection (nothing more is sent) and the helper releases its held keys
   at the end of the stream. Not done: authenticating the helper's pid, start time, executable and session, and focus
   enforced at injection.
+- Section 5, export bound: a rotation that fails drops the record (counted on the next one written, which a reader
+  refuses as lossy) rather than letting the file pass its bound; restoration is never affected. Not done: campaign start
+  and end cursors, and a controller-only read permission.

@@ -169,3 +169,22 @@ fn the_export_rotates_and_the_chain_continues_across_files_and_restarts() {
     assert!(std::fs::metadata(&path).unwrap().len() <= 1_000);
     assert!(std::fs::metadata(previous_of(&path)).unwrap().len() <= 1_000);
 }
+
+#[test]
+fn a_rotation_that_fails_drops_the_record_instead_of_passing_the_bound_and_says_so_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE);
+    let export = ResearchExport::in_dir(dir.path()).rotating_at(600);
+    export.record(input(Event::Prepared, "a"));
+    let kept = std::fs::metadata(&path).unwrap().len();
+    // The previous file's name is taken by a directory that is not empty: the rename cannot happen.
+    std::fs::create_dir_all(previous_of(&path).join("occupied")).unwrap();
+    for _ in 0..8 {
+        export.record(input(Event::Applied, "a"));
+    }
+    assert!(std::fs::metadata(&path).unwrap().len() <= 600.max(kept));
+    std::fs::remove_dir_all(previous_of(&path)).unwrap();
+    export.record(input(Event::Restored, "a"));
+    let last = lines(&path).pop().unwrap();
+    assert!(last["dropped_before"].as_u64().unwrap() > 0);
+}
