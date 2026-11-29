@@ -589,3 +589,64 @@ pub fn uinput_destroy(fd: &std::os::fd::OwnedFd) {
     // SAFETY: the descriptor is live for this call; the request takes no argument.
     unsafe { libc::ioctl(fd.as_raw_fd(), UI_DEV_DESTROY) };
 }
+
+const ACL_XATTR: &std::ffi::CStr = c"system.posix_acl_access";
+
+/// The POSIX ACL (Linux xattr form, version 2) that gives the owner read and write, `reader` read, and nobody else
+/// anything. Entries are in the tag order the kernel requires.
+fn private_acl(reader: u32) -> [u8; 4 + 5 * 8] {
+    const UNDEFINED: u32 = u32::MAX;
+    let entries: [(u16, u16, u32); 5] = [
+        (0x01, 0o6, UNDEFINED), // owner
+        (0x02, 0o4, reader),    // the one named user
+        (0x04, 0, UNDEFINED),   // owning group
+        (0x10, 0o4, UNDEFINED), // mask
+        (0x20, 0, UNDEFINED),   // others
+    ];
+    let mut acl = [0u8; 4 + 5 * 8];
+    acl[..4].copy_from_slice(&2u32.to_le_bytes());
+    for (slot, (tag, permissions, id)) in acl[4..].chunks_exact_mut(8).zip(entries) {
+        slot[..2].copy_from_slice(&tag.to_le_bytes());
+        slot[2..4].copy_from_slice(&permissions.to_le_bytes());
+        slot[4..].copy_from_slice(&id.to_le_bytes());
+    }
+    acl
+}
+
+/// Let `reader`, and no one else besides the owner, read `file`.
+pub fn grant_read_to(file: &std::fs::File, reader: u32) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let acl = private_acl(reader);
+    // SAFETY: the descriptor is live, the name is a NUL-terminated string and `acl` is a readable buffer of the length
+    // passed.
+    let status = unsafe {
+        libc::fsetxattr(
+            file.as_raw_fd(),
+            ACL_XATTR.as_ptr(),
+            acl.as_ptr().cast(),
+            acl.len(),
+            0,
+        )
+    };
+    if status != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Whether `file` carries exactly the ACL `grant_read_to` sets for `reader`.
+#[cfg(test)]
+pub fn grants_read_only_to(file: &std::fs::File, reader: u32) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut found = [0u8; 128];
+    // SAFETY: the descriptor is live, the name is NUL-terminated and `found` is a writable buffer of the length passed.
+    let length = unsafe {
+        libc::fgetxattr(
+            file.as_raw_fd(),
+            ACL_XATTR.as_ptr(),
+            found.as_mut_ptr().cast(),
+            found.len(),
+        )
+    };
+    usize::try_from(length).is_ok_and(|length| found[..length] == private_acl(reader))
+}

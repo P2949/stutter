@@ -59,10 +59,10 @@ impl ServiceActionService {
         }
     }
 
-    /// Export the transaction lifecycle into `dir`, the worker's runtime directory (traversable by the controller,
-    /// writable only by this worker). The root-private home and audit stay private.
-    pub(super) fn with_research_export(mut self, dir: &Path) -> Self {
-        self.export = super::research_export::ResearchExport::in_dir(dir);
+    /// Export the transaction lifecycle into `dir`, the worker's runtime directory (writable only by this worker),
+    /// readable by `reader` alone. The root-private home and audit stay private.
+    pub(super) fn with_research_export(mut self, dir: &Path, reader: u32) -> Self {
+        self.export = super::research_export::ResearchExport::in_dir(dir).readable_by(reader);
         self
     }
 

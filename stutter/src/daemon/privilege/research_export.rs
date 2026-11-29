@@ -76,6 +76,8 @@ struct State {
 #[derive(Debug)]
 pub(super) struct ResearchExport {
     path: Option<PathBuf>,
+    /// The one user besides the worker who may read the export (the controller); none leaves it private to the worker.
+    reader: Option<u32>,
     rotate_bytes: u64,
     state: Mutex<State>,
 }
@@ -85,6 +87,7 @@ impl ResearchExport {
     pub(super) fn disabled() -> Self {
         Self {
             path: None,
+            reader: None,
             rotate_bytes: ROTATE_BYTES,
             state: Mutex::new(State::default()),
         }
@@ -94,9 +97,16 @@ impl ResearchExport {
     pub(super) fn in_dir(dir: &Path) -> Self {
         Self {
             path: Some(dir.join(FILE)),
+            reader: None,
             rotate_bytes: ROTATE_BYTES,
             state: Mutex::new(State::default()),
         }
+    }
+
+    /// Let `reader` read the export.
+    pub(super) fn readable_by(mut self, reader: u32) -> Self {
+        self.reader = Some(reader);
+        self
     }
 
     #[cfg(test)]
@@ -157,11 +167,18 @@ impl ResearchExport {
         let written = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .mode(0o644)
+            .mode(0o600)
             .open(path)
             .and_then(|mut file| {
-                // The worker runs under umask 0077: the mode is set explicitly so the controller can read the export.
-                file.set_permissions(std::fs::Permissions::from_mode(0o644))?;
+                // Private to the worker, plus read for the controller's user alone: the runtime directory is traversable by
+                // anyone, so the file's own permissions are what keep it from them. A grant that cannot be made leaves the
+                // export unreadable to the controller (which the study reports), never readable to everyone.
+                file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+                if let Some(reader) = self.reader
+                    && let Err(error) = crate::syscall::grant_read_to(&file, reader)
+                {
+                    log::warn!("research export cannot be shared with the controller: {error}");
+                }
                 file.write_all(&line)?;
                 file.sync_data()
             });

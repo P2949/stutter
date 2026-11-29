@@ -269,3 +269,6 @@ accepted.
   the control runs with the resident observer fed per interval, qualifies and verifies. This found a product defect:
   independent verification had no replay for the new study kind, so every qualified control would have been refused as
   `PressureControlUnproven`.
+- Section 5, export permissions: the worker's export was world-readable inside a directory anyone can traverse (`0711`).
+  It is now `0600` with an ACL granting read to the controller's user only; a grant that fails leaves it unreadable (the
+  study reports that), never public. Not confirmed on the host: no worker with this code has run.

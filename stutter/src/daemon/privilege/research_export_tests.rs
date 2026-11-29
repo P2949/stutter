@@ -57,14 +57,13 @@ fn a_transactions_lifecycle_is_exported_as_one_hash_chain_naming_the_exact_trans
         records[0]["process"],
         json!({ "pid": 4242, "start_ticks": 9 })
     );
-    // The controller can read the file but never write it.
+    // Nobody but the worker may write it; who else may read it is the reader's grant, tested below.
     use std::os::unix::fs::PermissionsExt;
     let mode = std::fs::metadata(dir.path().join(FILE))
         .unwrap()
         .permissions()
         .mode();
-    assert_eq!(mode & 0o022, 0, "no group or other write");
-    assert_eq!(mode & 0o044, 0o044, "readable by the controller");
+    assert_eq!(mode & 0o077, 0, "private without a reader");
 }
 
 #[test]
@@ -187,4 +186,22 @@ fn a_rotation_that_fails_drops_the_record_instead_of_passing_the_bound_and_says_
     export.record(input(Event::Restored, "a"));
     let last = lines(&path).pop().unwrap();
     assert!(last["dropped_before"].as_u64().unwrap() > 0);
+}
+
+#[test]
+fn the_export_is_private_to_the_worker_and_readable_only_by_the_named_user() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE);
+    // Without a reader nobody else can read it at all.
+    ResearchExport::in_dir(dir.path()).record(input(Event::Prepared, "t1"));
+    assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o077, 0);
+    ResearchExport::in_dir(dir.path())
+        .readable_by(4_242)
+        .record(input(Event::Applied, "t1"));
+    let file = std::fs::File::open(&path).unwrap();
+    assert!(crate::syscall::grants_read_only_to(&file, 4_242));
+    assert!(!crate::syscall::grants_read_only_to(&file, 4_243));
+    // Others get nothing; the group bits shown are the ACL's mask for the named user.
+    assert_eq!(file.metadata().unwrap().mode() & 0o007, 0);
 }
