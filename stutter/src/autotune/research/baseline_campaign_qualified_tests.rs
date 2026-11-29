@@ -251,3 +251,25 @@ fn the_one_action_study_the_gate_needs_is_reserved_and_runs_through_the_whole_ca
         "{dispositions:?}"
     );
 }
+
+/// The two synthetic widths together: six builds through every comparison stage and the applied long action, one
+/// campaign, independently verified.
+#[test]
+fn six_builds_and_an_applied_long_action_qualify_in_one_campaign() {
+    SIX_BUILDS.with(|wide| wide.set(true));
+    let mut run_of = campaign_that_acts(1_500_000);
+    SIX_BUILDS.with(|wide| wide.set(false));
+    assert_eq!(run_of.parent.tools.len(), 6);
+    run(&mut run_of);
+    let dispositions = run_of.driver.dispositions();
+    assert!(
+        dispositions
+            .iter()
+            .all(|d| d.result == Some(StudyResult::Qualified)
+                || d.reason == "PressureControlNotNeeded"),
+        "{dispositions:#?}"
+    );
+    let verified = verify_all(&run_of);
+    assert!(verified.all_verified(), "{:?}", verified.budget_problem);
+    assert!(verified.actions_restored(&dispositions));
+}

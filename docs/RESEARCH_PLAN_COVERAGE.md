@@ -263,3 +263,5 @@ accepted.
 - Section 5, worker run: the archived worker export now covers every record stamped during the study's attempts, whatever
   its action. It used to span only the studied action's own records, so another family's apply before or after them was
   never judged.
+- Section 7, combined: six builds through every comparison stage and an applied long action qualify and verify in one
+  campaign (`six_builds_and_an_applied_long_action_qualify_in_one_campaign`).

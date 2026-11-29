@@ -690,4 +690,4 @@ mod settings_tests;
 
 /// The campaign with all six authorized builds.
 #[path = "baseline_campaign_six_tests.rs"]
-mod six;
+pub(crate) mod six;

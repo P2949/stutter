@@ -345,6 +345,8 @@ thread_local! {
 thread_local! {
     /// The active-time authorization of the synthetic campaign (a test lowers it to exercise the reservation).
     pub(super) static ACTIVE_SECONDS: std::cell::Cell<u32> = const { std::cell::Cell::new(28_000) };
+    /// Whether the campaign authorizes all six builds.
+    pub(super) static SIX_BUILDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn campaign_with_an_action() -> Campaign {
@@ -375,6 +377,9 @@ fn build_campaign(
     parent.factors = factor.into_iter().collect();
     parent.long_attempt_seconds = Some(1800);
     parent.long_work_unit = Some(unit());
+    if SIX_BUILDS.with(std::cell::Cell::get) {
+        super::baseline_campaign::six::six(&mut parent);
+    }
     parent.validate().unwrap();
     let rules: RuleRegistry = Default::default();
     let host = NativeHost {

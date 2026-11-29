@@ -4,7 +4,7 @@
 use super::*;
 use crate::autotune::research::{ResearchTool, driver::Step};
 
-fn six(intent: &mut ResearchIntentV1) {
+pub(crate) fn six(intent: &mut ResearchIntentV1) {
     for (index, source) in [
         ProtonSource::ValveExperimental,
         ProtonSource::CachyOs,

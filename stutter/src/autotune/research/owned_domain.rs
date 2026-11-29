@@ -261,12 +261,13 @@ mod attribution_tests {
                 .spawn()
                 .unwrap()
         };
-        let mut members: Vec<_> = (0..6).map(|_| spawn()).collect();
+        // The window opens as the members start. Anything this user started inside it whose environment cannot be read
+        // counts as unattributable (rightly), so a wider window fails on whatever the desktop happened to start.
         let window = std::time::SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
-            .as_secs()
-            .saturating_sub(60);
+            .as_secs();
+        let mut members: Vec<_> = (0..6).map(|_| spawn()).collect();
         let begun = Instant::now();
         terminate_domain(
             Path::new("/proc"),
