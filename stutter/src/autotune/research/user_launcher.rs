@@ -172,6 +172,33 @@ pub fn launch_unit_name(intent_digest: &str, index: u32) -> anyhow::Result<Strin
 
 /// Encode the only permitted transient command, with no shell or caller-selected arguments.
 /// Both source and session witnesses must be freshly re-attested before sending the request.
+/// What a launch is for. A native benchmark run asks the game for its built-in benchmark; a CP-LONG attempt is ordinary
+/// gameplay, driven by the authorized route, and must never ask for the benchmark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaunchPurpose {
+    NativeBenchmark,
+    LongGameplay,
+}
+
+/// Whether the intent is a long study: its attempts are bounded by the long window it froze, inside a child study.
+pub fn is_long_study(intent: &ResearchIntentV1) -> bool {
+    intent.child_study_sha256.is_some()
+        && intent.long_attempt_seconds == Some(intent.max_attempt_seconds)
+}
+
+/// The purpose the frozen intent gives its launches. A long study without an authorized work unit launches nothing: it is
+/// never turned into a benchmark.
+pub fn launch_purpose(intent: &ResearchIntentV1) -> anyhow::Result<LaunchPurpose> {
+    if !is_long_study(intent) {
+        return Ok(LaunchPurpose::NativeBenchmark);
+    }
+    anyhow::ensure!(
+        intent.long_work_unit.is_some(),
+        "BlockedNoComparableLongWorkUnit"
+    );
+    Ok(LaunchPurpose::LongGameplay)
+}
+
 pub fn prepare_user_launch(
     intent: &ResearchIntentV1,
     slot: &AttemptSlot,
@@ -202,14 +229,12 @@ pub fn prepare_user_launch(
         "wrong user runtime directory"
     );
     let name = launch_unit_name(&digest, slot.index)?;
-    let args = [
-        executable,
-        "-applaunch",
-        "1091500",
-        "--launcher-skip",
-        "-benchmark",
-    ]
-    .map(str::to_owned);
+    let mut args = [executable, "-applaunch", "1091500", "--launcher-skip"]
+        .map(str::to_owned)
+        .to_vec();
+    if launch_purpose(intent)? == LaunchPurpose::NativeBenchmark {
+        args.push("-benchmark".to_owned());
+    }
     let environment = [
         format!("HOME={home}"),
         format!("XDG_RUNTIME_DIR={runtime_text}"),
@@ -257,6 +282,58 @@ pub fn prepare_user_launch(
 mod tests {
     use super::*;
     use crate::integrations::dbus::{Value, fake_reader};
+
+    /// The bytes the user manager receives: a benchmark run asks for the benchmark; a long gameplay attempt must not, and
+    /// a long study without an authorized unit launches nothing at all.
+    #[test]
+    fn only_a_native_benchmark_launch_asks_for_the_benchmark() {
+        let executable =
+            VerifiedSteamExecutable(PathBuf::from("/nix/store/fixture-steam/bin/steam"));
+        let request = |intent: &ResearchIntentV1| {
+            let slot = AttemptSlot {
+                study_sha256: intent.digest().unwrap(),
+                context_sha256: "e".repeat(64),
+                index: 0,
+                arm: intent.tools[0].source,
+            };
+            let session = VerifiedSessionEnvironment {
+                uid: intent.uid,
+                home: "/home/fixture".into(),
+                runtime: format!("/run/user/{}", intent.uid).into(),
+                runtime_device: 1,
+                runtime_inode: 2,
+                verified_at: std::time::Instant::now(),
+            };
+            prepare_user_launch(intent, &slot, &executable, &session)
+        };
+        let asks = |body: &[u8]| body.windows(10).any(|w| w == b"-benchmark");
+        let mut intent = super::super::tests::intent();
+        assert_eq!(
+            launch_purpose(&intent).unwrap(),
+            LaunchPurpose::NativeBenchmark
+        );
+        assert!(asks(&request(&intent).unwrap().body));
+
+        intent.child_study_sha256 = Some("c".repeat(64));
+        intent.long_attempt_seconds = Some(1800);
+        intent.max_attempt_seconds = 1800;
+        assert!(
+            request(&intent).is_err(),
+            "a long study without a unit launches nothing"
+        );
+        intent.long_work_unit = Some(crate::autotune::research::long_session::LongWorkUnit {
+            id: "save-a-route-1".into(),
+            duration_seconds: 1200,
+            definition_sha256: "a".repeat(64),
+        });
+        assert_eq!(
+            launch_purpose(&intent).unwrap(),
+            LaunchPurpose::LongGameplay
+        );
+        let body = request(&intent).unwrap().body;
+        assert!(!asks(&body));
+        assert!(body.windows(15).any(|w| w == b"--launcher-skip"));
+    }
 
     #[test]
     fn request_contains_only_the_frozen_fixed_command_and_unprivileged_properties() {

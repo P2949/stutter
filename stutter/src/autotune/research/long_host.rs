@@ -16,6 +16,7 @@ use super::{
     long_session::LongWorkUnit,
     report::AttemptEvidenceV1,
     steam_host::StopStep,
+    user_launcher::is_long_study,
 };
 
 pub struct LongAttemptHost<H: AttemptHost, D: LongSessionDriver> {
@@ -52,15 +53,14 @@ impl<H: AttemptHost, D: LongSessionDriver> LongAttemptHost<H, D> {
     /// exactly the long window.
     fn long_of(context: &DispatchContextV1) -> Option<(LongWorkUnit, u32)> {
         let intent = &context.intent;
-        (intent.child_study_sha256.is_some()
-            && intent.long_attempt_seconds == Some(intent.max_attempt_seconds))
-        .then(|| {
-            intent
-                .long_work_unit
-                .clone()
-                .map(|unit| (unit, intent.max_attempt_seconds))
-        })
-        .flatten()
+        is_long_study(intent)
+            .then(|| {
+                intent
+                    .long_work_unit
+                    .clone()
+                    .map(|unit| (unit, intent.max_attempt_seconds))
+            })
+            .flatten()
     }
 
     /// Stop the session driver once, then the game tree one bounded step per poll: a slow settlement never blocks the
@@ -160,11 +160,8 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
     }
 
     fn launch(&mut self, slot: &AttemptSlot, context: &DispatchContextV1) -> anyhow::Result<()> {
-        let is_long_study = context.intent.long_attempt_seconds
-            == Some(context.intent.max_attempt_seconds)
-            && context.intent.child_study_sha256.is_some();
         let long = Self::long_of(context);
-        if is_long_study && long.is_none() {
+        if is_long_study(&context.intent) && long.is_none() {
             return Err(LaunchFailure {
                 class: FailureClass::Environment,
                 code: "BlockedNoComparableLongWorkUnit",
