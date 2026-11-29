@@ -225,19 +225,23 @@ pub fn load(path: &Path, uid: u32) -> Result<Loaded, &'static str> {
     })
 }
 
-/// The route driver the session file describes, on the system clock.
+/// Unix seconds that advance with the monotonic clock from one wall-clock reading: a wall-clock step during a session
+/// can neither stretch a phase nor hide a polling gap.
+fn monotonic_unix_clock() -> Box<dyn FnMut() -> u64 + Send> {
+    let base = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    let origin = std::time::Instant::now();
+    Box::new(move || base.saturating_add(origin.elapsed().as_secs()))
+}
+
+/// The route driver the session file describes, on a monotonic clock stated in unix seconds.
 pub fn driver_from(path: &Path, uid: u32) -> Result<RouteDriver<SessionInput>, &'static str> {
     let loaded = load(path, uid)?;
-    Ok(RouteDriver::new(
-        loaded.input,
-        loaded.route,
-        Box::new(|| {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_secs())
-        }),
+    Ok(
+        RouteDriver::new(loaded.input, loaded.route, monotonic_unix_clock())
+            .with_save_dir(loaded.save_dir),
     )
-    .with_save_dir(loaded.save_dir))
 }
 
 /// What the operator needs to authorize a long work unit for this session file: the definition the unit must carry (route,

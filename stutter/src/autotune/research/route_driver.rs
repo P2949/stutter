@@ -226,6 +226,9 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
             (Some(was), Some(is)) if was == is => {}
             _ => return self.fail("LongSessionProcessLost"),
         }
+        if now < state.last_poll {
+            return self.fail("LongSessionClockWentBack");
+        }
         if now.saturating_sub(state.last_poll) > MAX_POLL_GAP_SECONDS {
             return self.fail("LongSessionInputGap");
         }
@@ -240,6 +243,10 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
                     return self.fail(code);
                 }
                 return LongProgress::Running;
+            }
+            // Deliver every step still due in the phase before it closes; one too late to deliver fails the session.
+            if let Err(code) = self.input.tick((now - state.phase_started) * 1000) {
+                return self.fail(code);
             }
             state.phases.push(Phase {
                 name: step.phase.clone(),

@@ -137,3 +137,6 @@ Not done, with the reason, so the next pass starts from the right place:
   is counted in the reserved time and is never refused by the reserve; other action studies and feature studies stay
   optional. Ceilings are unchanged. Not done: reserving by actual frozen selected-arm counts, and setup and settlement
   overhead in the bounds.
+- P0.5, partly: a closing phase is ticked to its end before the next begins, the driver fails if its clock goes back, and
+  the session file's driver runs on a monotonic clock stated in unix seconds. Not done: observed (rather than scheduled)
+  phase boundaries, millisecond step timing, proof of the loaded save and scene, and per-input delivery in the receipt.

@@ -10,6 +10,8 @@ use crate::autotune::research::long_receipt::verify;
 struct Sent {
     phases: Vec<String>,
     stops: u32,
+    /// What happened in order: "begin:<phase>" and "tick:<elapsed ms>".
+    events: Vec<String>,
 }
 
 struct Recording {
@@ -26,7 +28,17 @@ impl RouteInput for Recording {
         if self.refuse_phase == Some(phase) {
             return Err("InputRefused");
         }
-        self.sent.lock().unwrap().phases.push(phase.to_owned());
+        let mut sent = self.sent.lock().unwrap();
+        sent.phases.push(phase.to_owned());
+        sent.events.push(format!("begin:{phase}"));
+        Ok(())
+    }
+    fn tick(&mut self, elapsed_ms: u64) -> Result<(), &'static str> {
+        self.sent
+            .lock()
+            .unwrap()
+            .events
+            .push(format!("tick:{elapsed_ms}"));
         Ok(())
     }
     fn stop(&mut self) {
@@ -295,4 +307,27 @@ fn a_unit_naming_another_definition_than_the_route_and_its_script_never_starts()
     assert_eq!(driver.start(&other), Err("BlockedRouteDoesNotMatchTheUnit"));
     assert_eq!(driver.definition_sha256(), definition());
     driver.start(&unit()).unwrap();
+}
+
+/// A phase gets its remaining due steps before the next one begins, and a clock that steps backwards fails the session.
+#[test]
+fn a_closing_phase_is_ticked_to_its_end_and_a_clock_going_back_fails() {
+    let (mut driver, sent, clock) = driver(true);
+    driver.start(&unit()).unwrap();
+    driver.observe_process(Some(process()));
+    assert_eq!(driver.poll(), LongProgress::Running);
+    let mut at = 10_000;
+    while at < 10_120 {
+        at += 2;
+        clock.store(at, Ordering::SeqCst);
+        assert_eq!(driver.poll(), LongProgress::Running);
+    }
+    let events = sent.lock().unwrap().events.clone();
+    let travel = events.iter().position(|e| e == "begin:travel").unwrap();
+    assert_eq!(events[travel - 1], "tick:120000", "{events:?}");
+    clock.store(at - 1, Ordering::SeqCst);
+    assert_eq!(
+        driver.poll(),
+        LongProgress::Failed("LongSessionClockWentBack")
+    );
 }
