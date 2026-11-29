@@ -194,8 +194,7 @@ Not done, with the reason, so the next pass starts from the right place:
   record bound would not have held a study's worth).
 - Section 3, delivery acknowledgements: each acknowledgement names its transition's number on the connection; any
   delivery that cannot be proven terminates the connection (nothing more is sent) and the helper releases its held keys
-  at the end of the stream. Not done: authenticating the helper's pid, start time, executable and session, and focus
-  enforced at injection.
+  at the end of the stream; the helper also asks for the focus immediately before every press and refuses it without.
 - Section 5, export bound: a rotation that fails drops the record (counted on the next one written, which a reader
   refuses as lossy) rather than letting the file pass its bound; restoration is never affected. Not done: campaign start
   and end cursors, and a controller-only read permission.
@@ -244,3 +243,5 @@ accepted.
   is stopped, and a control counts as owned competition only when every worker was still on its CPU and consumed time.
   Not done: a delegated cgroup of their own (needs the service unit), and shaping competition when the game is allowed
   on many more CPUs than the workers take (the scheduler can move game threads away).
+- Section 5, runtime identity: the mapped-runtime digest covers each file's device and inode as its mapping names them,
+  not only its path. Not done: content hashes of every mapped file, mount-namespace binding, and an Off/On comparison.

@@ -19,7 +19,7 @@ pub struct LoadedRuntime {
     pub dxvk_loaded: bool,
     /// Proton build roots (the path up to and including `/files`) that supplied mapped files.
     pub proton_roots: Vec<String>,
-    /// Digest of the sorted, de-duplicated mapped runtime file paths.
+    /// Digest of the sorted, de-duplicated mapped runtime files: each path with the device and inode its mapping names.
     pub runtime_paths_sha256: String,
 }
 
@@ -102,6 +102,7 @@ impl LoadedRuntime {
 pub fn summarize(maps: &[u8]) -> anyhow::Result<LoadedRuntime> {
     let text = std::str::from_utf8(maps)?;
     let mut files = BTreeSet::new();
+    let mut identities = BTreeSet::new();
     let mut roots = BTreeSet::new();
     let (mut wine, mut vkd3d, mut dxvk) = (false, false, false);
     for line in text.lines() {
@@ -127,6 +128,11 @@ pub fn summarize(maps: &[u8]) -> anyhow::Result<LoadedRuntime> {
             roots.insert(path[..index + "/files".len()].to_owned());
         }
         files.insert(path.to_owned());
+        // The device and inode the mapping names: a file replaced under the same path is another identity.
+        let mut fields = line.split_whitespace().skip(3);
+        if let (Some(device), Some(inode)) = (fields.next(), fields.next()) {
+            identities.insert(format!("{path}\0{device}\0{inode}"));
+        }
     }
     anyhow::ensure!(
         !files.is_empty(),
@@ -134,7 +140,7 @@ pub fn summarize(maps: &[u8]) -> anyhow::Result<LoadedRuntime> {
     );
     // A cut-off root list could hide the very root that is not the arm's: no list is better than a partial one.
     anyhow::ensure!(roots.len() <= MAX_ROOTS, "too many Proton roots are mapped");
-    let joined = files.iter().cloned().collect::<Vec<_>>().join("\n");
+    let joined = identities.into_iter().collect::<Vec<_>>().join("\n");
     Ok(LoadedRuntime {
         mapped_file_count: files.len().min(u32::MAX as usize) as u32,
         wine_loaded: wine,
@@ -207,6 +213,16 @@ mod tests {
             summarize(mixed.as_bytes()).unwrap().bind_to(own),
             RuntimeBinding::Mismatched
         );
+    }
+
+    #[test]
+    fn a_file_replaced_under_the_same_path_changes_the_runtime_digest() {
+        let at = |inode: u32| {
+            let maps = format!("a-b r-xp 0 08:01 {inode} /tools/t/files/lib/wine/ntdll.so\n");
+            summarize(maps.as_bytes()).unwrap().runtime_paths_sha256
+        };
+        assert_ne!(at(100), at(101));
+        assert_eq!(at(100), at(100));
     }
 
     #[test]

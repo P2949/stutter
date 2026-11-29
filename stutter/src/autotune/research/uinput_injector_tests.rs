@@ -138,7 +138,7 @@ fn a_device_on_the_isolated_seat_receives_whole_events_through_the_helper() {
         "input23",
     )
     .unwrap();
-    let mut helper = SeatHelper::new(injector, &seat());
+    let mut helper = SeatHelper::new(injector, &seat(), focused());
     let mut route = Vec::new();
     route.extend_from_slice(&encode_key(Key::W, true));
     route.extend_from_slice(&encode_key(Key::W, false));
@@ -179,4 +179,9 @@ fn the_created_devices_name_comes_from_the_kernel_and_is_unavailable_on_anything
     );
     let device = UinputDevice { fd: not_uinput };
     assert_eq!(device.sysname(), Err("UinputSysnameUnavailable"));
+}
+
+/// A game that keeps the focus.
+fn focused() -> crate::autotune::research::scripted_input::seat_helper::FocusGuard {
+    Box::new(|| true)
 }

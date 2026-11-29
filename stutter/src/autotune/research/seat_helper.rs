@@ -21,6 +21,10 @@ use super::{
     seat_socket_sink::{ack, decode},
 };
 
+/// Asked immediately before a key is pressed: whether the game still has the isolated session's focus. Releases are never
+/// asked about, so a key can always be let go.
+pub type FocusGuard = Box<dyn FnMut() -> bool>;
+
 /// Whatever turns a key transition into a real key event in the isolated session.
 pub trait Injector {
     fn inject(&mut self, key: Key, down: bool) -> Result<(), &'static str>;
@@ -41,15 +45,17 @@ pub struct SeatHelper<I: Injector> {
     injector: I,
     held: BTreeSet<u16>,
     seat: String,
+    focus: FocusGuard,
 }
 
 impl<I: Injector> SeatHelper<I> {
-    /// Only for a seat proven to be the game\'s own.
-    pub fn new(injector: I, seat: &IsolatedSeat) -> Self {
+    /// Only for a seat proven to be the game's own, with the check it makes before every press.
+    pub fn new(injector: I, seat: &IsolatedSeat, focus: FocusGuard) -> Self {
         Self {
             injector,
             held: BTreeSet::new(),
             seat: seat.display().to_owned(),
+            focus,
         }
     }
 
@@ -103,6 +109,11 @@ impl<I: Injector> SeatHelper<I> {
                 break 'stream;
             };
             for (key, down) in transitions {
+                // A check made by the sender can be stale by now: the press is refused here, where it would happen.
+                if down && !(self.focus)() {
+                    stopped = Some("InjectionWithoutFocus");
+                    break 'stream;
+                }
                 if self.injector.inject(key, down).is_err() {
                     stopped = Some("InjectionFailed");
                     break 'stream;

@@ -51,7 +51,7 @@ fn stream(steps: &[(Key, bool)]) -> Vec<u8> {
 
 #[test]
 fn a_route_is_injected_in_order_and_a_clean_end_leaves_nothing_down() {
-    let mut helper = SeatHelper::new(Keyboard::default(), &seat());
+    let mut helper = SeatHelper::new(Keyboard::default(), &seat(), focused());
     assert_eq!(helper.display(), "wayland-77");
     let bytes = stream(&[
         (Key::W, true),
@@ -74,7 +74,7 @@ fn a_route_is_injected_in_order_and_a_clean_end_leaves_nothing_down() {
 #[test]
 fn a_connection_that_ends_while_keys_are_down_releases_every_one_of_them() {
     // The route pressed two keys and the connection ended (or was cut) before it released them.
-    let mut helper = SeatHelper::new(Keyboard::default(), &seat());
+    let mut helper = SeatHelper::new(Keyboard::default(), &seat(), focused());
     let bytes = stream(&[(Key::W, true), (Key::LeftShift, true)]);
     let served = helper.serve(&mut Cursor::new(bytes), &mut Vec::new());
     assert_eq!(
@@ -91,7 +91,7 @@ fn a_connection_that_ends_while_keys_are_down_releases_every_one_of_them() {
     released.sort_unstable();
     assert_eq!(released, vec![Key::W.code(), Key::LeftShift.code()]);
     // A torn record is not a clean end, and releases too.
-    let mut helper = SeatHelper::new(Keyboard::default(), &seat());
+    let mut helper = SeatHelper::new(Keyboard::default(), &seat(), focused());
     let mut bytes = stream(&[(Key::W, true)]);
     bytes.extend_from_slice(&stream(&[(Key::A, true)])[..10]);
     let served = helper.serve(&mut Cursor::new(bytes), &mut Vec::new());
@@ -106,7 +106,7 @@ fn a_connection_that_ends_while_keys_are_down_releases_every_one_of_them() {
 fn an_event_a_route_could_not_send_or_a_failed_injection_stops_it_and_a_refused_release_is_reported()
  {
     // Another key, another event type: refused, and the key already down is released.
-    let mut helper = SeatHelper::new(Keyboard::default(), &seat());
+    let mut helper = SeatHelper::new(Keyboard::default(), &seat(), focused());
     let mut bytes = stream(&[(Key::W, true)]);
     let mut other = stream(&[(Key::A, true)]);
     other[18..20].copy_from_slice(&200u16.to_le_bytes());
@@ -124,6 +124,7 @@ fn an_event_a_route_could_not_send_or_a_failed_injection_stops_it_and_a_refused_
             ..Default::default()
         },
         &seat(),
+        focused(),
     );
     let served = helper.serve(
         &mut Cursor::new(stream(&[(Key::W, true), (Key::E, true)])),
@@ -137,6 +138,7 @@ fn an_event_a_route_could_not_send_or_a_failed_injection_stops_it_and_a_refused_
             ..Default::default()
         },
         &seat(),
+        focused(),
     );
     let served = helper.serve(&mut Cursor::new(stream(&[(Key::W, true)])), &mut Vec::new());
     assert_eq!((served.stopped, served.all_released), (None, false));
@@ -146,7 +148,7 @@ fn an_event_a_route_could_not_send_or_a_failed_injection_stops_it_and_a_refused_
 /// one that was only read.
 #[test]
 fn the_helper_acknowledges_exactly_the_transitions_it_injected() {
-    let mut helper = SeatHelper::new(Keyboard::default(), &seat());
+    let mut helper = SeatHelper::new(Keyboard::default(), &seat(), focused());
     let mut acks = Vec::new();
     let served = helper.serve(
         &mut Cursor::new(stream(&[(Key::W, true), (Key::W, false), (Key::E, true)])),
@@ -165,9 +167,34 @@ fn the_helper_acknowledges_exactly_the_transitions_it_injected() {
             ..Default::default()
         },
         &seat(),
+        focused(),
     );
     let mut none = Vec::new();
     let served = refusing.serve(&mut Cursor::new(stream(&[(Key::W, true)])), &mut none);
     assert_eq!(served.stopped, Some("InjectionFailed"));
     assert!(none.is_empty());
+}
+
+/// A game that keeps the focus.
+fn focused() -> crate::autotune::research::scripted_input::seat_helper::FocusGuard {
+    Box::new(|| true)
+}
+
+/// Focus lost between the sender's check and the injection: the press is not made, what is held is released.
+#[test]
+fn a_press_without_focus_at_injection_time_is_not_made_and_held_keys_are_released() {
+    let mut left = 1;
+    let mut helper = SeatHelper::new(
+        Keyboard::default(),
+        &seat(),
+        Box::new(move || {
+            left -= 1;
+            left >= 0
+        }),
+    );
+    let bytes = stream(&[(Key::W, true), (Key::E, true), (Key::E, false)]);
+    let served = helper.serve(&mut Cursor::new(bytes), &mut Vec::new());
+    assert_eq!(served.stopped, Some("InjectionWithoutFocus"));
+    assert_eq!((served.injected, served.all_released), (1, true));
+    assert_eq!(helper.injector.log, [(Key::W, true), (Key::W, false)]);
 }
