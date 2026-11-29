@@ -200,3 +200,7 @@ Not done, with the reason, so the next pass starts from the right place:
 - Section 5, export bound: a rotation that fails drops the record (counted on the next one written, which a reader
   refuses as lossy) rather than letting the file pass its bound; restoration is never affected. Not done: campaign start
   and end cursors, and a controller-only read permission.
+- Section 4, live outcome: each action receipt now carries how the controller itself said the experiment ended (`kept`,
+  `reverted`, `faulted`) and its reason, null when it never said; the bundle exports them beside the independent Off/On
+  comparison. Not done: the baseline population, washout and scoring inputs of the live decision, and the replay does not
+  yet require a reported end.

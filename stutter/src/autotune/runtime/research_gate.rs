@@ -140,6 +140,28 @@ impl AutotuneRuntime {
         }
     }
 
+    /// Tell the gate how an experiment ended, as the controller itself reports it. Other events say nothing.
+    pub(super) fn note_research_outcome(
+        &self,
+        outcome: &crate::autotune::live_experiment::LiveExperimentOutcome,
+        reason: &str,
+    ) {
+        use crate::autotune::live_experiment::LiveExperimentEvent;
+        let (Some(gate), Some(context)) = (&self.research_action_gate, &outcome.history_context)
+        else {
+            return;
+        };
+        if matches!(
+            outcome.event,
+            LiveExperimentEvent::Kept
+                | LiveExperimentEvent::Reverted
+                | LiveExperimentEvent::Faulted
+        ) && let Ok(mut gate) = gate.lock()
+        {
+            gate.note_ended(&context.experiment_id, outcome.event.as_str(), reason);
+        }
+    }
+
     /// Tell the gate what the experiment manager shows after an event.
     pub(super) fn observe_research_gate(&mut self) {
         let Some(gate) = self.research_action_gate.as_ref() else {

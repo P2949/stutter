@@ -258,6 +258,7 @@ mod attribution {
         assert!(g.permit(Some(CPU), target(), NOW));
         g.observe(with(vec![held("exp-1", CPU, 4242)], true, 0, Some(1)));
         g.observe(with(vec![held("exp-1", CPU, 4242)], true, 0, Some(1)));
+        g.note_ended(&ExperimentId::new("exp-1"), "reverted", "regressed");
         g.observe(with(vec![], false, 0, Some(0)));
         let evidence = g.evidence();
         assert!(evidence.clean && evidence.kernel_state_proven);
@@ -265,6 +266,12 @@ mod attribution {
             evidence.receipts[0].transaction,
             Some(ExperimentId::new("exp-1"))
         );
+        assert_eq!(
+            evidence.receipts[0].ended,
+            Some(("reverted".into(), "regressed".into()))
+        );
+        let json = g.evidence().receipts_json();
+        assert_eq!(json[0]["controller_ended"], "reverted");
     }
 
     #[test]

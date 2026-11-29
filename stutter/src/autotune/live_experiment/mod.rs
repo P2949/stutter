@@ -19,6 +19,7 @@ pub(crate) use acceptance::FaultInjectingExecutor;
 pub(crate) use executor::{LiveExperimentActionExecutor, RuntimeLiveExperimentActionExecutor};
 pub use manager::LiveExperimentManager;
 pub(crate) use manager::LiveExperimentRuntimeState;
+pub(crate) use model::LiveExperimentOutcome;
 pub use model::{
     LiveExperiment, LiveExperimentEvent, LiveExperimentHistoryContext, LiveExperimentManagerInput,
 };

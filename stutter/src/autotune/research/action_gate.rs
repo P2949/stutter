@@ -199,6 +199,9 @@ pub struct ActionReceipt {
     pub settled_unix: u64,
     /// The controller's own scored window for this transaction, when it reported one.
     pub measured: Option<(u64, u64)>,
+    /// How the controller said this experiment ended (`kept`, `reverted`, `faulted`) and why. `None` when it never
+    /// said: an experiment that merely disappeared is not a measured decision.
+    pub ended: Option<(String, String)>,
     /// The most worker tokens outstanding while the action was applied: at least one, or the root worker never
     /// committed anything for it.
     pub peak_tokens: u32,
@@ -215,6 +218,8 @@ pub struct ActionGate {
     /// What the target's kernel state was when the action was permitted.
     baseline: Option<(ChildTarget, KernelState)>,
     receipts: Vec<ActionReceipt>,
+    /// The controller's last report of how an experiment ended: its identity, how and why.
+    last_end: Option<(ExperimentId, String, String)>,
     /// The controller experiment the permitted action became (captured when it was first seen applied).
     transaction: Option<ExperimentId>,
     /// The frozen process of the permitted action.
@@ -300,6 +305,8 @@ impl GateEvidence {
                         "settled_unix": receipt.settled_unix,
                         "measure_from_unix": receipt.measured.map(|window| window.0),
                         "measure_until_unix": receipt.measured.map(|window| window.1),
+                        "controller_ended": receipt.ended.as_ref().map(|end| end.0.as_str()),
+                        "controller_reason": receipt.ended.as_ref().map(|end| end.1.as_str()),
                         "peak_tokens": receipt.peak_tokens,
                         // Threads the original listing had and the complete post-restore listing no longer has: the
                         // witnessed exits that make the live rule and the verifier agree.
@@ -325,6 +332,7 @@ impl ActionGate {
             state_probe: None,
             baseline: None,
             receipts: Vec::new(),
+            last_end: None,
             transaction: None,
             target: None,
             foreign: false,
@@ -359,6 +367,7 @@ impl ActionGate {
             state_probe: None,
             baseline: None,
             receipts: Vec::new(),
+            last_end: None,
             transaction: None,
             target: None,
             foreign: false,
@@ -370,6 +379,16 @@ impl ActionGate {
             peak_tokens: 0,
             clock: Box::new(wall_clock),
         }
+    }
+
+    /// The controller reports how one of its experiments ended.
+    pub fn note_ended(&mut self, id: &ExperimentId, ended: &str, reason: &str) {
+        self.last_end = Some((id.clone(), ended.to_owned(), reason.to_owned()));
+    }
+
+    fn end_of(&self, transaction: Option<&ExperimentId>) -> Option<(String, String)> {
+        let (id, ended, reason) = self.last_end.as_ref()?;
+        (Some(id) == transaction).then(|| (ended.clone(), reason.clone()))
     }
 
     /// Arm the gate for one action child. Refused while a previous child's action is outstanding.
@@ -606,8 +625,11 @@ impl ActionGate {
                 .unwrap_or(false)
         {
             if let Some((target, original, restored)) = restored {
+                let transaction = self.transaction.take();
+                let ended = self.end_of(transaction.as_ref());
                 self.receipts.push(ActionReceipt {
-                    transaction: self.transaction.take(),
+                    transaction,
+                    ended,
                     action,
                     target,
                     original,

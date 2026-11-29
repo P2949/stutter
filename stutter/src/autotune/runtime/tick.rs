@@ -571,6 +571,7 @@ impl AutotuneRuntime {
             outcome.history_context.is_some()
         );
 
+        self.note_research_outcome(&outcome, reason);
         self.persist_candidate_memory();
 
         if outcome.clear_measurement_window {
