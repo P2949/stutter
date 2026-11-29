@@ -1,4 +1,4 @@
-# PLAN.md coverage of the research campaign (state of the eighteenth-audit round)
+# PLAN.md coverage of the research campaign (table from the eighteenth-audit round; later sections amend it)
 
 What is built and tested without the game, per PLAN.md package, and the exact reason anything is not. "Physical" means it
 needs the real Cyberpunk process, the real isolated session or the real root worker, none of which may be started while the
@@ -8,7 +8,7 @@ result exists. Module paths are under `stutter/src/autotune/research/`.
 | Package | Built and tested offline | Physical or human remainder |
 | --- | --- | --- |
 | P0 host qualification | `host_hardware`, `host_baseline`, `protected_state` (baseline, preterminal seal), `entitlement`, `game_facts`, G0 inventory | attestation of the live host at campaign start |
-| P1 contract, lease, IPC | `lease`, `lease_inspect`, `journal`, `control_socket`, `protocol`, `deploy_receipt` (strict newest-record reads), runtime `research_control*` | the deployed controller is still e5ccd5b6 (deploy is the operator's) |
+| P1 contract, lease, IPC | `lease`, `lease_inspect`, `journal`, `control_socket`, `protocol`, `deploy_receipt` (strict newest-record reads), runtime `research_control*` | the running controller (binary 6922c7c6, read 2026-11-29) has no research command; deploying one needs an explicit request |
 | P2 native benchmark, CP-LONG | `cyberpunk`, `native_context` (resolution, dynamic scaling, software renderer), `native_probe`, `long_session`, `long_receipt`, `route_driver`, `scripted_input`, `isolated_seat`, `seat_socket_sink`, `seat_helper`, `uinput_injector` | the isolated session itself, the virtual keyboard registered in it, and its scene/save identity |
 | P3 six Proton builds, Steam | `steam_host`, `steam_port`, `steam_port_launch`, `steam_inventory`, `dispatcher`, `profile_hook`, `profile_applier` (production CPU/GPU profiles), non-blocking `abort_step` | installed-tool qualification and real runs |
 | P4 resident observations | `resident_observer` (fed by the runtime's interval, GPU, frame, CPU-frequency and decision events), `telemetry_observer`, `resident_observation`, `evidence_producers` | a running controller feeding them (the live service is older) |
