@@ -35,6 +35,45 @@ pub enum RuntimeBinding {
     Unknown,
 }
 
+/// What a running game had mapped and whether it is the arm's own installation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeWitness {
+    pub runtime: LoadedRuntime,
+    pub binding: RuntimeBinding,
+}
+
+impl RuntimeWitness {
+    /// A fixture game that mapped its arm's own complete runtime.
+    #[cfg(test)]
+    pub fn fixture_matched() -> Self {
+        Self {
+            runtime: LoadedRuntime {
+                mapped_file_count: 3,
+                wine_loaded: true,
+                vkd3d_loaded: true,
+                dxvk_loaded: false,
+                proton_roots: vec!["/tools/arm/files".into()],
+                runtime_paths_sha256: "a".repeat(64),
+            },
+            binding: RuntimeBinding::Matched,
+        }
+    }
+
+    pub fn of(runtime: LoadedRuntime, tool_dir: Option<&std::path::Path>) -> Self {
+        let binding = tool_dir.map_or(RuntimeBinding::Unknown, |dir| runtime.bind_to(dir));
+        Self { runtime, binding }
+    }
+
+    /// A match over a complete Direct3D 12 translation stack; anything else proves nothing.
+    pub fn matched(&self) -> bool {
+        self.binding == RuntimeBinding::Matched
+            && self.runtime.wine_loaded
+            && self.runtime.vkd3d_loaded
+            && !self.runtime.proton_roots.is_empty()
+    }
+}
+
 impl LoadedRuntime {
     /// Compare the mapped roots to the arm's installation directory, either as the host path or as
     /// the container's view of it under `/run/host`. Anything not observed is `Unknown`, never a match.

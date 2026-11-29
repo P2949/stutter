@@ -280,6 +280,7 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
             max_poll_gap_seconds: Some(state.max_gap),
             // Never the driver's claim: the host attests settlement before the record is verified.
             settled: false,
+            runtime: None,
         };
         self.state = None;
         LongProgress::Completed(Box::new(record))

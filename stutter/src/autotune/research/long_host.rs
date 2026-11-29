@@ -210,7 +210,17 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
             LongProgress::Failed(code) => {
                 self.begin_settling(Outcome::Fail(FailureClass::Incompatible, code.into()))
             }
-            LongProgress::Completed(record) => {
+            LongProgress::Completed(mut record) => {
+                // Read what the game has mapped while it still runs; another build's files are refused at once.
+                record.runtime = self.inner.runtime_witness();
+                if record.runtime.as_ref().is_some_and(|witness| {
+                    witness.binding == super::loaded_runtime::RuntimeBinding::Mismatched
+                }) {
+                    return self.begin_settling(Outcome::Fail(
+                        FailureClass::Integrity,
+                        "RuntimeIdentityMismatch".into(),
+                    ));
+                }
                 let Some(index) = self.inner.attempt_index() else {
                     return self.begin_settling(Outcome::Fail(
                         FailureClass::Integrity,

@@ -395,6 +395,7 @@ fn a_feature_study_qualifies_only_on_the_kernels_witness_of_its_backend() {
                     phases: Vec::new(),
                     max_poll_gap_seconds: Some(1),
                     settled: true,
+                    runtime: None,
                 };
                 let item = crate::autotune::research::report::AttemptEvidenceV1 {
                     schema_version: 1,

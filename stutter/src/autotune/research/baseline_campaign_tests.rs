@@ -209,6 +209,11 @@ impl NativeHost {
 }
 
 impl AttemptHost for NativeHost {
+    fn runtime_witness(
+        &mut self,
+    ) -> Option<crate::autotune::research::loaded_runtime::RuntimeWitness> {
+        Some(crate::autotune::research::loaded_runtime::RuntimeWitness::fixture_matched())
+    }
     fn check_prefixes(
         &mut self,
         _: &[ProtonSource],

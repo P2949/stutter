@@ -314,6 +314,7 @@ impl LongSessionDriver for Route {
             }],
             max_poll_gap_seconds: Some(1),
             settled: true,
+            runtime: None,
         }))
     }
     fn abort(&mut self) -> anyhow::Result<()> {

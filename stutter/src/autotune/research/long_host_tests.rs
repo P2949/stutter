@@ -17,12 +17,18 @@ struct Calls {
 
 struct Inner {
     calls: Arc<Mutex<Calls>>,
+    witness: Option<crate::autotune::research::loaded_runtime::RuntimeWitness>,
     poll: Option<Progress>,
     abort_fails: bool,
     steps: VecDeque<crate::autotune::research::steam_host::StopStep>,
 }
 
 impl AttemptHost for Inner {
+    fn runtime_witness(
+        &mut self,
+    ) -> Option<crate::autotune::research::loaded_runtime::RuntimeWitness> {
+        self.witness.clone()
+    }
     fn safe_window(&mut self) -> bool {
         true
     }
@@ -100,6 +106,7 @@ fn record(definition: &str) -> LongSessionRecord {
         }],
         max_poll_gap_seconds: Some(1),
         settled: true,
+        runtime: None,
     }
 }
 
@@ -144,6 +151,7 @@ fn host(
         LongAttemptHost::new(
             Inner {
                 calls: calls.clone(),
+                witness: None,
                 poll: None,
                 abort_fails,
                 steps: VecDeque::new(),
@@ -218,6 +226,7 @@ fn without_a_driver_or_a_unit_a_long_attempt_is_refused_with_its_typed_reason() 
     let mut none = LongAttemptHost::new(
         Inner {
             calls: calls.clone(),
+            witness: None,
             poll: None,
             abort_fails: false,
             steps: VecDeque::new(),
@@ -306,4 +315,46 @@ fn a_session_that_completes_is_finished_only_after_its_stop_settles_across_polls
         0,
         "the blocking stop is never used"
     );
+}
+
+/// What the game had mapped travels in the sealed record; another build's files refuse the attempt, and a session whose
+/// runtime was never read carries none (which verification then does not count as the arm's runtime).
+#[test]
+fn the_loaded_runtime_is_recorded_and_another_builds_files_refuse_the_session() {
+    use crate::autotune::research::loaded_runtime::{RuntimeBinding, RuntimeWitness};
+    let run = |witness: Option<RuntimeWitness>| {
+        let calls = Arc::new(Mutex::new(Calls::default()));
+        let mut host = LongAttemptHost::new(
+            Inner {
+                calls: calls.clone(),
+                witness,
+                poll: None,
+                abort_fails: false,
+                steps: VecDeque::new(),
+            },
+            Scripted {
+                calls,
+                states: vec![LongProgress::Completed(Box::new(record(&"a".repeat(64))))].into(),
+            },
+        );
+        host.launch(&slot(), &context(true, true)).unwrap();
+        host.poll()
+    };
+    let Progress::Finished { evidence } = run(Some(RuntimeWitness::fixture_matched())) else {
+        panic!("a matched runtime finishes");
+    };
+    assert!(evidence.long_session.unwrap().runtime.unwrap().matched());
+    let mut other = RuntimeWitness::fixture_matched();
+    other.binding = RuntimeBinding::Mismatched;
+    assert!(matches!(
+        run(Some(other)),
+        Progress::Failed { code, .. } if code == "RuntimeIdentityMismatch"
+    ));
+    let Progress::Finished { evidence } = run(None) else {
+        panic!("an unread runtime still seals the session");
+    };
+    assert!(evidence.long_session.unwrap().runtime.is_none());
+    let mut partial = RuntimeWitness::fixture_matched();
+    partial.runtime.vkd3d_loaded = false;
+    assert!(!partial.matched());
 }

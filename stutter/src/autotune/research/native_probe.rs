@@ -33,6 +33,10 @@ pub trait NativeObservationSource {
     fn sighted_process(&self) -> Option<super::action_child::ChildTarget> {
         None
     }
+    /// What the sighted game process has mapped right now.
+    fn loaded_runtime_now(&mut self) -> Option<super::loaded_runtime::LoadedRuntime> {
+        None
+    }
 }
 
 /// The native results directory of an arm.
@@ -95,6 +99,10 @@ impl<S: NativeObservationSource> ResultProbe for NativeResultProbe<S> {
 
     fn game_process(&self) -> Option<super::action_child::ChildTarget> {
         self.source.sighted_process()
+    }
+
+    fn loaded_runtime_now(&mut self) -> Option<super::loaded_runtime::LoadedRuntime> {
+        self.source.loaded_runtime_now()
     }
 
     fn begin(&mut self, arm: super::ProtonSource) -> anyhow::Result<()> {

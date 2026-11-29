@@ -66,6 +66,8 @@ impl Host {
 }
 
 impl AttemptHost for Host {
+    #[rustfmt::skip]
+    fn runtime_witness(&mut self) -> Option<super::super::loaded_runtime::RuntimeWitness> { Some(super::super::loaded_runtime::RuntimeWitness::fixture_matched()) }
     fn tool_file_sha256(&mut self, relative: &str) -> Option<String> {
         self.tool_files.get(relative).cloned()
     }

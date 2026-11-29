@@ -47,6 +47,10 @@ pub trait SteamPort {
     fn game_process(&mut self) -> Option<super::action_child::ChildTarget> {
         None
     }
+    /// What the sighted game has mapped right now.
+    fn loaded_runtime_now(&mut self) -> Option<super::loaded_runtime::LoadedRuntime> {
+        None
+    }
     /// Resolve the exact installed tool directory for the arm, or fail closed.
     fn tool_dir(&mut self, slot: &AttemptSlot) -> anyhow::Result<PathBuf>;
     fn study_compat_data(&self) -> PathBuf;
@@ -212,6 +216,13 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
 
     fn game_process(&mut self) -> Option<super::action_child::ChildTarget> {
         self.port.game_process()
+    }
+    fn runtime_witness(&mut self) -> Option<super::loaded_runtime::RuntimeWitness> {
+        let runtime = self.port.loaded_runtime_now()?;
+        Some(super::loaded_runtime::RuntimeWitness::of(
+            runtime,
+            self.tool_dir.as_deref(),
+        ))
     }
 
     fn arm_spec(&mut self, slot: &AttemptSlot) -> anyhow::Result<ArmSpec> {

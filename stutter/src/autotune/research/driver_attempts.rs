@@ -402,10 +402,13 @@ impl DriverStudyAttempts {
             &|source| super::raw_archive::arm_root(&study_dir, source),
             long_unit,
         )?;
-        // A long session has no loaded runtime to match: its record is what verifies it.
+        // Native and long attempts alike must have shown the arm's own runtime.
         let runtime_matched = !evidence.is_empty()
             && evidence.values().all(|item| {
-                item.long_session.is_some()
+                item.long_session
+                    .as_ref()
+                    .and_then(|record| record.runtime.as_ref())
+                    .is_some_and(super::loaded_runtime::RuntimeWitness::matched)
                     || item.native_completion.as_deref().is_some_and(|native| {
                         native.runtime_binding == Some(RuntimeBinding::Matched)
                     })

@@ -140,3 +140,8 @@ Not done, with the reason, so the next pass starts from the right place:
 - P0.5, partly: a closing phase is ticked to its end before the next begins, the driver fails if its clock goes back, and
   the session file's driver runs on a monotonic clock stated in unix seconds. Not done: observed (rather than scheduled)
   phase boundaries, millisecond step timing, proof of the loaded save and scene, and per-input delivery in the receipt.
+- P0.6 (long sessions counted as runtime-matched) is done: what the game has mapped is read when the route completes,
+  before the game is stopped, and sealed in the session record; another build's files fail the attempt
+  (`RuntimeIdentityMismatch`), and a child is runtime-qualified only when every long attempt shows a complete matched
+  runtime, exactly as a native one must. Not done: an Off/On comparison of the two mapped file sets (backend drift), and
+  confirmation of the container path layout on a real run.

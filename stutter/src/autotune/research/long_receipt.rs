@@ -50,6 +50,9 @@ pub struct LongSessionRecord {
     pub max_poll_gap_seconds: Option<u64>,
     /// The game process tree is proven settled after the session.
     pub settled: bool,
+    /// What the game had mapped when the route completed, read before it was stopped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<super::loaded_runtime::RuntimeWitness>,
 }
 
 #[derive(Debug, PartialEq, Eq)]

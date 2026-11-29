@@ -41,16 +41,14 @@ impl std::error::Error for LaunchUnresolved {}
 pub trait AttemptHost {
     /// Latest independently observed idle timestamp, or None when occupied or unknown.
     fn observe_desktop_idle(&mut self, _idle_at: Option<std::time::Instant>) {}
-    /// Latest observation that no user input has occurred recently, independent of idle inhibitors
-    /// (a running game holds its own). Only this may interrupt an attempt that is already running.
+    /// When no user input has occurred recently (idle inhibitors aside); only this may interrupt a running attempt.
     fn observe_user_input_idle(&mut self, _input_idle_at: Option<std::time::Instant>) {}
     /// A durable health stop (a GPU reset) is on record: no further attempt may ever launch.
     fn health_blocked(&mut self) -> bool {
         false
     }
-    /// The Proton factors enabled for the attempts that follow (a feature study's one factor; empty
-    /// for every other study). The host derives each arm's environment from this, never from the
-    /// slot alone.
+    /// The Proton factors enabled for the attempts that follow (a feature study's one factor, else empty); the
+    /// host derives each arm's environment from this, never from the slot alone.
     fn set_enabled_factors(&mut self, _factors: &[super::ResearchFactor]) {}
     /// The treatment of every attempt of the running study, in schedule order (`None` for a study
     /// whose attempts are the Proton arms). A factor is applied only to attempts treated `On`.
@@ -63,17 +61,19 @@ pub trait AttemptHost {
     fn attempt_treatment(&mut self) -> Option<super::Treatment> {
         None
     }
-    /// Whether the arms of a study run over comparable prefixes (all cold, or all warm and stamped by
-    /// their own build); the study is refused otherwise. Observation only.
+    /// Whether the arms' prefixes are comparable (all cold, or all warm and stamped by their own build). Observation only.
     fn check_prefixes(
         &mut self,
         _arms: &[super::ProtonSource],
     ) -> Result<Option<super::prefix_identity::PrefixClass>, &'static str> {
         Ok(None)
     }
-    /// The sighted game process of the current attempt, once attested; an action child arms its
-    /// gate on exactly this process.
+    /// The sighted game process of the current attempt, once attested; an action child arms its gate on it.
     fn game_process(&mut self) -> Option<super::action_child::ChildTarget> {
+        None
+    }
+    /// What the running game has mapped, bound to the arm's installation, when it can be read.
+    fn runtime_witness(&mut self) -> Option<super::loaded_runtime::RuntimeWitness> {
         None
     }
     /// True only in a qualified automatic safe window.

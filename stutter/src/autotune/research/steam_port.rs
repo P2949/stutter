@@ -293,6 +293,9 @@ pub trait ResultProbe {
     fn game_process(&self) -> Option<super::action_child::ChildTarget> {
         None
     }
+    fn loaded_runtime_now(&mut self) -> Option<super::loaded_runtime::LoadedRuntime> {
+        None
+    }
 }
 
 pub struct ProductionSteamPort<R: ResultProbe> {
@@ -544,6 +547,9 @@ impl<R: ResultProbe> SteamPort for ProductionSteamPort<R> {
     }
     fn game_process(&mut self) -> Option<super::action_child::ChildTarget> {
         self.probe.game_process()
+    }
+    fn loaded_runtime_now(&mut self) -> Option<super::loaded_runtime::LoadedRuntime> {
+        self.probe.loaded_runtime_now()
     }
 
     fn safe_window(&mut self) -> bool {

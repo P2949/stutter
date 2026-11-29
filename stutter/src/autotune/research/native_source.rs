@@ -171,6 +171,11 @@ impl<F: GameFacts> AttestedNativeSource<F> {
 }
 
 impl<F: GameFacts> NativeObservationSource for AttestedNativeSource<F> {
+    fn loaded_runtime_now(&mut self) -> Option<super::loaded_runtime::LoadedRuntime> {
+        let pid = self.seen.as_ref()?.process.pid.as_u32();
+        self.facts.loaded_runtime(pid).ok().flatten()
+    }
+
     fn sighted_process(&self) -> Option<super::action_child::ChildTarget> {
         self.seen
             .as_ref()

@@ -275,8 +275,15 @@ pub(crate) fn verify_child(
     let items = super::report_store::read_evidence(&evidence, uid)?;
     let nothing_measured =
         child.initialization && items.values().all(|item| item.native_completion.is_none());
-    // A long session is verified by its own sealed record and has no runtime to match.
     let long_session = !items.is_empty() && items.values().all(|item| item.long_session.is_some());
+    // A long session runs under a Proton build too: every attempt must have shown that it was the arm's own.
+    let long_runtime = long_session
+        && items.values().all(|item| {
+            item.long_session
+                .as_ref()
+                .and_then(|record| record.runtime.as_ref())
+                .is_some_and(super::loaded_runtime::RuntimeWitness::matched)
+        });
     let long = child
         .long_work_unit
         .as_ref()
@@ -307,7 +314,7 @@ pub(crate) fn verify_child(
         .map(|native| native.runtime_binding)
         .collect();
     let runtime = nothing_measured
-        || long_session
+        || long_runtime
         || (!bindings.is_empty()
             && bindings
                 .iter()
