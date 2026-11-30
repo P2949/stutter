@@ -186,6 +186,17 @@ impl DriverStudyAttempts {
         let Some(evidence) = gate.lock().ok().map(|mut gate| gate.disarm()) else {
             return (None, false);
         };
+        // What the gate applied is recorded for every study it was armed for, so that verification never has to take the
+        // lack of a receipt for the lack of an apply. A first record stands if sealing is retried.
+        let _ = self.write_study_record(
+            study,
+            super::super::action_coverage::MUTATION_LEDGER,
+            &serde_json::json!({
+                "clean": evidence.clean,
+                "settled": evidence.settled.len(),
+                "receipts": evidence.receipts.len(),
+            }),
+        );
         // The receipts must be durable beside the study, where an independent verification reads them:
         // a failed or conflicting write is a failed qualification, never a silent one.
         let durable = !evidence.receipts.is_empty()

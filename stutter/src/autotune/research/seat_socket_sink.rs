@@ -126,13 +126,7 @@ impl SeatSocketSink {
     /// The process at the other end must be running `helper`, the very file: a private regular file of the user or root
     /// that nobody else can write, and the same inode the peer executes. The same user is not the same program.
     pub fn require_helper(&self, helper: &Path, expected_uid: u32) -> Result<(), &'static str> {
-        let named = std::fs::symlink_metadata(helper).map_err(|_| "SinkHelperUnknown")?;
-        if !named.is_file()
-            || (named.uid() != expected_uid && named.uid() != 0)
-            || named.mode() & 0o022 != 0
-        {
-            return Err("SinkHelperNotTrusted");
-        }
+        let named = trusted_helper(helper, expected_uid)?;
         let (pid, _, _) =
             crate::syscall::unix_peer_credentials(&self.stream).map_err(|_| "SinkPeerUnknown")?;
         let running =
@@ -142,6 +136,18 @@ impl SeatSocketSink {
         }
         Ok(())
     }
+}
+
+/// The helper executable's metadata, if it is a regular file of the user or root that nobody else can write.
+pub fn trusted_helper(helper: &Path, expected_uid: u32) -> Result<std::fs::Metadata, &'static str> {
+    let named = std::fs::symlink_metadata(helper).map_err(|_| "SinkHelperUnknown")?;
+    if !named.is_file()
+        || (named.uid() != expected_uid && named.uid() != 0)
+        || named.mode() & 0o022 != 0
+    {
+        return Err("SinkHelperNotTrusted");
+    }
+    Ok(named)
 }
 
 impl BoundSink for SeatSocketSink {

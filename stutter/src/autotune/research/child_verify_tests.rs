@@ -112,6 +112,7 @@ fn every_planned_holdout_needs_its_own_reconstructed_replication() {
         runtime_matched: true,
         problem: None,
         report: None,
+        settlement: crate::autotune::research::action_coverage::Settlement::NoMutation,
         action_receipts: None,
         action_latency_result: None,
         prefix_cohort: None,
@@ -425,6 +426,7 @@ mod telemetry {
             runtime_matched: true,
             problem: None,
             report: Some(json!({ "attempts_completed": completed.len() })),
+            settlement: crate::autotune::research::action_coverage::Settlement::NoMutation,
             action_receipts: None,
             action_latency_result: None,
             prefix_cohort: None,
@@ -609,6 +611,11 @@ mod restoration {
             runtime_matched: true,
             problem: None,
             report: None,
+            settlement: if receipts {
+                crate::autotune::research::action_coverage::Settlement::Settled
+            } else {
+                crate::autotune::research::action_coverage::Settlement::NoMutation
+            },
             action_receipts: receipts.then(|| json!([{}])),
             action_latency_result: None,
             prefix_cohort: None,
@@ -631,21 +638,28 @@ mod restoration {
     }
 
     #[test]
-    fn restoration_needs_every_planned_action_qualified_with_a_verified_child_that_has_receipts() {
+    fn restoration_follows_what_became_of_each_action_not_whether_its_study_qualified() {
+        use crate::autotune::research::action_coverage::Settlement;
         let qualified = planned(Some(StudyResult::Qualified));
         assert!(restored(vec![child(true, true)], &qualified));
         // Nothing is restored vacuously: no action study in the plan proves nothing.
         assert!(!restored(vec![child(true, true)], &[]));
-        // An action that did not qualify, a child that failed verification, or one without
-        // receipts is not a restoration.
-        assert!(!restored(
-            vec![child(true, true)],
-            &planned(Some(StudyResult::Unqualified))
-        ));
+        // An applied and restored action is restored even when its study did not qualify; an undecided one is not.
+        let unqualified = planned(Some(StudyResult::Unqualified));
+        assert!(restored(vec![child(true, true)], &unqualified));
         assert!(!restored(vec![child(true, true)], &planned(None)));
+        // A child that failed verification, a qualified study that applied nothing, or no child at all.
         assert!(!restored(vec![child(false, true)], &qualified));
         assert!(!restored(vec![child(true, false)], &qualified));
         assert!(!restored(Vec::new(), &qualified));
+        // A study that ran and recorded nothing about its action is unknown, whatever its result.
+        let mut unknown = child(true, false);
+        unknown.settlement = Settlement::Unknown;
+        assert!(!restored(vec![unknown], &unqualified));
+        // A study deferred or blocked before it ran holds nothing.
+        for result in [StudyResult::DeferredBudget, StudyResult::Blocked] {
+            assert!(restored(Vec::new(), &planned(Some(result))));
+        }
     }
 
     #[test]

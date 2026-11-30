@@ -346,7 +346,19 @@ impl SessionInput {
 
 impl RouteInput for SessionInput {
     fn available(&self) -> bool {
-        true
+        self.ready().is_ok()
+    }
+
+    /// Before Steam is asked for the game: there must be a way to prove focus and a trusted helper executable.
+    fn ready(&self) -> Result<(), &'static str> {
+        if self.focus_probe.is_none() {
+            return Err("LongInputNoFocusProof");
+        }
+        crate::autotune::research::scripted_input::seat_socket_sink::trusted_helper(
+            &self.helper_executable,
+            self.uid,
+        )
+        .map(|_| ())
     }
 
     fn bind(&mut self, process: SessionProcess) -> Result<(), &'static str> {

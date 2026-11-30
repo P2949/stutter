@@ -128,14 +128,18 @@ fn an_abstained_action_is_followed_by_a_control_that_qualifies_through_the_whole
     );
     assert!(verified.all_verified(), "{:?}", verified.budget_problem);
     assert!(verified.actions_restored(&dispositions));
-    // A control that applied an action and did not qualify leaves restoration unproven, whatever the action study says.
-    let mut failed = dispositions.clone();
-    for study in &mut failed {
-        if matches!(study.stage, Stage::PressureControl(_)) {
-            study.result = Some(StudyResult::Unqualified);
+    // A control whose action cannot be shown settled leaves restoration unproven, whatever the action study says.
+    let control = dispositions
+        .iter()
+        .find(|d| matches!(d.stage, Stage::PressureControl(_)))
+        .unwrap();
+    let mut unsettled = verify_all(&run_of);
+    for child in &mut unsettled.children {
+        if control.study_sha256.starts_with(&child.study) {
+            child.settlement = crate::autotune::research::action_coverage::Settlement::Unknown;
         }
     }
-    assert!(!verified.actions_restored(&failed));
+    assert!(!unsettled.actions_restored(&dispositions));
 }
 
 #[test]

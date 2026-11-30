@@ -197,6 +197,26 @@ fn replay_window(window: &Window, target: &IdentityRef) -> ReplayWindow {
     }
 }
 
+/// The study's decision from its pairs. A majority of improvements is a gain only when none regressed and every pair
+/// was a valid comparison: the count of pairs was fixed beforehand, and an invalid one cannot simply drop out of it.
+fn decide(
+    pairs: usize,
+    improved: usize,
+    regressed: usize,
+    undecided: usize,
+    invalid: usize,
+) -> Decision {
+    if improved * 2 > pairs && regressed == 0 && invalid == 0 {
+        Decision::Keep
+    } else if regressed * 2 > pairs {
+        Decision::Revert
+    } else if regressed + undecided + invalid == 0 {
+        Decision::Null
+    } else {
+        Decision::Inconclusive
+    }
+}
+
 /// Why the record cannot stand as the study's measurement, or its result. Every planned pair (a block whose Off and
 /// On attempts both completed) must be present and no other; each names the schedule's own attempts and the very
 /// processes they recorded; each window lies inside its attempt, comes from one unchanged target with no lost events
@@ -307,15 +327,13 @@ pub fn verify(
         });
     }
     let pairs = record.pairs.len();
-    let decision = if improved * 2 > pairs && regressed == 0 {
-        Decision::Keep
-    } else if regressed * 2 > pairs {
-        Decision::Revert
-    } else if regressed + unresolved + inconclusive + invalid == 0 {
-        Decision::Null
-    } else {
-        Decision::Inconclusive
-    };
+    let decision = decide(
+        pairs,
+        improved,
+        regressed,
+        unresolved + inconclusive,
+        invalid,
+    );
     Ok(LatencyResult {
         pairs,
         improved,

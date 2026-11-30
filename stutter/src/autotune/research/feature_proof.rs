@@ -149,14 +149,17 @@ impl Witness {
     }
 }
 
-/// SHA-256 of a file, refusing one over the bound (a mapped game DLL is far below it).
-fn file_sha256(path: &str) -> Option<String> {
+/// SHA-256 of an already opened regular file, refusing one over the bound (a mapped game DLL is far below it).
+fn file_sha256(file: std::fs::File) -> Option<String> {
+    use std::io::Read;
     const LIMIT: u64 = 64 * 1024 * 1024;
-    let meta = std::fs::metadata(path).ok()?;
-    (meta.is_file() && meta.len() <= LIMIT)
-        .then(|| std::fs::read(path).ok())
-        .flatten()
-        .map(|bytes| stutter_core::hash::sha256_hex(&bytes))
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > LIMIT {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= LIMIT).then(|| stutter_core::hash::sha256_hex(&bytes))
 }
 
 /// SHA-256 of the file a process really mapped: read through that process's own root (its mount namespace, where a
@@ -166,9 +169,10 @@ fn file_sha256(path: &str) -> Option<String> {
 fn mapped_file_sha256(pid: u32, path: &str, inode: &str) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
     let through_root = format!("/proc/{pid}/root{path}");
-    let meta = std::fs::metadata(&through_root).ok()?;
-    (inode.parse::<u64>().ok()? == meta.ino())
-        .then(|| file_sha256(&through_root))
+    // Opened once: the file whose inode is checked is the file that is read, whatever the path leads to afterwards.
+    let file = std::fs::File::open(&through_root).ok()?;
+    (inode.parse::<u64>().ok()? == file.metadata().ok()?.ino())
+        .then(|| file_sha256(file))
         .flatten()
 }
 

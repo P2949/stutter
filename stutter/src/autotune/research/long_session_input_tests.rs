@@ -555,12 +555,12 @@ fn without_a_focus_probe_the_session_fails_before_a_key() {
     });
     let mut driver = driver_on(&config, &clock);
     let (mut child, process) = game(&OWN_SEAT);
-    driver.start(&unit_for(&driver)).unwrap();
-    driver.observe_process(Some(process));
-    assert!(matches!(
-        driver.poll(),
-        LongProgress::Failed("LongInputNoFocusProof")
-    ));
+    // Refused before the game would be launched, not once it is running.
+    assert_eq!(
+        driver.start(&unit_for(&driver)),
+        Err("LongInputNoFocusProof")
+    );
+    let _ = process;
     drop(std::os::unix::net::UnixStream::connect(rig.socket()));
     assert!(helper.join().unwrap().is_empty());
     let _ = child.kill();

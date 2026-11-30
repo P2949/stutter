@@ -24,6 +24,15 @@ pub struct RouteStep {
 pub trait RouteInput: Send {
     /// Whether this backend can actually drive the game.
     fn available(&self) -> bool;
+    /// Whether everything that can be checked before a game exists is in place, or which part is not. What depends on the
+    /// game is checked when it is bound.
+    fn ready(&self) -> Result<(), &'static str> {
+        if self.available() {
+            Ok(())
+        } else {
+            Err("BlockedNoLongSessionDriver")
+        }
+    }
     /// The route enters a phase: start sending that phase's inputs.
     fn begin_phase(&mut self, phase: &str) -> Result<(), &'static str>;
     /// Time has passed inside the current phase: send whatever that phase scheduled by now.
@@ -176,9 +185,7 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
     }
 
     fn check(&mut self, unit: &LongWorkUnit) -> Result<(), &'static str> {
-        if !self.input.available() {
-            return Err("BlockedNoLongSessionDriver");
-        }
+        self.input.ready()?;
         // The unit names a definition; this is only that session if route and inputs hash to it.
         let definition = self.definition().map_err(|_| "BlockedSaveUnreadable")?;
         if unit.definition_sha256 != definition {

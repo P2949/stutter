@@ -287,3 +287,11 @@ accepted.
   any study's record that attests. Replay is bound to the child: its populations are cut again from the child's archived
   epochs, and its receipt, worker run and game process must be the child's own (`pressure_binding`). Not done: binary
   identity from independent campaign source evidence.
+- Restoration is derived per gated study from its durable lifecycle: the gate records what it applied in every study it
+  was armed for (`mutation-ledger.json`); a study is never started, shown to have mutated nothing, applied and restored
+  (receipts replay and match the ledger), or unknown, and unknown is unrestored. Deferred or blocked studies that never
+  ran no longer block, and a missing receipt no longer reads as no apply. Not done: independent zero-token readback in
+  the ledger itself.
+- Audit 22 sections 3 and 4, small items: an action study keeps only when no pair is invalid; a long session refuses
+  before Steam dispatch without a focus probe or a trusted helper executable; a mapped file is hashed through the one
+  descriptor whose inode was checked.

@@ -14,7 +14,8 @@ use super::{
     ProtonSource, ResearchIntentV1, ResearchJournal,
     child_verify_rules::{
         FileState, action_receipts, attempt_count_matches, completed_attempts, missing_children,
-        receipts_valid, resident_status, rule_matches_pilot, study_file, study_file_state,
+        receipts_valid, resident_status, rule_matches_pilot, settlement_of, study_file,
+        study_file_state,
     },
     driver::build_schedule,
     report_store::{load_and_verify, read_private},
@@ -36,6 +37,8 @@ pub struct ChildVerification {
     /// parent's flat schedule is empty in funnel mode, so the comparison lives here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report: Option<serde_json::Value>,
+    /// What the durable records show became of the study's action.
+    pub settlement: super::action_coverage::Settlement,
     /// The action receipts an action child recorded beside its study (absent for other studies).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action_receipts: Option<serde_json::Value>,
@@ -388,6 +391,14 @@ pub fn verify_children(
         let resident =
             (!processes.is_empty()).then(|| resident_status(&studies, &name, uid, &processes));
         let graphics = super::effective_graphics::of_child(&studies, &name, uid, &dispositions);
+        let settlement = settlement_of(
+            &studies,
+            &name,
+            uid,
+            &dispositions,
+            parent.uid,
+            receipts.as_ref(),
+        );
         children.push(match result {
             Ok((raw, report, runtime)) => ChildVerification {
                 study: name,
@@ -396,6 +407,7 @@ pub fn verify_children(
                 runtime_matched: runtime,
                 problem: None,
                 report: Some(report),
+                settlement,
                 action_receipts: receipts,
                 action_latency_result: latency_result,
                 prefix_cohort: cohort,
@@ -413,6 +425,7 @@ pub fn verify_children(
                 runtime_matched: false,
                 problem: Some(format!("{error:#}")),
                 report: None,
+                settlement,
                 action_receipts: None,
                 action_latency_result: None,
                 prefix_cohort: None,

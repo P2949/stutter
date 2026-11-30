@@ -454,55 +454,84 @@ pub(super) fn processes_of(
         .collect()
 }
 
+/// The settlement of one child study from its own files.
+pub(super) fn settlement_of(
+    studies: &File,
+    name: &str,
+    uid: u32,
+    dispositions: &[super::child_ledger::Disposition],
+    owner: u32,
+    receipts: Option<&serde_json::Value>,
+) -> super::action_coverage::Settlement {
+    let restored = receipts.is_some_and(|receipts| {
+        dispositions
+            .iter()
+            .find(|study| study.study_sha256.starts_with(name))
+            .and_then(|study| study.stage.gated_action())
+            .is_some_and(|action| receipts_valid(receipts, action, owner).is_ok())
+    });
+    super::action_coverage::settlement(
+        study_file(studies, name, uid, super::action_coverage::MUTATION_LEDGER).as_ref(),
+        receipts,
+        restored,
+        started_any(studies, name),
+    )
+}
+
+/// Whether the study's journal shows any attempt started; a journal that cannot be read counts as started.
+fn started_any(studies: &File, name: &str) -> bool {
+    let journal = crate::syscall::openat_dir_nofollow(studies.as_fd(), name)
+        .map(File::from)
+        .and_then(|dir| crate::syscall::openat_dir_nofollow(dir.as_fd(), "journal"));
+    let Ok(journal) = journal else {
+        return true;
+    };
+    std::fs::read_dir(format!(
+        "/proc/self/fd/{}",
+        std::os::fd::AsRawFd::as_raw_fd(&journal)
+    ))
+    .map_or(true, |mut entries| entries.next().is_some())
+}
+
 impl super::child_verify::ChildrenVerification {
-    /// Every planned action study qualified and its verified child carries valid, attributable
-    /// restoration receipts (a child whose receipts are missing or invalid is not `reconstruction`).
-    /// At least one action study must be planned: nothing is restored vacuously.
+    /// Whether every study that could apply an action is shown to have left nothing behind, from its durable lifecycle:
+    /// never started, no mutation, or applied and verified restored. An unknown one is unproven restoration, whatever its
+    /// result. The campaign must also have an action study to speak of.
     pub fn actions_restored(&self, planned: &[super::child_ledger::Disposition]) -> bool {
-        use super::child_study::{Stage, StudyResult};
-        let actions: Vec<_> = planned
+        use super::{
+            action_coverage::Settlement,
+            child_study::{Stage, StudyResult},
+        };
+        let gated = |stage: &Stage| matches!(stage, Stage::Action(_) | Stage::PressureControl(_));
+        planned
             .iter()
-            .filter(|study| matches!(study.stage, Stage::Action(_)))
-            .collect();
-        // A pressure control applies an action too. One that never ran holds nothing; one that ran and did not qualify
-        // must have applied nothing, because its restoration is then not proven.
-        let controls = planned
-            .iter()
-            .filter(|study| matches!(study.stage, Stage::PressureControl(_)));
-        let controls_restored = controls.into_iter().all(|study| {
-            let child = self
-                .children
+            .any(|study| matches!(study.stage, Stage::Action(_)))
+            && planned
                 .iter()
-                .find(|child| study.study_sha256.starts_with(&child.study));
-            match (study.result, child) {
-                (Some(StudyResult::Blocked | StudyResult::DeferredBudget), _) => true,
-                (Some(StudyResult::Qualified), Some(child)) => {
-                    child.reconstruction && child.action_receipts.is_some()
-                }
-                (Some(_), Some(child)) => child.action_receipts.is_none(),
-                _ => false,
-            }
-        });
-        controls_restored
-            && !actions.is_empty()
-            && actions.iter().all(|study| {
-                let child = self
-                    .children
-                    .iter()
-                    .find(|child| study.study_sha256.starts_with(&child.study));
-                match (study.result, child) {
-                    (Some(StudyResult::Qualified), Some(child)) => {
-                        child.reconstruction && child.action_receipts.is_some()
+                .filter(|study| gated(&study.stage))
+                .all(|study| {
+                    let child = self
+                        .children
+                        .iter()
+                        .find(|child| study.study_sha256.starts_with(&child.study));
+                    let Some(child) = child else {
+                        // No study directory: only a study decided without running can have none.
+                        return matches!(
+                            study.result,
+                            Some(StudyResult::Blocked | StudyResult::DeferredBudget)
+                        );
+                    };
+                    if study.result.is_none() {
+                        return false;
                     }
-                    // A justified abstention applied nothing, so nothing was left to restore: its own
-                    // record replayed and no receipts exist. The control that gives it meaning is G5's.
-                    (Some(StudyResult::Unqualified), Some(child)) => {
-                        super::gate_verdict::not_indicated(study)
-                            && child.reconstruction
-                            && child.action_receipts.is_none()
+                    match child.settlement {
+                        // A qualified study stands on an applied and restored action.
+                        Settlement::Settled => child.reconstruction,
+                        Settlement::NoMutation | Settlement::NeverStarted => {
+                            study.result != Some(StudyResult::Qualified)
+                        }
+                        Settlement::Unknown => false,
                     }
-                    _ => false,
-                }
-            })
+                })
     }
 }
