@@ -7,6 +7,8 @@ After=stutter-privileged-worker@%i.service
 [Service]
 Type=simple
 User=%i
+# The owned research loads run in child cgroups of this unit, which it must be able to create.
+Delegate=yes
 Environment=HOME=/var/lib/stutter/autotune-%i
 Environment=STUTTER_SERVICE_WORKER_SOCKET=/run/stutter-worker-%i/worker.sock
 ExecStart=@BINARY@ autotune --config @CONFIG_DIR@/autotune-bounded-%i.toml --mode apply-medium-risk --allow-medium-risk --auto-focus --focus-source heuristic --preset lightweight

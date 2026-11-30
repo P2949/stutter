@@ -93,7 +93,7 @@ fn good() -> PressureControlEvidence {
                         pid: stutter_core::ids::Pid::new(pid),
                         start_ticks: 100,
                         cpus_allowed: cpu.to_string(),
-                        cgroup: "/app.slice".into(),
+                        cgroup: "/app.slice/stutter-research-load-1".into(),
                         assigned_cpu: Some(cpu),
                         cpu_ticks: 900,
                     }
@@ -366,7 +366,8 @@ fn workers_that_were_not_on_the_games_cpus_or_consumed_nothing_are_no_competitio
 /// worker elsewhere, a hole in the readings or clocks that disagree leaves no owned load.
 #[test]
 fn a_load_that_was_not_seen_competing_through_the_stretch_is_not_owned() {
-    let edits: [&dyn Fn(&mut PressureControlEvidence); 7] = [
+    let edits: [&dyn Fn(&mut PressureControlEvidence); 8] = [
+        &|e| e.load.processes[0].cgroup = "/app.slice".into(),
         &|e| e.load.samples.clear(),
         &|e| e.load.samples.truncate(2),
         &|e| {

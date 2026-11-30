@@ -129,6 +129,19 @@ fn sampled(load: &LoadRecord) -> bool {
 
 /// Every worker was pinned to a CPU the game could run on, still was when it was stopped, and consumed CPU time there:
 /// processes that merely existed are no competition.
+/// Every worker was in one and the same cgroup made for an owned load.
+fn in_own_cgroup(load: &LoadRecord) -> bool {
+    use super::owned_load::load_cgroup::PREFIX;
+    load.processes.first().is_some_and(|first| {
+        first
+            .cgroup
+            .rsplit('/')
+            .next()
+            .is_some_and(|name| name.starts_with(PREFIX))
+            && load.processes.iter().all(|w| w.cgroup == first.cgroup)
+    })
+}
+
 fn placed(load: &LoadRecord) -> bool {
     let Ok(target) = crate::topology::parse_cpu_list(&load.target_cpus) else {
         return false;
@@ -162,7 +175,8 @@ pub fn reconstruct(
             .iter()
             .all(|worker| worker.pid != load.pid && worker.pid.as_u32() != 0 && worker.start_ticks != 0)
         && placed(load)
-        && sampled(load);
+        && sampled(load)
+        && in_own_cgroup(load);
     // One population before the load, one inside it, each valid.
     let (baseline, loaded) = (&evidence.baseline, &evidence.loaded);
     if baseline.end_unix > load.started_unix
@@ -243,6 +257,7 @@ pub(crate) fn competed(load: &LoadRecord) -> bool {
         && load.all_joined
         && load.processes.len() == load.workers as usize
         && sampled(load)
+        && in_own_cgroup(load)
 }
 
 /// Whether the load's own record shows it writing: joined, read throughout, and the bytes it caused to be written grew.
@@ -258,6 +273,7 @@ pub(crate) fn wrote(load: &LoadRecord) -> bool {
     };
     load.all_joined
         && read_throughout(load)
+        && in_own_cgroup(load)
         && written(load.samples.last()) > written(load.samples.first())
 }
 
@@ -286,7 +302,7 @@ pub(crate) fn competing_load_for_tests(cpu: u32) -> LoadRecord {
             pid: stutter_core::ids::Pid::new(4_300),
             start_ticks: 100,
             cpus_allowed: cpu.to_string(),
-            cgroup: "/app.slice".into(),
+            cgroup: "/app.slice/stutter-research-load-1".into(),
             assigned_cpu: Some(cpu),
             cpu_ticks: 900,
         }],

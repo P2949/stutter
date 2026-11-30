@@ -362,3 +362,13 @@ accepted.
   the oracle refuses the set. The report now reads the oracle files from the campaign directory.
 - A synthetic campaign runs all five to terminal, unqualified without an observer. Not exercised: a campaign whose
   cases are observed and scored, and any physical run.
+- Finalization copies the newest fault-matrix receipt, its raw records and the newest deploy receipt into the
+  campaign directory and lists their digests once. Afterwards G6 and the deployment gate are read only from those
+  copies, as of the indexed moment and boot; an altered, added or missing copy attests nothing. A receipt produced
+  after finalization does not count for that campaign. The raw records are copied only up to 256 KiB each.
+- Owned loads (the control, the cases' contenders and writer) run in a new child cgroup of the campaign's own, killed
+  and removed with the load; without delegation they do not start, a worker the kernel does not show inside is
+  refused, and a record outside such a cgroup is not owned load. The bounded controller unit now sets `Delegate=yes`.
+  Delegation has not been exercised under the real unit.
+- Not done in section 2: campaign-injected benign fault classes (the matrix still takes operator-produced physical
+  cases).

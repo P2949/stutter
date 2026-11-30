@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use load_cgroup::LoadCgroup;
 use serde::{Deserialize, Serialize};
 
 /// The most worker processes a control may run: a load is meant to press the scheduler, never to starve the machine.
@@ -83,6 +84,8 @@ pub struct LoadRecord {
 pub struct OwnedLoad {
     children: Vec<Child>,
     record: LoadRecord,
+    /// Removed when the load is, after its workers are reaped.
+    cgroup: LoadCgroup,
 }
 
 /// The worker's own loop: spin until its deadline, or as soon as the process that started it is no longer its parent
@@ -230,6 +233,7 @@ impl OwnedLoad {
             .ok_or("OwnedLoadIdentityUnknown")?;
         let mut load = Self {
             children: Vec::with_capacity(workers),
+            cgroup: LoadCgroup::create()?,
             record: LoadRecord {
                 pid: stutter_core::ids::Pid::new(pid),
                 start_ticks,
@@ -253,13 +257,14 @@ impl OwnedLoad {
                 .map_err(|_| "OwnedLoadSpawnFailed")?;
             let id = child.id();
             load.children.push(child);
+            let cgroup = load.cgroup.place(id)?;
             let started = crate::process_tree::process_starttime_at(Path::new("/proc"), id)
                 .ok_or("OwnedLoadIdentityUnknown")?;
             load.record.processes.push(LoadProcess {
                 pid: stutter_core::ids::Pid::new(id),
                 start_ticks: started,
                 cpus_allowed: field(id, "status", "Cpus_allowed_list:"),
-                cgroup: field(id, "cgroup", "0::"),
+                cgroup,
                 assigned_cpu: None,
                 cpu_ticks: 0,
             });
@@ -371,6 +376,9 @@ impl Drop for OwnedLoad {
         }
     }
 }
+
+#[path = "load_cgroup.rs"]
+pub(crate) mod load_cgroup;
 
 #[cfg(test)]
 #[path = "owned_load_tests.rs"]
