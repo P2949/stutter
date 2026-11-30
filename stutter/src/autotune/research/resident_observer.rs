@@ -127,6 +127,8 @@ struct Running {
     unattributed: u64,
     guard_events: Vec<GuardEvent>,
     guard_events_truncated: bool,
+    /// How many batches of the running attempt's events have been written.
+    live_batches: usize,
     epochs: Vec<Epoch>,
     epochs_truncated: bool,
     evaluations: u64,
@@ -140,6 +142,8 @@ pub struct ResidentObserver {
     running: Option<Running>,
     game_render_nodes: RenderNodes,
     finished: Vec<AttemptResident>,
+    /// How many of the first ended windows have let their events and epochs go.
+    released: usize,
     /// The clock that stamps an epoch (unix seconds); the system clock unless a test sets another.
     clock: Option<fn() -> u64>,
     /// Where the host's files are read from: `/` unless a test supplies a root.
@@ -188,6 +192,7 @@ impl ResidentObserver {
             epochs_truncated: false,
             guard_events: Vec::new(),
             guard_events_truncated: false,
+            live_batches: 0,
             evaluations: 0,
             denied_evaluations: 0,
             affinity_candidates: 0,
@@ -491,17 +496,11 @@ impl ResidentObserver {
         &self.finished
     }
 
-    /// Let go of the raw events of the first `count` ended windows, once they are on disk.
-    pub fn release_events(&mut self, count: usize) {
-        for window in self.finished.iter_mut().take(count) {
-            window.guard_events = Vec::new();
-        }
-    }
-
     /// Drop exactly the first `count` windows, those a successful persistence covered.
     pub fn acknowledge(&mut self, count: usize) {
         let count = count.min(self.finished.len());
         self.finished.drain(..count);
+        self.released = self.released.saturating_sub(count);
     }
 
     /// The process the open window is armed on.
@@ -661,6 +660,8 @@ pub(crate) mod host_probe;
 pub(crate) mod archive;
 #[path = "guard_events.rs"]
 pub(crate) mod guard_events;
+#[path = "resident_release.rs"]
+pub(crate) mod release;
 use guard_events::GuardEvent;
 
 #[cfg(test)]

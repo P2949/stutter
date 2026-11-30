@@ -1,0 +1,156 @@
+//! Resident evidence written while its study still runs: each ended attempt's chunks, and batches of the running
+//! attempt's events, so they are on disk before the study is and need not all be held in memory.
+
+use std::{fs::File, os::fd::AsFd};
+
+use super::{
+    super::{
+        child_study::ChildStudy,
+        report_store::read_private_bounded,
+        resident_observer::{
+            AttemptResident, SharedResident, WINDOWS_FILE, archive, guard_events,
+            release::LiveBatch, window_record,
+        },
+    },
+    *,
+};
+
+/// The files of a running attempt's batches, superseded by the attempt's chunk once that is written.
+pub fn live_name(window: usize, sequence: usize) -> String {
+    format!("guard-events.live.{window:03}.{sequence:04}.json")
+}
+
+/// The batches of the first `windows` windows are superseded: their chunks hold the same events.
+pub(super) fn remove_superseded(dir: &File, windows: usize) {
+    for window in 0..windows {
+        let mut sequence = 0;
+        while crate::syscall::remove_file_at(dir.as_fd(), &live_name(window, sequence)).is_ok() {
+            sequence += 1;
+        }
+    }
+}
+
+/// The windows as the study's archive holds them: the first `released` have their events and epochs read back from
+/// their chunks, whose very bytes are kept. A chunk that cannot be read back is an error, never an empty window.
+pub(super) fn archive_files(
+    dir: &File,
+    uid: u32,
+    released: usize,
+    windows: &mut [AttemptResident],
+) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
+    let (mut event_rows, mut window_rows) = (Vec::new(), Vec::new());
+    for (index, window) in windows.iter_mut().enumerate() {
+        if index < released {
+            let read = |manifest: &str| -> anyhow::Result<(Vec<u8>, serde_json::Value)> {
+                let name = archive::chunk_name(manifest, index);
+                let bytes = read_private_bounded(dir, &name, uid, archive::MAX_CHUNK_BYTES)?;
+                let row = serde_json::from_slice(&bytes)?;
+                Ok((bytes, row))
+            };
+            let (events, row) = read(guard_events::FILE)?;
+            window.guard_events = serde_json::from_value(row["events"].clone())?;
+            event_rows.push(events);
+            let (record, row) = read(WINDOWS_FILE)?;
+            window.epochs = serde_json::from_value(row["epochs"].clone())?;
+            window_rows.push(record);
+        } else {
+            let events = guard_events::record(std::slice::from_ref(window));
+            event_rows.push(serde_json::to_vec(&events[0])?);
+            window_rows.push(serde_json::to_vec(&window_record(window))?);
+        }
+    }
+    let mut files = archive::encode_chunks(guard_events::FILE, event_rows)?;
+    files.extend(archive::encode_chunks(WINDOWS_FILE, window_rows)?);
+    Ok(files)
+}
+
+impl DriverStudyAttempts {
+    /// Write what can already be written. The manifest is published only with the whole study (`record_resident`), so
+    /// no reader takes a partial archive for the study's.
+    pub(super) fn stream_resident(&self, study: &ChildStudy) {
+        let Some((resident, _)) = &self.resident else {
+            return;
+        };
+        let Ok((studies, dir)) = open_dir(&self.campaign, STUDIES_DIR)
+            .and_then(|studies| Ok((open_dir(&studies, dir_name(study))?, studies)))
+            .map(|(dir, studies)| (studies, dir))
+        else {
+            return;
+        };
+        if let Err(error) = self.stream_ended(resident, &studies, &dir) {
+            log::warn!("resident chunks not written yet: {error:#}");
+        }
+        let batch = resident
+            .lock()
+            .ok()
+            .and_then(|observer| observer.live_batch());
+        if let Some(batch) = batch {
+            match self.stream_batch(&studies, &dir, &batch) {
+                Ok(()) => {
+                    if let Ok(mut observer) = resident.lock() {
+                        observer.live_batch_written(batch.window, batch.sequence);
+                    }
+                }
+                Err(error) => log::warn!("resident events not written yet: {error:#}"),
+            }
+        }
+    }
+
+    fn stream_ended(
+        &self,
+        resident: &SharedResident,
+        studies: &File,
+        dir: &File,
+    ) -> anyhow::Result<()> {
+        let there = |name: &str| crate::syscall::openat_nofollow(dir.as_fd(), name).is_ok();
+        let (windows, released) = {
+            let observer = resident
+                .lock()
+                .map_err(|_| anyhow::anyhow!("the resident observer is poisoned"))?;
+            let ended = observer.finished();
+            if ended.len() == observer.released() {
+                return Ok(());
+            }
+            (ended.to_vec(), observer.released())
+        };
+        let mut files = Vec::new();
+        for (index, window) in windows.iter().enumerate().skip(released) {
+            let events = guard_events::record(std::slice::from_ref(window));
+            for (manifest, bytes) in [
+                (guard_events::FILE, serde_json::to_vec(&events[0])?),
+                (WINDOWS_FILE, serde_json::to_vec(&window_record(window))?),
+            ] {
+                files.push((archive::chunk_name(manifest, index), bytes));
+            }
+        }
+        let new: Vec<_> = files
+            .iter()
+            .filter(|(name, _)| !there(name))
+            .cloned()
+            .collect();
+        super::super::campaign_budget::ensure_room(studies, dir, &self.parent, &new)?;
+        // A file already there must hold these very bytes: another window's (one a crashed daemon left) is an error, and
+        // nothing is released to be read back from it.
+        archive::write(dir, self.parent.uid, &files)?;
+        remove_superseded(dir, windows.len());
+        resident
+            .lock()
+            .map_err(|_| anyhow::anyhow!("the resident observer is poisoned"))?
+            .release_windows(windows.len());
+        Ok(())
+    }
+
+    fn stream_batch(&self, studies: &File, dir: &File, batch: &LiveBatch) -> anyhow::Result<()> {
+        let name = live_name(batch.window, batch.sequence);
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "attempt": batch.attempt,
+            "pid": batch.target.pid,
+            "start_ticks": batch.target.start_ticks,
+            "from": batch.from,
+            "events": batch.events,
+        }))?;
+        let files = vec![(name, bytes)];
+        super::super::campaign_budget::ensure_room(studies, dir, &self.parent, &files)?;
+        archive::write(dir, self.parent.uid, &files)
+    }
+}

@@ -14,6 +14,8 @@ use super::{
 
 /// Records of games an action was applied to that left no completed attempt.
 pub const UNSEALED_FILE: &str = "unsealed-action-provenance.json";
+/// A controller history with transactions dropped from it: what is left, and how many are gone.
+pub const EVICTED_FILE: &str = "controller-journal-evicted.json";
 
 impl DriverStudyAttempts {
     /// Archive the controller's own journal records and the privileged worker's own audit events of the action this
@@ -31,10 +33,15 @@ impl DriverStudyAttempts {
             return Ok(());
         };
         let processes = super::super::child_verify_rules::processes_of(evidence);
-        let records = archive
-            .lock()
-            .map_err(|_| anyhow::anyhow!("the controller journal archive is poisoned"))?
-            .for_processes(&processes);
+        let (records, evicted) = {
+            let archive = archive
+                .lock()
+                .map_err(|_| anyhow::anyhow!("the controller journal archive is poisoned"))?;
+            (
+                archive.for_processes(&processes),
+                archive.evicted_for(&processes),
+            )
+        };
         let transactions = evidence_archive::worker_transactions_for(audit_path, &processes);
         // A worker export this process cannot read whole is a stated reason, never a silent absence: the action then has
         // no independent corroboration and does not qualify, and the report can say why.
@@ -54,12 +61,20 @@ impl DriverStudyAttempts {
             }))?;
             let _ = write_new(study_dir, "worker-transactions-unavailable.json", &note);
         }
-        let mut files = vec![(controller_provenance::FILE, serde_json::to_vec(&records)?)];
+        // A history with transactions dropped from it is not offered as the controller's journal: what is left is kept
+        // under a name that says so, and the receipts that need the journal do not qualify.
+        let journal = if evicted == 0 {
+            (controller_provenance::FILE, serde_json::to_vec(&records)?)
+        } else {
+            let marked = serde_json::json!({ "evicted_transactions": evicted, "kept": records });
+            (EVICTED_FILE, serde_json::to_vec(&marked)?)
+        };
+        let mut files = vec![journal];
         if let Ok(transactions) = &transactions {
             files.push((worker_provenance::FILE, serde_json::to_vec(transactions)?));
         }
         for (name, bytes) in files {
-            if records.is_empty() {
+            if records.is_empty() && evicted == 0 {
                 break;
             }
             let max = controller_provenance::MAX_BYTES;
@@ -289,62 +304,6 @@ impl DriverStudyAttempts {
         }
     }
 
-    /// Write each ended attempt's chunks as soon as it has ended, so they are on disk before the study is. The manifest
-    /// is published only with the whole study (`record_resident` writes the same bytes again), so no reader takes a
-    /// partial archive for the study's.
-    pub(super) fn stream_resident(&self, study: &ChildStudy) {
-        use super::super::resident_observer::{WINDOWS_FILE, archive, guard_events, window_record};
-        let Some((resident, _)) = &self.resident else {
-            return;
-        };
-        let Ok((studies, dir)) = open_dir(&self.campaign, STUDIES_DIR)
-            .and_then(|studies| Ok((open_dir(&studies, dir_name(study))?, studies)))
-            .map(|(dir, studies)| (studies, dir))
-        else {
-            return;
-        };
-        let written = |index: usize| {
-            let name = archive::chunk_name(WINDOWS_FILE, index);
-            crate::syscall::openat_nofollow(std::os::fd::AsFd::as_fd(&dir), &name).is_ok()
-        };
-        let windows = match resident.lock() {
-            Ok(observer) => {
-                let finished = observer.finished();
-                if finished.is_empty() || written(finished.len() - 1) {
-                    return;
-                }
-                finished.to_vec()
-            }
-            Err(_) => return,
-        };
-        let events = guard_events::record(&windows);
-        let rows: Vec<serde_json::Value> = windows.iter().map(window_record).collect();
-        let stored = (|| -> anyhow::Result<()> {
-            let mut files = archive::encode(
-                guard_events::FILE,
-                events.as_array().map_or(&[][..], Vec::as_slice),
-            )?;
-            files.pop();
-            let mut chunks = archive::encode(WINDOWS_FILE, &rows)?;
-            chunks.pop();
-            files.extend(chunks);
-            // A chunk already written stands as it is: its window's events may no longer be in memory.
-            files.retain(|(name, _)| {
-                crate::syscall::openat_nofollow(std::os::fd::AsFd::as_fd(&dir), name).is_err()
-            });
-            super::super::campaign_budget::ensure_room(&studies, &dir, &self.parent, &files)?;
-            archive::write(&dir, self.parent.uid, &files)
-        })();
-        match stored {
-            Ok(()) => {
-                if let Ok(mut observer) = resident.lock() {
-                    observer.release_events(windows.len());
-                }
-            }
-            Err(error) => log::warn!("resident chunks not written yet: {error:#}"),
-        }
-    }
-
     /// Keep every attempt's observed window beside the study as raw, immutable counters (write-once; a conflicting
     /// file means the windows cannot be recorded and the study simply has none).
     pub(super) fn record_resident(
@@ -354,49 +313,26 @@ impl DriverStudyAttempts {
         let Some((resident, latest)) = &self.resident else {
             return Ok(Vec::new());
         };
-        let windows = resident
-            .lock()
-            .map_err(|_| anyhow::anyhow!("the resident observer is poisoned"))?
-            .freeze(*latest);
+        let (mut windows, released) = {
+            let mut observer = resident
+                .lock()
+                .map_err(|_| anyhow::anyhow!("the resident observer is poisoned"))?;
+            (observer.freeze(*latest), observer.released())
+        };
         if windows.is_empty() {
             return Ok(windows);
         }
-        use super::super::{
-            report_store::read_private_bounded,
-            resident_observer::{WINDOWS_FILE, archive, guard_events, window_record},
-        };
+        use super::super::resident_observer::archive;
         let studies = open_dir(&self.campaign, STUDIES_DIR)?;
         let dir = open_dir(&studies, dir_name(study))?;
         let uid = self.parent.uid;
         // The raw events behind the guard facts, then the windows: one bounded chunk per attempt and a digest manifest.
-        // Events released from memory are read back from their chunks, whose bytes the archive keeps.
-        let (mut windows, mut event_rows) = (windows, Vec::new());
-        for (index, window) in windows.iter_mut().enumerate() {
-            let written = window
-                .guard_events
-                .is_empty()
-                .then(|| {
-                    let name = archive::chunk_name(guard_events::FILE, index);
-                    read_private_bounded(&dir, &name, uid, archive::MAX_CHUNK_BYTES).ok()
-                })
-                .flatten();
-            let bytes = match written {
-                Some(bytes) => {
-                    let row: serde_json::Value = serde_json::from_slice(&bytes)?;
-                    window.guard_events = serde_json::from_value(row["events"].clone())?;
-                    bytes
-                }
-                None => serde_json::to_vec(&guard_events::record(std::slice::from_ref(window))[0])?,
-            };
-            event_rows.push(bytes);
-        }
-        let mut files = archive::encode_chunks(guard_events::FILE, event_rows)?;
-        let rows: Vec<serde_json::Value> = windows.iter().map(window_record).collect();
-        files.extend(archive::encode(WINDOWS_FILE, &rows)?);
+        let files = super::stream::archive_files(&dir, uid, released, &mut windows)?;
         // The bytes are reserved in the campaign's evidence budget before any of them is written.
         super::super::campaign_budget::ensure_room(&studies, &dir, &self.parent, &files)
             .context("resident windows not recorded")?;
         archive::write(&dir, uid, &files).context("resident windows not recorded")?;
+        super::stream::remove_superseded(&dir, windows.len());
         resident
             .lock()
             .map_err(|_| anyhow::anyhow!("the resident observer is poisoned"))?

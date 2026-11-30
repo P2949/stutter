@@ -444,6 +444,19 @@ pub fn create_new_at(dir: std::os::fd::BorrowedFd<'_>, name: &str) -> io::Result
     Ok(unsafe { std::fs::File::from_raw_fd(fd) })
 }
 
+/// Remove a file (never a directory) relative to an open directory.
+pub fn remove_file_at(dir: std::os::fd::BorrowedFd<'_>, name: &str) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let name = std::ffi::CString::new(name)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "name contains NUL"))?;
+    // SAFETY: name is NUL-terminated and dir is a live directory descriptor; no flags, so only a non-directory.
+    if unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), 0) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
 /// Atomically rename within one open directory, failing if the target exists.
 pub fn rename_noreplace_at(
     dir: std::os::fd::BorrowedFd<'_>,

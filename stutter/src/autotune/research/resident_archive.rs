@@ -60,6 +60,7 @@ fn publish(dir: &File, name: &str, uid: u32, bytes: &[u8], max: u64) -> anyhow::
 }
 
 /// The files `rows` would be stored as: each chunk, then the manifest. Nothing is written.
+#[cfg(test)]
 pub fn encode(manifest: &str, rows: &[Value]) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
     let rows = rows
         .iter()

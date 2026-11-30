@@ -58,8 +58,7 @@ pub struct DriverStudyAttempts {
     persist_failures: u32,
     /// The settings digests the applied profile left (set by the executor before the first attempt).
     applied_settings: Vec<String>,
-    /// An initialization study only: whether every listed arm's prefix was warm when its attempts ended,
-    /// observed once by the host before the outcome is recorded.
+    /// An initialization study only: whether every listed arm was warm at its end, seen once before recording.
     init_observed: Option<bool>,
     /// The controller's own `now` for the next tick, overriding the clock (one tick only).
     override_now: Option<u64>,
@@ -78,8 +77,7 @@ pub struct DriverStudyAttempts {
     armed_for: Option<String>,
     /// The game process the gate is currently scoped to.
     armed_target: Option<super::action_child::ChildTarget>,
-    /// The running study is a within-source treatment study (the gate then permits an action only
-    /// during attempts treated On).
+    /// The running study is a within-source treatment study (an action is then permitted only in On attempts).
     treatment_study: bool,
     /// Reads a process's environment (`/proc/<pid>/environ`); replaceable so the evidence can be tested.
     environ_of: Box<dyn Fn(u32) -> Option<Vec<u8>> + Send>,
@@ -694,6 +692,8 @@ mod persistence;
 mod pressure;
 #[path = "driver_attempts_resident.rs"]
 mod resident;
+#[path = "driver_attempts_stream.rs"]
+mod stream;
 pub(crate) use persistence::{SETTLE_WINDOW_SECONDS, TimeFacts};
 #[cfg(test)]
 #[path = "driver_attempts_tests.rs"]

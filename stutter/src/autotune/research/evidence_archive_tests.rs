@@ -204,3 +204,20 @@ fn every_apply_during_the_attempts_is_archived_whatever_its_action() {
         .collect();
     assert_eq!(names, ["early", "late", "mine"].into());
 }
+
+#[test]
+fn a_transaction_dropped_to_make_room_is_remembered_against_its_process() {
+    let mut archive = JournalArchive::default();
+    archive.record(&record("first", ControllerJournalState::Planned, 7));
+    for index in 0..MAX_RECORDS - 1 {
+        let id = format!("other-{index}");
+        archive.record(&record(&id, ControllerJournalState::Planned, 8));
+    }
+    let seven = [process(7)];
+    assert_eq!(archive.evicted_for(&seven), 0);
+    archive.record(&record("one-more", ControllerJournalState::Planned, 8));
+    // The oldest transaction was dropped whole: its process's history is short, another's is not.
+    assert!(archive.for_processes(&seven).is_empty());
+    assert_eq!(archive.evicted_for(&seven), 1);
+    assert_eq!(archive.evicted_for(&[process(9)]), 0);
+}

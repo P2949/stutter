@@ -31,6 +31,10 @@ pub type SharedJournalArchive = Arc<Mutex<JournalArchive>>;
 #[derive(Debug, Default)]
 pub struct JournalArchive {
     records: Vec<ControllerJournalRecord>,
+    /// The target of each transaction dropped to make room, oldest first.
+    evicted: std::collections::VecDeque<Option<String>>,
+    /// Evictions were themselves forgotten: any study may be missing records.
+    evictions_forgotten: bool,
 }
 
 impl JournalArchive {
@@ -50,6 +54,12 @@ impl JournalArchive {
         }
         while self.records.len() >= MAX_RECORDS {
             let oldest = self.records[0].experiment_id.clone();
+            if self.evicted.len() >= MAX_RECORDS {
+                self.evicted.pop_front();
+                self.evictions_forgotten = true;
+            }
+            self.evicted
+                .push_back(self.records[0].target_identity.clone());
             self.records.retain(|known| known.experiment_id != oldest);
         }
         self.records.push(record.clone());
@@ -59,21 +69,35 @@ impl JournalArchive {
     pub fn for_processes(&self, processes: &[AttemptProcess]) -> Vec<ControllerJournalRecord> {
         self.records
             .iter()
-            .filter(|record| {
-                record.target_identity.as_deref().is_some_and(|identity| {
-                    processes.iter().any(|process| {
-                        let prefix = format!(
-                            "pid:{}:starttime:{}",
-                            process.pid.as_u32(),
-                            process.start_ticks
-                        );
-                        identity == prefix || identity.starts_with(&format!("{prefix}:"))
-                    })
-                })
-            })
+            .filter(|record| names_one(record.target_identity.as_deref(), processes))
             .cloned()
             .collect()
     }
+
+    /// How many of these processes' transactions were dropped: more than zero means what `for_processes` gives is not
+    /// their whole history. A dropped transaction that named no target, or evictions no longer remembered, count too.
+    pub fn evicted_for(&self, processes: &[AttemptProcess]) -> u64 {
+        let theirs = self
+            .evicted
+            .iter()
+            .filter(|target| target.is_none() || names_one(target.as_deref(), processes))
+            .count() as u64;
+        theirs + u64::from(self.evictions_forgotten)
+    }
+}
+
+/// Whether a target identity is one of these processes.
+fn names_one(identity: Option<&str>, processes: &[AttemptProcess]) -> bool {
+    identity.is_some_and(|identity| {
+        processes.iter().any(|process| {
+            let prefix = format!(
+                "pid:{}:starttime:{}",
+                process.pid.as_u32(),
+                process.start_ticks
+            );
+            identity == prefix || identity.starts_with(&format!("{prefix}:"))
+        })
+    })
 }
 
 /// Keep every record the controller journal durably writes from now on in `archive`.
