@@ -42,6 +42,10 @@ pub struct InputReceipt {
     /// When each of the first transitions was acknowledged, in milliseconds on the monotonic clock since the helper was
     /// connected.
     pub acknowledged_at_ms: Vec<u64>,
+    /// How many transitions had been acknowledged when each phase closed, in phase order: those up to a phase's number
+    /// and past the one before it were that phase's. Filled by the route, which knows the phases.
+    #[serde(default)]
+    pub phase_acknowledged: Vec<u32>,
 }
 
 /// The game process the session ran in, as the controller attested it.
@@ -182,6 +186,15 @@ pub fn verify(
             || input.helper_sha256.len() != 64
             || input.display.is_empty()
             || input.acknowledged == 0
+            || input.phase_acknowledged.len() != record.phases.len()
+            || input
+                .phase_acknowledged
+                .windows(2)
+                .any(|pair| pair[0] > pair[1])
+            || input
+                .phase_acknowledged
+                .last()
+                .is_some_and(|&last| last > input.acknowledged)
             || input.acknowledged_at_ms.len() != (input.acknowledged as usize).min(MAX_ACK_TIMES)
             || input
                 .acknowledged_at_ms

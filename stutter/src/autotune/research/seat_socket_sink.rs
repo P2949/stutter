@@ -110,6 +110,7 @@ impl EventSink for SeatSocketSink {
                 display: self.display.clone(),
                 acknowledged: self.sent,
                 acknowledged_at_ms: self.acknowledged_at_ms.clone(),
+                phase_acknowledged: Vec::new(),
             },
         ))
     }

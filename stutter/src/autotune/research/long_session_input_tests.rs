@@ -315,6 +315,16 @@ fn the_route_is_played_through_the_attested_seat_and_every_key_ends_released() {
     assert_eq!(input.helper_sha256.len(), 64);
     assert!(input.acknowledged > 0, "{input:?}");
     assert_eq!(input.acknowledged_at_ms.len(), input.acknowledged as usize);
+    // Each phase's share of them: counted as the phase closed.
+    assert_eq!(input.phase_acknowledged.len(), record.phases.len());
+    assert!(input.phase_acknowledged[0] > 0, "{input:?}");
+    assert!(
+        input
+            .phase_acknowledged
+            .windows(2)
+            .all(|pair| pair[0] <= pair[1])
+    );
+    assert!(input.phase_acknowledged.last() <= Some(&input.acknowledged));
     assert!(
         input
             .acknowledged_at_ms

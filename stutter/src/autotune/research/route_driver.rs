@@ -113,6 +113,8 @@ struct Running {
     origin_ms: u64,
     phase_begun_ms: u64,
     phases: Vec<Phase>,
+    /// The acknowledged count at each phase's close, when the input keeps one.
+    phase_acknowledged: Vec<u32>,
 }
 
 pub struct RouteDriver<I: RouteInput> {
@@ -247,6 +249,7 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
             origin_ms: 0,
             phase_begun_ms: 0,
             phases: Vec::new(),
+            phase_acknowledged: Vec::new(),
         });
         Ok(())
     }
@@ -313,6 +316,12 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
                 observed_ms: [state.phase_begun_ms, (self.millis)()]
                     .map(|at| at.saturating_sub(state.origin_ms)),
             });
+            match self.input.receipt() {
+                Ok(receipt) => state
+                    .phase_acknowledged
+                    .extend(receipt.map(|receipt| receipt.acknowledged)),
+                Err(code) => return self.fail(code),
+            }
             state.phase_started = end;
             state.cursor += 1;
             if state.cursor == self.route.len() {
@@ -331,8 +340,12 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
         let (Some(started), Some(process)) = (state.started, state.process) else {
             return self.fail("LongSessionNotStarted");
         };
+        let phase_acknowledged = std::mem::take(&mut state.phase_acknowledged);
         let input = match self.input.receipt() {
-            Ok(input) => input,
+            Ok(input) => input.map(|input| super::long_receipt::InputReceipt {
+                phase_acknowledged,
+                ..input
+            }),
             Err(code) => return self.fail(code),
         };
         let record = LongSessionRecord {

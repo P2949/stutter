@@ -196,3 +196,25 @@ fn a_session_must_show_how_closely_its_route_was_watched() {
         Some(crate::autotune::research::route_driver::MAX_POLL_GAP_SECONDS);
     assert_eq!(verify(&at_bound, &unit(), WINDOW), Ok(()));
 }
+
+#[test]
+fn a_helpers_receipt_must_place_its_acknowledgements_in_the_phases() {
+    let with = |phase_acknowledged: Vec<u32>| {
+        let mut r = record();
+        r.input = Some(InputReceipt {
+            helper_pid: 7,
+            helper_start_ticks: 9,
+            helper_sha256: "a".repeat(64),
+            display: "wayland-77".into(),
+            acknowledged: 2,
+            acknowledged_at_ms: vec![1, 2],
+            phase_acknowledged,
+        });
+        verify(&r, &unit(), WINDOW)
+    };
+    assert_eq!(with(vec![1, 2, 2]), Ok(()));
+    // Too few phases, a count going back, and more than were ever acknowledged.
+    for wrong in [vec![1, 2], vec![2, 1, 2], vec![1, 2, 3]] {
+        assert_eq!(with(wrong), Err("LongSessionInputReceiptInvalid"));
+    }
+}
