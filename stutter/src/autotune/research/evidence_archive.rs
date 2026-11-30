@@ -103,6 +103,30 @@ pub fn worker_audit_readable(path: &Path) -> Result<(), std::io::ErrorKind> {
         .map_err(|error| error.kind())
 }
 
+/// The export's rotated and current files as one moment's pair: the current one is opened first, and the pair is opened
+/// again if the worker rotated meanwhile (the current file's name then names another file).
+fn open_pair(
+    current: &Path,
+    previous: &Path,
+) -> Result<(Option<std::fs::File>, Option<std::fs::File>), &'static str> {
+    use std::os::unix::fs::MetadataExt;
+    let open = |path: &Path| match std::fs::File::open(path) {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err("WorkerTransactionsUnreadable"),
+    };
+    let identity = |meta: std::io::Result<std::fs::Metadata>| meta.ok().map(|m| (m.dev(), m.ino()));
+    for _ in 0..3 {
+        let now = open(current)?;
+        let rotated = open(previous)?;
+        let held = now.as_ref().and_then(|file| identity(file.metadata()));
+        if identity(std::fs::metadata(current)) == held {
+            return Ok((rotated, now));
+        }
+    }
+    Err("WorkerTransactionExportRotating")
+}
+
 /// The contiguous run of the worker's export over the study's attempts: every record from the first to the last stamped
 /// inside them, whatever its action, so the chain can be checked through and an apply of another action family before or
 /// after this one's own transactions is in the run the replay judges. A missing file has none; one that cannot be read whole, or any line of
@@ -122,16 +146,14 @@ pub fn worker_transactions_for(
         from.saturating_sub(SLACK_SECONDS),
         to.saturating_add(SLACK_SECONDS),
     );
-    // The rotated file first, then the current one: the chain runs through both.
-    let read = |path: &Path| -> Result<Option<Vec<u8>>, &'static str> {
-        let mut file = match std::fs::File::open(path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err("WorkerTransactionsUnreadable"),
+    // The rotated file first, then the current one: the chain runs through both. Both are opened before either is read,
+    // so a rotation by the worker meanwhile cannot take the records between them out of the read.
+    let read = |file: Option<std::fs::File>| -> Result<Option<Vec<u8>>, &'static str> {
+        let Some(file) = file else {
+            return Ok(None);
         };
         let mut bytes = Vec::new();
-        (&mut file)
-            .take(MAX_EXPORT_BYTES + 1)
+        file.take(MAX_EXPORT_BYTES + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| "WorkerTransactionsUnreadable")?;
         if bytes.len() as u64 > MAX_EXPORT_BYTES {
@@ -139,10 +161,11 @@ pub fn worker_transactions_for(
         }
         Ok(Some(bytes))
     };
-    let previous = read(&crate::daemon::privilege::research_export::previous_of(
+    let (previous, current) = open_pair(
         path,
-    ))?;
-    let current = read(path)?;
+        &crate::daemon::privilege::research_export::previous_of(path),
+    )?;
+    let (previous, current) = (read(previous)?, read(current)?);
     if previous.is_none() && current.is_none() {
         return Ok(Vec::new());
     }
