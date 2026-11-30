@@ -321,6 +321,10 @@ fn run_acting(
                 }],
             );
             tokens.store(0, std::sync::atomic::Ordering::SeqCst);
+            crate::autotune::research::evidence_producers::report_controller_end(
+                &mut gate,
+                &format!("exp-{pid:?}"),
+            );
             gate.observe_runtime(false, 0);
             acted.insert(pid);
             if ON_ACT.with(|hook| {
@@ -600,6 +604,10 @@ fn act_once(gate: &Shared, process: ChildTarget) {
             }],
         );
         tokens.store(0, std::sync::atomic::Ordering::SeqCst);
+        crate::autotune::research::evidence_producers::report_controller_end(
+            &mut gate,
+            &format!("exp-{:?}", process.pid),
+        );
         gate.observe_runtime(false, 0);
     }
 }

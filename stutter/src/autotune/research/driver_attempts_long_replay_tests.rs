@@ -53,6 +53,7 @@ fn the_replayed_action_evidence_needs_a_valid_receipt_on_every_treated_attempt_o
             "permitted_unix": 5_100 + 10 * u64::from(slot), "applied_unix": 5_101 + 10 * u64::from(slot), "measure_from_unix": 0, "measure_until_unix": u64::MAX,
             "settled_unix": 5_102 + 10 * u64::from(slot), "peak_tokens": 1,
             "original": state(pid, ticks), "restored": state(pid, ticks),
+            "controller_ended": "reverted", "controller_evidence": { "objective": "game_runnable_latency" },
         })
     };
     let treated: Vec<u32> = schedule
@@ -145,6 +146,19 @@ fn the_replayed_action_evidence_needs_a_valid_receipt_on_every_treated_attempt_o
 
     write(treated.iter().map(|slot| receipt(*slot)).collect());
     assert!(replay(), "every treated attempt has its own valid receipt");
+    // A receipt whose controller never reported an end, reported a fault, or kept no evidence does not qualify.
+    for (ended, evidence_value) in [
+        (serde_json::Value::Null, serde_json::json!({})),
+        ("faulted".into(), serde_json::json!({})),
+        ("kept".into(), serde_json::Value::Null),
+    ] {
+        let mut items: Vec<_> = treated.iter().map(|slot| receipt(*slot)).collect();
+        items[0]["controller_ended"] = ended;
+        items[0]["controller_evidence"] = evidence_value;
+        write(items);
+        assert!(!replay());
+    }
+    write(treated.iter().map(|slot| receipt(*slot)).collect());
     // The worker-transaction timeline: missing, out of order, no worker token, or outside the attempt each fail.
     let with = |edit: &dyn Fn(&mut serde_json::Value)| {
         let mut items: Vec<_> = treated.iter().map(|slot| receipt(*slot)).collect();

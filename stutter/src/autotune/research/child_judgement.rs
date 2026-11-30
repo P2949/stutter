@@ -192,6 +192,14 @@ fn feature_replay(
 /// Whether an action study's sealed receipts show an applied and restored action on every attempt the
 /// schedule treated On, each attributed to the very process that attempt recorded. This is what the live gate
 /// proved when it said the action had evidence; anything missing, malformed or unattributable is `false`.
+/// Whether the receipt carries the controller's own `kept` or `reverted` end with the objective evidence behind it.
+fn controller_reported_its_end(receipt: &serde_json::Value) -> bool {
+    matches!(
+        receipt["controller_ended"].as_str(),
+        Some("kept" | "reverted")
+    ) && receipt["controller_evidence"].is_object()
+}
+
 pub(super) fn action_replay(
     dir: &File,
     uid: u32,
@@ -204,6 +212,11 @@ pub(super) fn action_replay(
         let receipts: serde_json::Value =
             serde_json::from_slice(&read_private(dir, "action-receipts.json", uid).ok()?).ok()?;
         super::child_verify_rules::receipts_valid(&receipts, action, owner).ok()?;
+        // A qualifying action is one the controller itself reported ending, with the comparison it decided on; one that
+        // only disappeared, or faulted, was not a measured decision.
+        if !receipts.as_array()?.iter().all(controller_reported_its_end) {
+            return Some(false);
+        }
         let treatments = super::treatment::treatments_of(intent).ok()??;
         let processes = super::child_verify_rules::processes_of(evidence);
         // Every receipt's whole timeline lies inside the very attempt it is attributed to.

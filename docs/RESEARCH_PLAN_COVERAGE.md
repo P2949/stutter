@@ -304,3 +304,6 @@ accepted.
   descriptive beside the production decision.
 - Long-session renderer: without the optional frame source, a long attempt is authenticated by its own matched, complete
   mapped runtime beside the window's one held-open render node and adapter. Unconfirmed on a real run.
+- Controller outcome required: a qualifying action receipt must carry the controller's own `kept` or `reverted` end and
+  its objective evidence; a faulted, unreported or evidence-less end does not qualify. Unconfirmed on a real run that
+  every runtime end path reports.

@@ -308,6 +308,18 @@ pub fn controller_journal_history(
     [earlier("applying"), earlier("measuring"), last]
 }
 
+/// Report the end of `transaction` to the gate as the runtime does after a rollback its objective decided.
+pub fn report_controller_end(gate: &mut super::action_gate::ActionGate, transaction: &str) {
+    gate.note_ended(
+        &stutter_core::ids::ExperimentId::new(transaction),
+        (
+            "reverted",
+            "fixture objective decision",
+            json!({ "objective": "game_runnable_latency" }),
+        ),
+    );
+}
+
 /// The transaction name the worker exports for the controller's transaction `transaction`: the digest of the very token
 /// `controller_journal_record` keeps.
 pub fn worker_transaction_of(transaction: &str) -> String {

@@ -120,6 +120,10 @@ fn an_action_study_arms_the_gate_on_the_sighted_process_and_qualifies_only_on_a_
     gate.lock()
         .unwrap()
         .observe_holdings(true, 0, own_holding());
+    crate::autotune::research::evidence_producers::report_controller_end(
+        &mut gate.lock().unwrap(),
+        "exp-1",
+    );
     gate.lock().unwrap().observe_runtime(false, 0);
     let outcome = run_to_end(&mut runner, &study);
     // The gate proved one restored action, but these fixture attempts carry no native completion to attribute a
@@ -266,6 +270,10 @@ fn a_failed_or_conflicting_receipt_write_means_the_action_study_cannot_qualify()
     gate.lock()
         .unwrap()
         .observe_holdings(true, 0, own_holding());
+    crate::autotune::research::evidence_producers::report_controller_end(
+        &mut gate.lock().unwrap(),
+        "exp-1",
+    );
     gate.lock().unwrap().observe_runtime(false, 0);
     let outcome = run_to_end(&mut runner, &study);
     assert_eq!(
@@ -295,6 +303,10 @@ fn a_later_attempt_is_a_new_process_and_the_gate_moves_onto_it_alone() {
     gate.lock()
         .unwrap()
         .observe_holdings(true, 0, own_holding());
+    crate::autotune::research::evidence_producers::report_controller_end(
+        &mut gate.lock().unwrap(),
+        "exp-1",
+    );
     gate.lock().unwrap().observe_runtime(false, 0);
     // Further attempts launch; once the second process is sighted the gate is scoped to it, so the
     // first launch's process can no longer be acted on, and the new one can.

@@ -90,6 +90,10 @@ impl Acting {
                 }],
             );
             self.tokens.store(0, SeqCst);
+            crate::autotune::research::evidence_producers::report_controller_end(
+                &mut gate,
+                &format!("exp-{:?}", process.pid),
+            );
             gate.observe_runtime(false, 0);
             drop(gate);
             self.journal.extend(
