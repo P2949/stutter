@@ -81,6 +81,24 @@ impl ResearchCoordinator {
     }
 
     /// Read-only evidence reconstruction while the coordinator still holds the restoring lease.
+    /// Where this campaign's operator receipts are judged from: the study root until finalization, then its own
+    /// indexed copies.
+    fn judged_receipts(
+        &self,
+        intent_sha256: &str,
+        uid: u32,
+    ) -> Result<crate::autotune::research::fault_matrix::evidence_index::Judged, &'static str> {
+        crate::autotune::research::fault_matrix::evidence_index::judged(
+            self.study_dir.as_deref().ok_or("NoStudyDirectory")?,
+            intent_sha256,
+            uid,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs()),
+            stutter_core::boot::current_boot_id().ok(),
+        )
+    }
+
     pub(super) fn finalization_evidence(&self, uid: u32) -> String {
         if self.driver.is_some()
             || !self.active.as_ref().is_some_and(|active| {
@@ -266,21 +284,15 @@ impl ResearchCoordinator {
                             }
                             _ => Err("ProtectedStateNotRecorded"),
                         },
-                        fault_matrix: match (
-                            self.study_dir.as_deref(),
-                            crate::autotune::research::deploy_receipt::own_binary_sha256(),
-                        ) {
-                            (Some(study), Some(own)) => {
-                                crate::autotune::research::fault_matrix::gate_status(
-                                    study,
-                                    &own,
-                                    std::time::SystemTime::now()
-                                        .duration_since(std::time::UNIX_EPOCH)
-                                        .map_or(0, |elapsed| elapsed.as_secs()),
-                                )
-                            }
-                            _ => Err("NoFaultMatrixReceipt"),
-                        },
+                        fault_matrix: self.judged_receipts(&report.intent_sha256, uid).and_then(|judged| {
+                            let own = crate::autotune::research::deploy_receipt::own_binary_sha256()
+                                .ok_or("NoFaultMatrixReceipt")?;
+                            crate::autotune::research::fault_matrix::gate_status(
+                                &judged.root,
+                                &own,
+                                judged.now_unix,
+                            )
+                        }),
                         // Only a planned control that qualified and verified can be the positive control.
                         pressure_control: match (
                             self.open_campaign_study_dir(),
@@ -321,16 +333,14 @@ impl ResearchCoordinator {
                                     uid,
                                 )
                             }),
-                        deployment_attested: self.study_dir.as_deref().is_some_and(|study| {
+                        deployment_attested: self.judged_receipts(&report.intent_sha256, uid).is_ok_and(|judged| {
                             crate::autotune::research::deploy_receipt::own_binary_sha256()
                                 .is_some_and(|own| {
                                     crate::autotune::research::deploy_receipt::deployment_attested(
-                                        study,
+                                        &judged.root,
                                         &own,
-                                        stutter_core::boot::current_boot_id().ok().as_deref(),
-                                        std::time::SystemTime::now()
-                                            .duration_since(std::time::UNIX_EPOCH)
-                                            .map_or(0, |elapsed| elapsed.as_secs()),
+                                        judged.boot_id.as_deref(),
+                                        judged.now_unix,
                                         intent.as_ref().map(|intent| {
                                             crate::autotune::research::deploy_receipt::CampaignBinding::for_this_build(
                                                 &intent.source_sha256,

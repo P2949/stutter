@@ -1,0 +1,87 @@
+use std::os::unix::fs::PermissionsExt;
+
+use super::*;
+use crate::autotune::research::fault_matrix::{FaultCase, Mode, Outcome, read_latest};
+
+fn private(path: &Path) {
+    std::fs::create_dir_all(path).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+fn put(path: &Path, bytes: &[u8]) {
+    std::fs::write(path, bytes).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+fn matrix(captured_unix: u64) -> (Vec<u8>, String) {
+    let record = b"{\"raw\":true}".to_vec();
+    let digest = stutter_core::hash::sha256_hex(&record);
+    let receipt = FaultMatrixReceipt {
+        schema: 1,
+        binary_sha256: "a".repeat(64),
+        captured_unix,
+        cases: vec![FaultCase {
+            class: "wrong_target_refused".into(),
+            mode: Mode::Physical,
+            outcome: Outcome::Passed,
+            evidence_sha256: digest.clone(),
+            observed_unix: captured_unix,
+        }],
+    };
+    (serde_json::to_vec(&receipt).unwrap(), digest)
+}
+
+#[test]
+fn a_finalized_campaign_reads_the_receipts_it_was_judged_from_not_newer_ones() {
+    let root = tempfile::tempdir().unwrap();
+    private(root.path());
+    let intent = "c".repeat(64);
+    let uid = crate::syscall::geteuid();
+    let campaign_path = root.path().join(&intent[..16]);
+    private(&campaign_path);
+    let campaign = File::open(&campaign_path).unwrap();
+    let (first, digest) = matrix(100);
+    put(&root.path().join("fault-matrix-1.json"), &first);
+    private(&root.path().join(fault_matrix::EVIDENCE_DIR));
+    put(
+        &root
+            .path()
+            .join(fault_matrix::EVIDENCE_DIR)
+            .join(format!("{digest}.json")),
+        b"{\"raw\":true}",
+    );
+    let at = |now| judged(root.path(), &intent, uid, now, Some("boot-now".into()));
+    // Not finalized: the study root, as of now.
+    assert_eq!(at(500).unwrap().root, root.path());
+    assert_eq!(at(500).unwrap().now_unix, 500);
+
+    record(root.path(), &campaign, uid, 600, Some("boot-then".into())).unwrap();
+    let (newer, _) = matrix(900);
+    put(&root.path().join("fault-matrix-2.json"), &newer);
+    // A second take changes nothing.
+    record(root.path(), &campaign, uid, 950, None).unwrap();
+    let view = at(99_999).unwrap();
+    assert_eq!(
+        (view.now_unix, view.boot_id.as_deref()),
+        (600, Some("boot-then"))
+    );
+    let Newest::Found(read) = read_latest(&view.root) else {
+        panic!("the indexed receipt");
+    };
+    assert_eq!(read.captured_unix, 100);
+
+    // An altered, added or removed copy leaves nothing to read.
+    let copy = view
+        .root
+        .join(fault_matrix::EVIDENCE_DIR)
+        .join(format!("{digest}.json"));
+    put(&copy, b"{\"raw\":false}");
+    assert_eq!(at(700), Err("EvidenceIndexMismatch"));
+    put(&copy, b"{\"raw\":true}");
+    assert!(at(700).is_ok());
+    put(&view.root.join("fault-matrix-3.json"), &newer);
+    assert_eq!(at(700), Err("EvidenceIndexMismatch"));
+    std::fs::remove_file(view.root.join("fault-matrix-3.json")).unwrap();
+    std::fs::remove_file(&copy).unwrap();
+    assert_eq!(at(700), Err("EvidenceIndexMismatch"));
+}

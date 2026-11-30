@@ -368,6 +368,21 @@ impl ResearchCoordinator {
                         .map_or(0, |elapsed| elapsed.as_secs()),
                 )
             });
+            // The operator receipts this verdict is judged from, copied and listed once so that later verification reads
+            // the same ones.
+            if let Some(root) = self.study_dir.as_deref()
+                && let Err(error) = crate::autotune::research::fault_matrix::evidence_index::record(
+                    root,
+                    &dir,
+                    uid,
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |elapsed| elapsed.as_secs()),
+                    stutter_core::boot::current_boot_id().ok(),
+                )
+            {
+                log::warn!("evidence index was not recorded: {error:#}");
+            }
             // The crosswalk's observations, derived from the children's own sealed raw windows before the report reads them.
             if let Err(error) =
                 crate::autotune::research::crosswalk_producer::produce(&dir, uid, &intent_for_seal)
