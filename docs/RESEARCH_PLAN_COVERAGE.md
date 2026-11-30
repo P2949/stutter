@@ -458,3 +458,10 @@ accepted.
 - A long session whose input is a bound helper records the helper's pid, start time and executable digest, the display,
   the number of acknowledged transitions and each one's monotonic millisecond; a helper that is no longer that process at the end fails the session. The
   receipt is not required of sessions without a helper, and phases still carry whole seconds.
+
+## Twenty-third audit, section 6: the controller path from events
+
+- A runtime test drives a gated action from monitor events alone (focus, task snapshot, live diagnosis, intervals):
+  the planner proposes, the gate permits, the runtime applies a real affinity change and, after the window passes with
+  a worse tail, reverts it itself; the gate proves the restoration and the recorded comparison replays. The funnel is
+  not composed into the same test (see the composed study above).
