@@ -24,6 +24,7 @@ use crate::{
             ObjectiveSignals, WITHIN_THRESHOLDS,
             runnable_replay::{BELOW_RESOLUTION, ReplayWindow, replay_pair, window_problem},
         },
+        statistics::{Interval, paired_interval},
     },
     metrics::LatencyHistogramBucket,
 };
@@ -112,6 +113,10 @@ pub struct LatencyResult {
     pub decision: Decision,
     /// What each pair measured, so a reader sees the tails behind the counts.
     pub measured: Vec<PairMeasurement>,
+    /// The mean paired change of the P99 runnable delay, in percent of the untreated one (positive is better), with its
+    /// 95% interval. Descriptive: the decision stays the production comparison's. `None` with fewer than two pairs that
+    /// have both percentiles.
+    pub effect: Option<Interval>,
 }
 
 /// One window's population as the production objective reads its histogram: the percentiles are bucket-resolution
@@ -165,6 +170,9 @@ impl LatencyResult {
             "no_effect": self.no_effect, "unresolved": self.unresolved,
             "inconclusive": self.inconclusive, "invalid": self.invalid,
             "percentile_resolution": "histogram_bucket",
+            "p99_change_percent": self.effect.map(|interval| serde_json::json!({
+                "mean": interval.mean, "ci95_low": interval.low, "ci95_high": interval.high,
+            })),
             "measured": self.measured.iter().map(|pair| serde_json::json!({
                 "off_slot": pair.off_slot, "on_slot": pair.on_slot, "outcome": pair.outcome,
                 "off": pair.off.to_json(), "on": pair.on.to_json(),
@@ -195,6 +203,20 @@ fn replay_window(window: &Window, target: &IdentityRef) -> ReplayWindow {
         cpu_power_limited: window.cpu_power_limited,
         gpu_power_limited: window.gpu_power_limited,
     }
+}
+
+fn effect_of(measured: &[PairMeasurement]) -> Option<Interval> {
+    let changes: Vec<f64> = measured
+        .iter()
+        .filter_map(|pair| {
+            let (off, on) = (pair.off.p99_ns? as f64, pair.on.p99_ns? as f64);
+            (off > 0.0).then(|| 100.0 * (off - on) / off)
+        })
+        .collect();
+    // Every pair or none: a pair without a percentile cannot silently drop out of the mean.
+    (changes.len() == measured.len())
+        .then(|| paired_interval(&changes, 0.95))
+        .flatten()
 }
 
 /// The study's decision from its pairs. A majority of improvements is a gain only when none regressed and every pair
@@ -327,6 +349,7 @@ pub fn verify(
         });
     }
     let pairs = record.pairs.len();
+    let effect = effect_of(&measured);
     let decision = decide(
         pairs,
         improved,
@@ -344,6 +367,7 @@ pub fn verify(
         invalid,
         decision,
         measured,
+        effect,
     })
 }
 

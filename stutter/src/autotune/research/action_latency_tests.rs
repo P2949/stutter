@@ -92,6 +92,7 @@ fn the_production_decision_over_the_recomputed_populations_decides_keep_revert_o
             invalid: 0,
             decision: Decision::Keep,
             measured: first.measured.clone(),
+            effect: first.effect,
         }
     );
     // The tails behind the counts: the schedule's own slots, both populations, the production percentiles.
@@ -107,6 +108,10 @@ fn the_production_decision_over_the_recomputed_populations_decides_keep_revert_o
         one.off.p99_ns.unwrap()
     );
     assert_eq!(json["percentile_resolution"], "histogram_bucket");
+    // Every pair improved by the same step, so the interval of the mean change is that value with no spread.
+    let effect = first.effect.expect("four pairs with both percentiles");
+    assert!(effect.mean > 0.0 && (effect.high - effect.low).abs() < 1e-9);
+    assert_eq!(json["p99_change_percent"]["mean"], effect.mean);
     let result = |off: u64, on: u64| {
         check(&record(|v| v["pairs"] = pairs(off, on)))
             .unwrap()

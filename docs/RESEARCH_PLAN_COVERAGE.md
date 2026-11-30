@@ -300,3 +300,5 @@ accepted.
 - EM retention (checked 2026-11-30, expiry 2026-12-27): the imported archive is in the store with a registered GC root
   and matches its pinned SHA-256, and a second copy under `ProtonExperiments/sources` matches its SHA-512. Same disk:
   not an independent backup.
+- Action effect: the latency result carries the mean paired P99 change with its 95% interval (all pairs or none),
+  descriptive beside the production decision.
