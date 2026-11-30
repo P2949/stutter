@@ -115,6 +115,12 @@ struct Running {
     unbound_seen: bool,
     /// Every distinct producer identity the source reported; more than one is a source change.
     producers: Vec<(Option<u32>, Option<u64>)>,
+    /// The source was cut: it went away after being seen, or a cumulative loss counter went back, which only a new source
+    /// instance can do. Either hides whatever the earlier instance lost.
+    cut: bool,
+    /// The worst loss counters any snapshot showed.
+    worst_dropped: u64,
+    worst_gaps: u64,
     /// Frames received per whole unix second, so a verifier can count only the ones inside the
     /// native benchmark window (a menu or loading screen is not a measurement).
     frame_seconds: std::collections::BTreeMap<u64, u32>,
@@ -130,7 +136,7 @@ impl Running {
         let source = self.source.as_ref();
         // Bound and healthy over the whole interval, not merely in the last snapshot, and from one
         // producer throughout: a source that changed or failed part-way is not one measurement window.
-        let continuous = !self.unbound_seen && self.producers.len() <= 1;
+        let continuous = !self.unbound_seen && !self.cut && self.producers.len() <= 1;
         let bound =
             continuous && source.is_some_and(|source| snapshot_is_bound(source, &self.target));
         let healthy = !self.unhealthy_seen && source.is_some_and(|source| source.healthy);
@@ -146,8 +152,8 @@ impl Running {
             swapchains: source.map_or(0, |source| 1 + source.competing_targets as u32),
             renderer_matches_game: bound,
             valid_frames: Some(self.frames),
-            sequence_gaps: source.map_or(0, |source| source.unexplained_gaps),
-            dropped: source.map(|source| source.dropped_frames),
+            sequence_gaps: self.worst_gaps,
+            dropped: source.map(|_| self.worst_dropped),
             stale: !healthy
                 || source.is_none_or(|source| source.frame_age.is_none_or(|age| age > STALE_AFTER)),
             clock_alignment_ns: clock,
@@ -159,11 +165,11 @@ impl Running {
             uid: self.target.uid,
             frames: self.frames,
             source_bound_to_game: bound,
-            dropped_frames: source.map_or(0, |source| source.dropped_frames),
-            unexplained_gaps: source.map_or(0, |source| source.unexplained_gaps),
+            dropped_frames: self.worst_dropped,
+            unexplained_gaps: self.worst_gaps,
             source_healthy: healthy,
             snapshots: self.snapshots,
-            source_epochs: self.producers.len() as u32,
+            source_epochs: self.producers.len() as u32 + u32::from(self.cut),
             frame_seconds: self
                 .frame_seconds
                 .iter()
@@ -208,6 +214,9 @@ impl TelemetryObserver {
             unhealthy_seen: false,
             unbound_seen: false,
             producers: Vec::new(),
+            cut: false,
+            worst_dropped: 0,
+            worst_gaps: 0,
             frame_seconds: std::collections::BTreeMap::new(),
             seconds_truncated: false,
         });
@@ -241,11 +250,24 @@ impl TelemetryObserver {
             running.snapshots = running.snapshots.saturating_add(1);
             running.unhealthy_seen |= !snapshot.healthy;
             running.unbound_seen |= !snapshot_is_bound(&snapshot, &running.target);
+            running.cut |= running.source.as_ref().is_some_and(|before| {
+                snapshot.dropped_frames < before.dropped_frames
+                    || snapshot.unexplained_gaps < before.unexplained_gaps
+            });
+            running.worst_dropped = running.worst_dropped.max(snapshot.dropped_frames);
+            running.worst_gaps = running.worst_gaps.max(snapshot.unexplained_gaps);
             let producer = (snapshot.producer_pid, snapshot.producer_start_ticks);
             if !running.producers.contains(&producer) && running.producers.len() < 8 {
                 running.producers.push(producer);
             }
             running.source = Some(snapshot);
+        }
+    }
+
+    /// The runtime has no frame source after an event. Before one was ever seen this says nothing.
+    pub fn observe_source_absent(&mut self) {
+        if let Some(running) = self.running.as_mut() {
+            running.cut |= running.source.is_some();
         }
     }
 

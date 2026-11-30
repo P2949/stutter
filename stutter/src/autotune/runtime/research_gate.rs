@@ -143,8 +143,11 @@ impl AutotuneRuntime {
             if frame_event {
                 observer.count_frame();
             }
-            if let Some(snapshot) = snapshot {
-                observer.observe_source(snapshot);
+            match snapshot {
+                Some(snapshot) => observer.observe_source(snapshot),
+                // A status that could not be read is not a source that went away.
+                None if self.frame_source.is_none() => observer.observe_source_absent(),
+                None => {}
             }
         }
     }

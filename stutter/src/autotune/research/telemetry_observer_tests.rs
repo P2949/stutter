@@ -180,3 +180,41 @@ fn frames_are_bucketed_by_second_and_a_flood_of_distinct_seconds_is_flagged_not_
     assert_eq!(receipt.frame_seconds.len(), MAX_FRAME_SECONDS);
     assert!(receipt.frame_seconds_truncated);
 }
+
+/// A source that was replaced restarts its loss counters, and one that went away left a hole: neither is one
+/// measurement window, whatever its last snapshot says.
+#[test]
+fn a_cut_source_is_not_continuous_and_keeps_the_losses_the_earlier_instance_showed() {
+    let run = |between: &dyn Fn(&mut TelemetryObserver)| {
+        let mut observer = TelemetryObserver::default();
+        observer.arm(target(4242), Some(0));
+        // Before any source exists, its absence says nothing.
+        observer.observe_source_absent();
+        let mut lossy = source(4242);
+        lossy.dropped_frames = 7;
+        observer.observe_source(lossy);
+        between(&mut observer);
+        for _ in 0..2_400 {
+            observer.count_frame();
+        }
+        observer.observe_source(source(4242));
+        observer.take_receipts().remove(0)
+    };
+    let replaced = run(&|_| {});
+    assert_eq!(replaced.dropped_frames, 7);
+    assert_eq!(replaced.source_epochs, 2);
+    assert!(!replaced.source_bound_to_game);
+    assert_ne!(replaced.frame_verdict, "Eligible");
+
+    let mut observer = TelemetryObserver::default();
+    observer.arm(target(4242), Some(0));
+    observer.observe_source(source(4242));
+    observer.observe_source_absent();
+    for _ in 0..2_400 {
+        observer.count_frame();
+    }
+    observer.observe_source(source(4242));
+    let gone = observer.take_receipts().remove(0);
+    assert!(!gone.source_bound_to_game);
+    assert_ne!(gone.frame_verdict, "Eligible");
+}

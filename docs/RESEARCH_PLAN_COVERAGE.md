@@ -412,3 +412,9 @@ accepted.
   `physical` record for `wrong_target_refused` and `other_process_intact_after_action`; an operator still assembles the
   receipt. The other three benign classes (ticket replay, bounded launch cancellation, unresolved launch) need a real
   launch and are not injected.
+
+## Twenty-third audit, section 4: source cuts
+
+- The telemetry receipt treats a frame source that went away after being seen, or whose cumulative loss counters went
+  back, as a source change: not bound over the attempt, one more source epoch, and the worst losses seen are kept. It
+  reads no generation number; a replacement whose counters never differ is still not detectable.
