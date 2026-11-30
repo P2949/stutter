@@ -21,6 +21,19 @@ pub enum Treatment {
 pub enum TreatmentSpec {
     Factor(ResearchFactor),
     Action(ResearchAction),
+    /// A diagnosis case: the treated attempt has the case's condition.
+    Case(super::oracle_cases::diagnosis_case::DiagnosisCase),
+}
+
+impl TreatmentSpec {
+    /// Whether the intent authorized what is switched on; a case needs the campaign's own load to be authorized.
+    pub(super) fn authorized_by(self, intent: &ResearchIntentV1) -> bool {
+        match self {
+            Self::Factor(factor) => intent.factors.contains(&factor),
+            Self::Action(action) => intent.actions.contains(&action),
+            Self::Case(_) => intent.max_owned_pressure_seconds_per_study > 0,
+        }
+    }
 }
 
 /// The treatment of every scheduled attempt, in schedule order: a pure function of the intent (the

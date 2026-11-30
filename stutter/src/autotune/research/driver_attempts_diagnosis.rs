@@ -1,0 +1,238 @@
+//! The diagnosis cases inside the funnel. While a case's attempt runs, the campaign runs the case's own bounded load (if
+//! it has one) and reads it; when the study is sealed, the case record is derived from the attempt's archived window.
+//! Anything that ends the attempt or a health stop ends the load.
+
+use std::{collections::BTreeMap, path::PathBuf};
+
+use crate::autotune::research::{
+    child_study::{ChildStudy, Stage},
+    child_verify_rules::processes_of,
+    driver_attempts::{DriverStudyAttempts, STUDIES_DIR, dir_name, open_dir},
+    oracle_cases::{
+        diagnosis_campaign,
+        diagnosis_case::{CaseSetup, DiagnosisCase},
+    },
+    pressure_control::owned_load::{MAX_SECONDS, OwnedLoad, placement},
+    report::AttemptEvidenceV1,
+};
+
+const IO_FILE: &str = "diagnosis-io.bin";
+
+#[derive(Default)]
+pub(super) struct DiagnosisRun {
+    /// The study and attempt the running setup belongs to.
+    owner: Option<(String, u32)>,
+    load: Option<OwnedLoad>,
+    game_cpus: String,
+    io_file: Option<PathBuf>,
+    origin: Option<std::time::Instant>,
+    /// The finished setup of a study.
+    finished: Option<(String, CaseSetup)>,
+}
+
+impl DiagnosisRun {
+    #[cfg(test)]
+    pub(super) fn loading(&self) -> bool {
+        self.load.is_some()
+    }
+
+    fn milliseconds(&self) -> u64 {
+        self.origin.map_or(0, |origin| {
+            u64::try_from(origin.elapsed().as_millis()).unwrap_or(u64::MAX)
+        })
+    }
+
+    /// Stop the load (if any), keep the finished setup and remove the file the writer left.
+    fn finish(&mut self, now: u64) {
+        let Some((study, attempt)) = self.owner.take() else {
+            return;
+        };
+        let monotonic = self.milliseconds();
+        let load = self.load.take().map(|mut load| {
+            load.sample(now, monotonic);
+            load.stop(now)
+        });
+        if let Some(file) = self.io_file.take() {
+            let _ = std::fs::remove_file(file);
+        }
+        self.finished = Some((
+            study,
+            CaseSetup {
+                attempt,
+                game_cpus: std::mem::take(&mut self.game_cpus),
+                load,
+            },
+        ));
+    }
+}
+
+fn online_cpus() -> Vec<u32> {
+    std::fs::read_to_string("/sys/devices/system/cpu/online")
+        .ok()
+        .and_then(|list| crate::topology::parse_cpu_list(list.trim()).ok())
+        .unwrap_or_default()
+}
+
+/// The CPUs a case's contenders are pinned to: the game's own for contention, others for the separated control (none
+/// when the game may use every CPU).
+fn case_cpus(case: DiagnosisCase, game: &[u32], online: &[u32]) -> Vec<u32> {
+    let candidates: Vec<u32> = match case {
+        DiagnosisCase::Contention => game.to_vec(),
+        DiagnosisCase::Separated => online
+            .iter()
+            .copied()
+            .filter(|cpu| !game.contains(cpu))
+            .collect(),
+        _ => Vec::new(),
+    };
+    placement(&candidates, |_| Vec::new(), online.len())
+}
+
+impl DriverStudyAttempts {
+    /// Advance a diagnosis study at `now`; `running` is whether an attempt is running.
+    pub(in crate::autotune::research::driver_attempts) fn tick_diagnosis(
+        &mut self,
+        study: &ChildStudy,
+        now: u64,
+        running: bool,
+    ) {
+        let Stage::Diagnosis(case) = study.stage else {
+            return;
+        };
+        // The truths are frozen before the first case's study can have shown anything.
+        if let Err(error) = diagnosis_campaign::commit_truths(&self.campaign, &self.parent, now) {
+            log::warn!("diagnosis truths not committed: {error:#}");
+            return;
+        }
+        let treated = running
+            && self.host.attempt_treatment() == Some(crate::autotune::research::Treatment::On);
+        let game = treated.then(|| self.host.game_process()).flatten();
+        let attempt = game.and_then(|_| self.host.attempt_index());
+        let (Some(game), Some(attempt)) = (game, attempt) else {
+            self.pressure.diagnosis.finish(now);
+            return;
+        };
+        if self.host.health_blocked() {
+            self.pressure.diagnosis.finish(now);
+            return;
+        }
+        let owner = (study.study_sha256.clone(), attempt);
+        if self.pressure.diagnosis.owner.as_ref() != Some(&owner) {
+            self.pressure.diagnosis.finish(now);
+            self.start_case(study, case, game.pid.as_u32(), now);
+            self.pressure.diagnosis.owner = Some(owner);
+        }
+        let monotonic = self.pressure.diagnosis.milliseconds();
+        if let Some(load) = self.pressure.diagnosis.load.as_mut() {
+            load.sample(now, monotonic);
+        }
+    }
+
+    fn start_case(&mut self, study: &ChildStudy, case: DiagnosisCase, game: u32, now: u64) {
+        let allowed = std::fs::read_to_string(format!("/proc/{game}/status"))
+            .ok()
+            .and_then(|status| {
+                status.lines().find_map(|line| {
+                    line.strip_prefix("Cpus_allowed_list:")
+                        .map(|list| list.trim().to_owned())
+                })
+            })
+            .unwrap_or_default();
+        #[cfg(test)]
+        let allowed = self.pressure.target_cpus.clone().unwrap_or(allowed);
+        let seconds =
+            u64::from(self.parent.max_owned_pressure_seconds_per_study).clamp(1, MAX_SECONDS);
+        self.pressure.diagnosis.origin = Some(std::time::Instant::now());
+        self.pressure.diagnosis.game_cpus = allowed.clone();
+        let load = match case {
+            DiagnosisCase::CleanIdle | DiagnosisCase::GpuSaturated => return,
+            DiagnosisCase::Contention | DiagnosisCase::Separated => {
+                let game = crate::topology::parse_cpu_list(&allowed).unwrap_or_default();
+                let cpus = case_cpus(case, &game, &online_cpus());
+                if cpus.is_empty() {
+                    log::info!("diagnosis case {} has no CPU to load", case.id());
+                    return;
+                }
+                #[cfg(test)]
+                let started = match self.pressure.worker {
+                    Some(worker) => {
+                        OwnedLoad::start_with(cpus.len(), seconds, now, &move |_, _| worker())
+                    }
+                    None => OwnedLoad::start(cpus.len(), seconds, now),
+                };
+                #[cfg(not(test))]
+                let started = OwnedLoad::start(cpus.len(), seconds, now);
+                started.and_then(|mut load| {
+                    load.place(&allowed, &cpus)?;
+                    Ok(load)
+                })
+            }
+            DiagnosisCase::BlockIo => {
+                // The writer is another process: it reaches the study directory through this one's descriptor.
+                let file = open_dir(&self.campaign, STUDIES_DIR)
+                    .and_then(|studies| open_dir(&studies, dir_name(study)))
+                    .ok()
+                    .and_then(|dir| {
+                        use std::os::fd::AsRawFd;
+                        let path = format!("/proc/{}/fd/{}", std::process::id(), dir.as_raw_fd());
+                        std::fs::read_link(path).ok()
+                    })
+                    .map(|dir| dir.join(IO_FILE));
+                let Some(file) = file else {
+                    return;
+                };
+                self.pressure.diagnosis.io_file = Some(file.clone());
+                OwnedLoad::start_io(&file, seconds, now)
+            }
+        };
+        match load {
+            Ok(load) => self.pressure.diagnosis.load = Some(load),
+            Err(code) => log::warn!("diagnosis case {} load refused: {code}", case.id()),
+        }
+    }
+
+    /// Seal a diagnosis study's case record, and the campaign's capture once every case has one. `true` when this
+    /// study's attempt had its condition and gave a row.
+    pub(in crate::autotune::research::driver_attempts) fn seal_diagnosis(
+        &self,
+        study: &ChildStudy,
+        study_dir: &std::fs::File,
+        evidence: &BTreeMap<u32, AttemptEvidenceV1>,
+        now: u64,
+    ) -> bool {
+        let Stage::Diagnosis(case) = study.stage else {
+            return false;
+        };
+        // The tick that saw the attempt end has already stopped its load and kept the setup.
+        let sealed = || -> anyhow::Result<bool> {
+            let setup = self
+                .pressure
+                .diagnosis
+                .finished
+                .as_ref()
+                .filter(|(owner, _)| owner == &study.study_sha256)
+                .map(|(_, setup)| setup.clone())
+                .ok_or_else(|| anyhow::anyhow!("the case was never set up"))?;
+            let process = processes_of(evidence)
+                .into_iter()
+                .find(|process| process.slot == setup.attempt)
+                .ok_or_else(|| anyhow::anyhow!("the treated attempt did not complete"))?;
+            let held = diagnosis_campaign::seal(study_dir, self.parent.uid, case, setup, &process)?;
+            let studies = open_dir(&self.campaign, STUDIES_DIR)?;
+            diagnosis_campaign::capture_when_complete(
+                &self.campaign,
+                &studies,
+                &self.parent,
+                now.max(process.completed_unix),
+            )?;
+            Ok(held)
+        }();
+        sealed
+            .inspect_err(|error| log::warn!("diagnosis case not sealed: {error:#}"))
+            .unwrap_or(false)
+    }
+}
+
+#[cfg(test)]
+#[path = "driver_attempts_diagnosis_tests.rs"]
+mod tests;

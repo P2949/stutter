@@ -657,3 +657,6 @@ mod settings_tests;
 /// The campaign with all six authorized builds.
 #[path = "baseline_campaign_six_tests.rs"]
 pub(crate) mod six;
+
+#[path = "baseline_campaign_diagnosis_tests.rs"]
+mod diagnosis;

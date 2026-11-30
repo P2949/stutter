@@ -83,6 +83,7 @@ fn parent() -> ResearchIntentV1 {
         identity_sha256: "b".repeat(64),
     });
     intent.actions = vec![ACTION];
+    intent.diagnosis_cases = true;
     intent.issued_unix_seconds = 500;
     intent.deadline_unix_seconds = 10_000;
     intent
@@ -437,4 +438,94 @@ fn release_is_requested_only_as_the_load_is_about_to_end() {
     assert!(!asked(1_200));
     // The load runs from 1060 to 1300; the lead is 45 s.
     assert!(asked(1_255));
+}
+
+/// A diagnosis study end to end in the driver: truths frozen before the attempt, the case's record derived from the
+/// archived window, and replayed from the same files.
+#[test]
+fn a_diagnosis_study_freezes_its_truths_then_records_the_row_its_own_files_give() {
+    use crate::autotune::research::{
+        oracle_cases::{diagnosis_campaign, diagnosis_case::DiagnosisCase},
+        resident_observer::{archive, guard_events},
+    };
+    let mut rig = rig();
+    let study = plan(&parent())
+        .unwrap()
+        .into_iter()
+        .find(|study| study.stage == Stage::Diagnosis(DiagnosisCase::CleanIdle))
+        .expect("owned pressure plans the cases");
+    let (dir, evidence) = sealed_study(&rig);
+    let truth = rig.root.path().join("oracle-truth-campaign.json");
+    rig.attempts.tick_pressure(&study, 900, false);
+    let committed = std::fs::read(&truth).expect("frozen before any attempt");
+    rig.seen.lock().unwrap().treatment = Some(Treatment::On);
+    rig.attempts.tick_pressure(&study, 1_000, true);
+    rig.attempts.tick_pressure(&study, 1_300, false);
+    assert_eq!(std::fs::read(&truth).unwrap(), committed, "never rewritten");
+
+    // The window the study archived, with the planner's own passes, and its raw events.
+    let windows = window();
+    let mut rows: Vec<_> = windows
+        .iter()
+        .map(crate::autotune::research::resident_observer::window_record)
+        .collect();
+    rows[0]["evaluations"] = 30.into();
+    archive::rewrite_for_test(
+        &rig.root.path().join("studies/one"),
+        crate::autotune::research::resident_observer::WINDOWS_FILE,
+        &rows,
+    );
+    let events = guard_events::record(&windows);
+    archive::rewrite_for_test(
+        &rig.root.path().join("studies/one"),
+        guard_events::FILE,
+        events.as_array().unwrap(),
+    );
+    assert_eq!(
+        rig.attempts
+            .with_pressure_control(&study, None, &dir, &windows, &evidence),
+        Some(true)
+    );
+    let uid = crate::syscall::geteuid();
+    let process = crate::autotune::research::child_verify_rules::processes_of(&evidence).remove(0);
+    let replay = |case| {
+        diagnosis_campaign::replay(
+            &dir,
+            uid,
+            case,
+            std::slice::from_ref(&process),
+            &[Treatment::Off, Treatment::On],
+        )
+    };
+    assert_eq!(replay(DiagnosisCase::CleanIdle), Ok(()));
+    assert_eq!(
+        replay(DiagnosisCase::Contention),
+        Err("DiagnosisRowNotFromTheStudy")
+    );
+    // The other cases have no record yet, so there is no capture.
+    assert!(
+        !rig.root
+            .path()
+            .join("oracle-capture-campaign.json")
+            .exists()
+    );
+}
+
+#[test]
+fn a_contention_case_loads_only_while_its_attempt_runs() {
+    use crate::autotune::research::oracle_cases::diagnosis_case::DiagnosisCase;
+    let mut rig = rig();
+    let study = plan(&parent())
+        .unwrap()
+        .into_iter()
+        .find(|study| study.stage == Stage::Diagnosis(DiagnosisCase::Contention))
+        .unwrap();
+    rig.seen.lock().unwrap().treatment = Some(Treatment::Off);
+    rig.attempts.tick_pressure(&study, 990, true);
+    assert!(!rig.attempts.pressure.diagnosis_loading(), "untreated");
+    rig.seen.lock().unwrap().treatment = Some(Treatment::On);
+    rig.attempts.tick_pressure(&study, 1_000, true);
+    assert!(rig.attempts.pressure.diagnosis_loading());
+    rig.attempts.tick_pressure(&study, 1_060, false);
+    assert!(!rig.attempts.pressure.diagnosis_loading());
 }

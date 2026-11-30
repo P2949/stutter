@@ -31,6 +31,9 @@ const LOADED_SECONDS: u64 = 240;
 /// falls inside them.
 const SETTLE_LEAD_SECONDS: u64 = 45;
 
+#[path = "driver_attempts_diagnosis.rs"]
+mod diagnosis;
+
 #[derive(Default)]
 pub(super) struct PressureRun {
     /// The study and attempt the session belongs to.
@@ -40,6 +43,7 @@ pub(super) struct PressureRun {
     finished: Option<(String, u32, Schedule)>,
     /// The running attempt and when it was first seen.
     route: Option<(u32, u64)>,
+    diagnosis: diagnosis::DiagnosisRun,
     /// Replaces the worker command.
     #[cfg(test)]
     pub(super) worker: Option<fn() -> std::process::Command>,
@@ -85,6 +89,7 @@ impl DriverStudyAttempts {
     /// End any running session: its load is killed and reaped by the drop, and it leaves no schedule.
     pub(super) fn stop_pressure(&mut self) {
         self.pressure.session = None;
+        self.pressure.diagnosis = Default::default();
     }
 
     /// Near the end of the control's load, or of a long action route, ask the runtime to release what it kept.
@@ -127,6 +132,7 @@ impl DriverStudyAttempts {
 
     /// Advance the control with the study at `now`; `running` is whether an attempt is running.
     pub(super) fn tick_pressure(&mut self, study: &ChildStudy, now: u64, running: bool) {
+        self.tick_diagnosis(study, now, running);
         if !matches!(study.stage, Stage::PressureControl(_)) {
             return;
         }
@@ -191,6 +197,12 @@ impl DriverStudyAttempts {
         windows: &[AttemptResident],
         evidence: &BTreeMap<u32, AttemptEvidenceV1>,
     ) -> Option<bool> {
+        if matches!(study.stage, Stage::Diagnosis(_)) {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs());
+            return Some(self.seal_diagnosis(study, study_dir, evidence, now));
+        }
         if !matches!(study.stage, Stage::PressureControl(_)) {
             return checked;
         }
@@ -266,6 +278,13 @@ impl DriverStudyAttempts {
         sealed
             .inspect_err(|code| log::warn!("pressure control not sealed: {code}"))
             .is_ok()
+    }
+}
+
+#[cfg(test)]
+impl PressureRun {
+    pub(super) fn diagnosis_loading(&self) -> bool {
+        self.diagnosis.loading()
     }
 }
 

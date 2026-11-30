@@ -39,6 +39,8 @@ pub enum Stage {
     /// The campaign's owned-pressure control for an action the study before it found nothing to do (PLAN G5): one
     /// untreated attempt and one whose game competes with the campaign's own bounded load while the action is permitted.
     PressureControl(ResearchAction),
+    /// One diagnosis case (PLAN P6): the live controller observed under a condition whose truth was frozen first.
+    Diagnosis(super::oracle_cases::diagnosis_case::DiagnosisCase),
     /// One fork-local factor at a time.
     Feature(ResearchFactor),
     /// One supervised, non-measuring launch per cold arm so its prefix and settings exist before any
@@ -95,6 +97,7 @@ impl ChildStudy {
             Stage::Action(action) | Stage::PressureControl(action) => {
                 Some(super::TreatmentSpec::Action(action))
             }
+            Stage::Diagnosis(case) => Some(super::TreatmentSpec::Case(case)),
             Stage::Init
             | Stage::Screen
             | Stage::Pilot
@@ -110,7 +113,10 @@ impl ChildStudy {
             Stage::Screen => StudyArms::All,
             Stage::Pilot => StudyArms::Viable,
             Stage::Confirm | Stage::Holdout | Stage::MatchedCachyOs => StudyArms::Pair,
-            Stage::Action(_) | Stage::PressureControl(_) | Stage::Feature(_) => StudyArms::Single,
+            Stage::Action(_)
+            | Stage::PressureControl(_)
+            | Stage::Feature(_)
+            | Stage::Diagnosis(_) => StudyArms::Single,
         }
     }
 }
@@ -246,6 +252,7 @@ pub fn plan(intent: &ResearchIntentV1) -> anyhow::Result<Vec<ChildStudy>> {
             )?);
         }
     }
+    diagnosis_studies(&digest, intent, &mut studies)?;
     let mut factors = intent.factors.clone();
     factors.sort_unstable();
     factors.dedup();
@@ -260,6 +267,32 @@ pub fn plan(intent: &ResearchIntentV1) -> anyhow::Result<Vec<ChildStudy>> {
         )?);
     }
     Ok(studies)
+}
+
+/// The diagnosis cases, planned only where the intent asks for them and authorizes the campaign's own load: the GPU case on the GPU
+/// profile, the others on the CPU profile, one block each.
+fn diagnosis_studies(
+    digest: &str,
+    intent: &ResearchIntentV1,
+    studies: &mut Vec<ChildStudy>,
+) -> anyhow::Result<()> {
+    use super::oracle_cases::diagnosis_case::{CASES, DiagnosisCase};
+    if !intent.diagnosis_cases || intent.max_owned_pressure_seconds_per_study < MIN_PRESSURE_SECONDS
+    {
+        return Ok(());
+    }
+    for case in CASES {
+        let profile = if case == DiagnosisCase::GpuSaturated {
+            Profile::Gpu
+        } else {
+            Profile::Cpu
+        };
+        let stage = Stage::Diagnosis(case);
+        let deps = dependency_digests(studies, profile, stage);
+        // One block: the untreated attempt and the one with the case's condition.
+        studies.push(study(digest, profile, stage, PRESSURE_ATTEMPTS, deps)?);
+    }
+    Ok(())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -298,6 +331,8 @@ fn requires(profile: Profile, stage: Stage) -> Vec<(Profile, Stage)> {
                 (Profile::Cpu, Stage::Confirm),
             ]
         }
+        // A case measures one build, so it needs the screen and confirmation of the profile it runs on.
+        Stage::Diagnosis(_) => vec![(profile, Stage::Screen), (profile, Stage::Confirm)],
     }
 }
 
@@ -487,7 +522,7 @@ impl ChildStudy {
     pub(crate) fn is_mandatory(&self) -> bool {
         !matches!(
             self.stage,
-            Stage::Action(_) | Stage::PressureControl(_) | Stage::Feature(_)
+            Stage::Action(_) | Stage::PressureControl(_) | Stage::Feature(_) | Stage::Diagnosis(_)
         )
     }
 

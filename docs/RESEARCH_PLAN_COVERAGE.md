@@ -355,4 +355,10 @@ accepted.
   owned compile workload.
 - The oracle gate needs two distinct non-GPU causes; D1 gives runnable delay and the I/O case gives I/O pressure.
   Whether the live controller attributes that pressure is a physical question.
-- Not yet wired: no funnel stage runs these cases, freezes the truth file or writes the capture.
+- Funnel studies run the cases where the intent sets `diagnosis_cases` and authorizes owned pressure: optional, one
+  off/on block each, the condition applied in the treated attempt only (the GPU case on the GPU profile). The truth file is written once into the campaign directory before the first case; each
+  study records its case from its archived window and events; the capture is written once every planned case has a
+  record, and verification re-derives a qualified case's row. A case whose condition did not hold gives no row, so
+  the oracle refuses the set. The report now reads the oracle files from the campaign directory.
+- A synthetic campaign runs all five to terminal, unqualified without an observer. Not exercised: a campaign whose
+  cases are observed and scored, and any physical run.

@@ -82,6 +82,7 @@ pub fn child_intent(
             "the campaign did not authorize this action"
         ),
         Stage::Init
+        | Stage::Diagnosis(_)
         | Stage::Screen
         | Stage::Pilot
         | Stage::Confirm

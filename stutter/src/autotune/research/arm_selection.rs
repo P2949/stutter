@@ -108,7 +108,9 @@ pub fn select_treatment_source(
 ) -> Option<ProtonSource> {
     let mean = |source: ProtonSource| mean_fps(fps, source);
     match study.stage {
-        Stage::Action(_) | Stage::PressureControl(_) => control_of(intent, fps),
+        Stage::Action(_) | Stage::PressureControl(_) | Stage::Diagnosis(_) => {
+            control_of(intent, fps)
+        }
         Stage::Feature(factor) => {
             let mut best: Option<(ProtonSource, f64)> = None;
             for tool in &intent.tools {

@@ -52,6 +52,14 @@ fn plan_is_deterministic_and_never_pools_profiles() {
         s.stage,
         Stage::Screen | Stage::Pilot | Stage::Confirm | Stage::Holdout
     )));
+    // The diagnosis cases are planned only when asked for.
+    intent.diagnosis_cases = true;
+    let cases = plan(&intent)
+        .unwrap()
+        .into_iter()
+        .filter(|s| matches!(s.stage, Stage::Diagnosis(_)))
+        .count();
+    assert_eq!(cases, 5);
 }
 
 #[test]
@@ -310,6 +318,7 @@ fn a_small_budget_defers_what_it_cannot_afford_and_never_runs_an_orphan() {
             | Stage::MatchedCachyOs
             | Stage::Action(_)
             | Stage::PressureControl(_)
+            | Stage::Diagnosis(_)
             | Stage::Feature(_) => {
                 assert_eq!(*what, "blocked")
             }

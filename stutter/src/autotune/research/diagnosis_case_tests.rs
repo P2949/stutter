@@ -39,6 +39,7 @@ fn window(events: &[GuardEvent]) -> CaseWindow<'_> {
 
 fn bare() -> CaseSetup {
     CaseSetup {
+        attempt: 0,
         game_cpus: "0-7".into(),
         load: None,
     }
@@ -50,6 +51,7 @@ fn loaded(cpu: u32) -> CaseSetup {
             cpu,
         );
     CaseSetup {
+        attempt: 0,
         game_cpus: "0-7".into(),
         load: Some(load),
     }

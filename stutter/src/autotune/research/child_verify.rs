@@ -584,6 +584,19 @@ fn study_checks(
                 "the matched CachyOS study does not run under its own frozen rule"
             );
         }
+        Stage::Diagnosis(case) if decided.result == Some(StudyResult::Qualified) => {
+            let treatments = super::treatment::treatments_of(&child)?
+                .ok_or_else(|| anyhow::anyhow!("a diagnosis study has no treatment schedule"))?;
+            let processes = completed_processes(studies, name, uid);
+            super::oracle_cases::diagnosis_campaign::replay(
+                &dir,
+                uid,
+                case,
+                &processes,
+                &treatments,
+            )
+            .map_err(|reason| anyhow::anyhow!("{reason}"))?;
+        }
         Stage::Action(action) | Stage::PressureControl(action)
             if decided.result == Some(StudyResult::Qualified) =>
         {

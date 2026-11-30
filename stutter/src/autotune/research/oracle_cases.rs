@@ -212,6 +212,12 @@ pub struct Capture {
     pub diagnoses: Vec<DiagnosisRow>,
 }
 
+/// As `evaluate_study`, for the campaign's own directory under the study root, where the campaign writes its cases.
+pub fn evaluate_campaign(root: &Path, intent_sha256: &str) -> Result<Evaluation, &'static str> {
+    let name = intent_sha256.get(..16).ok_or("NoOracleCases")?;
+    evaluate_study(&root.join(name), intent_sha256)
+}
+
 /// Score the newest commitment against the newest capture, read-only and independently: both files are
 /// discovered strictly, the capture must be bound to this very commitment and campaign, every diagnosis dated
 /// after the commitment, and the cases must match one for one. `Err` carries why not.
@@ -250,6 +256,8 @@ pub fn evaluate_study(study: &Path, intent_sha256: &str) -> Result<Evaluation, &
     })
 }
 
+#[path = "diagnosis_campaign.rs"]
+pub(crate) mod diagnosis_campaign;
 #[path = "diagnosis_case.rs"]
 pub(crate) mod diagnosis_case;
 

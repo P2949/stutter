@@ -226,7 +226,7 @@ impl ResearchCoordinator {
                             .map_or(Err("ResidentObservationNotCollected"), |c| c.resident_summary())
                             .and_then(|()| {
                                 match self.study_dir.as_deref().map_or(Err("NoOracleCases"), |study| {
-                                    crate::autotune::research::oracle_cases::evaluate_study(
+                                    crate::autotune::research::oracle_cases::evaluate_campaign(
                                         study,
                                         &report.intent_sha256,
                                     )
@@ -368,7 +368,7 @@ impl ResearchCoordinator {
                     // The diagnosis oracle's own scored cases (frozen truth, captured output), or
                     // exactly why there are none.
                     "diagnosis_oracle": match self.study_dir.as_deref().map_or(Err("NoOracleCases"), |study| {
-                        crate::autotune::research::oracle_cases::evaluate_study(
+                        crate::autotune::research::oracle_cases::evaluate_campaign(
                             study,
                             &report.intent_sha256,
                         )

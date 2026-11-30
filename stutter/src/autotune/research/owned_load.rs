@@ -195,6 +195,22 @@ impl OwnedLoad {
         })
     }
 
+    /// One worker of this program writing to `file`, which must not exist yet; the caller removes it after the stop.
+    pub fn start_io(file: &Path, max_seconds: u64, now_unix: u64) -> Result<Self, &'static str> {
+        let program = std::env::current_exe().map_err(|_| "OwnedLoadProgramUnknown")?;
+        Self::start_with(1, max_seconds, now_unix, &|seconds, parent| {
+            let mut command = Command::new(&program);
+            command
+                .args(["research", "load-worker", "--seconds"])
+                .arg(seconds.to_string())
+                .arg("--parent")
+                .arg(parent.to_string())
+                .arg("--io-file")
+                .arg(file);
+            command
+        })
+    }
+
     /// As `start`, with the caller's own worker command.
     pub fn start_with(
         workers: usize,

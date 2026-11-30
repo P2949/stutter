@@ -523,6 +523,9 @@ pub struct ResearchIntentV1 {
     /// Only on the intent of the `Init` child study: its attempts initialize a prefix and measure nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub initialization: bool,
+    /// Plan the P6 diagnosis cases, which run the campaign's own load and writer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub diagnosis_cases: bool,
     /// The one long work unit the operator authorized (CP-LONG, PLAN section 7), frozen with the intent so
     /// that what a long session must have played can be checked offline. Requires `long_attempt_seconds`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -593,10 +596,7 @@ impl ResearchIntentV1 {
             );
         }
         if let Some(spec) = self.treatment {
-            let authorized = match spec {
-                TreatmentSpec::Factor(factor) => self.factors.contains(&factor),
-                TreatmentSpec::Action(action) => self.actions.contains(&action),
-            };
+            let authorized = spec.authorized_by(self);
             anyhow::ensure!(
                 self.child_study_sha256.is_some()
                     && self.confirmation_rule.is_none()

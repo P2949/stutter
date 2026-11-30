@@ -81,6 +81,8 @@ impl DiagnosisCase {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CaseSetup {
+    /// The treated attempt that had the condition.
+    pub attempt: u32,
     pub game_cpus: String,
     pub load: Option<LoadRecord>,
 }
