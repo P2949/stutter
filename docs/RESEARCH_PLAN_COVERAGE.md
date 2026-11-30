@@ -399,3 +399,6 @@ accepted.
   switched; `validate full` not run; `childFunnel` is not enabled in the host configuration.
 - Not done in section 6: one composed campaign driven through `AutotuneRuntime::on_event` (a single-event path test
   exists for the settlement request and diagnosis capture).
+- An archived transaction's states must only move forward (planned to reverted); stamps and identity alone used to
+  accept a history that went back. Eviction from the in-memory archive drops whole transactions, and a receipt without
+  its records does not qualify.

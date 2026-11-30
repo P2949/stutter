@@ -30,6 +30,23 @@ fn names_process(identity: &str, pid: u64, start_ticks: u64) -> bool {
     identity == prefix || identity.starts_with(&format!("{prefix}:"))
 }
 
+/// Where a state stands in a transaction's one direction of travel; `None` for a state no transaction passes through.
+fn rank(state: ControllerJournalState) -> Option<u8> {
+    use ControllerJournalState as S;
+    match state {
+        S::Planned => Some(0),
+        S::Preflighted => Some(1),
+        S::Applying => Some(2),
+        S::Applied => Some(3),
+        S::Verifying => Some(4),
+        S::Measuring => Some(5),
+        S::Keeping => Some(6),
+        S::Reverting => Some(7),
+        S::Reverted => Some(8),
+        S::Clean | S::Faulted => None,
+    }
+}
+
 /// A tested transaction was written `applying` first (before anything was changed) and `measuring` before its end: a
 /// history without them is not the record of an experiment. Every earlier state is of the same action, process and token
 /// as the last, none faulted, none followed a verified end, and their stamps never go back.
@@ -44,6 +61,7 @@ fn consistent(
             .iter()
             .any(|record| record.state == ControllerJournalState::Measuring);
     let mut updated = 0u128;
+    let mut reached = 0u8;
     for (index, record) in own.iter().enumerate() {
         if record.fault_reason.is_some() || record.state == ControllerJournalState::Faulted {
             return Err("ControllerJournalNotRestored");
@@ -63,6 +81,11 @@ fn consistent(
                 .rollback_token
                 .as_ref()
                 .is_none_or(|token| Some(token) == last.rollback_token.as_ref());
+        // A transaction never goes back: no measuring after it began reverting, no keeping before it was applying.
+        let Some(position) = rank(record.state).filter(|position| *position >= reached) else {
+            return Err("ControllerJournalHistoryInconsistent");
+        };
+        reached = position;
         let stamp = record.updated_unix_nanos.unwrap_or(updated);
         if !same || stamp < updated {
             return Err("ControllerJournalHistoryInconsistent");
