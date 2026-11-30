@@ -352,9 +352,8 @@ impl DriverStudyAttempts {
                         && receipt["snapshots"].as_u64().unwrap_or(0) > 0
                 })
             });
-            // Without the optional frame provider the renderer is still authenticated by what the attempt itself proves: its
-            // native benchmark completed for this very process and the runtime the game mapped is the arm's own installation
-            // (the observation's GPU samples are checked separately for the floor).
+            // Without the optional frame provider the renderer is still authenticated by what the attempt itself proves: the
+            // runtime this very process mapped is the arm's own (the GPU it used is checked from the window's samples).
             let bound = bound || renderer_authenticated_natively(evidence.get(&process.slot));
             // The observation covers the part of the window inside the attempt.
             let clamped = AttemptResident {
@@ -481,14 +480,22 @@ pub(crate) fn latency_document(
     Some(bytes)
 }
 
-/// Whether an attempt's native result authenticates the renderer without the frame provider: the benchmark completed for
-/// the attempt's own process and the loaded runtime is the arm's own installation. A long session has no native result.
+/// Whether an attempt's own result authenticates the renderer without the frame provider: for a benchmark, it completed
+/// for the attempt's process with the arm's own installation loaded; for a long session, what the game had mapped when the
+/// route completed was that installation's complete runtime. Which GPU it rendered on is the observed window's to show
+/// (one render node the game held open, with one adapter behind it).
 pub(crate) fn renderer_authenticated_natively(
     evidence: Option<&super::super::report::AttemptEvidenceV1>,
 ) -> bool {
-    evidence
-        .and_then(|item| item.native_completion.as_deref())
-        .is_some_and(|native| {
+    evidence.is_some_and(|item| {
+        let native = item.native_completion.as_deref().is_some_and(|native| {
             native.runtime_binding == Some(super::super::loaded_runtime::RuntimeBinding::Matched)
-        })
+        });
+        let long = item
+            .long_session
+            .as_ref()
+            .and_then(|session| session.runtime.as_ref())
+            .is_some_and(super::super::loaded_runtime::RuntimeWitness::matched);
+        native || long
+    })
 }

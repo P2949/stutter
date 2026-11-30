@@ -363,3 +363,27 @@ fn aborting_the_study_stops_a_running_load() {
         assert!(rig.attempts.pressure.finished.is_none());
     }
 }
+
+/// A long attempt shows its renderer by the complete runtime its game had mapped, never by a partial or absent one.
+#[test]
+fn a_long_sessions_matched_runtime_authenticates_its_renderer() {
+    use crate::autotune::research::loaded_runtime::{RuntimeBinding, RuntimeWitness};
+    let rig = rig();
+    let (_dir, evidence) = sealed_study(&rig);
+    let with = |runtime: Option<RuntimeWitness>| {
+        let mut item = evidence[&1].clone();
+        item.long_session.as_mut().unwrap().runtime = runtime;
+        item
+    };
+    let bound = |item: &AttemptEvidenceV1| {
+        super::super::resident::renderer_authenticated_natively(Some(item))
+    };
+    assert!(bound(&with(Some(RuntimeWitness::fixture_matched()))));
+    let mut other = RuntimeWitness::fixture_matched();
+    other.binding = RuntimeBinding::Mismatched;
+    let mut partial = RuntimeWitness::fixture_matched();
+    partial.runtime.vkd3d_loaded = false;
+    for runtime in [None, Some(other), Some(partial)] {
+        assert!(!bound(&with(runtime)));
+    }
+}

@@ -302,3 +302,5 @@ accepted.
   not an independent backup.
 - Action effect: the latency result carries the mean paired P99 change with its 95% interval (all pairs or none),
   descriptive beside the production decision.
+- Long-session renderer: without the optional frame source, a long attempt is authenticated by its own matched, complete
+  mapped runtime beside the window's one held-open render node and adapter. Unconfirmed on a real run.
