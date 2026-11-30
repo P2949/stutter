@@ -80,36 +80,43 @@ impl<H: AttemptHost, D: LongSessionDriver> LongAttemptHost<H, D> {
                 Progress::Running
             }
             StopStep::Unsettled => Self::unverified(),
-            StopStep::Settled => match outcome {
-                Outcome::Fail(class, code) => Progress::Failed { class, code },
-                Outcome::Done {
-                    record,
-                    unit,
-                    window,
-                    index,
-                } => {
-                    // Only a proven settlement lets the host attest the record as settled before it is verified.
-                    let mut record = record;
-                    record.settled = true;
-                    if let Err(code) = verify(&record, &unit, window) {
-                        return Progress::Failed {
-                            class: FailureClass::Integrity,
-                            code: code.into(),
-                        };
-                    }
-                    Progress::Finished {
-                        evidence: AttemptEvidenceV1 {
-                            thermal: None,
-                            schema_version: 1,
-                            slot_index: index,
-                            // No FPS exists: the record is the evidence, this only has to be a valid placeholder.
-                            average_fps: 1.0,
-                            native_completion: None,
-                            long_session: Some(record),
-                        },
-                    }
+            StopStep::Settled => {
+                self.driver.retire();
+                self.settled_outcome(outcome)
+            }
+        }
+    }
+
+    fn settled_outcome(&mut self, outcome: Outcome) -> Progress {
+        match outcome {
+            Outcome::Fail(class, code) => Progress::Failed { class, code },
+            Outcome::Done {
+                record,
+                unit,
+                window,
+                index,
+            } => {
+                // Only a proven settlement lets the host attest the record as settled before it is verified.
+                let mut record = record;
+                record.settled = true;
+                if let Err(code) = verify(&record, &unit, window) {
+                    return Progress::Failed {
+                        class: FailureClass::Integrity,
+                        code: code.into(),
+                    };
                 }
-            },
+                Progress::Finished {
+                    evidence: AttemptEvidenceV1 {
+                        thermal: None,
+                        schema_version: 1,
+                        slot_index: index,
+                        // No FPS exists: the record is the evidence, this only has to be a valid placeholder.
+                        average_fps: 1.0,
+                        native_completion: None,
+                        long_session: Some(record),
+                    },
+                }
+            }
         }
     }
 
@@ -171,6 +178,11 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
         // A session that could never be played is refused before Steam is asked for the game.
         if let Some((unit, _)) = &long {
             self.driver.check(unit).map_err(|code| LaunchFailure {
+                class: FailureClass::Environment,
+                code,
+            })?;
+            // Whatever the game is launched into must be up before it is.
+            self.driver.prepare().map_err(|code| LaunchFailure {
                 class: FailureClass::Environment,
                 code,
             })?;
@@ -249,6 +261,10 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
         self.session = None;
         let session = self.driver.abort();
         let process = self.inner.abort();
+        // The session is taken down only once the game is gone: it is the game's display.
+        if process.is_ok() {
+            self.driver.retire();
+        }
         session.and(process)
     }
 
@@ -264,6 +280,9 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
         self.session = None;
         let session = self.driver.abort();
         let process = self.inner.abort_step();
+        if process == super::steam_host::StopStep::Settled {
+            self.driver.retire();
+        }
         if session.is_err() {
             return super::steam_host::StopStep::Unsettled;
         }

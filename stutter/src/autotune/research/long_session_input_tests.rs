@@ -602,3 +602,92 @@ fn a_focus_probe_that_names_no_complete_compositor_or_two_is_an_invalid_session_
     both["hyprctl"] = "/bin/sh".into();
     assert!(!accepted(both));
 }
+
+/// A provider that owns exactly the processes the test says it does, and records that it was started and stopped.
+struct Provided {
+    owns_helper: bool,
+    calls: Arc<std::sync::Mutex<Vec<&'static str>>>,
+}
+
+impl crate::autotune::research::route_driver::session_provider::SessionProvider for Provided {
+    fn start(&mut self) -> Result<(), &'static str> {
+        self.calls.lock().unwrap().push("start");
+        Ok(())
+    }
+    fn owns(&mut self, _pid: u32) -> bool {
+        self.owns_helper
+    }
+    fn stop(&mut self) {
+        self.calls.lock().unwrap().push("stop");
+    }
+}
+
+/// With a campaign-run session the input goes only to a helper that session owns, the session is brought up when
+/// prepared and taken down only when retired.
+#[test]
+fn a_campaign_run_session_refuses_a_helper_it_does_not_own_and_ends_only_when_retired() {
+    for owns_helper in [false, true] {
+        let rig = Rig::new();
+        let helper = rig.helper();
+        let clock = Arc::new(AtomicU64::new(100));
+        let calls: Arc<std::sync::Mutex<Vec<&'static str>>> = Default::default();
+        let config = rig.config(|_| {});
+        let loaded = load(&config, uid()).unwrap();
+        let input = loaded
+            .input
+            .with_logind_dir(logind(&config, "seat7"))
+            .with_session(Box::new(Provided {
+                owns_helper,
+                calls: calls.clone(),
+            }));
+        let ticks = clock.clone();
+        let mut driver = RouteDriver::new(
+            input,
+            loaded.route,
+            Box::new(move || ticks.load(Ordering::SeqCst)),
+        )
+        .with_save_dir(loaded.save_dir);
+        let (mut child, process) = game(&OWN_SEAT);
+        rig.focus(process.pid.as_u32());
+        driver.prepare().unwrap();
+        driver.start(&unit_for(&driver)).unwrap();
+        driver.observe_process(Some(process));
+        let progress = driver.poll();
+        if owns_helper {
+            assert!(matches!(progress, LongProgress::Running), "{progress:?}");
+        } else {
+            assert!(
+                matches!(progress, LongProgress::Failed("LongSessionHelperNotOwned")),
+                "{progress:?}"
+            );
+        }
+        assert!(driver.abort().is_ok());
+        assert_eq!(
+            *calls.lock().unwrap(),
+            ["start"],
+            "stopping input ends no session"
+        );
+        driver.retire();
+        assert_eq!(*calls.lock().unwrap(), ["start", "stop"]);
+        drop(driver);
+        let _ = helper.join();
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+#[test]
+fn a_session_file_naming_its_processes_must_name_absolute_programs() {
+    let rig = Rig::new();
+    let relative = rig.config(|value| {
+        value["owned_processes"] = serde_json::json!([{ "argv": ["compositor"] }]);
+    });
+    assert_eq!(
+        load(&relative, uid()).err(),
+        Some("LongSessionConfigInvalid")
+    );
+    let named = rig.config(|value| {
+        value["owned_processes"] = serde_json::json!([{ "argv": ["/usr/bin/true"] }]);
+    });
+    assert!(load(&named, uid()).is_ok(), "loading starts nothing");
+}

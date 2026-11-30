@@ -1,0 +1,267 @@
+//! The processes of an isolated session that the campaign itself runs: the compositor, the input helper, whatever the
+//! operator's private session file names. The campaign does not choose them; it owns their lifetime. They are started
+//! before the game is launched into the session, stopped only once the game is proven gone, and the input is refused
+//! unless the helper it reaches is one of them. The controller unit's own cgroup kill covers the campaign dying.
+
+use std::{
+    os::unix::process::CommandExt,
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    time::{Duration, Instant},
+};
+
+use crate::autotune::research::scripted_input::seat_socket_sink::trusted_helper;
+
+/// The most processes one session names.
+pub const MAX_PROCESSES: usize = 4;
+/// How long a process has to create the path it is waited on for.
+const READY_WITHIN: Duration = Duration::from_secs(10);
+
+/// One process of the session: its executable and arguments, and the path whose appearance means it is ready.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnedProcess {
+    pub argv: Vec<String>,
+    #[serde(default)]
+    pub wait_for: Option<PathBuf>,
+}
+
+/// Who runs the session's processes. Tests supply their own.
+pub trait SessionProvider: Send {
+    /// Bring the session up, if it is not already.
+    fn start(&mut self) -> Result<(), &'static str>;
+    /// Whether `pid` is a running process of the session this provider started.
+    fn owns(&mut self, pid: u32) -> bool;
+    fn stop(&mut self);
+}
+
+/// The session's processes as owned children.
+pub struct CommandSession {
+    processes: Vec<OwnedProcess>,
+    uid: u32,
+    children: Vec<Child>,
+}
+
+impl CommandSession {
+    /// `Err` for an empty or oversized list, a command without an absolute executable, or a path that is not absolute.
+    pub fn new(processes: Vec<OwnedProcess>, uid: u32) -> Result<Self, &'static str> {
+        let valid = |process: &OwnedProcess| {
+            process
+                .argv
+                .first()
+                .is_some_and(|program| std::path::Path::new(program).is_absolute())
+                && process
+                    .wait_for
+                    .as_ref()
+                    .is_none_or(|path| path.is_absolute())
+        };
+        if processes.is_empty() || processes.len() > MAX_PROCESSES || !processes.iter().all(valid) {
+            return Err("LongSessionConfigInvalid");
+        }
+        Ok(Self {
+            processes,
+            uid,
+            children: Vec::new(),
+        })
+    }
+
+    fn all_running(&mut self) -> bool {
+        self.children.len() == self.processes.len()
+            && self
+                .children
+                .iter_mut()
+                .all(|child| matches!(child.try_wait(), Ok(None)))
+    }
+
+    fn bring_up(&mut self) -> Result<(), &'static str> {
+        for process in self.processes.clone() {
+            const FAILED: &str = "LongSessionOwnedProcessDidNotStart";
+            let program = PathBuf::from(process.argv.first().ok_or(FAILED)?);
+            trusted_helper(&program, self.uid)?;
+            // A ready path left from before would say nothing about this start.
+            if process.wait_for.as_ref().is_some_and(|path| path.exists()) {
+                return Err("LongSessionReadyPathAlreadyThere");
+            }
+            let child = Command::new(&program)
+                .args(&process.argv[1..])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .process_group(0)
+                .spawn()
+                .map_err(|_| FAILED)?;
+            self.children.push(child);
+            let Some(ready) = &process.wait_for else {
+                continue;
+            };
+            let began = Instant::now();
+            while !ready.exists() {
+                let alive = self
+                    .children
+                    .last_mut()
+                    .is_some_and(|child| matches!(child.try_wait(), Ok(None)));
+                if !alive || began.elapsed() > READY_WITHIN {
+                    return Err(FAILED);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl SessionProvider for CommandSession {
+    fn start(&mut self) -> Result<(), &'static str> {
+        if self.all_running() {
+            return Ok(());
+        }
+        self.stop();
+        self.bring_up().inspect_err(|_| self.stop())
+    }
+
+    fn owns(&mut self, pid: u32) -> bool {
+        self.children
+            .iter_mut()
+            .any(|child| child.id() == pid && matches!(child.try_wait(), Ok(None)))
+    }
+
+    /// Last started, first stopped. Each process leads its own group, so what it forked ends with it; it is reaped, and
+    /// the ready path it made is removed.
+    fn stop(&mut self) {
+        while let Some(mut child) = self.children.pop() {
+            // Before the reap: until then the leader's number cannot name another group.
+            let _ = crate::syscall::signal_process_group(child.id(), libc::SIGKILL);
+            let _ = child.kill();
+            let _ = child.wait();
+            if let Some(ready) = self
+                .processes
+                .get(self.children.len())
+                .and_then(|process| process.wait_for.as_ref())
+            {
+                let _ = std::fs::remove_file(ready);
+            }
+        }
+    }
+}
+
+impl Drop for CommandSession {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    fn script(dir: &std::path::Path, name: &str, body: &str) -> String {
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        path.to_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn the_sessions_processes_start_in_order_are_owned_and_all_end_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, second) = (dir.path().join("compositor"), dir.path().join("socket"));
+        let process = |name: &str, ready: &std::path::Path| OwnedProcess {
+            argv: vec![script(
+                dir.path(),
+                name,
+                &format!(": > {}\nexec sleep 30", ready.display()),
+            )],
+            wait_for: Some(ready.to_path_buf()),
+        };
+        let uid = crate::syscall::geteuid();
+        let mut session = CommandSession::new(
+            vec![
+                process("compositor.sh", &first),
+                process("helper.sh", &second),
+            ],
+            uid,
+        )
+        .unwrap();
+        assert!(!session.owns(std::process::id()));
+        session.start().unwrap();
+        let pids: Vec<u32> = session.children.iter().map(Child::id).collect();
+        assert!(pids.iter().all(|&pid| session.owns(pid)));
+        assert!(!session.owns(std::process::id()));
+        // Starting a running session starts nothing more.
+        session.start().unwrap();
+        assert_eq!(session.children.len(), 2);
+        session.stop();
+        assert!(!first.exists() && !second.exists());
+        assert!(
+            pids.iter()
+                .all(|pid| !std::path::Path::new(&format!("/proc/{pid}")).exists()),
+            "reaped"
+        );
+    }
+
+    #[test]
+    fn what_a_session_process_forked_ends_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (noted, ready) = (dir.path().join("forked"), dir.path().join("ready"));
+        let body = format!(
+            "sleep 30 &\necho $! > {}\n: > {}\nexec sleep 30",
+            noted.display(),
+            ready.display()
+        );
+        let mut session = CommandSession::new(
+            vec![OwnedProcess {
+                argv: vec![script(dir.path(), "forks.sh", &body)],
+                wait_for: Some(ready),
+            }],
+            crate::syscall::geteuid(),
+        )
+        .unwrap();
+        session.start().unwrap();
+        let forked: u32 = std::fs::read_to_string(&noted)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // Gone, or a zombie its new parent has yet to reap.
+        let running = || {
+            std::fs::read_to_string(format!("/proc/{forked}/stat")).is_ok_and(|stat| {
+                stat.rsplit_once(')')
+                    .is_some_and(|(_, rest)| !rest.trim_start().starts_with('Z'))
+            })
+        };
+        assert!(running());
+        session.stop();
+        let began = Instant::now();
+        while running() && began.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!running(), "the forked process outlived the session");
+    }
+
+    #[test]
+    fn a_process_that_never_gets_ready_leaves_nothing_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let uid = crate::syscall::geteuid();
+        let mut session = CommandSession::new(
+            vec![OwnedProcess {
+                argv: vec![script(dir.path(), "dies.sh", "exit 1")],
+                wait_for: Some(dir.path().join("never")),
+            }],
+            uid,
+        )
+        .unwrap();
+        assert_eq!(session.start(), Err("LongSessionOwnedProcessDidNotStart"));
+        assert!(session.children.is_empty());
+        for bad in [
+            Vec::new(),
+            vec![OwnedProcess {
+                argv: vec!["relative".into()],
+                wait_for: None,
+            }],
+        ] {
+            assert!(CommandSession::new(bad, uid).is_err());
+        }
+    }
+}

@@ -388,8 +388,8 @@ accepted.
 ## Twenty-third audit, section 3 (in part)
 
 - One 2 s deadline now covers all acknowledgements of an input write (it was per transition). Writes are still waited
-  for on the route tick, which runs off the monitor loop. Not done in section 3: a campaign-owned isolated session,
-  helper and device with injected providers; binding them to the session; monotonic phase timestamps and delivery
+  for on the route tick, which runs off the monitor loop. Not done in section 3 here: a campaign-run session (since
+  added, see below); monotonic phase timestamps and delivery
   receipts; the loaded save or scene.
 
 ## Twenty-third audit, section 6 (in part)
@@ -430,7 +430,9 @@ accepted.
 - Each ended attempt's resident window and raw events are written as their archive chunks while the study still runs
   (when the next tick sees it ended); the manifest is published only with the whole study, which writes the same bytes
   again. After a daemon crash the chunks remain on disk, but no reader uses them and the windows still count as lost.
-  Not done: releasing the windows from memory once written, and streaming within an attempt.
+- Once an ended attempt's chunks are on disk, its raw events are released from memory; sealing reads them back from
+  those chunks and keeps the same bytes, and a chunk that cannot be read back leaves the study unwritten. Not done:
+  releasing the window records themselves, and streaming within an attempt.
 
 ## Twenty-third audit, section 4: owner-policy values
 
@@ -472,3 +474,11 @@ accepted.
   raw events, apart from the session that runs the load. The control binds only if every worker was read at least twice
   inside the loaded stretch, on its CPU, with CPU time growing. The sampler is a thread of the same daemon, not a
   separate process.
+
+## Twenty-third audit, section 3: a campaign-run session
+
+- The private session file may name the isolated session's processes (compositor, helper, at most four). The campaign
+  starts them before the game is launched, waits for each one's ready path, refuses an input helper that is not one of
+  them, and stops them (each with its process group) only after the game is proven gone. Which compositor, input device and launch route to use stays
+  the operator's. Not done: the campaign does not change how Steam launches the game, so the game must still be
+  configured to start in that session; an input device is whatever the helper creates; no physical run.

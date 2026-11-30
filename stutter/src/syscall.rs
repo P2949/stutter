@@ -349,6 +349,20 @@ pub fn send_signal(pid: u32, signal: i32) -> io::Result<()> {
     }
 }
 
+/// Sends `signal` to every process of the group `leader` leads. For a group this process itself created.
+pub fn signal_process_group(leader: u32, signal: i32) -> io::Result<()> {
+    let leader = libc::pid_t::try_from(leader)
+        .ok()
+        .filter(|&leader| leader > 1)
+        .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
+    // SAFETY: plain kill(2) to one process group, whose number is above 1.
+    if unsafe { libc::kill(-leader, signal) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
 /// Opens a pidfd for `pid`. The descriptor refers to that process only: if the process exits and
 /// its number is reused, signals through the descriptor fail instead of reaching the new owner.
 pub fn pidfd_open(pid: u32) -> io::Result<std::os::fd::OwnedFd> {

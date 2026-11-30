@@ -79,6 +79,9 @@ struct SessionFile {
     /// How to ask the isolated session's Sway-protocol compositor which window has focus; absent means focus is not checked.
     #[serde(default)]
     focus_probe: Option<FocusProbeFile>,
+    /// The processes of the isolated session the campaign itself runs, in start order; absent means they already run.
+    #[serde(default)]
+    owned_processes: Vec<super::session_provider::OwnedProcess>,
 }
 
 #[derive(Deserialize)]
@@ -212,6 +215,15 @@ pub fn load(path: &Path, uid: u32) -> Result<Loaded, &'static str> {
         None => None,
         Some(file) => Some(file.probe().ok_or("LongSessionConfigInvalid")?),
     };
+    let session = if parsed.owned_processes.is_empty() {
+        None
+    } else {
+        Some(Box::new(super::session_provider::CommandSession::new(
+            parsed.owned_processes,
+            uid,
+        )?)
+            as Box<dyn super::session_provider::SessionProvider>)
+    };
     let live = LiveSession {
         wayland_display: parsed.live.wayland_display,
         x_display: parsed.live.x_display,
@@ -228,6 +240,7 @@ pub fn load(path: &Path, uid: u32) -> Result<Loaded, &'static str> {
                 crate::autotune::research::scripted_input::isolated_seat::LOGIND_SESSIONS,
             ),
             uid,
+            session,
             focus_probe,
             game_pid: None,
             inner: None,
@@ -288,6 +301,8 @@ pub struct SessionInput {
     uid: u32,
     /// How to ask the isolated session's compositor which window has focus, when the operator named one.
     focus_probe: Option<Probe>,
+    /// Runs the session's processes, when the campaign owns them.
+    session: Option<Box<dyn super::session_provider::SessionProvider>>,
     /// The attested game process, once bound.
     game_pid: Option<u32>,
     inner: Option<ScriptedInput<IsolatedSink<SeatSocketSink>>>,
@@ -316,6 +331,16 @@ fn game_environment(process: SessionProcess) -> Result<Vec<u8>, &'static str> {
 }
 
 impl SessionInput {
+    /// Replace who runs the session's processes.
+    #[cfg(test)]
+    pub(crate) fn with_session(
+        mut self,
+        session: Box<dyn super::session_provider::SessionProvider>,
+    ) -> Self {
+        self.session = Some(session);
+        self
+    }
+
     /// Which compositor the focus check asks ('none' when the session file names no probe).
     fn focus_kind(&self) -> &'static str {
         match self.focus_probe {
@@ -370,6 +395,12 @@ impl RouteInput for SessionInput {
         let seat = attest_confirmed(&environ, &self.live, &self.logind_dir, self.uid)?;
         let mut sink = SeatSocketSink::connect(&self.helper_socket, self.uid, seat.display())?;
         sink.require_helper(&self.helper_executable, self.uid)?;
+        // A campaign-run session's input goes only to a helper the campaign itself started.
+        if let Some(session) = self.session.as_mut()
+            && !sink.helper_pid().is_some_and(|pid| session.owns(pid))
+        {
+            return Err("LongSessionHelperNotOwned");
+        }
         let sink = IsolatedSink::new(sink, &seat)?;
         self.game_pid = Some(process.pid.as_u32());
         self.inner = Some(ScriptedInput::new(sink, self.script.clone()));
@@ -378,6 +409,20 @@ impl RouteInput for SessionInput {
 
     fn script_sha256(&self) -> String {
         self.script_sha256.clone()
+    }
+
+    fn prepare(&mut self) -> Result<(), &'static str> {
+        self.session
+            .as_mut()
+            .map_or(Ok(()), |session| session.start())
+    }
+
+    fn retire(&mut self) {
+        self.stop();
+        self.inner = None;
+        if let Some(session) = self.session.as_mut() {
+            session.stop();
+        }
     }
 
     fn begin_phase(&mut self, phase: &str) -> Result<(), &'static str> {

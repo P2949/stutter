@@ -47,6 +47,12 @@ pub trait RouteInput: Send {
     fn receipt(&self) -> Result<Option<super::long_receipt::InputReceipt>, &'static str> {
         Ok(None)
     }
+    /// Bring up the session the game is to be launched into, before the launch.
+    fn prepare(&mut self) -> Result<(), &'static str> {
+        Ok(())
+    }
+    /// The game is proven gone: take the session down.
+    fn retire(&mut self) {}
     /// The route is over or abandoned: stop sending anything.
     fn stop(&mut self);
     /// The game process the host attested for this session: an input that must prove where it sends (the seat the game
@@ -184,6 +190,14 @@ impl<I: RouteInput> RouteDriver<I> {
 }
 
 impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
+    fn prepare(&mut self) -> Result<(), &'static str> {
+        self.input.prepare()
+    }
+
+    fn retire(&mut self) {
+        self.input.retire();
+    }
+
     fn observe_process(&mut self, process: Option<SessionProcess>) {
         self.observed = process;
     }
@@ -329,6 +343,8 @@ pub(crate) mod save_identity;
 /// The production composition: the isolated-session route driver built from the operator's session file.
 #[path = "long_session_input.rs"]
 pub(crate) mod long_session_input;
+#[path = "session_provider.rs"]
+pub(crate) mod session_provider;
 
 #[cfg(test)]
 #[path = "route_driver_tests.rs"]

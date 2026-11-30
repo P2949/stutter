@@ -91,12 +91,24 @@ pub trait LongSessionDriver {
     fn observe_process(&mut self, _process: Option<SessionProcess>) {}
     /// Whether this driver could play `unit` at all, decided from what exists before anything is launched.
     fn check(&mut self, unit: &LongWorkUnit) -> Result<(), &'static str>;
+    /// Bring up whatever the game must be launched into, before it is launched.
+    fn prepare(&mut self) -> Result<(), &'static str> {
+        Ok(())
+    }
+    /// Take it down again, once the game is proven gone.
+    fn retire(&mut self) {}
     fn start(&mut self, unit: &LongWorkUnit) -> Result<(), &'static str>;
     fn poll(&mut self) -> LongProgress;
     fn abort(&mut self) -> anyhow::Result<()>;
 }
 
 impl<D: LongSessionDriver + ?Sized> LongSessionDriver for Box<D> {
+    fn prepare(&mut self) -> Result<(), &'static str> {
+        (**self).prepare()
+    }
+    fn retire(&mut self) {
+        (**self).retire();
+    }
     fn observe_process(&mut self, process: Option<SessionProcess>) {
         (**self).observe_process(process);
     }

@@ -169,6 +169,11 @@ impl SeatSocketSink {
 }
 
 impl SeatSocketSink {
+    /// The verified helper's pid.
+    pub fn helper_pid(&self) -> Option<u32> {
+        self.helper.as_ref().map(|helper| helper.0)
+    }
+
     /// The process at the other end must be running `helper`, the very file: a private regular file of the user or root
     /// that nobody else can write, and the same inode the peer executes. The same user is not the same program.
     pub fn require_helper(&mut self, helper: &Path, expected_uid: u32) -> Result<(), &'static str> {
