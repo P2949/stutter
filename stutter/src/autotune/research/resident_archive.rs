@@ -61,14 +61,22 @@ fn publish(dir: &File, name: &str, uid: u32, bytes: &[u8], max: u64) -> anyhow::
 
 /// The files `rows` would be stored as: each chunk, then the manifest. Nothing is written.
 pub fn encode(manifest: &str, rows: &[Value]) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
+    let rows = rows
+        .iter()
+        .map(serde_json::to_vec)
+        .collect::<Result<Vec<_>, _>>()?;
+    encode_chunks(manifest, rows)
+}
+
+/// As `encode`, for rows already serialized: a chunk written earlier keeps its very bytes.
+pub fn encode_chunks(manifest: &str, rows: Vec<Vec<u8>>) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
     anyhow::ensure!(
         rows.len() <= MAX_CHUNKS,
         "too many attempts for one archive"
     );
     let mut files = Vec::with_capacity(rows.len() + 1);
     let mut chunks = Vec::with_capacity(rows.len());
-    for (index, row) in rows.iter().enumerate() {
-        let bytes = serde_json::to_vec(row)?;
+    for (index, bytes) in rows.into_iter().enumerate() {
         anyhow::ensure!(
             bytes.len() as u64 <= MAX_CHUNK_BYTES,
             "one attempt's evidence exceeds the chunk bound"

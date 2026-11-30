@@ -328,11 +328,20 @@ impl DriverStudyAttempts {
             let mut chunks = archive::encode(WINDOWS_FILE, &rows)?;
             chunks.pop();
             files.extend(chunks);
+            // A chunk already written stands as it is: its window's events may no longer be in memory.
+            files.retain(|(name, _)| {
+                crate::syscall::openat_nofollow(std::os::fd::AsFd::as_fd(&dir), name).is_err()
+            });
             super::super::campaign_budget::ensure_room(&studies, &dir, &self.parent, &files)?;
             archive::write(&dir, self.parent.uid, &files)
         })();
-        if let Err(error) = stored {
-            log::warn!("resident chunks not written yet: {error:#}");
+        match stored {
+            Ok(()) => {
+                if let Ok(mut observer) = resident.lock() {
+                    observer.release_events(windows.len());
+                }
+            }
+            Err(error) => log::warn!("resident chunks not written yet: {error:#}"),
         }
     }
 
@@ -352,16 +361,36 @@ impl DriverStudyAttempts {
         if windows.is_empty() {
             return Ok(windows);
         }
-        use super::super::resident_observer::{WINDOWS_FILE, archive, guard_events, window_record};
+        use super::super::{
+            report_store::read_private_bounded,
+            resident_observer::{WINDOWS_FILE, archive, guard_events, window_record},
+        };
         let studies = open_dir(&self.campaign, STUDIES_DIR)?;
         let dir = open_dir(&studies, dir_name(study))?;
         let uid = self.parent.uid;
         // The raw events behind the guard facts, then the windows: one bounded chunk per attempt and a digest manifest.
-        let events = guard_events::record(&windows);
-        let mut files = archive::encode(
-            guard_events::FILE,
-            events.as_array().map_or(&[][..], Vec::as_slice),
-        )?;
+        // Events released from memory are read back from their chunks, whose bytes the archive keeps.
+        let (mut windows, mut event_rows) = (windows, Vec::new());
+        for (index, window) in windows.iter_mut().enumerate() {
+            let written = window
+                .guard_events
+                .is_empty()
+                .then(|| {
+                    let name = archive::chunk_name(guard_events::FILE, index);
+                    read_private_bounded(&dir, &name, uid, archive::MAX_CHUNK_BYTES).ok()
+                })
+                .flatten();
+            let bytes = match written {
+                Some(bytes) => {
+                    let row: serde_json::Value = serde_json::from_slice(&bytes)?;
+                    window.guard_events = serde_json::from_value(row["events"].clone())?;
+                    bytes
+                }
+                None => serde_json::to_vec(&guard_events::record(std::slice::from_ref(window))[0])?,
+            };
+            event_rows.push(bytes);
+        }
+        let mut files = archive::encode_chunks(guard_events::FILE, event_rows)?;
         let rows: Vec<serde_json::Value> = windows.iter().map(window_record).collect();
         files.extend(archive::encode(WINDOWS_FILE, &rows)?);
         // The bytes are reserved in the campaign's evidence budget before any of them is written.

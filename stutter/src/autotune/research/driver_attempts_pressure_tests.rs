@@ -592,11 +592,34 @@ fn an_ended_attempts_window_is_written_before_the_study_is_sealed() {
     resident.lock().unwrap().arm(target(), Some(0), 1_000);
     attempts.stream_resident(&study);
     assert!(!first.exists(), "a running attempt is not written");
+    resident.lock().unwrap().observe_gpu_at(
+        &crate::recorder::GpuSample {
+            render_node: Some("renderD128".into()),
+            ..Default::default()
+        },
+        1_050,
+    );
     resident.lock().unwrap().end_attempt(1_100);
     attempts.stream_resident(&study);
+    assert!(
+        resident.lock().unwrap().finished()[0]
+            .guard_events
+            .is_empty(),
+        "written events are released from memory"
+    );
     let early = std::fs::read(&first).expect("written as soon as it ended");
     assert!(!dir.join(WINDOWS_FILE).exists(), "no manifest yet");
-    attempts.record_resident(&study).unwrap();
+    let windows = attempts.record_resident(&study).unwrap();
+    assert_eq!(
+        windows[0].guard_events.len(),
+        1,
+        "read back for the derivations"
+    );
     assert_eq!(std::fs::read(&first).unwrap(), early);
+    let events = archive::rows_for_test(
+        &dir,
+        crate::autotune::research::resident_observer::guard_events::FILE,
+    );
+    assert_eq!(events[0]["events"][0]["kind"], "gpu", "{events:?}");
     assert_eq!(archive::rows_for_test(&dir, WINDOWS_FILE).len(), 1);
 }

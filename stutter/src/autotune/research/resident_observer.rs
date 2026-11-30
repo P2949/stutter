@@ -491,6 +491,13 @@ impl ResidentObserver {
         &self.finished
     }
 
+    /// Let go of the raw events of the first `count` ended windows, once they are on disk.
+    pub fn release_events(&mut self, count: usize) {
+        for window in self.finished.iter_mut().take(count) {
+            window.guard_events = Vec::new();
+        }
+    }
+
     /// Drop exactly the first `count` windows, those a successful persistence covered.
     pub fn acknowledge(&mut self, count: usize) {
         let count = count.min(self.finished.len());
