@@ -383,7 +383,8 @@ accepted.
   claims when pairs are inconclusive; content-identity runtime comparison across attempts; the full journal state graph
   with eviction markers; export rotation cursors; owner-policy values. Source cuts, content identity and owner values
   were added later (sections below), as were the inconclusive-pair rule (next item), forward-only journal states and
-  opening the export's files as a pair. Generation numbers and eviction markers are still not recorded.
+  opening the export's files as a pair. Generation numbers and eviction markers were added later (last
+  section).
 - A latency Keep now needs every planned pair decided: with any unresolved or inconclusive pair the study is
   Inconclusive, and the counts and paired effect remain as description.
 
@@ -433,8 +434,8 @@ accepted.
   (when the next tick sees it ended); the manifest is published only with the whole study, which writes the same bytes
   again. After a daemon crash the chunks remain on disk, but no reader uses them and the windows still count as lost.
 - Once an ended attempt's chunks are on disk, its raw events are released from memory; sealing reads them back from
-  those chunks and keeps the same bytes, and a chunk that cannot be read back leaves the study unwritten. Not done:
-  releasing the window records themselves, and streaming within an attempt.
+  those chunks and keeps the same bytes, and a chunk that cannot be read back leaves the study unwritten. Epochs and
+  in-attempt batches were added later (last section).
 
 ## Twenty-third audit, section 4: owner-policy values
 
@@ -489,5 +490,21 @@ accepted.
 
 - The session clock was already monotonic (stated in unix seconds), but each phase recorded its planned boundaries.
   Each now also records when the input was told to begin it and when it was closed, in monotonic milliseconds since the
-  route started, and a record whose phases did not last their planned length to within one poll gap is refused. These
-  are not tied to the helper's acknowledgement times, which count from the helper's connection.
+  route started, and a record whose phases did not last their planned length to within one poll gap is refused. Acknowledgements
+  were tied to phases by count later (last section); their times still count from the helper's connection.
+
+## Twenty-third audit: the remaining offline items
+
+- An ended attempt's epochs leave memory with its raw events once its chunks are on disk, and are read back to seal.
+  A chunk already there must hold the very bytes about to be written: one left by another window (a crashed daemon's)
+  was previously read back as this study's.
+- A running attempt's raw events are also written in batches of 10,000 as they accumulate, and removed once the
+  attempt's own chunk holds them. No reader uses them; after a crash they are what remains. They stay in memory, since
+  the attempt's guard facts are made from them, and nothing smaller than a batch is written early.
+- A frame source whose owner numbers its instances (the managed MangoHud source: a new log is a new number) now shows
+  that number in the telemetry receipt, and a change is a source change even when no counter moved. Sources without a
+  number are still judged by identity and counters only.
+- The controller-journal archive remembers whose transactions it dropped to make room. A study whose history is short
+  keeps what is left in `controller-journal-evicted.json` and publishes no controller journal, so it does not qualify.
+- A bound helper's input receipt says how many acknowledgements there were at each phase's close, which places each
+  acknowledged transition in a phase.
