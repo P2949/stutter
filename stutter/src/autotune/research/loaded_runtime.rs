@@ -21,6 +21,21 @@ pub struct LoadedRuntime {
     pub proton_roots: Vec<String>,
     /// Digest of the sorted, de-duplicated mapped runtime files: each path with the device and inode its mapping names.
     pub runtime_paths_sha256: String,
+    /// Digest of each of those paths with the SHA-256 of the file mapped there, when every one could be read through
+    /// the process's own root and was still the file the mapping names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_content_sha256: Option<String>,
+}
+
+impl LoadedRuntime {
+    /// Whether two captures show the same runtime: by content when both have it (an identical file recreated is the
+    /// same, a file edited in place is not), by device and inode otherwise.
+    pub fn same_runtime(&self, other: &Self) -> bool {
+        match (&self.runtime_content_sha256, &other.runtime_content_sha256) {
+            (Some(mine), Some(theirs)) => mine == theirs,
+            _ => self.runtime_paths_sha256 == other.runtime_paths_sha256,
+        }
+    }
 }
 
 /// Whether the Proton roots the game really mapped are the frozen tool selected for the arm.
@@ -55,6 +70,7 @@ impl RuntimeWitness {
                 dxvk_loaded: false,
                 proton_roots: vec!["/tools/arm/files".into()],
                 runtime_paths_sha256: "a".repeat(64),
+                runtime_content_sha256: None,
             },
             binding: RuntimeBinding::Matched,
         }
@@ -98,6 +114,40 @@ impl LoadedRuntime {
     }
 }
 
+/// Whether a mapped path belongs to the Wine/Proton runtime, as `(wine, vkd3d, dxvk)`.
+fn runtime_kind(path: &str) -> (bool, bool, bool) {
+    let lower = path.to_ascii_lowercase();
+    (
+        lower.contains("/wine/") || lower.contains("/wine64") || lower.contains("ntdll"),
+        lower.contains("vkd3d"),
+        lower.contains("dxvk") || lower.contains("/dxvk/"),
+    )
+}
+
+/// The content digest of the runtime files `maps` names, `hash` giving the SHA-256 of the file a path and inode name.
+/// `None` when any of them cannot be hashed: a partial digest would compare as something it is not.
+pub fn content_digest(maps: &[u8], hash: impl Fn(&str, &str) -> Option<String>) -> Option<String> {
+    let mut files = std::collections::BTreeMap::new();
+    for line in std::str::from_utf8(maps).ok()?.lines() {
+        let Some(path) = line.splitn(6, ' ').nth(5).map(str::trim) else {
+            continue;
+        };
+        let (wine, vkd3d, dxvk) = runtime_kind(path);
+        if !path.starts_with('/') || !(wine || vkd3d || dxvk) {
+            continue;
+        }
+        if !files.contains_key(path) {
+            let inode = line.split_whitespace().nth(4)?;
+            files.insert(path.to_owned(), hash(path, inode)?);
+        }
+    }
+    let joined: String = files
+        .iter()
+        .map(|(path, hash)| format!("{path}\0{hash}\n"))
+        .collect();
+    (!files.is_empty()).then(|| stutter_core::hash::sha256_hex(joined.as_bytes()))
+}
+
 /// Summarize `/proc/<pid>/maps`: the file-backed mappings that belong to the Wine/Proton runtime.
 pub fn summarize(maps: &[u8]) -> anyhow::Result<LoadedRuntime> {
     let text = std::str::from_utf8(maps)?;
@@ -113,11 +163,7 @@ pub fn summarize(maps: &[u8]) -> anyhow::Result<LoadedRuntime> {
         if !path.starts_with('/') {
             continue;
         }
-        let lower = path.to_ascii_lowercase();
-        let is_vkd3d = lower.contains("vkd3d");
-        let is_dxvk = lower.contains("dxvk") || lower.contains("/dxvk/");
-        let is_wine =
-            lower.contains("/wine/") || lower.contains("/wine64") || lower.contains("ntdll");
+        let (is_wine, is_vkd3d, is_dxvk) = runtime_kind(path);
         if !(is_vkd3d || is_dxvk || is_wine) {
             continue;
         }
@@ -148,6 +194,7 @@ pub fn summarize(maps: &[u8]) -> anyhow::Result<LoadedRuntime> {
         dxvk_loaded: dxvk,
         proton_roots: roots.into_iter().collect(),
         runtime_paths_sha256: stutter_core::hash::sha256_hex(joined.as_bytes()),
+        runtime_content_sha256: None,
     })
 }
 
@@ -246,5 +293,45 @@ mod tests {
         // A foreign root is still a mismatch however partial the capture is.
         runtime.proton_roots = vec!["/nix/store/zzz-other/files".into()];
         assert_eq!(runtime.bind_to(own), RuntimeBinding::Mismatched);
+    }
+}
+
+#[cfg(test)]
+mod content_tests {
+    use super::*;
+
+    const MAPS: &str = "a-b r-xp 0 08:01 11 /tools/t/files/lib/wine/ntdll.so\n\
+                        c-d r-xp 0 08:01 12 /tools/t/files/lib/wine/vkd3d-proton/d3d12.dll\n\
+                        e-f r-xp 0 08:01 13 /usr/lib/libc.so.6\n";
+
+    fn capture(inode_shift: u32, content: &str) -> LoadedRuntime {
+        let maps = MAPS
+            .replace(" 11 ", &format!(" {} ", 11 + inode_shift))
+            .replace(" 12 ", &format!(" {} ", 12 + inode_shift));
+        let mut runtime = summarize(maps.as_bytes()).unwrap();
+        runtime.runtime_content_sha256 =
+            content_digest(maps.as_bytes(), |path, _| Some(format!("{content}{path}")));
+        runtime
+    }
+
+    #[test]
+    fn identical_files_under_new_inodes_are_one_runtime_and_changed_content_is_not() {
+        let first = capture(0, "v1");
+        let recreated = capture(100, "v1");
+        assert_ne!(first.runtime_paths_sha256, recreated.runtime_paths_sha256);
+        assert!(first.same_runtime(&recreated));
+        // Edited in place: the same inodes, other bytes.
+        assert!(!first.same_runtime(&capture(0, "v2")));
+        // Without content on one side only the inodes can speak.
+        let mut blind = recreated.clone();
+        blind.runtime_content_sha256 = None;
+        assert!(!first.same_runtime(&blind));
+        // One file that cannot be hashed leaves no content digest at all.
+        assert_eq!(
+            content_digest(MAPS.as_bytes(), |path, _| {
+                (!path.ends_with("d3d12.dll")).then(|| "x".to_owned())
+            }),
+            None
+        );
     }
 }

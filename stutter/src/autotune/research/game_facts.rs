@@ -201,7 +201,12 @@ impl GameFacts for ProcfsGameFacts {
             bytes.len() as u64 <= MAPS_LIMIT,
             "the process memory map is larger than the capture limit"
         );
-        Ok(Some(super::loaded_runtime::summarize(&bytes)?))
+        let mut runtime = super::loaded_runtime::summarize(&bytes)?;
+        runtime.runtime_content_sha256 =
+            super::loaded_runtime::content_digest(&bytes, |path, inode| {
+                super::feature_proof::mapped_file_sha256(pid, path, inode)
+            });
+        Ok(Some(runtime))
     }
 
     fn settings_sha256(&mut self) -> anyhow::Result<String> {

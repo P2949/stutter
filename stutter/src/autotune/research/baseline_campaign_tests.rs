@@ -212,6 +212,7 @@ impl NativeHost {
                 dxvk_loaded: true,
                 proton_roots: vec!["/nix/store/aaa-proton/files".into()],
                 runtime_paths_sha256: "a".repeat(64),
+                runtime_content_sha256: None,
             }),
             runtime_binding: Some(RuntimeBinding::Matched),
             files: vec![

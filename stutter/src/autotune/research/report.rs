@@ -591,7 +591,8 @@ fn one_runtime_per_build(
     if matches!(treatment, Some(super::TreatmentSpec::Factor(_))) {
         return true;
     }
-    let mut seen: BTreeMap<Option<super::ProtonSource>, &str> = BTreeMap::new();
+    let mut seen: BTreeMap<Option<super::ProtonSource>, &super::loaded_runtime::LoadedRuntime> =
+        BTreeMap::new();
     evidence.values().all(|item| {
         let (build, runtime) = match (&item.native_completion, &item.long_session) {
             (Some(native), _) => (Some(native.proton_source), native.loaded_runtime.as_ref()),
@@ -599,12 +600,7 @@ fn one_runtime_per_build(
             (None, Some(session)) => (None, session.runtime.as_ref().map(|w| &w.runtime)),
             (None, None) => (None, None),
         };
-        runtime.is_none_or(|runtime| {
-            *seen
-                .entry(build)
-                .or_insert(runtime.runtime_paths_sha256.as_str())
-                == runtime.runtime_paths_sha256
-        })
+        runtime.is_none_or(|runtime| seen.entry(build).or_insert(runtime).same_runtime(runtime))
     })
 }
 

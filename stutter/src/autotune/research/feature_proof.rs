@@ -166,7 +166,7 @@ fn file_sha256(file: std::fs::File) -> Option<String> {
 /// containerised game's paths mean something), and only when that file has the inode the maps line names. A path that now
 /// leads to another file (replaced since it was mapped) is not the mapped file and has no hash. The device is not compared:
 /// on btrfs the maps line shows the superblock's device and `stat` the subvolume's, so the two never agree there.
-fn mapped_file_sha256(pid: u32, path: &str, inode: &str) -> Option<String> {
+pub(super) fn mapped_file_sha256(pid: u32, path: &str, inode: &str) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
     let through_root = format!("/proc/{pid}/root{path}");
     // Opened once: the file whose inode is checked is the file that is read, whatever the path leads to afterwards.

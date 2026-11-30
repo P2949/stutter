@@ -272,6 +272,7 @@ fn a_result_carries_the_binding_of_the_mapped_runtime_to_the_arms_own_installati
         dxvk_loaded: true,
         proton_roots: vec![root.to_owned()],
         runtime_paths_sha256: "a".repeat(64),
+        runtime_content_sha256: None,
     };
     let binding_for = |receipt: Option<LoadedRuntime>| {
         let mut result = completion();

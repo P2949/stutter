@@ -418,3 +418,9 @@ accepted.
 - The telemetry receipt treats a frame source that went away after being seen, or whose cumulative loss counters went
   back, as a source change: not bound over the attempt, one more source epoch, and the worst losses seen are kept. It
   reads no generation number; a replacement whose counters never differ is still not detectable.
+
+## Twenty-third audit, section 4: runtime identity across attempts
+
+- A capture also records the content of each mapped runtime file, read through the process's own root (its mount
+  namespace) when it is still the mapped inode. Attempts compare by content when both have it, and by device and inode
+  otherwise. Not done: files a prefix override loads from outside the Proton tree are not part of the runtime set.
