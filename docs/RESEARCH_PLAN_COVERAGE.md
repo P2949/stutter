@@ -349,10 +349,11 @@ accepted.
 
 - A live diagnosis now carries the causes it may be said to report (those whose attribution chain exists), and the
   resident observer keeps each one with the attempt's raw events.
-- `diagnosis_case` defines the cases the campaign can produce: D0, D1, D2, D5 and an owned I/O competition (P6's
+- `diagnosis_case` defines the cases the campaign can produce: D0, D1, D5 and an owned I/O competition (P6's
   non-destructive I/O item). Each has a fixed truth, a condition judged from the load's own record and the raw events,
   and a diagnosis row derived from what the controller reported. D3 (fixed-work compile) is not produced: there is no
-  owned compile workload.
+  owned compile workload. D2 is judged but not planned: the game may use every CPU and nothing sanctioned confines it,
+  so its truth could never be answered. Opted-in cases count in the mandatory time reservation.
 - The oracle gate needs two distinct non-GPU causes; D1 gives runnable delay and the I/O case gives I/O pressure.
   Whether the live controller attributes that pressure is a physical question.
 - Funnel studies run the cases where the intent sets `diagnosis_cases` and authorizes owned pressure: optional, one

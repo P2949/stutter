@@ -520,9 +520,10 @@ impl ChildStudy {
     /// reserves one action study for the supported-action gate (`required_action`); the rest are deferred rather than
     /// allowed to take the time the required work still needs.
     pub(crate) fn is_mandatory(&self) -> bool {
+        // Diagnosis cases are planned only when the intent asks for them, and the oracle needs every one.
         !matches!(
             self.stage,
-            Stage::Action(_) | Stage::PressureControl(_) | Stage::Feature(_) | Stage::Diagnosis(_)
+            Stage::Action(_) | Stage::PressureControl(_) | Stage::Feature(_)
         )
     }
 

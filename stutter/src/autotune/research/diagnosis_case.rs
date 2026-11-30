@@ -33,12 +33,13 @@ pub enum DiagnosisCase {
 const SATURATED_BUSY_PERCENT: u32 = 95;
 const MIN_GPU_SAMPLES: usize = 30;
 
-/// Every case a campaign plans, in order. PLAN's fixed-work compile case (D3) is not among them: this build owns no
-/// compile workload, and spinning load under another name would repeat the contention case.
-pub const CASES: [DiagnosisCase; 5] = [
+/// Every case a campaign plans, in order. Two of PLAN's are not among them. D3, fixed-work compile: this build owns no
+/// compile workload, and spinning load under another name would repeat the contention case. D2, separated competitors: a
+/// game may use every CPU and the campaign has no sanctioned way to confine it, so its truth could be frozen with no row
+/// ever able to answer it, which would leave the whole set unscorable.
+pub const CASES: [DiagnosisCase; 4] = [
     DiagnosisCase::CleanIdle,
     DiagnosisCase::Contention,
-    DiagnosisCase::Separated,
     DiagnosisCase::GpuSaturated,
     DiagnosisCase::BlockIo,
 ];

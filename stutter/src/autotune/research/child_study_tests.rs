@@ -59,7 +59,7 @@ fn plan_is_deterministic_and_never_pools_profiles() {
         .into_iter()
         .filter(|s| matches!(s.stage, Stage::Diagnosis(_)))
         .count();
-    assert_eq!(cases, 5);
+    assert_eq!(cases, 4);
 }
 
 #[test]

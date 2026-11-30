@@ -66,11 +66,10 @@ fn the_cases_score_through_the_oracle_when_the_controller_is_right() {
     let rows = vec![
         row(DiagnosisCase::CleanIdle, &bare(), &window(&quiet)).unwrap(),
         row(DiagnosisCase::Contention, &loaded(2), &window(&contended)).unwrap(),
-        row(DiagnosisCase::Separated, &loaded(12), &window(&quiet)).unwrap(),
         row(DiagnosisCase::GpuSaturated, &bare(), &window(&saturated)).unwrap(),
         row(DiagnosisCase::BlockIo, &loaded(2), &window(&io)).unwrap(),
     ];
-    assert!(rows[0].abstained && rows[2].abstained);
+    assert!(rows[0].abstained);
     assert_eq!(rows[1].reported, ["runnable_delay"]);
     let truths: Vec<TruthRow> = CASES.iter().map(|case| case.truth_row()).collect();
     let evaluation = evaluate(&CaseFile {

@@ -28,7 +28,7 @@ fn a_campaign_with_diagnosis_cases_runs_them_all_and_an_unobserved_case_qualifie
     let (cases, others): (Vec<_>, Vec<_>) = all
         .iter()
         .partition(|d| matches!(d.stage, Stage::Diagnosis(_)));
-    assert_eq!((cases.len(), others.len()), (5, 8), "{all:?}");
+    assert_eq!((cases.len(), others.len()), (4, 8), "{all:?}");
     assert!(
         others
             .iter()
