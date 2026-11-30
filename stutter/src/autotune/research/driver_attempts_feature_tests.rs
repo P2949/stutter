@@ -394,6 +394,7 @@ fn a_feature_study_qualifies_only_on_the_kernels_witness_of_its_backend() {
                     },
                     phases: Vec::new(),
                     max_poll_gap_seconds: Some(1),
+                    input: None,
                     settled: true,
                     runtime: None,
                 };

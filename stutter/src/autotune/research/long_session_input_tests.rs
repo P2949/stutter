@@ -296,6 +296,14 @@ fn the_route_is_played_through_the_attested_seat_and_every_key_ends_released() {
         }
     }
     let record = finished.expect("the route completed");
+    // The record names the helper the inputs went to and how many transitions it acknowledged.
+    let input = record
+        .input
+        .clone()
+        .expect("a bound helper leaves a receipt");
+    assert!(input.helper_pid > 0 && input.helper_start_ticks > 0);
+    assert_eq!(input.helper_sha256.len(), 64);
+    assert!(input.acknowledged > 0, "{input:?}");
     assert_eq!(
         record
             .phases

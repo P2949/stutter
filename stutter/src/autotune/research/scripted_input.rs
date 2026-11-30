@@ -88,6 +88,11 @@ pub struct PhaseScript {
 /// Where encoded events go. Each call carries whole `struct input_event` records.
 pub trait EventSink: Send {
     fn write(&mut self, events: &[u8]) -> Result<(), &'static str>;
+    /// What the sink can say of where its events went and how many were acknowledged; `Err` when it can no longer
+    /// stand for that.
+    fn receipt(&self) -> Result<Option<super::long_receipt::InputReceipt>, &'static str> {
+        Ok(None)
+    }
 }
 
 const EV_SYN: u16 = 0;
@@ -158,6 +163,10 @@ impl<S: EventSink> ScriptedInput<S> {
 }
 
 impl<S: EventSink> RouteInput for ScriptedInput<S> {
+    fn receipt(&self) -> Result<Option<super::long_receipt::InputReceipt>, &'static str> {
+        self.sink.receipt()
+    }
+
     fn phase_delivered(&self) -> bool {
         self.running
             .is_none_or(|(index, sent)| sent == self.scripts[index].steps.len())

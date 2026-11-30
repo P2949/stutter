@@ -24,6 +24,17 @@ pub struct Phase {
     pub ended_unix: u64,
 }
 
+/// Where a route's inputs went: the verified helper, the display it was bound to and the transitions it acknowledged.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InputReceipt {
+    pub helper_pid: u32,
+    pub helper_start_ticks: u64,
+    pub helper_sha256: String,
+    pub display: String,
+    pub acknowledged: u32,
+}
+
 /// The game process the session ran in, as the controller attested it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,6 +59,9 @@ pub struct LongSessionRecord {
     /// could have gone undelivered. A record without one cannot show the route was driven throughout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_poll_gap_seconds: Option<u64>,
+    /// Present when the input is a bound helper.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<InputReceipt>,
     /// The game process tree is proven settled after the session.
     pub settled: bool,
     /// What the game had mapped when the route completed, read before it was stopped.
@@ -140,6 +154,15 @@ pub fn verify(
     }
     if !record.settled {
         return Err("LongSessionNotSettled");
+    }
+    if record.input.as_ref().is_some_and(|input| {
+        input.helper_pid == 0
+            || input.helper_start_ticks == 0
+            || input.helper_sha256.len() != 64
+            || input.display.is_empty()
+            || input.acknowledged == 0
+    }) {
+        return Err("LongSessionInputReceiptInvalid");
     }
     match record.max_poll_gap_seconds {
         None => return Err("LongSessionDeliveryUnproven"),

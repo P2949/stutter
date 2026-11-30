@@ -452,3 +452,9 @@ accepted.
   comparison and the gate's kernel receipts. Stood in: the attempt clock (permits and journal stamps are settable only in
   test builds), the session route, and the worker's export, which the test writes from the journaled token because this
   runtime mutates directly. The decision is called directly rather than reached from `on_event` telemetry.
+
+## Twenty-third audit, section 3: input delivery receipt
+
+- A long session whose input is a bound helper records the helper's pid, start time and executable digest, the display
+  and the number of acknowledged transitions; a helper that is no longer that process at the end fails the session. The
+  receipt is not required of sessions without a helper, and phases still carry whole seconds.

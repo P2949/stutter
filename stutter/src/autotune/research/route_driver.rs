@@ -43,6 +43,10 @@ pub trait RouteInput: Send {
     fn phase_delivered(&self) -> bool {
         true
     }
+    /// Where the inputs went and how many were acknowledged, for the session's record. `Err` fails the session.
+    fn receipt(&self) -> Result<Option<super::long_receipt::InputReceipt>, &'static str> {
+        Ok(None)
+    }
     /// The route is over or abandoned: stop sending anything.
     fn stop(&mut self);
     /// The game process the host attested for this session: an input that must prove where it sends (the seat the game
@@ -290,6 +294,10 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
         let (Some(started), Some(process)) = (state.started, state.process) else {
             return self.fail("LongSessionNotStarted");
         };
+        let input = match self.input.receipt() {
+            Ok(input) => input,
+            Err(code) => return self.fail(code),
+        };
         let record = LongSessionRecord {
             unit_id: state.unit_id.clone(),
             definition_sha256: state.definition_sha256.clone(),
@@ -298,6 +306,7 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
             process,
             phases: std::mem::take(&mut state.phases),
             max_poll_gap_seconds: Some(state.max_gap),
+            input,
             // Never the driver's claim: the host attests settlement before the record is verified.
             settled: false,
             runtime: None,

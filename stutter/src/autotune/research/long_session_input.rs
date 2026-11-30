@@ -368,7 +368,7 @@ impl RouteInput for SessionInput {
         let environ = game_environment(process)?;
         // The seat is the game session's own and never the live one; nothing else is attested.
         let seat = attest_confirmed(&environ, &self.live, &self.logind_dir, self.uid)?;
-        let sink = SeatSocketSink::connect(&self.helper_socket, self.uid, seat.display())?;
+        let mut sink = SeatSocketSink::connect(&self.helper_socket, self.uid, seat.display())?;
         sink.require_helper(&self.helper_executable, self.uid)?;
         let sink = IsolatedSink::new(sink, &seat)?;
         self.game_pid = Some(process.pid.as_u32());
@@ -414,6 +414,12 @@ impl RouteInput for SessionInput {
 
     fn released(&self) -> bool {
         self.inner.as_ref().is_none_or(RouteInput::released)
+    }
+
+    fn receipt(
+        &self,
+    ) -> Result<Option<crate::autotune::research::long_receipt::InputReceipt>, &'static str> {
+        self.inner.as_ref().map_or(Ok(None), RouteInput::receipt)
     }
 }
 

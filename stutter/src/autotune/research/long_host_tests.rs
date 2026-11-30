@@ -108,6 +108,7 @@ fn record(definition: &str) -> LongSessionRecord {
             ended_unix: 2200,
         }],
         max_poll_gap_seconds: Some(1),
+        input: None,
         settled: true,
         runtime: None,
     }

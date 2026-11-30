@@ -210,6 +210,7 @@ fn sealed_study(rig: &Rig) -> (std::fs::File, BTreeMap<u32, AttemptEvidenceV1>) 
         },
         phases: Vec::new(),
         max_poll_gap_seconds: Some(1),
+        input: None,
         settled: true,
         runtime: None,
     };

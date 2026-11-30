@@ -152,6 +152,12 @@ impl<S: BoundSink> IsolatedSink<S> {
 }
 
 impl<S: BoundSink> EventSink for IsolatedSink<S> {
+    fn receipt(
+        &self,
+    ) -> Result<Option<crate::autotune::research::long_receipt::InputReceipt>, &'static str> {
+        self.inner.receipt()
+    }
+
     fn write(&mut self, events: &[u8]) -> Result<(), &'static str> {
         self.inner.write(events)
     }

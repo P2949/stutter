@@ -327,6 +327,7 @@ impl LongSessionDriver for Route {
                 ended_unix: ended,
             }],
             max_poll_gap_seconds: Some(1),
+            input: None,
             settled: true,
             runtime: None,
         }))

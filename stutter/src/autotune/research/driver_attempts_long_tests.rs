@@ -167,6 +167,7 @@ fn session(definition: &str) -> LongSessionRecord {
             ended_unix: 6_200,
         }],
         max_poll_gap_seconds: Some(1),
+        input: None,
         settled: true,
         runtime: None,
     }

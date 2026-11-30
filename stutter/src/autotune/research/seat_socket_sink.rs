@@ -45,6 +45,8 @@ pub struct SeatSocketSink {
     sent: u32,
     /// A delivery could not be proven: the connection is over.
     terminated: bool,
+    /// The helper at the other end, once verified: its pid, start time and executable digest.
+    helper: Option<(u32, u64, String)>,
 }
 
 impl SeatSocketSink {
@@ -79,11 +81,34 @@ impl SeatSocketSink {
             display: display.to_owned(),
             sent: 0,
             terminated: false,
+            helper: None,
         })
     }
 }
 
 impl EventSink for SeatSocketSink {
+    /// The verified helper must still be the process it was: a replaced one received an unknown share of the route.
+    fn receipt(
+        &self,
+    ) -> Result<Option<crate::autotune::research::long_receipt::InputReceipt>, &'static str> {
+        let Some((pid, start_ticks, digest)) = &self.helper else {
+            return Ok(None);
+        };
+        if crate::process_tree::process_starttime_at(Path::new("/proc"), *pid) != Some(*start_ticks)
+        {
+            return Err("LongInputHelperChanged");
+        }
+        Ok(Some(
+            crate::autotune::research::long_receipt::InputReceipt {
+                helper_pid: *pid,
+                helper_start_ticks: *start_ticks,
+                helper_sha256: digest.clone(),
+                display: self.display.clone(),
+                acknowledged: self.sent,
+            },
+        ))
+    }
+
     fn write(&mut self, events: &[u8]) -> Result<(), &'static str> {
         // Whole `struct input_event` records only: a torn event is worse than none.
         if events.is_empty() || !events.len().is_multiple_of(EVENT_BYTES) {
@@ -134,7 +159,7 @@ impl SeatSocketSink {
 impl SeatSocketSink {
     /// The process at the other end must be running `helper`, the very file: a private regular file of the user or root
     /// that nobody else can write, and the same inode the peer executes. The same user is not the same program.
-    pub fn require_helper(&self, helper: &Path, expected_uid: u32) -> Result<(), &'static str> {
+    pub fn require_helper(&mut self, helper: &Path, expected_uid: u32) -> Result<(), &'static str> {
         let named = trusted_helper(helper, expected_uid)?;
         let (pid, _, _) =
             crate::syscall::unix_peer_credentials(&self.stream).map_err(|_| "SinkPeerUnknown")?;
@@ -143,6 +168,12 @@ impl SeatSocketSink {
         if (running.dev(), running.ino()) != (named.dev(), named.ino()) {
             return Err("SinkPeerIsNotTheHelper");
         }
+        let start_ticks = crate::process_tree::process_starttime_at(Path::new("/proc"), pid)
+            .ok_or("SinkPeerUnknown")?;
+        let digest = std::fs::read(helper)
+            .map(|bytes| stutter_core::hash::sha256_hex(&bytes))
+            .map_err(|_| "SinkHelperUnknown")?;
+        self.helper = Some((pid, start_ticks, digest));
         Ok(())
     }
 }

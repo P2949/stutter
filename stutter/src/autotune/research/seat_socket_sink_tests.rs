@@ -232,7 +232,7 @@ fn only_the_named_helper_executable_is_accepted_at_the_other_end() {
     let dir = tempfile::tempdir().unwrap();
     let uid = crate::syscall::geteuid();
     let (path, _listener) = socket(&dir, 0o600);
-    let sink = SeatSocketSink::connect(&path, uid, "wayland-77").unwrap();
+    let mut sink = SeatSocketSink::connect(&path, uid, "wayland-77").unwrap();
     // The listener here is this test process, so its own executable is the helper.
     let own = std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap();
     assert_eq!(sink.require_helper(&own, uid), Ok(()));
