@@ -389,7 +389,8 @@ fn the_latency_record_is_derived_from_the_runtimes_own_events_and_decides_throug
                 act_once(&gate, process);
             }
             // The action shortens the runnable tail from 20 ms to 1.5 ms in every attempt treated On.
-            let on = schedule[(process.pid.as_u32() - 5_000) as usize] == Treatment::On;
+            let on =
+                schedule[(process.pid.as_u32() - super::FIXTURE_PID) as usize] == Treatment::On;
             let tail = if on { 1_500_000 } else { 20_000_000 };
             let mut histogram = LatencyHistogram::new();
             for _ in 0..450 {

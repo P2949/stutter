@@ -59,10 +59,14 @@ thread_local! {
     static ACTED_AT: std::cell::Cell<u64> = const { std::cell::Cell::new(5_100) };
 }
 
+/// The first fixture game PID. Above the kernel's highest possible PID, so that the observer's `/proc` identity check
+/// cannot meet a real process that happens to hold a fixture's number.
+const FIXTURE_PID: u32 = 4_200_000;
+
 /// The game process of the Nth attempt: every launch is a new process.
 fn attempt_process(slot: u32) -> ChildTarget {
     ChildTarget {
-        pid: stutter_core::ids::Pid::new(5_000 + slot),
+        pid: stutter_core::ids::Pid::new(FIXTURE_PID + slot),
         start_ticks: 100 + u64::from(slot),
         uid: crate::syscall::geteuid(),
     }
@@ -233,7 +237,10 @@ fn build_with<D: LongSessionDriver + Send + 'static>(
                 cpus_allowed: "0-15".into(),
                 cgroup: "0::/app.slice".into(),
                 tasks: [(pid, "0-15".to_owned())].into(),
-                identity: Some((u64::from(pid) - 4_900, crate::syscall::geteuid())),
+                identity: Some((
+                    u64::from(pid - FIXTURE_PID) + 100,
+                    crate::syscall::geteuid(),
+                )),
             })
         })),
     ));
@@ -300,7 +307,7 @@ fn run_acting(
             uid: process.uid,
         };
         if FIXED_SESSIONS.get() {
-            ACTED_AT.set(5_100 + 10 * u64::from(pid.as_u32() - 5_000));
+            ACTED_AT.set(5_100 + 10 * u64::from(pid.as_u32() - FIXTURE_PID));
         }
         GATE_READS.with(|reads| reads.set(0));
         let mut gate = gate.lock().unwrap();
@@ -581,7 +588,7 @@ mod replay;
 /// at the attempt's own second, shown held at the next, restored 300 s after that (the gate's clock steps that far).
 fn act_once(gate: &Shared, process: ChildTarget) {
     let (_, tokens, _) = RIG.with(|rig| rig.borrow().clone().expect("a built study"));
-    ACTED_AT.set(5_100 + 10 * u64::from(process.pid.as_u32() - 5_000));
+    ACTED_AT.set(5_100 + 10 * u64::from(process.pid.as_u32() - FIXTURE_PID));
     GATE_READS.with(|reads| reads.set(0));
     let mut gate = gate.lock().unwrap();
     if gate.permit(
