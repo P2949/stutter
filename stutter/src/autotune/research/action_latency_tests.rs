@@ -334,7 +334,9 @@ fn a_valid_null_a_change_the_resolution_cannot_decide_and_a_regression_are_repor
 
 #[test]
 fn an_invalid_pair_cannot_drop_out_of_a_fixed_count_and_leave_a_gain() {
-    assert_eq!(decide(4, 3, 0, 1, 0), Decision::Keep);
+    // A pair measured as no effect is decided; one that could not be decided leaves no keep.
+    assert_eq!(decide(4, 3, 0, 0, 0), Decision::Keep);
+    assert_eq!(decide(4, 3, 0, 1, 0), Decision::Inconclusive);
     assert_eq!(decide(4, 3, 0, 0, 1), Decision::Inconclusive);
     assert_eq!(decide(4, 0, 3, 0, 1), Decision::Revert);
     assert_eq!(decide(4, 0, 0, 0, 0), Decision::Null);

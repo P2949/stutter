@@ -220,7 +220,8 @@ fn effect_of(measured: &[PairMeasurement]) -> Option<Interval> {
 }
 
 /// The study's decision from its pairs. A majority of improvements is a gain only when none regressed and every pair
-/// was a valid comparison: the count of pairs was fixed beforehand, and an invalid one cannot simply drop out of it.
+/// was decided by a valid comparison: the count of pairs was fixed beforehand, and one that is invalid, unresolved or
+/// inconclusive cannot simply drop out of it.
 fn decide(
     pairs: usize,
     improved: usize,
@@ -228,7 +229,7 @@ fn decide(
     undecided: usize,
     invalid: usize,
 ) -> Decision {
-    if improved * 2 > pairs && regressed == 0 && invalid == 0 {
+    if improved * 2 > pairs && regressed == 0 && invalid == 0 && undecided == 0 {
         Decision::Keep
     } else if regressed * 2 > pairs {
         Decision::Revert

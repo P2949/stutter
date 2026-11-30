@@ -381,3 +381,5 @@ accepted.
 - Not done in section 4: source start/end/generation/loss cuts; separating descriptive from inferential claims when
   pairs are inconclusive; content-identity runtime comparison across attempts; the full journal state graph with
   eviction markers; export rotation cursors; owner-policy values.
+- A latency Keep now needs every planned pair decided: with any unresolved or inconclusive pair the study is
+  Inconclusive, and the counts and paired effect remain as description.
