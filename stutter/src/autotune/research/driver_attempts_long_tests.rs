@@ -165,6 +165,7 @@ fn session(definition: &str) -> LongSessionRecord {
             name: "route".into(),
             started_unix: 5_000,
             ended_unix: 6_200,
+            observed_ms: [(5_000) * 1_000, (6_200) * 1_000],
         }],
         max_poll_gap_seconds: Some(1),
         input: None,
@@ -487,7 +488,8 @@ fn the_real_route_driver_plays_the_unit_through_the_host_and_the_study_qualifies
             ACTED_AT.set(now);
             now
         }),
-    );
+    )
+    .with_millis(Box::new(|| ACTED_AT.get() * 1_000));
     let (root, mut runner, study, gate, parent) = build_with(driver);
     let outcome = run_acting(&mut runner, &study, &gate);
     assert!(outcome.raw_verified && outcome.runtime_matched);

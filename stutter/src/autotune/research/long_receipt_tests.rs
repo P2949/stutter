@@ -28,16 +28,19 @@ fn record() -> LongSessionRecord {
                 name: "load".into(),
                 started_unix: start,
                 ended_unix: start + 120,
+                observed_ms: [(start) * 1_000, (start + 120) * 1_000],
             },
             Phase {
                 name: "travel".into(),
                 started_unix: start + 120,
                 ended_unix: start + 20 * 60,
+                observed_ms: [(start + 120) * 1_000, (start + 20 * 60) * 1_000],
             },
             Phase {
                 name: "combat".into(),
                 started_unix: start + 20 * 60,
                 ended_unix: start + 26 * 60,
+                observed_ms: [(start + 20 * 60) * 1_000, (start + 26 * 60) * 1_000],
             },
         ],
         max_poll_gap_seconds: Some(1),
@@ -103,6 +106,15 @@ fn every_way_a_record_can_fail_to_stand_for_the_session_is_its_own_refusal() {
         &|r| r.phases[2].ended_unix = r.ended_unix + 1,
         "LongSessionPhasesInconsistent",
     );
+    // A phase observed much shorter than planned, or observed to begin before the one before it closed.
+    refused(
+        &|r| r.phases[1].observed_ms[1] -= 60_000,
+        "LongSessionPhaseTimingInconsistent",
+    );
+    refused(
+        &|r| r.phases[1].observed_ms[0] -= 1,
+        "LongSessionPhaseTimingInconsistent",
+    );
     refused(&|r| r.phases.truncate(1), "LongSessionMostlyUnobserved");
     refused(&|r| r.phases.clear(), "LongSessionMostlyUnobserved");
 }
@@ -155,6 +167,7 @@ fn a_drivers_completed_session_is_accepted_only_through_the_verifier() {
         name: "load".into(),
         started_unix: short.started_unix,
         ended_unix: short.ended_unix,
+        observed_ms: [(short.started_unix) * 1_000, (short.ended_unix) * 1_000],
     }];
     let mut cheat = Scripted(Some(LongProgress::Completed(Box::new(short))));
     let LongProgress::Completed(claimed) = cheat.poll() else {

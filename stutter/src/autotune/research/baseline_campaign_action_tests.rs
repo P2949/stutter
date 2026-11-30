@@ -325,6 +325,7 @@ impl LongSessionDriver for Route {
                 name: "route".into(),
                 started_unix: started,
                 ended_unix: ended,
+                observed_ms: [(started) * 1_000, (ended) * 1_000],
             }],
             max_poll_gap_seconds: Some(1),
             input: None,

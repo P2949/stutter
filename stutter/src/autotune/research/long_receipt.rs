@@ -22,6 +22,9 @@ pub struct Phase {
     pub name: String,
     pub started_unix: u64,
     pub ended_unix: u64,
+    /// When the input was told to begin the phase and when it was closed, as observed, in monotonic milliseconds since
+    /// the route started. The seconds above are the planned boundaries.
+    pub observed_ms: [u64; 2],
 }
 
 /// The most acknowledgement times one receipt keeps.
@@ -209,6 +212,20 @@ pub fn verify(
     }
     if covered * 100 < elapsed * MIN_PHASE_COVERAGE_PERCENT {
         return Err("LongSessionMostlyUnobserved");
+    }
+    // What was observed agrees with what was planned: in order, each phase lasting its length to within one poll gap.
+    let slack_ms = super::route_driver::MAX_POLL_GAP_SECONDS * 1_000;
+    let mut observed_end = 0u64;
+    for phase in &record.phases {
+        let [begun, closed] = phase.observed_ms;
+        let planned_ms = phase.ended_unix.saturating_sub(phase.started_unix) * 1_000;
+        if begun < observed_end
+            || closed < begun
+            || (closed - begun).abs_diff(planned_ms) > slack_ms
+        {
+            return Err("LongSessionPhaseTimingInconsistent");
+        }
+        observed_end = closed;
     }
     Ok(())
 }

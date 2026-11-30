@@ -109,6 +109,9 @@ struct Running {
     phase_started: u64,
     last_poll: u64,
     max_gap: u64,
+    /// When the route started and when the current phase was begun, on the millisecond clock.
+    origin_ms: u64,
+    phase_begun_ms: u64,
     phases: Vec<Phase>,
 }
 
@@ -118,6 +121,8 @@ pub struct RouteDriver<I: RouteInput> {
     /// The save directory the session starts from, hashed anew at every start: the definition names the save as it is.
     save_dir: Option<std::path::PathBuf>,
     clock: Box<dyn FnMut() -> u64 + Send>,
+    /// A monotonic millisecond clock for what is observed of each phase.
+    millis: Box<dyn FnMut() -> u64 + Send>,
     observed: Option<SessionProcess>,
     state: Option<Running>,
 }
@@ -163,9 +168,20 @@ impl<I: RouteInput> RouteDriver<I> {
             route,
             save_dir: None,
             clock,
+            millis: {
+                let origin = std::time::Instant::now();
+                Box::new(move || u64::try_from(origin.elapsed().as_millis()).unwrap_or(u64::MAX))
+            },
             observed: None,
             state: None,
         }
+    }
+
+    /// Replace the millisecond clock, to step it with the session clock.
+    #[cfg(test)]
+    pub(crate) fn with_millis(mut self, millis: Box<dyn FnMut() -> u64 + Send>) -> Self {
+        self.millis = millis;
+        self
     }
 
     /// The route's length in seconds: the duration a work unit for it must carry.
@@ -228,6 +244,8 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
             phase_started: 0,
             last_poll: 0,
             max_gap: 0,
+            origin_ms: 0,
+            phase_begun_ms: 0,
             phases: Vec::new(),
         });
         Ok(())
@@ -253,6 +271,8 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
                 if let Err(code) = self.input.bind(process) {
                     return self.fail(code);
                 }
+                state.origin_ms = (self.millis)();
+                state.phase_begun_ms = state.origin_ms;
                 if let Err(code) = self.input.begin_phase(&first) {
                     return self.fail(code);
                 }
@@ -290,6 +310,8 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
                 name: step.phase.clone(),
                 started_unix: state.phase_started,
                 ended_unix: end,
+                observed_ms: [state.phase_begun_ms, (self.millis)()]
+                    .map(|at| at.saturating_sub(state.origin_ms)),
             });
             state.phase_started = end;
             state.cursor += 1;
@@ -297,6 +319,7 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
                 break;
             }
             let next = self.route[state.cursor].phase.clone();
+            state.phase_begun_ms = (self.millis)();
             if let Err(code) = self.input.begin_phase(&next) {
                 return self.fail(code);
             }

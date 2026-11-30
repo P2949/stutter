@@ -379,9 +379,11 @@ accepted.
 - The recorded objective comparison now keeps what it read (both window scores, data quality, target presence), and an
   action receipt qualifies only with a runnable-latency comparison the production objective reaches again from those
   inputs: `kept` only on an improvement, `reverted` only otherwise. Any JSON object used to be accepted.
-- Not done in section 4: source start/end/generation/loss cuts; separating descriptive from inferential claims when
-  pairs are inconclusive; content-identity runtime comparison across attempts; the full journal state graph with
-  eviction markers; export rotation cursors; owner-policy values.
+- Not done in section 4 at that point: source start/end/generation/loss cuts; separating descriptive from inferential
+  claims when pairs are inconclusive; content-identity runtime comparison across attempts; the full journal state graph
+  with eviction markers; export rotation cursors; owner-policy values. Source cuts, content identity and owner values
+  were added later (sections below), as were the inconclusive-pair rule (next item), forward-only journal states and
+  opening the export's files as a pair. Generation numbers and eviction markers are still not recorded.
 - A latency Keep now needs every planned pair decided: with any unresolved or inconclusive pair the study is
   Inconclusive, and the counts and paired effect remain as description.
 
@@ -482,3 +484,10 @@ accepted.
   them, and stops them (each with its process group) only after the game is proven gone. Which compositor, input device and launch route to use stays
   the operator's. Not done: the campaign does not change how Steam launches the game, so the game must still be
   configured to start in that session; an input device is whatever the helper creates; no physical run.
+
+## Twenty-third audit, section 3: observed phase times
+
+- The session clock was already monotonic (stated in unix seconds), but each phase recorded its planned boundaries.
+  Each now also records when the input was told to begin it and when it was closed, in monotonic milliseconds since the
+  route started, and a record whose phases did not last their planned length to within one poll gap is refused. These
+  are not tied to the helper's acknowledgement times, which count from the helper's connection.

@@ -106,6 +106,7 @@ fn record(definition: &str) -> LongSessionRecord {
             name: "route".into(),
             started_unix: 1000,
             ended_unix: 2200,
+            observed_ms: [(1000) * 1_000, (2200) * 1_000],
         }],
         max_poll_gap_seconds: Some(1),
         input: None,

@@ -86,6 +86,7 @@ fn driver(available: bool) -> (RouteDriver<Recording>, Arc<Mutex<Sent>>, Arc<Ato
     let sent = Arc::new(Mutex::new(Sent::default()));
     let clock = Arc::new(AtomicU64::new(10_000));
     let shared = clock.clone();
+    let millis = clock.clone();
     (
         RouteDriver::new(
             Recording {
@@ -96,7 +97,8 @@ fn driver(available: bool) -> (RouteDriver<Recording>, Arc<Mutex<Sent>>, Arc<Ato
             },
             route(),
             Box::new(move || shared.load(Ordering::SeqCst)),
-        ),
+        )
+        .with_millis(Box::new(move || millis.load(Ordering::SeqCst) * 1_000)),
         sent,
         clock,
     )

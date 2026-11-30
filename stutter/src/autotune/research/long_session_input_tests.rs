@@ -163,11 +163,13 @@ fn driver_on(config: &Path, clock: &Arc<AtomicU64>) -> RouteDriver<SessionInput>
         ..loaded
     };
     let clock = clock.clone();
+    let millis = clock.clone();
     RouteDriver::new(
         loaded.input,
         loaded.route,
         Box::new(move || clock.load(Ordering::SeqCst)),
     )
+    .with_millis(Box::new(move || millis.load(Ordering::SeqCst) * 1_000))
     .with_save_dir(loaded.save_dir)
 }
 
