@@ -424,3 +424,10 @@ accepted.
 - A capture also records the content of each mapped runtime file, read through the process's own root (its mount
   namespace) when it is still the mapped inode. Attempts compare by content when both have it, and by device and inode
   otherwise. Not done: files a prefix override loads from outside the Proton tree are not part of the runtime set.
+
+## Twenty-third audit, section 5: incremental evidence
+
+- Each ended attempt's resident window and raw events are written as their archive chunks while the study still runs
+  (when the next tick sees it ended); the manifest is published only with the whole study, which writes the same bytes
+  again. After a daemon crash the chunks remain on disk, but no reader uses them and the windows still count as lost.
+  Not done: releasing the windows from memory once written, and streaming within an attempt.

@@ -136,6 +136,7 @@ impl DriverStudyAttempts {
 
     /// Advance the control with the study at `now`; `running` is whether an attempt is running.
     pub(super) fn tick_pressure(&mut self, study: &ChildStudy, now: u64, running: bool) {
+        self.stream_resident(study);
         self.tick_probe(study, now);
         self.tick_diagnosis(study, now, running);
         if !matches!(study.stage, Stage::PressureControl(_)) {

@@ -525,6 +525,11 @@ impl ResidentObserver {
         self.finished.clone()
     }
 
+    /// The windows of the attempts that have ended and are not yet persisted.
+    pub fn finished(&self) -> &[AttemptResident] {
+        &self.finished
+    }
+
     /// Drop exactly the first `count` windows, those a successful persistence covered.
     pub fn acknowledge(&mut self, count: usize) {
         let count = count.min(self.finished.len());

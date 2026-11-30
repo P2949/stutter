@@ -289,6 +289,53 @@ impl DriverStudyAttempts {
         }
     }
 
+    /// Write each ended attempt's chunks as soon as it has ended, so they are on disk before the study is. The manifest
+    /// is published only with the whole study (`record_resident` writes the same bytes again), so no reader takes a
+    /// partial archive for the study's.
+    pub(super) fn stream_resident(&self, study: &ChildStudy) {
+        use super::super::resident_observer::{WINDOWS_FILE, archive, guard_events, window_record};
+        let Some((resident, _)) = &self.resident else {
+            return;
+        };
+        let Ok((studies, dir)) = open_dir(&self.campaign, STUDIES_DIR)
+            .and_then(|studies| Ok((open_dir(&studies, dir_name(study))?, studies)))
+            .map(|(dir, studies)| (studies, dir))
+        else {
+            return;
+        };
+        let written = |index: usize| {
+            let name = archive::chunk_name(WINDOWS_FILE, index);
+            crate::syscall::openat_nofollow(std::os::fd::AsFd::as_fd(&dir), &name).is_ok()
+        };
+        let windows = match resident.lock() {
+            Ok(observer) => {
+                let finished = observer.finished();
+                if finished.is_empty() || written(finished.len() - 1) {
+                    return;
+                }
+                finished.to_vec()
+            }
+            Err(_) => return,
+        };
+        let events = guard_events::record(&windows);
+        let rows: Vec<serde_json::Value> = windows.iter().map(window_record).collect();
+        let stored = (|| -> anyhow::Result<()> {
+            let mut files = archive::encode(
+                guard_events::FILE,
+                events.as_array().map_or(&[][..], Vec::as_slice),
+            )?;
+            files.pop();
+            let mut chunks = archive::encode(WINDOWS_FILE, &rows)?;
+            chunks.pop();
+            files.extend(chunks);
+            super::super::campaign_budget::ensure_room(&studies, &dir, &self.parent, &files)?;
+            archive::write(&dir, self.parent.uid, &files)
+        })();
+        if let Err(error) = stored {
+            log::warn!("resident chunks not written yet: {error:#}");
+        }
+    }
+
     /// Keep every attempt's observed window beside the study as raw, immutable counters (write-once; a conflicting
     /// file means the windows cannot be recorded and the study simply has none).
     pub(super) fn record_resident(

@@ -529,3 +529,36 @@ fn a_contention_case_loads_only_while_its_attempt_runs() {
     rig.attempts.tick_pressure(&study, 1_060, false);
     assert!(!rig.attempts.pressure.diagnosis_loading());
 }
+
+/// An ended attempt's window is on disk while the study still runs, without a manifest a reader would accept; the
+/// study's own archive then writes the same bytes.
+#[test]
+fn an_ended_attempts_window_is_written_before_the_study_is_sealed() {
+    use crate::autotune::research::resident_observer::{SharedResident, WINDOWS_FILE, archive};
+    let Rig {
+        root,
+        attempts,
+        study,
+        ..
+    } = rig();
+    let resident: SharedResident = Default::default();
+    let mut attempts = attempts.with_resident(resident.clone());
+    attempts.parent.max_evidence_bytes = 1024 * 1024;
+    let dir = root.path().join("studies").join(&study.study_sha256[..16]);
+    for private in [root.path().join("studies"), dir.clone()] {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(&private).unwrap();
+        std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let first = dir.join(archive::chunk_name(WINDOWS_FILE, 0));
+    resident.lock().unwrap().arm(target(), Some(0), 1_000);
+    attempts.stream_resident(&study);
+    assert!(!first.exists(), "a running attempt is not written");
+    resident.lock().unwrap().end_attempt(1_100);
+    attempts.stream_resident(&study);
+    let early = std::fs::read(&first).expect("written as soon as it ended");
+    assert!(!dir.join(WINDOWS_FILE).exists(), "no manifest yet");
+    attempts.record_resident(&study).unwrap();
+    assert_eq!(std::fs::read(&first).unwrap(), early);
+    assert_eq!(archive::rows_for_test(&dir, WINDOWS_FILE).len(), 1);
+}

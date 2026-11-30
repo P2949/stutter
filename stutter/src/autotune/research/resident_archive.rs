@@ -35,7 +35,7 @@ struct Manifest {
     chunks: Vec<Chunk>,
 }
 
-fn chunk_name(manifest: &str, index: usize) -> String {
+pub fn chunk_name(manifest: &str, index: usize) -> String {
     let stem = manifest.strip_suffix(".json").unwrap_or(manifest);
     format!("{stem}.{index:03}.json")
 }
