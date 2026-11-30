@@ -397,3 +397,93 @@ fn the_runtimes_event_path_settles_a_request_and_records_a_diagnosis() {
         assert_eq!(events[0]["events"][0]["kind"], "diagnosis", "{events}");
     });
 }
+
+/// The journal the runtime really writes, and the gate's real receipt, pass the check an action study is qualified by:
+/// the states it writes only move forward and join the receipt, for a keep that was released and for a revert.
+#[test]
+fn the_runtimes_own_journal_satisfies_the_provenance_check() {
+    use crate::autotune::{
+        controller_journal::{ControllerJournalRecord, set_journal_tap},
+        research::{child_verify::AttemptProcess, controller_provenance, evidence_archive},
+    };
+    let _turn = evidence_archive::TAP_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for kept in [true, false] {
+        let written: Arc<Mutex<Vec<ControllerJournalRecord>>> = Default::default();
+        let seen = written.clone();
+        set_journal_tap(Some(Arc::new(move |record| {
+            seen.lock().unwrap().push(record.clone());
+        })));
+        on_applied_round("settle-journal", |mut round| {
+            let target = process_identity(round.pid()).unwrap();
+            if kept {
+                round.keep();
+                round.request_settlement();
+            } else {
+                let experiment_id = round
+                    .runtime
+                    .live_experiments
+                    .current_experiment()
+                    .unwrap()
+                    .experiment_id
+                    .clone();
+                round
+                    .runtime
+                    .apply_decision_side_effects(
+                        &observation(round.pid(), 100, 8_000_000),
+                        &AutotuneDecision::Revert {
+                            experiment_id,
+                            reason: "candidate regressed".to_owned(),
+                        },
+                        "candidate regressed",
+                    )
+                    .unwrap();
+                round.runtime.observe_research_gate();
+            }
+            round.assert_settled_and_restored();
+            let receipts = round.gate.lock().unwrap().evidence().receipts_json();
+            let transaction = receipts[0]["transaction"].as_str().unwrap().to_owned();
+            let own: Vec<ControllerJournalRecord> = written
+                .lock()
+                .unwrap()
+                .iter()
+                // Tests running beside this one share synthetic experiment names; the process identity is this round's.
+                .filter(|record| {
+                    record
+                        .experiment_id
+                        .as_ref()
+                        .is_some_and(|id| id.as_str() == transaction)
+                        && record.target_identity.as_ref().is_some_and(|identity| {
+                            identity.starts_with(&format!(
+                                "pid:{}:starttime:{}",
+                                target.pid.as_u32(),
+                                target.start_ticks
+                            ))
+                        })
+                })
+                .cloned()
+                .collect();
+            let process = AttemptProcess {
+                slot: 0,
+                pid: target.pid,
+                start_ticks: target.start_ticks,
+                uid: target.uid,
+                started_unix: 0,
+                completed_unix: u64::MAX / 2_000_000_000,
+            };
+            let states: Vec<_> = own.iter().map(|record| record.state).collect();
+            assert_eq!(
+                controller_provenance::verify(
+                    &serde_json::to_vec(&own).unwrap(),
+                    ResearchAction::CpuAffinityProfile,
+                    &receipts,
+                    &[process],
+                ),
+                Ok(()),
+                "kept={kept} states={states:?} {receipts}"
+            );
+        });
+        set_journal_tap(None);
+    }
+}
