@@ -304,3 +304,24 @@ fn the_gate_permits_the_action_only_while_the_campaigns_load_runs() {
     assert!(!permitted(&mut rig, 1_000, Treatment::On), "baseline");
     assert!(permitted(&mut rig, 1_060, Treatment::On), "under load");
 }
+
+/// A cancellation or an abort through the executor's own entry points stops a running load at once.
+#[test]
+fn aborting_the_study_stops_a_running_load() {
+    use crate::autotune::research::study_executor::StudyAttempts;
+    for through_outcome in [false, true] {
+        let mut rig = rig();
+        let study = rig.study.clone();
+        rig.seen.lock().unwrap().treatment = Some(Treatment::On);
+        rig.attempts.tick_pressure(&study, 1_000, true);
+        rig.attempts.tick_pressure(&study, 1_060, true);
+        assert!(rig.attempts.pressure_loading());
+        if through_outcome {
+            let _ = StudyAttempts::abort_outcome(&mut rig.attempts, &study);
+        } else {
+            let _ = StudyAttempts::abort(&mut rig.attempts);
+        }
+        assert!(!rig.attempts.pressure_loading());
+        assert!(rig.attempts.pressure.finished.is_none());
+    }
+}

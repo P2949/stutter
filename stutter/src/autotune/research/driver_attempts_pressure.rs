@@ -77,6 +77,11 @@ fn allowed_cpus(pid: u32) -> Option<String> {
 }
 
 impl DriverStudyAttempts {
+    /// End any running session: its load is killed and reaped by the drop, and it leaves no schedule.
+    pub(super) fn stop_pressure(&mut self) {
+        self.pressure.session = None;
+    }
+
     pub(super) fn pressure_loading(&self) -> bool {
         self.pressure
             .session

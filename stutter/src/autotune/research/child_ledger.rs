@@ -350,7 +350,14 @@ impl ChildLedger {
             matches!(study.stage, Stage::Action(_))
                 && matches!(decided(study), Some((StudyResult::Qualified, _)))
         });
+        // One qualified control is the campaign's positive control: no second one is owed.
+        let controlled = self.plan.iter().any(|study| {
+            matches!(study.stage, Stage::PressureControl(_))
+                && study.stage != Stage::PressureControl(action)
+                && matches!(decided(study), Some((StudyResult::Qualified, _)))
+        });
         !qualified
+            && !controlled
             && self.plan.iter().any(|study| {
                 study.stage == Stage::Action(action)
                     && matches!(decided(study), Some((StudyResult::Unqualified, reason)) if reason == "ActionNotIndicated")

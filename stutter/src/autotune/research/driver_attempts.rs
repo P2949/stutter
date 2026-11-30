@@ -426,9 +426,7 @@ impl DriverStudyAttempts {
         self.archive_provenance(study, &study_dir, &evidence)?;
         let activation = self.feature_activation(study, u32::try_from(report.attempts_completed)?);
         let functional = self.feature_functional(study, &evidence);
-        // The game's enum cannot establish the exact backend or functional fork-specific activation.
-        // Keep feature studies unqualified until independently replayable identity and operation
-        // evidence is connected, even when the environment and game-reported selection agree.
+        // The game's own report of a factor is not its proof: the kernel witness below is.
         let mut action_not_indicated = false;
         let stage_evidence = match study.stage {
             // The treatment reached the game and the kernel's own witness of its process shows the factor's modelled
@@ -482,8 +480,6 @@ impl DriverStudyAttempts {
             conformance,
             raw_verified: raw.passed(),
             runtime_matched,
-            // No runtime proof of a factor's activation, and no worker restoration evidence for an
-            // action, is collected here yet: stage evidence is unproven.
             stage_evidence,
             action_not_indicated,
             comparison_valid: super::study_executor::comparison_valid(study.stage, &report.arms),
@@ -528,6 +524,7 @@ impl StudyAttempts for DriverStudyAttempts {
     }
 
     fn abort(&mut self) -> Result<(), &'static str> {
+        self.stop_pressure();
         // Cancellation goes through the owning Driver: it refuses an ambiguous launch and, for a
         // started attempt, retires tickets with independent witnesses before sealing the journal.
         // A host abort alone cannot prove that a sent launcher will not arrive later, nor settle a
@@ -555,6 +552,7 @@ impl StudyAttempts for DriverStudyAttempts {
         &mut self,
         study: &ChildStudy,
     ) -> Result<Option<AttemptsOutcome>, &'static str> {
+        self.stop_pressure();
         let Some((digest, driver)) = self.running.as_mut() else {
             self.host.abort().map_err(|_| "SettlementUnproven")?;
             return Ok(None);
