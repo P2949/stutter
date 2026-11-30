@@ -14,6 +14,7 @@ fn source(pid: u32) -> SourceSnapshot {
     SourceSnapshot {
         producer_pid: Some(pid),
         producer_start_ticks: Some(99),
+        generation: None,
         dropped_frames: 0,
         unexplained_gaps: 0,
         healthy: true,
@@ -155,6 +156,29 @@ fn a_source_must_be_bound_and_healthy_across_the_whole_attempt_not_just_at_its_e
     let reborn = over_time(vec![source(4242), restarted, source(4242)]);
     assert!(!reborn.source_bound_to_game);
     assert_ne!(reborn.frame_verdict, "Eligible");
+
+    // A new instance numbered by its owner is a source change though every counter still reads the same. A number first
+    // appearing is not: the source had not opened yet.
+    let numbered = |generation: Option<u64>| {
+        let mut snapshot = source(4242);
+        snapshot.generation = generation;
+        snapshot
+    };
+    let opened = over_time(vec![numbered(None), numbered(Some(0)), numbered(Some(0))]);
+    assert_eq!(
+        (opened.source_epochs, opened.source_generation),
+        (1, Some(0))
+    );
+    let replaced = over_time(vec![
+        numbered(Some(0)),
+        numbered(Some(1)),
+        numbered(Some(1)),
+    ]);
+    assert!(!replaced.source_bound_to_game);
+    assert_eq!(
+        (replaced.source_epochs, replaced.source_generation),
+        (2, Some(1))
+    );
 }
 
 #[test]

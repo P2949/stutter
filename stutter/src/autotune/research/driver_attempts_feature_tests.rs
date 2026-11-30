@@ -210,6 +210,7 @@ fn each_attempts_telemetry_receipt_is_kept_beside_its_study() {
         observer.observe_source(SourceSnapshot {
             producer_pid: Some(4242),
             producer_start_ticks: Some(99),
+            generation: None,
             dropped_frames: 0,
             unexplained_gaps: 0,
             healthy: true,

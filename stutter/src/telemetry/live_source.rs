@@ -22,6 +22,9 @@ use crate::autotune::observation::WorkloadIdentity;
 pub struct FrameSourceStatus {
     pub claim: SourceClaim,
     pub last_frame_at: Option<Instant>,
+    /// Which instance of the source this is, where its owner numbers them: it changes when the source is replaced,
+    /// whatever its counters then say. `None` where the owner keeps no number.
+    pub generation: Option<u64>,
     /// Frames lost between the source and the window.
     pub dropped_frames: u64,
     /// Sequence gaps with no known cause.
@@ -37,6 +40,7 @@ impl FrameSourceStatus {
         Self {
             claim,
             last_frame_at: None,
+            generation: None,
             dropped_frames: 0,
             unexplained_gaps: 0,
             healthy: true,

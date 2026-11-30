@@ -274,6 +274,7 @@ impl ManagedFrameSource {
                 gone: false,
             };
         };
+        let generation = self.generation;
         let state = session.poll(now, room, &mut frames);
         let owner = session.identity().map(|identity| identity.uid);
         for frame in &mut frames {
@@ -281,6 +282,7 @@ impl ManagedFrameSource {
         }
         self.publish(|status| {
             status.claim.file_owner_uid = owner;
+            status.generation = Some(generation);
             status.healthy = !matches!(state, TailState::Failed(_));
         });
         self.publish_loss();

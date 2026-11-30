@@ -25,6 +25,8 @@ const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
 pub struct SourceSnapshot {
     pub producer_pid: Option<u32>,
     pub producer_start_ticks: Option<u64>,
+    /// The source owner's instance number, where it keeps one.
+    pub generation: Option<u64>,
     pub dropped_frames: u64,
     pub unexplained_gaps: u64,
     pub healthy: bool,
@@ -39,6 +41,7 @@ impl SourceSnapshot {
         Self {
             producer_pid: status.claim.producer_pid,
             producer_start_ticks: status.claim.producer_start_ticks,
+            generation: status.generation,
             dropped_frames: status.dropped_frames,
             unexplained_gaps: status.unexplained_gaps,
             healthy: status.healthy,
@@ -70,6 +73,9 @@ pub struct AttemptTelemetry {
     /// healthy mean so in every one of them, from exactly one producer.
     pub snapshots: u64,
     pub source_epochs: u32,
+    /// The instance number the source's owner gave the last snapshot, where it keeps one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_generation: Option<u64>,
     /// Frames received per whole unix second `[second, count]`, for counting the ones that fall inside
     /// the native benchmark window; absent buckets mean none.
     pub frame_seconds: Vec<(u64, u32)>,
@@ -116,7 +122,7 @@ struct Running {
     /// Every distinct producer identity the source reported; more than one is a source change.
     producers: Vec<(Option<u32>, Option<u64>)>,
     /// The source was cut: it went away after being seen, or a cumulative loss counter went back, which only a new source
-    /// instance can do. Either hides whatever the earlier instance lost.
+    /// instance can do, or its owner numbered a new one. Each hides whatever the earlier instance lost.
     cut: bool,
     /// The worst loss counters any snapshot showed.
     worst_dropped: u64,
@@ -170,6 +176,7 @@ impl Running {
             source_healthy: healthy,
             snapshots: self.snapshots,
             source_epochs: self.producers.len() as u32 + u32::from(self.cut),
+            source_generation: source.and_then(|source| source.generation),
             frame_seconds: self
                 .frame_seconds
                 .iter()
@@ -251,7 +258,8 @@ impl TelemetryObserver {
             running.unhealthy_seen |= !snapshot.healthy;
             running.unbound_seen |= !snapshot_is_bound(&snapshot, &running.target);
             running.cut |= running.source.as_ref().is_some_and(|before| {
-                snapshot.dropped_frames < before.dropped_frames
+                matches!((before.generation, snapshot.generation), (Some(was), Some(is)) if was != is)
+                    || snapshot.dropped_frames < before.dropped_frames
                     || snapshot.unexplained_gaps < before.unexplained_gaps
             });
             running.worst_dropped = running.worst_dropped.max(snapshot.dropped_frames);
