@@ -391,3 +391,11 @@ accepted.
   for on the route tick, which runs off the monitor loop. Not done in section 3: a campaign-owned isolated session,
   helper and device with injected providers; binding them to the session; monotonic phase timestamps and delivery
   receipts; the loaded save or scene.
+
+## Twenty-third audit, section 6 (in part)
+
+- The NixOS integration branch (local) merges the live configuration's Zen and MO2-LINT commits and pins `f1281dae`
+  with its release binary; `validate affected` passed and a dry activation restarts only the two Stutter units. Not
+  switched; `validate full` not run; `childFunnel` is not enabled in the host configuration.
+- Not done in section 6: one composed campaign driven through `AutotuneRuntime::on_event` (a single-event path test
+  exists for the settlement request and diagnosis capture).
