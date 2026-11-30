@@ -408,6 +408,9 @@ pub fn build_rows_observed(
 /// each with the SHA-256 of the evidence it rests on.
 pub const OBSERVATIONS_FILE: &str = "crosswalk-observations.json";
 
+#[path = "advanced_cases.rs"]
+pub(crate) mod advanced_cases;
+
 #[cfg(test)]
 mod tests {
     use super::*;

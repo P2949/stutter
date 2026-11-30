@@ -437,3 +437,10 @@ accepted.
 - Each attempt keeps the distinct values GameMode, scx_loader and the power-profile service reported. No latency pair
   is sealed when a value changed within an attempt or the two attempts of a pair differ. Checked at sealing only; LACT
   and the process-probed daemons have no value, only presence.
+
+## Twenty-third audit, section 5: the PLAN 3.2 matrix
+
+- The bundle's capability file lists every section 3.2 case with what this build can do for it (a study with a backend
+  witness, blocked for want of one, or no study at all), this campaign's feature-study outcomes, and the cells the plan
+  covers by catalog only. Not done: new functional witnesses (input, frame generation, Anti-Lag 2 and HDR stay
+  blocked), per-build rows, and studies for the cases with none.

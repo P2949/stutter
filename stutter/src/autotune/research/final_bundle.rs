@@ -453,6 +453,7 @@ pub fn build(report: &Value, response: &Value) -> Vec<(&'static str, Vec<u8>)> {
                 "feature_dispositions": feature_dispositions(),
                 "effective_graphics": super::effective_graphics::summarize(response),
                 "child_studies": response.get("child_studies"),
+                "advanced_cases_3_2": super::crosswalk::advanced_cases::matrix(&studies(response)),
             })),
         ),
         (

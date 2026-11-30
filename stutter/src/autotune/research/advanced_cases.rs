@@ -1,0 +1,135 @@
+//! PLAN section 3.2, one row per one-factor advanced case, plus the cells the plan marks as needing catalog coverage
+//! only. What this build can do for a case is read from its own code (whether a factor's backend has a witness), what
+//! happened from the campaign's own feature studies. A row never says a feature works: a qualified feature study's
+//! claim stays in that study's own row.
+
+use ResearchFactor as F;
+use serde_json::{Value, json};
+
+use crate::autotune::research::{ResearchFactor, feature_proof};
+
+/// `(test ids, the factor a study of this build switches for it)`; `None`: no study of this build runs the case.
+const CASES: [(&str, Option<ResearchFactor>); 20] = [
+    ("CP-W-GE/CA/C3/EM", Some(F::WineWayland)),
+    ("CP-VLL-CA/C3", Some(F::Vkd3dLowLatency)),
+    ("CP-NTSYNC-GE/CA/C3/EM", Some(F::NtSync)),
+    ("CP-FSR-NATIVE", None),
+    ("CP-FSR-GE", Some(F::Fsr4)),
+    ("CP-FSR-CA/C3/EM", Some(F::Fsr4)),
+    ("CP-FG-NATIVE", None),
+    ("CP-MLFG-EM", Some(F::FrameGeneration)),
+    ("CP-AL2", Some(F::AntiLag2)),
+    ("CP-GAMESCOPE", Some(F::Gamescope)),
+    ("CP-AUDIO-CA/C3", Some(F::AudioBackend)),
+    ("CP-EM-INPUT", Some(F::InputBackend)),
+    ("CP-EM-WAYLAND-UI", None),
+    ("CP-GE-PAD", None),
+    ("CP-GE-FULLSCREEN-FSR", None),
+    ("CP-AGS-EM", None),
+    ("CP-OPTISCALER-CA/C3", None),
+    ("CP-HDR/GE-HDRFORCE/EM-HDR", Some(F::Hdr)),
+    ("CP-VRR/CAP", None),
+    ("CP-OBS-OVERHEAD", None),
+];
+
+/// The plan's own cells that are covered by catalog entry, never by running the game.
+const CATALOG_ONLY: [(&str, &str); 5] = [
+    (
+        "PROTON_DXVK_LOWLATENCY / PROTON_D7VK_DDRAW",
+        "needs D3D9/10/11 or DirectDraw; the game is D3D12",
+    ),
+    (
+        "PROTON_DXVK_SAREK",
+        "for older GPUs; not a test of this one",
+    ),
+    ("ZLUDA", "not in these tools"),
+    ("NVIDIA-specific options", "the GPU is AMD"),
+    (
+        "DXVK_NO_HDR",
+        "only a negative control for a proven HDR path",
+    ),
+];
+
+/// The outcomes of the campaign's feature studies of `factor`.
+fn observed(studies: &[&Value], factor: ResearchFactor) -> Vec<Value> {
+    let name = serde_json::to_value(factor).unwrap_or_default();
+    let name = name.as_str().unwrap_or_default();
+    studies
+        .iter()
+        .filter(|study| study["stage"]["stage"] == "feature" && study["stage"].get(name).is_some())
+        .map(|study| {
+            json!({
+                "study_sha256": study["study_sha256"],
+                "result": study["result"],
+                "reason": study["reason"],
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn matrix(studies: &[&Value]) -> Value {
+    let rows: Vec<Value> = CASES
+        .iter()
+        .map(|&(cases, factor)| {
+            let capability = match factor {
+                None => "NoStudyInThisBuild",
+                Some(factor) if feature_proof::backend(factor).is_none() => {
+                    "BlockedNoFunctionalWitness"
+                }
+                Some(_) => "StudyWithBackendWitness",
+            };
+            let campaign = factor
+                .map(|factor| observed(studies, factor))
+                .unwrap_or_default();
+            json!({
+                "cases": cases,
+                "factor": factor,
+                "capability": capability,
+                // Empty: this campaign planned no study of the case, which is not a result.
+                "campaign_studies": campaign,
+            })
+        })
+        .collect();
+    json!({
+        "rows": rows,
+        "catalog_only": CATALOG_ONLY
+            .iter()
+            .map(|(cell, why)| json!({ "cell": cell, "disposition": "NotApplicable", "why": why }))
+            .collect::<Vec<_>>(),
+        "note": "a study switches one factor on one Proton build: a row naming several builds is covered only for the build the study ran; a backend witness shows the backend in use, not that the feature works or helps",
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::autotune::research::child_study::Stage;
+
+    #[test]
+    fn each_case_says_what_this_build_can_do_and_only_its_own_factors_studies() {
+        let study = json!({
+            "stage": serde_json::to_value(Stage::Feature(F::NtSync)).unwrap(),
+            "study_sha256": "abc", "result": "unqualified", "reason": "FeatureActivationUnproven",
+        });
+        let matrix = matrix(&[&study]);
+        let row = |cases: &str| {
+            matrix["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["cases"] == cases)
+                .unwrap()
+                .clone()
+        };
+        let ntsync = row("CP-NTSYNC-GE/CA/C3/EM");
+        assert_eq!(ntsync["capability"], "StudyWithBackendWitness");
+        assert_eq!(
+            ntsync["campaign_studies"][0]["result"], "unqualified",
+            "{ntsync}"
+        );
+        assert_eq!(row("CP-W-GE/CA/C3/EM")["campaign_studies"], json!([]));
+        assert_eq!(row("CP-AL2")["capability"], "BlockedNoFunctionalWitness");
+        assert_eq!(row("CP-FSR-NATIVE")["capability"], "NoStudyInThisBuild");
+        assert_eq!(matrix["rows"].as_array().unwrap().len(), 20);
+    }
+}
