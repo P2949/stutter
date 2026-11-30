@@ -122,11 +122,19 @@ fn game(environment: &[(&str, &str)]) -> (std::process::Child, SessionProcess) {
         .envs(environment.iter().copied())
         .spawn()
         .unwrap();
-    // Until the child has exec'd, /proc shows the environment it inherited from this process, not the one it was given.
+    // Until the child has exec'd, /proc shows the environment it inherited from this process; during the exec the name
+    // is already the new one while the environment is still empty. So wait for what it was given.
     for _ in 0..500 {
         let comm =
             std::fs::read_to_string(format!("/proc/{}/comm", child.id())).unwrap_or_default();
-        if comm.trim() == "sleep" {
+        let shown = std::fs::read(format!("/proc/{}/environ", child.id())).unwrap_or_default();
+        let given = environment.iter().all(|(key, value)| {
+            let entry = format!("{key}={value}");
+            shown
+                .split(|&byte| byte == 0)
+                .any(|part| part == entry.as_bytes())
+        });
+        if comm.trim() == "sleep" && given {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
