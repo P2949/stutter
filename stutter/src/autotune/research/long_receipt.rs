@@ -24,6 +24,9 @@ pub struct Phase {
     pub ended_unix: u64,
 }
 
+/// The most acknowledgement times one receipt keeps.
+pub const MAX_ACK_TIMES: usize = 4_096;
+
 /// Where a route's inputs went: the verified helper, the display it was bound to and the transitions it acknowledged.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,6 +36,9 @@ pub struct InputReceipt {
     pub helper_sha256: String,
     pub display: String,
     pub acknowledged: u32,
+    /// When each of the first transitions was acknowledged, in milliseconds on the monotonic clock since the helper was
+    /// connected.
+    pub acknowledged_at_ms: Vec<u64>,
 }
 
 /// The game process the session ran in, as the controller attested it.
@@ -161,6 +167,11 @@ pub fn verify(
             || input.helper_sha256.len() != 64
             || input.display.is_empty()
             || input.acknowledged == 0
+            || input.acknowledged_at_ms.len() != (input.acknowledged as usize).min(MAX_ACK_TIMES)
+            || input
+                .acknowledged_at_ms
+                .windows(2)
+                .any(|pair| pair[0] > pair[1])
     }) {
         return Err("LongSessionInputReceiptInvalid");
     }

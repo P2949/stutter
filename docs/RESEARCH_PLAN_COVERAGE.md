@@ -455,6 +455,6 @@ accepted.
 
 ## Twenty-third audit, section 3: input delivery receipt
 
-- A long session whose input is a bound helper records the helper's pid, start time and executable digest, the display
-  and the number of acknowledged transitions; a helper that is no longer that process at the end fails the session. The
+- A long session whose input is a bound helper records the helper's pid, start time and executable digest, the display,
+  the number of acknowledged transitions and each one's monotonic millisecond; a helper that is no longer that process at the end fails the session. The
   receipt is not required of sessions without a helper, and phases still carry whole seconds.

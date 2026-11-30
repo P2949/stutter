@@ -47,6 +47,8 @@ pub struct SeatSocketSink {
     terminated: bool,
     /// The helper at the other end, once verified: its pid, start time and executable digest.
     helper: Option<(u32, u64, String)>,
+    connected: std::time::Instant,
+    acknowledged_at_ms: Vec<u64>,
 }
 
 impl SeatSocketSink {
@@ -82,6 +84,8 @@ impl SeatSocketSink {
             sent: 0,
             terminated: false,
             helper: None,
+            connected: std::time::Instant::now(),
+            acknowledged_at_ms: Vec::new(),
         })
     }
 }
@@ -105,6 +109,7 @@ impl EventSink for SeatSocketSink {
                 helper_sha256: digest.clone(),
                 display: self.display.clone(),
                 acknowledged: self.sent,
+                acknowledged_at_ms: self.acknowledged_at_ms.clone(),
             },
         ))
     }
@@ -150,6 +155,13 @@ impl SeatSocketSink {
                 .map_err(|_| "SinkDeliveryUnacknowledged")?;
             if answer != ack(self.sent) {
                 return Err("SinkDeliveryUnacknowledged");
+            }
+            if self.acknowledged_at_ms.len()
+                < crate::autotune::research::long_receipt::MAX_ACK_TIMES
+            {
+                let elapsed = self.connected.elapsed().as_millis();
+                self.acknowledged_at_ms
+                    .push(u64::try_from(elapsed).unwrap_or(u64::MAX));
             }
         }
         Ok(())
