@@ -276,3 +276,6 @@ accepted.
   requires exactly one for the window's one node. Not done: confirmation on a real run.
 - Restoration verification now includes pressure controls: one that ran and did not qualify must show no receipts, or
   restoration stays unproven (it used to look only at action studies).
+- Section 5, runtime across attempts: attempts of one build must have mapped the same runtime digest (paths with device
+  and inode), or the study's context is inconsistent; feature studies are exempt. Unconfirmed on a real run: if Proton
+  rewrites a prefix DLL between launches, this refuses the study.

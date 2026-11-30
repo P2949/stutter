@@ -607,3 +607,26 @@ mod within_source {
 
 #[path = "report_context_tests.rs"]
 mod context;
+
+/// One build's attempts must have mapped one runtime; a feature study's treatment may change it.
+#[test]
+fn a_build_whose_runtime_differs_between_its_attempts_is_not_one_context() {
+    let (intent, schedule) = study(4);
+    let mut first = valid_native_evidence(&intent, &schedule[0]);
+    first.native_completion.as_mut().unwrap().loaded_runtime = Some(matched_runtime());
+    let mut same = first.clone();
+    same.slot_index = 1;
+    let items = |other: AttemptEvidenceV1| BTreeMap::from([(0, first.clone()), (1, other)]);
+    assert!(one_runtime_per_build(&items(same.clone()), None));
+    let native = same.native_completion.as_mut().unwrap();
+    native.loaded_runtime.as_mut().unwrap().runtime_paths_sha256 = "9".repeat(64);
+    assert!(!one_runtime_per_build(&items(same.clone()), None));
+    // Another build's files are its own condition.
+    let other_source = if schedule[0].arm == crate::autotune::research::ProtonSource::Ge {
+        crate::autotune::research::ProtonSource::Em
+    } else {
+        crate::autotune::research::ProtonSource::Ge
+    };
+    same.native_completion.as_mut().unwrap().proton_source = other_source;
+    assert!(one_runtime_per_build(&items(same), None));
+}

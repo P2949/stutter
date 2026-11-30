@@ -581,10 +581,40 @@ fn context_state_with_treatment(
 
 /// Whether the sealed native completions prove one consistent comparison context (identity,
 /// settings, graphics context and matched runtime). Used by child studies to qualify their result.
+/// Whether every attempt of one build mapped the same runtime files. A build whose files changed under it between
+/// attempts is not one condition. A feature study is exempt: swapping a backend is its treatment, and its own witness
+/// judges that.
+fn one_runtime_per_build(
+    evidence: &BTreeMap<u32, AttemptEvidenceV1>,
+    treatment: Option<&super::TreatmentSpec>,
+) -> bool {
+    if matches!(treatment, Some(super::TreatmentSpec::Factor(_))) {
+        return true;
+    }
+    let mut seen: BTreeMap<Option<super::ProtonSource>, &str> = BTreeMap::new();
+    evidence.values().all(|item| {
+        let (build, runtime) = match (&item.native_completion, &item.long_session) {
+            (Some(native), _) => (Some(native.proton_source), native.loaded_runtime.as_ref()),
+            // Long attempts of one study run one build.
+            (None, Some(session)) => (None, session.runtime.as_ref().map(|w| &w.runtime)),
+            (None, None) => (None, None),
+        };
+        runtime.is_none_or(|runtime| {
+            *seen
+                .entry(build)
+                .or_insert(runtime.runtime_paths_sha256.as_str())
+                == runtime.runtime_paths_sha256
+        })
+    })
+}
+
 pub(super) fn evidence_context_consistent(
     evidence: &BTreeMap<u32, AttemptEvidenceV1>,
     treatment: Option<&super::TreatmentSpec>,
 ) -> bool {
+    if !one_runtime_per_build(evidence, treatment) {
+        return false;
+    }
     // Long sessions carry no graphics context: they are consistent when every one played the same unit.
     if !evidence.is_empty() && evidence.values().all(|item| item.long_session.is_some()) {
         let mut units = evidence
