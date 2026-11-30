@@ -256,6 +256,10 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
         self.inner.tool_file_sha256(relative)
     }
 
+    fn set_stop_hold(&mut self, gate: super::action_gate::SharedActionGate) {
+        self.inner.set_stop_hold(gate);
+    }
+
     fn abort_step(&mut self) -> super::steam_host::StopStep {
         self.session = None;
         let session = self.driver.abort();

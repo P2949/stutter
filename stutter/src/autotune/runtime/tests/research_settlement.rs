@@ -313,3 +313,41 @@ fn a_reverted_comparison_is_settled_without_a_request() {
         round.assert_settled_and_restored();
     });
 }
+
+/// Before the game is stopped everything applied to it is given back, an open comparison included, and nothing further
+/// may be applied to that game.
+#[test]
+fn a_stop_request_reverts_an_open_comparison_and_refuses_another_apply() {
+    on_applied_round("stop-open", |mut round| {
+        assert!(round.runtime.has_active_experiment());
+        assert!(
+            round.gate.lock().unwrap().request_stop(),
+            "the open comparison holds the stop"
+        );
+        round.runtime.observe_research_gate();
+        round.assert_settled_and_restored();
+        assert!(!round.runtime.has_active_experiment());
+        assert!(
+            !round.gate.lock().unwrap().request_stop(),
+            "nothing is held"
+        );
+        let target = process_identity(round.pid()).expect("still alive");
+        let now = u64::try_from(crate::audit::unix_nanos_now() / 1_000_000_000).unwrap();
+        assert!(!round.gate.lock().unwrap().permit(
+            Some(ResearchAction::CpuAffinityProfile),
+            target,
+            now
+        ));
+    });
+}
+
+/// The shutdown path releases on its own, without waiting for the runtime's next event.
+#[test]
+fn a_shutdown_gives_back_a_kept_action_before_the_driver_stops_the_game() {
+    on_applied_round("stop-shutdown", |mut round| {
+        round.keep();
+        round.runtime.release_research_actions();
+        round.assert_settled_and_restored();
+        assert!(!round.gate.lock().unwrap().request_stop());
+    });
+}

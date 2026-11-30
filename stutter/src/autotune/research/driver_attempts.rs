@@ -167,6 +167,7 @@ impl DriverStudyAttempts {
 
     /// Share the action gate with the runtime: an Action study arms it on the game process it sights.
     pub fn with_action_gate(mut self, gate: SharedActionGate) -> Self {
+        self.host.set_stop_hold(gate.clone());
         self.gate = Some(gate);
         self
     }

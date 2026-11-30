@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use super::{
     AttemptSlot,
+    action_gate::{SharedActionGate, holds_stop},
     dispatch_context::{ArmSpec, DispatchContextV1},
     driver::{AttemptHost, Progress},
     features,
@@ -97,6 +98,8 @@ pub struct SteamAttemptHost<P: SteamPort> {
     init_settle: std::time::Duration,
     /// Where the kernel's hwmon files are read (replaceable for tests).
     hwmon_root: PathBuf,
+    /// Actions held on the running game, which must be given back before it is stopped.
+    stop_hold: Option<SharedActionGate>,
     /// The temperatures when the running attempt launched.
     thermal_start: Option<(
         super::thermal::ThermalReading,
@@ -121,11 +124,19 @@ impl<P: SteamPort> SteamAttemptHost<P> {
         (self.factors.clone(), !off)
     }
 
+    /// The port's stop step, taken only once no action is held on the game: it is restored while it can still be read.
+    fn held_stop_step(&mut self) -> StopStep {
+        if self.stop_hold.as_ref().is_some_and(holds_stop) {
+            return StopStep::Pending;
+        }
+        self.port.stop_step()
+    }
+
     /// One settlement step for an attempt whose outcome is already decided. `Settled` delivers the outcome;
     /// `Pending` keeps it and the attempt running (ownership is retained, nothing is reported); a settlement that
     /// cannot be proven within the port's window fails the attempt as unresolved ownership.
     pub(super) fn after_settlement(&mut self, outcome: Progress) -> Progress {
-        match self.port.stop_step() {
+        match self.held_stop_step() {
             StopStep::Settled => {
                 self.current = None;
                 outcome
@@ -154,6 +165,7 @@ impl<P: SteamPort> SteamAttemptHost<P> {
             warm_since: None,
             init_settle: init::INIT_SETTLE,
             hwmon_root: PathBuf::from("/sys/class/hwmon"),
+            stop_hold: None,
             thermal_start: None,
         }
     }
@@ -379,8 +391,12 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
             .map(|bytes| stutter_core::hash::sha256_hex(&bytes))
     }
 
+    fn set_stop_hold(&mut self, gate: SharedActionGate) {
+        self.stop_hold = Some(gate);
+    }
+
     fn abort_step(&mut self) -> StopStep {
-        let step = self.port.stop_step();
+        let step = self.held_stop_step();
         if step == StopStep::Settled {
             self.current = None;
         }

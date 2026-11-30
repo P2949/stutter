@@ -330,3 +330,10 @@ accepted.
   drives the settlement request: the kernel state is read back and the gate proves the restoration. It also covers a
   request during an open comparison, a restore that fails and is retried, a stop and a revert. It does not cover the
   worker process: the stand-in runtime mutates directly.
+- The game is not stopped while an action is held on it. The Steam host's stop step, used both for aborts and after an
+  attempt's outcome is known, asks the runtime to give everything back (an open comparison included), blocks further
+  applies to that game and reports the stop pending until the gate is idle. A restore that keeps failing therefore leaves
+  the game running and the settlement unproven.
+- The session loop keeps the gate and observers installed while management work runs on another thread (they were removed,
+  so nothing could be released or observed during a cancel), and shutdown gives actions back before stopping the driver.
+  The session loop itself has no test.

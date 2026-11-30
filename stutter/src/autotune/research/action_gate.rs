@@ -210,6 +210,7 @@ pub struct ActionReceipt {
 
 #[path = "action_gate_release.rs"]
 mod release;
+pub use release::holds_stop;
 
 pub struct ActionGate {
     /// `None` until an action child arms the gate on the sighted game process; unarmed, nothing is
@@ -224,8 +225,8 @@ pub struct ActionGate {
     receipts: Vec<ActionReceipt>,
     /// The controller's last report of how an experiment ended: its identity, how and why.
     last_end: Option<(ExperimentId, String, String, serde_json::Value)>,
-    /// The campaign asks for a kept action to be released now (see `release`).
-    release_requested: bool,
+    /// What the campaign asks the runtime to give back (see `release`).
+    requests: release::Requests,
     /// The controller experiment the permitted action became (captured when it was first seen applied).
     transaction: Option<ExperimentId>,
     /// The frozen process of the permitted action.
@@ -340,7 +341,7 @@ impl ActionGate {
             baseline: None,
             receipts: Vec::new(),
             last_end: None,
-            release_requested: false,
+            requests: Default::default(),
             transaction: None,
             target: None,
             foreign: false,
@@ -376,7 +377,7 @@ impl ActionGate {
             baseline: None,
             receipts: Vec::new(),
             last_end: None,
-            release_requested: false,
+            requests: Default::default(),
             transaction: None,
             target: None,
             foreign: false,
@@ -398,7 +399,7 @@ impl ActionGate {
         self.receipts.clear();
         self.carried.clear();
         self.foreign = false;
-        self.release_requested = false;
+        self.requests = Default::default();
         self.attempt_on = true;
         self.scope = Some(scope);
         true
@@ -421,6 +422,7 @@ impl ActionGate {
         if let Some(previous) = self.scope.as_ref() {
             self.carried.extend(previous.settled().iter().copied());
         }
+        self.requests = Default::default();
         self.scope = Some(next);
         true
     }
@@ -485,7 +487,7 @@ impl ActionGate {
         now_unix: u64,
     ) -> bool {
         let Some(action) = action else { return false };
-        if !self.attempt_on || !matches!(self.state, State::Idle) {
+        if !self.attempt_on || self.requests.stopping || !matches!(self.state, State::Idle) {
             return false;
         }
         // With a state probe the original state is captured first; a target whose state cannot be read

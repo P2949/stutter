@@ -499,3 +499,55 @@ fn a_tool_file_is_hashed_from_the_tool_directory_and_nothing_outside_it_is_read(
         assert_eq!(host.tool_file_sha256(escape), None, "{escape}");
     }
 }
+
+/// The game is not stopped while an action is still held on it; the runtime is asked for it back first.
+#[test]
+fn the_game_is_not_stopped_while_an_action_is_held_on_it() {
+    use crate::autotune::research::{
+        ResearchAction,
+        action_child::{ActionChildScope, ChildTarget},
+        action_gate::{ActionGate, GateView, Holding},
+    };
+    let target = ChildTarget {
+        pid: stutter_core::ids::Pid::new(4_200_000),
+        start_ticks: 1,
+        uid: 1_000,
+    };
+    let gate = std::sync::Arc::new(std::sync::Mutex::new(ActionGate::new(
+        ActionChildScope::new([ResearchAction::CpuAffinityProfile], target, u64::MAX),
+        Box::new(|| Some(0)),
+    )));
+    let mut host = host(Vec::new());
+    host.set_stop_hold(gate.clone());
+    assert!(
+        gate.lock()
+            .unwrap()
+            .permit(Some(ResearchAction::CpuAffinityProfile), target, 1)
+    );
+    let held = || GateView {
+        holdings: vec![Holding {
+            experiment_id: stutter_core::ids::ExperimentId::new("held"),
+            action: Some(ResearchAction::CpuAffinityProfile),
+            pid: Some(target.pid),
+            measurement: None,
+        }],
+        experiment_active: true,
+        kept_actions: 0,
+        outstanding_tokens: Some(1),
+    };
+    gate.lock().unwrap().observe(held());
+    for _ in 0..3 {
+        assert_eq!(host.abort_step(), StopStep::Pending);
+    }
+    assert_eq!(host.port.stops, 0, "the game was left running");
+    assert!(gate.lock().unwrap().take_stop_request());
+    // The runtime restored it.
+    gate.lock().unwrap().observe(GateView {
+        holdings: Vec::new(),
+        experiment_active: false,
+        kept_actions: 0,
+        outstanding_tokens: Some(0),
+    });
+    assert_eq!(host.abort_step(), StopStep::Settled);
+    assert_eq!(host.port.stops, 1);
+}

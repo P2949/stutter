@@ -276,22 +276,7 @@ pub async fn run_autotune_controller_session(
         };
         runtime.research_campaign_active = _research_server.is_some()
             && research_coordinator.as_ref().is_none_or(|coordinator| coordinator.owns_action_slot());
-        // A funnel campaign's action child shares its gate with the runtime; otherwise none.
-        runtime.set_research_action_gate(
-            research_coordinator
-                .as_ref()
-                .and_then(|coordinator| coordinator.action_gate()),
-        );
-        runtime.set_research_telemetry(
-            research_coordinator
-                .as_ref()
-                .and_then(|coordinator| coordinator.telemetry()),
-        );
-        runtime.set_research_resident(
-            research_coordinator
-                .as_ref()
-                .and_then(|coordinator| coordinator.resident()),
-        );
+        install_research_observers(&mut runtime, research_coordinator.as_ref());
         runtime.on_event(event)?;
         event_loop_iterations = event_loop_iterations.saturating_add(1);
         if event_loop_iterations.is_multiple_of(30)
@@ -314,6 +299,9 @@ pub async fn run_autotune_controller_session(
 
     #[cfg(feature = "wayland-probe")]
     drop(research_idle);
+
+    // Stopping the driver stops the game, so what was applied to it is given back first, while it can be read.
+    runtime.release_research_actions();
 
     let management_result = if let Some(work) = research_work {
         work.await.map(Some).map_err(|error| {
@@ -388,6 +376,21 @@ pub(super) fn settle_before_worker_shutdown(
             "controller settlement failed: {settlement:#}; worker shutdown failed: {shutdown:#}"
         )),
     }
+}
+
+/// A funnel campaign's action child shares its gate and observers with the runtime; otherwise there are none. While
+/// management work holds the coordinator on another thread, what was installed stays: that work may be waiting for the
+/// runtime to give an action back before it stops the game.
+fn install_research_observers(
+    runtime: &mut AutotuneRuntime,
+    coordinator: Option<&super::research_control::ResearchCoordinator>,
+) {
+    let Some(coordinator) = coordinator else {
+        return;
+    };
+    runtime.set_research_action_gate(coordinator.action_gate());
+    runtime.set_research_telemetry(coordinator.telemetry());
+    runtime.set_research_resident(coordinator.resident());
 }
 
 fn spawn_research_work(

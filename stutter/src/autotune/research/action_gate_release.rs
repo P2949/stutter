@@ -5,7 +5,18 @@
 
 use stutter_core::ids::ExperimentId;
 
-use super::ActionGate;
+use super::{ActionGate, SharedActionGate};
+
+/// What the campaign asks of the runtime, until the next attempt's game replaces this one.
+#[derive(Default)]
+pub(super) struct Requests {
+    /// Release what was kept; an open comparison keeps running.
+    release: bool,
+    /// Give back everything, an open comparison included: the game is about to be stopped.
+    stop: bool,
+    /// Nothing further may be applied to this game.
+    pub(super) stopping: bool,
+}
 
 impl ActionGate {
     /// The controller reports how one of its experiments ended.
@@ -23,12 +34,26 @@ impl ActionGate {
 
     /// Ask the runtime to release any kept action.
     pub fn request_release(&mut self) {
-        self.release_requested = true;
+        self.requests.release = true;
     }
 
     /// Take the request, once.
     pub fn take_release_request(&mut self) -> bool {
-        std::mem::take(&mut self.release_requested)
+        std::mem::take(&mut self.requests.release)
+    }
+
+    /// The game is about to be stopped: nothing further is applied to it, and whether an action is still held, in which
+    /// case the runtime is asked for it back and the game must not be stopped yet.
+    pub fn request_stop(&mut self) -> bool {
+        self.requests.stopping = true;
+        let held = self.is_busy();
+        self.requests.stop |= held;
+        held
+    }
+
+    /// Take the stop request, once.
+    pub fn take_stop_request(&mut self) -> bool {
+        std::mem::take(&mut self.requests.stop)
     }
 }
 
@@ -37,4 +62,10 @@ impl ActionGate {
     pub fn outstanding_tokens(&self) -> Option<u32> {
         (self.tokens)()
     }
+}
+
+/// Whether stopping the game must wait for an action to be restored while the game can still be read. A gate whose lock
+/// is poisoned can say nothing, so it holds.
+pub fn holds_stop(gate: &SharedActionGate) -> bool {
+    gate.lock().map_or(true, |mut gate| gate.request_stop())
 }

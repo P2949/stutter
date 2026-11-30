@@ -7,7 +7,7 @@ use std::{fs::File, os::fd::AsFd};
 
 use super::{
     AttemptOutcome, AttemptRecord, AttemptSlot, ResearchIntentV1, ResearchJournal,
-    dispatch_context::{ArmSpec, DispatchContextV1, arm_attempt_in_root},
+    dispatch_context::{DispatchContextV1, arm_attempt_in_root},
     report::AttemptEvidenceV1,
     report_store::{build_from_dirs, ensure_evidence_budget, write_evidence},
     scheduler,
@@ -15,6 +15,8 @@ use super::{
 
 const ARM_LIFETIME_SECONDS: u64 = 120;
 
+#[cfg(test)]
+use super::dispatch_context::ArmSpec;
 pub use super::driver_failure::FailureClass;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,68 +39,6 @@ impl std::fmt::Display for LaunchUnresolved {
 }
 
 impl std::error::Error for LaunchUnresolved {}
-
-pub trait AttemptHost {
-    /// Latest independently observed idle timestamp, or None when occupied or unknown.
-    fn observe_desktop_idle(&mut self, _idle_at: Option<std::time::Instant>) {}
-    /// When no user input has occurred recently (idle inhibitors aside); only this may interrupt a running attempt.
-    fn observe_user_input_idle(&mut self, _input_idle_at: Option<std::time::Instant>) {}
-    /// A durable health stop (a GPU reset) is on record: no further attempt may ever launch.
-    fn health_blocked(&mut self) -> bool {
-        false
-    }
-    /// The Proton factors enabled for the attempts that follow (a feature study's one factor, else empty); the
-    /// host derives each arm's environment from this, never from the slot alone.
-    fn set_enabled_factors(&mut self, _factors: &[super::ResearchFactor]) {}
-    /// The treatment of every attempt of the running study, in schedule order (`None` for a study
-    /// whose attempts are the Proton arms). A factor is applied only to attempts treated `On`.
-    fn set_treatments(&mut self, _treatments: Option<Vec<super::Treatment>>) {}
-    /// The index of the attempt currently launched.
-    fn attempt_index(&mut self) -> Option<u32> {
-        None
-    }
-    /// The treatment of the attempt currently launched, when the running study has treatments.
-    fn attempt_treatment(&mut self) -> Option<super::Treatment> {
-        None
-    }
-    /// Whether the arms' prefixes are comparable (all cold, or all warm and stamped by their own build). Observation only.
-    fn check_prefixes(
-        &mut self,
-        _arms: &[super::ProtonSource],
-    ) -> Result<Option<super::prefix_identity::PrefixClass>, &'static str> {
-        Ok(None)
-    }
-    /// The sighted game process of the current attempt, once attested; an action child arms its gate on it.
-    fn game_process(&mut self) -> Option<super::action_child::ChildTarget> {
-        None
-    }
-    /// What the running game has mapped, bound to the arm's installation, when it can be read.
-    fn runtime_witness(&mut self) -> Option<super::loaded_runtime::RuntimeWitness> {
-        None
-    }
-    /// True only in a qualified automatic safe window.
-    fn safe_window(&mut self) -> bool;
-    fn arm_spec(&mut self, slot: &AttemptSlot) -> anyhow::Result<ArmSpec>;
-    /// Start the game through Steam after the attempt is durable and armed.
-    fn launch(&mut self, slot: &AttemptSlot, context: &DispatchContextV1) -> anyhow::Result<()>;
-    fn poll(&mut self) -> Progress;
-    fn abort(&mut self) -> anyhow::Result<()>;
-    /// One bounded step of the same stop: `Settled` when nothing owned remains, `Pending` while the settlement window
-    /// is still open (the driver ticks again), `Unsettled` once it is not. The default is the blocking `abort`, for
-    /// hosts with nothing to wait for.
-    /// SHA-256 of a file of the tool this attempt runs, by path relative to the tool directory (`None` when the host
-    /// has no tool directory or the file cannot be read).
-    fn tool_file_sha256(&mut self, _relative: &str) -> Option<String> {
-        None
-    }
-    fn abort_step(&mut self) -> super::steam_host::StopStep {
-        if self.abort().is_ok() {
-            super::steam_host::StopStep::Settled
-        } else {
-            super::steam_host::StopStep::Unsettled
-        }
-    }
-}
 
 /// An independently verified claim keeps its process and worker settlement witnesses live until
 /// the journal seal is durable. Implementations must not derive authority from the claim alone.
@@ -167,6 +107,9 @@ pub struct Driver {
 
 #[path = "driver_abort.rs"]
 mod abort;
+#[path = "driver_host.rs"]
+mod host;
+pub use host::AttemptHost;
 
 /// Deterministic schedule: a pure function of the intent, so a verifier can regenerate it.
 pub fn build_schedule(intent: &ResearchIntentV1) -> anyhow::Result<Vec<AttemptSlot>> {

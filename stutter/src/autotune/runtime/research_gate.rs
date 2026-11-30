@@ -167,16 +167,32 @@ impl AutotuneRuntime {
         }
     }
 
+    /// Give back whatever is applied under the gate and let the gate read the game before it is stopped.
+    pub(super) fn release_research_actions(&mut self) {
+        let held = self
+            .research_action_gate
+            .as_ref()
+            .is_some_and(crate::autotune::research::action_gate::holds_stop);
+        if held {
+            self.observe_research_gate();
+        }
+    }
+
     /// Tell the gate what the experiment manager shows after an event.
     pub(super) fn observe_research_gate(&mut self) {
         let Some(gate) = self.research_action_gate.as_ref() else {
             return;
         };
-        // The campaign may ask for kept actions to be restored while the attempt that applied them still runs.
-        let release = gate
-            .lock()
-            .is_ok_and(|mut gate| gate.take_release_request());
-        if release && let Err(error) = self.release_kept_actions("research settlement") {
+        // The campaign may ask for kept actions to be restored while the attempt that applied them still runs, and for
+        // everything back before it stops the game.
+        let (stop, release) = gate.lock().map_or((false, false), |mut gate| {
+            (gate.take_stop_request(), gate.take_release_request())
+        });
+        if stop {
+            if let Err(error) = self.rollback_on_stop("research attempt stopping") {
+                log::warn!("research stop could not restore an action: {error:#}");
+            }
+        } else if release && let Err(error) = self.release_kept_actions("research settlement") {
             log::warn!("research settlement could not release a kept action: {error:#}");
         }
         let Some(gate) = self.research_action_gate.as_ref() else {
