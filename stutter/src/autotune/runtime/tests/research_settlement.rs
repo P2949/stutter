@@ -189,6 +189,17 @@ impl Round {
         assert_eq!(evidence.receipts.len(), 1, "{evidence:?}");
     }
 
+    /// The receipt carries the controller's own end with the comparison the runtime really made, and that comparison
+    /// replays: what a qualified action study requires of it.
+    fn assert_controller_ended(&self, ended: &str) {
+        let receipts = self.gate.lock().unwrap().evidence().receipts_json();
+        assert_eq!(receipts[0]["controller_ended"], ended, "{receipts}");
+        let recorded: crate::autotune::objective::ObjectiveEvidence =
+            serde_json::from_value(receipts[0]["controller_evidence"].clone()).unwrap();
+        assert!(recorded.replays(), "{receipts}");
+        assert_eq!(recorded.improved(), ended == "kept", "{receipts}");
+    }
+
     fn ledger_entries(&self) -> usize {
         read_kept_ledger(&kept_ledger_path(&self.dir.join("controller-journal.json")))
             .map(|ledger| ledger.entries.len())
@@ -212,6 +223,7 @@ fn a_settlement_request_releases_a_kept_action_and_the_gate_proves_the_restorati
         assert!(round.gate.lock().unwrap().is_busy(), "kept is outstanding");
         round.request_settlement();
         round.assert_settled_and_restored();
+        round.assert_controller_ended("kept");
         assert_eq!(round.ledger_entries(), 0);
         let journal = crate::autotune::controller_journal::read_controller_journal(
             &round.dir.join("controller-journal.json"),
@@ -309,6 +321,7 @@ fn a_reverted_comparison_is_settled_without_a_request() {
             .unwrap();
         round.runtime.observe_research_gate();
         round.assert_settled_and_restored();
+        round.assert_controller_ended("reverted");
         round.request_settlement();
         round.assert_settled_and_restored();
     });
