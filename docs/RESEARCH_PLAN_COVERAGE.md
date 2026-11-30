@@ -326,3 +326,7 @@ accepted.
 - The control's restoration is judged by the common receipt rules.
 - The G5 control status reads only planned, qualified and verified control studies, for this campaign and boot.
 - The record is bound to one attempt: its observed window is that attempt's, and baseline and load lie inside it.
+- A runtime test applies a real affinity change to a process the test owns, keeps it through the normal comparison and
+  drives the settlement request: the kernel state is read back and the gate proves the restoration. It also covers a
+  request during an open comparison, a restore that fails and is retried, a stop and a revert. It does not cover the
+  worker process: the stand-in runtime mutates directly.

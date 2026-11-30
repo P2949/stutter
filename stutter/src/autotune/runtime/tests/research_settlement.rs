@@ -1,0 +1,315 @@
+//! The campaign's settlement request through the production runtime: a real CPU affinity change on a process this test
+//! owns, kept by the normal comparison, released by the normal rollback and proven against `/proc`. Nothing here touches
+//! a game, the GPU or any other process.
+
+use std::sync::{Arc, Mutex};
+
+use super::*;
+use crate::{
+    affinity::CpuMask,
+    autotune::{
+        kept_ledger::{kept_ledger_path, read_kept_ledger},
+        objective::{ObjectiveKind, runnable_signal::complete_runnable_population_for_tests},
+        research::{
+            ResearchAction,
+            action_child::ActionChildScope,
+            action_gate::{ActionGate, process_identity, procfs_state},
+        },
+    },
+    profiles::{Profile, ProfileRule},
+};
+
+/// The stand-in target and everything the runtime holds about it. The process is killed only when the round is over,
+/// after every readback.
+struct Round {
+    child: std::process::Child,
+    dir: std::path::PathBuf,
+    original: String,
+    runtime: AutotuneRuntime,
+    gate: Arc<Mutex<ActionGate>>,
+}
+
+impl Drop for Round {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn allowed(pid: u32) -> String {
+    fs::read_to_string(format!("/proc/{pid}/status"))
+        .unwrap()
+        .lines()
+        .find_map(|l| l.strip_prefix("Cpus_allowed_list:"))
+        .unwrap()
+        .trim()
+        .to_owned()
+}
+
+fn observation(round_pid: u32, now_seconds: u128, p99_ns: u64) -> AutotuneObservation {
+    let mut observation = high_quality_game_observation_with_focus_confidence(0.95);
+    observation.now_unix_nanos = now_seconds * 1_000_000_000;
+    observation.target_root_pid = Some(round_pid);
+    let mut signals = ObjectiveSignals::default();
+    complete_runnable_population_for_tests(&mut signals);
+    signals.runnable_target_root_pid = Some(round_pid);
+    signals.runnable_target_starttime_ticks =
+        process_identity(round_pid).map(|target| target.start_ticks);
+    signals.runnable_latency_p99_ns = Some(p99_ns);
+    signals.runnable_over_5ms = Some(0);
+    observation.objective_signals = signals;
+    observation
+}
+
+impl Round {
+    /// The normal controller applies the affinity change the gate permitted. `None` when the runtime's bounded `/proc`
+    /// scan did not reach the stand-in, in which case nothing was changed and another round is safe.
+    fn applied(name: &str) -> Option<Self> {
+        let child = std::process::Command::new("sleep")
+            .arg("120")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let standin = Profile {
+            name: "stand-in".to_owned(),
+            rules: vec![ProfileRule {
+                affinity: Some(CpuMask::parse("0").unwrap()),
+                nice: None,
+                ionice: None,
+                match_class: Vec::new(),
+                match_comm: vec![
+                    crate::process_tree::CompiledPattern::new("sleep".to_owned()).unwrap(),
+                ],
+            }],
+        };
+        let candidate = CandidateAction::cpu_affinity_profile_for(
+            standin,
+            pid,
+            ObjectiveKind::GameRunnableLatency,
+        );
+        let dir = temp_runtime_plan_dir(name);
+        let mut config = AutotuneRuntimeConfig::apply_low_risk(None, Some(pid), None)
+            .with_simulated_candidates(vec![candidate.clone()]);
+        config.history_log = None;
+        config.controller_journal_path = Some(dir.join("controller-journal.json"));
+        let mut runtime = AutotuneRuntime::new(config);
+        runtime.research_campaign_active = true;
+        let until = crate::audit::unix_nanos_now() / 1_000_000_000 + 600;
+        let gate = Arc::new(Mutex::new(
+            ActionGate::new(
+                ActionChildScope::new(
+                    [ResearchAction::CpuAffinityProfile],
+                    process_identity(pid).expect("the stand-in is alive"),
+                    u64::try_from(until).unwrap(),
+                ),
+                Box::new(|| Some(0)),
+            )
+            .with_state_probe(Box::new(procfs_state)),
+        ));
+        runtime.set_research_action_gate(Some(gate.clone()));
+        let mut round = Self {
+            original: allowed(pid),
+            child,
+            dir,
+            runtime,
+            gate,
+        };
+        assert!(round.runtime.research_gate_permits(&candidate));
+        let before = observation(pid, 1, 4_000_000);
+        let decision = decide_autotune_transition(
+            &round.runtime.controller.policy,
+            &round.runtime.controller.state,
+            &before,
+            Some(candidate),
+        );
+        if let Err(error) =
+            round
+                .runtime
+                .apply_decision_side_effects(&before, &decision, "real apply")
+        {
+            assert!(
+                format!("{error:#}").contains("no effective changes"),
+                "apply failed: {error:#}"
+            );
+            return None;
+        }
+        assert_eq!(allowed(pid), "0", "the runtime really changed the affinity");
+        round.runtime.observe_research_gate();
+        Some(round)
+    }
+
+    fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// The normal comparison at the end of the window, with the tail halved, so the candidate is kept.
+    fn keep(&mut self) {
+        let experiment_id = self
+            .runtime
+            .live_experiments
+            .current_experiment()
+            .expect("an experiment is running")
+            .experiment_id
+            .clone();
+        let after = observation(self.pid(), 100, 2_000_000);
+        self.runtime
+            .apply_decision_side_effects(
+                &after,
+                &AutotuneDecision::KeepCurrent {
+                    experiment_id,
+                    reason: "candidate improved".to_owned(),
+                },
+                "candidate improved",
+            )
+            .unwrap();
+        self.runtime.observe_research_gate();
+        assert!(self.runtime.has_kept_actions(), "the comparison kept it");
+        assert_eq!(allowed(self.pid()), "0", "a kept action stays applied");
+    }
+
+    /// The campaign asks, and the runtime's next look at the gate acts on it.
+    fn request_settlement(&mut self) {
+        self.gate.lock().unwrap().request_release();
+        self.runtime.observe_research_gate();
+    }
+
+    fn assert_settled_and_restored(&self) {
+        assert_eq!(allowed(self.pid()), self.original, "restored in the kernel");
+        assert!(!self.runtime.has_kept_actions());
+        let gate = self.gate.lock().unwrap();
+        assert!(!gate.is_busy());
+        assert_eq!(gate.outstanding_tokens(), Some(0));
+        let evidence = gate.evidence();
+        assert!(
+            evidence.clean && evidence.kernel_state_proven,
+            "{evidence:?}"
+        );
+        assert_eq!(evidence.settled.len(), 1, "{evidence:?}");
+        assert_eq!(evidence.receipts.len(), 1, "{evidence:?}");
+    }
+
+    fn ledger_entries(&self) -> usize {
+        read_kept_ledger(&kept_ledger_path(&self.dir.join("controller-journal.json")))
+            .map(|ledger| ledger.entries.len())
+            .unwrap_or(0)
+    }
+}
+
+/// Run `scenario` on a fresh applied round, retrying rounds the bounded scan truncated (nothing was changed on those).
+fn on_applied_round(name: &str, scenario: impl FnOnce(Round)) {
+    let round = (0..20)
+        .find_map(|_| Round::applied(name))
+        .expect("the scan budget truncated every round");
+    scenario(round);
+}
+
+#[test]
+fn a_settlement_request_releases_a_kept_action_and_the_gate_proves_the_restoration() {
+    on_applied_round("settle-kept", |mut round| {
+        round.keep();
+        assert_eq!(round.ledger_entries(), 1);
+        assert!(round.gate.lock().unwrap().is_busy(), "kept is outstanding");
+        round.request_settlement();
+        round.assert_settled_and_restored();
+        assert_eq!(round.ledger_entries(), 0);
+        let journal = crate::autotune::controller_journal::read_controller_journal(
+            &round.dir.join("controller-journal.json"),
+        )
+        .unwrap();
+        assert_eq!(
+            journal.state(),
+            crate::autotune::controller_journal::ControllerJournalState::Clean
+        );
+        // Asking again changes nothing and adds no second record.
+        round.request_settlement();
+        round.assert_settled_and_restored();
+    });
+}
+
+/// A request that arrives while the comparison is still open releases nothing and is not remembered: the campaign
+/// repeats it, and the request after the keep releases.
+#[test]
+fn a_request_during_an_open_comparison_leaves_it_running_until_asked_again() {
+    on_applied_round("settle-early", |mut round| {
+        round.request_settlement();
+        assert!(round.runtime.has_active_experiment());
+        assert_eq!(allowed(round.pid()), "0");
+        round.keep();
+        assert!(round.runtime.has_kept_actions());
+        round.request_settlement();
+        round.assert_settled_and_restored();
+    });
+}
+
+#[test]
+fn a_restore_that_fails_stays_outstanding_until_a_later_request_restores_it() {
+    on_applied_round("settle-failed-restore", |mut round| {
+        round.keep();
+        let restore = round
+            .runtime
+            .controller
+            .active_profile_state
+            .kept_actions()
+            .next()
+            .and_then(|(_, kept)| kept.rollback.restore_path().cloned())
+            .expect("an affinity keep has a restore file");
+        let held_back = restore.with_extension("held-back");
+        fs::rename(&restore, &held_back).unwrap();
+        round.request_settlement();
+        assert_eq!(allowed(round.pid()), "0", "nothing was restored");
+        assert!(round.runtime.has_kept_actions());
+        assert_eq!(round.ledger_entries(), 1);
+        {
+            let gate = round.gate.lock().unwrap();
+            assert!(gate.is_busy());
+            let evidence = gate.evidence();
+            assert!(!evidence.clean, "{evidence:?}");
+            assert!(evidence.settled.is_empty(), "{evidence:?}");
+        }
+        fs::rename(&held_back, &restore).unwrap();
+        round.request_settlement();
+        round.assert_settled_and_restored();
+    });
+}
+
+/// A cancel or a health halt reaches the runtime as a stop, which releases what was kept without being asked.
+#[test]
+fn a_stop_releases_a_kept_action_and_a_late_request_finds_nothing() {
+    on_applied_round("settle-stop", |mut round| {
+        round.keep();
+        round.runtime.rollback_on_stop("research cancel").unwrap();
+        round.runtime.observe_research_gate();
+        round.assert_settled_and_restored();
+        round.request_settlement();
+        round.assert_settled_and_restored();
+    });
+}
+
+#[test]
+fn a_reverted_comparison_is_settled_without_a_request() {
+    on_applied_round("settle-reverted", |mut round| {
+        let experiment_id = round
+            .runtime
+            .live_experiments
+            .current_experiment()
+            .expect("an experiment is running")
+            .experiment_id
+            .clone();
+        round
+            .runtime
+            .apply_decision_side_effects(
+                &observation(round.pid(), 100, 8_000_000),
+                &AutotuneDecision::Revert {
+                    experiment_id,
+                    reason: "candidate regressed".to_owned(),
+                },
+                "candidate regressed",
+            )
+            .unwrap();
+        round.runtime.observe_research_gate();
+        round.assert_settled_and_restored();
+        round.request_settlement();
+        round.assert_settled_and_restored();
+    });
+}

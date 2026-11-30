@@ -159,4 +159,6 @@ mod mode_matrix;
 
 mod planning;
 
+mod research_settlement;
+
 mod restore;
