@@ -653,6 +653,7 @@ impl StudyAttempts for DriverStudyAttempts {
         };
         self.last_step = Some(step.clone());
         self.tick_pressure(study, now, matches!(step, Step::Running(_)));
+        self.request_settlement(study, now, matches!(step, Step::Running(_)));
         self.arm_gate_for(study);
         self.observe_feature(study, now);
         self.arm_telemetry();

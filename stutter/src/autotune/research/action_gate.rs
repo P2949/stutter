@@ -208,6 +208,9 @@ pub struct ActionReceipt {
     pub peak_tokens: u32,
 }
 
+#[path = "action_gate_release.rs"]
+mod release;
+
 pub struct ActionGate {
     /// `None` until an action child arms the gate on the sighted game process; unarmed, nothing is
     /// ever permitted.
@@ -221,6 +224,8 @@ pub struct ActionGate {
     receipts: Vec<ActionReceipt>,
     /// The controller's last report of how an experiment ended: its identity, how and why.
     last_end: Option<(ExperimentId, String, String, serde_json::Value)>,
+    /// The campaign asks for a kept action to be released now (see `release`).
+    release_requested: bool,
     /// The controller experiment the permitted action became (captured when it was first seen applied).
     transaction: Option<ExperimentId>,
     /// The frozen process of the permitted action.
@@ -335,6 +340,7 @@ impl ActionGate {
             baseline: None,
             receipts: Vec::new(),
             last_end: None,
+            release_requested: false,
             transaction: None,
             target: None,
             foreign: false,
@@ -370,6 +376,7 @@ impl ActionGate {
             baseline: None,
             receipts: Vec::new(),
             last_end: None,
+            release_requested: false,
             transaction: None,
             target: None,
             foreign: false,
@@ -383,19 +390,6 @@ impl ActionGate {
         }
     }
 
-    /// The controller reports how one of its experiments ended.
-    pub fn note_ended(&mut self, id: &ExperimentId, end: (&str, &str, serde_json::Value)) {
-        self.last_end = Some((id.clone(), end.0.to_owned(), end.1.to_owned(), end.2));
-    }
-
-    fn end_of(
-        &self,
-        transaction: Option<&ExperimentId>,
-    ) -> Option<(String, String, serde_json::Value)> {
-        let (id, ended, reason, evidence) = self.last_end.as_ref()?;
-        (Some(id) == transaction).then(|| (ended.clone(), reason.clone(), evidence.clone()))
-    }
-
     /// Arm the gate for one action child. Refused while a previous child's action is outstanding.
     pub fn arm(&mut self, scope: ActionChildScope) -> bool {
         if self.is_busy() {
@@ -404,6 +398,7 @@ impl ActionGate {
         self.receipts.clear();
         self.carried.clear();
         self.foreign = false;
+        self.release_requested = false;
         self.attempt_on = true;
         self.scope = Some(scope);
         true

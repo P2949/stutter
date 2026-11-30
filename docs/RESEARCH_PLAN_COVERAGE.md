@@ -313,3 +313,7 @@ accepted.
   clearing it; it used to write nothing, so a kept experiment's history never ended. Still open: a kept action is
   released only when the game exits, after the attempt's end, so research qualification of a Keep also needs the
   explicit in-attempt settlement the audit asks for.
+- Explicit settlement: 45 s before a pressure control's load or a long action route ends, the campaign asks the runtime to
+  release kept actions through its normal path; the receipt keeps the `kept` verdict and the restore falls inside the
+  attempt. Not shown by a test: the runtime releasing a real kept action on request (the request is consumed and the
+  release path is tested separately); no real run.

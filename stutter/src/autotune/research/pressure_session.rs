@@ -86,6 +86,14 @@ impl PressureSession {
         self
     }
 
+    /// When the running load is due to stop.
+    pub fn loaded_until(&self) -> Option<u64> {
+        match &self.state {
+            State::Loaded { baseline, .. } => Some(baseline.1 + self.plan.loaded_seconds),
+            _ => None,
+        }
+    }
+
     /// Whether the load is running now.
     pub fn loading(&self) -> bool {
         matches!(self.state, State::Loaded { .. })

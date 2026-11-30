@@ -395,3 +395,28 @@ fn a_long_sessions_matched_runtime_authenticates_its_renderer() {
         assert!(!bound(&with(runtime)));
     }
 }
+
+/// Near the end of the load the campaign asks for the kept action back, so its restore falls inside the load.
+#[test]
+fn release_is_requested_only_as_the_load_is_about_to_end() {
+    use crate::autotune::research::action_gate::ActionGate;
+    let mut rig = rig();
+    let study = rig.study.clone();
+    let gate: crate::autotune::research::action_gate::SharedActionGate =
+        Arc::new(Mutex::new(ActionGate::unarmed(Box::new(|| Some(0)))));
+    rig.attempts.gate = Some(gate.clone());
+    rig.seen.lock().unwrap().treatment = Some(Treatment::On);
+    let mut asked = |now: u64| {
+        rig.attempts.tick_pressure(&study, now, true);
+        rig.attempts.request_settlement(&study, now, true);
+        let mut gate = gate.lock().unwrap();
+        let requested = gate.take_release_request();
+        assert!(!gate.take_release_request(), "a request is taken once");
+        requested
+    };
+    assert!(!asked(1_000), "baseline");
+    assert!(!asked(1_060), "the load just started");
+    assert!(!asked(1_200));
+    // The load runs from 1060 to 1300; the lead is 45 s.
+    assert!(asked(1_255));
+}

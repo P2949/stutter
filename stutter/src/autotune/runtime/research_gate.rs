@@ -172,6 +172,16 @@ impl AutotuneRuntime {
         let Some(gate) = self.research_action_gate.as_ref() else {
             return;
         };
+        // The campaign may ask for kept actions to be restored while the attempt that applied them still runs.
+        let release = gate
+            .lock()
+            .is_ok_and(|mut gate| gate.take_release_request());
+        if release && let Err(error) = self.release_kept_actions("research settlement") {
+            log::warn!("research settlement could not release a kept action: {error:#}");
+        }
+        let Some(gate) = self.research_action_gate.as_ref() else {
+            return;
+        };
         let active = self.live_experiments.has_active_experiment();
         let kept = self.controller.active_profile_state.kept_action_count();
         // Every action the manager holds, attributed by experiment, action and process.

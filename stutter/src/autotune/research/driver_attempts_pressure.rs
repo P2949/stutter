@@ -27,6 +27,9 @@ use super::{
 const BASELINE_SECONDS: u64 = 60;
 /// The longest the load runs; the intent's own owned-pressure ceiling bounds it further.
 const LOADED_SECONDS: u64 = 240;
+/// How long before a load or a long route ends the campaign asks for kept actions to be released, so that the restore
+/// falls inside them.
+const SETTLE_LEAD_SECONDS: u64 = 45;
 
 #[derive(Default)]
 pub(super) struct PressureRun {
@@ -35,6 +38,8 @@ pub(super) struct PressureRun {
     session: Option<PressureSession>,
     /// The finished session of a study, with the attempt it loaded.
     finished: Option<(String, u32, Schedule)>,
+    /// The running attempt and when it was first seen.
+    route: Option<(u32, u64)>,
     /// Replaces the worker command.
     #[cfg(test)]
     pub(super) worker: Option<fn() -> std::process::Command>,
@@ -80,6 +85,37 @@ impl DriverStudyAttempts {
     /// End any running session: its load is killed and reaped by the drop, and it leaves no schedule.
     pub(super) fn stop_pressure(&mut self) {
         self.pressure.session = None;
+    }
+
+    /// Near the end of the control's load, or of a long action route, ask the runtime to release what it kept.
+    pub(super) fn request_settlement(&mut self, study: &ChildStudy, now: u64, running: bool) {
+        if study.stage.gated_action().is_none() || !running {
+            return;
+        }
+        let load_ending = self
+            .pressure
+            .session
+            .as_ref()
+            .and_then(PressureSession::loaded_until)
+            .is_some_and(|until| now + SETTLE_LEAD_SECONDS >= until);
+        if let Some(attempt) = self.host.attempt_index()
+            && self.pressure.route.map(|route| route.0) != Some(attempt)
+        {
+            self.pressure.route = Some((attempt, now));
+        }
+        let route_ending = self
+            .pressure
+            .route
+            .zip(self.parent.long_work_unit.as_ref())
+            .is_some_and(|((_, started), unit)| {
+                now + SETTLE_LEAD_SECONDS >= started + u64::from(unit.duration_seconds)
+            });
+        if (load_ending || route_ending)
+            && let Some(gate) = &self.gate
+            && let Ok(mut gate) = gate.lock()
+        {
+            gate.request_release();
+        }
     }
 
     pub(super) fn pressure_loading(&self) -> bool {
