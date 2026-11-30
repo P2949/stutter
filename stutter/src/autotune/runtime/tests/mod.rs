@@ -160,5 +160,6 @@ mod mode_matrix;
 mod planning;
 
 mod research_settlement;
+pub(crate) use research_settlement::gated_revert_at;
 
 mod restore;

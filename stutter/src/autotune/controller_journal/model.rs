@@ -203,8 +203,8 @@ impl ControllerJournalRecord {
             mode: None,
             safety_class: None,
             rollback_token,
-            phase_started_unix_nanos: Some(crate::audit::unix_nanos_now()),
-            updated_unix_nanos: Some(crate::audit::unix_nanos_now()),
+            phase_started_unix_nanos: Some(stamp_nanos()),
+            updated_unix_nanos: Some(stamp_nanos()),
             fault_reason: None,
         }
     }
@@ -596,6 +596,20 @@ fn create_unique_journal_temp_file(path: &Path) -> anyhow::Result<(PathBuf, fs::
         "failed to create a unique autotune controller journal temp file for {} after repeated collisions",
         path.display()
     );
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Stands in for the wall clock records are stamped with, for a test whose attempts sit at synthetic times.
+    pub(crate) static STAMP_SECONDS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+fn stamp_nanos() -> u128 {
+    #[cfg(test)]
+    if let Some(seconds) = STAMP_SECONDS.get() {
+        return u128::from(seconds) * 1_000_000_000;
+    }
+    crate::audit::unix_nanos_now()
 }
 
 fn unique_temporary_journal_path(path: &Path) -> PathBuf {

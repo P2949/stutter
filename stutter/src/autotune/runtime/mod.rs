@@ -20,7 +20,7 @@ mod phase;
 mod plan_output;
 pub(crate) mod planning;
 mod research_control;
-mod research_gate;
+pub(crate) mod research_gate;
 mod research_recovery;
 mod restore;
 mod sensor_hub;
@@ -138,3 +138,5 @@ pub struct AutotuneRuntime {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::gated_revert_at;

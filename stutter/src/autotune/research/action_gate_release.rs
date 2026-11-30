@@ -87,6 +87,15 @@ impl ActionGate {
         }
     }
 
+    /// Whether `permit` would grant now, without granting.
+    #[cfg(test)]
+    pub fn would_permit(&self, action: ResearchAction, target: ChildTarget, now_unix: u64) -> bool {
+        self.attempt_on
+            && !self.requests.stopping
+            && !self.is_busy()
+            && self.refuses_other_target(action, target, now_unix) == Some(false)
+    }
+
     /// The worker's outstanding mutation tokens, read now; `None` when they cannot be read.
     pub fn outstanding_tokens(&self) -> Option<u32> {
         (self.tokens)()

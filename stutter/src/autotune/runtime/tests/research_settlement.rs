@@ -487,3 +487,83 @@ fn the_runtimes_own_journal_satisfies_the_provenance_check() {
         set_journal_tap(None);
     }
 }
+
+/// One gated experiment by the production runtime on the stand-in `pid`, for a study whose attempts sit at the synthetic
+/// second `at`: the gate permits, the normal decision applies the real affinity change, the comparison regresses and the
+/// normal revert restores it. `None` when the gate refused; `Some(None)` when it permitted and the bounded `/proc` scan
+/// missed the stand-in (nothing was changed); otherwise the experiment's name.
+pub(crate) fn gated_revert_at(
+    gate: &Arc<Mutex<ActionGate>>,
+    pid: u32,
+    journal: &std::path::Path,
+    at: u64,
+    tokens: &std::sync::atomic::AtomicU32,
+) -> Option<Option<String>> {
+    let standin = Profile {
+        name: "stand-in".to_owned(),
+        rules: vec![ProfileRule {
+            affinity: Some(CpuMask::parse("0").unwrap()),
+            nice: None,
+            ionice: None,
+            match_class: Vec::new(),
+            match_comm: vec![
+                crate::process_tree::CompiledPattern::new("sleep".to_owned()).unwrap(),
+            ],
+        }],
+    };
+    let candidate =
+        CandidateAction::cpu_affinity_profile_for(standin, pid, ObjectiveKind::GameRunnableLatency);
+    let mut config = AutotuneRuntimeConfig::apply_low_risk(None, Some(pid), None)
+        .with_simulated_candidates(vec![candidate.clone()]);
+    config.history_log = None;
+    config.controller_journal_path = Some(journal.to_path_buf());
+    let mut runtime = AutotuneRuntime::new(config);
+    runtime.research_campaign_active = true;
+    runtime.set_research_action_gate(Some(gate.clone()));
+    crate::autotune::runtime::research_gate::PERMIT_AT.set(Some(at));
+    let permitted = runtime.research_gate_permits(&candidate);
+    crate::autotune::runtime::research_gate::PERMIT_AT.set(None);
+    if !permitted {
+        return None;
+    }
+    crate::autotune::controller_journal::STAMP_SECONDS.set(Some(at));
+    let before = observation(pid, u128::from(at), 4_000_000);
+    let decision = decide_autotune_transition(
+        &runtime.controller.policy,
+        &runtime.controller.state,
+        &before,
+        Some(candidate),
+    );
+    if let Err(error) = runtime.apply_decision_side_effects(&before, &decision, "composed apply") {
+        assert!(
+            format!("{error:#}").contains("no effective changes"),
+            "apply failed: {error:#}"
+        );
+        runtime.observe_research_gate();
+        crate::autotune::controller_journal::STAMP_SECONDS.set(None);
+        return Some(None);
+    }
+    // The stand-in runtime mutates directly: the token the worker would hold is the test's to show.
+    tokens.store(1, std::sync::atomic::Ordering::SeqCst);
+    runtime.observe_research_gate();
+    let experiment_id = runtime
+        .live_experiments
+        .current_experiment()
+        .expect("the permitted candidate became an experiment")
+        .experiment_id
+        .clone();
+    tokens.store(0, std::sync::atomic::Ordering::SeqCst);
+    runtime
+        .apply_decision_side_effects(
+            &observation(pid, u128::from(at) + 1, 8_000_000),
+            &AutotuneDecision::Revert {
+                experiment_id: experiment_id.clone(),
+                reason: "candidate regressed".to_owned(),
+            },
+            "candidate regressed",
+        )
+        .unwrap();
+    crate::autotune::controller_journal::STAMP_SECONDS.set(None);
+    runtime.observe_research_gate();
+    Some(Some(experiment_id.as_str().to_owned()))
+}

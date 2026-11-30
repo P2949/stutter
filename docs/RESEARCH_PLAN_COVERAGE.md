@@ -444,3 +444,11 @@ accepted.
   witness, blocked for want of one, or no study at all), this campaign's feature-study outcomes, and the cells the plan
   covers by catalog only. Not done: new functional witnesses (input, frame generation, Anti-Lag 2 and HDR stay
   blocked), per-build rows, and studies for the cases with none.
+
+## Twenty-third audit, section 6: a composed study
+
+- A long action study's treated attempts are now also run with the production runtime applying and reverting a real
+  affinity change on processes the test owns: the study's replay accepts the runtime's own journal, objective
+  comparison and the gate's kernel receipts. Stood in: the attempt clock (permits and journal stamps are settable only in
+  test builds), the session route, and the worker's export, which the test writes from the journaled token because this
+  runtime mutates directly. The decision is called directly rather than reached from `on_event` telemetry.

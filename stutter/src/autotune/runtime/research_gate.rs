@@ -18,6 +18,12 @@ use crate::autotune::{
 
 pub(crate) type SharedGate = Arc<Mutex<ActionGate>>;
 
+#[cfg(test)]
+thread_local! {
+    /// Stands in for the wall clock a permit is stamped with, for a test whose attempts sit at synthetic times.
+    pub(crate) static PERMIT_AT: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
 fn research_action_of(candidate: &CandidateAction) -> Option<ResearchAction> {
     match candidate {
         CandidateAction::CpuAffinityProfile { .. } => Some(ResearchAction::CpuAffinityProfile),
@@ -45,6 +51,8 @@ impl AutotuneRuntime {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_secs());
+        #[cfg(test)]
+        let now = PERMIT_AT.get().unwrap_or(now);
         gate.lock()
             .map(|mut gate| gate.permit(research_action_of(candidate), target, now))
             .unwrap_or(false)

@@ -63,8 +63,16 @@ thread_local! {
 /// cannot meet a real process that happens to hold a fixture's number.
 const FIXTURE_PID: u32 = 4_200_000;
 
+thread_local! {
+    /// Real processes standing in for the attempts' games, for a test that lets the production runtime act on them.
+    static STAND_INS: std::cell::RefCell<Vec<ChildTarget>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// The game process of the Nth attempt: every launch is a new process.
 fn attempt_process(slot: u32) -> ChildTarget {
+    if let Some(real) = STAND_INS.with(|stand_ins| stand_ins.borrow().get(slot as usize).copied()) {
+        return real;
+    }
     ChildTarget {
         pid: stutter_core::ids::Pid::new(FIXTURE_PID + slot),
         start_ticks: 100 + u64::from(slot),
@@ -233,6 +241,9 @@ fn build_with<D: LongSessionDriver + Send + 'static>(
                     })
         }))
         .with_state_probe(Box::new(|pid| {
+            if STAND_INS.with(|stand_ins| !stand_ins.borrow().is_empty()) {
+                return crate::autotune::research::action_gate::procfs_state(pid);
+            }
             Some(KernelState {
                 cpus_allowed: "0-15".into(),
                 cgroup: "0::/app.slice".into(),
@@ -599,6 +610,8 @@ fn a_long_action_study_reports_no_numeric_result_from_its_placeholder_fps() {
     assert!(result["numeric_verdict"].is_null() && result["mean_effect_percent"].is_null());
 }
 
+#[path = "driver_attempts_composed_tests.rs"]
+mod composed;
 #[path = "driver_attempts_long_qualified_tests.rs"]
 mod qualified;
 
