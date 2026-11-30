@@ -349,14 +349,7 @@ pub fn verify_children(
                     )?;
                     // A rule the ledger froze for this pilot must follow from the pilot's own runs.
                     rule_matches_pilot(&rules, &name, studies.as_fd(), uid)?;
-                    study_checks(
-                        &rules,
-                        &dispositions,
-                        &name,
-                        (campaign, &studies),
-                        uid,
-                        parent,
-                    )?;
+                    study_checks(&rules, &dispositions, &name, &studies, uid, parent)?;
                     selection_check(
                         &rules,
                         &dispositions,
@@ -461,7 +454,7 @@ fn study_checks(
     rules: &std::collections::BTreeMap<String, super::pilot_rule::FrozenConfirmationRule>,
     dispositions: &[super::child_ledger::Disposition],
     name: &str,
-    (campaign, studies): (&File, &File),
+    studies: &File,
     uid: u32,
     parent: &ResearchIntentV1,
 ) -> anyhow::Result<()> {
@@ -582,7 +575,7 @@ fn study_checks(
             if decided.result == Some(StudyResult::Qualified) =>
         {
             if matches!(decided.stage, Stage::PressureControl(_)) {
-                super::pressure_control::replay(campaign, parent)
+                super::pressure_control::replay(&dir, uid, parent)
                     .map_err(|reason| anyhow::anyhow!("{reason}"))?;
             }
             let receipts = action_receipts(studies, name, uid)

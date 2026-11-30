@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 /// The campaign-owned bounded load itself.
 #[path = "owned_load.rs"]
 pub(crate) mod owned_load;
+/// The record bound to its study's own sealed files.
+#[path = "pressure_binding.rs"]
+pub(crate) mod pressure_binding;
 /// The raw record of the control and the receipt rebuilt from it.
 #[path = "pressure_evidence.rs"]
 pub(crate) mod pressure_evidence;
@@ -118,14 +121,15 @@ fn read_in(folder: &std::fs::File, name: &str) -> Result<Option<Vec<u8>>, &'stat
     Ok(Some(bytes))
 }
 
-/// Replay the campaign's sealed control record for a qualified control study: it is this campaign's, measured inside
-/// its authorization, and its content stands for the binary that measured it. Whether that is the binary deployed now,
+/// Replay a control study's sealed record: it is this campaign's, measured inside its authorization, cut from the
+/// study's own sealed files, and its content stands for the binary that measured it. Whether that is the binary deployed now,
 /// and how old it is, are the verdict's questions (`status`), not the study's.
 pub fn replay(
-    folder: &std::fs::File,
+    study: &std::fs::File,
+    uid: u32,
     campaign: &crate::autotune::research::ResearchIntentV1,
 ) -> Result<(), &'static str> {
-    let Some(bytes) = read_in(folder, EVIDENCE_FILE)? else {
+    let Some(bytes) = read_in(study, EVIDENCE_FILE)? else {
         return Err("NoPressureControl");
     };
     let evidence: PressureControlEvidence =
@@ -139,7 +143,8 @@ pub fn replay(
     during(
         &evidence,
         (campaign.issued_unix_seconds, campaign.deadline_unix_seconds),
-    )
+    )?;
+    pressure_binding::bound_to_study(study, uid, &evidence)
 }
 
 /// Measured while the campaign was authorized, and captured only after its load had stopped.
@@ -156,10 +161,51 @@ fn during(
     Ok(())
 }
 
-/// The control's status for a campaign directory: `NoPressureControl` when its raw record is not there. The receipt is
-/// derived from that record (the load's lifecycle, the populations before and under it, the gate's receipt and the
+/// The campaign's positive control: `Ok` when any of its study directories holds a record that attests, the first
+/// refusal when records exist and none does, and `NoPressureControl` when there is none. Each receipt is derived from
+/// its record (the load's lifecycle, the populations before and under it, the gate's receipt and the
 /// worker's export), never read as a claim; a receipt written beside it must say exactly what the record supports.
 pub fn status(
+    campaign: &std::fs::File,
+    campaign_sha256: &str,
+    window: (u64, u64),
+    own_binary_sha256: &str,
+    now: u64,
+) -> Result<(), &'static str> {
+    let studies =
+        match crate::syscall::openat_dir_nofollow(std::os::fd::AsFd::as_fd(campaign), "studies") {
+            Ok(studies) => std::fs::File::from(studies),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err("NoPressureControl");
+            }
+            Err(_) => return Err("PressureControlUnusable"),
+        };
+    let entries = std::fs::read_dir(format!(
+        "/proc/self/fd/{}",
+        std::os::fd::AsRawFd::as_raw_fd(&studies)
+    ))
+    .map_err(|_| "PressureControlUnusable")?;
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    names.sort_unstable();
+    let mut refusal = None;
+    for name in names {
+        let study = crate::syscall::openat_dir_nofollow(std::os::fd::AsFd::as_fd(&studies), &name)
+            .map(std::fs::File::from)
+            .map_err(|_| "PressureControlUnusable")?;
+        match status_of(&study, campaign_sha256, window, own_binary_sha256, now) {
+            Ok(()) => return Ok(()),
+            Err("NoPressureControl") => {}
+            Err(reason) => refusal = refusal.or(Some(reason)),
+        }
+    }
+    Err(refusal.unwrap_or("NoPressureControl"))
+}
+
+/// The status of the control recorded in one study directory.
+fn status_of(
     folder: &std::fs::File,
     campaign_sha256: &str,
     window: (u64, u64),

@@ -3,7 +3,7 @@
 //! gate permits the action only while the load runs (`persistence::arm_gate_for`). Anything that ends the attempt early,
 //! or a health stop, ends the session and its load; nothing is recorded for a session that did not finish. When the study
 //! is sealed, the control's raw record is built from that attempt's own epochs, the gate's receipt and the worker's
-//! export, refused unless it attests, and written once into the campaign directory, where the verdict reads it.
+//! export, refused unless it attests, and written once into the study's own directory.
 
 use std::collections::BTreeMap;
 
@@ -223,7 +223,7 @@ impl DriverStudyAttempts {
                 // The record's contents were fixed when the load ended.
                 schedule.loaded.1,
             )?;
-            record(&self.campaign, &built).map_err(|error| error.to_string())
+            record(study_dir, &built).map_err(|error| error.to_string())
         }();
         sealed
             .inspect_err(|code| log::warn!("pressure control not sealed: {code}"))

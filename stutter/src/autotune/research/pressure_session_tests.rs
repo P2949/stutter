@@ -106,13 +106,15 @@ fn a_session_is_baseline_then_load_then_joined_and_its_record_attests() {
 
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-    let handle = std::fs::File::open(dir.path()).unwrap();
+    let study = dir.path().join("studies/one");
+    std::fs::create_dir_all(&study).unwrap();
+    std::fs::set_permissions(&study, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let handle = std::fs::File::open(&study).unwrap();
     record(&handle, &evidence).unwrap();
     assert!(record(&handle, &evidence).is_err(), "never over a record");
     assert_eq!(
         crate::autotune::research::pressure_control::status(
-            &handle,
+            &std::fs::File::open(dir.path()).unwrap(),
             "campaign-a",
             (0, 2_000),
             &binary,

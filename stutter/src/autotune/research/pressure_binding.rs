@@ -1,0 +1,90 @@
+//! The control's record bound to the study it came from. A record that only agrees with itself proves nothing about
+//! the campaign: here its populations are cut again from the child's own archived epochs of the very game process, its
+//! action receipt must be one the child sealed, its worker records must be the child's archived run, and the process
+//! must be one of the child's completed attempts.
+
+use std::fs::File;
+
+use serde_json::Value;
+
+use super::pressure_evidence::{Population, PressureControlEvidence};
+use crate::autotune::research::{
+    action_epochs::{Epoch, population},
+    child_verify_rules::processes_of,
+    report_store::{read_evidence, read_private_bounded},
+    resident_observer::{WINDOWS_FILE, archive},
+};
+
+const WHY: &str = "PressureControlNotFromTheStudy";
+
+fn read_array(study: &File, name: &str, uid: u32) -> Result<Vec<Value>, &'static str> {
+    let max = crate::autotune::research::controller_provenance::MAX_BYTES;
+    read_private_bounded(study, name, uid, max)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .ok_or(WHY)
+}
+
+fn same_population(epochs: &[Epoch], claimed: &Population) -> bool {
+    population(epochs, claimed.start_unix, claimed.end_unix).is_some_and(
+        |(histogram, max_ns, _)| histogram == claimed.histogram && max_ns == claimed.max_ns,
+    )
+}
+
+/// Why the record does not come from `study`'s own sealed files, or `Ok`.
+pub fn bound_to_study(
+    study: &File,
+    uid: u32,
+    evidence: &PressureControlEvidence,
+) -> Result<(), &'static str> {
+    let receipt = &evidence.action.receipt;
+    let (Some(pid), Some(start_ticks), Some(owner)) = (
+        receipt["pid"].as_u64(),
+        receipt["start_ticks"].as_u64(),
+        receipt["uid"].as_u64(),
+    ) else {
+        return Err(WHY);
+    };
+    let attempts = crate::syscall::openat_dir_nofollow(std::os::fd::AsFd::as_fd(study), "evidence")
+        .map(File::from)
+        .map_err(|_| WHY)?;
+    let attempts = read_evidence(&attempts, uid).map_err(|_| WHY)?;
+    if !processes_of(&attempts).iter().any(|process| {
+        u64::from(process.pid.as_u32()) == pid
+            && process.start_ticks == start_ticks
+            && u64::from(process.uid) == owner
+    }) {
+        return Err(WHY);
+    }
+    if !read_array(study, "action-receipts.json", uid)?.contains(receipt) {
+        return Err(WHY);
+    }
+    let worker = read_array(
+        study,
+        crate::autotune::research::worker_provenance::FILE,
+        uid,
+    )?;
+    if worker != evidence.action.worker_transactions {
+        return Err(WHY);
+    }
+    let windows = archive::read_array(study, WINDOWS_FILE, uid).map_err(|_| WHY)?;
+    let window = windows
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|window| {
+            window["pid"].as_u64() == Some(pid)
+                && window["start_ticks"].as_u64() == Some(start_ticks)
+                && window["uid"].as_u64() == Some(owner)
+        })
+        .ok_or(WHY)?;
+    if window["lost_events"].as_u64() != Some(0) || window["epochs_truncated"] != false {
+        return Err(WHY);
+    }
+    let epochs: Vec<Epoch> = serde_json::from_value(window["epochs"].clone()).map_err(|_| WHY)?;
+    if !same_population(&epochs, &evidence.baseline) || !same_population(&epochs, &evidence.loaded)
+    {
+        return Err(WHY);
+    }
+    Ok(())
+}

@@ -158,8 +158,16 @@ fn window() -> Vec<AttemptResident> {
 
 /// What the study holds when it is sealed: the gate's receipt and the worker's export of the action under the load.
 fn sealed_study(rig: &Rig) -> (std::fs::File, BTreeMap<u32, AttemptEvidenceV1>) {
-    let dir = rig.root.path().join("study");
-    std::fs::create_dir(&dir).unwrap();
+    let dir = rig.root.path().join("studies/one");
+    for private in [
+        rig.root.path().join("studies"),
+        dir.clone(),
+        dir.join("evidence"),
+    ] {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(&private).unwrap();
+        std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
     let handle = std::fs::File::open(&dir).unwrap();
     let uid = crate::syscall::geteuid();
     let receipts = serde_json::json!([{
@@ -212,6 +220,23 @@ fn sealed_study(rig: &Rig) -> (std::fs::File, BTreeMap<u32, AttemptEvidenceV1>) 
             long_session: Some(Box::new(session)),
         },
     )]);
+    // What the study has archived by the time it is sealed: the attempt's evidence and its observed window.
+    let attempts = std::fs::File::open(dir.join("evidence")).unwrap();
+    crate::autotune::research::report_store::write_new(
+        &attempts,
+        "0001.json",
+        &serde_json::to_vec(&evidence[&1]).unwrap(),
+    )
+    .unwrap();
+    let rows: Vec<_> = window()
+        .iter()
+        .map(crate::autotune::research::resident_observer::window_record)
+        .collect();
+    crate::autotune::research::resident_observer::archive::rewrite_for_test(
+        &dir,
+        crate::autotune::research::resident_observer::WINDOWS_FILE,
+        &rows,
+    );
     (handle, evidence)
 }
 
@@ -280,7 +305,20 @@ fn a_finished_control_is_sealed_from_the_games_epochs_and_the_verdicts_readers_a
         ),
         Ok(())
     );
-    assert_eq!(pressure_control::replay(&campaign, &parent), Ok(()));
+    let study_dir = rig.root.path().join("studies/one");
+    let handle = std::fs::File::open(&study_dir).unwrap();
+    let uid = crate::syscall::geteuid();
+    assert_eq!(pressure_control::replay(&handle, uid, &parent), Ok(()));
+    // The record agrees with itself, but the study it claims to come from no longer says the same.
+    let receipts = study_dir.join("action-receipts.json");
+    std::fs::remove_file(&receipts).unwrap();
+    std::fs::write(&receipts, b"[]").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&receipts, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(
+        pressure_control::replay(&handle, uid, &parent),
+        Err("PressureControlNotFromTheStudy")
+    );
 }
 
 /// The gate the controller asks is closed for the whole untreated attempt and the loaded attempt's baseline, and opens

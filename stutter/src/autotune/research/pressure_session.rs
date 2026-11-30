@@ -200,7 +200,7 @@ pub fn assemble(
     Ok(evidence)
 }
 
-/// Write the finished control's raw record into the campaign directory (never over an existing one).
+/// Write the finished control's raw record into its study directory (never over an existing one).
 pub fn record(dir: &std::fs::File, evidence: &PressureControlEvidence) -> anyhow::Result<()> {
     crate::autotune::research::report_store::write_new(
         dir,

@@ -31,6 +31,13 @@ fn export(transaction: (u64, u64, u64)) -> Vec<Value> {
 
 const CAMPAIGN: &str = "campaign-a";
 
+/// The study directory of the campaign at `root` that holds the control.
+fn control_study(root: &std::path::Path) -> std::path::PathBuf {
+    let study = root.join("studies/one");
+    std::fs::create_dir_all(&study).unwrap();
+    study
+}
+
 /// The status of the control recorded in the directory at `path`, for this campaign.
 fn status_at(path: &std::path::Path, me: &str, now: u64) -> Result<(), &'static str> {
     status(
@@ -196,7 +203,8 @@ fn the_status_is_derived_from_the_raw_record_and_a_receipt_beside_it_must_say_th
     let me = "aa".repeat(32);
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(status_at(dir.path(), &me, NOW), Err("NoPressureControl"));
-    let write = |name: &str, bytes: Vec<u8>| std::fs::write(dir.path().join(name), bytes).unwrap();
+    let study = control_study(dir.path());
+    let write = |name: &str, bytes: Vec<u8>| std::fs::write(study.join(name), bytes).unwrap();
     write(EVIDENCE_FILE, b"{".to_vec());
     assert_eq!(
         status_at(dir.path(), &me, NOW),
@@ -216,7 +224,7 @@ fn the_status_is_derived_from_the_raw_record_and_a_receipt_beside_it_must_say_th
         Err("PressureControlNotFromEvidence")
     );
     // A receipt with no raw record behind it is nothing.
-    std::fs::remove_file(dir.path().join(EVIDENCE_FILE)).unwrap();
+    std::fs::remove_file(study.join(EVIDENCE_FILE)).unwrap();
     assert_eq!(status_at(dir.path(), &me, NOW), Err("NoPressureControl"));
 }
 
@@ -224,7 +232,7 @@ fn the_status_is_derived_from_the_raw_record_and_a_receipt_beside_it_must_say_th
 fn a_control_recorded_for_another_campaign_proves_nothing_here() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
-        dir.path().join(EVIDENCE_FILE),
+        control_study(dir.path()).join(EVIDENCE_FILE),
         serde_json::to_vec(&good()).unwrap(),
     )
     .unwrap();

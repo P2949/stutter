@@ -279,3 +279,11 @@ accepted.
 - Section 5, runtime across attempts: attempts of one build must have mapped the same runtime digest (paths with device
   and inode), or the study's context is inconsistent; feature studies are exempt. Unconfirmed on a real run: if Proton
   rewrites a prefix DLL between launches, this refuses the study.
+
+## Twenty-second audit, section 1
+
+- A pressure session stops on every abort path; once one control qualifies no other is owed.
+- The control record lives in its own study directory (several controls no longer share one file); the verdict accepts
+  any study's record that attests. Replay is bound to the child: its populations are cut again from the child's archived
+  epochs, and its receipt, worker run and game process must be the child's own (`pressure_binding`). Not done: binary
+  identity from independent campaign source evidence.
