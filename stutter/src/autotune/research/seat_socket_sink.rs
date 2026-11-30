@@ -109,9 +109,18 @@ impl SeatSocketSink {
             .and_then(|()| self.stream.flush())
             .map_err(|_| "SinkWriteFailed")?;
         // One acknowledgement per key transition (a key event and its report): the helper says it injected each.
+        // One deadline covers them all, so a slow helper cannot hold the route for a timeout per transition.
+        let deadline = std::time::Instant::now() + WRITE_TIMEOUT;
         for _ in 0..events.len() / (2 * EVENT_BYTES) {
             self.sent = self.sent.checked_add(1).ok_or("SinkWriteFailed")?;
             let mut answer = [0u8; ACK_BYTES];
+            let remaining = deadline
+                .checked_duration_since(std::time::Instant::now())
+                .filter(|remaining| !remaining.is_zero())
+                .ok_or("SinkDeliveryUnacknowledged")?;
+            self.stream
+                .set_read_timeout(Some(remaining))
+                .map_err(|_| "SinkDeliveryUnacknowledged")?;
             std::io::Read::read_exact(&mut self.stream, &mut answer)
                 .map_err(|_| "SinkDeliveryUnacknowledged")?;
             if answer != ack(self.sent) {

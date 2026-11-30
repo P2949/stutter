@@ -384,3 +384,10 @@ accepted.
   eviction markers; export rotation cursors; owner-policy values.
 - A latency Keep now needs every planned pair decided: with any unresolved or inconclusive pair the study is
   Inconclusive, and the counts and paired effect remain as description.
+
+## Twenty-third audit, section 3 (in part)
+
+- One 2 s deadline now covers all acknowledgements of an input write (it was per transition). Writes are still waited
+  for on the route tick, which runs off the monitor loop. Not done in section 3: a campaign-owned isolated session,
+  helper and device with injected providers; binding them to the session; monotonic phase timestamps and delivery
+  receipts; the loaded save or scene.

@@ -254,3 +254,29 @@ fn only_the_named_helper_executable_is_accepted_at_the_other_end() {
         Err("SinkHelperUnknown")
     );
 }
+
+/// A helper that answers each transition just inside the timeout cannot stretch one write over several timeouts.
+#[test]
+fn one_deadline_covers_every_acknowledgement_of_a_write() {
+    use crate::autotune::research::scripted_input::encode_key;
+    let dir = tempfile::tempdir().unwrap();
+    let (path, listener) = socket(&dir, 0o600);
+    let mut sink = SeatSocketSink::connect(&path, crate::syscall::geteuid(), "wayland-77").unwrap();
+    let (mut helper, _) = listener.accept().unwrap();
+    let helper = std::thread::spawn(move || {
+        let mut record = [0u8; 4 * EVENT_BYTES];
+        helper.read_exact(&mut record).unwrap();
+        for count in 1..=2 {
+            std::thread::sleep(std::time::Duration::from_millis(1_400));
+            if helper.write_all(&ack(count)).is_err() {
+                break;
+            }
+        }
+    });
+    let mut two = encode_key(Key::W, true).to_vec();
+    two.extend_from_slice(&encode_key(Key::W, false));
+    let began = std::time::Instant::now();
+    assert_eq!(sink.write(&two), Err("SinkDeliveryUnacknowledged"));
+    assert!(began.elapsed() < std::time::Duration::from_millis(2_600));
+    helper.join().unwrap();
+}
