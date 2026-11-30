@@ -229,6 +229,8 @@ impl DriverStudyAttempts {
                         && window.target.start_ticks == process.start_ticks
                         && !window.epochs_truncated
                         && window.lost_events == 0
+                        && window.invalid_intervals == 0
+                        && !window.target_changed
                 })
                 .ok_or("PressureAttemptUnobserved")?;
             let uid = self.parent.uid;

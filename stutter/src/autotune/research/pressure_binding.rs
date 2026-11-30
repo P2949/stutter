@@ -88,7 +88,12 @@ pub fn bound_to_study(
                 && window["uid"].as_u64() == Some(owner)
         })
         .ok_or(WHY)?;
-    if window["lost_events"].as_u64() != Some(0) || window["epochs_truncated"] != false {
+    // A window that lost or discarded intervals, or saw another process under the game's number, is not the population.
+    if window["lost_events"].as_u64() != Some(0)
+        || window["invalid_intervals"].as_u64() != Some(0)
+        || window["target_changed"] != false
+        || window["epochs_truncated"] != false
+    {
         return Err(WHY);
     }
     let epochs: Vec<Epoch> = serde_json::from_value(window["epochs"].clone()).map_err(|_| WHY)?;
