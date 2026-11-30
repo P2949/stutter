@@ -222,6 +222,7 @@ impl FunnelDriver {
         blocker: fn(&ChildStudy) -> Option<&'static str>,
         rules: RuleRegistry,
     ) -> anyhow::Result<Self> {
+        super::deploy_receipt::record_campaign_binary(campaign)?;
         let ledger = open_for_campaign(campaign, intent.uid, intent)?;
         Ok(Self {
             runner: StageRunner::new(ledger, intent.max_attempts),

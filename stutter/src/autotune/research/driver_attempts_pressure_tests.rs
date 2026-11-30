@@ -308,7 +308,15 @@ fn a_finished_control_is_sealed_from_the_games_epochs_and_the_verdicts_readers_a
     let study_dir = rig.root.path().join("studies/one");
     let handle = std::fs::File::open(&study_dir).unwrap();
     let uid = crate::syscall::geteuid();
-    assert_eq!(pressure_control::replay(&handle, uid, &parent), Ok(()));
+    assert_eq!(
+        pressure_control::replay(&handle, uid, &parent, &binary),
+        Ok(())
+    );
+    // Measured by another binary than the one the campaign recorded.
+    assert_eq!(
+        pressure_control::replay(&handle, uid, &parent, &"f".repeat(64)),
+        Err("PressureControlForAnotherBinary")
+    );
     // The record agrees with itself, but the study it claims to come from no longer says the same.
     let receipts = study_dir.join("action-receipts.json");
     std::fs::remove_file(&receipts).unwrap();
@@ -316,7 +324,7 @@ fn a_finished_control_is_sealed_from_the_games_epochs_and_the_verdicts_readers_a
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&receipts, std::fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(
-        pressure_control::replay(&handle, uid, &parent),
+        pressure_control::replay(&handle, uid, &parent, &binary),
         Err("PressureControlNotFromTheStudy")
     );
 }

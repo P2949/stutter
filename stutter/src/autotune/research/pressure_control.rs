@@ -122,12 +122,13 @@ fn read_in(folder: &std::fs::File, name: &str) -> Result<Option<Vec<u8>>, &'stat
 }
 
 /// Replay a control study's sealed record: it is this campaign's, measured inside its authorization, cut from the
-/// study's own sealed files, and its content stands for the binary that measured it. Whether that is the binary deployed now,
+/// study's own sealed files, and measured by the binary the campaign recorded at its start. Whether that is the binary deployed now,
 /// and how old it is, are the verdict's questions (`status`), not the study's.
 pub fn replay(
     study: &std::fs::File,
     uid: u32,
     campaign: &crate::autotune::research::ResearchIntentV1,
+    campaign_binary: &str,
 ) -> Result<(), &'static str> {
     let Some(bytes) = read_in(study, EVIDENCE_FILE)? else {
         return Err("NoPressureControl");
@@ -139,7 +140,8 @@ pub fn replay(
         return Err("PressureControlForAnotherCampaign");
     }
     let derived = reconstruct(&evidence)?;
-    valid(&derived, &evidence.binary_sha256)?;
+    // Held to the binary the campaign recorded, not to the one the record names for itself.
+    valid(&derived, campaign_binary)?;
     during(
         &evidence,
         (campaign.issued_unix_seconds, campaign.deadline_unix_seconds),

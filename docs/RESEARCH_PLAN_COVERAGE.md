@@ -307,3 +307,5 @@ accepted.
 - Controller outcome required: a qualifying action receipt must carry the controller's own `kept` or `reverted` end and
   its objective evidence; a faulted, unreported or evidence-less end does not qualify. Unconfirmed on a real run that
   every runtime end path reports.
+- Pressure binary identity: the funnel records the binary the campaign started with (`campaign-binary.json`, first record
+  stands), and replay holds the control to it rather than to the hash the record names for itself.

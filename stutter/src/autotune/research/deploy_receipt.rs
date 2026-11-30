@@ -361,8 +361,47 @@ pub fn deployment_attested(
     })
 }
 
-/// The hash of the running executable (`/proc/self/exe`), `None` when it cannot be read.
+/// The campaign's own record of the binary that started it, written once beside its intent: what later evidence is held
+/// against, rather than the binary an evidence file names for itself.
+pub const CAMPAIGN_BINARY_FILE: &str = "campaign-binary.json";
+
+/// Record the running binary for the campaign in `campaign`. The first record stands.
+pub fn record_campaign_binary(campaign: &std::fs::File) -> anyhow::Result<()> {
+    let Some(binary) = own_binary_sha256() else {
+        return Ok(());
+    };
+    let bytes = serde_json::to_vec(&serde_json::json!({ "binary_sha256": binary }))?;
+    match crate::autotune::research::report_store::write_new(campaign, CAMPAIGN_BINARY_FILE, &bytes)
+    {
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_none_or(|io| io.kind() != std::io::ErrorKind::AlreadyExists) =>
+        {
+            Err(error)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The binary the campaign recorded at its start, if it did.
+pub fn campaign_binary(campaign: &std::fs::File, uid: u32) -> Option<String> {
+    let bytes =
+        crate::autotune::research::report_store::read_private(campaign, CAMPAIGN_BINARY_FILE, uid)
+            .ok()?;
+    serde_json::from_slice::<serde_json::Value>(&bytes).ok()?["binary_sha256"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// The hash of the running executable (`/proc/self/exe`), `None` when it cannot be read. It cannot change while the
+/// process runs, so it is read once.
 pub fn own_binary_sha256() -> Option<String> {
+    static OWN: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    OWN.get_or_init(read_own_binary).clone()
+}
+
+fn read_own_binary() -> Option<String> {
     let mut bytes = Vec::new();
     std::fs::File::open("/proc/self/exe")
         .ok()?
