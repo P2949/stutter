@@ -586,6 +586,18 @@ pub(crate) fn latency_document(
         else {
             return None;
         };
+        // A pair measured under two different owner policies compares the policies, not the action.
+        let host_of = |slot: u32| {
+            windows
+                .iter()
+                .find(|w| w.attempt == Some(slot))
+                .map(|w| &w.host_samples)
+        };
+        if let (Some(off_host), Some(on_host)) = (host_of(off), host_of(on))
+            && !super::super::resident_observer::owner::same_policy(off_host, on_host)
+        {
+            return None;
+        }
         pairs.push(latency_pair(
             (off_process, off_window),
             (on_process, on_window),

@@ -431,3 +431,9 @@ accepted.
   (when the next tick sees it ended); the manifest is published only with the whole study, which writes the same bytes
   again. After a daemon crash the chunks remain on disk, but no reader uses them and the windows still count as lost.
   Not done: releasing the windows from memory once written, and streaming within an attempt.
+
+## Twenty-third audit, section 4: owner-policy values
+
+- Each attempt keeps the distinct values GameMode, scx_loader and the power-profile service reported. No latency pair
+  is sealed when a value changed within an attempt or the two attempts of a pair differ. Checked at sealing only; LACT
+  and the process-probed daemons have no value, only presence.
