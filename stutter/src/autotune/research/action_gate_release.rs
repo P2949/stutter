@@ -6,6 +6,10 @@
 use stutter_core::ids::ExperimentId;
 
 use super::{ActionGate, ChildTarget, SharedActionGate};
+use crate::autotune::research::{
+    ResearchAction,
+    action_child::{ActionRequest, Refusal},
+};
 
 /// What the campaign asks of the runtime, until the next attempt's game replaces this one.
 #[derive(Default)]
@@ -61,6 +65,26 @@ impl ActionGate {
     /// Every game an action was seen applied to since arming, with the unix second it was.
     pub fn applied_to(&self) -> &[(ChildTarget, u64)] {
         &self.applied_to
+    }
+
+    /// Whether the armed scope refuses `other` for being the wrong target, asked of a copy of the scope so that
+    /// nothing is granted. `None` when that cannot be told apart: no scope, or an action already outstanding.
+    pub fn refuses_other_target(
+        &self,
+        action: ResearchAction,
+        other: ChildTarget,
+        now_unix: u64,
+    ) -> Option<bool> {
+        let mut copy = self.scope.as_ref()?.clone();
+        match copy.authorize(ActionRequest {
+            action,
+            target: other,
+            now_unix,
+        }) {
+            Ok(_) => Some(false),
+            Err(Refusal::WrongTarget) => Some(true),
+            Err(_) => None,
+        }
     }
 
     /// The worker's outstanding mutation tokens, read now; `None` when they cannot be read.

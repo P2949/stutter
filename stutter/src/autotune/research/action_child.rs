@@ -65,7 +65,7 @@ pub struct ActionGrant {
     action: ResearchAction,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ActionChildScope {
     actions: BTreeSet<ResearchAction>,
     target: ChildTarget,

@@ -112,6 +112,15 @@ fn field(pid: u32, file: &str, prefix: &str) -> String {
         .unwrap_or_default()
 }
 
+/// A process that does nothing until its deadline or until the process that started it is gone: something for a probe to
+/// leave alone.
+pub fn run_idle(seconds: u64, parent: u32) {
+    let deadline = Instant::now() + Duration::from_secs(seconds.min(MAX_SECONDS * 24));
+    while Instant::now() < deadline && std::os::unix::process::parent_id() == parent {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
 /// The size of the file the I/O worker rewrites, and the most it writes in all.
 const IO_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const IO_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;

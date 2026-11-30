@@ -33,6 +33,8 @@ const SETTLE_LEAD_SECONDS: u64 = 45;
 
 #[path = "driver_attempts_diagnosis.rs"]
 mod diagnosis;
+#[path = "driver_attempts_probe.rs"]
+pub(crate) mod probe;
 
 #[derive(Default)]
 pub(super) struct PressureRun {
@@ -44,6 +46,7 @@ pub(super) struct PressureRun {
     /// The running attempt and when it was first seen.
     route: Option<(u32, u64)>,
     diagnosis: diagnosis::DiagnosisRun,
+    bystander: Option<probe::Bystander>,
     /// Replaces the worker command.
     #[cfg(test)]
     pub(super) worker: Option<fn() -> std::process::Command>,
@@ -90,6 +93,7 @@ impl DriverStudyAttempts {
     pub(super) fn stop_pressure(&mut self) {
         self.pressure.session = None;
         self.pressure.diagnosis = Default::default();
+        self.pressure.bystander = None;
     }
 
     /// Near the end of the control's load, or of a long action route, ask the runtime to release what it kept.
@@ -132,6 +136,7 @@ impl DriverStudyAttempts {
 
     /// Advance the control with the study at `now`; `running` is whether an attempt is running.
     pub(super) fn tick_pressure(&mut self, study: &ChildStudy, now: u64, running: bool) {
+        self.tick_probe(study, now);
         self.tick_diagnosis(study, now, running);
         if !matches!(study.stage, Stage::PressureControl(_)) {
             return;
@@ -197,6 +202,7 @@ impl DriverStudyAttempts {
         windows: &[AttemptResident],
         evidence: &BTreeMap<u32, AttemptEvidenceV1>,
     ) -> Option<bool> {
+        self.seal_probe(study, study_dir);
         if matches!(study.stage, Stage::Diagnosis(_)) {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

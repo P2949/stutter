@@ -403,3 +403,12 @@ accepted.
 - An archived transaction's states must only move forward (planned to reverted); stamps and identity alone used to
   accept a history that went back. Eviction from the in-memory archive drops whole transactions, and a receipt without
   its records does not qualify.
+
+## Twenty-third audit, section 2: benign fault probes
+
+- During an action study the campaign starts an idle process of its own, asks a copy of the armed scope for the action
+  on it (refused as the wrong target; nothing is granted) and, when an action was applied to the game, checks that the
+  process is the same, with the affinity and cgroup it had. Each is written beside the study as a raw
+  `physical` record for `wrong_target_refused` and `other_process_intact_after_action`; an operator still assembles the
+  receipt. The other three benign classes (ticket replay, bounded launch cancellation, unresolved launch) need a real
+  launch and are not injected.

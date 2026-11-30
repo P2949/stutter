@@ -377,6 +377,27 @@ fn run_acting(
 fn a_long_action_study_qualifies_on_its_session_record_and_the_gates_proven_restoration() {
     let (root, mut runner, study, gate, parent) = build(&unit().definition_sha256);
     let outcome = run_acting(&mut runner, &study, &gate);
+    // The campaign's own probes of the benign classes: another process of its own was refused the action as the wrong
+    // target, and was left as it was after the actions applied to the game.
+    let path = root.path().join("studies").join(&study.study_sha256[..16]);
+    for (file, class) in [
+        (
+            super::super::pressure::probe::WRONG_TARGET_FILE,
+            "wrong_target_refused",
+        ),
+        (
+            super::super::pressure::probe::OTHER_INTACT_FILE,
+            "other_process_intact_after_action",
+        ),
+    ] {
+        let record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path.join(file)).unwrap()).unwrap();
+        assert_eq!(
+            (&record["class"], &record["mode"], &record["outcome"]),
+            (&class.into(), &"physical".into(), &"passed".into()),
+            "{record}"
+        );
+    }
     // The session record stands in for the native result everywhere the judgement looks.
     assert!(outcome.raw_verified && outcome.runtime_matched && outcome.context_consistent);
     assert_eq!(outcome.stage_evidence, Some(true));
