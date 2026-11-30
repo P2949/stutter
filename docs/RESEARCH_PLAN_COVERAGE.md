@@ -274,3 +274,5 @@ accepted.
   study reports that), never public. Not confirmed on the host: no worker with this code has run.
 - Section 5, adapter identity: each look records the PCI device and driver behind the game's render node, and replay
   requires exactly one for the window's one node. Not done: confirmation on a real run.
+- Restoration verification now includes pressure controls: one that ran and did not qualify must show no receipts, or
+  restoration stays unproven (it used to look only at action studies).

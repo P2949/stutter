@@ -453,3 +453,56 @@ pub(super) fn processes_of(
         })
         .collect()
 }
+
+impl super::child_verify::ChildrenVerification {
+    /// Every planned action study qualified and its verified child carries valid, attributable
+    /// restoration receipts (a child whose receipts are missing or invalid is not `reconstruction`).
+    /// At least one action study must be planned: nothing is restored vacuously.
+    pub fn actions_restored(&self, planned: &[super::child_ledger::Disposition]) -> bool {
+        use super::child_study::{Stage, StudyResult};
+        let actions: Vec<_> = planned
+            .iter()
+            .filter(|study| matches!(study.stage, Stage::Action(_)))
+            .collect();
+        // A pressure control applies an action too. One that never ran holds nothing; one that ran and did not qualify
+        // must have applied nothing, because its restoration is then not proven.
+        let controls = planned
+            .iter()
+            .filter(|study| matches!(study.stage, Stage::PressureControl(_)));
+        let controls_restored = controls.into_iter().all(|study| {
+            let child = self
+                .children
+                .iter()
+                .find(|child| study.study_sha256.starts_with(&child.study));
+            match (study.result, child) {
+                (Some(StudyResult::Blocked | StudyResult::DeferredBudget), _) => true,
+                (Some(StudyResult::Qualified), Some(child)) => {
+                    child.reconstruction && child.action_receipts.is_some()
+                }
+                (Some(_), Some(child)) => child.action_receipts.is_none(),
+                _ => false,
+            }
+        });
+        controls_restored
+            && !actions.is_empty()
+            && actions.iter().all(|study| {
+                let child = self
+                    .children
+                    .iter()
+                    .find(|child| study.study_sha256.starts_with(&child.study));
+                match (study.result, child) {
+                    (Some(StudyResult::Qualified), Some(child)) => {
+                        child.reconstruction && child.action_receipts.is_some()
+                    }
+                    // A justified abstention applied nothing, so nothing was left to restore: its own
+                    // record replayed and no receipts exist. The control that gives it meaning is G5's.
+                    (Some(StudyResult::Unqualified), Some(child)) => {
+                        super::gate_verdict::not_indicated(study)
+                            && child.reconstruction
+                            && child.action_receipts.is_none()
+                    }
+                    _ => false,
+                }
+            })
+    }
+}

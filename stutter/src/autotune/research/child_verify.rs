@@ -91,37 +91,6 @@ pub struct ChildrenVerification {
 }
 
 impl ChildrenVerification {
-    /// Every planned action study qualified and its verified child carries valid, attributable
-    /// restoration receipts (a child whose receipts are missing or invalid is not `reconstruction`).
-    /// At least one action study must be planned: nothing is restored vacuously.
-    pub fn actions_restored(&self, planned: &[super::child_ledger::Disposition]) -> bool {
-        use super::child_study::{Stage, StudyResult};
-        let actions: Vec<_> = planned
-            .iter()
-            .filter(|study| matches!(study.stage, Stage::Action(_)))
-            .collect();
-        !actions.is_empty()
-            && actions.iter().all(|study| {
-                let child = self
-                    .children
-                    .iter()
-                    .find(|child| study.study_sha256.starts_with(&child.study));
-                match (study.result, child) {
-                    (Some(StudyResult::Qualified), Some(child)) => {
-                        child.reconstruction && child.action_receipts.is_some()
-                    }
-                    // A justified abstention applied nothing, so nothing was left to restore: its own
-                    // record replayed and no receipts exist. The control that gives it meaning is G5's.
-                    (Some(StudyResult::Unqualified), Some(child)) => {
-                        super::gate_verdict::not_indicated(study)
-                            && child.reconstruction
-                            && child.action_receipts.is_none()
-                    }
-                    _ => false,
-                }
-            })
-    }
-
     /// At least one child exists and every one reconstructed with its raw files verified.
     /// At least one child exists and every one's completed attempts matched their own arm's runtime.
     pub fn runtime_qualified(&self) -> bool {

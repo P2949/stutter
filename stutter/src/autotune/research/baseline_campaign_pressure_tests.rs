@@ -127,6 +127,15 @@ fn an_abstained_action_is_followed_by_a_control_that_qualifies_through_the_whole
         verified.children
     );
     assert!(verified.all_verified(), "{:?}", verified.budget_problem);
+    assert!(verified.actions_restored(&dispositions));
+    // A control that applied an action and did not qualify leaves restoration unproven, whatever the action study says.
+    let mut failed = dispositions.clone();
+    for study in &mut failed {
+        if matches!(study.stage, Stage::PressureControl(_)) {
+            study.result = Some(StudyResult::Unqualified);
+        }
+    }
+    assert!(!verified.actions_restored(&failed));
 }
 
 #[test]
