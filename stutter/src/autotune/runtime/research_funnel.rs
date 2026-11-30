@@ -315,6 +315,7 @@ fn spawn_owner_sampler(resident: &crate::autotune::research::resident_observer::
                     if let Ok(mut observer) = resident.lock() {
                         observer.observe_owner_states(&states);
                         observer.observe_owner_report(&report);
+                        observer.observe_load();
                     }
                 }
                 drop(resident);

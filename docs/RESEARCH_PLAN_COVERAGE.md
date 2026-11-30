@@ -465,3 +465,10 @@ accepted.
   the planner proposes, the gate permits, the runtime applies a real affinity change and, after the window passes with
   a worse tail, reverts it itself; the gate proves the restoration and the recorded comparison replays. The funnel is
   not composed into the same test (see the composed study above).
+
+## Twenty-third audit, section 1: the load seen by the observer
+
+- The resident's own sampler thread reads each worker of the control's load (CPU time, allowed CPUs) into the attempt's
+  raw events, apart from the session that runs the load. The control binds only if every worker was read at least twice
+  inside the loaded stretch, on its CPU, with CPU time growing. The sampler is a thread of the same daemon, not a
+  separate process.

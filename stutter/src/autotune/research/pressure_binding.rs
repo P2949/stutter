@@ -12,7 +12,10 @@ use crate::autotune::research::{
     action_epochs::{Epoch, population},
     child_verify_rules::processes_of,
     report_store::{read_evidence, read_private_bounded},
-    resident_observer::{WINDOWS_FILE, archive},
+    resident_observer::{
+        WINDOWS_FILE, archive,
+        guard_events::{self, GuardEvent},
+    },
 };
 
 const WHY: &str = "PressureControlNotFromTheStudy";
@@ -29,6 +32,56 @@ fn same_population(epochs: &[Epoch], claimed: &Population) -> bool {
     population(epochs, claimed.start_unix, claimed.end_unix).is_some_and(
         |(histogram, max_ns, _)| histogram == claimed.histogram && max_ns == claimed.max_ns,
     )
+}
+
+/// The observer's own readings, taken apart from the session that ran the load, show every worker inside the loaded
+/// stretch at least twice, confined to its CPU and consuming CPU time.
+fn observed_competing(
+    study: &File,
+    uid: u32,
+    evidence: &PressureControlEvidence,
+    attempt: u32,
+) -> Result<(), &'static str> {
+    const UNSEEN: &str = "PressureLoadNotSeenByTheObserver";
+    let events = archive::read_array(study, guard_events::FILE, uid).map_err(|_| UNSEEN)?;
+    let events: Vec<GuardEvent> = events
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry["attempt"].as_u64() == Some(u64::from(attempt)))
+        .filter_map(|entry| serde_json::from_value::<Vec<GuardEvent>>(entry["events"].clone()).ok())
+        .flatten()
+        .collect();
+    let (from, to) = (evidence.loaded.start_unix, evidence.loaded.end_unix);
+    for worker in &evidence.load.processes {
+        let cpu = worker.assigned_cpu.ok_or(UNSEEN)?.to_string();
+        let seen: Vec<(u64, &str)> = events
+            .iter()
+            .filter_map(|event| match event {
+                GuardEvent::Load {
+                    at,
+                    pid,
+                    start_ticks,
+                    cpu_ticks,
+                    cpus_allowed,
+                } if *pid == worker.pid.as_u32()
+                    && *start_ticks == worker.start_ticks
+                    && (from..=to).contains(at) =>
+                {
+                    Some((*cpu_ticks, cpus_allowed.as_str()))
+                }
+                _ => None,
+            })
+            .collect();
+        let consumed = seen
+            .first()
+            .zip(seen.last())
+            .is_some_and(|(a, b)| b.0 > a.0);
+        if seen.len() < 2 || !consumed || seen.iter().any(|(_, allowed)| *allowed != cpu) {
+            return Err(UNSEEN);
+        }
+    }
+    Ok(())
 }
 
 /// Why the record does not come from `study`'s own sealed files, or `Ok`.
@@ -76,6 +129,7 @@ pub fn bound_to_study(
     if worker != evidence.action.worker_transactions {
         return Err(WHY);
     }
+    observed_competing(study, uid, evidence, attempt.slot)?;
     let windows = archive::read_array(study, WINDOWS_FILE, uid).map_err(|_| WHY)?;
     let window = windows
         .as_array()

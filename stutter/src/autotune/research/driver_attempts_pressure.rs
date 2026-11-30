@@ -191,6 +191,16 @@ impl DriverStudyAttempts {
                 self.pressure.session = None;
             }
         }
+        let workers = self
+            .pressure
+            .session
+            .as_ref()
+            .map_or_else(Vec::new, PressureSession::load_workers);
+        if let Some((resident, _)) = &self.resident
+            && let Ok(mut observer) = resident.lock()
+        {
+            observer.watch_load(workers);
+        }
     }
 
     /// A pressure control's stage evidence is the action evidence and the sealed control record together; any other

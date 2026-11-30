@@ -104,6 +104,14 @@ impl PressureSession {
         }
     }
 
+    /// The running load's workers: pid and start time.
+    pub fn load_workers(&self) -> Vec<(u32, u64)> {
+        match &self.state {
+            State::Loaded { load, .. } => load.workers(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Whether the load is running now.
     pub fn loading(&self) -> bool {
         matches!(self.state, State::Loaded { .. })

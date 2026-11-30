@@ -86,6 +86,8 @@ pub(in super::super) fn loaded_attempt_continues(route: &mut Route) -> bool {
                 .lock()
                 .unwrap()
                 .observe_intervals_at(&[record], 0, now);
+            // As the resident's sampler thread does: the observer's own reading of the load it was told to watch.
+            observer.lock().unwrap().observe_load_at(now);
         }
     });
     if elapsed >= 75 {

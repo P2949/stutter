@@ -283,14 +283,36 @@ fn a_finished_control_is_sealed_from_the_games_epochs_and_the_verdicts_readers_a
             .with_pressure_control(&study, Some(true), &dir, &windows, &evidence),
         Some(false)
     );
+    // An observer of its own watches the load's workers, as the resident's sampler thread does.
+    let mut observer = ResidentObserver::default();
+    observer.arm(target(), Some(1), 1_000);
     rig.seen.lock().unwrap().treatment = Some(Treatment::On);
     for now in (1_000..=1_300).step_by(10) {
         if now == 1_300 {
             // Long enough for the workers to be charged CPU time.
             std::thread::sleep(std::time::Duration::from_millis(200));
+            observer.observe_load_at(now - 1);
         }
         rig.attempts.tick_pressure(&study, now, true);
+        let workers = rig
+            .attempts
+            .pressure
+            .session
+            .as_ref()
+            .map_or_else(Vec::new, |session| session.load_workers());
+        if !workers.is_empty() {
+            observer.watch_load(workers);
+            observer.observe_load_at(now);
+        }
     }
+    let observed =
+        crate::autotune::research::resident_observer::guard_events::record(&observer.freeze(1_300));
+    let events_file = crate::autotune::research::resident_observer::guard_events::FILE;
+    crate::autotune::research::resident_observer::archive::rewrite_for_test(
+        &rig.root.path().join("studies/one"),
+        events_file,
+        observed.as_array().unwrap(),
+    );
     assert!(!rig.attempts.pressure_loading(), "the load was joined");
     assert_eq!(
         rig.attempts
@@ -331,6 +353,21 @@ fn a_finished_control_is_sealed_from_the_games_epochs_and_the_verdicts_readers_a
     assert_eq!(
         pressure_control::replay(&handle, uid, &parent, &binary),
         Ok(())
+    );
+    // Without the observer's own readings the session's account of its load stands for nothing.
+    crate::autotune::research::resident_observer::archive::rewrite_for_test(
+        &study_dir,
+        events_file,
+        &[],
+    );
+    assert_eq!(
+        pressure_control::replay(&handle, uid, &parent, &binary),
+        Err("PressureLoadNotSeenByTheObserver")
+    );
+    crate::autotune::research::resident_observer::archive::rewrite_for_test(
+        &study_dir,
+        events_file,
+        observed.as_array().unwrap(),
     );
     // Measured by another binary than the one the campaign recorded.
     assert_eq!(

@@ -144,6 +144,8 @@ pub struct ResidentObserver {
     clock: Option<fn() -> u64>,
     /// Where the host's files are read from: `/` unless a test supplies a root.
     host_root: Option<std::path::PathBuf>,
+    /// The workers of the campaign's own load, watched while an attempt is observed: pid and start time.
+    watched_load: Vec<(u32, u64)>,
 }
 
 impl ResidentObserver {

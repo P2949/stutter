@@ -336,6 +336,15 @@ impl OwnedLoad {
         self.record.clone()
     }
 
+    /// The workers started: pid and start time.
+    pub fn workers(&self) -> Vec<(u32, u64)> {
+        self.record
+            .processes
+            .iter()
+            .map(|worker| (worker.pid.as_u32(), worker.start_ticks))
+            .collect()
+    }
+
     /// How many workers are still running.
     pub fn alive(&mut self) -> usize {
         self.children

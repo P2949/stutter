@@ -41,6 +41,14 @@ pub enum GuardEvent {
         at: u64,
         event: CpuFreqRecord,
     },
+    /// One reading of a worker of the campaign's own load, taken by the observer itself.
+    Load {
+        at: u64,
+        pid: u32,
+        start_ticks: u64,
+        cpu_ticks: u64,
+        cpus_allowed: String,
+    },
     /// A live diagnosis the controller reported, with the causes it may be said to report.
     Diagnosis {
         at: u64,
@@ -74,6 +82,7 @@ impl GuardEvent {
             Self::Frame { at, .. }
             | Self::Gpu { at, .. }
             | Self::CpuFreq { at, .. }
+            | Self::Load { at, .. }
             | Self::Diagnosis { at, .. }
             | Self::Interval { at, .. } => *at,
         }
@@ -146,7 +155,9 @@ pub fn guards_over(events: &[GuardEvent], pid: u32, from: u64, to: u64) -> Optio
             GuardEvent::Frame { event, .. } => window.push_frame(event.clone()),
             GuardEvent::Gpu { sample, .. } => window.push_gpu_sample(sample.clone()),
             GuardEvent::CpuFreq { event, .. } => window.push_cpu_freq_event(event.clone()),
-            GuardEvent::Interval { .. } | GuardEvent::Diagnosis { .. } => {}
+            GuardEvent::Interval { .. }
+            | GuardEvent::Diagnosis { .. }
+            | GuardEvent::Load { .. } => {}
         }
     }
     Some(GuardFacts {
