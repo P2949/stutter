@@ -351,3 +351,36 @@ fn a_shutdown_gives_back_a_kept_action_before_the_driver_stops_the_game() {
         assert!(!round.gate.lock().unwrap().request_stop());
     });
 }
+
+/// Through the entry point the session loop calls: an ordinary event is enough for the runtime to act on the campaign's
+/// settlement request, and a live diagnosis reaches the research observer's window.
+#[test]
+fn the_runtimes_event_path_settles_a_request_and_records_a_diagnosis() {
+    use crate::autotune::research::resident_observer::{SharedResident, guard_events};
+    on_applied_round("settle-on-event", |mut round| {
+        round.keep();
+        let resident: SharedResident = Default::default();
+        let target = process_identity(round.pid()).unwrap();
+        resident.lock().unwrap().arm(target, Some(0), 1_000);
+        round.runtime.set_research_resident(Some(resident.clone()));
+        round.gate.lock().unwrap().request_release();
+        round
+            .runtime
+            .on_event(crate::session_events::MonitorEvent::LiveDiagnosis {
+                entry: Box::new(crate::diagnosis::LiveDiagnosisEntry {
+                    elapsed_ms: 1,
+                    cause: crate::diagnosis::StutterCause::GameThreadSchedulerDelay,
+                    confidence: crate::diagnosis::Confidence::Low,
+                    anchor_class: crate::process_tree::TaskClass::Game,
+                    anchor_comm: "sleep".into(),
+                    evidence: Vec::new(),
+                    attributed: vec![crate::diagnosis::StutterCause::GameThreadSchedulerDelay],
+                }),
+            })
+            .unwrap();
+        round.assert_settled_and_restored();
+        let windows = resident.lock().unwrap().freeze(1_010);
+        let events = guard_events::record(&windows);
+        assert_eq!(events[0]["events"][0]["kind"], "diagnosis", "{events}");
+    });
+}
