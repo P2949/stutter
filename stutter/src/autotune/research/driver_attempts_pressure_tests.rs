@@ -77,6 +77,7 @@ fn target() -> ChildTarget {
 fn parent() -> ResearchIntentV1 {
     let mut intent = crate::autotune::research::tests::intent();
     intent.uid = crate::syscall::geteuid();
+    intent.source_sha256 = crate::autotune::research::deploy_receipt::own_source_identity();
     intent.tools.push(ResearchTool {
         source: ProtonSource::ValveStable,
         identity_sha256: "b".repeat(64),
@@ -173,7 +174,9 @@ fn sealed_study(rig: &Rig) -> (std::fs::File, BTreeMap<u32, AttemptEvidenceV1>) 
     let receipts = serde_json::json!([{
         "action": "CpuAffinityProfile", "pid": PID, "start_ticks": TICKS, "uid": uid,
         "permitted_unix": 1_069, "applied_unix": 1_070, "settled_unix": 1_280,
-        "original": { "cpus_allowed": "0-15" }, "restored": { "cpus_allowed": "0-15" },
+        "transaction": "tx", "peak_tokens": 1,
+        "original": crate::autotune::research::evidence_producers::kernel_state_json(PID, TICKS, uid),
+        "restored": crate::autotune::research::evidence_producers::kernel_state_json(PID, TICKS, uid),
     }]);
     let mut export = WorkerExport::default();
     export.transaction(
@@ -295,10 +298,25 @@ fn a_finished_control_is_sealed_from_the_games_epochs_and_the_verdicts_readers_a
     let campaign = std::fs::File::open(rig.root.path()).unwrap();
     let parent = parent();
     let binary = crate::autotune::research::deploy_receipt::own_binary_sha256().unwrap();
+    let controls = ["one".to_owned()];
+    let digest = parent.digest().unwrap();
     assert_eq!(
         pressure_control::status(
             &campaign,
-            &parent.digest().unwrap(),
+            &[],
+            (&digest, &parent.boot_id),
+            (parent.issued_unix_seconds, parent.deadline_unix_seconds),
+            &binary,
+            1_301,
+        ),
+        Err("NoPressureControl"),
+        "a record outside the qualified controls counts for nothing"
+    );
+    assert_eq!(
+        pressure_control::status(
+            &campaign,
+            &controls,
+            (&digest, &parent.boot_id),
             (parent.issued_unix_seconds, parent.deadline_unix_seconds),
             &binary,
             1_301,

@@ -281,16 +281,23 @@ impl ResearchCoordinator {
                             }
                             _ => Err("NoFaultMatrixReceipt"),
                         },
-                        // The control is read from this campaign's own directory, where the runner writes it.
+                        // Only a planned control that qualified and verified can be the positive control.
                         pressure_control: match (
                             self.open_campaign_study_dir(),
                             crate::autotune::research::deploy_receipt::own_binary_sha256(),
                             intent.as_ref(),
                         ) {
                             (Some(campaign), Some(own), Some(intent)) => {
+                                let controls = children
+                                    .as_ref()
+                                    .zip(studies.as_deref())
+                                    .map_or_else(Vec::new, |(children, planned)| {
+                                        children.qualified_controls(planned)
+                                    });
                                 crate::autotune::research::pressure_control::status(
                                     &campaign,
-                                    &report.intent_sha256,
+                                    &controls,
+                                    (&report.intent_sha256, &intent.boot_id),
                                     (intent.issued_unix_seconds, intent.deadline_unix_seconds),
                                     &own,
                                     std::time::SystemTime::now()

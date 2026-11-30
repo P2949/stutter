@@ -158,9 +158,20 @@ pub fn reconstruct(
         .ok()
     })()
     .is_some();
-    // The kernel state after the restoration is the state before the action, as the gate read both.
-    let state_restored =
-        !receipt["original"].is_null() && receipt["original"] == receipt["restored"];
+    // The restoration by the same rules every action receipt is held to (a witnessed thread exit is not a difference).
+    let state_restored = action_of(receipt).is_some_and(|action| {
+        receipt["uid"]
+            .as_u64()
+            .and_then(|uid| u32::try_from(uid).ok())
+            .is_some_and(|uid| {
+                crate::autotune::research::child_verify_rules::receipts_valid(
+                    &Value::Array(vec![receipt.clone()]),
+                    action,
+                    uid,
+                )
+                .is_ok()
+            })
+    });
     Ok(PressureControlReceipt {
         schema: 1,
         binary_sha256: evidence.binary_sha256.clone(),

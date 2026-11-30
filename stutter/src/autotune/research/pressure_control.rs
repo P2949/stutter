@@ -163,13 +163,15 @@ fn during(
     Ok(())
 }
 
-/// The campaign's positive control: `Ok` when any of its study directories holds a record that attests, the first
-/// refusal when records exist and none does, and `NoPressureControl` when there is none. Each receipt is derived from
+/// The campaign's positive control: `Ok` when one of `controls` (the study directories of planned controls that
+/// qualified and verified) holds a record that attests for this campaign and boot, the first refusal when records exist
+/// and none does, and `NoPressureControl` when there is none. A record anywhere else counts for nothing. Each receipt is derived from
 /// its record (the load's lifecycle, the populations before and under it, the gate's receipt and the
 /// worker's export), never read as a claim; a receipt written beside it must say exactly what the record supports.
 pub fn status(
     campaign: &std::fs::File,
-    campaign_sha256: &str,
+    controls: &[String],
+    (campaign_sha256, boot_id): (&str, &str),
     window: (u64, u64),
     own_binary_sha256: &str,
     now: u64,
@@ -182,22 +184,18 @@ pub fn status(
             }
             Err(_) => return Err("PressureControlUnusable"),
         };
-    let entries = std::fs::read_dir(format!(
-        "/proc/self/fd/{}",
-        std::os::fd::AsRawFd::as_raw_fd(&studies)
-    ))
-    .map_err(|_| "PressureControlUnusable")?;
-    let mut names: Vec<String> = entries
-        .flatten()
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .collect();
-    names.sort_unstable();
     let mut refusal = None;
-    for name in names {
-        let study = crate::syscall::openat_dir_nofollow(std::os::fd::AsFd::as_fd(&studies), &name)
+    for name in controls {
+        let study = crate::syscall::openat_dir_nofollow(std::os::fd::AsFd::as_fd(&studies), name)
             .map(std::fs::File::from)
             .map_err(|_| "PressureControlUnusable")?;
-        match status_of(&study, campaign_sha256, window, own_binary_sha256, now) {
+        match status_of(
+            &study,
+            (campaign_sha256, boot_id),
+            window,
+            own_binary_sha256,
+            now,
+        ) {
             Ok(()) => return Ok(()),
             Err("NoPressureControl") => {}
             Err(reason) => refusal = refusal.or(Some(reason)),
@@ -209,7 +207,7 @@ pub fn status(
 /// The status of the control recorded in one study directory.
 fn status_of(
     folder: &std::fs::File,
-    campaign_sha256: &str,
+    (campaign_sha256, boot_id): (&str, &str),
     window: (u64, u64),
     own_binary_sha256: &str,
     now: u64,
@@ -219,7 +217,7 @@ fn status_of(
     };
     let evidence: PressureControlEvidence =
         serde_json::from_slice(&bytes).map_err(|_| "PressureControlUnusable")?;
-    if evidence.campaign_sha256 != campaign_sha256 {
+    if evidence.campaign_sha256 != campaign_sha256 || evidence.boot_id != boot_id {
         return Err("PressureControlForAnotherCampaign");
     }
     let derived = reconstruct(&evidence)?;

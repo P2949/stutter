@@ -320,6 +320,14 @@ pub fn report_controller_end(gate: &mut super::action_gate::ActionGate, transact
     );
 }
 
+/// The kernel state of a one-thread process as the gate reads it, before an action and after its restoration.
+pub fn kernel_state_json(pid: u32, start_ticks: u64, uid: u32) -> Value {
+    json!({
+        "cgroup": "0::/app.slice", "cpus_allowed": "0-15",
+        "tasks": { pid.to_string(): "0-15" }, "identity": [start_ticks, uid],
+    })
+}
+
 /// The transaction name the worker exports for the controller's transaction `transaction`: the digest of the very token
 /// `controller_journal_record` keeps.
 pub fn worker_transaction_of(transaction: &str) -> String {

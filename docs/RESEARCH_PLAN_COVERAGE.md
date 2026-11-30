@@ -317,3 +317,12 @@ accepted.
   release kept actions through its normal path; the receipt keeps the `kept` verdict and the restore falls inside the
   attempt. Not shown by a test: the runtime releasing a real kept action on request (the request is consumed and the
   release path is tested separately); no real run.
+
+## Twenty-third audit, section 1 (in part)
+
+- The mutation ledger records the worker's tokens read at disarm; settlement needs zero tokens and an applied count equal
+  to the receipts; a study whose ledger cannot be written cannot qualify.
+- The campaign-binary record must give the intent's frozen source identity, and a later record may not differ.
+- The control's restoration is judged by the common receipt rules.
+- The G5 control status reads only planned, qualified and verified control studies, for this campaign and boot.
+- The record is bound to one attempt: its observed window is that attempt's, and baseline and load lie inside it.

@@ -183,20 +183,32 @@ impl DriverStudyAttempts {
         let (Some(gate), Some(_)) = (&self.gate, study.stage.gated_action()) else {
             return (None, false);
         };
-        let Some(evidence) = gate.lock().ok().map(|mut gate| gate.disarm()) else {
+        let Some((evidence, tokens)) = gate.lock().ok().map(|mut gate| {
+            let evidence = gate.disarm();
+            (evidence, gate.outstanding_tokens())
+        }) else {
             return (None, false);
         };
-        // What the gate applied is recorded for every study it was armed for, so that verification never has to take the
-        // lack of a receipt for the lack of an apply. A first record stands if sealing is retried.
-        let _ = self.write_study_record(
-            study,
-            super::super::action_coverage::MUTATION_LEDGER,
-            &serde_json::json!({
-                "clean": evidence.clean,
-                "settled": evidence.settled.len(),
-                "receipts": evidence.receipts.len(),
-            }),
-        );
+        // What the gate applied, and the worker's tokens as read now, are recorded for every study it was armed for, so
+        // that verification never takes the lack of a receipt for the lack of an apply. A first record stands if sealing
+        // is retried; a study with no record at all cannot qualify.
+        let ledger = super::super::action_coverage::MUTATION_LEDGER;
+        let recorded = self
+            .write_study_record(
+                study,
+                ledger,
+                &serde_json::json!({
+                    "clean": evidence.clean,
+                    "settled": evidence.settled.len(),
+                    "receipts": evidence.receipts.len(),
+                    "tokens": tokens,
+                }),
+            )
+            .is_ok()
+            || self.study_has(study, ledger);
+        if !recorded {
+            return (Some(false), false);
+        }
         // The receipts must be durable beside the study, where an independent verification reads them:
         // a failed or conflicting write is a failed qualification, never a silent one.
         let durable = !evidence.receipts.is_empty()
@@ -254,6 +266,15 @@ impl DriverStudyAttempts {
                 if super::super::child_judgement::planner_observation_valid(
                     study_dir, self.parent.uid, action, evidence));
         (checked, abstained)
+    }
+
+    /// Whether the study already holds the named record.
+    fn study_has(&self, study: &ChildStudy, name: &str) -> bool {
+        open_dir(&self.campaign, STUDIES_DIR)
+            .and_then(|studies| open_dir(&studies, dir_name(study)))
+            .is_ok_and(|dir| {
+                super::super::report_store::read_private(&dir, name, self.parent.uid).is_ok()
+            })
     }
 
     /// A small JSON record beside the study, write-once; an existing one must be byte-identical.

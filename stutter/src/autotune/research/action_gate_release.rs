@@ -31,3 +31,10 @@ impl ActionGate {
         std::mem::take(&mut self.release_requested)
     }
 }
+
+impl ActionGate {
+    /// The worker's outstanding mutation tokens, read now; `None` when they cannot be read.
+    pub fn outstanding_tokens(&self) -> Option<u32> {
+        (self.tokens)()
+    }
+}

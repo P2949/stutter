@@ -31,6 +31,11 @@ fn export(transaction: (u64, u64, u64)) -> Vec<Value> {
 
 const CAMPAIGN: &str = "campaign-a";
 
+/// The qualified controls these tests name.
+fn one() -> [String; 1] {
+    ["one".to_owned()]
+}
+
 /// The study directory of the campaign at `root` that holds the control.
 fn control_study(root: &std::path::Path) -> std::path::PathBuf {
     let study = root.join("studies/one");
@@ -42,7 +47,8 @@ fn control_study(root: &std::path::Path) -> std::path::PathBuf {
 fn status_at(path: &std::path::Path, me: &str, now: u64) -> Result<(), &'static str> {
     status(
         &std::fs::File::open(path).unwrap(),
-        CAMPAIGN,
+        &["one".to_owned()],
+        (CAMPAIGN, "boot-1"),
         (0, u64::MAX),
         me,
         now,
@@ -85,7 +91,9 @@ fn good() -> PressureControlEvidence {
             receipt: serde_json::json!({
                 "action": "CpuAffinityProfile", "pid": 5_000, "start_ticks": 100, "uid": 1_000,
                 "permitted_unix": 1_040, "applied_unix": 1_050, "settled_unix": 1_250,
-                "original": { "cpus_allowed": "0-15" }, "restored": { "cpus_allowed": "0-15" },
+                "transaction": "tx-control", "peak_tokens": 1,
+                "original": crate::autotune::research::evidence_producers::kernel_state_json(5_000, 100, 1_000),
+                "restored": crate::autotune::research::evidence_producers::kernel_state_json(5_000, 100, 1_000),
             }),
             worker_transactions: export((1_049, 1_050, 1_250)),
         },
@@ -238,16 +246,44 @@ fn a_control_recorded_for_another_campaign_proves_nothing_here() {
     .unwrap();
     let folder = std::fs::File::open(dir.path()).unwrap();
     let me = "aa".repeat(32);
-    assert_eq!(status(&folder, CAMPAIGN, (0, u64::MAX), &me, NOW), Ok(()));
+    assert_eq!(
+        status(
+            &folder,
+            &one(),
+            (CAMPAIGN, "boot-1"),
+            (0, u64::MAX),
+            &me,
+            NOW
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        status(
+            &folder,
+            &one(),
+            (CAMPAIGN, "another-boot"),
+            (0, u64::MAX),
+            &me,
+            NOW
+        ),
+        Err("PressureControlForAnotherCampaign")
+    );
     // Measured outside the campaign's own authorization, it is not this campaign's control.
     for window in [(NOW, u64::MAX), (0, 1)] {
         assert_eq!(
-            status(&folder, CAMPAIGN, window, &me, NOW),
+            status(&folder, &one(), (CAMPAIGN, "boot-1"), window, &me, NOW),
             Err("PressureControlOutsideTheCampaign")
         );
     }
     assert_eq!(
-        status(&folder, "campaign-b", (0, u64::MAX), &me, NOW),
+        status(
+            &folder,
+            &one(),
+            ("campaign-b", "boot-1"),
+            (0, u64::MAX),
+            &me,
+            NOW
+        ),
         Err("PressureControlForAnotherCampaign")
     );
 }

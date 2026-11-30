@@ -77,7 +77,9 @@ fn action(applied: u64, settled: u64) -> (Value, Vec<Value>) {
         serde_json::json!({
             "action": "CpuAffinityProfile", "pid": 5_000, "start_ticks": 100, "uid": 1_000,
             "permitted_unix": applied - 1, "applied_unix": applied, "settled_unix": settled,
-            "original": { "cpus_allowed": "0-15" }, "restored": { "cpus_allowed": "0-15" },
+            "transaction": "tx-control", "peak_tokens": 1,
+                "original": crate::autotune::research::evidence_producers::kernel_state_json(5_000, 100, 1_000),
+                "restored": crate::autotune::research::evidence_producers::kernel_state_json(5_000, 100, 1_000),
         }),
         export.records().to_vec(),
     )
@@ -115,7 +117,8 @@ fn a_session_is_baseline_then_load_then_joined_and_its_record_attests() {
     assert_eq!(
         crate::autotune::research::pressure_control::status(
             &std::fs::File::open(dir.path()).unwrap(),
-            "campaign-a",
+            &["one".to_owned()],
+            ("campaign-a", "boot-1"),
             (0, 2_000),
             &binary,
             1_041

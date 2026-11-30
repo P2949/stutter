@@ -591,8 +591,9 @@ fn study_checks(
                 // The studies directory's parent is the campaign, which recorded the binary it started with.
                 let campaign =
                     crate::syscall::openat_dir_nofollow(studies.as_fd(), "..").map(File::from)?;
-                let binary = super::deploy_receipt::campaign_binary(&campaign, uid)
-                    .ok_or_else(|| anyhow::anyhow!("CampaignBinaryNotRecorded"))?;
+                let binary =
+                    super::deploy_receipt::campaign_binary(&campaign, uid, &parent.source_sha256)
+                        .ok_or_else(|| anyhow::anyhow!("CampaignBinaryNotRecorded"))?;
                 super::pressure_control::replay(&dir, uid, parent, &binary)
                     .map_err(|reason| anyhow::anyhow!("{reason}"))?;
             }

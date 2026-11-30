@@ -535,3 +535,27 @@ impl super::child_verify::ChildrenVerification {
                 })
     }
 }
+
+impl super::child_verify::ChildrenVerification {
+    /// The study directories of the planned pressure controls that qualified and verified: the only records that can
+    /// stand for the campaign's positive control.
+    pub fn qualified_controls(&self, planned: &[super::child_ledger::Disposition]) -> Vec<String> {
+        use super::child_study::{Stage, StudyResult};
+        planned
+            .iter()
+            .filter(|study| {
+                matches!(study.stage, Stage::PressureControl(_))
+                    && study.result == Some(StudyResult::Qualified)
+            })
+            .filter_map(|study| {
+                self.children.iter().find(|child| {
+                    study.study_sha256.starts_with(&child.study)
+                        && child.reconstruction
+                        && child.raw_files_verified
+                        && child.problem.is_none()
+                })
+            })
+            .map(|child| child.study.clone())
+            .collect()
+    }
+}

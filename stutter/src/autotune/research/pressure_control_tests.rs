@@ -70,7 +70,8 @@ fn a_directory_with_no_raw_record_has_no_pressure_control() {
     assert_eq!(
         status(
             &std::fs::File::open(dir.path()).unwrap(),
-            "campaign-a",
+            &[],
+            ("campaign-a", "boot-1"),
             (0, NOW),
             &me,
             NOW

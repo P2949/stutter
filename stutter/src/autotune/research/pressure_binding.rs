@@ -49,11 +49,20 @@ pub fn bound_to_study(
         .map(File::from)
         .map_err(|_| WHY)?;
     let attempts = read_evidence(&attempts, uid).map_err(|_| WHY)?;
-    if !processes_of(&attempts).iter().any(|process| {
-        u64::from(process.pid.as_u32()) == pid
-            && process.start_ticks == start_ticks
-            && u64::from(process.uid) == owner
-    }) {
+    let attempt = processes_of(&attempts)
+        .into_iter()
+        .find(|process| {
+            u64::from(process.pid.as_u32()) == pid
+                && process.start_ticks == start_ticks
+                && u64::from(process.uid) == owner
+        })
+        .ok_or(WHY)?;
+    // The baseline, the load and its end all belong to that one attempt.
+    if evidence.baseline.start_unix < attempt.started_unix
+        || evidence.load.started_unix < attempt.started_unix
+        || evidence.load.stopped_unix > attempt.completed_unix
+        || evidence.loaded.end_unix > attempt.completed_unix
+    {
         return Err(WHY);
     }
     if !read_array(study, "action-receipts.json", uid)?.contains(receipt) {
@@ -73,7 +82,8 @@ pub fn bound_to_study(
         .into_iter()
         .flatten()
         .find(|window| {
-            window["pid"].as_u64() == Some(pid)
+            window["attempt"].as_u64() == Some(u64::from(attempt.slot))
+                && window["pid"].as_u64() == Some(pid)
                 && window["start_ticks"].as_u64() == Some(start_ticks)
                 && window["uid"].as_u64() == Some(owner)
         })

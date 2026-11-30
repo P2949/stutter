@@ -365,33 +365,59 @@ pub fn deployment_attested(
 /// against, rather than the binary an evidence file names for itself.
 pub const CAMPAIGN_BINARY_FILE: &str = "campaign-binary.json";
 
-/// Record the running binary for the campaign in `campaign`. The first record stands.
-pub fn record_campaign_binary(campaign: &std::fs::File) -> anyhow::Result<()> {
+/// Record the running binary and its embedded revision for the campaign in `campaign`. An existing record must say the
+/// same: a campaign resumed by another build is refused rather than re-labelled.
+pub fn record_campaign_binary(campaign: &std::fs::File, uid: u32) -> anyhow::Result<()> {
     let Some(binary) = own_binary_sha256() else {
         return Ok(());
     };
-    let bytes = serde_json::to_vec(&serde_json::json!({ "binary_sha256": binary }))?;
+    let bytes = serde_json::to_vec(
+        &serde_json::json!({ "revision": env!("STUTTER_GIT_REV"), "binary_sha256": binary }),
+    )?;
     match crate::autotune::research::report_store::write_new(campaign, CAMPAIGN_BINARY_FILE, &bytes)
     {
         Err(error)
             if error
                 .downcast_ref::<std::io::Error>()
-                .is_none_or(|io| io.kind() != std::io::ErrorKind::AlreadyExists) =>
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) =>
         {
-            Err(error)
+            let recorded = crate::autotune::research::report_store::read_private(
+                campaign,
+                CAMPAIGN_BINARY_FILE,
+                uid,
+            )?;
+            anyhow::ensure!(
+                recorded == bytes,
+                "the campaign was started by another build"
+            );
+            Ok(())
         }
-        _ => Ok(()),
+        other => other,
     }
 }
 
-/// The binary the campaign recorded at its start, if it did.
-pub fn campaign_binary(campaign: &std::fs::File, uid: u32) -> Option<String> {
+/// The binary the campaign recorded at its start, only if that record is the one the intent froze: its revision and
+/// hash must give the intent's source identity.
+pub fn campaign_binary(campaign: &std::fs::File, uid: u32, source_sha256: &str) -> Option<String> {
     let bytes =
         crate::autotune::research::report_store::read_private(campaign, CAMPAIGN_BINARY_FILE, uid)
             .ok()?;
-    serde_json::from_slice::<serde_json::Value>(&bytes).ok()?["binary_sha256"]
-        .as_str()
-        .map(str::to_owned)
+    let record: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let binary = record["binary_sha256"].as_str()?;
+    let identity =
+        crate::autotune::research::host::source_identity_of(record["revision"].as_str()?, binary)
+            .ok()?;
+    (identity == source_sha256).then(|| binary.to_owned())
+}
+
+/// The source identity a campaign started by this very build would freeze.
+#[cfg(test)]
+pub fn own_source_identity() -> String {
+    crate::autotune::research::host::source_identity_of(
+        env!("STUTTER_GIT_REV"),
+        &own_binary_sha256().unwrap_or_default(),
+    )
+    .unwrap_or_default()
 }
 
 /// The hash of the running executable (`/proc/self/exe`), `None` when it cannot be read. It cannot change while the

@@ -384,6 +384,9 @@ fn build_campaign(
     parent.factors = factor.into_iter().collect();
     parent.long_attempt_seconds = Some(1800);
     parent.long_work_unit = Some(unit());
+    if super::baseline_campaign::PRESSURE_FIXTURE.with(std::cell::Cell::get) {
+        parent.source_sha256 = crate::autotune::research::deploy_receipt::own_source_identity();
+    }
     if SIX_BUILDS.with(std::cell::Cell::get) {
         super::baseline_campaign::six::six(&mut parent);
     }
