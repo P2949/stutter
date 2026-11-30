@@ -5,7 +5,7 @@
 
 use stutter_core::ids::ExperimentId;
 
-use super::{ActionGate, SharedActionGate};
+use super::{ActionGate, ChildTarget, SharedActionGate};
 
 /// What the campaign asks of the runtime, until the next attempt's game replaces this one.
 #[derive(Default)]
@@ -58,6 +58,11 @@ impl ActionGate {
 }
 
 impl ActionGate {
+    /// Every game an action was seen applied to since arming, with the unix second it was.
+    pub fn applied_to(&self) -> &[(ChildTarget, u64)] {
+        &self.applied_to
+    }
+
     /// The worker's outstanding mutation tokens, read now; `None` when they cannot be read.
     pub fn outstanding_tokens(&self) -> Option<u32> {
         (self.tokens)()

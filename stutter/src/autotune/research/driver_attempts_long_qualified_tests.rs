@@ -565,6 +565,23 @@ fn the_runtimes_archivers_make_the_controllers_and_the_workers_accounts_that_the
         ON_ACT.with(|hook| *hook.borrow_mut() = None);
         crate::autotune::controller_journal::set_journal_tap(None);
         let path = root.path().join("studies").join(&study.study_sha256[..16]);
+        // Had no attempt left completed evidence, the same accounts would be owed for every game acted on.
+        let kept_apart = path.join(super::super::resident::UNSEALED_FILE);
+        assert!(!kept_apart.exists(), "every applied attempt completed");
+        runner
+            .archive_unsealed(&std::fs::File::open(&path).unwrap(), &[])
+            .unwrap();
+        let note: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&kept_apart).unwrap()).unwrap();
+        assert_eq!(note["processes"].as_array().unwrap().len(), 4, "{note}");
+        assert_eq!(note["controller"].as_array().unwrap().len(), 3 * 4);
+        assert_eq!(
+            note["worker"]
+                .as_array()
+                .is_some_and(|items| !items.is_empty()),
+            worker_shows_the_action,
+            "{note}"
+        );
         (outcome, path, root)
     };
     // The archivers wrote both accounts, and the replay (the same function the live outcome uses) joins them.

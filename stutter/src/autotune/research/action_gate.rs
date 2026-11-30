@@ -208,6 +208,8 @@ pub struct ActionReceipt {
     pub peak_tokens: u32,
 }
 
+#[path = "action_gate_evidence.rs"]
+mod evidence_json;
 #[path = "action_gate_release.rs"]
 mod release;
 pub use release::holds_stop;
@@ -223,6 +225,9 @@ pub struct ActionGate {
     /// What the target's kernel state was when the action was permitted.
     baseline: Option<(ChildTarget, KernelState)>,
     receipts: Vec<ActionReceipt>,
+    /// Every game an action was seen applied to since arming, and when: a failed attempt leaves no completed evidence,
+    /// and its controller and worker records are still owed to the study.
+    applied_to: Vec<(ChildTarget, u64)>,
     /// The controller's last report of how an experiment ended: its identity, how and why.
     last_end: Option<(ExperimentId, String, String, serde_json::Value)>,
     /// What the campaign asks the runtime to give back (see `release`).
@@ -284,53 +289,6 @@ pub struct GateEvidence {
     pub kernel_state_proven: bool,
 }
 
-impl GateEvidence {
-    /// The action receipts as the durable JSON recorded beside the action study.
-    pub fn receipts_json(&self) -> serde_json::Value {
-        let state = |state: &KernelState| {
-            serde_json::json!({
-                "cpus_allowed": state.cpus_allowed,
-                "cgroup": state.cgroup,
-                "tasks": state.tasks,
-                "identity": state.identity,
-            })
-        };
-        serde_json::Value::Array(
-            self.receipts
-                .iter()
-                .map(|receipt| {
-                    serde_json::json!({
-                        "transaction": receipt.transaction.as_ref().map(ExperimentId::as_str),
-                        "action": format!("{:?}", receipt.action),
-                        "pid": u32::from(receipt.target.pid),
-                        "start_ticks": receipt.target.start_ticks,
-                        "uid": receipt.target.uid,
-                        "original": state(&receipt.original),
-                        "restored": state(&receipt.restored),
-                        "permitted_unix": receipt.permitted_unix,
-                        "applied_unix": receipt.applied_unix,
-                        "settled_unix": receipt.settled_unix,
-                        "measure_from_unix": receipt.measured.map(|window| window.0),
-                        "measure_until_unix": receipt.measured.map(|window| window.1),
-                        "controller_ended": receipt.ended.as_ref().map(|end| end.0.as_str()),
-                        "controller_reason": receipt.ended.as_ref().map(|end| end.1.as_str()),
-                        "controller_evidence": receipt.ended.as_ref().map(|end| &end.2),
-                        "peak_tokens": receipt.peak_tokens,
-                        // Threads the original listing had and the complete post-restore listing no longer has: the
-                        // witnessed exits that make the live rule and the verifier agree.
-                        "exited": receipt
-                            .original
-                            .tasks
-                            .keys()
-                            .filter(|tid| !receipt.restored.tasks.contains_key(tid))
-                            .collect::<Vec<_>>(),
-                    })
-                })
-                .collect(),
-        )
-    }
-}
-
 impl ActionGate {
     pub fn new(scope: ActionChildScope, tokens: TokenProbe) -> Self {
         Self {
@@ -340,6 +298,7 @@ impl ActionGate {
             state_probe: None,
             baseline: None,
             receipts: Vec::new(),
+            applied_to: Vec::new(),
             last_end: None,
             requests: Default::default(),
             transaction: None,
@@ -376,6 +335,7 @@ impl ActionGate {
             state_probe: None,
             baseline: None,
             receipts: Vec::new(),
+            applied_to: Vec::new(),
             last_end: None,
             requests: Default::default(),
             transaction: None,
@@ -397,6 +357,7 @@ impl ActionGate {
             return false;
         }
         self.receipts.clear();
+        self.applied_to.clear();
         self.carried.clear();
         self.foreign = false;
         self.requests = Default::default();
@@ -537,6 +498,7 @@ impl ActionGate {
             State::Requested(grant, action) => {
                 if view.experiment_active || view.kept_actions > 0 {
                     self.applied_at = Some((self.clock)());
+                    self.applied_to.extend(self.target.zip(self.applied_at));
                     self.transaction = view.holdings.first().map(|held| held.experiment_id.clone());
                     self.measured = view.holdings.first().and_then(|held| held.measurement);
                     // The normal path verified its own apply before starting the experiment.

@@ -337,3 +337,6 @@ accepted.
 - The session loop keeps the gate and observers installed while management work runs on another thread (they were removed,
   so nothing could be released or observed during a cancel), and shutdown gives actions back before stopping the driver.
   The session loop itself has no test.
+- A game an action was seen applied to whose attempt left no completed evidence has its controller journal records and
+  worker transactions archived in `unsealed-action-provenance.json`, apart from the accounts replay joins to receipts. A
+  study ended by shutdown without an outcome still archives nothing.

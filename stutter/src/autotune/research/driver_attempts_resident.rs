@@ -12,6 +12,9 @@ use super::{
     DriverStudyAttempts, STUDIES_DIR, dir_name, open_dir,
 };
 
+/// Records of games an action was applied to that left no completed attempt.
+pub const UNSEALED_FILE: &str = "unsealed-action-provenance.json";
+
 impl DriverStudyAttempts {
     /// Archive the controller's own journal records and the privileged worker's own audit events of the action this
     /// study ran, beside the study, in the formats the replay joins to the gate's receipts. Write-once; an action
@@ -69,7 +72,73 @@ impl DriverStudyAttempts {
                 Err(error) => return Err(error),
             }
         }
+        self.archive_unsealed(study_dir, &processes)?;
         Ok(())
+    }
+
+    /// The controller's and the worker's records for games an action was applied to whose attempt left no completed
+    /// evidence, kept apart from the accounts replay joins to receipts: they show what a failed attempt did and whether
+    /// it was restored, and qualify nothing.
+    pub(super) fn archive_unsealed(
+        &self,
+        study_dir: &std::fs::File,
+        completed: &[super::super::child_verify::AttemptProcess],
+    ) -> anyhow::Result<()> {
+        use super::super::evidence_archive;
+        let (Some((archive, audit_path)), Some(gate)) = (&self.provenance, &self.gate) else {
+            return Ok(());
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        let unsealed: Vec<_> = gate
+            .lock()
+            .map_err(|_| anyhow::anyhow!("the action gate is poisoned"))?
+            .applied_to()
+            .iter()
+            .filter(|(target, _)| {
+                !completed
+                    .iter()
+                    .any(|p| p.pid == target.pid && p.start_ticks == target.start_ticks)
+            })
+            .map(
+                |&(target, applied)| super::super::child_verify::AttemptProcess {
+                    slot: u32::MAX,
+                    pid: target.pid,
+                    start_ticks: target.start_ticks,
+                    uid: target.uid,
+                    started_unix: applied,
+                    completed_unix: now.max(applied),
+                },
+            )
+            .collect();
+        if unsealed.is_empty() {
+            return Ok(());
+        }
+        let records = archive
+            .lock()
+            .map_err(|_| anyhow::anyhow!("the controller journal archive is poisoned"))?
+            .for_processes(&unsealed);
+        let worker = evidence_archive::worker_transactions_for(audit_path, &unsealed);
+        let note = serde_json::to_vec(&serde_json::json!({
+            "processes": unsealed.iter().map(|p| serde_json::json!({
+                "pid": p.pid.as_u32(), "start_ticks": p.start_ticks, "applied_unix": p.started_unix,
+            })).collect::<Vec<_>>(),
+            "controller": records,
+            "worker": worker.as_ref().ok(),
+            "worker_unavailable": worker.as_ref().err(),
+        }))?;
+        let max = super::super::controller_provenance::MAX_BYTES;
+        match super::super::report_store::write_new_bounded(study_dir, UNSEALED_FILE, &note, max) {
+            Err(error)
+                if !error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) =>
+            {
+                Err(error)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The planner's own observation that justifies an abstention: for every completed attempt, how often the planner
