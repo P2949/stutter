@@ -42,6 +42,9 @@ pub struct LoadReading {
     /// CPU time consumed so far, in clock ticks.
     pub cpu_ticks: u64,
     pub cpus_allowed: String,
+    /// Bytes it has caused to be written to storage (`/proc/<pid>/io`), zero when that cannot be read.
+    #[serde(default)]
+    pub write_bytes: u64,
 }
 
 /// Every worker at one moment, by the wall clock and by the campaign's monotonic clock.
@@ -104,6 +107,42 @@ fn field(pid: u32, file: &str, prefix: &str) -> String {
                 .find_map(|line| line.strip_prefix(prefix).map(|v| v.trim().to_owned()))
         })
         .unwrap_or_default()
+}
+
+/// The size of the file the I/O worker rewrites, and the most it writes in all.
+const IO_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const IO_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+/// The I/O worker's loop: rewrite its own file in small durable writes until its deadline, its byte bound, or until the
+/// process that started it is gone, then remove the file. It creates the file and never opens an existing one.
+pub fn run_io_worker(seconds: u64, parent: u32, file: &Path) -> std::io::Result<u64> {
+    use std::{
+        io::{Seek, SeekFrom, Write},
+        os::unix::fs::OpenOptionsExt,
+    };
+    let deadline = Instant::now() + Duration::from_secs(seconds.min(MAX_SECONDS));
+    let mut target = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(file)?;
+    let block = vec![0x5au8; 64 * 1024];
+    let (mut written, mut offset) = (0u64, 0u64);
+    while Instant::now() < deadline
+        && written < IO_TOTAL_BYTES
+        && std::os::unix::process::parent_id() == parent
+    {
+        if offset >= IO_FILE_BYTES {
+            target.seek(SeekFrom::Start(0))?;
+            offset = 0;
+        }
+        target.write_all(&block)?;
+        target.sync_data()?;
+        offset += block.len() as u64;
+        written += block.len() as u64;
+    }
+    std::fs::remove_file(file)?;
+    Ok(written)
 }
 
 /// User plus system time of a process, in clock ticks (the 14th and 15th fields of its `stat`).
@@ -251,6 +290,7 @@ impl OwnedLoad {
             .map(|child| LoadReading {
                 cpu_ticks: cpu_ticks(child.id()),
                 cpus_allowed: field(child.id(), "status", "Cpus_allowed_list:"),
+                write_bytes: field(child.id(), "io", "write_bytes:").parse().unwrap_or(0),
             })
             .collect();
         self.record.samples.push(LoadSample {

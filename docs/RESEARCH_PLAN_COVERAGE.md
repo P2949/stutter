@@ -344,3 +344,15 @@ accepted.
   stretch ends on the monotonic deadline. The record is refused unless the readings cover the stretch without a hole of
   over 30 s, the clocks agree, and every reading shows each worker confined to its CPU with its CPU time growing. The
   readings are the campaign's own: no separate observer measures the load.
+
+## Twenty-third audit, section 2 (in part): producing the diagnosis cases
+
+- A live diagnosis now carries the causes it may be said to report (those whose attribution chain exists), and the
+  resident observer keeps each one with the attempt's raw events.
+- `diagnosis_case` defines the cases the campaign can produce: D0, D1, D2, D5 and an owned I/O competition (P6's
+  non-destructive I/O item). Each has a fixed truth, a condition judged from the load's own record and the raw events,
+  and a diagnosis row derived from what the controller reported. D3 (fixed-work compile) is not produced: there is no
+  owned compile workload.
+- The oracle gate needs two distinct non-GPU causes; D1 gives runnable delay and the I/O case gives I/O pressure.
+  Whether the live controller attributes that pressure is a physical question.
+- Not yet wired: no funnel stage runs these cases, freezes the truth file or writes the capture.

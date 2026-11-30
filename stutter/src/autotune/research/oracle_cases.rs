@@ -33,6 +33,23 @@ fn oracle_cause(cause: StutterCause) -> Option<Cause> {
     }
 }
 
+/// The oracle causes the controller's attributed causes stand for.
+pub(super) fn oracle_causes(attributed: &[StutterCause]) -> BTreeSet<Cause> {
+    attributed
+        .iter()
+        .copied()
+        .filter_map(oracle_cause)
+        .collect()
+}
+
+/// The name a cause has in a case file.
+pub(super) fn name_of(cause: Cause) -> &'static str {
+    CAUSES
+        .iter()
+        .find(|(_, known)| *known == cause)
+        .map_or("unknown", |(name, _)| name)
+}
+
 /// What the controller reported for one case, in the oracle's terms. A cause that needs an explicit
 /// attribution chain and has none is not a report; abstaining means naming nothing and proposing
 /// nothing.
@@ -41,14 +58,7 @@ pub fn from_controller(
     diagnosis: &ControllerDiagnosis,
     action_proposed: bool,
 ) -> OracleDiagnosis {
-    let reported: BTreeSet<Cause> = std::iter::once(diagnosis.cause)
-        .chain(diagnosis.secondary_causes.iter().copied())
-        .filter(|cause| {
-            !cause.requires_explicit_attribution_chain()
-                || diagnosis.has_explicit_evidence_chain_for_cause(*cause)
-        })
-        .filter_map(oracle_cause)
-        .collect();
+    let reported = oracle_causes(&diagnosis.attributed_causes());
     OracleDiagnosis {
         case_id: case_id.to_owned(),
         abstained: reported.is_empty() && !action_proposed,
@@ -239,6 +249,9 @@ pub fn evaluate_study(study: &Path, intent_sha256: &str) -> Result<Evaluation, &
         diagnoses: capture.diagnoses,
     })
 }
+
+#[path = "diagnosis_case.rs"]
+pub(crate) mod diagnosis_case;
 
 #[cfg(test)]
 #[path = "oracle_cases_tests.rs"]

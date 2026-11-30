@@ -67,6 +67,7 @@ fn samples(
             .map(|cpu| LoadReading {
                 cpu_ticks: (unix - 1_000) * 3,
                 cpus_allowed: cpu.into(),
+                write_bytes: 0,
             })
             .to_vec(),
     })

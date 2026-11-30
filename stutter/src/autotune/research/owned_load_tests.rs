@@ -73,3 +73,15 @@ fn workers_are_spread_over_physical_cores_first_and_never_take_the_whole_machine
     assert_eq!(placement(&[0, 1], |cpu| vec![cpu], 2), [0]);
     assert!(placement(&[], siblings, 8).is_empty());
 }
+
+#[test]
+fn the_io_worker_writes_its_own_new_file_until_its_deadline_and_removes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("load.bin");
+    let written = run_io_worker(1, std::os::unix::process::parent_id(), &file).unwrap();
+    assert!(written > 0 && !file.exists());
+    // An existing file is not the worker's to write.
+    std::fs::write(&file, b"someone else's").unwrap();
+    assert!(run_io_worker(1, std::os::unix::process::parent_id(), &file).is_err());
+    assert_eq!(std::fs::read(&file).unwrap(), b"someone else's");
+}

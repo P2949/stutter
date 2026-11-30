@@ -43,6 +43,7 @@ pub enum ResearchClientAction {
     LoadWorker {
         seconds: u64,
         parent: u32,
+        io_file: Option<PathBuf>,
     },
     /// Print the definition digest and duration a long work unit must carry for a session file. Read-only and local.
     SessionDefinition {
@@ -357,8 +358,21 @@ pub async fn run(input: ResearchClientInput) -> anyhow::Result<()> {
             uid,
         );
     }
-    if let ResearchClientAction::LoadWorker { seconds, parent } = input.action {
-        crate::autotune::research::pressure_control::owned_load::run_worker(seconds, parent);
+    if let ResearchClientAction::LoadWorker {
+        seconds,
+        parent,
+        io_file,
+    } = input.action
+    {
+        use crate::autotune::research::pressure_control::owned_load;
+        match io_file {
+            Some(file) => {
+                owned_load::run_io_worker(seconds, parent, &file)?;
+            }
+            None => {
+                owned_load::run_worker(seconds, parent);
+            }
+        }
         return Ok(());
     }
     if let ResearchClientAction::SessionDefinition { session_file } = &input.action {

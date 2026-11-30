@@ -243,6 +243,7 @@ fn autotune_panel_lines_handle_missing_snapshot() {
 #[test]
 fn diagnosis_line_formats_evidence_without_terminal() {
     let entry = LiveDiagnosisEntry {
+        attributed: Default::default(),
         elapsed_ms: 42,
         cause: crate::diagnosis::StutterCause::GameThreadSchedulerDelay,
         confidence: Confidence::High,

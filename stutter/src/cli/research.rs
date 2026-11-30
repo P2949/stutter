@@ -69,6 +69,9 @@ enum ResearchCommand {
         seconds: u64,
         #[arg(long)]
         parent: u32,
+        /// Write to this new file instead of spinning.
+        #[arg(long)]
+        io_file: Option<PathBuf>,
     },
     /// Print the definition digest and duration a long work unit must carry for a session file (the route, the key script
     /// and the save as it is now). Read-only and local; sends nothing to the game.
@@ -152,9 +155,15 @@ impl From<ResearchArgs> for ResearchClientInput {
             ResearchCommand::FreezeColdArms { intent, study_root } => {
                 ResearchClientAction::FreezeColdArms { intent, study_root }
             }
-            ResearchCommand::LoadWorker { seconds, parent } => {
-                ResearchClientAction::LoadWorker { seconds, parent }
-            }
+            ResearchCommand::LoadWorker {
+                seconds,
+                parent,
+                io_file,
+            } => ResearchClientAction::LoadWorker {
+                seconds,
+                parent,
+                io_file,
+            },
             ResearchCommand::SessionDefinition { session_file } => {
                 ResearchClientAction::SessionDefinition { session_file }
             }

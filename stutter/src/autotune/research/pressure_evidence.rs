@@ -87,9 +87,9 @@ const MAX_SAMPLE_GAP_SECONDS: u64 = 30;
 /// How far the wall clock and the monotonic clock may disagree over the load.
 const MAX_CLOCK_DISAGREEMENT_MS: u64 = 5_000;
 
-/// The load was read from its start to its stop without a long gap, the two clocks agree on how long it ran, and in
-/// every reading each worker could run only on its assigned CPU and had not lost CPU time; each consumed some.
-fn sampled(load: &LoadRecord) -> bool {
+/// The load was read from its start to its stop without a long gap, every worker in every reading, and the two clocks
+/// agree on how long it ran.
+fn read_throughout(load: &LoadRecord) -> bool {
     let (Some(first), Some(last)) = (load.samples.first(), load.samples.last()) else {
         return false;
     };
@@ -109,6 +109,12 @@ fn sampled(load: &LoadRecord) -> bool {
             .samples
             .iter()
             .all(|sample| sample.workers.len() == load.processes.len())
+}
+
+/// Read throughout, and in every reading each worker could run only on its assigned CPU and had not lost CPU time; each
+/// consumed some.
+fn sampled(load: &LoadRecord) -> bool {
+    read_throughout(load)
         && load.processes.iter().enumerate().all(|(index, worker)| {
             let readings = || load.samples.iter().filter_map(|s| s.workers.get(index));
             let ticks: Vec<u64> = readings().map(|reading| reading.cpu_ticks).collect();
@@ -229,3 +235,65 @@ pub fn reconstruct(
 #[cfg(test)]
 #[path = "pressure_evidence_tests.rs"]
 mod tests;
+
+/// Whether the load's own record shows it competing: identified workers, each confined to its assigned CPU through
+/// readings that cover the load, consuming CPU time, and all joined at the end.
+pub(crate) fn competed(load: &LoadRecord) -> bool {
+    load.workers > 0
+        && load.all_joined
+        && load.processes.len() == load.workers as usize
+        && sampled(load)
+}
+
+/// Whether the load's own record shows it writing: joined, read throughout, and the bytes it caused to be written grew.
+pub(crate) fn wrote(load: &LoadRecord) -> bool {
+    let written = |sample: Option<&super::owned_load::LoadSample>| {
+        sample.map_or(0, |sample| {
+            sample
+                .workers
+                .iter()
+                .map(|reading| reading.write_bytes)
+                .sum::<u64>()
+        })
+    };
+    load.all_joined
+        && read_throughout(load)
+        && written(load.samples.last()) > written(load.samples.first())
+}
+
+/// A load record of one worker on `cpu`, read through `[1_000, 1_300]`.
+#[cfg(test)]
+pub(crate) fn competing_load_for_tests(cpu: u32) -> LoadRecord {
+    use super::owned_load::{LoadProcess, LoadReading, LoadSample};
+    let samples = (1_000u64..=1_300)
+        .step_by(20)
+        .map(|unix| LoadSample {
+            unix,
+            monotonic_ms: unix * 1_000,
+            workers: vec![LoadReading {
+                cpu_ticks: (unix - 1_000) * 3,
+                cpus_allowed: cpu.to_string(),
+                write_bytes: (unix - 1_000) * 1_000,
+            }],
+        })
+        .collect();
+    LoadRecord {
+        pid: stutter_core::ids::Pid::new(4_242),
+        start_ticks: 99,
+        uid: 1_000,
+        workers: 1,
+        processes: vec![LoadProcess {
+            pid: stutter_core::ids::Pid::new(4_300),
+            start_ticks: 100,
+            cpus_allowed: cpu.to_string(),
+            cgroup: "/app.slice".into(),
+            assigned_cpu: Some(cpu),
+            cpu_ticks: 900,
+        }],
+        target_cpus: "0-7".into(),
+        started_unix: 1_000,
+        stopped_unix: 1_300,
+        all_joined: true,
+        samples,
+    }
+}

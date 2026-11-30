@@ -211,6 +211,7 @@ mod tests {
 
         bus.emit(MonitorEvent::LiveDiagnosis {
             entry: Box::new(crate::diagnosis::LiveDiagnosisEntry {
+                attributed: Default::default(),
                 elapsed_ms: 1,
                 cause: crate::diagnosis::StutterCause::Unknown,
                 confidence: crate::diagnosis::Confidence::Low,
@@ -222,6 +223,7 @@ mod tests {
         .await;
         bus.emit(MonitorEvent::LiveDiagnosis {
             entry: Box::new(crate::diagnosis::LiveDiagnosisEntry {
+                attributed: Default::default(),
                 elapsed_ms: 2,
                 cause: crate::diagnosis::StutterCause::Unknown,
                 confidence: crate::diagnosis::Confidence::Low,

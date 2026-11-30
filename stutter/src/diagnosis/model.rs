@@ -463,6 +463,17 @@ impl Diagnosis {
         }
     }
 
+    /// The primary and secondary causes, without any whose explicit attribution chain is missing.
+    pub fn attributed_causes(&self) -> Vec<StutterCause> {
+        std::iter::once(self.cause)
+            .chain(self.secondary_causes.iter().copied())
+            .filter(|cause| {
+                !cause.requires_explicit_attribution_chain()
+                    || self.has_explicit_evidence_chain_for_cause(*cause)
+            })
+            .collect()
+    }
+
     pub fn report_summary(&self) -> String {
         match &self.primary {
             Some(primary)
@@ -509,4 +520,7 @@ pub struct LiveDiagnosisEntry {
     pub anchor_class: TaskClass,
     pub anchor_comm: String,
     pub evidence: Vec<String>,
+    /// The causes this diagnosis may be said to report (see `Diagnosis::attributed_causes`).
+    #[serde(default)]
+    pub attributed: Vec<StutterCause>,
 }

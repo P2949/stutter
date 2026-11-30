@@ -327,9 +327,10 @@ fn a_game_that_shares_the_live_display_or_seat_gets_nothing_and_fails_the_sessio
         let (mut child, process) = game(environment);
         driver.start(&unit_for(&driver)).unwrap();
         driver.observe_process(Some(process));
+        let progress = driver.poll();
         assert!(
-            matches!(driver.poll(), LongProgress::Failed(code) if code == why),
-            "{why}"
+            matches!(progress, LongProgress::Failed(code) if code == why),
+            "expected {why}, got {progress:?}"
         );
         let _ = child.kill();
         let _ = child.wait();

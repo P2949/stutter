@@ -129,6 +129,7 @@ fn builder_uses_configured_online_data_quality_policy() {
         active_target_count: 0,
         active_tasks: &active_tasks,
         recent_diagnoses: vec![LiveDiagnosisEntry {
+            attributed: Default::default(),
             elapsed_ms: 1_000,
             cause: StutterCause::GameThreadSchedulerDelay,
             confidence: Confidence::High,
@@ -192,6 +193,7 @@ fn observation_from_game_window_with_high_cpu_latency() {
         active_target_count: active_tasks.len(),
         active_tasks: &active_tasks,
         recent_diagnoses: vec![LiveDiagnosisEntry {
+            attributed: Default::default(),
             elapsed_ms: 1_000,
             cause: StutterCause::GameThreadSchedulerDelay,
             confidence: Confidence::High,

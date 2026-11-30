@@ -170,6 +170,7 @@ impl AutotuneRuntime {
                 self.controller.window.push_foreground_event(*event);
             }
             MonitorEvent::LiveDiagnosis { entry } => {
+                self.observe_research_diagnosis(&entry);
                 self.push_diagnosis(*entry);
             }
             MonitorEvent::FocusRefreshed {

@@ -60,6 +60,7 @@ fn gpu_sample(elapsed_ms: u64, temp_millidegrees: u32) -> GpuSample {
 
 fn diagnosis(elapsed_ms: u64, cause: StutterCause) -> LiveDiagnosisEntry {
     LiveDiagnosisEntry {
+        attributed: Default::default(),
         elapsed_ms,
         cause,
         confidence: Confidence::Medium,

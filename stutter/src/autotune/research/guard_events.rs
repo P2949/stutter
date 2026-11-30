@@ -41,6 +41,11 @@ pub enum GuardEvent {
         at: u64,
         event: CpuFreqRecord,
     },
+    /// A live diagnosis the controller reported, with the causes it may be said to report.
+    Diagnosis {
+        at: u64,
+        causes: Vec<crate::diagnosis::StutterCause>,
+    },
     /// One interval event of the runtime, seen at `at`: the over-5-ms count over all its records, as the production
     /// signal builder sums it, and the events its sources dropped.
     Interval {
@@ -69,7 +74,21 @@ impl GuardEvent {
             Self::Frame { at, .. }
             | Self::Gpu { at, .. }
             | Self::CpuFreq { at, .. }
+            | Self::Diagnosis { at, .. }
             | Self::Interval { at, .. } => *at,
+        }
+    }
+}
+
+impl super::ResidentObserver {
+    /// A live diagnosis while the attempt runs, kept with the raw events for the diagnosis cases.
+    pub fn observe_diagnosis(&mut self, causes: &[crate::diagnosis::StutterCause]) {
+        let at = self.now();
+        if let Some(running) = self.running.as_mut() {
+            running.keep(GuardEvent::Diagnosis {
+                at,
+                causes: causes.to_vec(),
+            });
         }
     }
 }
@@ -127,7 +146,7 @@ pub fn guards_over(events: &[GuardEvent], pid: u32, from: u64, to: u64) -> Optio
             GuardEvent::Frame { event, .. } => window.push_frame(event.clone()),
             GuardEvent::Gpu { sample, .. } => window.push_gpu_sample(sample.clone()),
             GuardEvent::CpuFreq { event, .. } => window.push_cpu_freq_event(event.clone()),
-            GuardEvent::Interval { .. } => {}
+            GuardEvent::Interval { .. } | GuardEvent::Diagnosis { .. } => {}
         }
     }
     Some(GuardFacts {

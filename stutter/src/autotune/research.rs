@@ -60,6 +60,13 @@ pub(crate) mod cyberpunk;
 pub(crate) mod deploy_receipt;
 #[cfg(feature = "wayland-probe")]
 pub(crate) mod desktop_idle;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "scores the live diagnosis once real pre-registered cases exist"
+    )
+)]
 pub(crate) mod dispatch_context;
 pub(crate) mod dispatch_select;
 pub(crate) mod dispatcher;
@@ -166,13 +173,6 @@ pub(crate) mod native_probe;
 )]
 pub(crate) mod native_source;
 pub mod newest_record;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "scores the live diagnosis once real pre-registered cases exist"
-    )
-)]
 pub(crate) mod oracle;
 #[cfg_attr(
     not(test),

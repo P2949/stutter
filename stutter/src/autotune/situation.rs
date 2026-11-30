@@ -423,6 +423,7 @@ mod tests {
             focus_confidence: 0.92,
             focus_roots: vec![1234],
             recent_diagnoses: vec![LiveDiagnosisEntry {
+                attributed: Default::default(),
                 elapsed_ms: 100,
                 cause,
                 confidence: Confidence::High,
@@ -672,6 +673,7 @@ mod direct_pressure_tests {
         );
         let direct = classify_situation(&observation).primary;
         observation.recent_diagnoses = vec![crate::diagnosis::LiveDiagnosisEntry {
+            attributed: Default::default(),
             elapsed_ms: 1,
             cause: StutterCause::GameThreadSchedulerDelay,
             confidence: Confidence::High,

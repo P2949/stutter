@@ -329,6 +329,7 @@ impl MonitorSession {
 
         if diagnosis.cause != crate::diagnosis::StutterCause::Unknown {
             let entry = LiveDiagnosisEntry {
+                attributed: diagnosis.attributed_causes(),
                 elapsed_ms,
                 cause: diagnosis.cause,
                 confidence: diagnosis.confidence,

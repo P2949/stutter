@@ -89,6 +89,15 @@ impl AutotuneRuntime {
         }
     }
 
+    /// Report a live diagnosis the runtime just received.
+    pub(super) fn observe_research_diagnosis(&self, entry: &crate::diagnosis::LiveDiagnosisEntry) {
+        if let Some(resident) = self.research_resident.as_ref()
+            && let Ok(mut observer) = resident.lock()
+        {
+            observer.observe_diagnosis(&entry.attributed);
+        }
+    }
+
     /// Report a GPU sample event the runtime just handled.
     pub(super) fn observe_research_gpu_sample(&self, sample: &crate::recorder::GpuSample) {
         if let Some(resident) = self.research_resident.as_ref()
