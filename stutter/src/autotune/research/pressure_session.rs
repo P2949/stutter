@@ -44,12 +44,16 @@ enum State {
     },
     Loaded {
         baseline: (u64, u64),
+        /// When the load started, by the monotonic clock.
+        since: u64,
         load: OwnedLoad,
     },
     Over,
 }
 
 type Worker = Box<dyn Fn(u64, u32) -> Command + Send>;
+/// The campaign's monotonic clock in milliseconds. It is given the wall second only so that a test can derive from it.
+type Monotonic = Box<dyn Fn(u64) -> u64 + Send>;
 
 pub struct PressureSession {
     plan: Plan,
@@ -58,6 +62,7 @@ pub struct PressureSession {
     /// The game's allowed CPU list and the CPU of it each worker is pinned to.
     placement: (String, Vec<u32>),
     state: State,
+    monotonic: Monotonic,
     last: u64,
 }
 
@@ -75,14 +80,19 @@ impl PressureSession {
             worker: None,
             placement,
             state: State::Idle,
+            monotonic: {
+                let origin = std::time::Instant::now();
+                Box::new(move |_| u64::try_from(origin.elapsed().as_millis()).unwrap_or(u64::MAX))
+            },
             last: 0,
         })
     }
 
-    /// Replace the worker command.
+    /// Replace the worker command. A test's wall seconds are synthetic, so its monotonic clock follows them.
     #[cfg(test)]
     pub fn with_worker(mut self, worker: Worker) -> Self {
         self.worker = Some(worker);
+        self.monotonic = Box::new(|now| now * 1_000);
         self
     }
 
@@ -117,18 +127,29 @@ impl PressureSession {
         match state {
             State::Idle => self.state = State::Baseline { from: now },
             State::Baseline { from } if now - from >= self.plan.baseline_seconds => {
+                let mut load = self.start(now)?;
+                let since = (self.monotonic)(now);
+                load.sample(now, since);
                 self.state = State::Loaded {
                     baseline: (from, now),
-                    load: self.start(now)?,
+                    since,
+                    load,
                 };
             }
-            State::Loaded { baseline, mut load } => {
+            State::Loaded {
+                baseline,
+                since,
+                mut load,
+            } => {
                 let from = baseline.1;
                 // A worker that ended early means the stretch was not loaded as planned.
                 if load.alive() != self.plan.workers {
                     return Err("PressureLoadEndedEarly");
                 }
-                if now - from >= self.plan.loaded_seconds {
+                let monotonic = (self.monotonic)(now);
+                load.sample(now, monotonic);
+                // The deadline is monotonic; a wall clock that disagreed with it fails the record's own check.
+                if monotonic.saturating_sub(since) >= self.plan.loaded_seconds * 1_000 {
                     let load = load.stop(now);
                     return Ok(Some(Schedule {
                         baseline,
@@ -136,7 +157,11 @@ impl PressureSession {
                         load,
                     }));
                 }
-                self.state = State::Loaded { baseline, load };
+                self.state = State::Loaded {
+                    baseline,
+                    since,
+                    load,
+                };
             }
             other => self.state = other,
         }

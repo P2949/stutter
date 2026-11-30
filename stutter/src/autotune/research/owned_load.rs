@@ -35,6 +35,25 @@ pub struct LoadProcess {
     pub cpu_ticks: u64,
 }
 
+/// One worker as the kernel showed it at one moment of the load.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoadReading {
+    /// CPU time consumed so far, in clock ticks.
+    pub cpu_ticks: u64,
+    pub cpus_allowed: String,
+}
+
+/// Every worker at one moment, by the wall clock and by the campaign's monotonic clock.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoadSample {
+    pub unix: u64,
+    pub monotonic_ms: u64,
+    /// In the order of `LoadRecord::processes`.
+    pub workers: Vec<LoadReading>,
+}
+
 /// What a finished load says of itself.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,6 +71,9 @@ pub struct LoadRecord {
     pub stopped_unix: u64,
     /// Every worker process was killed and reaped: the load is over, not merely asked to stop.
     pub all_joined: bool,
+    /// Where the workers ran and what they had consumed, through the load: at most one reading per second.
+    #[serde(default)]
+    pub samples: Vec<LoadSample>,
 }
 
 /// A running load. Dropping it kills and reaps it.
@@ -163,6 +185,7 @@ impl OwnedLoad {
                 started_unix: now_unix,
                 stopped_unix: 0,
                 all_joined: false,
+                samples: Vec::new(),
             },
         };
         // Any failure drops `load`, which kills and reaps whatever had started.
@@ -211,6 +234,32 @@ impl OwnedLoad {
         Ok(())
     }
 
+    /// Read every worker now. A second reading in the same second is not kept.
+    pub fn sample(&mut self, unix: u64, monotonic_ms: u64) {
+        if self
+            .record
+            .samples
+            .last()
+            .is_some_and(|last| last.unix >= unix)
+            || self.record.samples.len() as u64 > MAX_SECONDS
+        {
+            return;
+        }
+        let workers = self
+            .children
+            .iter()
+            .map(|child| LoadReading {
+                cpu_ticks: cpu_ticks(child.id()),
+                cpus_allowed: field(child.id(), "status", "Cpus_allowed_list:"),
+            })
+            .collect();
+        self.record.samples.push(LoadSample {
+            unix,
+            monotonic_ms,
+            workers,
+        });
+    }
+
     /// Stop the load, reap every worker, and say so.
     pub fn stop(mut self, now_unix: u64) -> LoadRecord {
         self.finish(now_unix);
@@ -227,10 +276,26 @@ impl OwnedLoad {
     }
 
     fn finish(&mut self, now_unix: u64) {
-        // Read while they still live: where each could run at the end and what it consumed.
-        for (child, process) in self.children.iter().zip(&mut self.record.processes) {
-            process.cpus_allowed = field(child.id(), "status", "Cpus_allowed_list:");
-            process.cpu_ticks = cpu_ticks(child.id());
+        // Read while they still live: where each could run at the end and what it consumed. The last sample is that
+        // reading when it was taken for this second.
+        for (index, (child, process)) in self
+            .children
+            .iter()
+            .zip(&mut self.record.processes)
+            .enumerate()
+        {
+            let sampled = self
+                .record
+                .samples
+                .last()
+                .filter(|sample| sample.unix == now_unix)
+                .and_then(|sample| sample.workers.get(index));
+            process.cpus_allowed = sampled.map_or_else(
+                || field(child.id(), "status", "Cpus_allowed_list:"),
+                |reading| reading.cpus_allowed.clone(),
+            );
+            process.cpu_ticks =
+                sampled.map_or_else(|| cpu_ticks(child.id()), |reading| reading.cpu_ticks);
         }
         let mut joined = true;
         for mut child in self.children.drain(..) {

@@ -55,6 +55,24 @@ fn status_at(path: &std::path::Path, me: &str, now: u64) -> Result<(), &'static 
     )
 }
 
+/// What the two workers showed at each of `at`, consuming three ticks a second on their own CPU.
+fn samples(
+    at: impl Iterator<Item = u64>,
+) -> Vec<crate::autotune::research::pressure_control::owned_load::LoadSample> {
+    use crate::autotune::research::pressure_control::owned_load::{LoadReading, LoadSample};
+    at.map(|unix| LoadSample {
+        unix,
+        monotonic_ms: unix * 1_000,
+        workers: ["0", "2"]
+            .map(|cpu| LoadReading {
+                cpu_ticks: (unix - 1_000) * 3,
+                cpus_allowed: cpu.into(),
+            })
+            .to_vec(),
+    })
+    .collect()
+}
+
 fn good() -> PressureControlEvidence {
     PressureControlEvidence {
         schema: 1,
@@ -84,6 +102,7 @@ fn good() -> PressureControlEvidence {
             started_unix: 1_000,
             stopped_unix: 1_300,
             all_joined: true,
+            samples: samples((1_000..=1_300).step_by(20)),
         },
         baseline: population(900, 1_000, 1_500, 2_000_000),
         loaded: population(1_010, 1_290, 1_500, 9_000_000),
@@ -339,5 +358,37 @@ fn workers_that_were_not_on_the_games_cpus_or_consumed_nothing_are_no_competitio
         |load| load.processes[1].cpu_ticks = 0,
     ] {
         assert!(!owned(&edit));
+    }
+}
+
+/// One reading at the end says nothing about the stretch: the load is read through it, and any reading that shows a
+/// worker elsewhere, a hole in the readings or clocks that disagree leaves no owned load.
+#[test]
+fn a_load_that_was_not_seen_competing_through_the_stretch_is_not_owned() {
+    let edits: [&dyn Fn(&mut PressureControlEvidence); 7] = [
+        &|e| e.load.samples.clear(),
+        &|e| e.load.samples.truncate(2),
+        &|e| {
+            e.load.samples.remove(7);
+            e.load.samples.remove(7);
+        },
+        &|e| e.load.samples[5].workers[1].cpus_allowed = "0-11".into(),
+        &|e| e.load.samples[5].workers[0].cpu_ticks = 0,
+        &|e| e.load.samples[15].monotonic_ms += 60_000,
+        &|e| {
+            for sample in &mut e.load.samples {
+                sample.workers[0].cpu_ticks = 900;
+            }
+        },
+    ];
+    for (case, edit) in edits.iter().enumerate() {
+        let mut bad = good();
+        edit(&mut bad);
+        let receipt = reconstruct(&bad).unwrap();
+        assert_eq!(
+            attested(&receipt, &"aa".repeat(32), NOW),
+            Err("PressureNotOwnedByCampaign"),
+            "case {case}"
+        );
     }
 }

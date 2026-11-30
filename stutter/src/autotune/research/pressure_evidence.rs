@@ -82,6 +82,45 @@ fn action_of(receipt: &Value) -> Option<ResearchAction> {
     }
 }
 
+/// The longest the load may go unread.
+const MAX_SAMPLE_GAP_SECONDS: u64 = 30;
+/// How far the wall clock and the monotonic clock may disagree over the load.
+const MAX_CLOCK_DISAGREEMENT_MS: u64 = 5_000;
+
+/// The load was read from its start to its stop without a long gap, the two clocks agree on how long it ran, and in
+/// every reading each worker could run only on its assigned CPU and had not lost CPU time; each consumed some.
+fn sampled(load: &LoadRecord) -> bool {
+    let (Some(first), Some(last)) = (load.samples.first(), load.samples.last()) else {
+        return false;
+    };
+    let spaced = load.samples.windows(2).all(|pair| {
+        pair[0].unix < pair[1].unix
+            && pair[1].unix - pair[0].unix <= MAX_SAMPLE_GAP_SECONDS
+            && pair[0].monotonic_ms < pair[1].monotonic_ms
+    });
+    let wall = (last.unix.saturating_sub(first.unix)).saturating_mul(1_000);
+    let monotonic = last.monotonic_ms.saturating_sub(first.monotonic_ms);
+    load.samples.len() >= 3
+        && first.unix == load.started_unix
+        && last.unix == load.stopped_unix
+        && spaced
+        && wall.abs_diff(monotonic) <= MAX_CLOCK_DISAGREEMENT_MS
+        && load
+            .samples
+            .iter()
+            .all(|sample| sample.workers.len() == load.processes.len())
+        && load.processes.iter().enumerate().all(|(index, worker)| {
+            let readings = || load.samples.iter().filter_map(|s| s.workers.get(index));
+            let ticks: Vec<u64> = readings().map(|reading| reading.cpu_ticks).collect();
+            worker
+                .assigned_cpu
+                .is_some_and(|cpu| readings().all(|r| r.cpus_allowed == cpu.to_string()))
+                && ticks.windows(2).all(|pair| pair[0] <= pair[1])
+                && ticks.first() < ticks.last()
+                && ticks.last() == Some(&worker.cpu_ticks)
+        })
+}
+
 /// Every worker was pinned to a CPU the game could run on, still was when it was stopped, and consumed CPU time there:
 /// processes that merely existed are no competition.
 fn placed(load: &LoadRecord) -> bool {
@@ -116,7 +155,8 @@ pub fn reconstruct(
             .processes
             .iter()
             .all(|worker| worker.pid != load.pid && worker.pid.as_u32() != 0 && worker.start_ticks != 0)
-        && placed(load);
+        && placed(load)
+        && sampled(load);
     // One population before the load, one inside it, each valid.
     let (baseline, loaded) = (&evidence.baseline, &evidence.loaded);
     if baseline.end_unix > load.started_unix

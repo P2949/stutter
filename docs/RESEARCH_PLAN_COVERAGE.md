@@ -340,3 +340,7 @@ accepted.
 - A game an action was seen applied to whose attempt left no completed evidence has its controller journal records and
   worker transactions archived in `unsealed-action-provenance.json`, apart from the accounts replay joins to receipts. A
   study ended by shutdown without an outcome still archives nothing.
+- The control's load is read about once a second from start to stop, with the wall and a monotonic clock; the loaded
+  stretch ends on the monotonic deadline. The record is refused unless the readings cover the stretch without a hole of
+  over 30 s, the clocks agree, and every reading shows each worker confined to its CPU with its CPU time growing. The
+  readings are the campaign's own: no separate observer measures the load.
