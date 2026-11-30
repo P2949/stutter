@@ -372,3 +372,12 @@ accepted.
   Delegation has not been exercised under the real unit.
 - Not done in section 2: campaign-injected benign fault classes (the matrix still takes operator-produced physical
   cases).
+
+## Twenty-third audit, section 4 (in part)
+
+- The recorded objective comparison now keeps what it read (both window scores, data quality, target presence), and an
+  action receipt qualifies only with a runnable-latency comparison the production objective reaches again from those
+  inputs: `kept` only on an improvement, `reverted` only otherwise. Any JSON object used to be accepted.
+- Not done in section 4: source start/end/generation/loss cuts; separating descriptive from inferential claims when
+  pairs are inconclusive; content-identity runtime comparison across attempts; the full journal state graph with
+  eviction markers; export rotation cursors; owner-policy values.

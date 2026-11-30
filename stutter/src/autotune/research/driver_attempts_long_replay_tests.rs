@@ -53,7 +53,8 @@ fn the_replayed_action_evidence_needs_a_valid_receipt_on_every_treated_attempt_o
             "permitted_unix": 5_100 + 10 * u64::from(slot), "applied_unix": 5_101 + 10 * u64::from(slot), "measure_from_unix": 0, "measure_until_unix": u64::MAX,
             "settled_unix": 5_102 + 10 * u64::from(slot), "peak_tokens": 1,
             "original": state(pid, ticks), "restored": state(pid, ticks),
-            "controller_ended": "reverted", "controller_evidence": { "objective": "game_runnable_latency" },
+            "controller_ended": "reverted",
+            "controller_evidence": crate::autotune::research::evidence_producers::controller_evidence((4_000_000, 8_000_000)),
         })
     };
     let treated: Vec<u32> = schedule
@@ -151,6 +152,24 @@ fn the_replayed_action_evidence_needs_a_valid_receipt_on_every_treated_attempt_o
         (serde_json::Value::Null, serde_json::json!({})),
         ("faulted".into(), serde_json::json!({})),
         ("kept".into(), serde_json::Value::Null),
+        // Any object is not evidence, a keep needs an improvement, and a recorded decision must replay.
+        (
+            "reverted".into(),
+            serde_json::json!({ "objective": "game_runnable_latency" }),
+        ),
+        (
+            "kept".into(),
+            crate::autotune::research::evidence_producers::controller_evidence((
+                4_000_000, 8_000_000,
+            )),
+        ),
+        ("reverted".into(), {
+            let mut altered = crate::autotune::research::evidence_producers::controller_evidence((
+                4_000_000, 8_000_000,
+            ));
+            altered["inputs"]["target_disappeared"] = true.into();
+            altered
+        }),
     ] {
         let mut items: Vec<_> = treated.iter().map(|slot| receipt(*slot)).collect();
         items[0]["controller_ended"] = ended;

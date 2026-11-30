@@ -8,7 +8,7 @@ pub enum ExperimentResult {
     Invalid { reason: String },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ExperimentDataQuality {
     High,
     Medium,

@@ -315,9 +315,55 @@ pub fn report_controller_end(gate: &mut super::action_gate::ActionGate, transact
         (
             "reverted",
             "fixture objective decision",
-            json!({ "objective": "game_runnable_latency" }),
+            controller_evidence((4_000_000, 8_000_000)),
         ),
     );
+}
+
+/// The production comparison of two runnable populations whose delays are `(baseline_ns, candidate_ns)`, as the
+/// controller records it.
+pub fn controller_evidence((baseline_ns, candidate_ns): (u64, u64)) -> Value {
+    use crate::autotune::{
+        comparison::ExperimentDataQuality,
+        experiment::WindowScore,
+        objective::{ObjectiveComparisonInput, ObjectiveEvidence, ObjectiveKind, ObjectiveSignals},
+    };
+    let score = WindowScore {
+        started_unix_nanos: 1,
+        finished_unix_nanos: 2,
+        interval_count: 5,
+        scored_samples: 2_000,
+        scored_task_count: 1,
+        score: crate::scorer::StutterScore {
+            frame_p99_ms: 12.0,
+            ..Default::default()
+        },
+    };
+    let signals = |delay_ns: u64| {
+        let mut histogram = crate::metrics::LatencyHistogram::new();
+        for _ in 0..2_000 {
+            histogram.record(delay_ns);
+        }
+        let mut signals = ObjectiveSignals::from_window_score(&score);
+        signals.set_runnable_latency_from_histogram(&histogram.snapshot(), delay_ns);
+        signals.runnable_target_root_pid = Some(1234);
+        signals.runnable_target_starttime_ticks = Some(1);
+        signals.thermal_degraded = Some(false);
+        signals.thermal_throttle_count = Some(0);
+        signals.cpu_power_limited = Some(false);
+        signals.gpu_power_limited = Some(false);
+        signals
+    };
+    let evidence = ObjectiveEvidence::compare(ObjectiveComparisonInput {
+        objective: ObjectiveKind::GameRunnableLatency,
+        baseline: &score,
+        candidate: &score,
+        baseline_signals: &signals(baseline_ns),
+        candidate_signals: &signals(candidate_ns),
+        data_quality: ExperimentDataQuality::High,
+        target_disappeared: false,
+    });
+    serde_json::to_value(evidence).unwrap_or_default()
 }
 
 /// The kernel state of a one-thread process as the gate reads it, before an action and after its restoration.

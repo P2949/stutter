@@ -192,12 +192,25 @@ fn feature_replay(
 /// Whether an action study's sealed receipts show an applied and restored action on every attempt the
 /// schedule treated On, each attributed to the very process that attempt recorded. This is what the live gate
 /// proved when it said the action had evidence; anything missing, malformed or unattributable is `false`.
-/// Whether the receipt carries the controller's own `kept` or `reverted` end with the objective evidence behind it.
+/// Whether the receipt carries the controller's own `kept` or `reverted` end with a runnable-latency comparison that
+/// the production objective reaches again from the recorded inputs: a keep only on an improvement, and a revert the
+/// comparison would have kept was not the comparison's decision.
 fn controller_reported_its_end(receipt: &serde_json::Value) -> bool {
-    matches!(
-        receipt["controller_ended"].as_str(),
-        Some("kept" | "reverted")
-    ) && receipt["controller_evidence"].is_object()
+    use crate::autotune::objective::{ObjectiveEvidence, ObjectiveKind};
+    let Some(evidence) =
+        serde_json::from_value::<ObjectiveEvidence>(receipt["controller_evidence"].clone())
+            .ok()
+            .filter(|evidence| {
+                evidence.objective == ObjectiveKind::GameRunnableLatency && evidence.replays()
+            })
+    else {
+        return false;
+    };
+    match receipt["controller_ended"].as_str() {
+        Some("kept") => evidence.improved(),
+        Some("reverted") => !evidence.improved(),
+        _ => false,
+    }
 }
 
 pub(super) fn action_replay(

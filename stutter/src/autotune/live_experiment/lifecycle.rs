@@ -33,7 +33,7 @@ use crate::{
         decision::AutotuneDecision,
         experiment::ExperimentId,
         kept::{ActiveProfileState, KeptCandidateState},
-        objective::{ObjectiveComparisonInput, ObjectiveEvidence, explain_for_objective},
+        objective::{ObjectiveComparisonInput, ObjectiveEvidence},
         observation::AutotuneObservation,
         planning::candidate::CandidateAction,
         state::ControllerPhase,
@@ -422,7 +422,7 @@ impl LiveExperimentManager {
         let candidate_score = window_score_from_observation(observation);
         validate_window_score_for_apply("candidate", &candidate_score)?;
         let result = Self::compare_keep_result(&experiment, &candidate_score, observation);
-        let objective_decision = explain_for_objective(ObjectiveComparisonInput {
+        let evidence = ObjectiveEvidence::compare(ObjectiveComparisonInput {
             objective: experiment.candidate.objective(),
             baseline: &experiment.baseline_score,
             candidate: &candidate_score,
@@ -431,13 +431,8 @@ impl LiveExperimentManager {
             data_quality: experiment_data_quality(&observation.data_quality),
             target_disappeared: !observation.target_present,
         });
+        let objective_decision = evidence.decision.clone();
         debug_assert_eq!(result, objective_decision.experiment_result());
-        let evidence = ObjectiveEvidence {
-            objective: experiment.candidate.objective(),
-            baseline_signals: experiment.baseline_signals.clone(),
-            candidate_signals: observation.objective_signals.clone(),
-            decision: objective_decision.clone(),
-        };
 
         match result {
             ExperimentResult::Improved { .. } => {
