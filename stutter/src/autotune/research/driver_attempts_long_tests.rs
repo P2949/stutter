@@ -334,8 +334,8 @@ fn run_acting(
                 continue;
             }
             // The controller's own journal of that transaction, archived beside the study.
-            journal.push(
-                crate::autotune::research::evidence_producers::controller_journal_record(
+            journal.extend(
+                crate::autotune::research::evidence_producers::controller_journal_history(
                     &format!("exp-{pid:?}"),
                     "cpu-affinity-profile:game-main",
                     (pid.as_u32(), process.start_ticks),

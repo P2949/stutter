@@ -30,12 +30,19 @@ fn names_process(identity: &str, pid: u64, start_ticks: u64) -> bool {
     identity == prefix || identity.starts_with(&format!("{prefix}:"))
 }
 
-/// Every earlier state of the transaction is of the same action, process and token as its last, none faulted, none
-/// followed a verified end, and their stamps never go back.
+/// A tested transaction was written `applying` first (before anything was changed) and `measuring` before its end: a
+/// history without them is not the record of an experiment. Every earlier state is of the same action, process and token
+/// as the last, none faulted, none followed a verified end, and their stamps never go back.
 fn consistent(
     own: &[&ControllerJournalRecord],
     last: &ControllerJournalRecord,
 ) -> Result<(), &'static str> {
+    let complete = own
+        .first()
+        .is_some_and(|record| record.state == ControllerJournalState::Applying)
+        && own
+            .iter()
+            .any(|record| record.state == ControllerJournalState::Measuring);
     let mut updated = 0u128;
     for (index, record) in own.iter().enumerate() {
         if record.fault_reason.is_some() || record.state == ControllerJournalState::Faulted {
@@ -61,6 +68,9 @@ fn consistent(
             return Err("ControllerJournalHistoryInconsistent");
         }
         updated = stamp;
+    }
+    if !complete {
+        return Err("ControllerJournalHistoryIncomplete");
     }
     Ok(())
 }

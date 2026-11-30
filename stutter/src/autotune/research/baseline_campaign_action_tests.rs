@@ -92,8 +92,8 @@ impl Acting {
             self.tokens.store(0, SeqCst);
             gate.observe_runtime(false, 0);
             drop(gate);
-            self.journal.push(
-                crate::autotune::research::evidence_producers::controller_journal_record(
+            self.journal.extend(
+                crate::autotune::research::evidence_producers::controller_journal_history(
                     &format!("exp-{:?}", process.pid),
                     "cpu-affinity-profile:game-main",
                     (process.pid.as_u32(), process.start_ticks),

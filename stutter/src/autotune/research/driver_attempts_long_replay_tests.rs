@@ -68,8 +68,8 @@ fn the_replayed_action_evidence_needs_a_valid_receipt_on_every_treated_attempt_o
     let journal_of = |items: &[serde_json::Value]| -> Vec<serde_json::Value> {
         items
             .iter()
-            .map(|item| {
-                crate::autotune::research::evidence_producers::controller_journal_record(
+            .flat_map(|item| {
+                crate::autotune::research::evidence_producers::controller_journal_history(
                     item["transaction"].as_str().unwrap(),
                     "cpu-affinity-profile:game-main",
                     (

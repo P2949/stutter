@@ -31,9 +31,31 @@ fn record(slot: u32) -> Value {
     })
 }
 
+/// The states the journal writes before each transaction's first record here: applying, then measuring.
+fn with_earlier_states(records: &[Value]) -> Vec<Value> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut all = Vec::new();
+    for record in records {
+        if seen.insert(record["experiment_id"].to_string()) {
+            for state in ["applying", "measuring"] {
+                let mut earlier = record.clone();
+                earlier["state"] = state.into();
+                // Written no later than the end, whatever a test does to the phase stamp.
+                let started = record["phase_started_unix_nanos"].as_u64();
+                let ended = record["updated_unix_nanos"].as_u64();
+                earlier["updated_unix_nanos"] = started.min(ended).unwrap_or_default().into();
+                all.push(earlier);
+            }
+        }
+        all.push(record.clone());
+    }
+    all
+}
+
 fn check(edit: impl FnOnce(&mut Vec<Value>)) -> Result<(), &'static str> {
     let mut records: Vec<Value> = (0..2).map(record).collect();
     edit(&mut records);
+    let records = with_earlier_states(&records);
     let receipts = Value::Array((0..2).map(receipt).collect());
     verify(
         &serde_json::to_vec(&records).unwrap(),
@@ -166,4 +188,30 @@ fn the_whole_history_of_a_transaction_is_one_action_process_and_token_with_no_fa
         history(&|all| all[1]["fault_reason"] = "boom".into()),
         Err("ControllerJournalNotRestored")
     );
+}
+
+#[test]
+fn a_history_without_its_applying_and_measuring_states_is_not_an_experiment() {
+    let receipts = Value::Array((0..2).map(receipt).collect());
+    let verdict = |records: &[Value]| {
+        verify(
+            &serde_json::to_vec(records).unwrap(),
+            ResearchAction::CpuAffinityProfile,
+            &receipts,
+            &processes(),
+        )
+    };
+    // Only the verified ends, as the archive once kept them.
+    let ends: Vec<Value> = (0..2).map(record).collect();
+    assert_eq!(verdict(&ends), Err("ControllerJournalHistoryIncomplete"));
+    let whole = with_earlier_states(&ends);
+    assert_eq!(verdict(&whole), Ok(()));
+    for missing in ["applying", "measuring"] {
+        let partial: Vec<Value> = whole
+            .iter()
+            .filter(|record| record["state"] != missing)
+            .cloned()
+            .collect();
+        assert_eq!(verdict(&partial), Err("ControllerJournalHistoryIncomplete"));
+    }
 }

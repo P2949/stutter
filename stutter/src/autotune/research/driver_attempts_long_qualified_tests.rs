@@ -521,33 +521,38 @@ fn the_runtimes_archivers_make_the_controllers_and_the_workers_accounts_that_the
         ON_ACT.with(|hook| {
             *hook.borrow_mut() = Some(Box::new(move |target, at| {
                 // The controller walks the transaction to reverted through its real durable journal writer.
-                let record = crate::autotune::research::evidence_producers::controller_journal_record(
-                    &format!("exp-{:?}", target.pid),
-                    "cpu-affinity-profile:game-main",
-                    (target.pid.as_u32(), target.start_ticks),
-                    (at, at + 1),
-                );
-                let record: crate::autotune::controller_journal::ControllerJournalRecord =
-                    serde_json::from_value(record).unwrap_or_else(|_| {
-                        let mut value = crate::autotune::research::evidence_producers::controller_journal_record(
-                            "x", "cpu-affinity-profile:game-main", (1, 1), (1, 2));
-                        value["boot_id"] = serde_json::json!(stutter_core::boot::current_boot_id().unwrap());
-                        serde_json::from_value(value).unwrap()
-                    });
-                let mut value = serde_json::to_value(&record).unwrap();
-                value["boot_id"] = serde_json::json!(stutter_core::boot::current_boot_id().unwrap());
-                write_controller_journal_record(&journal_for_hook, &serde_json::from_value(value).unwrap()).unwrap();
+                for mut value in
+                    crate::autotune::research::evidence_producers::controller_journal_history(
+                        &format!("exp-{:?}", target.pid),
+                        "cpu-affinity-profile:game-main",
+                        (target.pid.as_u32(), target.start_ticks),
+                        (at, at + 1),
+                    )
+                {
+                    value["boot_id"] =
+                        serde_json::json!(stutter_core::boot::current_boot_id().unwrap());
+                    write_controller_journal_record(
+                        &journal_for_hook,
+                        &serde_json::from_value(value).unwrap(),
+                    )
+                    .unwrap();
+                }
                 if worker_shows_the_action {
                     // The worker appends the lifecycle of the transaction it issued to its research export.
                     let mut export = export.lock().unwrap();
                     let before = export.records().len();
                     export.transaction(
-                        &crate::autotune::research::evidence_producers::worker_transaction_of(&format!("exp-{:?}", target.pid)),
+                        &crate::autotune::research::evidence_producers::worker_transaction_of(
+                            &format!("exp-{:?}", target.pid),
+                        ),
                         "cpu-affinity-profile:game-main",
                         (target.pid.as_u32(), target.start_ticks),
                         (at, at + 1, at + 1),
                     );
-                    let mut file = std::fs::OpenOptions::new().append(true).open(&audit_for_hook).unwrap();
+                    let mut file = std::fs::OpenOptions::new()
+                        .append(true)
+                        .open(&audit_for_hook)
+                        .unwrap();
                     for record in &export.records()[before..] {
                         writeln!(file, "{record}").unwrap();
                     }
@@ -572,8 +577,8 @@ fn the_runtimes_archivers_make_the_controllers_and_the_workers_accounts_that_the
             .unwrap();
     assert_eq!(
         journal.as_array().unwrap().len(),
-        4,
-        "one final record per treated attempt"
+        3 * 4,
+        "applying, measuring and the verified end of every treated attempt"
     );
     // A worker audit that never shows the action leaves the study without its corroboration.
     let (outcome, _path, _root) = run(false);

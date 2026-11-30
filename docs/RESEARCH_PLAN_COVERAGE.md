@@ -295,3 +295,8 @@ accepted.
 - Audit 22 sections 3 and 4, small items: an action study keeps only when no pair is invalid; a long session refuses
   before Steam dispatch without a focus probe or a trusted helper executable; a mapped file is hashed through the one
   descriptor whose inode was checked.
+- Journal transitions: each tested transaction must show `applying` first and `measuring` before its verified end
+  (`ControllerJournalHistoryIncomplete`). Not done: explicit eviction or loss markers in the archive.
+- EM retention (checked 2026-11-30, expiry 2026-12-27): the imported archive is in the store with a registered GC root
+  and matches its pinned SHA-256, and a second copy under `ProtonExperiments/sources` matches its SHA-512. Same disk:
+  not an independent backup.

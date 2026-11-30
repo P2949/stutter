@@ -287,6 +287,27 @@ pub fn controller_journal_record(
     })
 }
 
+/// The states one tested transaction is written in, in order: applying with its token, measuring, and the verified
+/// rollback `controller_journal_record` describes.
+pub fn controller_journal_history(
+    transaction: &str,
+    action_id: &str,
+    process: (u32, u64),
+    window_unix: (u64, u64),
+) -> [Value; 3] {
+    let last = controller_journal_record(transaction, action_id, process, window_unix);
+    let earlier = |state: &str| {
+        let mut record = last.clone();
+        record["state"] = state.into();
+        record["updated_unix_nanos"] = record["phase_started_unix_nanos"].clone();
+        if let Some(fields) = record.as_object_mut() {
+            fields.remove("verify_result");
+        }
+        record
+    };
+    [earlier("applying"), earlier("measuring"), last]
+}
+
 /// The transaction name the worker exports for the controller's transaction `transaction`: the digest of the very token
 /// `controller_journal_record` keeps.
 pub fn worker_transaction_of(transaction: &str) -> String {
