@@ -309,3 +309,7 @@ accepted.
   every runtime end path reports.
 - Pressure binary identity: the funnel records the binary the campaign started with (`campaign-binary.json`, first record
   stands), and replay holds the control to it rather than to the hash the record names for itself.
+- Kept release: releasing a kept action now writes its verified restore (`Reverted`) to the controller journal before
+  clearing it; it used to write nothing, so a kept experiment's history never ended. Still open: a kept action is
+  released only when the game exits, after the attempt's end, so research qualification of a Keep also needs the
+  explicit in-attempt settlement the audit asks for.

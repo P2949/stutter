@@ -163,3 +163,61 @@ fn a_cooldown_decision_never_clears_a_fault() {
     assert_eq!(controller_state.phase, ControllerPhase::Faulted);
     assert!(controller_state.cooldown_until_unix_nanos.is_some());
 }
+
+/// The release of a kept action is written to the journal as a verified restore before the journal is cleared, so an
+/// experiment's recorded history ends on it.
+#[test]
+fn releasing_a_kept_action_records_the_verified_restore_in_the_journal() {
+    use std::sync::{Arc, Mutex};
+
+    use crate::autotune::controller_journal::{ControllerJournalState, set_journal_tap};
+    let _turn = crate::autotune::research::evidence_archive::TAP_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let journal_path = temp_journal_path("kept-release-journal");
+    let mut profile = ActiveProfileState::default();
+    let kept = kept_state("fake-kept-journal");
+    record_kept(&kept_ledger_path(&journal_path), ledger_entry(&kept)).unwrap();
+    // The journal as a keep leaves it.
+    crate::autotune::controller_journal::write_controller_journal_phase_with_metadata(
+        &journal_path,
+        ControllerJournalState::Keeping,
+        kept.experiment_id.clone(),
+        kept.candidate.action_id(),
+        Some(kept.rollback.clone()),
+        Default::default(),
+    )
+    .unwrap();
+    profile
+        .record_kept_candidate(
+            kept,
+            crate::autotune::comparison::ExperimentResult::Improved {
+                improvement_percent: 50.0,
+            },
+        )
+        .unwrap();
+    let written: Arc<Mutex<Vec<ControllerJournalState>>> = Default::default();
+    let seen = written.clone();
+    set_journal_tap(Some(Arc::new(move |record| {
+        if record
+            .experiment_id
+            .as_ref()
+            .is_some_and(|id| id.as_str() == "experiment-fake-kept-journal")
+        {
+            seen.lock().unwrap().push(record.state);
+        }
+    })));
+    let release = LiveExperimentManager::release_kept_actions_with_executor(
+        &input(journal_path.clone()),
+        &mut profile,
+        &observation(500, 400),
+        "test",
+        &mut FakeLiveExecutor::default(),
+    );
+    set_journal_tap(None);
+    assert_eq!((release.restored, release.failed), (1, 0));
+    assert_eq!(*written.lock().unwrap(), [ControllerJournalState::Reverted]);
+    let after =
+        crate::autotune::controller_journal::read_controller_journal(&journal_path).unwrap();
+    assert_eq!(after.state, ControllerJournalState::Clean);
+}

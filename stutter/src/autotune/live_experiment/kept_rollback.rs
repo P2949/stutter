@@ -122,7 +122,7 @@ impl LiveExperimentManager {
             if success {
                 release.restored += 1;
                 Self::retire_kept_durably(input, &kept.experiment_id);
-                clear_journal_if_it_names(input, &kept.rollback);
+                close_journal_if_it_names(input, &experiment, observation);
                 profile.kept_actions.remove(group);
             } else {
                 release.failed += 1;
@@ -132,20 +132,38 @@ impl LiveExperimentManager {
     }
 }
 
-/// The journal keeps a `Keeping` record for the latest kept action; once that action is restored
-/// the record would only make startup recovery restore it a second time.
-fn clear_journal_if_it_names(
+/// The journal keeps a `Keeping` record for the latest kept action. Once that action is restored, the journal says so
+/// (the record every reader of an experiment's history ends on) and is then cleared, since a `Keeping` record would only
+/// make startup recovery restore it a second time. A journal that names another experiment is left as it is.
+fn close_journal_if_it_names(
     input: &LiveExperimentManagerInput<'_>,
-    token: &crate::actions::RollbackToken,
+    experiment: &LiveExperiment,
+    observation: &AutotuneObservation,
 ) {
     let path = controller_journal_path(input);
     let Ok(record) = read_controller_journal(&path) else {
         return;
     };
-    if record.state() == ControllerJournalState::Keeping
-        && record.rollback_token() == Some(token)
-        && let Err(error) = write_controller_journal_clean(&path)
+    if record.state() != ControllerJournalState::Keeping
+        || record.rollback_token() != Some(&experiment.rollback)
     {
+        return;
+    }
+    let verified = if input.simulate_action_effects {
+        "rollback_simulated"
+    } else {
+        "rollback_verified"
+    };
+    if let Err(error) = write_controller_journal_phase_for_live_experiment(
+        input,
+        experiment,
+        observation,
+        ControllerJournalState::Reverted,
+        verified,
+    ) {
+        log::warn!("controller_journal_reverted_failed after kept release: {error:#}");
+    }
+    if let Err(error) = write_controller_journal_clean(&path) {
         log::warn!("controller_journal_clear_failed after kept release: {error:#}");
     }
 }
