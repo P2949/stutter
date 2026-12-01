@@ -22,6 +22,7 @@ const POLLS: u32 = 3;
 fn feed(
     parent: &ResearchIntentV1,
     shows: bool,
+    lost: u64,
 ) -> impl FnMut(&AttemptSlot, Option<Treatment>) -> bool + use<> {
     let cases: BTreeMap<String, DiagnosisCase> = plan(parent)
         .unwrap()
@@ -70,7 +71,15 @@ fn feed(
             psi_read: true,
             ..Default::default()
         };
-        observer.observe_intervals_at(&[record], 0, at);
+        observer.observe_intervals_at(
+            &[record],
+            if treated && case == DiagnosisCase::Contention {
+                lost
+            } else {
+                0
+            },
+            at,
+        );
         let busy = if shows && treated && case == DiagnosisCase::GpuSaturated {
             99
         } else {
@@ -124,12 +133,12 @@ fn records(run_of: &Campaign) -> BTreeMap<DiagnosisCase, CaseRecord> {
         .collect()
 }
 
-fn campaign(shows: bool) -> Campaign {
+fn campaign(shows: bool, lost: u64) -> Campaign {
     PRESSURE_FIXTURE.with(|flag| flag.set(true));
     DIAGNOSIS_CASES.with(|flag| flag.set(true));
     let mut run_of = build_campaign(None, None);
     DIAGNOSIS_CASES.with(|flag| flag.set(false));
-    let mut feeder = feed(&run_of.parent, shows);
+    let mut feeder = feed(&run_of.parent, shows, lost);
     POLL_FEED.with(|slot| *slot.borrow_mut() = Some(Box::new(move |s, t| feeder(s, t))));
     run(&mut run_of);
     POLL_FEED.with(|slot| *slot.borrow_mut() = None);
@@ -140,7 +149,7 @@ fn campaign(shows: bool) -> Campaign {
 #[test]
 fn readings_that_show_the_conditions_score_the_cases_and_the_same_run_without_them_refuses_them() {
     use DiagnosisCase::{BlockIo, CleanIdle, Contention, GpuSaturated, Separated};
-    let run_shown = campaign(true);
+    let run_shown = campaign(true, 0);
     let shown = records(&run_shown);
     let row = |case| shown[&case].row.as_ref().expect("a scored case has a row");
     // The negative control abstains; the contended game is explained by runnable delay, the saturated GPU by the GPU.
@@ -195,7 +204,7 @@ fn readings_that_show_the_conditions_score_the_cases_and_the_same_run_without_th
 
     // The same campaign with readings that do not show the conditions: the negative control is still scored, the
     // others are refused because the matched attempts did not differ, never scored from the load having started.
-    let quiet = records(&campaign(false));
+    let quiet = records(&campaign(false, 0));
     assert!(quiet[&CleanIdle].row.is_some());
     assert_eq!(
         quiet[&Contention].refused.as_deref(),
@@ -206,4 +215,19 @@ fn readings_that_show_the_conditions_score_the_cases_and_the_same_run_without_th
         Some("DiagnosisGpuNotSaturated")
     );
     assert!(quiet[&Contention].row.is_none() && quiet[&GpuSaturated].row.is_none());
+}
+
+/// The runtime's event source dropping events during the treated attempt is a lost source: the window is incomplete,
+/// so the case is refused for that reason even though the readings that did arrive show the condition.
+#[test]
+fn a_source_that_lost_events_in_the_treated_attempt_leaves_its_case_unscored() {
+    use DiagnosisCase::{CleanIdle, Contention};
+    let lossy = records(&campaign(true, 7));
+    assert_eq!(
+        lossy[&Contention].refused.as_deref(),
+        Some("DiagnosisWindowIncomplete")
+    );
+    assert!(lossy[&Contention].row.is_none());
+    // The attempts that lost nothing are unaffected.
+    assert!(lossy[&CleanIdle].row.is_some());
 }
