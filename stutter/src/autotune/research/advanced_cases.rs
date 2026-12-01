@@ -32,6 +32,35 @@ const CASES: [(&str, Option<ResearchFactor>); 20] = [
     ("CP-OBS-OVERHEAD", None),
 ];
 
+/// Why this build runs no study of a case that has no factor, so that no row is left merely absent.
+fn why_no_study(cases: &str) -> &'static str {
+    match cases {
+        "CP-FSR-NATIVE" | "CP-FG-NATIVE" => {
+            "not built: the game's own setting would have to be switched between attempts of one study"
+        }
+        "CP-OBS-OVERHEAD" => {
+            "not built: Stutter's own observation would have to be switched off between runs"
+        }
+        "CP-EM-WAYLAND-UI" => {
+            "no witness: pointer capture, window behaviour and IME need physical observation"
+        }
+        "CP-GE-PAD" => "needs a matching controller; no hardware is bought for it",
+        "CP-GE-FULLSCREEN-FSR" => {
+            "no witness that the launch path applies Wine fullscreen FSR to this game"
+        }
+        "CP-AGS-EM" => {
+            "no witness that the game uses a compatible AGS API; the flag alone is not support"
+        }
+        "CP-OPTISCALER-CA/C3" => {
+            "the tool downloads its components into the prefix at launch, so the build under test cannot be frozen"
+        }
+        "CP-VRR/CAP" => {
+            "no software-controllable verified setting; hardware toggles are not forced"
+        }
+        _ => "no reason recorded",
+    }
+}
+
 /// The plan's own cells that are covered by catalog entry, never by running the game.
 const CATALOG_ONLY: [(&str, &str); 5] = [
     (
@@ -85,6 +114,7 @@ pub(crate) fn matrix(studies: &[&Value]) -> Value {
                 "cases": cases,
                 "factor": factor,
                 "capability": capability,
+                "why": factor.is_none().then(|| why_no_study(cases)),
                 // Empty: this campaign planned no study of the case, which is not a result.
                 "campaign_studies": campaign,
             })
@@ -130,6 +160,13 @@ mod tests {
         assert_eq!(row("CP-W-GE/CA/C3/EM")["campaign_studies"], json!([]));
         assert_eq!(row("CP-AL2")["capability"], "BlockedNoFunctionalWitness");
         assert_eq!(row("CP-FSR-NATIVE")["capability"], "NoStudyInThisBuild");
+        // Every case without a study says why.
+        for row in matrix["rows"].as_array().unwrap() {
+            if row["capability"] == "NoStudyInThisBuild" {
+                assert_ne!(row["why"], "no reason recorded", "{row}");
+                assert!(row["why"].is_string(), "{row}");
+            }
+        }
         assert_eq!(matrix["rows"].as_array().unwrap().len(), 20);
     }
 }
