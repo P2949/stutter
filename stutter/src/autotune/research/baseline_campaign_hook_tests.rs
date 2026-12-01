@@ -51,6 +51,13 @@ struct Six {
 }
 
 fn six_arm_campaign() -> Six {
+    six_arm_campaign_observed(None)
+}
+
+/// With a resident observer, every launch is also its own game process the host names.
+fn six_arm_campaign_observed(
+    resident: Option<crate::autotune::research::resident_observer::SharedResident>,
+) -> Six {
     let root = tempfile::tempdir().unwrap();
     std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let results = tempfile::tempdir().unwrap();
@@ -95,7 +102,7 @@ fn six_arm_campaign() -> Six {
         warms_prefix: true,
         initialization_launches: 0,
         screens_before_init: 0,
-        processes: false,
+        processes: resident.is_some(),
         scheduled: None,
         treatment_now: Default::default(),
     };
@@ -113,6 +120,10 @@ fn six_arm_campaign() -> Six {
         Box::new(move |source| results_root.join(source.dir_name())),
         production_inputs(campaign.try_clone().unwrap(), parent.clone(), rules.clone()),
     );
+    let attempts = match resident {
+        Some(resident) => attempts.with_resident(resident),
+        None => attempts,
+    };
     let driver = FunnelDriver::new(
         &campaign,
         &parent,
@@ -265,4 +276,96 @@ fn six_parent_arms_narrowed_to_two_run_with_the_real_hook_and_every_result_binds
     )
     .unwrap();
     assert!(tampered.children.iter().any(|c| c.problem.is_some()));
+}
+
+/// One-second intervals each attempt of the volume campaign is fed.
+const VOLUME_SECONDS: u64 = 1_200;
+
+/// The same six-arm funnel with the resident observer recording a long attempt's volume for every launch: every
+/// study still qualifies inside its evidence budget, and every window is archived whole.
+#[test]
+fn six_arms_at_a_long_attempts_evidence_volume_stay_whole_and_inside_the_budget() {
+    use crate::{
+        autotune::research::{
+            driver::Step,
+            resident_observer::{SharedResident, WINDOWS_FILE, archive},
+        },
+        metrics::{IntervalRecord, LatencyHistogram},
+        process_tree::TaskClass,
+    };
+    let resident: SharedResident = Default::default();
+    let mut run = six_arm_campaign_observed(Some(resident.clone()));
+    let mut histogram = LatencyHistogram::new();
+    for _ in 0..50 {
+        histogram.record(700_000);
+    }
+    let mut fed = std::collections::BTreeSet::new();
+    let started = run.parent.issued_unix_seconds;
+    let mut done = false;
+    for _ in 0..40_000 {
+        match run.driver.tick(&mut || Ok(())).unwrap() {
+            Step::Done => {
+                done = true;
+                break;
+            }
+            Step::Stopped(_) | Step::Halted(_) | Step::OwnershipUnresolved(_) => panic!("stopped"),
+            _ => {}
+        }
+        let mut observer = resident.lock().unwrap();
+        let Some(target) = observer.target() else {
+            continue;
+        };
+        if !fed.insert((target.pid.as_u32(), target.start_ticks)) {
+            continue;
+        }
+        let record = IntervalRecord {
+            psi_read: true,
+            process_pid: Some(target.pid.as_u32()),
+            class: TaskClass::Game,
+            samples: 50,
+            max_ns: 700_000,
+            histogram: histogram.snapshot(),
+            ..Default::default()
+        };
+        for second in 0..VOLUME_SECONDS {
+            observer.observe_intervals_at(std::slice::from_ref(&record), 0, started + second);
+        }
+    }
+    assert!(done, "the funnel ended");
+    assert!(
+        run.driver
+            .dispositions()
+            .iter()
+            .all(|d| d.result == Some(StudyResult::Qualified)),
+        "{:?}",
+        run.driver.dispositions()
+    );
+    let campaign_path = std::fs::read_link(format!(
+        "/proc/self/fd/{}",
+        std::os::fd::AsRawFd::as_raw_fd(&run.campaign)
+    ))
+    .unwrap();
+    let mut windows = 0usize;
+    let mut bytes = 0u64;
+    for entry in std::fs::read_dir(campaign_path.join("studies"))
+        .unwrap()
+        .flatten()
+    {
+        let rows = archive::rows_for_test(&entry.path(), WINDOWS_FILE);
+        for row in &rows {
+            assert_eq!(row["epochs_truncated"], false);
+            assert_eq!(
+                row["epochs"].as_array().unwrap().len() as u64,
+                VOLUME_SECONDS
+            );
+        }
+        windows += rows.len();
+        for file in std::fs::read_dir(entry.path()).unwrap().flatten() {
+            bytes += file.metadata().map_or(0, |meta| meta.len());
+        }
+    }
+    assert_eq!(windows, fed.len(), "one window for every game observed");
+    assert!(windows >= 36, "six arms ran: {windows}");
+    assert!(bytes < run.parent.max_evidence_bytes, "{bytes}");
+    eprintln!("volume: {windows} windows, {bytes} bytes");
 }
