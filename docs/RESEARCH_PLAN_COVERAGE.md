@@ -668,3 +668,16 @@ Checked and satisfied: the study directory survives the ephemeral root (8.3); th
 (3.1); dry activation changes only the research units (8.3).
 
 Section 5's 34 dossiers were closed by earlier passes and not re-audited.
+
+## Built after those audits
+
+- Each study that did not qualify now states what would unblock it and the plan's failure name where it has one; a test
+  requires a condition for every `Blocked` code in the sources.
+- Each scored diagnosis case is graded on its expected cause, expected abstention, forbidden actions, whether one was
+  proposed and the causes the oracle has no name for. Policy-gate counts and guard values stay in the study's resident
+  windows, and the holdout id is the case's own.
+- Every sealed attempt with a directory records UTC start and seal times with its monotonic duration, whatever its
+  outcome.
+
+Still open: the interruption handling (a design choice), `BlockedOccupiedSession` as the name of a campaign that expired
+while waiting for an idle desktop, the section 3.2 cases without a study, and the optional present-timing probe.
