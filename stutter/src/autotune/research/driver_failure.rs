@@ -10,7 +10,13 @@ pub enum FailureClass {
     Integrity,
     Health,
     OwnershipUnresolved,
+    /// A predeclared environmental interruption: the desktop was used, or the machine slept. The attempt stays a
+    /// failure, and the study goes on at the next safe window, at most `MAX_INTERRUPTIONS` times (PLAN 1 and 6.3).
+    Interrupted,
 }
+
+/// The most interruptions one study goes on after; the next one ends it as any environmental failure does.
+pub const MAX_INTERRUPTIONS: usize = 2;
 
 /// A launch admission refusal whose class is supplied at the observing boundary.
 #[derive(Debug, thiserror::Error)]
@@ -44,7 +50,7 @@ impl FailureClass {
     pub fn terminal_code(self) -> &'static str {
         match self {
             Self::Incompatible => "Incompatible",
-            Self::Environment => "EnvironmentInterrupted",
+            Self::Environment | Self::Interrupted => "EnvironmentInterrupted",
             Self::Resource => "ResourceExhausted",
             Self::Integrity => "AbortedIntegrity",
             Self::Health => "BlockedGpuStability",

@@ -306,12 +306,32 @@ impl Driver {
         self.claim_verifier = Some(verifier);
     }
 
+    /// An interruption past the study's bound is recorded as the terminal environmental failure it then is.
+    fn bounded_interruption(&self, outcome: AttemptOutcome) -> anyhow::Result<AttemptOutcome> {
+        if !outcome.is_interruption() {
+            return Ok(outcome);
+        }
+        let earlier = self.journal.interruptions()?;
+        Ok(match outcome {
+            AttemptOutcome::ClassifiedFailure { code, .. }
+                if earlier >= super::driver_failure::MAX_INTERRUPTIONS =>
+            {
+                AttemptOutcome::ClassifiedFailure {
+                    class: super::driver_failure::FailureClass::Environment,
+                    code,
+                }
+            }
+            within => within,
+        })
+    }
+
     fn seal(
         &mut self,
         slot: AttemptSlot,
         outcome: AttemptOutcome,
         now: u64,
     ) -> anyhow::Result<Step> {
+        let outcome = self.bounded_interruption(outcome)?;
         let mut worker_guard: Option<Box<dyn ClaimSettlementGuard>> = None;
         let guards = match crate::syscall::openat_dir_nofollow(
             self.root.as_fd(),
@@ -534,8 +554,9 @@ impl Driver {
                         self.unresolved_launch = Some(slot.index);
                         return Ok(Step::OwnershipUnresolved("SettlementUnproven"));
                     }
-                    let outcome = AttemptOutcome::ClassifiedFailure { class, code };
-                    let terminal = (class != FailureClass::Incompatible).then_some(class);
+                    let outcome = self
+                        .bounded_interruption(AttemptOutcome::ClassifiedFailure { class, code })?;
+                    let terminal = outcome.terminal_failure();
                     self.abort_then_seal(host, slot, outcome, terminal, now)
                 }
             };

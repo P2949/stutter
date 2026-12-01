@@ -316,3 +316,45 @@ fn a_stop_waits_for_proven_settlement_one_step_per_tick_and_never_seals_over_an_
         }
     );
 }
+
+/// Using the desktop pauses a study, it does not end it: the interrupted attempt stays a failure and the next safe
+/// window continues the schedule. The third interruption is terminal, and the journal reopens with what was recorded.
+#[test]
+fn two_interruptions_are_survived_and_the_third_ends_the_study() {
+    let (_dir, mut driver, intent) = setup(8);
+    let mut host = fake();
+    let mut now = intent.issued_unix_seconds + 1;
+    let mut classes = Vec::new();
+    for _ in 0..3 {
+        let step = driver.tick(&mut host, now).unwrap();
+        assert!(
+            matches!(step, Step::Running(_)),
+            "after {classes:?}: {step:?}"
+        );
+        host.polls.push_back(Progress::Failed {
+            class: FailureClass::Interrupted,
+            code: "DesktopInterrupted".into(),
+        });
+        let Step::Sealed(record) = driver.tick(&mut host, now + 1).unwrap() else {
+            panic!("the interruption must seal")
+        };
+        let AttemptOutcome::ClassifiedFailure { class, .. } = record.outcome else {
+            panic!("a classified failure")
+        };
+        classes.push(class);
+        now += 2;
+    }
+    assert_eq!(
+        classes,
+        [
+            FailureClass::Interrupted,
+            FailureClass::Interrupted,
+            FailureClass::Environment
+        ]
+    );
+    assert_eq!(
+        driver.tick(&mut host, now).unwrap(),
+        Step::Stopped(FailureClass::Environment)
+    );
+    assert_eq!(driver.records().unwrap().len(), 3);
+}

@@ -234,7 +234,7 @@ fn desktop_interruption_requests_settlement_before_any_seal() {
     assert_eq!(
         host.poll(),
         Progress::Failed {
-            class: crate::autotune::research::driver::FailureClass::Environment,
+            class: crate::autotune::research::driver::FailureClass::Interrupted,
             code: "DesktopInterrupted".into()
         }
     );
@@ -586,7 +586,7 @@ fn an_attempt_the_machine_slept_through_is_never_sealed() {
     assert_eq!(
         outcome,
         Progress::Failed {
-            class: super::super::driver_failure::FailureClass::Environment,
+            class: super::super::driver_failure::FailureClass::Interrupted,
             code: "SystemSuspendedDuringAttempt".into(),
         }
     );

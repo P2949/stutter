@@ -303,7 +303,7 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
         // A sleep inside the attempt breaks what it measured, however its own monotonic clocks read.
         if self.suspend.slept() {
             return self.after_settlement(Progress::Failed {
-                class: super::driver_failure::FailureClass::Environment,
+                class: super::driver_failure::FailureClass::Interrupted,
                 code: "SystemSuspendedDuringAttempt".into(),
             });
         }
@@ -362,7 +362,7 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
             }
             GameState::DesktopInterrupted => {
                 return Progress::Failed {
-                    class: crate::autotune::research::driver::FailureClass::Environment,
+                    class: crate::autotune::research::driver::FailureClass::Interrupted,
                     code: "DesktopInterrupted".into(),
                 };
             }

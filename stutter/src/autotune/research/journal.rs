@@ -44,16 +44,28 @@ pub enum AttemptOutcome {
 }
 
 impl AttemptOutcome {
-    /// Classified failures other than verified incompatibility terminate the attempt schedule.
+    /// Classified failures terminate the attempt schedule, except verified incompatibility and an interruption within
+    /// its bound.
     pub(crate) fn terminal_failure(&self) -> Option<super::driver_failure::FailureClass> {
+        use super::driver_failure::FailureClass::{Incompatible, Interrupted};
         match self {
             Self::ClassifiedFailure { class, .. }
-                if *class != super::driver_failure::FailureClass::Incompatible =>
+                if !matches!(class, Incompatible | Interrupted) =>
             {
                 Some(*class)
             }
             _ => None,
         }
+    }
+
+    pub(crate) fn is_interruption(&self) -> bool {
+        matches!(
+            self,
+            Self::ClassifiedFailure {
+                class: super::driver_failure::FailureClass::Interrupted,
+                ..
+            }
+        )
     }
 
     /// Only typed incompatibility is eligible for a compatibility exclusion. Legacy failures have
@@ -235,6 +247,15 @@ impl ResearchJournal {
         self.scan(false)
     }
 
+    /// How many sealed attempts were interruptions, readable while an attempt is still being sealed.
+    pub(crate) fn interruptions(&self) -> anyhow::Result<usize> {
+        let sealed = self.scan(true)?;
+        Ok(sealed
+            .iter()
+            .filter(|r| r.outcome.is_interruption())
+            .count())
+    }
+
     /// Durably mark the next attempt before any launcher is started.
     pub fn start(&mut self) -> anyhow::Result<AttemptSlot> {
         anyhow::ensure!(self.active.is_none(), "attempt already active");
@@ -367,6 +388,14 @@ impl ResearchJournal {
             terminal_failure = seal.record.outcome.terminal_failure().is_some();
             records.push(seal.record);
         }
+        anyhow::ensure!(
+            records
+                .iter()
+                .filter(|r: &&AttemptRecord| r.outcome.is_interruption())
+                .count()
+                <= super::driver_failure::MAX_INTERRUPTIONS,
+            "more interruptions than a study may go on after"
+        );
         anyhow::ensure!(entries.is_empty(), "unknown or temporary journal entry");
         Ok(records)
     }
