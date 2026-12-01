@@ -202,6 +202,11 @@ pub fn row(
         .into_iter()
         .map(|cause| name_of(cause).to_owned())
         .collect();
+    let unmapped: std::collections::BTreeSet<String> = attributed
+        .iter()
+        .filter(|cause| oracle_causes(std::slice::from_ref(*cause)).is_empty())
+        .map(|cause| format!("{cause:?}"))
+        .collect();
     let action_proposed = window.candidates > 0;
     Ok(DiagnosisRow {
         case_id: case.id().to_owned(),
@@ -209,6 +214,7 @@ pub fn row(
         abstained: reported.is_empty() && !action_proposed,
         reported,
         action_proposed,
+        unmapped: unmapped.into_iter().collect(),
     })
 }
 

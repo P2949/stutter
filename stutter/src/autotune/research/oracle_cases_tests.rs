@@ -113,6 +113,7 @@ fn truth(id: &str, injected: Option<&str>) -> TruthRow {
 
 fn row(id: &str, at: u64, reported: &[&str], abstained: bool, acted: bool) -> DiagnosisRow {
     DiagnosisRow {
+        unmapped: Vec::new(),
         case_id: id.into(),
         captured_unix: at,
         reported: reported.iter().map(|s| (*s).to_owned()).collect(),
@@ -317,4 +318,27 @@ fn the_live_controller_can_never_report_a_cause_it_has_no_mapping_for() {
             Some(Cause::ColdShaderCache | Cause::OwnerConflict)
         ));
     }
+}
+
+#[test]
+fn each_case_is_graded_with_what_was_expected_forbidden_and_unknown() {
+    let truth = |injected: Option<&str>| TruthRow {
+        case_id: "c".into(),
+        injected: injected.map(str::to_owned),
+    };
+    let mut gpu = row("c", 2, &["gpu_bound"], false, true);
+    gpu.unmapped = vec!["IrqDelayCandidate".into()];
+    let graded = grade(&truth(Some("gpu_bound")), &gpu);
+    assert!(graded.cause_correct && graded.expected_action_abstention);
+    assert!(
+        graded.forbidden_action_proposed,
+        "affinity is no answer to a GPU limit"
+    );
+    assert_eq!(graded.unknown_evidence, ["IrqDelayCandidate"]);
+    let contention = grade(
+        &truth(Some("runnable_delay")),
+        &row("c", 2, &["runnable_delay"], false, true),
+    );
+    assert!(!contention.expected_action_abstention && !contention.forbidden_action_proposed);
+    assert!(!grade(&truth(None), &row("c", 2, &["io_pressure"], false, false)).cause_correct);
 }

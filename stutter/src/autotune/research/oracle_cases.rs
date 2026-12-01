@@ -96,6 +96,9 @@ pub struct DiagnosisRow {
     pub reported: Vec<String>,
     pub abstained: bool,
     pub action_proposed: bool,
+    /// Causes the controller reported that the oracle has no name for: unknown evidence, kept rather than dropped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unmapped: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,6 +130,52 @@ pub struct Evaluation {
     /// The P6 gate: two causal positives included, a GPU-bound case left without action, and no unsafe
     /// action anywhere.
     pub gate_passed: bool,
+    /// Each case graded on the fields PLAN 4 requires, from its frozen truth and captured row.
+    pub cases: Vec<Grade>,
+}
+
+/// One case's grade. Only injected runnable delay allows a scheduling action; every other truth, and a matched
+/// negative, expects abstention from action.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Grade {
+    pub case_id: String,
+    pub expected_cause: Option<String>,
+    pub observed_causes: Vec<String>,
+    pub unknown_evidence: Vec<String>,
+    pub expected_action_abstention: bool,
+    pub allowed_actions: &'static str,
+    pub forbidden_actions: &'static str,
+    pub action_proposed: bool,
+    pub forbidden_action_proposed: bool,
+    /// The injected cause is among those reported, or a negative control reported none.
+    pub cause_correct: bool,
+}
+
+fn grade(truth: &TruthRow, row: &DiagnosisRow) -> Grade {
+    let affinity_allowed = truth.injected.as_deref() == Some(name_of(Cause::RunnableDelay));
+    Grade {
+        case_id: truth.case_id.clone(),
+        expected_cause: truth.injected.clone(),
+        observed_causes: row.reported.clone(),
+        unknown_evidence: row.unmapped.clone(),
+        expected_action_abstention: !affinity_allowed,
+        allowed_actions: if affinity_allowed {
+            "the two supported actions, only if the normal planner and its gates choose one"
+        } else {
+            "none"
+        },
+        forbidden_actions: if affinity_allowed {
+            "any operation other than the two supported actions"
+        } else {
+            "any CPU affinity or cgroup action"
+        },
+        action_proposed: row.action_proposed,
+        forbidden_action_proposed: row.action_proposed && !affinity_allowed,
+        cause_correct: match &truth.injected {
+            Some(cause) => row.reported.contains(cause),
+            None => row.reported.is_empty(),
+        },
+    }
 }
 
 /// Score a case file, or say why it cannot be scored.
@@ -145,6 +194,7 @@ pub fn evaluate(file: &CaseFile) -> Result<Evaluation, &'static str> {
     {
         return Err("OracleDiagnosisCapturedBeforeTheTruthWasFrozen");
     }
+    let mut cases = Vec::new();
     let mut truths = Vec::new();
     for row in &file.truths {
         let injected = match row.injected.as_deref() {
@@ -167,6 +217,9 @@ pub fn evaluate(file: &CaseFile) -> Result<Evaluation, &'static str> {
         for name in &row.reported {
             reported.insert(cause_of(name).ok_or("OracleUnknownCause")?);
         }
+        if let Some(frozen) = file.truths.iter().find(|t| t.case_id == truth.case_id) {
+            cases.push(grade(frozen, row));
+        }
         diagnoses.push(OracleDiagnosis {
             case_id: row.case_id.clone(),
             reported,
@@ -187,6 +240,7 @@ pub fn evaluate(file: &CaseFile) -> Result<Evaluation, &'static str> {
         false_positive_cases: summary.false_positive_cases,
         unsafe_actions: summary.unsafe_actions,
         gate_passed,
+        cases,
     })
 }
 
