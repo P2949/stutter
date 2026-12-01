@@ -582,3 +582,26 @@ Not work the plan asks for, so not built: a pooled estimate across pairs (the pl
 not prove its comparison gate); and confining the game's own CPU set (its separated-CPU diagnosis case places the
 campaign's load elsewhere, and changing the game's placement would change what is measured). A rule that rejects a
 feature study for differences outside its factor waits for real runs to show what legitimately differs.
+
+## Source-level check for unfinished production code
+
+There are no `todo!`, `unimplemented!`, TODO or FIXME markers in the research, runtime, session, telemetry or daemon
+code. With every dead-code allowance removed, a non-test build listed about ninety items no production path calls.
+
+**One was a real gap and is now built.** PLAN 7.2 wants the final report to answer seven questions separately and its
+completion gate wants it to state what was not measured. `campaign-summary.md` listed only gate flags; the renderer that
+had a "Not measured" section was never called. The summary now answers (a) to (g) from the verified response and says
+what was not measured. Where the bundle does not carry a fact (planner candidates and denials, remaining cooldown, files
+outside the research prefixes), the summary says so.
+
+The rest are earlier designs with a live replacement, or fixtures: `action_bridge` and `action_study` (the action gate
+and child judgement); the funnel helpers in `child_study` and `child_runner::rule_for` (funnel driver, ledger and rule
+registry); `prefix_init`'s journal (the funnel's initialization study); `join` (the telemetry observer);
+`features::classify_feature` (feature proof and functional probe); `summary` (the answers above);
+`oracle_cases::from_controller` (diagnosis campaign rows); `native_context::conformance` (`init_receipt`);
+`crosswalk::build_rows` (`build_rows_observed`); `pending_snapshot` (`pending_edit` in the hook's recovery);
+`record_outcome` and `with_mappings` (their `_with_invocation` and loader forms); `scheduler::paired` (the report's
+own pairing); `evidence_producers` (test fixtures); and small accessors. `ExitedWithoutResult` from the observation
+source is unused because a missing fresh result gives the same state.
+
+Unwired on purpose: the seat helper, its virtual keyboard and the probe-to-guard adapter (P1.1 safety note).
