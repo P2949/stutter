@@ -563,8 +563,14 @@ loaded save and scene, functional witnesses for input, frame generation, Anti-La
 and the operator's session file and Steam launch configuration.
 
 Open because no source gives what it needs: source start times and cutting by source time (events carry no start and
-share no clock with the controller); focus in GNOME and KDE Wayland sessions; focus enforced at the moment of injection
-(the helper is the operator's program).
+share no clock with the controller); focus in GNOME and KDE Wayland sessions (the plan names neither, the research host
+runs Hyprland and no query interface of either is installed there to build against).
+
+Focus at the moment of injection: an earlier version of this list was wrong. The helper's logic (`seat_helper`) already
+asks before every press and releases what it holds when refused, and a compositor or X probe is now that check
+(`Probe::guard`). Nothing runs this helper: creating its virtual keyboard and listening for a route would connect the
+isolated input path to a real input device, which the P1.1 safety note keeps unconnected. That is the operator's
+decision; until then the session file names the operator's own helper, and the campaign cannot show what it checks.
 
 Built after this list was first written: the six-arm volume run now carries GPU samples and 9,000 frame events for
 every game it observes, beside its 1,200 intervals; one synthetic campaign now holds every stage at once (six builds,
