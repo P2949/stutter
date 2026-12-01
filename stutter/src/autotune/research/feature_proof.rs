@@ -359,6 +359,50 @@ pub fn verify(
         .ok_or("FeatureProofNeedsBothTreatments")
 }
 
+/// The most names a difference lists on each side.
+const MAX_DIFFERENCE: usize = 64;
+
+/// Which mapped files told a feature study's two treatments apart, from its sealed witnesses: the names every attempt of
+/// one treatment mapped and no attempt of the other did, and how many names came and went within a treatment. It
+/// describes what was seen and judges nothing; the factor's own witness does that. `None` for an unreadable record or
+/// one without both treatments.
+pub fn mapped_difference(record: &serde_json::Value) -> Option<serde_json::Value> {
+    let record: Record = serde_json::from_value(record.clone()).ok()?;
+    let of = |wanted: Treatment| {
+        let mut sets = record
+            .attempts
+            .iter()
+            .filter(|entry| entry.treatment == wanted)
+            .map(|entry| &entry.witness.modules);
+        let first = sets.next()?.clone();
+        Some(sets.fold((first.clone(), first), |(every, any), next| {
+            (
+                every.intersection(next).cloned().collect::<BTreeSet<_>>(),
+                any.union(next).cloned().collect::<BTreeSet<_>>(),
+            )
+        }))
+    };
+    let ((on_every, on_any), (off_every, off_any)) = (of(Treatment::On)?, of(Treatment::Off)?);
+    let only = |every: &BTreeSet<String>, other: &BTreeSet<String>| {
+        every.difference(other).cloned().collect::<Vec<_>>()
+    };
+    let (only_on, only_off) = (only(&on_every, &off_any), only(&off_every, &on_any));
+    let varying = on_any
+        .difference(&on_every)
+        .chain(off_any.difference(&off_every))
+        .collect::<BTreeSet<_>>()
+        .len();
+    let complete = record.attempts.iter().all(|entry| entry.witness.complete);
+    Some(serde_json::json!({
+        "only_on": only_on.iter().take(MAX_DIFFERENCE).collect::<Vec<_>>(),
+        "only_on_total": only_on.len(),
+        "only_off": only_off.iter().take(MAX_DIFFERENCE).collect::<Vec<_>>(),
+        "only_off_total": only_off.len(),
+        "varying_within_a_treatment": varying,
+        "every_scan_complete": complete,
+    }))
+}
+
 #[cfg(test)]
 #[path = "feature_proof_tests.rs"]
 mod tests;

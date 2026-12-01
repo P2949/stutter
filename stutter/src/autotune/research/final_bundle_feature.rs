@@ -29,5 +29,8 @@ pub(super) fn annotate(row: &mut Value, child: &Value) {
     if row["stage"] == "feature" && row["study_result"] == "qualified" && row["problem"].is_null() {
         row["feature_evidence"] = "BackendWitnessedInUseNotAMeasuredEffect".into();
         row["feature_effect"] = feature_effect(child);
+        if let Some(difference) = child.get("mapped_difference") {
+            row["mapped_difference"] = difference.clone();
+        }
     }
 }

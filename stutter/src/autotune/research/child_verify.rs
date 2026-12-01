@@ -69,6 +69,9 @@ pub struct ChildVerification {
     /// What the child's results show of the profile's rendered resolution (confirmed, contradicted, unproven).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effective_graphics: Option<serde_json::Value>,
+    /// A feature child only: the mapped files that told its two treatments apart (described, never judged).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mapped_difference: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -373,6 +376,9 @@ pub fn verify_children(
             .flatten()
             .and_then(|dir| super::child_judgement::action_result_of_child(&File::from(dir), uid));
         let cohort = study_file(&studies, &name, uid, "prefix-cohort.json");
+        let mapped = study_file(&studies, &name, uid, super::feature_proof::FILE)
+            .as_ref()
+            .and_then(super::feature_proof::mapped_difference);
         // Absent is "the optional probe did not run"; present but unreadable or not a list is corrupt evidence,
         // carried as a non-list so the summary counts it against the study instead of reading it as absent.
         let telemetry = match study_file_state(&studies, &name, uid, "telemetry-receipts.json") {
@@ -415,6 +421,7 @@ pub fn verify_children(
                 telemetry_receipts: telemetry,
                 resident,
                 effective_graphics: graphics,
+                mapped_difference: mapped,
                 completed_attempts: completed,
                 completed_processes: processes,
             },
@@ -429,6 +436,7 @@ pub fn verify_children(
                 action_receipts: None,
                 action_latency_result: None,
                 prefix_cohort: None,
+                mapped_difference: None,
                 replication: None,
                 telemetry_receipts: None,
                 completed_attempts: Vec::new(),

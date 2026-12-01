@@ -363,3 +363,37 @@ fn only_a_factor_with_a_modelled_witness_is_given_attempts() {
         )]
     );
 }
+
+#[test]
+fn the_difference_between_treatments_lists_only_what_every_attempt_of_one_and_none_of_the_other_mapped()
+ {
+    let bytes = record(|value| {
+        let attempts = value["attempts"].as_array_mut().unwrap();
+        for (slot, attempt) in attempts.iter_mut().enumerate() {
+            let on = schedule()[slot] == Treatment::On;
+            let mut modules = vec![
+                "ntdll.so",
+                if on { "winewayland.drv" } else { "winex11.drv" },
+            ];
+            // Loaded late in one attempt: it tells nothing apart.
+            if slot == 1 {
+                modules.push("late.dll");
+            }
+            attempt["witness"]["modules"] = json!(modules);
+        }
+    });
+    let record: Value = serde_json::from_slice(&bytes).unwrap();
+    let difference = mapped_difference(&record).unwrap();
+    assert_eq!(difference["only_on"], json!(["winewayland.drv"]));
+    assert_eq!(difference["only_off"], json!(["winex11.drv"]));
+    assert_eq!(difference["varying_within_a_treatment"], 1);
+    assert_eq!(difference["every_scan_complete"], true);
+    // One treatment alone, or no record at all, describes nothing.
+    let mut one_sided = record.clone();
+    one_sided["attempts"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|attempt| attempt["treatment"] == json!(Treatment::On));
+    assert_eq!(mapped_difference(&one_sided), None);
+    assert_eq!(mapped_difference(&json!({})), None);
+}
