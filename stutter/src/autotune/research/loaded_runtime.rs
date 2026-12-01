@@ -124,6 +124,30 @@ fn runtime_kind(path: &str) -> (bool, bool, bool) {
     )
 }
 
+/// A graphics DLL a Proton prefix holds in its own Windows directory. Proton and prefix overrides put the translation
+/// layer there, under a path that names no runtime, so it is recognised by its place and name. Part of the file set
+/// that is compared across attempts; it says nothing about which Proton build was mapped.
+fn prefix_graphics(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let Some((dir, name)) = lower.rsplit_once('/') else {
+        return false;
+    };
+    (dir.ends_with("/drive_c/windows/system32") || dir.ends_with("/drive_c/windows/syswow64"))
+        && matches!(
+            name,
+            "d3d8.dll"
+                | "d3d9.dll"
+                | "d3d10core.dll"
+                | "d3d11.dll"
+                | "d3d12.dll"
+                | "d3d12core.dll"
+                | "dxgi.dll"
+                | "nvapi.dll"
+                | "nvapi64.dll"
+                | "amdxcffx64.dll"
+        )
+}
+
 /// The content digest of the runtime files `maps` names, `hash` giving the SHA-256 of the file a path and inode name.
 /// `None` when any of them cannot be hashed: a partial digest would compare as something it is not.
 pub fn content_digest(maps: &[u8], hash: impl Fn(&str, &str) -> Option<String>) -> Option<String> {
@@ -133,7 +157,7 @@ pub fn content_digest(maps: &[u8], hash: impl Fn(&str, &str) -> Option<String>) 
             continue;
         };
         let (wine, vkd3d, dxvk) = runtime_kind(path);
-        if !path.starts_with('/') || !(wine || vkd3d || dxvk) {
+        if !path.starts_with('/') || !(wine || vkd3d || dxvk || prefix_graphics(path)) {
             continue;
         }
         if !files.contains_key(path) {
@@ -163,8 +187,14 @@ pub fn summarize(maps: &[u8]) -> anyhow::Result<LoadedRuntime> {
         if !path.starts_with('/') {
             continue;
         }
-        let (is_wine, is_vkd3d, is_dxvk) = runtime_kind(path);
-        if !(is_vkd3d || is_dxvk || is_wine) {
+        // A prefix's own graphics DLL is compared, but is not counted as a loaded component or a Proton root.
+        let prefixed = prefix_graphics(path);
+        let (is_wine, is_vkd3d, is_dxvk) = if prefixed {
+            (false, false, false)
+        } else {
+            runtime_kind(path)
+        };
+        if !(is_vkd3d || is_dxvk || is_wine || prefixed) {
             continue;
         }
         wine |= is_wine;
@@ -299,6 +329,36 @@ mod tests {
 #[cfg(test)]
 mod content_tests {
     use super::*;
+
+    /// A graphics DLL swapped in the prefix is another runtime, though its path names none.
+    #[test]
+    fn a_prefix_graphics_dll_is_part_of_the_compared_files() {
+        let with = |inode: u32| {
+            format!(
+                "a-b r-xp 0 08:01 11 /tools/t/files/lib/wine/ntdll.so\n\
+                 c-d r-xp 0 08:01 {inode} /s/compatdata/1/pfx/drive_c/windows/system32/d3d12core.dll\n\
+                 e-f r-xp 0 08:01 13 /s/compatdata/1/pfx/drive_c/windows/system32/kernel32.dll\n"
+            )
+        };
+        let runtime = summarize(with(20).as_bytes()).unwrap();
+        assert_eq!(runtime.mapped_file_count, 2);
+        assert!(!runtime.vkd3d_loaded);
+        assert_eq!(runtime.proton_roots, vec!["/tools/t/files".to_owned()]);
+        assert_ne!(
+            runtime.runtime_paths_sha256,
+            summarize(with(21).as_bytes()).unwrap().runtime_paths_sha256
+        );
+        let digest = |content: &str| {
+            content_digest(with(20).as_bytes(), |path, _| {
+                Some(if path.ends_with("d3d12core.dll") {
+                    content.to_owned()
+                } else {
+                    "same".to_owned()
+                })
+            })
+        };
+        assert_ne!(digest("one"), digest("two"));
+    }
 
     const MAPS: &str = "a-b r-xp 0 08:01 11 /tools/t/files/lib/wine/ntdll.so\n\
                         c-d r-xp 0 08:01 12 /tools/t/files/lib/wine/vkd3d-proton/d3d12.dll\n\
