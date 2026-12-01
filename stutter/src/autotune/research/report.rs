@@ -200,7 +200,7 @@ pub fn build_report(
     );
     for (record, slot) in records.iter().zip(&schedule) {
         anyhow::ensure!(
-            &record.slot == slot,
+            record.slot.planned() == *slot,
             "sealed record does not match the frozen schedule"
         );
     }

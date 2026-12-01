@@ -184,3 +184,82 @@ fn the_cumulative_budgets_replay_from_what_the_children_sealed() {
     let problem = verify(&run).budget_problem.unwrap();
     assert!(problem.starts_with("BudgetRecordMissing"), "{problem}");
 }
+
+thread_local! {
+    /// How many more polls of the stand-in host report the desktop interrupting the attempt, counting down.
+    static INTERRUPT_AFTER: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether this poll is the interrupted one: the host reports it once, `after` polls from the moment it was asked.
+pub(super) fn interrupt_now() -> bool {
+    INTERRUPT_AFTER.with(|left| match left.get() {
+        Some(0) => {
+            left.set(None);
+            true
+        }
+        Some(more) => {
+            left.set(Some(more - 1));
+            false
+        }
+        None => false,
+    })
+}
+
+/// A study whose attempt is interrupted by the desktop is run again as a new try of the same slot, the interrupted
+/// try is kept as it was, and the campaign still decides every study and verifies independently.
+#[test]
+fn an_interrupted_attempt_is_retried_and_the_campaign_still_verifies() {
+    INTERRUPT_AFTER.with(|left| left.set(Some(2)));
+    let (root, results, mut driver, parent, campaign) =
+        composed(Vec::new(), true, Some("c".repeat(64)), &six);
+    let done = (0..40_000).any(|_| match driver.tick(&mut || Ok(())).unwrap() {
+        Step::Done => true,
+        stopped @ (Step::Stopped(_) | Step::Halted(_) | Step::OwnershipUnresolved(_)) => {
+            panic!(
+                "stopped early: {stopped:?} after {:?}",
+                driver.dispositions()
+            )
+        }
+        _ => false,
+    });
+    assert!(done, "the campaign never finished");
+    assert_eq!(
+        INTERRUPT_AFTER.with(std::cell::Cell::get),
+        None,
+        "the interruption was injected"
+    );
+    let run = Finished {
+        _root: root,
+        results,
+        driver,
+        parent,
+        campaign,
+    };
+    let all = run.driver.dispositions();
+    assert!(all.iter().all(|d| d.result.is_some()), "{all:#?}");
+    // The interrupted try is on disk beside its slot, under its own seal.
+    let studies = std::fs::read_link(format!(
+        "/proc/self/fd/{}",
+        std::os::fd::AsRawFd::as_raw_fd(&run.campaign)
+    ))
+    .unwrap()
+    .join("studies");
+    let kept = std::fs::read_dir(&studies)
+        .unwrap()
+        .flat_map(|study| std::fs::read_dir(study.unwrap().path().join("journal")).unwrap())
+        .filter(|entry| {
+            entry
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(".try0.json")
+        })
+        .count();
+    assert_eq!(kept, 1);
+    let verified = verify(&run);
+    assert_eq!(verified.budget_problem, None);
+    for child in &verified.children {
+        assert_eq!(child.problem, None, "{}", child.study);
+    }
+}

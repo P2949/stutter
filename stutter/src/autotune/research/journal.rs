@@ -45,6 +45,11 @@ impl AttemptSlot {
         }
     }
 
+    /// The slot as the frozen schedule has it, whichever try it was run as.
+    pub fn planned(&self) -> Self {
+        self.tried(0)
+    }
+
     fn tried(&self, attempt: u8) -> Self {
         Self {
             attempt,

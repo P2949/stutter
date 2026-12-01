@@ -319,6 +319,12 @@ impl AttemptHost for NativeHost {
     }
     fn poll(&mut self) -> Progress {
         let slot = self.current.clone().expect("polled before launch");
+        if six::interrupt_now() {
+            return Progress::Failed {
+                class: crate::autotune::research::driver_failure::FailureClass::Interrupted,
+                code: "DesktopInterrupted".into(),
+            };
+        }
         if self.initializing {
             // The game created its prefix and was stopped: nothing was measured.
             self.initialized = self.warms_prefix;
