@@ -229,6 +229,21 @@ fn a_bad_unsupported_or_replayed_hello_is_refused_and_binds_nothing() {
         source.bind(PEER, &hello(1, 0).replace("present", "queue_submit")),
         Err(BindDenial::UnsupportedEvent)
     );
+    // PLAN 8.1 group 8: there is no driver-stage producer, so a stream claiming a present-timing stage is refused and
+    // never read as the call-entry event under another name.
+    for stage in [
+        "queue_operations_end",
+        "request_dequeued",
+        "image_first_pixel_out",
+        "image_first_pixel_visible",
+    ] {
+        let claimed = hello(1, 0).replace("\"present\"", &format!("\"{stage}\""));
+        assert_eq!(
+            source.bind(PEER, &claimed),
+            Err(BindDenial::UnsupportedEvent),
+            "{stage}"
+        );
+    }
     assert!(!source.is_bound());
     assert_eq!(source.ingest("{}", 0), Err(IngestError::NotBound));
     // A real hello binds; the same epoch again, or an older one, is a replay.

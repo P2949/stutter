@@ -649,4 +649,5 @@ fn a_qualified_feature_child_states_its_own_measured_effect_or_why_it_has_none()
     );
     // An unqualified child carries neither the witness note nor an effect.
     assert!(rows[2].get("feature_effect").is_none());
+    assert!(rows[0].get("frame_population").is_none());
 }

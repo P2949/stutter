@@ -111,3 +111,56 @@ fn the_conclusion_stands_on_reproduced_holdouts_and_denials_are_listed() {
     assert!(text.contains("denied 7 times"), "{text}");
     assert!(section(&json!({})).contains("Inconclusive: no confirmed comparison"));
 }
+
+/// With frame generation the rate counts generated frames: stated as presented, never as a verdict, a valid FPS result
+/// or a rank.
+#[test]
+fn a_frame_generation_study_states_a_presented_rate_and_no_performance_verdict() {
+    for factor in ["frame_generation", "native_frame_generation"] {
+        let mut stage = json!({"stage": "feature"});
+        stage[factor] = serde_json::Value::Null;
+        let response = json!({
+            "child_studies": [{ "study_sha256": "f1", "profile": "cpu", "stage": stage, "result": "qualified" }],
+            "child_reports": { "children": [
+                { "study": "f1", "problem": null, "reconstruction": true, "report": { "arms": [{
+                    "source": "em", "status": "qualified", "numeric_verdict": "improved", "pairs": 4,
+                    "mean_effect_percent": 90.0, "ci_low_percent": 80.0, "ci_high_percent": 99.0 }] } },
+            ] },
+        });
+        let rows = super::super::super::child_rows(&response, false);
+        assert_eq!(
+            rows[0]["frame_population"], "PresentedFramesIncludeGeneratedOnes",
+            "{factor}"
+        );
+        assert_eq!(
+            rows[0]["feature_effect"]["numeric_verdict"],
+            serde_json::Value::Null
+        );
+        assert_eq!(
+            rows[0]["feature_effect"]["presented_rate_change_percent"],
+            90.0
+        );
+        assert!(
+            rows[0]["feature_effect"]
+                .get("mean_effect_percent")
+                .is_none()
+        );
+        let answers = section(&response);
+        let (_, section) = answers
+            .split_once("## (b)")
+            .expect("the comparisons section");
+        let section = section.split("## (c)").next().unwrap();
+        assert!(
+            section.contains("- None: no qualified, verified comparison"),
+            "{section}"
+        );
+        assert!(
+            section.contains("presented frame rate changed 90.0%"),
+            "{section}"
+        );
+        assert!(
+            !section.contains("improved") && !section.contains("ranking by effect"),
+            "{section}"
+        );
+    }
+}

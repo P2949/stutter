@@ -121,7 +121,10 @@ fn tools_and_features(out: &mut String, rows: &[Value]) {
 fn scenario_results(out: &mut String, rows: &[Value]) {
     out.push_str("\n## (b) Which comparisons produced a valid FPS or tail result\n\n");
     let mut any = false;
-    for row in rows.iter().filter(|row| row["profile"] != "long") {
+    for row in rows
+        .iter()
+        .filter(|row| row["profile"] != "long" && row["frame_population"].is_null())
+    {
         for arm in arms(row).filter(|arm| !arm["numeric_verdict"].is_null()) {
             if !qualified(row) {
                 continue;
@@ -145,6 +148,20 @@ fn scenario_results(out: &mut String, rows: &[Value]) {
     }
     if !any {
         out.push_str("- None: no qualified, verified comparison carries a numeric verdict.\n");
+    }
+    // Stated apart: a rate that counts generated frames is not a valid FPS comparison.
+    for row in rows.iter().filter(|row| !row["frame_population"].is_null()) {
+        for arm in arms(row).filter(|_| qualified(row)) {
+            let _ = writeln!(
+                out,
+                "- Not counted: {}: presented frame rate changed {}% with generated frames included (interval {}% to \
+                 {}%). No performance verdict: it is not engine, simulation or input performance.",
+                label(row),
+                text(&arm["mean_effect_percent"]),
+                text(&arm["ci_low_percent"]),
+                text(&arm["ci_high_percent"]),
+            );
+        }
     }
     secondary_figures(out, rows);
 }
@@ -185,7 +202,10 @@ fn secondary_figures(out: &mut String, rows: &[Value]) {
         "\nRanking and multiobjective view, each within one study (descriptive; no global best is named):\n\n",
     );
     let before = out.len();
-    for row in rows.iter().filter(|row| row["profile"] != "long") {
+    for row in rows
+        .iter()
+        .filter(|row| row["profile"] != "long" && row["frame_population"].is_null())
+    {
         ranking::describe(out, &label(row), row, qualified(row));
     }
     if out.len() == before {
