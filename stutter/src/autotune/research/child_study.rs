@@ -528,6 +528,15 @@ impl ChildStudy {
         )
     }
 
+    /// The fewest attempts the study will run, a pilot counting the arms its screens say it starts with.
+    pub(crate) fn least_attempt_count(&self, facts: super::driver_attempts::TimeFacts) -> u64 {
+        u64::from(if self.stage == Stage::Pilot {
+            PILOT_RUNS_PER_ARM.saturating_mul(facts.pilot_arms)
+        } else {
+            self.least_attempts()
+        })
+    }
+
     /// The time to hold back for the study: its attempt floor, and for a pilot the arms its screens say it will start
     /// with. This sizes the reserve only; whether a study is impossible is judged on `least_attempts`.
     pub(crate) fn least_seconds(&self, facts: super::driver_attempts::TimeFacts) -> u64 {
@@ -553,6 +562,33 @@ impl ChildStudy {
         };
         u64::from(self.min_attempts).saturating_mul(most)
     }
+}
+
+/// What the campaign has written so far, to hold back evidence bytes the way time is held back: the bytes used, the
+/// cap, and what an attempt has cost so far (the campaign's own records, never a guessed size).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ByteFacts {
+    pub used: u64,
+    pub cap: u64,
+    pub per_attempt: u64,
+}
+
+/// Whether admitting `study` would use the evidence bytes the undecided mandatory studies still need. Only an optional
+/// study is refused: its minimum attempts and the mandatory attempts left are priced at what an attempt has cost so far.
+pub(crate) fn would_consume_the_evidence_reserve(
+    study: &ChildStudy,
+    bytes: Option<ByteFacts>,
+    mandatory_attempts: u64,
+    required: bool,
+) -> bool {
+    let Some(bytes) = bytes else { return false };
+    !required
+        && !study.is_mandatory()
+        && u64::from(study.min_attempts)
+            .saturating_add(mandatory_attempts)
+            .saturating_mul(bytes.per_attempt)
+            .saturating_add(bytes.used)
+            > bytes.cap
 }
 
 /// Whether admitting `study` would consume the time the still-undecided mandatory studies and the terminal work need.

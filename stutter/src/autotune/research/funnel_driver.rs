@@ -381,6 +381,11 @@ impl FunnelDriver {
             .ledger()
             .required_action(facts)
             .map(str::to_owned);
+        let bytes = self
+            .executor
+            .attempts
+            .byte_facts(self.runner.ledger().spent_attempts());
+        let mandatory_attempts = self.runner.ledger().undecided_mandatory_attempts("", facts);
         let controls: Vec<super::ResearchAction> = self
             .actions
             .iter()
@@ -411,6 +416,15 @@ impl FunnelDriver {
                         control || required.as_deref() == Some(study.study_sha256.as_str()),
                     )
                     .then_some("DeferredMandatoryReserve")
+                })
+                .or_else(|| {
+                    super::child_study::would_consume_the_evidence_reserve(
+                        study,
+                        bytes,
+                        mandatory_attempts,
+                        control || required.as_deref() == Some(study.study_sha256.as_str()),
+                    )
+                    .then_some("DeferredEvidenceReserve")
                 })
         };
         let step =

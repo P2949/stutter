@@ -397,3 +397,70 @@ fn the_mandatory_floor_counts_one_required_action_and_shrinks_as_studies_are_dec
         all - first.least_seconds(facts) - next.least_seconds(facts)
     );
 }
+
+/// Evidence bytes are held back the way time is: an optional study is refused when its minimum attempts and the
+/// mandatory attempts still to run, priced at what an attempt has cost so far, would not fit under the cap. Mandatory
+/// studies are never refused, and with no attempt yet recorded there is no price and nothing is refused.
+#[test]
+fn an_optional_study_may_not_use_the_evidence_bytes_the_mandatory_studies_still_need() {
+    use crate::autotune::research::{
+        child_study::{ByteFacts, would_consume_the_evidence_reserve},
+        driver_attempts::TimeFacts,
+    };
+    let facts = TimeFacts {
+        pilot_arms: 2,
+        remaining: u64::MAX / 2,
+        short_min: 60,
+        long_min: 1_200,
+        short_max: 600,
+        long_max: 1_800,
+    };
+    let (_root, handle) = dir();
+    let plan = studies();
+    let ledger = ChildLedger::open(handle, crate::syscall::geteuid(), plan.clone()).unwrap();
+    let mandatory = ledger.undecided_mandatory_attempts("", facts);
+    let expected: u64 = plan
+        .iter()
+        .filter(|s| s.is_mandatory())
+        .map(|s| s.least_attempt_count(facts))
+        .sum();
+    assert!(mandatory >= expected && mandatory > 0);
+    let optional = plan.iter().find(|s| !s.is_mandatory()).unwrap();
+    let required = plan.iter().find(|s| s.is_mandatory()).unwrap();
+    let need = (u64::from(optional.min_attempts) + mandatory) * 1_000;
+    let bytes = |used| {
+        Some(ByteFacts {
+            used,
+            cap: need + 5_000,
+            per_attempt: 1_000,
+        })
+    };
+    assert!(!would_consume_the_evidence_reserve(
+        optional,
+        bytes(5_000),
+        mandatory,
+        false
+    ));
+    assert!(would_consume_the_evidence_reserve(
+        optional,
+        bytes(5_001),
+        mandatory,
+        false
+    ));
+    // A mandatory study, or the required action, is never refused here; and nothing is priced before an attempt ran.
+    assert!(!would_consume_the_evidence_reserve(
+        required,
+        bytes(u64::MAX / 2),
+        mandatory,
+        false
+    ));
+    assert!(!would_consume_the_evidence_reserve(
+        optional,
+        bytes(u64::MAX / 2),
+        mandatory,
+        true
+    ));
+    assert!(!would_consume_the_evidence_reserve(
+        optional, None, mandatory, false
+    ));
+}

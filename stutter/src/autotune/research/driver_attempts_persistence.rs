@@ -479,6 +479,29 @@ pub(crate) const MIN_SHORT_ATTEMPT_SECONDS: u64 = 60;
 pub(crate) const SETTLE_WINDOW_SECONDS: u64 = 120;
 
 impl DriverStudyAttempts {
+    /// The evidence bytes the campaign has written and what an attempt has cost so far, if any attempt has been
+    /// recorded; with none there is no cost to price the reserve at.
+    pub(crate) fn byte_facts(
+        &self,
+        attempts_spent: u32,
+    ) -> Option<super::super::child_study::ByteFacts> {
+        let studies = open_dir(&self.campaign, STUDIES_DIR).ok()?;
+        let spent = super::super::campaign_budget::spent(
+            &studies,
+            self.parent.uid,
+            u64::from(self.parent.max_active_seconds),
+        )
+        .ok()?;
+        let attempts = u64::from(attempts_spent);
+        (attempts > 0).then(|| super::super::child_study::ByteFacts {
+            used: spent.evidence_bytes,
+            cap: self.parent.max_evidence_bytes,
+            per_attempt: spent.evidence_bytes.div_ceil(attempts),
+        })
+    }
+}
+
+impl DriverStudyAttempts {
     /// What the active-time admission needs, as plain numbers: the active seconds left in the campaign (its
     /// authorization less what the recorded children spent) and the least one attempt of the short and the long
     /// kind can take. A long attempt takes at least the authorized work unit's own length.
@@ -505,6 +528,8 @@ impl DriverStudyAttempts {
             self.parent.deadline_unix_seconds.saturating_sub(now)
         });
         let remaining = active_left.min(wall_left);
+        // A long attempt also pays for its session: readiness before the work unit and the teardown proof after it, each
+        // bounded by the settlement window, with the teardown already part of `long_max`.
         let long_min = self.parent.long_work_unit.as_ref().map_or(
             u64::from(
                 self.parent
@@ -513,6 +538,7 @@ impl DriverStudyAttempts {
             ),
             |unit| u64::from(unit.duration_seconds),
         );
+        let long_min = long_min.saturating_add(SETTLE_WINDOW_SECONDS);
         let pilot_arms = super::super::child_study::plan(&self.parent)
             .unwrap_or_default()
             .iter()

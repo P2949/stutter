@@ -85,7 +85,12 @@ fn the_admission_facts_are_the_active_seconds_left_and_the_least_one_attempt_can
         short_min,
         crate::autotune::research::driver_attempts::persistence::MIN_SHORT_ATTEMPT_SECONDS
     );
-    assert_eq!(long_min, u64::from(runner.parent.max_attempt_seconds));
+    // ... plus the session setup the long attempt pays for.
+    assert_eq!(
+        long_min,
+        u64::from(runner.parent.max_attempt_seconds)
+            + crate::autotune::research::driver_attempts::persistence::SETTLE_WINDOW_SECONDS
+    );
 }
 
 #[test]

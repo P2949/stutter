@@ -391,6 +391,24 @@ impl ChildLedger {
         except: &str,
         facts: super::driver_attempts::TimeFacts,
     ) -> u64 {
+        self.undecided_mandatory_sum(except, facts, &|study| study.least_seconds(facts))
+    }
+
+    /// The fewest attempts the same undecided mandatory studies still have to run.
+    pub fn undecided_mandatory_attempts(
+        &self,
+        except: &str,
+        facts: super::driver_attempts::TimeFacts,
+    ) -> u64 {
+        self.undecided_mandatory_sum(except, facts, &|study| study.least_attempt_count(facts))
+    }
+
+    fn undecided_mandatory_sum(
+        &self,
+        except: &str,
+        facts: super::driver_attempts::TimeFacts,
+        per: &dyn Fn(&ChildStudy) -> u64,
+    ) -> u64 {
         let required = self.required_action(facts);
         // The required action's pressure control is held back with it, before it is known whether it will abstain: found
         // out only afterwards, optional work could already have spent its time.
@@ -408,7 +426,7 @@ impl ChildLedger {
                     && study.study_sha256 != except
             })
             .filter(|study| !self.results.contains_key(&study.study_sha256))
-            .map(|study| study.least_seconds(facts))
+            .map(per)
             .fold(0u64, u64::saturating_add)
     }
 
