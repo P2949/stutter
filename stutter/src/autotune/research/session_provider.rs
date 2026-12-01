@@ -17,6 +17,9 @@ pub const MAX_PROCESSES: usize = 4;
 /// How long a process has to create the path it is waited on for.
 const READY_WITHIN: Duration = Duration::from_secs(10);
 
+#[path = "session_readiness.rs"]
+mod readiness;
+
 /// One process of the session: its executable and arguments, and the path whose appearance means it is ready.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,6 +43,8 @@ pub struct CommandSession {
     processes: Vec<OwnedProcess>,
     uid: u32,
     children: Vec<Child>,
+    /// Process groups of earlier children that were not shown empty after they were stopped.
+    leftover: Vec<u32>,
 }
 
 impl CommandSession {
@@ -62,6 +67,7 @@ impl CommandSession {
             processes,
             uid,
             children: Vec::new(),
+            leftover: Vec::new(),
         })
     }
 
@@ -82,6 +88,14 @@ impl CommandSession {
             if process.wait_for.as_ref().is_some_and(|path| path.exists()) {
                 return Err("LongSessionReadyPathAlreadyThere");
             }
+            if !self.leftover.is_empty()
+                && self
+                    .leftover
+                    .iter()
+                    .any(|group| !readiness::members(*group).is_empty())
+            {
+                return Err("LongSessionTeardownUnproven");
+            }
             let child = Command::new(&program)
                 .args(&process.argv[1..])
                 .stdin(Stdio::null())
@@ -90,12 +104,14 @@ impl CommandSession {
                 .process_group(0)
                 .spawn()
                 .map_err(|_| FAILED)?;
+            let group = child.id();
             self.children.push(child);
             let Some(ready) = &process.wait_for else {
                 continue;
             };
             let began = Instant::now();
-            while !ready.exists() {
+            // Ready only when this very process group made it so.
+            while !readiness::ready(ready, group) {
                 let alive = self
                     .children
                     .last_mut()
@@ -133,6 +149,17 @@ impl SessionProvider for CommandSession {
             let _ = crate::syscall::signal_process_group(child.id(), libc::SIGKILL);
             let _ = child.kill();
             let _ = child.wait();
+            // What it forked in its group was killed with it; show that nothing of the group still runs.
+            let began = Instant::now();
+            while !readiness::members(child.id()).is_empty()
+                && began.elapsed() < Duration::from_secs(5)
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if !readiness::members(child.id()).is_empty() {
+                log::warn!("session process group {} was not shown empty", child.id());
+                self.leftover.push(child.id());
+            }
             if let Some(ready) = self
                 .processes
                 .get(self.children.len())
@@ -171,7 +198,7 @@ mod tests {
             argv: vec![script(
                 dir.path(),
                 name,
-                &format!(": > {}\nexec sleep 30", ready.display()),
+                &format!("exec 3> {}\nexec sleep 30", ready.display()),
             )],
             wait_for: Some(ready.to_path_buf()),
         };
@@ -206,7 +233,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (noted, ready) = (dir.path().join("forked"), dir.path().join("ready"));
         let body = format!(
-            "sleep 30 &\necho $! > {}\n: > {}\nexec sleep 30",
+            "sleep 30 &\necho $! > {}\nexec 3> {}\nexec sleep 30",
             noted.display(),
             ready.display()
         );
@@ -238,6 +265,32 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(!running(), "the forked process outlived the session");
+    }
+
+    #[test]
+    fn a_ready_path_nobody_of_the_process_holds_is_not_ready() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ready");
+        std::fs::write(&path, b"").unwrap();
+        // This test process holds nothing at the path, and its group is not the file's maker.
+        assert!(!readiness::ready(&path, std::process::id()));
+        let held = std::fs::File::open(&path).unwrap();
+        let group = own_group();
+        assert!(readiness::ready(&path, group), "held by our own group");
+        drop(held);
+        assert!(!readiness::ready(&path, group));
+    }
+
+    fn own_group() -> u32 {
+        let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+        stat.rsplit_once(')')
+            .unwrap()
+            .1
+            .split_whitespace()
+            .nth(2)
+            .unwrap()
+            .parse()
+            .unwrap()
     }
 
     #[test]
