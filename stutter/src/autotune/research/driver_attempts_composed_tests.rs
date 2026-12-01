@@ -8,7 +8,7 @@ use super::*;
 use crate::autotune::{
     controller_journal::ControllerJournalRecord,
     research::evidence_archive::{JournalArchive, SharedJournalArchive},
-    runtime::gated_revert_at,
+    runtime::{event_revert_at, gated_revert_at},
 };
 
 type Written = std::sync::Arc<std::sync::Mutex<Vec<ControllerJournalRecord>>>;
@@ -66,7 +66,15 @@ fn stand_ins() -> StandIns {
 
 /// One whole study. `None` when the runtime's bounded process scan missed a stand-in: nothing was changed and a fresh
 /// study is a fresh attempt.
-fn study_round() -> Option<Option<bool>> {
+type Act = fn(
+    &Shared,
+    u32,
+    &std::path::Path,
+    u64,
+    &std::sync::atomic::AtomicU32,
+) -> Option<Option<String>>;
+
+fn study_round(act: Act) -> Option<Option<bool>> {
     let _children = stand_ins();
     FIXED_SESSIONS.set(true);
     let (_root, runner, study, gate, _parent) = build(&unit().definition_sha256);
@@ -129,7 +137,7 @@ fn study_round() -> Option<Option<bool>> {
         let state = scratch.path().join(format!("attempt-{at}"));
         std::fs::create_dir_all(&state).unwrap();
         let journal = state.join("controller-journal.json");
-        match gated_revert_at(&gate, process.pid.as_u32(), &journal, at, &tokens) {
+        match act(&gate, process.pid.as_u32(), &journal, at, &tokens) {
             None => {}
             Some(None) => missed = true,
             Some(Some(experiment)) => {
@@ -165,13 +173,23 @@ fn study_round() -> Option<Option<bool>> {
     Some(outcome.stage_evidence)
 }
 
-#[test]
-fn a_study_the_production_runtime_acts_in_replays_from_the_runtimes_own_accounts() {
+fn composed_study(act: Act) {
     let _turn = crate::autotune::research::evidence_archive::TAP_TEST_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let evidence = (0..20)
-        .find_map(|_| study_round())
+        .find_map(|_| study_round(act))
         .expect("the scan budget truncated every round");
     assert_eq!(evidence, Some(true));
+}
+
+#[test]
+fn a_study_the_production_runtime_acts_in_replays_from_the_runtimes_own_accounts() {
+    composed_study(gated_revert_at);
+}
+
+/// The same study with the runtime reached only through the monitor's events: no test decides or applies anything.
+#[test]
+fn a_study_driven_by_monitor_events_alone_replays_from_the_runtimes_own_accounts() {
+    composed_study(event_revert_at);
 }

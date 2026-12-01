@@ -161,6 +161,7 @@ mod planning;
 
 mod research_event_path;
 mod research_settlement;
+pub(crate) use research_event_path::event_revert_at;
 pub(crate) use research_settlement::gated_revert_at;
 
 mod restore;

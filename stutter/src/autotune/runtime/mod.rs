@@ -139,4 +139,6 @@ pub struct AutotuneRuntime {
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+pub(crate) use tests::event_revert_at;
+#[cfg(test)]
 pub(crate) use tests::gated_revert_at;
