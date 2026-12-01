@@ -231,7 +231,15 @@ impl NativeHost {
     }
 }
 
+thread_local! {
+    /// A health stop the stand-in host reports.
+    pub(super) static HEALTH_STOP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl AttemptHost for NativeHost {
+    fn health_blocked(&mut self) -> bool {
+        HEALTH_STOP.with(std::cell::Cell::get)
+    }
     fn runtime_witness(
         &mut self,
     ) -> Option<crate::autotune::research::loaded_runtime::RuntimeWitness> {

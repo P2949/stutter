@@ -192,7 +192,7 @@ pub async fn run_autotune_controller_session(
         if let Some(coordinator) = research_coordinator.as_ref() {
             monitor_switch = coordinator.monitor_switch();
         }
-        monitor_pause::follow(&mut monitor, monitor_switch.as_ref(), &mut runtime).await?;
+        monitor_pause::follow(&mut monitor, monitor_switch.as_ref(), &mut runtime);
         #[cfg(feature = "wayland-probe")]
         if let Some(coordinator) = research_coordinator.as_mut() {
             research_idle.set_target(coordinator.desktop_idle_target());

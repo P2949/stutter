@@ -289,6 +289,44 @@ pub(super) fn study_file(
     serde_json::from_slice(&read_private(&dir, file, uid).ok()?).ok()
 }
 
+/// The processes of a child that the resident runtime had to observe. All of them, except in a monitoring study whose own
+/// record proves which attempts ran with the monitor stopped: those had nothing to observe them, and nothing else is
+/// exempt. The exemption needs a study that was permitted no action and applied none.
+pub(super) fn observable(
+    studies: &File,
+    name: &str,
+    uid: u32,
+    processes: &[AttemptProcess],
+) -> Vec<AttemptProcess> {
+    let all = processes.to_vec();
+    let Ok(dir) = crate::syscall::openat_dir_nofollow(studies.as_fd(), name).map(File::from) else {
+        return all;
+    };
+    let intent: Option<ResearchIntentV1> = read_private(&dir, "intent.json", uid)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let Some(intent) = intent else { return all };
+    let monitoring = intent.treatment
+        == Some(super::TreatmentSpec::Factor(
+            super::ResearchFactor::StutterObservation,
+        ));
+    let acted = !matches!(
+        study_file_state(studies, name, uid, "action-receipts.json"),
+        FileState::Absent
+    );
+    if !monitoring || acted {
+        return all;
+    }
+    let completed = processes.iter().map(|process| process.slot).collect();
+    match super::monitor_switch::off_slots_in(&dir, uid, &completed, &intent) {
+        Some(off) => all
+            .into_iter()
+            .filter(|process| !off.contains(&process.slot))
+            .collect(),
+        None => all,
+    }
+}
+
 /// One child's mandatory resident observation against its completed attempts' processes.
 pub(super) fn resident_status(
     studies: &File,
@@ -296,6 +334,7 @@ pub(super) fn resident_status(
     uid: u32,
     processes: &[AttemptProcess],
 ) -> Result<(), &'static str> {
+    let processes = &observable(studies, name, uid, processes);
     match study_file_state(studies, name, uid, super::resident_observation::FILE) {
         FileState::Absent => Err("ResidentObservationNotCollected"),
         FileState::Invalid => Err("ResidentObservationInvalid"),

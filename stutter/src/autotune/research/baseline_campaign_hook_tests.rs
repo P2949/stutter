@@ -37,6 +37,10 @@ fn spec(profile: Profile) -> Result<Option<ProfileSpec>, ProfileFailure> {
     Ok((profile != Profile::Long).then(ray_tracing_off))
 }
 
+thread_local! {
+    static WORKER_TOKENS: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(Some(0)) };
+}
+
 fn idle() -> bool {
     false
 }
@@ -136,7 +140,11 @@ fn six_arm_campaign_of(
         None => attempts,
     };
     let attempts = match monitor {
-        Some(monitor) => attempts.with_monitor_switch(monitor),
+        // The stand-in worker holds what a test says it holds.
+        Some(monitor) => {
+            let tokens = WORKER_TOKENS.with(std::cell::Cell::get);
+            attempts.with_monitor_switch(monitor, Box::new(move || tokens))
+        }
         None => attempts,
     };
     let driver = FunnelDriver::new(

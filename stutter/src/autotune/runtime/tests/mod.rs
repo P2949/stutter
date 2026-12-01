@@ -156,6 +156,8 @@ mod emission;
 mod lifecycle;
 
 mod mode_matrix;
+#[path = "monitor_follow.rs"]
+mod monitor_follow;
 
 mod planning;
 

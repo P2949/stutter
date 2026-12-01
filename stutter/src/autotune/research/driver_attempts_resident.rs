@@ -447,13 +447,23 @@ impl DriverStudyAttempts {
         study_dir: &std::fs::File,
         windows: &[super::super::resident_observer::AttemptResident],
         evidence: &std::collections::BTreeMap<u32, super::super::report::AttemptEvidenceV1>,
+        intent: &super::super::ResearchIntentV1,
     ) -> anyhow::Result<()> {
         use super::super::{
             child_verify_rules::processes_of,
             resident_observation,
             resident_observer::{AttemptResident, resident_entry},
         };
-        let processes = processes_of(evidence);
+        let mut processes = processes_of(evidence);
+        // A monitoring study's proven off attempts had no monitor to observe them (`child_verify_rules`).
+        if let Some(off) = super::super::monitor_switch::off_slots_in(
+            study_dir,
+            self.parent.uid,
+            &evidence.keys().copied().collect(),
+            intent,
+        ) {
+            processes.retain(|process| !off.contains(&process.slot));
+        }
         if windows.is_empty() || processes.is_empty() {
             return Ok(());
         }

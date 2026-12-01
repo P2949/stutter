@@ -1,12 +1,11 @@
 //! Stutter's own monitoring as a study treatment (PLAN CP-OBS-OVERHEAD): the same build measured with the controller's
 //! monitor stopped (off) and running (on). The study asks through this switch; the resident session loop alone stops and
-//! restarts the monitor and reports what it did, and counts the interval events it delivers. An attempt is proven by what
-//! was recorded at its launch and at its seal: off means stopped at both, never restarted between and no interval
-//! delivered; on means running at both, never restarted and intervals delivered. Health stops do not depend on the
-//! monitor (the GPU reset scan reads the kernel journal) and stay in force either way.
+//! restarts the monitor and reports what it did: off once the old monitor has ended, on once the new one has delivered
+//! its first event. An attempt is proven by the counters recorded at its launch and at its seal. Health stops do not
+//! depend on the monitor (the GPU reset scan reads the kernel journal) and stay in force either way.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     sync::{Arc, Mutex},
 };
@@ -31,13 +30,14 @@ pub struct MonitorSwitch {
 /// What the session loop has done so far.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Observed {
+    /// The monitor has ended and no other has been started.
     pub off: bool,
-    /// How many times the monitor has been started again.
+    /// How many times a new monitor has delivered after a stop: the source generation.
     pub restarts: u64,
     /// Interval events delivered to the controller.
     pub intervals: u64,
-    /// CPU time of the controller process, in clock ticks, when read (filled by whoever reads it).
-    pub cpu_ticks: u64,
+    /// A stop or restart did not complete; nothing is switched again.
+    pub failed: bool,
 }
 
 pub type SharedMonitorSwitch = Arc<Mutex<MonitorSwitch>>;
@@ -67,36 +67,66 @@ impl MonitorSwitch {
     pub fn interval(&mut self) {
         self.state.intervals += 1;
     }
+
+    pub fn failed(&mut self) {
+        self.state.failed = true;
+    }
 }
 
-/// One attempt's record.
+/// The counters at one end of an attempt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Mark {
+    pub off: bool,
+    pub generation: u64,
+    pub intervals: u64,
+    /// The controller process's CPU time in clock ticks; absent when it could not be read, never zero for that.
+    pub controller_cpu_ticks: Option<u64>,
+}
+
+impl Mark {
+    pub(crate) fn of(observed: Observed, controller_cpu_ticks: Option<u64>) -> Self {
+        Self {
+            off: observed.off,
+            generation: observed.restarts,
+            intervals: observed.intervals,
+            controller_cpu_ticks,
+        }
+    }
+}
+
+/// One completed attempt's record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AttemptObservation {
     pub slot: u32,
     pub treatment: Treatment,
-    /// The monitor was in the treatment's state at launch and at seal and was never restarted between.
-    pub steady: bool,
-    pub intervals: u64,
-    /// CPU time the controller process used between launch and seal, in clock ticks: its own threads only, not the
-    /// kernel's time in its probes nor the root worker.
-    pub controller_cpu_ticks: u64,
+    pub launch: Mark,
+    pub seal: Mark,
+    pub duration_ms: u64,
 }
 
-/// The record of an attempt from what the session had done at its launch and at its seal.
-pub(crate) fn attempt(
-    slot: u32,
-    treatment: Treatment,
-    launch: Observed,
-    seal: Observed,
-) -> AttemptObservation {
-    let off = treatment == Treatment::Off;
-    AttemptObservation {
-        slot,
-        treatment,
-        steady: launch.off == off && seal.off == off && launch.restarts == seal.restarts,
-        intervals: seal.intervals.saturating_sub(launch.intervals),
-        controller_cpu_ticks: seal.cpu_ticks.saturating_sub(launch.cpu_ticks),
+impl AttemptObservation {
+    /// In its side's state at both ends, one generation throughout, counters that did not run backwards, and intervals
+    /// exactly where the side has them.
+    fn sound(&self) -> bool {
+        let off = self.treatment == Treatment::Off;
+        self.launch.off == off
+            && self.seal.off == off
+            && self.launch.generation == self.seal.generation
+            && self.duration_ms > 0
+            && self
+                .seal
+                .intervals
+                .checked_sub(self.launch.intervals)
+                .is_some_and(|delivered| (delivered == 0) == off)
+            && match (
+                self.launch.controller_cpu_ticks,
+                self.seal.controller_cpu_ticks,
+            ) {
+                (Some(launch), Some(seal)) => seal >= launch,
+                _ => true,
+            }
     }
 }
 
@@ -104,34 +134,48 @@ pub(crate) fn record_bytes(rows: &[AttemptObservation]) -> anyhow::Result<Vec<u8
     Ok(serde_json::to_vec(rows)?)
 }
 
-/// Whether the record names exactly the completed slots with their scheduled sides, each in its side's state with the
-/// intervals that state allows, and both sides ran.
-pub(crate) fn proven<T>(
+/// The slots proven to have run with the monitor stopped, when the whole record is sound: exactly one row for each
+/// completed slot and none besides, each on its scheduled side and sound, counters not running backwards from one
+/// attempt to the next, and both sides present. Anything else proves nothing.
+pub(crate) fn off_slots(
     bytes: &[u8],
-    completed: &BTreeMap<u32, T>,
+    completed: &BTreeSet<u32>,
     intent: &ResearchIntentV1,
-) -> bool {
-    let Ok(rows) = serde_json::from_slice::<Vec<AttemptObservation>>(bytes) else {
-        return false;
-    };
-    let Ok(Some(schedule)) = super::treatment::treatments_of(intent) else {
-        return false;
-    };
+) -> Option<BTreeSet<u32>> {
+    let rows: Vec<AttemptObservation> = serde_json::from_slice(bytes).ok()?;
+    let schedule = super::treatment::treatments_of(intent).ok()??;
     let by_slot: BTreeMap<u32, &AttemptObservation> =
         rows.iter().map(|row| (row.slot, row)).collect();
-    by_slot.len() == rows.len()
-        && completed.keys().all(|slot| {
-            by_slot.get(slot).is_some_and(|row| {
-                schedule.get(*slot as usize) == Some(&row.treatment)
-                    && row.steady
-                    && (row.intervals == 0) == (row.treatment == Treatment::Off)
-            })
-        })
-        && [Treatment::Off, Treatment::On].iter().all(|side| {
-            completed
-                .keys()
-                .any(|slot| schedule.get(*slot as usize) == Some(side))
-        })
+    let exact = by_slot.len() == rows.len() && by_slot.keys().eq(completed.iter());
+    let sound = by_slot
+        .values()
+        .all(|row| schedule.get(row.slot as usize) == Some(&row.treatment) && row.sound());
+    let ordered: Vec<_> = by_slot.values().collect();
+    let monotonic = ordered.windows(2).all(|pair| {
+        pair[0].seal.generation <= pair[1].launch.generation
+            && pair[0].seal.intervals <= pair[1].launch.intervals
+    });
+    let both = [Treatment::Off, Treatment::On]
+        .iter()
+        .all(|side| by_slot.values().any(|row| row.treatment == *side));
+    (exact && sound && monotonic && both).then(|| {
+        by_slot
+            .values()
+            .filter(|row| row.treatment == Treatment::Off)
+            .map(|row| row.slot)
+            .collect()
+    })
+}
+
+/// `off_slots` of a study directory's own record.
+pub(super) fn off_slots_in(
+    dir: &File,
+    uid: u32,
+    completed: &BTreeSet<u32>,
+    intent: &ResearchIntentV1,
+) -> Option<BTreeSet<u32>> {
+    let bytes = super::report_store::read_private(dir, FILE, uid).ok()?;
+    off_slots(&bytes, completed, intent)
 }
 
 /// A factor whose proof is the study's own record, not a mapped backend: a game setting or the monitor itself.
@@ -163,38 +207,45 @@ pub(super) fn judged_record(
     if !observes(study) {
         return None;
     }
-    let switched = super::report_store::read_private(dir, FILE, uid)
-        .is_ok_and(|bytes| proven(&bytes, evidence, intent));
+    let completed = evidence.keys().copied().collect();
+    let switched = off_slots_in(dir, uid, &completed, intent).is_some();
     Some((Some(switched), None, switched))
 }
 
-/// This process's user plus system time in clock ticks, zero when unreadable.
-pub(super) fn own_cpu_ticks() -> u64 {
-    std::fs::read_to_string("/proc/self/stat")
-        .ok()
-        .and_then(|stat| {
-            let mut fields = stat.rsplit_once(')')?.1.split_whitespace().skip(11);
-            Some(fields.next()?.parse::<u64>().ok()? + fields.next()?.parse::<u64>().ok()?)
-        })
-        .unwrap_or(0)
+/// This process's user plus system time in clock ticks; `None` when it cannot be read.
+pub(super) fn own_cpu_ticks() -> Option<u64> {
+    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+    let mut fields = stat.rsplit_once(')')?.1.split_whitespace().skip(11);
+    Some(fields.next()?.parse::<u64>().ok()? + fields.next()?.parse::<u64>().ok()?)
 }
 
-/// The study's record as the final report states it: each side's mean controller CPU ticks per attempt.
+/// The study's record as the final report states it: each side's mean controller CPU ticks per second of attempt. The
+/// root worker is not measured and the kernel's time in the probes cannot be, and both say so.
 pub(super) fn described(dir: &File, uid: u32) -> Option<serde_json::Value> {
     let bytes = super::report_store::read_private(dir, FILE, uid).ok()?;
     let rows: Vec<AttemptObservation> = serde_json::from_slice(&bytes).ok()?;
     let mean = |side: Treatment| {
-        let ticks: Vec<u64> = rows
+        let rates: Option<Vec<f64>> = rows
             .iter()
-            .filter(|row| row.treatment == side && row.steady)
-            .map(|row| row.controller_cpu_ticks)
+            .filter(|row| row.treatment == side)
+            .map(|row| {
+                let ticks = row
+                    .seal
+                    .controller_cpu_ticks?
+                    .checked_sub(row.launch.controller_cpu_ticks?)?;
+                (row.duration_ms > 0).then(|| ticks as f64 * 1_000.0 / row.duration_ms as f64)
+            })
             .collect();
-        (!ticks.is_empty()).then(|| ticks.iter().sum::<u64>() as f64 / ticks.len() as f64)
+        // One unreadable attempt leaves the side's figure unavailable.
+        rates
+            .filter(|rates| !rates.is_empty())
+            .map(|rates| rates.iter().sum::<f64>() / rates.len() as f64)
     };
     Some(serde_json::json!({
-        "controller_cpu_ticks_per_attempt_off": mean(Treatment::Off),
-        "controller_cpu_ticks_per_attempt_on": mean(Treatment::On),
-        "note": "the controller process only: not the kernel's time in its probes nor the root worker",
+        "controller_cpu_ticks_per_second_off": mean(Treatment::Off),
+        "controller_cpu_ticks_per_second_on": mean(Treatment::On),
+        "worker_cpu": "NotMeasured",
+        "kernel_probe_cpu": "Unavailable",
     }))
 }
 

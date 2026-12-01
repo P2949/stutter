@@ -959,20 +959,26 @@ not, the study reports the feature as not observed.
 The factor `stutter_observation` runs one build with the controller's monitor stopped (off) and running (on). It is
 planned only when the intent lists it. No value, setting or environment variable changes.
 
-- **Who stops the monitor.** The study only asks (`monitor_switch`). The resident session loop stops the monitor task,
-  waits until it has ended, and starts a new one afterwards. It never stops it while an action is applied or being
-  tried. An off attempt is not launched until the loop reports the monitor stopped, and no other attempt until it
-  reports it running.
+- **Who stops the monitor.** The study only asks (`monitor_switch`), and only when the privileged worker reports no
+  outstanding token; an unreadable count keeps the monitor running. The resident session loop stops it without
+  blocking: it reports off once the old monitor task has ended (30 s limit) and on once the new one has delivered an
+  event (60 s limit). It never stops it while an action is applied or being tried. A stop or restart that does not
+  complete ends the controller session with that error, so rollback and campaign recovery run. A health stop or the
+  campaign deadline is acted on while the switch is still pending.
 - **What stays on.** The GPU reset scan reads the kernel journal and does not depend on the monitor. The desktop idle
   and input signals are separate too.
-- **Proof.** `observation-switch.json` holds, per attempt, whether the monitor was in its side's state at launch and at
-  seal without a restart between, and how many interval events reached the controller. Off needs none, on needs some.
+- **Proof.** `observation-switch.json` holds one row per completed attempt and none besides: the state, source
+  generation, interval count and controller CPU ticks at launch and at seal, and the duration. Counters must not run
+  backwards within or between attempts.
+- **Resident observation (G3).** A proven off attempt had no monitor to observe it and is the one exemption from the
+  mandatory resident observation, only in a study that was permitted and applied no action. Everything else, and every
+  on attempt, is required as before.
 - **What it measures.** The native benchmark's own frame figures with and without Stutter's basic monitoring, and the
-  controller process's CPU ticks per attempt on each side (its own threads: not the kernel's time in its probes, nor
+  controller process's CPU ticks per second on each side (its own threads: not the kernel's time in its probes, nor
   the root worker). The optional probes (GPU, DRM, PMU, Wayland) and a per-probe budget rejection are not measured.
 
-Stopping and restarting the real monitor, with its eBPF programs, has only been tried with a stand-in. If the restart
-fails on the real host the controller session ends with that error and the campaign goes through recovery.
+Stopping and restarting the real monitor, with its eBPF programs, has only been tried with a stand-in. The session
+loop's own `select` is not driven by a test: the pause, restart and follow steps it calls are.
 
 ## The fixed-work compile case (D3)
 

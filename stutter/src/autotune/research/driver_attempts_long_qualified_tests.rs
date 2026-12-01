@@ -311,25 +311,25 @@ fn the_sealed_resident_observation_is_derived_only_when_every_attempt_verifies()
     // One attempt's renderer was not bound to the game: no record.
     receipts(false);
     runner
-        .seal_resident_observation(&dir, &windows(12), &evidence)
+        .seal_resident_observation(&dir, &windows(12), &evidence, &parent())
         .unwrap();
     assert!(!sealed.exists());
     // Too few samples to say the game was watched: no record.
     receipts(true);
     runner
-        .seal_resident_observation(&dir, &windows(3), &evidence)
+        .seal_resident_observation(&dir, &windows(3), &evidence, &parent())
         .unwrap();
     assert!(!sealed.exists());
     // A window missing for an attempt: no record.
     let mut missing = windows(12);
     missing.pop();
     runner
-        .seal_resident_observation(&dir, &missing, &evidence)
+        .seal_resident_observation(&dir, &missing, &evidence, &parent())
         .unwrap();
     assert!(!sealed.exists());
     // Everything observed: the record exists and the independent verifier accepts it.
     runner
-        .seal_resident_observation(&dir, &windows(12), &evidence)
+        .seal_resident_observation(&dir, &windows(12), &evidence, &parent())
         .unwrap();
     let processes = crate::autotune::research::child_verify_rules::processes_of(&evidence);
     resident_observation::verify(&std::fs::read(&sealed).unwrap(), &processes).unwrap();

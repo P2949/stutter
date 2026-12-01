@@ -391,10 +391,10 @@ impl DriverStudyAttempts {
                 .filter_map(|item| item.native_completion.as_deref()),
         );
         self.feature_receipt(&study_dir, study)?;
-        self.seal_resident_observation(&study_dir, &windows, &evidence)?;
+        self.seal_observation(study, &study_dir)?;
+        self.seal_resident_observation(&study_dir, &windows, &evidence, driver.intent())?;
         self.seal_planner_observation(study, &study_dir, &windows, &evidence)?;
         self.archive_provenance(study, &study_dir, &evidence)?;
-        self.seal_observation(study, &study_dir)?;
         let recorded = super::monitor_switch::judged_record(
             &study_dir,
             self.parent.uid,

@@ -132,3 +132,112 @@ fn an_off_attempt_is_never_launched_while_the_monitor_still_runs() {
     assert_eq!(monitoring_study(&run).0, None);
     assert!(switch.lock().unwrap().wanted_off(), "still asking");
 }
+
+#[test]
+fn an_outstanding_or_unknown_worker_token_keeps_the_monitor_running() {
+    for tokens in [Some(1), None] {
+        WORKER_TOKENS.with(|now| now.set(tokens));
+        let (mut run, switch) = campaign();
+        assert!(
+            !drive(&mut run, &switch, Session::Follows, 4_000),
+            "{tokens:?}"
+        );
+        let switch = switch.lock().unwrap();
+        assert!(!switch.wanted_off() && !switch.observed().off, "{tokens:?}");
+        assert_eq!(monitoring_study(&run).0, None);
+    }
+    WORKER_TOKENS.with(|now| now.set(Some(0)));
+}
+
+#[test]
+fn a_health_stop_is_acted_on_while_the_monitor_is_still_switching() {
+    let (mut run, switch) = campaign();
+    assert!(!drive(&mut run, &switch, Session::Ignores, 4_000));
+    assert!(switch.lock().unwrap().wanted_off(), "waiting for the stop");
+    super::super::baseline_campaign::HEALTH_STOP.with(|stop| stop.set(true));
+    let stopped = (0..5).any(|_| {
+        matches!(
+            run.driver.tick(&mut || Ok(())).unwrap(),
+            Step::Stopped(_) | Step::Halted(_)
+        )
+    });
+    super::super::baseline_campaign::HEALTH_STOP.with(|stop| stop.set(false));
+    assert!(stopped, "{:?}", run.driver.dispositions());
+}
+
+/// G3 exempts exactly the proven off attempts of a monitoring study that was permitted no action.
+#[test]
+fn only_proven_off_attempts_need_no_resident_observation() {
+    use crate::autotune::research::{child_verify_rules::observable, monitor_switch};
+    let (mut run, switch) = campaign();
+    assert!(drive(&mut run, &switch, Session::Follows, 40_000));
+    let results = run.results.path().to_path_buf();
+    let uid = crate::syscall::geteuid();
+    let verified = verify_children(&run.campaign, uid, &run.parent, &move |source| {
+        results.join(source.dir_name())
+    })
+    .unwrap();
+    let studies = File::from(
+        crate::syscall::openat_dir_nofollow(std::os::fd::AsFd::as_fd(&run.campaign), "studies")
+            .unwrap(),
+    );
+    let campaign = std::fs::read_link(format!(
+        "/proc/self/fd/{}",
+        std::os::fd::AsRawFd::as_raw_fd(&run.campaign)
+    ))
+    .unwrap();
+    let child = verified
+        .children
+        .iter()
+        .find(|child| {
+            campaign
+                .join("studies")
+                .join(&child.study)
+                .join(FILE)
+                .exists()
+        })
+        .expect("the monitoring child");
+    let all = &child.completed_processes;
+    let needed = observable(&studies, &child.study, uid, all);
+    assert!(!needed.is_empty() && needed.len() < all.len(), "{needed:?}");
+    // Any other child needs every process observed.
+    let other = verified
+        .children
+        .iter()
+        .find(|other| other.study != child.study && !other.completed_processes.is_empty())
+        .unwrap();
+    assert_eq!(
+        observable(&studies, &other.study, uid, &other.completed_processes).len(),
+        other.completed_processes.len()
+    );
+    let dir = campaign.join("studies").join(&child.study);
+    // A study that applied an action is not exempt.
+    let receipts = dir.join("action-receipts.json");
+    std::fs::write(&receipts, b"[]").unwrap();
+    std::fs::set_permissions(&receipts, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(
+        observable(&studies, &child.study, uid, all).len(),
+        all.len()
+    );
+    std::fs::remove_file(&receipts).unwrap();
+    // Nor is one whose record no longer proves the switch.
+    let record = dir.join(monitor_switch::FILE);
+    std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::write(&record, b"[]").unwrap();
+    assert_eq!(
+        observable(&studies, &child.study, uid, all).len(),
+        all.len()
+    );
+}
+
+#[test]
+fn a_cancellation_while_the_monitor_is_wanted_off_asks_for_it_back() {
+    let (mut run, switch) = campaign();
+    assert!(!drive(&mut run, &switch, Session::Ignores, 4_000));
+    assert!(switch.lock().unwrap().wanted_off());
+    run.driver.cancel();
+    for _ in 0..5 {
+        let _ = run.driver.tick(&mut || Ok(())).unwrap();
+    }
+    assert!(!switch.lock().unwrap().wanted_off());
+}

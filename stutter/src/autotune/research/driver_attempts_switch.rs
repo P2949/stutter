@@ -1,22 +1,34 @@
-//! The driver tick of a study that may switch a setting between attempts, and the per-attempt observation of a feature
-//! factor.
+//! The driver tick of a study that may switch a setting or the monitor between attempts, and the per-attempt observation
+//! of a feature factor.
 
 use super::*;
-use crate::autotune::research::monitor_switch::{self, AttemptObservation, Observed};
+use crate::autotune::research::{
+    action_gate::TokenProbe,
+    journal::AttemptOutcome,
+    monitor_switch::{self, AttemptObservation, Mark},
+};
 
 #[derive(Default)]
 pub(super) struct ObservationRun {
     switch: Option<monitor_switch::SharedMonitorSwitch>,
+    /// Without it nothing proves that the worker holds no token, and the monitor is never asked to stop.
+    tokens: Option<TokenProbe>,
     /// The study the launch and rows below belong to.
     study: String,
-    launched: Option<(u32, super::super::Treatment, Observed)>,
+    launched: Option<(u32, super::super::Treatment, Mark, std::time::Instant)>,
     rows: Vec<AttemptObservation>,
 }
 
 impl DriverStudyAttempts {
-    /// The switch the resident session loop follows. Without one a monitoring study records nothing and proves nothing.
-    pub fn with_monitor_switch(mut self, switch: monitor_switch::SharedMonitorSwitch) -> Self {
+    /// The switch the resident session loop follows, and the worker's token count that must be zero before the monitor is
+    /// asked to stop. Without a switch a monitoring study records nothing and proves nothing.
+    pub fn with_monitor_switch(
+        mut self,
+        switch: monitor_switch::SharedMonitorSwitch,
+        tokens: TokenProbe,
+    ) -> Self {
         self.observation.switch = Some(switch);
+        self.observation.tokens = Some(tokens);
         self
     }
 
@@ -27,12 +39,9 @@ impl DriverStudyAttempts {
         }
     }
 
-    fn monitor_state(&self) -> Option<Observed> {
-        let switch = self.observation.switch.as_ref()?.lock().ok()?;
-        Some(Observed {
-            cpu_ticks: monitor_switch::own_cpu_ticks(),
-            ..switch.observed()
-        })
+    fn mark(&self) -> Option<Mark> {
+        let observed = self.observation.switch.as_ref()?.lock().ok()?.observed();
+        Some(Mark::of(observed, monitor_switch::own_cpu_ticks()))
     }
 
     /// The monitoring study's record, once.
@@ -58,6 +67,26 @@ impl DriverStudyAttempts {
         }
     }
 
+    /// Ask for the monitor state the next launch needs and say whether it is there. Only a monitoring study's off side
+    /// runs without the monitor, and that only while the worker is known to hold no token.
+    fn monitor_ready(&self, off_side: bool) -> anyhow::Result<bool> {
+        let Some(monitored) = &self.observation.switch else {
+            return Ok(true);
+        };
+        let cleared = !off_side
+            || self
+                .observation
+                .tokens
+                .as_ref()
+                .is_some_and(|tokens| tokens() == Some(0));
+        let mut monitored = monitored
+            .lock()
+            .map_err(|_| anyhow::anyhow!("the monitor switch is poisoned"))?;
+        monitored.want_off(off_side && cleared);
+        let observed = monitored.observed();
+        Ok(cleared && !observed.failed && observed.off == off_side)
+    }
+
     /// One driver tick. Before a launch is armed, the study's lease fence runs and, for a treatment study, `switch`
     /// is told which side the attempt about to be launched is.
     pub(super) fn tick_switched(
@@ -67,12 +96,10 @@ impl DriverStudyAttempts {
         fence: &mut dyn FnMut() -> anyhow::Result<()>,
         switch: &mut dyn FnMut(super::super::Treatment) -> anyhow::Result<()>,
     ) -> anyhow::Result<Option<Step>> {
-        let before = self.monitor_state();
-        let monitored = self.observation.switch.clone();
-        let own_fence = &mut self.launch_fence;
-        let Some((_, driver)) = self.running.as_mut() else {
+        let Some((study, driver)) = self.running.as_ref() else {
             return Ok(None);
         };
+        let study = study.clone();
         let upcoming = driver.upcoming_slot()?;
         let side = match (
             super::super::treatment::treatments_of(driver.intent())?,
@@ -81,19 +108,17 @@ impl DriverStudyAttempts {
             (Some(sides), Some(slot)) => sides.get(slot).copied(),
             _ => None,
         };
-        let study = self.running.as_ref().map(|(digest, _)| digest.clone());
-        // Between attempts the monitor is brought to what the next one needs, and nothing is ticked until the session
-        // loop has done it: only a monitoring study's off side runs without it.
-        if let (Some(monitored), Some(_)) = (&monitored, upcoming) {
-            let wanted_off = observing && side == Some(super::super::Treatment::Off);
-            let mut monitored = monitored
-                .lock()
-                .map_err(|_| anyhow::anyhow!("the monitor switch is poisoned"))?;
-            monitored.want_off(wanted_off);
-            if monitored.observed().off != wanted_off {
+        let expired = now >= driver.intent().deadline_unix_seconds;
+        let before = self.mark();
+        // Between attempts nothing is launched until the session loop has brought the monitor to what the next one
+        // needs. A health stop or a passed deadline is ticked all the same: the driver acts on either before launching.
+        if upcoming.is_some() {
+            let off_side = observing && side == Some(super::super::Treatment::Off);
+            if !self.monitor_ready(off_side)? && !expired && !self.host.health_blocked() {
                 return Ok(Some(Step::Waiting));
             }
         }
+        let own_fence = &mut self.launch_fence;
         let Some((_, driver)) = self.running.as_mut() else {
             return Ok(None);
         };
@@ -104,29 +129,55 @@ impl DriverStudyAttempts {
             own_fence()?;
             fence()
         })?;
-        if observing && let Some(study) = study {
-            if self.observation.study != study {
-                self.observation.study = study;
-                self.observation.launched = None;
-                self.observation.rows.clear();
-            }
-            match (&step, upcoming, side, before) {
-                (Step::Running(_), Some(slot), Some(side), Some(before)) => {
-                    self.observation.launched = Some((u32::try_from(slot)?, side, before));
-                }
-                (Step::Sealed(_), ..) => {
-                    if let (Some((slot, side, launch)), Some(seal)) =
-                        (self.observation.launched.take(), self.monitor_state())
-                    {
-                        self.observation
-                            .rows
-                            .push(monitor_switch::attempt(slot, side, launch, seal));
-                    }
-                }
-                _ => {}
-            }
+        if observing {
+            self.record_observation(study, &step, upcoming.zip(side), before)?;
         }
         Ok(Some(step))
+    }
+
+    /// The counters at a monitoring attempt's launch, and its row when it is sealed completed: the record is of exactly
+    /// the attempts that are data.
+    fn record_observation(
+        &mut self,
+        study: String,
+        step: &Step,
+        next: Option<(usize, super::super::Treatment)>,
+        before: Option<Mark>,
+    ) -> anyhow::Result<()> {
+        if self.observation.study != study {
+            self.observation.study = study;
+            self.observation.launched = None;
+            self.observation.rows.clear();
+        }
+        match (step, next, before) {
+            (Step::Running(_), Some((slot, side)), Some(before)) => {
+                self.observation.launched = Some((
+                    u32::try_from(slot)?,
+                    side,
+                    before,
+                    std::time::Instant::now(),
+                ));
+            }
+            (Step::Sealed(record), ..) => {
+                let launched = self.observation.launched.take();
+                if matches!(record.outcome, AttemptOutcome::Completed { .. })
+                    && let (Some((slot, treatment, launch, since)), Some(seal)) =
+                        (launched, self.mark())
+                {
+                    self.observation.rows.push(AttemptObservation {
+                        slot,
+                        treatment,
+                        launch,
+                        seal,
+                        duration_ms: u64::try_from(since.elapsed().as_millis())
+                            .unwrap_or(u64::MAX)
+                            .max(1),
+                    });
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     /// During a feature study, once per attempt: does the factor's treatment (on or off) show in the

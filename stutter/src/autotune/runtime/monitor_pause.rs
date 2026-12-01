@@ -1,10 +1,15 @@
 //! The controller's monitor task, which a monitoring study may stop and start again (`research::monitor_switch`). Each
-//! running monitor has its own event channel and stop signal. Without a pause it behaves as the single monitor task it
-//! replaces: the external stop is passed on to it, and the stream ends when the monitor ends.
+//! running monitor has its own event channel and stop signal. Nothing here blocks the controller loop: a stop is drained
+//! as the loop polls, a restart is ready only once the new monitor delivers an event, and both have a deadline. A stop or
+//! restart that does not complete ends the session with an error, so its ordinary rollback, worker shutdown and campaign
+//! recovery settle what is outstanding. Without a pause it behaves as the single monitor task it replaces.
+
+use std::time::Duration;
 
 use tokio::{
     sync::{mpsc, oneshot},
     task::JoinHandle,
+    time::Instant,
 };
 
 use crate::{
@@ -12,94 +17,111 @@ use crate::{
     session_events::MonitorEvent,
 };
 
-/// Bring the monitor to what a study asks (running when there is no study or switch) and record what was done. It is
-/// never stopped while any action is applied or being tried: what holds one has to keep watching it.
-pub(super) async fn follow<S>(
-    monitor: &mut PausableMonitor<S>,
-    switch: Option<&SharedMonitorSwitch>,
-    runtime: &mut AutotuneRuntime,
-) -> anyhow::Result<()>
-where
-    S: FnMut(mpsc::Sender<MonitorEvent>, oneshot::Receiver<()>) -> Task,
-{
-    let lock = |switch: &SharedMonitorSwitch| {
-        switch
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .wanted_off()
-    };
-    let wanted_off = switch.is_some_and(lock);
-    if wanted_off && !monitor.paused() {
-        if runtime.holds_action() {
-            return Ok(());
-        }
-        monitor.pause().await?;
-        if let Some(Ok(mut switch)) = switch.map(|switch| switch.lock()) {
-            switch.stopped();
-        }
-    } else if !wanted_off && monitor.paused() && monitor.resume() {
-        runtime.monitor_restarted();
-        if let Some(Ok(mut switch)) = switch.map(|switch| switch.lock()) {
-            switch.restarted();
-        }
-    }
-    Ok(())
-}
-
 type Task = JoinHandle<anyhow::Result<String>>;
 
-struct Running {
+/// How long a stopping monitor may take to end, and a started one to deliver its first event.
+pub(super) const STOP_DEADLINE: Duration = Duration::from_secs(30);
+pub(super) const START_DEADLINE: Duration = Duration::from_secs(60);
+
+struct Live {
     events: mpsc::Receiver<MonitorEvent>,
     stop: Option<oneshot::Sender<()>>,
     task: Task,
 }
 
+enum State {
+    Running(Live),
+    /// Started again and not yet heard from.
+    Starting(Live, Instant),
+    /// Asked to stop; what it still says is discarded.
+    Stopping(Live, Instant),
+    Stopped,
+    Failed(&'static str),
+}
+
 pub(super) struct PausableMonitor<S> {
     start: S,
-    running: Option<Running>,
+    state: State,
     external: Option<oneshot::Receiver<()>>,
     /// The session was told to stop: nothing is started again.
-    stopping: bool,
+    ending: bool,
+    deadlines: (Duration, Duration),
 }
 
 impl<S> PausableMonitor<S>
 where
     S: FnMut(mpsc::Sender<MonitorEvent>, oneshot::Receiver<()>) -> Task,
 {
-    pub(super) fn start(start: S, external: oneshot::Receiver<()>) -> Self {
-        let mut monitor = Self {
+    pub(super) fn start(mut start: S, external: oneshot::Receiver<()>) -> Self {
+        let state = State::Running(launch(&mut start));
+        Self {
             start,
-            running: None,
+            state,
             external: Some(external),
-            stopping: false,
-        };
-        monitor.resume();
-        monitor
+            ending: false,
+            deadlines: (STOP_DEADLINE, START_DEADLINE),
+        }
     }
 
-    pub(super) fn paused(&self) -> bool {
-        self.running.is_none()
+    #[cfg(test)]
+    pub(super) fn with_deadlines(mut self, stop: Duration, start: Duration) -> Self {
+        self.deadlines = (stop, start);
+        self
     }
 
-    /// Start a monitor again; nothing if one runs or the session is stopping.
-    pub(super) fn resume(&mut self) -> bool {
-        if self.running.is_some() || self.stopping {
+    /// A monitor is running and has been heard from since any restart.
+    pub(super) fn ready(&self) -> bool {
+        matches!(self.state, State::Running(_))
+    }
+
+    /// The monitor has ended: its probes are detached.
+    pub(super) fn stopped(&self) -> bool {
+        matches!(self.state, State::Stopped)
+    }
+
+    pub(super) fn failed(&self) -> Option<&'static str> {
+        match self.state {
+            State::Failed(reason) => Some(reason),
+            _ => None,
+        }
+    }
+
+    /// Ask a ready monitor to stop; `next` carries the stop to its end.
+    pub(super) fn begin_pause(&mut self) {
+        if self.ending || !self.ready() {
+            return;
+        }
+        if let State::Running(mut live) = std::mem::replace(&mut self.state, State::Stopped) {
+            if let Some(stop) = live.stop.take() {
+                let _ = stop.send(());
+            }
+            self.state = State::Stopping(live, Instant::now() + self.deadlines.0);
+        }
+    }
+
+    /// Start a monitor again once the previous one has ended.
+    pub(super) fn begin_resume(&mut self) -> bool {
+        if self.ending || !self.stopped() {
             return false;
         }
-        let (event_tx, events) = mpsc::channel(1024);
-        let (stop, stop_rx) = oneshot::channel();
-        self.running = Some(Running {
-            events,
-            stop: Some(stop),
-            task: (self.start)(event_tx, stop_rx),
-        });
+        let live = launch(&mut self.start);
+        self.state = State::Starting(live, Instant::now() + self.deadlines.1);
         true
     }
 
-    /// The next event; `None` ends the session. While paused only the external stop is waited for. Cancel safe.
+    fn fail(&mut self, reason: &'static str) {
+        if let State::Running(live) | State::Starting(live, _) | State::Stopping(live, _) =
+            std::mem::replace(&mut self.state, State::Failed(reason))
+        {
+            live.task.abort();
+        }
+    }
+
+    /// The next event; `None` ends the session. While stopping or stopped no event is delivered, and the caller's other
+    /// work goes on. Cancel safe.
     pub(super) async fn next(&mut self) -> Option<MonitorEvent> {
         loop {
-            let stopped = async {
+            let external = async {
                 match self.external.as_mut() {
                     Some(external) => {
                         let _ = external.await;
@@ -107,46 +129,152 @@ where
                     None => std::future::pending().await,
                 }
             };
-            match self.running.as_mut() {
-                None if self.stopping => return None,
-                None => stopped.await,
-                Some(running) => tokio::select! {
-                    event = running.events.recv() => return event,
-                    () = stopped => {
-                        if let Some(stop) = running.stop.take() {
-                            let _ = stop.send(());
-                        }
-                    }
+            match &mut self.state {
+                State::Failed(_) => return None,
+                State::Stopped if self.ending => return None,
+                State::Stopped => external.await,
+                State::Running(live) => tokio::select! {
+                    event = live.events.recv() => return event,
+                    () = external => {}
                 },
+                State::Starting(live, deadline) => {
+                    let deadline = *deadline;
+                    tokio::select! {
+                        event = live.events.recv() => {
+                            let Some(event) = event else {
+                                // Ending as asked is not a failed restart.
+                                if self.ending {
+                                    return None;
+                                }
+                                self.fail("MonitorRestartFailed");
+                                return None;
+                            };
+                            if let State::Starting(live, _) =
+                                std::mem::replace(&mut self.state, State::Stopped)
+                            {
+                                self.state = State::Running(live);
+                            }
+                            return Some(event);
+                        }
+                        () = tokio::time::sleep_until(deadline) => {
+                            self.fail("MonitorRestartNotReady");
+                            return None;
+                        }
+                        () = external => {}
+                    }
+                }
+                State::Stopping(live, deadline) => {
+                    let deadline = *deadline;
+                    tokio::select! {
+                        () = drain(live) => {
+                            self.state = match (&mut live.task).await {
+                                Ok(Ok(_)) => State::Stopped,
+                                _ => State::Failed("MonitorStopFailed"),
+                            };
+                            // The caller records the stop before anything else is waited for.
+                            if self.ending || self.failed().is_some() {
+                                return None;
+                            }
+                            std::future::pending::<()>().await;
+                        }
+                        () = tokio::time::sleep_until(deadline) => {
+                            self.fail("MonitorStopTimedOut");
+                            return None;
+                        }
+                        () = external => {}
+                    }
+                }
             }
+            // Only the external stop reaches here.
             self.external = None;
-            self.stopping = true;
+            self.ending = true;
+            if let State::Running(live) | State::Starting(live, _) = &mut self.state
+                && let Some(stop) = live.stop.take()
+            {
+                let _ = stop.send(());
+            }
         }
     }
 
-    /// Stop the running monitor and wait for it, so that its probes are detached when this returns. What it still had to
-    /// say (including its end) is discarded: the session goes on.
-    pub(super) async fn pause(&mut self) -> anyhow::Result<()> {
-        let Some(mut running) = self.running.take() else {
-            return Ok(());
+    /// The session's end: the running monitor's own result, that none was running, or why a switch failed.
+    pub(super) async fn finish(self, abort: bool) -> anyhow::Result<String> {
+        let limit = self.deadlines.0;
+        let live = match self.state {
+            State::Failed(reason) => anyhow::bail!(reason),
+            State::Stopped => return Ok("monitor stopped while paused for a study".to_owned()),
+            State::Running(live) => live,
+            State::Starting(live, _) | State::Stopping(live, _) => {
+                return match tokio::time::timeout(limit, live.task).await {
+                    Ok(joined) => joined.unwrap_or_else(|error| Err(error.into())),
+                    Err(_) => anyhow::bail!("MonitorStopTimedOut"),
+                };
+            }
         };
-        if let Some(stop) = running.stop.take() {
-            let _ = stop.send(());
+        if abort {
+            live.task.abort();
         }
-        while running.events.recv().await.is_some() {}
-        running.task.await??;
-        Ok(())
+        live.task.await.unwrap_or_else(|error| Err(error.into()))
     }
+}
 
-    /// The session's end: the running monitor's own result, or that none was running.
-    pub(super) async fn finish(self, failed: bool) -> anyhow::Result<String> {
-        let Some(running) = self.running else {
-            return Ok("monitor stopped while paused for a study".to_owned());
-        };
-        if failed {
-            running.task.abort();
+fn launch<S>(start: &mut S) -> Live
+where
+    S: FnMut(mpsc::Sender<MonitorEvent>, oneshot::Receiver<()>) -> Task,
+{
+    let (event_tx, events) = mpsc::channel(1024);
+    let (stop, stop_rx) = oneshot::channel();
+    Live {
+        events,
+        stop: Some(stop),
+        task: start(event_tx, stop_rx),
+    }
+}
+
+async fn drain(live: &mut Live) {
+    while live.events.recv().await.is_some() {}
+}
+
+/// Move the monitor towards what a study asks (running when there is no study or switch) and record only what has
+/// happened. It is never stopped while any action is applied or being tried: what holds one has to keep watching it.
+pub(super) fn follow<S>(
+    monitor: &mut PausableMonitor<S>,
+    switch: Option<&SharedMonitorSwitch>,
+    runtime: &mut AutotuneRuntime,
+) where
+    S: FnMut(mpsc::Sender<MonitorEvent>, oneshot::Receiver<()>) -> Task,
+{
+    let mut switch = switch.map(|switch| {
+        switch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    });
+    let wanted_off = switch.as_ref().is_some_and(|switch| switch.wanted_off());
+    if monitor.failed().is_some() {
+        if let Some(switch) = switch.as_mut() {
+            switch.failed();
         }
-        running.task.await.unwrap_or_else(|error| Err(error.into()))
+        return;
+    }
+    if wanted_off {
+        if monitor.ready() && !runtime.holds_action() {
+            monitor.begin_pause();
+        }
+        if monitor.stopped()
+            && let Some(switch) = switch.as_mut()
+            && !switch.observed().off
+        {
+            switch.stopped();
+        }
+    } else {
+        if monitor.stopped() && monitor.begin_resume() {
+            runtime.monitor_restarted();
+        }
+        if monitor.ready()
+            && let Some(switch) = switch.as_mut()
+            && switch.observed().off
+        {
+            switch.restarted();
+        }
     }
 }
 

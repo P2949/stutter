@@ -191,6 +191,20 @@ impl ProfileHook for RefreshingProfiles {
     }
 }
 
+/// The privileged worker's outstanding transaction count; `None` when there is no worker to ask or it cannot say.
+fn worker_tokens(
+    worker_socket: Option<&std::path::Path>,
+) -> crate::autotune::research::action_gate::TokenProbe {
+    let socket = worker_socket.map(std::path::Path::to_path_buf);
+    Box::new(move || {
+        let socket = socket.clone()?;
+        UnixSocketPrivilegedActionService::new(socket)
+            .outstanding_tokens()
+            .ok()
+            .and_then(|count| u32::try_from(count).ok())
+    })
+}
+
 pub(in crate::autotune::runtime) fn build(
     study_dir: &std::path::Path,
     worker_socket: Option<&std::path::Path>,
@@ -200,19 +214,12 @@ pub(in crate::autotune::runtime) fn build(
 ) -> anyhow::Result<FunnelDriver> {
     // The action child's gate: unarmed until an Action study arms it on the sighted game process.
     // Its restoration proof reads the worker's outstanding-token count; unknown stays unproven.
-    let socket = worker_socket.map(std::path::Path::to_path_buf);
     let gate: SharedActionGate = std::sync::Arc::new(std::sync::Mutex::new(
-        ActionGate::unarmed(Box::new(move || {
-            let socket = socket.clone()?;
-            UnixSocketPrivilegedActionService::new(socket)
-                .outstanding_tokens()
-                .ok()
-                .and_then(|count| u32::try_from(count).ok())
-        }))
-        // A restoration is also compared with the target's own kernel state, read from /proc.
-        .with_state_probe(Box::new(
-            crate::autotune::research::action_gate::procfs_state,
-        )),
+        ActionGate::unarmed(worker_tokens(worker_socket))
+            // A restoration is also compared with the target's own kernel state, read from /proc.
+            .with_state_probe(Box::new(
+                crate::autotune::research::action_gate::procfs_state,
+            )),
     ));
     let telemetry: SharedTelemetry = Default::default();
     let resident: crate::autotune::research::resident_observer::SharedResident = Default::default();
@@ -244,7 +251,7 @@ pub(in crate::autotune::runtime) fn build(
     .with_action_gate(gate.clone())
     .with_telemetry(telemetry.clone())
     .with_resident(resident.clone())
-    .with_monitor_switch(monitor.clone())
+    .with_monitor_switch(monitor.clone(), worker_tokens(worker_socket))
     .with_provenance(
         journal_archive,
         crate::autotune::research::evidence_archive::worker_export_path(worker_socket),
