@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 
 #[path = "compile_load.rs"]
 pub mod compile_load;
+#[path = "diagnosis_condition.rs"]
+mod condition;
+pub use condition::Measured;
 
 use super::{DiagnosisRow, TruthRow, name_of, oracle_causes};
 use crate::autotune::research::{
@@ -34,17 +37,15 @@ pub enum DiagnosisCase {
     Compile,
 }
 
-/// The least median GPU busy share at which the GPU counts as saturated, and the fewest samples that may show it.
-const SATURATED_BUSY_PERCENT: u32 = 95;
+/// The fewest GPU samples that may show how busy the GPU was.
 const MIN_GPU_SAMPLES: usize = 30;
 
-/// Every case every diagnosis campaign plans, in order; `Compile` (D3) is added when the intent names a compiler. One of
-/// PLAN's is not among them. D2, separated competitors: a
-/// game may use every CPU and the campaign has no sanctioned way to confine it, so its truth could be frozen with no row
-/// ever able to answer it, which would leave the whole set unscorable.
-pub const CASES: [DiagnosisCase; 4] = [
+/// Every case every diagnosis campaign plans, in order; `Compile` (D3) is added when the intent names a compiler. D2 is
+/// always planned and, on a host where the game leaves no physical core outside its own, blocked with that reason.
+pub const CASES: [DiagnosisCase; 5] = [
     DiagnosisCase::CleanIdle,
     DiagnosisCase::Contention,
+    DiagnosisCase::Separated,
     DiagnosisCase::GpuSaturated,
     DiagnosisCase::BlockIo,
 ];
@@ -99,11 +100,20 @@ pub struct CaseSetup {
     /// The compiles a compile case's workers finished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compile_units: Option<u64>,
+    /// For the I/O case: whether the writer's file and the game's own directory are on one filesystem device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_device: Option<bool>,
+    /// Why the case could not be set up on this host, when the host itself rules it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
 }
 
 /// What the runtime saw of the attempt: its raw events, bounds and the planner's own account.
 pub struct CaseWindow<'a> {
     pub events: &'a [GuardEvent],
+    /// The target game's runnable-delay population over the attempt.
+    pub histogram: &'a [crate::metrics::LatencyHistogramBucket],
+    pub max_ns: u64,
     pub started_unix: u64,
     pub ended_unix: u64,
     pub lost_events: u64,
@@ -194,20 +204,24 @@ pub fn condition_held(
             }
             through_most_of(load, window)
         }
-        DiagnosisCase::GpuSaturated => match median_gpu_busy(window.events) {
-            Some(median) if median >= SATURATED_BUSY_PERCENT => Ok(()),
-            _ => Err("DiagnosisGpuNotSaturated"),
-        },
+        // Judged from the measured windows alone.
+        DiagnosisCase::GpuSaturated => Ok(()),
     }
 }
 
-/// The controller's row for a case whose condition held, from every diagnosis it reported during the attempt.
+/// The controller's row for a case whose matched attempts showed its condition, from every diagnosis it reported during
+/// the treated attempt (`window`).
 pub fn row(
     case: DiagnosisCase,
     setup: &CaseSetup,
+    untreated: &CaseWindow<'_>,
     window: &CaseWindow<'_>,
 ) -> Result<DiagnosisRow, &'static str> {
+    if setup.blocked.is_some() {
+        return Err("DiagnosisBlockedByTheHost");
+    }
     condition_held(case, setup, window)?;
+    condition::contrast(case, setup, &Measured::of(untreated), &Measured::of(window))?;
     let attributed: Vec<_> = window
         .events
         .iter()

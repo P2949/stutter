@@ -155,6 +155,7 @@ impl AutotuneRuntime {
                 self.controller.window.push_irq_event(*event);
             }
             MonitorEvent::IoEvent { event } => {
+                self.observe_research_io(&event);
                 self.controller.window.push_block_io_event(*event);
             }
             MonitorEvent::GpuSample { sample } => {

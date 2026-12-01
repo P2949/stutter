@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    Capture, DiagnosisRow, TruthCommitment, TruthRow,
-    diagnosis_case::{CaseSetup, CaseWindow, DiagnosisCase, row},
-    truths_digest,
+    Capture, CaseFile, DiagnosisRow, Evaluation, TruthCommitment, TruthRow,
+    diagnosis_case::{CaseSetup, CaseWindow, DiagnosisCase, Measured, row},
+    evaluate, truths_digest,
 };
 use crate::autotune::research::{
     ResearchIntentV1, Treatment,
@@ -34,8 +34,14 @@ pub struct CaseRecord {
     pub case: DiagnosisCase,
     pub setup: CaseSetup,
     pub row: Option<DiagnosisRow>,
-    /// Why the attempt did not have the case's condition.
+    /// Why the attempts did not show the case's condition.
     pub refused: Option<String>,
+    /// The untreated attempt the treated one was matched with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub untreated: Option<u32>,
+    /// What the untreated and treated attempts measured, from their own windows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured: Option<[Measured; 2]>,
 }
 
 /// The planned cases of a campaign, with their study directory names.
@@ -79,49 +85,91 @@ pub fn commit_truths(campaign: &File, intent: &ResearchIntentV1, now: u64) -> an
     }
 }
 
-/// The row the study's archived window and raw events give for `case`, for the attempt `process` ran.
+const UNOBSERVED: &str = "DiagnosisAttemptUnobserved";
+
+/// One attempt's archived window and raw events.
+struct Archived {
+    window: Value,
+    events: Vec<GuardEvent>,
+    truncated: bool,
+    histogram: Vec<crate::metrics::LatencyHistogramBucket>,
+}
+
+impl Archived {
+    fn read(study: &File, uid: u32, process: &AttemptProcess) -> Result<Self, &'static str> {
+        let of_attempt = |entry: &Value| {
+            entry["attempt"].as_u64() == Some(u64::from(process.slot))
+                && entry["pid"].as_u64() == Some(u64::from(process.pid.as_u32()))
+                && entry["start_ticks"].as_u64() == Some(process.start_ticks)
+        };
+        let find = |name: &str| -> Result<Value, &'static str> {
+            archive::read_array(study, name, uid)
+                .map_err(|_| UNOBSERVED)?
+                .as_array()
+                .and_then(|entries| entries.iter().find(|entry| of_attempt(entry)).cloned())
+                .ok_or(UNOBSERVED)
+        };
+        let window = find(WINDOWS_FILE)?;
+        let events = find(guard_events::FILE)?;
+        Ok(Self {
+            truncated: events["truncated"] != false,
+            events: serde_json::from_value(events["events"].clone()).map_err(|_| UNOBSERVED)?,
+            histogram: serde_json::from_value(window["histogram"].clone())
+                .map_err(|_| UNOBSERVED)?,
+            window,
+        })
+    }
+
+    fn view(&self) -> Result<CaseWindow<'_>, &'static str> {
+        let count = |name: &str| self.window[name].as_u64().ok_or(UNOBSERVED);
+        Ok(CaseWindow {
+            events: &self.events,
+            histogram: &self.histogram,
+            max_ns: count("max_ns")?,
+            started_unix: count("started_unix")?,
+            ended_unix: count("ended_unix")?,
+            lost_events: count("lost_events")?
+                .saturating_add(count("invalid_intervals")?)
+                .saturating_add(u64::from(self.window["target_changed"] != false)),
+            truncated: self.truncated,
+            evaluations: count("evaluations")?,
+            candidates: count("affinity_candidates")?.saturating_add(count("cgroup_candidates")?),
+        })
+    }
+}
+
+/// What the two attempts of a case study measured and the row they give for `case`.
+pub struct Derived {
+    pub row: Result<DiagnosisRow, &'static str>,
+    pub measured: Option<[Measured; 2]>,
+}
+
+/// Derive from the study's archived windows and raw events of the untreated and treated attempts.
 pub fn derive(
     study: &File,
     uid: u32,
     case: DiagnosisCase,
     setup: &CaseSetup,
-    process: &AttemptProcess,
-) -> Result<DiagnosisRow, &'static str> {
-    const UNOBSERVED: &str = "DiagnosisAttemptUnobserved";
-    let of_attempt = |entry: &Value| {
-        entry["attempt"].as_u64() == Some(u64::from(process.slot))
-            && entry["pid"].as_u64() == Some(u64::from(process.pid.as_u32()))
-            && entry["start_ticks"].as_u64() == Some(process.start_ticks)
+    (untreated, treated): (&AttemptProcess, &AttemptProcess),
+) -> Derived {
+    let none = |why| Derived {
+        row: Err(why),
+        measured: None,
     };
-    let find = |name: &str| -> Result<Value, &'static str> {
-        archive::read_array(study, name, uid)
-            .map_err(|_| UNOBSERVED)?
-            .as_array()
-            .and_then(|entries| entries.iter().find(|entry| of_attempt(entry)).cloned())
-            .ok_or(UNOBSERVED)
+    let (off, on) = match (
+        Archived::read(study, uid, untreated),
+        Archived::read(study, uid, treated),
+    ) {
+        (Ok(off), Ok(on)) => (off, on),
+        (Err(why), _) | (_, Err(why)) => return none(why),
     };
-    let window = find(WINDOWS_FILE)?;
-    let events = find(guard_events::FILE)?;
-    let count = |name: &str| window[name].as_u64().ok_or(UNOBSERVED);
-    let truncated = events["truncated"] != false;
-    let events: Vec<GuardEvent> =
-        serde_json::from_value(events["events"].clone()).map_err(|_| UNOBSERVED)?;
-    let unclean = count("lost_events")?
-        .saturating_add(count("invalid_intervals")?)
-        .saturating_add(u64::from(window["target_changed"] != false));
-    row(
-        case,
-        setup,
-        &CaseWindow {
-            events: &events,
-            started_unix: count("started_unix")?,
-            ended_unix: count("ended_unix")?,
-            lost_events: unclean,
-            truncated,
-            evaluations: count("evaluations")?,
-            candidates: count("affinity_candidates")?.saturating_add(count("cgroup_candidates")?),
+    match (off.view(), on.view()) {
+        (Ok(off), Ok(on)) => Derived {
+            row: row(case, setup, &off, &on),
+            measured: Some([Measured::of(&off), Measured::of(&on)]),
         },
-    )
+        (Err(why), _) | (_, Err(why)) => none(why),
+    }
 }
 
 /// Write a study's case record from what the campaign did (`setup`) and what was archived; `true` when it has a row.
@@ -130,14 +178,20 @@ pub fn seal(
     uid: u32,
     case: DiagnosisCase,
     setup: CaseSetup,
-    process: &AttemptProcess,
+    attempts: (&AttemptProcess, &AttemptProcess),
 ) -> anyhow::Result<bool> {
-    let derived = derive(study, uid, case, &setup, process);
+    let derived = derive(study, uid, case, &setup, attempts);
     let record = CaseRecord {
         case,
+        // The host's own refusal is the reason, where there is one.
+        refused: setup
+            .blocked
+            .clone()
+            .or_else(|| derived.row.as_ref().err().map(|why| (*why).to_owned())),
         setup,
-        refused: derived.as_ref().err().map(|why| (*why).to_owned()),
-        row: derived.ok(),
+        row: derived.row.ok(),
+        untreated: Some(attempts.0.slot),
+        measured: derived.measured,
     };
     match write_new(study, CASE_FILE, &serde_json::to_vec_pretty(&record)?) {
         Err(error) if !already(&error) => return Err(error),
@@ -146,29 +200,43 @@ pub fn seal(
     Ok(record.row.is_some())
 }
 
-/// The recorded row of a study is the one its own archived files give.
+/// The recorded row, measurements and refusal of a study are the ones its own archived files give, for the treated and
+/// untreated attempts of its schedule.
 pub fn replay(
     study: &File,
     uid: u32,
     case: DiagnosisCase,
     processes: &[AttemptProcess],
     treatments: &[Treatment],
-) -> Result<(), &'static str> {
+) -> Result<CaseRecord, &'static str> {
     const WHY: &str = "DiagnosisRowNotFromTheStudy";
     let record: CaseRecord = read_private(study, CASE_FILE, uid)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .ok_or(WHY)?;
-    let process = processes
-        .iter()
-        .find(|process| process.slot == record.setup.attempt)
-        .filter(|process| treatments.get(process.slot as usize) == Some(&Treatment::On))
-        .ok_or(WHY)?;
-    if record.case != case || record.row != Some(derive(study, uid, case, &record.setup, process)?)
+    let side = |slot: u32, treatment: Treatment| {
+        processes
+            .iter()
+            .find(|process| process.slot == slot)
+            .filter(|process| treatments.get(process.slot as usize) == Some(&treatment))
+            .ok_or(WHY)
+    };
+    let treated = side(record.setup.attempt, Treatment::On)?;
+    let untreated = side(record.untreated.ok_or(WHY)?, Treatment::Off)?;
+    let derived = derive(study, uid, case, &record.setup, (untreated, treated));
+    let refused = record
+        .setup
+        .blocked
+        .clone()
+        .or_else(|| derived.row.as_ref().err().map(|why| (*why).to_owned()));
+    if record.case != case
+        || record.row != derived.row.ok()
+        || record.measured != derived.measured
+        || record.refused != refused
     {
         return Err(WHY);
     }
-    Ok(())
+    Ok(record)
 }
 
 /// Once every planned case has a record, write the capture bound to the committed truths. A case without a row is left
@@ -206,4 +274,77 @@ pub fn capture_when_complete(
         Err(error) if !already(&error) => Err(error),
         _ => Ok(true),
     }
+}
+
+/// The campaign's oracle evaluation, rebuilt from each planned case study's own files: the one truth commitment must say
+/// exactly the planned cases' truths, and every planned case must give a record that replays from its study's archived
+/// attempts. A case the host itself ruled out is left out of both sides; nothing else may be missing.
+pub fn evaluate_reconstructed(
+    campaign: &File,
+    parent: &ResearchIntentV1,
+) -> Result<Evaluation, &'static str> {
+    let uid = parent.uid;
+    let digest = parent.digest().map_err(|_| "OracleCasesInvalid")?;
+    let commitment: TruthCommitment = read_private(campaign, TRUTH_FILE, uid)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .ok_or("NoOracleCases")?;
+    let cases = planned(parent).map_err(|_| "OracleCasesInvalid")?;
+    let truths: Vec<TruthRow> = cases.iter().map(|(case, _)| case.truth_row()).collect();
+    if cases.is_empty() {
+        return Err("NoOracleCases");
+    }
+    if commitment.schema != 2
+        || commitment.intent_sha256 != digest
+        || commitment.truths_sha256 != truths_digest(&truths)
+        || commitment.truths != truths
+    {
+        return Err("OracleTruthsNotTheCommittedOnes");
+    }
+    let studies = crate::syscall::openat_dir_nofollow(campaign.as_fd(), "studies")
+        .map(File::from)
+        .map_err(|_| "OracleCaseNotReconstructed")?;
+    let (mut scored, mut rows) = (Vec::new(), Vec::new());
+    for ((case, name), truth) in cases.iter().zip(truths) {
+        let record = reconstructed(&studies, name, uid, *case)?;
+        if record.setup.blocked.is_some() {
+            continue;
+        }
+        rows.push(record.row.ok_or("OracleCaseConditionNotShown")?);
+        scored.push(truth);
+    }
+    evaluate(&CaseFile {
+        schema: 1,
+        committed_unix: commitment.committed_unix,
+        truths_sha256: truths_digest(&scored),
+        truths: scored,
+        diagnoses: rows,
+    })
+}
+
+fn reconstructed(
+    studies: &File,
+    name: &str,
+    uid: u32,
+    case: DiagnosisCase,
+) -> Result<CaseRecord, &'static str> {
+    const WHY: &str = "OracleCaseNotReconstructed";
+    let study = crate::syscall::openat_dir_nofollow(studies.as_fd(), name)
+        .map(File::from)
+        .map_err(|_| WHY)?;
+    let child: ResearchIntentV1 = read_private(&study, "intent.json", uid)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .ok_or(WHY)?;
+    let treatments = crate::autotune::research::treatment::treatments_of(&child)
+        .ok()
+        .flatten()
+        .ok_or(WHY)?;
+    let evidence = crate::syscall::openat_dir_nofollow(study.as_fd(), "evidence")
+        .map(File::from)
+        .map_err(|_| WHY)?;
+    let processes = crate::autotune::research::report_store::read_evidence(&evidence, uid)
+        .map(|items| crate::autotune::research::child_verify_rules::processes_of(&items))
+        .map_err(|_| WHY)?;
+    replay(&study, uid, case, &processes, &treatments).map_err(|_| WHY)
 }

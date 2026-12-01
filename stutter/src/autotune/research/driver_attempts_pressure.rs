@@ -55,20 +55,22 @@ pub(super) struct PressureRun {
     pub(super) target_cpus: Option<String>,
 }
 
+/// The threads of a CPU's physical core as the kernel lists them (empty when unreadable).
+pub(super) fn smt_siblings(cpu: u32) -> Vec<u32> {
+    std::fs::read_to_string(format!(
+        "/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list"
+    ))
+    .ok()
+    .and_then(|list| crate::topology::parse_cpu_list(list.trim()).ok())
+    .unwrap_or_default()
+}
+
 /// The load sized and placed for a game allowed on `target` (`Cpus_allowed_list`), or `None` when that cannot be read or
 /// leaves nowhere to put a worker.
 fn plan_of(owned_seconds: u32, target: String) -> Option<(Plan, (String, Vec<u32>))> {
     let allowed = crate::topology::parse_cpu_list(&target).ok()?;
     let machine = std::thread::available_parallelism().map_or(1, usize::from);
-    let siblings = |cpu: u32| {
-        std::fs::read_to_string(format!(
-            "/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list"
-        ))
-        .ok()
-        .and_then(|list| crate::topology::parse_cpu_list(list.trim()).ok())
-        .unwrap_or_default()
-    };
-    let cpus = placement(&allowed, siblings, machine);
+    let cpus = placement(&allowed, smt_siblings, machine);
     let plan = Plan {
         workers: cpus.len(),
         baseline_seconds: BASELINE_SECONDS,

@@ -478,6 +478,31 @@ fn release_is_requested_only_as_the_load_is_about_to_end() {
     assert!(asked(1_255));
 }
 
+/// An untreated and a treated attempt in which the game never waited as long as the scheduler-pressure trigger.
+fn quiet_pair() -> Vec<AttemptResident> {
+    let mut observer = ResidentObserver::default();
+    for (slot, start) in [(0, 500u64), (1, 1_000)] {
+        observer.arm(target(), Some(slot), start);
+        for at in start - 1..=start + 301 {
+            let mut histogram = LatencyHistogram::new();
+            for _ in 0..100 {
+                histogram.record(100_000);
+            }
+            let record = IntervalRecord {
+                process_pid: Some(PID),
+                class: TaskClass::Game,
+                samples: 100,
+                max_ns: 100_000,
+                histogram: histogram.snapshot(),
+                ..Default::default()
+            };
+            observer.observe_intervals_at(&[record], 0, at);
+        }
+        observer.end_attempt(start + 301);
+    }
+    observer.freeze(1_302)
+}
+
 /// A diagnosis study end to end in the driver: truths frozen before the attempt, the case's record derived from the
 /// archived window, and replayed from the same files.
 #[test]
@@ -501,13 +526,31 @@ fn a_diagnosis_study_freezes_its_truths_then_records_the_row_its_own_files_give(
     rig.attempts.tick_pressure(&study, 1_300, false);
     assert_eq!(std::fs::read(&truth).unwrap(), committed, "never rewritten");
 
-    // The window the study archived, with the planner's own passes, and its raw events.
-    let windows = window();
+    // The untreated attempt completed too.
+    let mut evidence = evidence;
+    let mut untreated = evidence[&1].clone();
+    untreated.slot_index = 0;
+    if let Some(session) = untreated.long_session.as_mut() {
+        (session.started_unix, session.ended_unix) = (500, 801);
+    }
+    let attempts = std::fs::File::open(rig.root.path().join("studies/one/evidence")).unwrap();
+    crate::autotune::research::report_store::write_new(
+        &attempts,
+        "0000.json",
+        &serde_json::to_vec(&untreated).unwrap(),
+    )
+    .unwrap();
+    evidence.insert(0, untreated);
+
+    // The windows the study archived, with the planner's own passes, and their raw events.
+    let windows = quiet_pair();
     let mut rows: Vec<_> = windows
         .iter()
         .map(crate::autotune::research::resident_observer::window_record)
         .collect();
-    rows[0]["evaluations"] = 30.into();
+    for row in &mut rows {
+        row["evaluations"] = 30.into();
+    }
     archive::rewrite_for_test(
         &rig.root.path().join("studies/one"),
         crate::autotune::research::resident_observer::WINDOWS_FILE,
@@ -525,17 +568,23 @@ fn a_diagnosis_study_freezes_its_truths_then_records_the_row_its_own_files_give(
         Some(true)
     );
     let uid = crate::syscall::geteuid();
-    let process = crate::autotune::research::child_verify_rules::processes_of(&evidence).remove(0);
+    let processes = crate::autotune::research::child_verify_rules::processes_of(&evidence);
     let replay = |case| {
         diagnosis_campaign::replay(
             &dir,
             uid,
             case,
-            std::slice::from_ref(&process),
+            &processes,
             &[Treatment::Off, Treatment::On],
         )
     };
-    assert_eq!(replay(DiagnosisCase::CleanIdle), Ok(()));
+    let record = replay(DiagnosisCase::CleanIdle).expect("replayed from the same files");
+    assert!(
+        record.row.is_some() && record.refused.is_none(),
+        "{:?}",
+        record.refused
+    );
+    assert_eq!(record.untreated, Some(0));
     assert_eq!(
         replay(DiagnosisCase::Contention),
         Err("DiagnosisRowNotFromTheStudy")

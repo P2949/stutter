@@ -124,6 +124,15 @@ impl AutotuneRuntime {
         }
     }
 
+    /// Report a block I/O event the runtime just handled (held for the I/O diagnosis case).
+    pub(super) fn observe_research_io(&self, event: &crate::recorder::BlockIoRecord) {
+        if let Some(resident) = self.research_resident.as_ref()
+            && let Ok(mut observer) = resident.lock()
+        {
+            observer.observe_block_io(event);
+        }
+    }
+
     /// Report a CPU frequency event the runtime just handled (held for the power guard).
     pub(super) fn observe_research_cpu_freq(&self, event: &crate::recorder::CpuFreqRecord) {
         if let Some(resident) = self.research_resident.as_ref()

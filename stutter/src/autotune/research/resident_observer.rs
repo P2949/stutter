@@ -446,6 +446,17 @@ impl ResidentObserver {
         }
     }
 
+    /// A block I/O of the target while the attempt runs, kept with the raw events.
+    pub fn observe_block_io(&mut self, event: &crate::recorder::BlockIoRecord) {
+        let at = self.now();
+        if let Some(running) = self.running.as_mut() {
+            running.keep(GuardEvent::BlockIo {
+                at,
+                event: event.clone(),
+            });
+        }
+    }
+
     /// The attempt ended (or its process is gone): keep its window.
     pub fn end_attempt(&mut self, now_unix: u64) {
         if let Some(running) = self.running.take() {

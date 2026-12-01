@@ -28,7 +28,7 @@ fn a_campaign_with_diagnosis_cases_runs_them_all_and_an_unobserved_case_qualifie
     let (cases, others): (Vec<_>, Vec<_>) = all
         .iter()
         .partition(|d| matches!(d.stage, Stage::Diagnosis(_)));
-    assert_eq!((cases.len(), others.len()), (4, 8), "{all:?}");
+    assert_eq!((cases.len(), others.len()), (5, 8), "{all:?}");
     assert!(
         others
             .iter()
@@ -46,4 +46,24 @@ fn a_campaign_with_diagnosis_cases_runs_them_all_and_an_unobserved_case_qualifie
     use std::os::fd::AsRawFd;
     let root = std::path::PathBuf::from(format!("/proc/self/fd/{}", campaign.as_raw_fd()));
     assert!(root.join("oracle-truth-campaign.json").is_file());
+    // The campaign gate is rebuilt from the case studies: with nothing observed no case can be scored.
+    use crate::autotune::research::oracle_cases::diagnosis_campaign::evaluate_reconstructed;
+    let refused = evaluate_reconstructed(&campaign, &parent).unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            "OracleCaseNotReconstructed" | "OracleCaseConditionNotShown"
+        ),
+        "{refused}"
+    );
+    // A commitment that no longer says the planned truths is refused before any case is read.
+    let truths = root.join("oracle-truth-campaign.json");
+    let changed = std::fs::read_to_string(&truths)
+        .unwrap()
+        .replace("runnable_delay", "gpu_bound");
+    std::fs::write(&truths, changed).unwrap();
+    assert_eq!(
+        evaluate_reconstructed(&campaign, &parent).unwrap_err(),
+        "OracleTruthsNotTheCommittedOnes"
+    );
 }

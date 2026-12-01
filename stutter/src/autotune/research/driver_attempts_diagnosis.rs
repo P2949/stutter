@@ -27,6 +27,8 @@ pub(super) struct DiagnosisRun {
     game_cpus: String,
     io_file: Option<PathBuf>,
     compile_dir: Option<PathBuf>,
+    shared_device: Option<bool>,
+    blocked: Option<String>,
     origin: Option<std::time::Instant>,
     /// The finished setup of a study.
     finished: Option<(String, CaseSetup)>,
@@ -75,6 +77,8 @@ impl DiagnosisRun {
                 game_cpus: std::mem::take(&mut self.game_cpus),
                 load,
                 compile_units,
+                shared_device: self.shared_device.take(),
+                blocked: self.blocked.take(),
             },
         ));
     }
@@ -87,19 +91,37 @@ fn online_cpus() -> Vec<u32> {
         .unwrap_or_default()
 }
 
-/// The CPUs a case's contenders are pinned to: the game's own for contention, others for the separated control (none
-/// when the game may use every CPU).
-fn case_cpus(case: DiagnosisCase, game: &[u32], online: &[u32]) -> Vec<u32> {
+/// Whether the file's directory and the game's own working directory are on one filesystem device; `None` when either
+/// cannot be read.
+fn same_device(file: &std::path::Path, game: u32) -> Option<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let ours = std::fs::metadata(file.parent()?).ok()?.dev();
+    let theirs = std::fs::metadata(format!("/proc/{game}/cwd")).ok()?.dev();
+    Some(ours == theirs)
+}
+
+/// The CPUs a case's contenders are pinned to: the game's own for contention; for the separated control only CPUs of
+/// physical cores none of whose threads the game may use (none when it leaves no such core). The game is never moved.
+fn case_cpus(
+    case: DiagnosisCase,
+    game: &[u32],
+    online: &[u32],
+    siblings: &dyn Fn(u32) -> Vec<u32>,
+) -> Vec<u32> {
     let candidates: Vec<u32> = match case {
         DiagnosisCase::Contention | DiagnosisCase::Compile => game.to_vec(),
+        // A core whose siblings cannot be read is not known to be separate.
         DiagnosisCase::Separated => online
             .iter()
             .copied()
-            .filter(|cpu| !game.contains(cpu))
+            .filter(|cpu| {
+                let core = siblings(*cpu);
+                !core.is_empty() && core.iter().all(|thread| !game.contains(thread))
+            })
             .collect(),
         _ => Vec::new(),
     };
-    placement(&candidates, |_| Vec::new(), online.len())
+    placement(&candidates, siblings, online.len())
 }
 
 impl DriverStudyAttempts {
@@ -162,9 +184,12 @@ impl DriverStudyAttempts {
             DiagnosisCase::CleanIdle | DiagnosisCase::GpuSaturated => return,
             DiagnosisCase::Contention | DiagnosisCase::Separated => {
                 let game = crate::topology::parse_cpu_list(&allowed).unwrap_or_default();
-                let cpus = case_cpus(case, &game, &online_cpus());
+                let cpus = case_cpus(case, &game, &online_cpus(), &super::smt_siblings);
                 if cpus.is_empty() {
                     log::info!("diagnosis case {} has no CPU to load", case.id());
+                    if case == DiagnosisCase::Separated && !game.is_empty() {
+                        self.pressure.diagnosis.blocked = Some("BlockedNoSeparateCores".to_owned());
+                    }
                     return;
                 }
                 #[cfg(test)]
@@ -183,7 +208,7 @@ impl DriverStudyAttempts {
             }
             DiagnosisCase::Compile => {
                 let game = crate::topology::parse_cpu_list(&allowed).unwrap_or_default();
-                let cpus = case_cpus(case, &game, &online_cpus());
+                let cpus = case_cpus(case, &game, &online_cpus(), &super::smt_siblings);
                 let compile = self.parent.compile_case.clone();
                 let (Some(compile), Some(dir)) = (compile, self.study_path(study)) else {
                     return;
@@ -216,6 +241,7 @@ impl DriverStudyAttempts {
                     return;
                 };
                 self.pressure.diagnosis.io_file = Some(file.clone());
+                self.pressure.diagnosis.shared_device = same_device(&file, game);
                 OwnedLoad::start_io(&file, seconds, now)
             }
         };
@@ -261,17 +287,29 @@ impl DriverStudyAttempts {
                 .filter(|(owner, _)| owner == &study.study_sha256)
                 .map(|(_, setup)| setup.clone())
                 .ok_or_else(|| anyhow::anyhow!("the case was never set up"))?;
-            let process = processes_of(evidence)
-                .into_iter()
-                .find(|process| process.slot == setup.attempt)
+            let mut processes = processes_of(evidence);
+            let treated = processes
+                .iter()
+                .position(|process| process.slot == setup.attempt)
+                .map(|index| processes.remove(index))
                 .ok_or_else(|| anyhow::anyhow!("the treated attempt did not complete"))?;
-            let held = diagnosis_campaign::seal(study_dir, self.parent.uid, case, setup, &process)?;
+            // A case study has one other attempt: the untreated one.
+            let untreated = processes
+                .pop()
+                .ok_or_else(|| anyhow::anyhow!("the untreated attempt did not complete"))?;
+            let held = diagnosis_campaign::seal(
+                study_dir,
+                self.parent.uid,
+                case,
+                setup,
+                (&untreated, &treated),
+            )?;
             let studies = open_dir(&self.campaign, STUDIES_DIR)?;
             diagnosis_campaign::capture_when_complete(
                 &self.campaign,
                 &studies,
                 &self.parent,
-                now.max(process.completed_unix),
+                now.max(treated.completed_unix),
             )?;
             Ok(held)
         }();

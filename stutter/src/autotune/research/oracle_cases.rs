@@ -266,48 +266,21 @@ pub struct Capture {
     pub diagnoses: Vec<DiagnosisRow>,
 }
 
-/// As `evaluate_study`, for the campaign's own directory under the study root, where the campaign writes its cases.
+/// The evaluation of the campaign under the study root, rebuilt from its planned case studies (`diagnosis_campaign`).
 pub fn evaluate_campaign(root: &Path, intent_sha256: &str) -> Result<Evaluation, &'static str> {
+    use std::os::unix::fs::MetadataExt;
     let name = intent_sha256.get(..16).ok_or("NoOracleCases")?;
-    evaluate_study(&root.join(name), intent_sha256)
-}
-
-/// Score the newest commitment against the newest capture, read-only and independently: both files are
-/// discovered strictly, the capture must be bound to this very commitment and campaign, every diagnosis dated
-/// after the commitment, and the cases must match one for one. `Err` carries why not.
-pub fn evaluate_study(study: &Path, intent_sha256: &str) -> Result<Evaluation, &'static str> {
-    use super::newest_record::{Newest, newest_with_bytes};
-    let (commitment, commitment_bytes) =
-        match newest_with_bytes::<TruthCommitment>(study, "oracle-truth-", |c| c.committed_unix) {
-            Newest::None => return Err("NoOracleCases"),
-            Newest::Invalid => return Err("OracleCasesInvalid"),
-            Newest::Found(found) => found,
-        };
-    let capture = match newest_with_bytes::<Capture>(study, "oracle-capture-", |c| c.captured_unix)
-    {
-        Newest::None => return Err("NoOracleCapture"),
-        Newest::Invalid => return Err("OracleCasesInvalid"),
-        Newest::Found((capture, _)) => capture,
-    };
-    if commitment.schema != 2 || capture.schema != 2 {
-        return Err("OracleSchemaUnsupported");
-    }
-    if commitment.intent_sha256 != intent_sha256 || capture.intent_sha256 != intent_sha256 {
+    let campaign = std::fs::File::open(root.join(name)).map_err(|_| "NoOracleCases")?;
+    let owner = campaign.metadata().map_err(|_| "NoOracleCases")?.uid();
+    let parent: super::ResearchIntentV1 =
+        super::report_store::read_private(&campaign, "intent.json", owner)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .ok_or("NoOracleCases")?;
+    if parent.digest().map_err(|_| "OracleCasesInvalid")? != intent_sha256 || parent.uid != owner {
         return Err("OracleForAnotherCampaign");
     }
-    if capture.truth_commitment_sha256 != stutter_core::hash::sha256_hex(&commitment_bytes) {
-        return Err("OracleCaptureNotBoundToTheCommittedTruths");
-    }
-    if capture.captured_unix < commitment.committed_unix {
-        return Err("OracleDiagnosisCapturedBeforeTheTruthWasFrozen");
-    }
-    evaluate(&CaseFile {
-        schema: 1,
-        committed_unix: commitment.committed_unix,
-        truths_sha256: commitment.truths_sha256,
-        truths: commitment.truths,
-        diagnoses: capture.diagnoses,
-    })
+    diagnosis_campaign::evaluate_reconstructed(&campaign, &parent)
 }
 
 #[path = "diagnosis_campaign.rs"]

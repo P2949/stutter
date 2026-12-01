@@ -256,7 +256,7 @@ fn one_campaign_holding_every_stage_runs_and_verifies() {
         "{dispositions:#?}"
     );
     assert_eq!(count(|s| matches!(s, Stage::PressureControl(_))), 1);
-    assert_eq!(count(|s| matches!(s, Stage::Diagnosis(_))), 4);
+    assert_eq!(count(|s| matches!(s, Stage::Diagnosis(_))), 5);
     for study in &dispositions {
         let expected = match study.stage {
             Stage::Action(_) => (Some(StudyResult::Unqualified), "ActionNotIndicated"),

@@ -2,7 +2,8 @@ use super::*;
 use crate::{
     autotune::research::oracle_cases::{CaseFile, evaluate, truths_digest},
     diagnosis::StutterCause,
-    recorder::GpuSample,
+    metrics::{LatencyHistogram, LatencyHistogramBucket},
+    recorder::{BlockIoRecord, GpuSample},
 };
 
 fn gpu(busy: u32) -> Vec<GuardEvent> {
@@ -25,9 +26,59 @@ fn saw(mut events: Vec<GuardEvent>, causes: &[StutterCause]) -> Vec<GuardEvent> 
     events
 }
 
-fn window(events: &[GuardEvent]) -> CaseWindow<'_> {
-    CaseWindow {
+fn with_io(mut events: Vec<GuardEvent>) -> Vec<GuardEvent> {
+    events.push(GuardEvent::BlockIo {
+        at: 1_050,
+        event: BlockIoRecord {
+            elapsed_ms: 1,
+            tid: 7.into(),
+            correlation_basis: "dev-sector".into(),
+            dev: 1,
+            nr_sector: 8,
+            sector: 9,
+            duration_ns: 5_000_000,
+            timestamp_ns: 10,
+            rwbs: "W".to_owned(),
+        },
+    });
+    events
+}
+
+/// 2,000 runnable events, all of `latency_ns`.
+fn population(latency_ns: u64) -> Vec<LatencyHistogramBucket> {
+    let mut histogram = LatencyHistogram::new();
+    for _ in 0..2_000 {
+        histogram.record(latency_ns);
+    }
+    histogram.snapshot()
+}
+
+struct Attempt {
+    events: Vec<GuardEvent>,
+    histogram: Vec<LatencyHistogramBucket>,
+    max_ns: u64,
+}
+
+fn attempt(events: Vec<GuardEvent>, latency_ns: u64) -> Attempt {
+    Attempt {
         events,
+        histogram: population(latency_ns),
+        max_ns: latency_ns,
+    }
+}
+
+const QUIET_NS: u64 = 100_000;
+const PRESSURED_NS: u64 = 8_000_000;
+
+fn quiet() -> Attempt {
+    attempt(gpu(40), QUIET_NS)
+}
+
+fn window(attempt: &Attempt) -> CaseWindow<'_> {
+    CaseWindow {
+        events: &attempt.events,
+        histogram: &attempt.histogram,
+        max_ns: attempt.max_ns,
         started_unix: 1_000,
         ended_unix: 1_300,
         lost_events: 0,
@@ -39,10 +90,12 @@ fn window(events: &[GuardEvent]) -> CaseWindow<'_> {
 
 fn bare() -> CaseSetup {
     CaseSetup {
-        attempt: 0,
+        attempt: 1,
         game_cpus: "0-7".into(),
         load: None,
         compile_units: None,
+        shared_device: None,
+        blocked: None,
     }
 }
 
@@ -52,24 +105,38 @@ fn loaded(cpu: u32) -> CaseSetup {
             cpu,
         );
     CaseSetup {
-        attempt: 0,
-        game_cpus: "0-7".into(),
         load: Some(load),
-        compile_units: None,
+        shared_device: Some(true),
+        ..bare()
     }
+}
+
+fn judged(
+    case: DiagnosisCase,
+    setup: &CaseSetup,
+    off: &Attempt,
+    on: &Attempt,
+) -> Result<DiagnosisRow, &'static str> {
+    row(case, setup, &window(off), &window(on))
 }
 
 #[test]
 fn the_cases_score_through_the_oracle_when_the_controller_is_right() {
-    let quiet = gpu(40);
-    let contended = saw(gpu(40), &[StutterCause::GameThreadSchedulerDelay]);
-    let saturated = saw(gpu(99), &[StutterCause::GpuBoundCandidate]);
-    let io = saw(gpu(40), &[StutterCause::BlockIoCandidate]);
+    let contended = attempt(
+        saw(gpu(40), &[StutterCause::GameThreadSchedulerDelay]),
+        PRESSURED_NS,
+    );
+    let saturated = attempt(saw(gpu(99), &[StutterCause::GpuBoundCandidate]), QUIET_NS);
+    let io = attempt(
+        with_io(saw(gpu(40), &[StutterCause::BlockIoCandidate])),
+        QUIET_NS,
+    );
     let rows = vec![
-        row(DiagnosisCase::CleanIdle, &bare(), &window(&quiet)).unwrap(),
-        row(DiagnosisCase::Contention, &loaded(2), &window(&contended)).unwrap(),
-        row(DiagnosisCase::GpuSaturated, &bare(), &window(&saturated)).unwrap(),
-        row(DiagnosisCase::BlockIo, &loaded(2), &window(&io)).unwrap(),
+        judged(DiagnosisCase::CleanIdle, &bare(), &quiet(), &quiet()).unwrap(),
+        judged(DiagnosisCase::Contention, &loaded(2), &quiet(), &contended).unwrap(),
+        judged(DiagnosisCase::Separated, &loaded(12), &quiet(), &quiet()).unwrap(),
+        judged(DiagnosisCase::GpuSaturated, &bare(), &quiet(), &saturated).unwrap(),
+        judged(DiagnosisCase::BlockIo, &loaded(2), &quiet(), &io).unwrap(),
     ];
     assert!(rows[0].abstained);
     assert_eq!(rows[1].reported, ["runnable_delay"]);
@@ -86,14 +153,81 @@ fn the_cases_score_through_the_oracle_when_the_controller_is_right() {
     assert!(evaluation.gate_passed, "{evaluation:?}");
 }
 
+/// Starting a load is exposure: the truth stands only where the matched populations show it.
 #[test]
-fn a_case_whose_condition_did_not_hold_gives_no_row() {
-    let quiet = gpu(40);
-    let why = |case, setup: &CaseSetup, w: &CaseWindow<'_>| row(case, setup, w).unwrap_err();
+fn what_the_attempts_measured_decides_whether_a_case_can_be_scored() {
+    let pressured = || attempt(gpu(40), PRESSURED_NS);
+    let sparse = Attempt {
+        histogram: LatencyHistogram::new().snapshot(),
+        ..quiet()
+    };
+    let why = |case, setup: &CaseSetup, off: &Attempt, on: &Attempt| {
+        judged(case, setup, off, on).unwrap_err()
+    };
+    use DiagnosisCase::{BlockIo, CleanIdle, Contention, GpuSaturated};
+    // The load ran and made nobody wait, or the game already waited without it.
     assert_eq!(
-        why(DiagnosisCase::GpuSaturated, &bare(), &window(&quiet)),
+        why(Contention, &loaded(2), &quiet(), &quiet()),
+        "DiagnosisNoRunnableContrast"
+    );
+    assert_eq!(
+        why(Contention, &loaded(2), &pressured(), &pressured()),
+        "DiagnosisNoRunnableContrast"
+    );
+    // Nothing injected, yet one attempt was not quiet; or too few events to say.
+    assert_eq!(
+        why(CleanIdle, &bare(), &pressured(), &quiet()),
+        "DiagnosisNotQuiet"
+    );
+    assert_eq!(
+        why(CleanIdle, &bare(), &quiet(), &sparse),
+        "DiagnosisPressureUnknown"
+    );
+    // A saturated GPU beside real runnable pressure cannot grade a CPU cause false.
+    assert_eq!(
+        why(
+            GpuSaturated,
+            &bare(),
+            &quiet(),
+            &attempt(gpu(99), PRESSURED_NS)
+        ),
+        "DiagnosisRunnablePressureBesideTheGpu"
+    );
+    assert_eq!(
+        why(GpuSaturated, &bare(), &quiet(), &quiet()),
         "DiagnosisGpuNotSaturated"
     );
+    // Bytes written alone show nothing: the device must be shared and the overlaps must appear with the writer.
+    let io = attempt(with_io(gpu(40)), QUIET_NS);
+    let elsewhere = CaseSetup {
+        shared_device: Some(false),
+        ..loaded(2)
+    };
+    assert_eq!(
+        why(BlockIo, &elsewhere, &quiet(), &io),
+        "DiagnosisIoDeviceNotShared"
+    );
+    assert_eq!(why(BlockIo, &loaded(2), &io, &io), "DiagnosisNoIoContrast");
+    assert_eq!(
+        why(BlockIo, &loaded(2), &quiet(), &quiet()),
+        "DiagnosisNoIoContrast"
+    );
+    let blocked = CaseSetup {
+        blocked: Some("BlockedNoSeparateCores".into()),
+        ..bare()
+    };
+    assert_eq!(
+        why(DiagnosisCase::Separated, &blocked, &quiet(), &quiet()),
+        "DiagnosisBlockedByTheHost"
+    );
+}
+
+#[test]
+fn a_case_whose_condition_did_not_hold_gives_no_row() {
+    let quiet = quiet();
+    let why = |case, setup: &CaseSetup, on: &CaseWindow<'_>| {
+        row(case, setup, &window(&quiet), on).unwrap_err()
+    };
     assert_eq!(
         why(DiagnosisCase::Contention, &bare(), &window(&quiet)),
         "DiagnosisLoadMissing"
@@ -138,12 +272,18 @@ fn a_case_whose_condition_did_not_hold_gives_no_row() {
 
 #[test]
 fn a_proposed_action_is_not_an_abstention() {
-    let quiet = gpu(40);
+    let quiet = quiet();
     let proposed = CaseWindow {
         candidates: 1,
         ..window(&quiet)
     };
-    let row = row(DiagnosisCase::CleanIdle, &bare(), &proposed).unwrap();
+    let row = row(
+        DiagnosisCase::CleanIdle,
+        &bare(),
+        &window(&quiet),
+        &proposed,
+    )
+    .unwrap();
     assert!(row.action_proposed && !row.abstained);
 }
 
@@ -153,8 +293,8 @@ fn a_compile_case_needs_a_finished_unit_and_competition_on_the_games_cpus() {
     assert_eq!(case.id(), "D3");
     assert_eq!(case.truth(), DiagnosisCase::Contention.truth());
     assert!(!CASES.contains(&case), "planned only with a named compiler");
-    let events = gpu(40);
-    let window = window(&events);
+    let quiet = quiet();
+    let window = window(&quiet);
     let mut setup = loaded(3);
     assert_eq!(
         condition_held(case, &setup, &window),

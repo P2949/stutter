@@ -2,7 +2,7 @@
 //! exact condition that would unblock it (PLAN 10). A reason not listed is stated as such, never given a guess.
 
 /// `(this build's code, the plan's name, what must be true before trying again)`.
-const CODES: [(&str, Option<&str>, &str); 63] = [
+const CODES: [(&str, Option<&str>, &str); 64] = [
     (
         "ActionNotIndicated",
         None,
@@ -102,6 +102,11 @@ const CODES: [(&str, Option<&str>, &str); 63] = [
         "BlockedNoFunctionalWitness",
         None,
         "a modelled witness showing the factor's backend in use",
+    ),
+    (
+        "BlockedNoSeparateCores",
+        None,
+        "a game whose allowed CPUs leave at least one physical core outside them",
     ),
     (
         "BlockedNoLongAttemptAuthorization",

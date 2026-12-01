@@ -41,6 +41,11 @@ pub enum GuardEvent {
         at: u64,
         event: CpuFreqRecord,
     },
+    /// A block I/O the monitor attributed to the target, for the I/O case.
+    BlockIo {
+        at: u64,
+        event: crate::recorder::BlockIoRecord,
+    },
     /// One reading of a worker of the campaign's own load, taken by the observer itself.
     Load {
         at: u64,
@@ -81,6 +86,7 @@ impl GuardEvent {
         match self {
             Self::Frame { at, .. }
             | Self::Gpu { at, .. }
+            | Self::BlockIo { at, .. }
             | Self::CpuFreq { at, .. }
             | Self::Load { at, .. }
             | Self::Diagnosis { at, .. }
@@ -156,6 +162,7 @@ pub fn guards_over(events: &[GuardEvent], pid: u32, from: u64, to: u64) -> Optio
             GuardEvent::Gpu { sample, .. } => window.push_gpu_sample(sample.clone()),
             GuardEvent::CpuFreq { event, .. } => window.push_cpu_freq_event(event.clone()),
             GuardEvent::Interval { .. }
+            | GuardEvent::BlockIo { .. }
             | GuardEvent::Diagnosis { .. }
             | GuardEvent::Load { .. } => {}
         }

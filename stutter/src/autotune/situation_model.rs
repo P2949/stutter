@@ -112,7 +112,7 @@ pub struct PressureEvidence {
 pub const DIRECT_PRESSURE_WEIGHT: f32 = 0.90;
 
 /// Scheduler-pressure threshold: the diagnosis scheduler threshold calibrated in the v2 study.
-const SCHEDULER_PRESSURE_P99_NS: u64 = 2_000_000;
+pub(crate) const SCHEDULER_PRESSURE_P99_NS: u64 = 2_000_000;
 /// Same trigger the GPU-power provider uses for a busy GPU.
 const GPU_BUSY_PERCENT: u32 = 90;
 
