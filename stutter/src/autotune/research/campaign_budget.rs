@@ -83,6 +83,38 @@ pub fn spent(studies: &File, uid: u32, max_active_seconds: u64) -> anyhow::Resul
         };
         total = total.plus(one);
     }
+    total.evidence_bytes = total
+        .evidence_bytes
+        .saturating_add(campaign_bytes(studies)?);
+    Ok(total)
+}
+
+/// What the campaign directory holds beside its studies (truth and seal files, finalization records, temporary files):
+/// it is written to the same disk under the same cap.
+fn campaign_bytes(studies: &File) -> anyhow::Result<u64> {
+    let campaign = File::from(crate::syscall::openat_dir_nofollow(studies.as_fd(), "..")?);
+    let base = format!(
+        "/proc/self/fd/{}",
+        std::os::fd::AsRawFd::as_raw_fd(&campaign)
+    );
+    let mine = studies.metadata()?;
+    let mut total = 0u64;
+    for entry in std::fs::read_dir(&base)? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        let meta = std::fs::symlink_metadata(format!("{base}/{name}"))?;
+        if meta.is_file() {
+            total = total.saturating_add(meta.len());
+        } else if meta.is_dir()
+            && std::os::unix::fs::MetadataExt::ino(&meta)
+                != std::os::unix::fs::MetadataExt::ino(&mine)
+        {
+            let child = File::from(crate::syscall::openat_dir_nofollow(
+                campaign.as_fd(),
+                &name,
+            )?);
+            total = total.saturating_add(sidecar_bytes(&child, 1)?);
+        }
+    }
     Ok(total)
 }
 
@@ -140,7 +172,13 @@ pub fn replay(
         if total.active_seconds > u64::from(parent.max_active_seconds) {
             return Ok(Some("CampaignActiveSecondsExceeded".into()));
         }
-        if total.evidence_bytes.saturating_add(sidecars) > parent.max_evidence_bytes {
+        let outside = campaign_bytes(studies)?;
+        if total
+            .evidence_bytes
+            .saturating_add(sidecars)
+            .saturating_add(outside)
+            > parent.max_evidence_bytes
+        {
             return Ok(Some("CampaignEvidenceBytesExceeded".into()));
         }
         if attempts.values().map(|n| u64::from(*n)).sum::<u64>() > u64::from(parent.max_attempts) {

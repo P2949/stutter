@@ -87,6 +87,8 @@ fn parent() -> ResearchIntentV1 {
     intent.diagnosis_cases = true;
     intent.issued_unix_seconds = 500;
     intent.deadline_unix_seconds = 10_000;
+    // Room for what the study writes, including the campaign's own files.
+    intent.max_evidence_bytes = 64 * 1024 * 1024;
     intent
 }
 

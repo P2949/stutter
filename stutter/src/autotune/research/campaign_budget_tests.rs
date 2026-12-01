@@ -82,3 +82,29 @@ fn evidence_files_are_refused_before_writing_when_the_campaign_budget_has_no_roo
     let error = ensure_room(&studies, &dir, &parent, &more).unwrap_err();
     assert!(error.is::<crate::autotune::research::report_store::EvidenceBudgetExceeded>());
 }
+
+/// The campaign's own files beside its studies are written to the same disk under the same cap.
+#[test]
+fn the_campaigns_own_files_count_toward_the_evidence_cap() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let (_, studies) = private_dir(root.path(), "studies");
+    assert_eq!(spent(&studies, uid(), 1_000).unwrap().evidence_bytes, 0);
+    std::fs::write(
+        root.path().join("oracle-truth-campaign.json"),
+        vec![b'x'; 700],
+    )
+    .unwrap();
+    let (nested, _) = private_dir(root.path(), "export-partial");
+    std::fs::write(nested.join("report.json"), vec![b'y'; 300]).unwrap();
+    assert_eq!(spent(&studies, uid(), 1_000).unwrap().evidence_bytes, 1_000);
+    let mut parent = crate::autotune::research::tests::intent();
+    parent.uid = uid();
+    parent.max_evidence_bytes = 999;
+    assert_eq!(
+        replay(&studies, uid(), &parent, &Default::default()).as_deref(),
+        Some("CampaignEvidenceBytesExceeded")
+    );
+    parent.max_evidence_bytes = 1_000;
+    assert_eq!(replay(&studies, uid(), &parent, &Default::default()), None);
+}
