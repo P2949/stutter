@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 
 #[path = "fault_assembly.rs"]
 pub(crate) mod assembly;
+#[path = "fault_records.rs"]
+pub(crate) mod records;
 #[path = "fault_semantics.rs"]
 pub(crate) mod semantics;
 

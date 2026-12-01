@@ -11,14 +11,16 @@ use std::{
     process::{Child, Command, Stdio},
 };
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::autotune::research::{
     action_child::ChildTarget,
     child_study::{ChildStudy, Stage},
     driver_attempts::{DriverStudyAttempts, STUDIES_DIR, dir_name, open_dir},
-    fault_matrix::semantics::{POLICY_FENCE, TICKET_FENCE},
-    report_store::write_new,
+    fault_matrix::{
+        records::put,
+        semantics::{POLICY_FENCE, TICKET_FENCE},
+    },
 };
 
 pub const WRONG_TARGET_FILE: &str = "fault-probe-wrong-target.json";
@@ -81,23 +83,6 @@ fn start(command: &mut Command, study: &str) -> Option<Bystander> {
         },
         before,
     })
-}
-
-fn put(dir: &File, name: &str, class: &str, passed: bool, detail: Value) {
-    let Some(binary) = crate::autotune::research::deploy_receipt::own_binary_sha256() else {
-        return;
-    };
-    let record = json!({
-        "class": class, "mode": "physical",
-        "outcome": if passed { "passed" } else { "failed" },
-        "binary_sha256": binary, "detail": detail,
-    });
-    let written = serde_json::to_vec_pretty(&record)
-        .map_err(anyhow::Error::from)
-        .and_then(|bytes| write_new(dir, name, &bytes));
-    if let Err(error) = written {
-        log::debug!("fault probe {class} not recorded: {error:#}");
-    }
 }
 
 impl DriverStudyAttempts {

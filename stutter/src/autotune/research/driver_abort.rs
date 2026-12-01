@@ -5,6 +5,8 @@
 //! when the independent witness proves the launched tree gone, exactly as before. An unproven settlement is still an
 //! error and never a seal. A host with nothing to wait for keeps the blocking behaviour through the default step.
 
+use std::fs::File;
+
 use super::{
     super::{
         journal::{AttemptOutcome, AttemptSlot},
@@ -29,7 +31,9 @@ impl Driver {
         host: &mut dyn AttemptHost,
         now: u64,
     ) -> anyhow::Result<Step> {
-        const LONGEST: std::time::Duration = std::time::Duration::from_secs(150);
+        const LONGEST: std::time::Duration = std::time::Duration::from_secs(
+            crate::autotune::research::fault_matrix::records::CANCEL_BOUND_SECONDS,
+        );
         let began = std::time::Instant::now();
         let mut result = self.tick_with_launch_fence(host, now, || {
             anyhow::bail!("cancellation must not launch an attempt")
@@ -100,6 +104,52 @@ impl Driver {
         })
     }
 
+    /// A launched attempt that was cancelled and is now proven settled is the "launch cancellation is bounded" fault, as
+    /// it happened: the record shows how long the cancellation took to settle and what bound it had.
+    fn record_cancelled_launch(&self, slot: &AttemptSlot, outcome: &AttemptOutcome) {
+        use std::os::fd::AsFd;
+
+        use crate::autotune::research::fault_matrix::records::{
+            CANCEL_BOUND_SECONDS, LAUNCH_CANCELLATION_FILE, put,
+        };
+        let (Some(asked), AttemptOutcome::Failed { code }) = (self.cancel_asked, outcome) else {
+            return;
+        };
+        let launched = crate::syscall::openat_dir_nofollow(self.root.as_fd(), &slot.dir_name())
+            .map(File::from)
+            .and_then(|dir| {
+                crate::autotune::research::dispatch_context::launch_marker_present(
+                    &dir,
+                    self.intent.uid,
+                )
+                .map_err(|error| std::io::Error::other(error.to_string()))
+            });
+        if code != "Cancelled" || !launched.unwrap_or(false) {
+            return;
+        }
+        let took = asked.elapsed().as_secs();
+        let Some(study) = self.study_dir() else {
+            return;
+        };
+        put(
+            &study,
+            LAUNCH_CANCELLATION_FILE,
+            "launch_cancellation_bounded",
+            took <= CANCEL_BOUND_SECONDS,
+            serde_json::json!({ "slot": slot.index, "attempt": slot.attempt, "settled": true,
+                "cancel_seconds": took, "bound_seconds": CANCEL_BOUND_SECONDS }),
+        );
+    }
+
+    /// The study directory that holds the dispatch root; fault records go beside the dispatch root, never in it, because
+    /// the dispatcher refuses a dispatch root that holds anything but attempt directories.
+    pub(super) fn study_dir(&self) -> Option<File> {
+        use std::os::fd::AsFd;
+        crate::syscall::openat_dir_nofollow(self.root.as_fd(), "..")
+            .ok()
+            .map(File::from)
+    }
+
     fn seal_settled(
         &mut self,
         slot: AttemptSlot,
@@ -107,6 +157,7 @@ impl Driver {
         terminal: Option<FailureClass>,
         now: u64,
     ) -> anyhow::Result<Step> {
+        self.record_cancelled_launch(&slot, &outcome);
         let sealed = self.seal(slot, outcome, now)?;
         if let Some(class) = terminal {
             self.terminal_failure = Some(class);

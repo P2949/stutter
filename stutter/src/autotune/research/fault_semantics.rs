@@ -10,7 +10,10 @@ pub const TICKET_FENCE: &str = "ConsumeLaunchTicket";
 pub const POLICY_FENCE: &str = "ActionGateScopeCopy";
 
 /// Why a passed physical record of `class` cannot stand for it, or `Ok`.
-pub(super) fn reconstructed(class: &str, record: &Value) -> Result<(), &'static str> {
+pub(in crate::autotune::research) fn reconstructed(
+    class: &str,
+    record: &Value,
+) -> Result<(), &'static str> {
     const WHY: &str = "FaultRecordDoesNotShowTheFault";
     let detail = &record["detail"];
     let fence = detail["fence"].as_str().unwrap_or_default();

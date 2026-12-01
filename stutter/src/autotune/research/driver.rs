@@ -105,6 +105,8 @@ pub struct Driver {
     unresolved_launch: Option<u32>,
     terminal_failure: Option<FailureClass>,
     cancel: bool,
+    /// When the cancellation was asked, so a cancelled launch can be shown to have settled within its bound.
+    cancel_asked: Option<std::time::Instant>,
     /// An attempt whose stop is in progress (see `driver_abort`).
     pending_abort: Option<abort::PendingAbort>,
 }
@@ -185,6 +187,7 @@ impl Driver {
             unresolved_launch: None,
             terminal_failure: None,
             cancel: false,
+            cancel_asked: None,
             pending_abort: None,
         }
     }
@@ -297,6 +300,8 @@ impl Driver {
 
     pub fn cancel(&mut self) {
         self.cancel = true;
+        self.cancel_asked
+            .get_or_insert_with(std::time::Instant::now);
     }
 
     pub(crate) fn last_tick_seconds(&self) -> Option<u64> {
@@ -428,6 +433,20 @@ impl Driver {
             "campaign clock moved backward"
         );
         if self.unresolved_launch.is_some() {
+            // The refusal to launch again is itself the fault, as it happened: this driver still owns the unresolved launch.
+            if let Some(index) = self.unresolved_launch {
+                use super::fault_matrix::records::{UNRESOLVED_OWNERSHIP_FILE, put};
+                if let Some(study) = self.study_dir() {
+                    put(
+                        &study,
+                        UNRESOLVED_OWNERSHIP_FILE,
+                        "unresolved_launch_retains_ownership",
+                        self.has_owned_attempt(),
+                        serde_json::json!({ "slot": index, "ownership_retained": self.has_owned_attempt(),
+                        "relaunch_refused": true }),
+                    );
+                }
+            }
             // Typed, so no caller mistakes a later refusal for an ordinary failure to abort.
             return Err(LaunchUnresolved(
                 "UnsafeToResume: an earlier launch request is unresolved and needs independent reconciliation",

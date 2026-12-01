@@ -361,3 +361,60 @@ fn two_interruptions_are_survived_and_the_third_ends_the_study() {
     assert_eq!(records.len(), 1);
     assert_eq!((records[0].slot.index, records[0].slot.attempt), (0, 2));
 }
+
+/// A cancelled launch that settles, and a launch left unresolved that refuses another, are the benign faults G6 names;
+/// each leaves its raw record beside the study (never inside the dispatch root), in the form the matrix verifier reads.
+#[test]
+fn a_cancelled_launch_and_an_unresolved_one_leave_their_fault_records() {
+    use crate::autotune::research::fault_matrix::{records, semantics};
+    let read = |dir: &tempfile::TempDir, name: &str| -> Option<serde_json::Value> {
+        serde_json::from_slice(&std::fs::read(dir.path().join(name)).ok()?).ok()
+    };
+
+    let (dir, mut driver, intent) = setup(4);
+    let mut host = fake();
+    let now = intent.issued_unix_seconds + 1;
+    assert_eq!(driver.tick(&mut host, now).unwrap(), Step::Running(0));
+    driver.cancel();
+    assert!(matches!(
+        driver
+            .tick_cancelled_to_settlement(&mut host, now + 1)
+            .unwrap(),
+        Step::Sealed(_)
+    ));
+    let record =
+        read(&dir, records::LAUNCH_CANCELLATION_FILE).expect("a cancelled launch is recorded");
+    assert_eq!(record["outcome"], "passed");
+    assert_eq!(
+        semantics::reconstructed("launch_cancellation_bounded", &record),
+        Ok(())
+    );
+    // Nothing but attempt directories may sit in the dispatch root.
+    assert!(
+        std::fs::read_dir(dir.path().join("dispatch"))
+            .unwrap()
+            .all(|entry| {
+                entry
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("0000")
+            })
+    );
+
+    let (dir, mut driver, intent) = setup(4);
+    let mut host = fake();
+    host.launch_class = Some(FailureClass::OwnershipUnresolved);
+    let now = intent.issued_unix_seconds + 1;
+    assert_eq!(
+        driver.tick(&mut host, now).unwrap(),
+        Step::OwnershipUnresolved("SettlementUnproven")
+    );
+    assert!(read(&dir, records::UNRESOLVED_OWNERSHIP_FILE).is_none());
+    assert!(driver.tick(&mut host, now + 1).is_err());
+    let record = read(&dir, records::UNRESOLVED_OWNERSHIP_FILE).expect("the refusal is recorded");
+    assert_eq!(
+        semantics::reconstructed("unresolved_launch_retains_ownership", &record),
+        Ok(())
+    );
+}
