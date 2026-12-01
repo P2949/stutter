@@ -755,10 +755,19 @@ The audit found that module presence was not integration. Done since:
   covered by receipts; provenance kept on abort; the required action's pressure control reserved from the start.
 - Reports: feature states apart; export staged, exact, atomic, numeric identifiers redacted.
 
-Not done: campaign-run launch cancellation, unresolved-ownership, focus and worker-denial faults and their time
-reservation; session definition generation and Steam routing, ACK sequence reconstruction, loaded-scene contract;
-bounded retry under new attempt identities; source-timestamp action epochs; evidence-byte reservation; per-value and
-per-build feature children; allowlisted export schema; the composed acceptance campaign.
+Done in the closure pass after this list: bounded retry under new attempt identities (interrupted tries kept as
+`NNNN.tryK.json`); source-timestamp action epochs; evidence bytes held back for undecided mandatory attempts at the
+observed cost per attempt, and the final bundle asking the cap for room; an allowlisted export; launch-cancellation and
+unresolved-ownership records written by the driver when those events happen; the bystander fault record cross-checked
+against the worker's own history; a failed attempt's action shown restored by the worker's own records; independent replay
+of a qualified diagnosis study from its archived windows (it could not be confirmed before); and composed campaigns
+through the production driver for oracle +/-, a lost source, an interruption with retry, and one campaign holding every
+stage.
+
+Not done: session definition generation and Steam routing, ACK sequence reconstruction and the loaded-scene contract
+(all behind the missing loaded-scene witness); focus-interruption and worker-denial probes (not required classes);
+verifying the exact upscaler algorithm or quality mode in the game; one value or mode per native factor per campaign is
+by design. Every gate remains unaccepted: none has been shown by a real campaign.
 
 **The long work unit has no loaded-scene witness (Audit 24, section 4).** Nothing independent of the input shows that
 the game loaded the named save or moved along the route; a file hash and acknowledged keys show neither. The resident
