@@ -59,6 +59,9 @@ fn states(row: &Value, reason: &str, selection_only: bool) -> Value {
     })
 }
 
+/// What a redacted copy may still name: a closed list, so an unknown local name refuses the copy.
+#[path = "final_bundle_allowlist.rs"]
+pub(super) mod allowlist;
 /// The final report's seven questions, answered beside the summary.
 #[path = "final_bundle_answers.rs"]
 pub(super) mod answers;

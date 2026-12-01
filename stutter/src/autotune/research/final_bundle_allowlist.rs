@@ -1,0 +1,84 @@
+//! What a redacted copy may still name (PLAN 5, report gate). Redaction replaces what is known to be private; this is
+//! the other half, a closed list of what may remain, so an unknown kind of local name refuses the copy instead of
+//! leaving it. An absolute path may only lie under a system root that names no user, and a key of a JSON object is a
+//! plain schema word, never data.
+
+use serde_json::Value;
+
+/// The first component of the absolute paths a copy may keep: the Nix store and kernel interfaces name no one.
+const SYSTEM_ROOTS: [&str; 7] = ["nix", "proc", "sys", "dev", "usr", "etc", "run"];
+
+/// A path starts after whitespace, a quote, `=`, `(` or `[`, so a URL's slashes and `a/b` are not paths.
+fn starts_path(before: Option<char>) -> bool {
+    before.is_none_or(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '=' | '(' | '['))
+}
+
+/// Whether `text` holds an absolute path outside the system roots.
+pub fn unlisted_path(text: &str) -> bool {
+    text.char_indices().any(|(at, c)| {
+        if c != '/' || !starts_path(text[..at].chars().next_back()) {
+            return false;
+        }
+        let rest = &text[at + 1..];
+        let first = rest
+            .split(|c: char| c == '/' || super::export::ends_path(c))
+            .next()
+            .unwrap_or("");
+        // A bare slash, a placeholder such as `/<HOME>` or a lone `/` is not a place on this machine.
+        !first.is_empty()
+            && first.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && !SYSTEM_ROOTS.contains(&first)
+            && !(first.len() <= 1)
+    })
+}
+
+/// Whether every object key in `value` is a plain schema word.
+pub fn keys_are_words(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.iter().all(|(key, item)| {
+            !key.is_empty()
+                && key.len() <= 64
+                && key.bytes().all(|b| {
+                    b.is_ascii_alphanumeric()
+                        || matches!(b, b'_' | b'-' | b'.' | b':' | b'<' | b'>')
+                })
+                && keys_are_words(item)
+        }),
+        Value::Array(items) => items.iter().all(keys_are_words),
+        _ => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_system_roots_may_remain_as_absolute_paths() {
+        for kept in [
+            "ran /nix/store/abc-proton/files ok",
+            "\"/proc/self/stat\"",
+            "https://example.org/a/b and/or 3/4 N/A",
+            "<HOME>/summary.json /<HOME>",
+        ] {
+            assert!(!unlisted_path(kept), "{kept}");
+        }
+        for refused in [
+            "\"/mnt/games/steam/steamapps\"",
+            "path=/srv/data/x",
+            "(/opt/private/tool)",
+            "/data",
+        ] {
+            assert!(unlisted_path(refused), "{refused}");
+        }
+    }
+
+    #[test]
+    fn keys_are_schema_words_not_data() {
+        assert!(keys_are_words(&serde_json::json!({"a_b": [{"c-d": 1}]})));
+        assert!(!keys_are_words(&serde_json::json!({"x": {"/home/me": 1}})));
+        assert!(!keys_are_words(
+            &serde_json::json!({"76561198000000001 played": 1})
+        ));
+    }
+}

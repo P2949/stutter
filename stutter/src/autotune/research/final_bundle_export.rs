@@ -85,7 +85,7 @@ fn words<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = usize> + 'a {
 }
 
 /// A path ends where a quote, space or closing bracket does.
-fn ends_path(c: char) -> bool {
+pub(super) fn ends_path(c: char) -> bool {
     c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ')' | ']' | '}' | ',' | ';')
 }
 
@@ -222,6 +222,9 @@ pub fn findings(text: &str, local: &Local) -> BTreeSet<&'static str> {
     if !steam_ids(text).is_empty() {
         found.insert("Steam account number");
     }
+    if super::allowlist::unlisted_path(text) {
+        found.insert("path outside the system roots");
+    }
     found
 }
 
@@ -251,7 +254,13 @@ pub fn build(
             refused.push(json!({ "file": name, "found": ["unreadable content"] }));
             continue;
         };
-        let found = findings(&String::from_utf8_lossy(&copy), local);
+        let mut found = findings(&String::from_utf8_lossy(&copy), local);
+        if name.ends_with(".json")
+            && serde_json::from_slice::<Value>(&copy)
+                .is_ok_and(|value| !super::allowlist::keys_are_words(&value))
+        {
+            found.insert("a key that is not a schema word");
+        }
         if found.is_empty() {
             out.push(((*name).to_owned(), copy));
         } else {
