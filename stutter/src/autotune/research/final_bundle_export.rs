@@ -29,6 +29,24 @@ const REPLACED_KEYS: [(&str, &str); 5] = [
     ("authorization", "<SECRET>"),
 ];
 
+/// Keys whose numbers identify this machine's processes, users and sessions.
+const NUMERIC_IDENTIFIERS: [&str; 14] = [
+    "uid",
+    "gid",
+    "pid",
+    "tid",
+    "ppid",
+    "start_ticks",
+    "starttime_ticks",
+    "helper_pid",
+    "helper_start_ticks",
+    "steam_pid",
+    "steam_start_ticks",
+    "webhelper_pid",
+    "webhelper_start_ticks",
+    "bystander_pid",
+];
+
 /// The local names that must not appear.
 #[derive(Clone, Debug, Default)]
 pub struct Local {
@@ -162,6 +180,10 @@ fn redact_value(value: &mut Value, local: &Local) {
         Value::Object(map) => {
             for (key, item) in map.iter_mut() {
                 let lower = key.to_ascii_lowercase();
+                if item.is_number() && NUMERIC_IDENTIFIERS.iter().any(|name| lower == *name) {
+                    *item = "<ID>".into();
+                    continue;
+                }
                 let held = !item.is_null() && !item.is_number() && !item.is_boolean();
                 if held && SECRET_KEYS.iter().any(|secret| lower.contains(secret)) {
                     *item = "<SECRET>".into();
@@ -247,7 +269,7 @@ pub fn build(
         "schema": 1,
         "files": out.iter().map(|(name, _)| name).collect::<Vec<_>>(),
         "placeholders": ["<HOME>", "<RUNTIME>", "<TMP>", "<USER>", "<HOST>", "<EMAIL>", "<STEAMID>", "<BOOT>",
-                         "<SESSION>", "<COMMAND>", "<SECRET>"],
+                         "<SESSION>", "<COMMAND>", "<SECRET>", "<ID>"],
         "private": "not for publication without a further review",
     });
     out.push((
@@ -258,10 +280,41 @@ pub fn build(
     Ok(out)
 }
 
-/// Whether a written copy is what its own sums say and still holds nothing it must not.
+/// The names a directory holds.
+fn entries(dir: &File) -> anyhow::Result<BTreeSet<String>> {
+    use std::os::fd::AsRawFd;
+    std::fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))?
+        .map(|entry| {
+            entry?
+                .file_name()
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("a name that is not text"))
+        })
+        .collect()
+}
+
+/// Whether a written copy is exactly the files its sums and index list, each what the sums say and holding nothing it
+/// must not. A missing, extra or stale file refuses it.
 pub fn verify(copy: &File, uid: u32, local: &Local) -> anyhow::Result<()> {
     let sums = String::from_utf8(read_private(copy, SUMS, uid)?)?;
     anyhow::ensure!(!sums.is_empty(), "the copy lists no files");
+    let index: Value = serde_json::from_slice(&read_private(copy, INDEX, uid)?)?;
+    let listed: BTreeSet<String> = index["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|name| name.as_str().map(str::to_owned))
+        .collect();
+    let summed: BTreeSet<String> = sums
+        .lines()
+        .filter_map(|line| line.split_once("  ").map(|(_, name)| name.to_owned()))
+        .collect();
+    let mut expected = summed.clone();
+    expected.extend([INDEX.to_owned(), SUMS.to_owned()]);
+    anyhow::ensure!(
+        listed == summed && entries(copy)? == expected,
+        "the copy does not hold exactly the files it lists"
+    );
     for line in sums.lines() {
         let (digest, name) = line
             .split_once("  ")
@@ -285,13 +338,8 @@ fn write(
     files: &[(&'static str, Vec<u8>)],
     local: &Local,
 ) -> anyhow::Result<()> {
+    use std::os::fd::AsRawFd;
     let name = bundle.replacen("bundle-", "export-", 1);
-    match crate::syscall::mkdir_private_at(dir.as_fd(), &name) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error.into()),
-    }
-    let copy = File::from(crate::syscall::openat_dir_nofollow(dir.as_fd(), &name)?);
     let (written, refused) = match build(files, local) {
         Ok(written) => (written, false),
         Err(why) => (
@@ -299,19 +347,51 @@ fn write(
             true,
         ),
     };
-    for (file, bytes) in &written {
-        if let Err(error) = write_new(&copy, file, bytes) {
-            let exists = error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists);
-            anyhow::ensure!(exists, "{error:#}");
+    let uid = crate::syscall::geteuid();
+    // Published whole or not at all: written and checked under a name of its own, then renamed into place.
+    let published = crate::syscall::openat_dir_nofollow(dir.as_fd(), &name)
+        .map(File::from)
+        .ok();
+    if let Some(copy) = published {
+        // An earlier publication stands only if it is exactly this one.
+        anyhow::ensure!(
+            entries(&copy)? == written.iter().map(|(file, _)| file.clone()).collect()
+                && written
+                    .iter()
+                    .all(|(file, bytes)| read_private(&copy, file, uid)
+                        .is_ok_and(|found| found == *bytes)),
+            "an earlier copy at {name} is not this one"
+        );
+    } else {
+        let staging = format!("{name}.partial-{}", std::process::id());
+        crate::syscall::mkdir_private_at(dir.as_fd(), &staging)?;
+        let copy = File::from(crate::syscall::openat_dir_nofollow(dir.as_fd(), &staging)?);
+        let outcome = written
+            .iter()
+            .try_for_each(|(file, bytes)| write_new(&copy, file, bytes))
+            .and_then(|()| {
+                if refused {
+                    Ok(())
+                } else {
+                    verify(&copy, uid, local)
+                }
+            })
+            .and_then(|()| {
+                let base = format!("/proc/self/fd/{}", dir.as_raw_fd());
+                std::fs::rename(format!("{base}/{staging}"), format!("{base}/{name}"))
+                    .map_err(anyhow::Error::from)
+            });
+        if outcome.is_err() {
+            let _ = std::fs::remove_dir_all(format!("/proc/self/fd/{}/{staging}", dir.as_raw_fd()));
         }
+        outcome?;
+        dir.sync_all()?;
     }
     anyhow::ensure!(
         !refused,
         "the redacted copy was refused; see {name}/{REFUSED}"
     );
-    verify(&copy, crate::syscall::geteuid(), local)
+    Ok(())
 }
 
 /// Write the copy beside the bundle, handing the bundle's name back. A copy that cannot be made safely does not undo

@@ -40,7 +40,7 @@ fn private_things_are_replaced_and_provenance_is_kept() {
 fn a_copy_replaces_secrets_and_identities_by_key_and_verifies() {
     let report = json!({
         "boot_id": "0f3c", "session_id": "s-1", "argv": ["steam", "-x"], "rollback_token": { "k": "v" },
-        "tokens": 0, "path": "/home/playerone/a/b.txt", "sha256": "ab12"
+        "tokens": 0, "path": "/home/playerone/a/b.txt", "sha256": "ab12", "pid": 4321, "uid": 1000, "frames": 4321
     });
     let files = vec![
         ("report.json", serde_json::to_vec(&report).unwrap()),
@@ -58,6 +58,10 @@ fn a_copy_replaces_secrets_and_identities_by_key_and_verifies() {
     assert_eq!(redacted["tokens"], 0);
     assert_eq!(redacted["path"], "<HOME>/b.txt");
     assert_eq!(redacted["sha256"], "ab12");
+    // Process and user numbers identify this machine; a measurement is not an identifier.
+    assert_eq!(redacted["pid"], "<ID>");
+    assert_eq!(redacted["uid"], "<ID>");
+    assert_eq!(redacted["frames"], 4321);
 
     // Written beside the bundle it verifies; an altered copy does not.
     use std::os::unix::fs::PermissionsExt;
@@ -69,8 +73,18 @@ fn a_copy_replaces_secrets_and_identities_by_key_and_verifies() {
     let copy = File::open(&path).unwrap();
     let uid = crate::syscall::geteuid();
     verify(&copy, uid, &local()).unwrap();
+    // Published once and whole: no staging directory is left, and publishing again accepts only the same copy.
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+    write(&dir, "bundle-0011223344556677", &files, &local()).unwrap();
+    let extra = path.join("extra.json");
+    std::fs::write(&extra, b"{}").unwrap();
+    assert!(verify(&copy, uid, &local()).is_err(), "an extra file");
+    assert!(write(&dir, "bundle-0011223344556677", &files, &local()).is_err());
+    std::fs::remove_file(&extra).unwrap();
     std::fs::write(path.join("campaign-summary.md"), b"altered").unwrap();
     assert!(verify(&copy, uid, &local()).is_err());
+    std::fs::remove_file(path.join("campaign-summary.md")).unwrap();
+    assert!(verify(&copy, uid, &local()).is_err(), "a missing file");
 }
 
 #[test]
