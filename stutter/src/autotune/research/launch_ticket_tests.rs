@@ -12,6 +12,7 @@ fn fixture() -> (tempfile::TempDir, ResearchIntentV1, AttemptSlot) {
         context_sha256: "f".repeat(64),
         index: 0,
         arm: intent.tools[0].source,
+        attempt: 0,
     };
     (dir, intent, slot)
 }

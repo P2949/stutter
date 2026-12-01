@@ -151,6 +151,7 @@ pub fn build_schedule(intent: &ResearchIntentV1) -> anyhow::Result<Vec<AttemptSl
             context_sha256: context_sha256.clone(),
             index: index as u32,
             arm: arms[slot.arm],
+            attempt: 0,
         })
         .collect())
 }
@@ -227,14 +228,14 @@ impl Driver {
         let digest = self.intent.digest()?;
         let attempt_dir = File::from(crate::syscall::openat_dir_nofollow(
             self.root.as_fd(),
-            &format!("{:04}", adopted.index),
+            &adopted.dir_name(),
         )?);
         let context = super::dispatch_context::read_context(&attempt_dir, self.intent.uid)?;
         anyhow::ensure!(
             context.slot == adopted && context.intent.digest()? == digest,
             "UnsafeToResume: the recovered dispatch context differs from the frozen attempt"
         );
-        let unit = super::user_launcher::launch_unit_name(&digest, adopted.index)?;
+        let unit = super::user_launcher::launch_unit_name(&digest, adopted.index, adopted.attempt)?;
         let super::recovery_gather::RecoveryWitnesses {
             mut unit_state,
             mut unit_invocation,
@@ -333,10 +334,8 @@ impl Driver {
     ) -> anyhow::Result<Step> {
         let outcome = self.bounded_interruption(outcome)?;
         let mut worker_guard: Option<Box<dyn ClaimSettlementGuard>> = None;
-        let guards = match crate::syscall::openat_dir_nofollow(
-            self.root.as_fd(),
-            &format!("{:04}", slot.index),
-        ) {
+        let guards = match crate::syscall::openat_dir_nofollow(self.root.as_fd(), &slot.dir_name())
+        {
             Ok(dir) => {
                 let expected = self.issued_tickets.as_deref().ok_or_else(|| {
                     anyhow::anyhow!("attempt ticket identity requires independent recovery")
@@ -370,9 +369,20 @@ impl Driver {
             Err(error) => return Err(error.into()),
         };
         let record = AttemptRecord { slot, outcome };
-        self.journal.seal(record.clone())?;
+        if record.outcome.is_interruption() {
+            // Within the bound: the try is kept as it was and the slot runs again as a new try.
+            self.journal.seal_try(record.clone())?;
+        } else {
+            self.journal.seal(record.clone())?;
+        }
         if let Some((slot, started, monotonic_start)) = &self.active {
-            attempt_times::record(&self.root, slot.index, *started, *monotonic_start, now);
+            attempt_times::record(
+                &self.root,
+                &slot.dir_name(),
+                *started,
+                *monotonic_start,
+                now,
+            );
         }
         drop(guards);
         drop(worker_guard);
@@ -634,7 +644,7 @@ impl Driver {
                 );
                 let attempt_dir = std::fs::File::from(crate::syscall::openat_dir_nofollow(
                     self.root.as_fd(),
-                    &format!("{:04}", slot.index),
+                    &slot.dir_name(),
                 )?);
                 super::dispatch_context::mark_launch_requested(&attempt_dir)?;
                 host.launch(&slot, &context)

@@ -640,7 +640,7 @@ fn a_restarted_driver_seals_only_a_provably_settled_interrupted_attempt() {
     assert!(recovered.journal.verify().is_err(), "nothing was sealed");
 
     // With a durable sent-and-reconciled launch and every witness settled, it is retired.
-    let unit = launch_unit_name(&intent.digest().unwrap(), adopted.index).unwrap();
+    let unit = launch_unit_name(&intent.digest().unwrap(), adopted.index, adopted.attempt).unwrap();
     let attempt = File::from(
         crate::syscall::openat_dir_nofollow(
             File::from(crate::syscall::open_dir_no_symlinks(&dir.path().join("dispatch")).unwrap())

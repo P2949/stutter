@@ -505,7 +505,7 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             &context.intent,
             &digest,
             self.campaign_dir.as_deref(),
-            slot.index,
+            slot,
         )?;
         let root = File::from(crate::syscall::open_dir_no_symlinks(&self.study_root)?);
         let meta = root.metadata()?;

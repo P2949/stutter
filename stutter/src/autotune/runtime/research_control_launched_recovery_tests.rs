@@ -95,7 +95,7 @@ fn a_restarted_coordinator_retires_only_a_settled_interrupted_attempt_and_blocks
     drop(first);
 
     // The transient launch durably recorded a sent and reconciled request.
-    let unit = launch_unit_name(&digest, 0).unwrap();
+    let unit = launch_unit_name(&digest, 0, 0).unwrap();
     let dispatch = File::from(
         crate::syscall::open_dir_no_symlinks(&study.path().join(&digest[..16]).join("dispatch"))
             .unwrap(),
@@ -294,7 +294,7 @@ mod funnel_campaign {
         let child_intent: ResearchIntentV1 =
             serde_json::from_slice(&std::fs::read(studies[0].join("intent.json")).unwrap())
                 .unwrap();
-        let unit = launch_unit_name(&child_intent.digest().unwrap(), 0).unwrap();
+        let unit = launch_unit_name(&child_intent.digest().unwrap(), 0, 0).unwrap();
         let attempt = File::from(
             crate::syscall::open_dir_no_symlinks(&studies[0].join("dispatch").join("0000"))
                 .unwrap(),

@@ -163,11 +163,14 @@ pub fn prepare_from_host(
 }
 
 /// The unique transient unit name for one attempt; recovery derives the same name to bind records.
-pub fn launch_unit_name(intent_digest: &str, index: u32) -> anyhow::Result<String> {
+pub fn launch_unit_name(intent_digest: &str, index: u32, attempt: u8) -> anyhow::Result<String> {
     let prefix = intent_digest
         .get(..16)
         .ok_or_else(|| anyhow::anyhow!("invalid intent digest"))?;
-    Ok(format!("stutter-research-{prefix}-{index:04}.service"))
+    Ok(match attempt {
+        0 => format!("stutter-research-{prefix}-{index:04}.service"),
+        attempt => format!("stutter-research-{prefix}-{index:04}r{attempt}.service"),
+    })
 }
 
 /// Encode the only permitted transient command, with no shell or caller-selected arguments.
@@ -228,7 +231,7 @@ pub fn prepare_user_launch(
         runtime_text == format!("/run/user/{}", intent.uid),
         "wrong user runtime directory"
     );
-    let name = launch_unit_name(&digest, slot.index)?;
+    let name = launch_unit_name(&digest, slot.index, slot.attempt)?;
     let mut args = [executable, "-applaunch", "1091500", "--launcher-skip"]
         .map(str::to_owned)
         .to_vec();
@@ -295,6 +298,7 @@ mod tests {
                 context_sha256: "e".repeat(64),
                 index: 0,
                 arm: intent.tools[0].source,
+                attempt: 0,
             };
             let session = VerifiedSessionEnvironment {
                 uid: intent.uid,
@@ -344,6 +348,7 @@ mod tests {
             context_sha256: "e".repeat(64),
             index: 0,
             arm: intent.tools[0].source,
+            attempt: 0,
         };
         let executable =
             VerifiedSteamExecutable(PathBuf::from("/nix/store/fixture-steam/bin/steam"));

@@ -15,10 +15,10 @@ fn uptime_ms() -> Option<u64> {
     Some((seconds * 1_000.0) as u64)
 }
 
-/// Record attempt `index` of the study under `root`, started at `started_unix` and sealed at `sealed_unix`. An attempt
+/// Record the attempt directory `dir` of the study under `root`, started at `started_unix` and sealed at `sealed_unix`. An attempt
 /// that never got a directory (refused before arming) has none to hold it.
-pub fn record(root: &File, index: u32, started_unix: u64, started: Instant, sealed_unix: u64) {
-    let Ok(dir) = crate::syscall::openat_dir_nofollow(root.as_fd(), &format!("{index:04}")) else {
+pub fn record(root: &File, dir: &str, started_unix: u64, started: Instant, sealed_unix: u64) {
+    let Ok(dir) = crate::syscall::openat_dir_nofollow(root.as_fd(), dir) else {
         return;
     };
     let times = json!({
@@ -50,9 +50,9 @@ mod tests {
         std::fs::create_dir(&attempt).unwrap();
         std::fs::set_permissions(&attempt, std::fs::Permissions::from_mode(0o700)).unwrap();
         let dir = File::open(root.path()).unwrap();
-        record(&dir, 3, 100, Instant::now(), 160);
-        record(&dir, 3, 999, Instant::now(), 999);
-        record(&dir, 4, 100, Instant::now(), 160);
+        record(&dir, "0003", 100, Instant::now(), 160);
+        record(&dir, "0003", 999, Instant::now(), 999);
+        record(&dir, "0004", 100, Instant::now(), 160);
         let written: serde_json::Value =
             serde_json::from_slice(&std::fs::read(attempt.join(FILE)).unwrap()).unwrap();
         assert_eq!(

@@ -375,6 +375,7 @@ fn dispatch_port(
         context_sha256: "f".repeat(64),
         index: 3,
         arm: intent.tools[0].source,
+        attempt: 0,
     };
     let mut dir = tmp.path().to_path_buf();
     let parts: Vec<String> = match child {

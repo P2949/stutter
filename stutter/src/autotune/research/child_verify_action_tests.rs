@@ -104,6 +104,7 @@ fn check(receipts: &[serde_json::Value], drop_completion_of: Option<u32>) -> any
             context_sha256: String::new(),
             index,
             arm: ProtonSource::ValveStable,
+            attempt: 0,
         };
         write_evidence(&evidence, &slot, &item).unwrap();
     }

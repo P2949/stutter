@@ -12,6 +12,7 @@ fn record(index: u32, completed: bool) -> AttemptRecord {
             context_sha256: "b".repeat(64),
             index,
             arm: ProtonSource::Ge,
+            attempt: 0,
         },
         outcome: if completed {
             AttemptOutcome::Completed {

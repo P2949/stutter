@@ -14,6 +14,7 @@ fn numbered_attempt_dirs_cannot_be_rearmed_and_the_newest_is_selected() {
         context_sha256: "f".repeat(64),
         index,
         arm: intent.tools[0].source,
+        attempt: 0,
     };
     let spec = || ArmSpec {
         tool_dir: "/t".into(),

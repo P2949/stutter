@@ -334,6 +334,7 @@ mod budget_tests {
             context_sha256: "f".repeat(64),
             index,
             arm: crate::autotune::research::ProtonSource::Ge,
+            attempt: 0,
         };
         write_evidence(&dir, &slot(0), &item(0)).unwrap();
         ensure_evidence_budget(&dir, uid, budget, &item(1)).unwrap();

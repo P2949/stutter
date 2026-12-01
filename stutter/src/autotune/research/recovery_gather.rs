@@ -103,7 +103,11 @@ pub struct CompletionWitness {
 
 impl SettlementWitness for CompletionWitness {
     fn settled(&mut self, dispatch: &File, context: &DispatchContextV1) -> anyhow::Result<bool> {
-        let unit = launch_unit_name(&context.intent.digest()?, context.slot.index)?;
+        let unit = launch_unit_name(
+            &context.intent.digest()?,
+            context.slot.index,
+            context.slot.attempt,
+        )?;
         // Completion is for an attempt that was actually launched. Recovery may conclude that an
         // untouched attempt launched nothing, but an absent or unreconciled transaction here is
         // never completion: it needs a valid sent request with a reconciled outcome.
@@ -343,6 +347,7 @@ mod tests {
             context_sha256: "f".repeat(64),
             index: 0,
             arm: intent.tools[0].source,
+            attempt: 0,
         };
         DispatchContextV1 {
             schema_version: 1,
@@ -362,7 +367,7 @@ mod tests {
     #[test]
     fn completion_needs_a_real_sent_and_reconciled_transaction() {
         let context = context();
-        let unit = launch_unit_name(&context.intent.digest().unwrap(), 0).unwrap();
+        let unit = launch_unit_name(&context.intent.digest().unwrap(), 0, 0).unwrap();
         let everything_settled = || completion_witness(UnitState::Finished, true, 0, true);
         // An empty attempt directory is never completion, however settled the witnesses are.
         let (_empty, dir) = fresh();
@@ -406,7 +411,7 @@ mod tests {
     #[test]
     fn the_completion_witness_settles_only_when_every_independent_source_agrees() {
         let context = context();
-        let unit = launch_unit_name(&context.intent.digest().unwrap(), 0).unwrap();
+        let unit = launch_unit_name(&context.intent.digest().unwrap(), 0, 0).unwrap();
         let (_tmp, dir) = fresh();
         record_phase(&dir, LaunchPhase::Prepared, &unit).unwrap();
         record_phase(&dir, LaunchPhase::Sent, &unit).unwrap();

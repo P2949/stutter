@@ -54,6 +54,7 @@ fn slot() -> AttemptSlot {
         context_sha256: "f".repeat(64),
         index: 3,
         arm: ProtonSource::Ge,
+        attempt: 0,
     }
 }
 

@@ -1,5 +1,15 @@
 use super::{super::session_env::session_environment_matches, *};
 
+fn test_slot(arm: crate::autotune::research::ProtonSource) -> AttemptSlot {
+    AttemptSlot {
+        study_sha256: "e".repeat(64),
+        context_sha256: "f".repeat(64),
+        index: 0,
+        arm,
+        attempt: 0,
+    }
+}
+
 fn unprivileged_launcher_status(status: &str, uid: u32) -> bool {
     super::super::session_env::capability_status(status, uid, true)
 }
@@ -188,12 +198,7 @@ fn launch_refuses_unless_idle_and_free_and_the_command_is_the_one_owned_app() {
         Probe,
     );
     port.proc_root = proc.path().to_path_buf();
-    let slot = AttemptSlot {
-        study_sha256: "e".repeat(64),
-        context_sha256: "f".repeat(64),
-        index: 0,
-        arm: super::super::ProtonSource::Ge,
-    };
+    let slot = test_slot(super::super::ProtonSource::Ge);
     let context = DispatchContextV1 {
         schema_version: 1,
         intent: super::super::tests::intent(),
@@ -258,12 +263,7 @@ fn exited_first_steam_verb_never_completes_an_attempt_with_a_live_second_verb() 
     steam.steam_start_ticks = 40;
     steam.webhelper_pid = 201;
     steam.webhelper_start_ticks = 41;
-    let slot = AttemptSlot {
-        study_sha256: "e".repeat(64),
-        context_sha256: "f".repeat(64),
-        index: 0,
-        arm: intent.tools[0].source,
-    };
+    let slot = test_slot(intent.tools[0].source);
     let spec = ArmSpec {
         tool_dir: "/tools/GE".into(),
         study_compat_data: "/study/compatdata".into(),
@@ -440,12 +440,7 @@ mod transient {
         )
         .unwrap();
         let dir = File::from(crate::syscall::open_dir_no_symlinks(tmp.path()).unwrap());
-        let slot = AttemptSlot {
-            study_sha256: "e".repeat(64),
-            context_sha256: "f".repeat(64),
-            index: 0,
-            arm: super::super::super::ProtonSource::Ge,
-        };
+        let slot = test_slot(super::super::super::ProtonSource::Ge);
         let context = DispatchContextV1 {
             schema_version: 1,
             intent: super::super::super::tests::intent(),
@@ -509,12 +504,7 @@ fn a_port_without_a_transient_launcher_blocks_instead_of_spawning_steam() {
         vec![],
         Probe,
     );
-    let slot = AttemptSlot {
-        study_sha256: "e".repeat(64),
-        context_sha256: "f".repeat(64),
-        index: 0,
-        arm: super::super::ProtonSource::Ge,
-    };
+    let slot = test_slot(super::super::ProtonSource::Ge);
     let context = DispatchContextV1 {
         schema_version: 1,
         intent: super::super::tests::intent(),
@@ -567,12 +557,7 @@ mod settlement {
         let tmp = tempfile::tempdir().unwrap();
         let dir = File::from(crate::syscall::open_dir_no_symlinks(tmp.path()).unwrap());
         let intent = crate::autotune::research::tests::intent();
-        let slot = AttemptSlot {
-            study_sha256: "e".repeat(64),
-            context_sha256: "f".repeat(64),
-            index: 0,
-            arm: crate::autotune::research::ProtonSource::Ge,
-        };
+        let slot = test_slot(crate::autotune::research::ProtonSource::Ge);
         let context = DispatchContextV1 {
             schema_version: 1,
             intent,

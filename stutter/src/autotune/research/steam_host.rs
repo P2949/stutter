@@ -209,6 +209,7 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
                 context_sha256: String::new(),
                 index: 0,
                 arm: *arm,
+                attempt: 0,
             };
             let tool = self
                 .port

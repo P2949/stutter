@@ -513,11 +513,24 @@ pub fn arm_attempt_in_root(
     spec: ArmSpec,
     window: (u64, u64),
 ) -> anyhow::Result<DispatchContextV1> {
-    let name = format!("{:04}", slot.index);
+    let name = slot.dir_name();
     crate::syscall::mkdir_private_at(root.as_fd(), &name)?;
     let dir = std::fs::File::from(crate::syscall::openat_dir_nofollow(root.as_fd(), &name)?);
     root.sync_all()?;
     arm_attempt(&dir, intent, slot, spec, window)
+}
+
+/// A dispatch directory's order: its slot, then its try (`0007` is the first try, `0007r1` the second).
+fn attempt_order(name: &str) -> Option<(u32, u8)> {
+    let (slot, attempt) = match name.split_once('r') {
+        Some((slot, attempt)) => (
+            slot,
+            attempt.parse::<u8>().ok().filter(|n| (1..=9).contains(n))?,
+        ),
+        None => (name, 0),
+    };
+    (slot.len() == 4 && slot.bytes().all(|b| b.is_ascii_digit()))
+        .then_some((slot.parse().ok()?, attempt))
 }
 
 /// Dispatcher side: the newest attempt directory under the dispatch root.
@@ -530,10 +543,13 @@ pub fn latest_attempt_dir(root: &std::fs::File) -> anyhow::Result<std::fs::File>
             .into_string()
             .map_err(|_| anyhow::anyhow!("non-UTF8 dispatch entry"))?;
         anyhow::ensure!(
-            name.len() == 4 && name.bytes().all(|b| b.is_ascii_digit()),
+            attempt_order(&name).is_some(),
             "unexpected dispatch root entry"
         );
-        if newest.as_ref().is_none_or(|best| name > *best) {
+        if newest
+            .as_ref()
+            .is_none_or(|best| attempt_order(&name) > attempt_order(best))
+        {
             newest = Some(name);
         }
     }
@@ -587,9 +603,9 @@ pub fn attempt_path(
     intent: &super::ResearchIntentV1,
     digest: &str,
     campaign_dir: Option<&str>,
-    index: u32,
+    attempt: &AttemptSlot,
 ) -> anyhow::Result<Vec<String>> {
-    let attempt = format!("{index:04}");
+    let attempt = attempt.dir_name();
     Ok(match &intent.child_study_sha256 {
         None => vec![digest[..16].to_owned(), "dispatch".into(), attempt],
         Some(child) => vec![

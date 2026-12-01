@@ -18,6 +18,7 @@ fn fixture() -> (
         context_sha256: "f".repeat(64),
         index: 0,
         arm: intent.tools[0].source,
+        attempt: 0,
     };
     (dir, file, intent, slot)
 }
@@ -426,4 +427,17 @@ fn a_dispatcher_started_before_the_launch_request_cannot_consume_the_tickets() {
     assert!(call(0).is_err());
     // Started at or after the request: the requested attempt's own invocation.
     call(5_000).expect("an invocation started after the request keeps its tickets");
+}
+
+#[test]
+fn a_retry_directory_orders_after_its_first_try_and_before_the_next_slot() {
+    use super::attempt_order;
+    assert!(attempt_order("0003") < attempt_order("0003r1"));
+    assert!(attempt_order("0003r1") < attempt_order("0003r2"));
+    assert!(attempt_order("0003r2") < attempt_order("0004"));
+    for bad in [
+        "3", "0003r", "0003r0", "0003x1", "0003r10", "r1", "0003r1r1", "000a",
+    ] {
+        assert_eq!(attempt_order(bad), None, "{bad}");
+    }
 }

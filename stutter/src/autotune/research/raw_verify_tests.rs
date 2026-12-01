@@ -98,6 +98,7 @@ fn slot(index: u32) -> crate::autotune::research::journal::AttemptSlot {
         context_sha256: "f".repeat(64),
         index,
         arm: ProtonSource::Ge,
+        attempt: 0,
     }
 }
 

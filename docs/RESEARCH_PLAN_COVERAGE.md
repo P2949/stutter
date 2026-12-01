@@ -684,7 +684,14 @@ A campaign still waiting for a safe window at its deadline is now reported `Bloc
 **Interruptions (1, 6.3), built.** Desktop use and suspend are now a non-terminal `Interrupted` failure: the attempt stays
 a failure and is never data, the study goes on at the next safe window, and the third interruption in a study is
 recorded as the terminal environmental failure. The journal refuses more than two on replay. A study that lost an
-attempt can still end unqualified (its block is incomplete); the lost slot is not rerun, and the bound is per study.
+attempt can still end unqualified (its block is incomplete); the bound is per study.
+
+**Retry with a new attempt identity (Audit 24 5), built.** An interrupted try is sealed unchanged as `NNNN.tryK.json`
+(with its own `NNNN.started` or `NNNN.rK.started` marker) and the same slot runs again as try K+1: its own dispatch
+directory `NNNNrK`, its own launch unit name, and a slot digest that includes the try number. The slot's result seal
+`NNNN.json` stays free for the last try, so the journal is still one result per slot and the first try's seal is never
+replaced. Tries are counted toward the two-interruption bound (the third interruption is the terminal result), not toward
+the sealed-attempt cap, but their time is charged. Recovery adopts an unsealed later try as that try.
 
 Still open: the section 3.2 cases without a study, and the optional present-timing probe.
 

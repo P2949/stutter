@@ -26,6 +26,31 @@ pub struct AttemptSlot {
     pub context_sha256: String,
     pub index: u32,
     pub arm: ProtonSource,
+    /// Which try of the slot this is: zero for the first, and one more for each retry after an interruption. A retry is
+    /// the same slot with a new attempt identity; the interrupted try's seal is kept beside it.
+    #[serde(default, skip_serializing_if = "is_first")]
+    pub attempt: u8,
+}
+
+fn is_first(attempt: &u8) -> bool {
+    *attempt == 0
+}
+
+impl AttemptSlot {
+    /// The name of this try's directory under the dispatch root: the slot's number, and the try's when it is a retry.
+    pub fn dir_name(&self) -> String {
+        match self.attempt {
+            0 => format!("{:04}", self.index),
+            attempt => format!("{:04}r{attempt}", self.index),
+        }
+    }
+
+    fn tried(&self, attempt: u8) -> Self {
+        Self {
+            attempt,
+            ..self.clone()
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,7 +134,8 @@ pub struct ResearchJournal {
     owner_uid: u32,
     schedule: Vec<AttemptSlot>,
     schedule_sha256: String,
-    active: Option<usize>,
+    /// The slot index and try being run.
+    active: Option<(usize, u8)>,
 }
 
 fn digest_ok(s: &str) -> bool {
@@ -165,22 +191,25 @@ impl ResearchJournal {
         let mut journal = Self::open_unverified(dir, owner_uid, schedule)?;
         let mut unsealed = None;
         for index in 0..journal.schedule.len() {
-            let started = journal.entry_exists(&format!("{index:04}.started"))?;
             let sealed = journal.entry_exists(&format!("{index:04}.json"))?;
-            if started && !sealed {
-                anyhow::ensure!(unsealed.is_none(), "more than one unsealed attempt");
-                unsealed = Some(index);
+            for attempt in 0..=super::driver_failure::MAX_INTERRUPTIONS as u8 {
+                let started = journal.entry_exists(&Self::marker(index, attempt))?;
+                let kept = journal.entry_exists(&Self::try_name(index, attempt))?;
+                if started && !sealed && !kept {
+                    anyhow::ensure!(unsealed.is_none(), "more than one unsealed attempt");
+                    unsealed = Some((index, attempt));
+                }
             }
         }
-        let Some(index) = unsealed else {
+        let Some((index, attempt)) = unsealed else {
             journal.scan(false)?;
             return Ok((journal, None));
         };
-        journal.active = Some(index);
+        journal.active = Some((index, attempt));
         // The prefix, the started record and the frozen schedule are validated with the unsealed
         // attempt allowed; a torn or reordered journal fails here.
         journal.scan(true)?;
-        let slot = journal.schedule[index].clone();
+        let slot = journal.schedule[index].tried(attempt);
         Ok((journal, Some(slot)))
     }
 
@@ -247,19 +276,28 @@ impl ResearchJournal {
         self.scan(false)
     }
 
-    /// How many sealed attempts were interruptions, readable while an attempt is still being sealed.
+    /// How many tries were interrupted, readable while an attempt is still being sealed: those kept beside their slots
+    /// and any sealed as a slot's result.
     pub(crate) fn interruptions(&self) -> anyhow::Result<usize> {
-        let sealed = self.scan(true)?;
-        Ok(sealed
-            .iter()
-            .filter(|r| r.outcome.is_interruption())
-            .count())
+        Ok(self.scan_all(true)?.1)
     }
 
-    /// Durably mark the next attempt before any launcher is started.
+    fn marker(index: usize, attempt: u8) -> String {
+        match attempt {
+            0 => format!("{index:04}.started"),
+            attempt => format!("{index:04}.r{attempt}.started"),
+        }
+    }
+
+    fn try_name(index: usize, attempt: u8) -> String {
+        format!("{index:04}.try{attempt}.json")
+    }
+
+    /// Durably mark the next attempt before any launcher is started. A slot whose earlier tries were interrupted is run
+    /// again as a new try of the same slot.
     pub fn start(&mut self) -> anyhow::Result<AttemptSlot> {
         anyhow::ensure!(self.active.is_none(), "attempt already active");
-        let records = self.scan(false)?;
+        let (records, _, tries) = self.scan_all(false)?;
         anyhow::ensure!(
             records
                 .last()
@@ -268,44 +306,73 @@ impl ResearchJournal {
             "terminal failure forbids another attempt"
         );
         let index = records.len();
+        let attempt = tries;
         let slot = self
             .schedule
             .get(index)
             .ok_or_else(|| anyhow::anyhow!("schedule exhausted"))?
-            .clone();
+            .tried(attempt);
         let bytes = serde_json::to_vec(&Started {
             slot: slot.clone(),
             schedule_sha256: self.schedule_sha256.clone(),
         })?;
-        self.create_synced(&format!("{index:04}.started"), &bytes)?;
+        self.create_synced(&Self::marker(index, attempt), &bytes)?;
         self.dir.sync_all()?;
-        self.active = Some(index);
+        self.active = Some((index, attempt));
         Ok(slot)
     }
 
     /// Atomically seal the active attempt without replacing an existing result.
     pub fn seal(&mut self, record: AttemptRecord) -> anyhow::Result<()> {
-        let index = self
+        let (index, attempt) = self
             .active
             .ok_or_else(|| anyhow::anyhow!("no in-process active attempt"))?;
         let records = self.scan(true)?;
         anyhow::ensure!(
-            records.len() == index && record.slot == self.schedule[index],
+            records.len() == index && record.slot == self.schedule[index].tried(attempt),
             "wrong active slot"
         );
         validate_outcome(&record.outcome)?;
+        self.publish(
+            &format!("{index:04}.tmp"),
+            &format!("{index:04}.json"),
+            &record,
+        )?;
+        self.active = None;
+        Ok(())
+    }
+
+    /// Keep an interrupted try beside its slot, sealed and never replaced, so that the slot can be run again as a new
+    /// try. Only an interruption within the bound is kept this way; the slot's own seal stays free for its result.
+    pub fn seal_try(&mut self, record: AttemptRecord) -> anyhow::Result<()> {
+        let (index, attempt) = self
+            .active
+            .ok_or_else(|| anyhow::anyhow!("no in-process active attempt"))?;
+        anyhow::ensure!(
+            record.outcome.is_interruption() && record.slot == self.schedule[index].tried(attempt),
+            "only an interruption of the active try is kept as a try"
+        );
+        anyhow::ensure!(
+            self.scan_all(true)?.1 < super::driver_failure::MAX_INTERRUPTIONS,
+            "more interruptions than a study may go on after"
+        );
+        validate_outcome(&record.outcome)?;
+        let name = Self::try_name(index, attempt);
+        self.publish(&format!("{index:04}.try.tmp"), &name, &record)?;
+        self.active = None;
+        Ok(())
+    }
+
+    fn publish(&self, tmp: &str, name: &str, record: &AttemptRecord) -> anyhow::Result<()> {
         let seal = Seal {
-            record_sha256: stutter_core::hash::sha256_hex(&serde_json::to_vec(&record)?),
-            record,
+            record_sha256: stutter_core::hash::sha256_hex(&serde_json::to_vec(record)?),
+            record: record.clone(),
         };
-        let tmp = format!("{index:04}.tmp");
-        let final_name = format!("{index:04}.json");
-        self.create_synced(&tmp, &serde_json::to_vec(&seal)?)?;
+        self.create_synced(tmp, &serde_json::to_vec(&seal)?)?;
         // Atomic no-replace rename ensures an existing result is never overwritten.
-        crate::syscall::rename_noreplace_at(self.dir.as_fd(), &tmp, &final_name)
+        crate::syscall::rename_noreplace_at(self.dir.as_fd(), tmp, name)
             .map_err(|error| anyhow::anyhow!("cannot publish attempt seal: {error}"))?;
         self.dir.sync_all()?;
-        self.active = None;
         Ok(())
     }
 
@@ -337,50 +404,94 @@ impl ResearchJournal {
     }
 
     fn scan(&self, allow_active: bool) -> anyhow::Result<Vec<AttemptRecord>> {
+        Ok(self.scan_all(allow_active)?.0)
+    }
+
+    /// The sealed results, how many tries were interrupted, and how many tries the next unfinished slot already had.
+    fn scan_all(&self, allow_active: bool) -> anyhow::Result<(Vec<AttemptRecord>, usize, u8)> {
         // Listing through procfs names the already opened descriptor; all actual reads use openat.
         let path = format!("/proc/self/fd/{}", self.dir.as_raw_fd());
         let mut entries = BTreeSet::new();
+        let allowed = self.schedule.len() * 2 + super::driver_failure::MAX_INTERRUPTIONS * 2;
         for entry in std::fs::read_dir(path)? {
             let name = entry?
                 .file_name()
                 .into_string()
                 .map_err(|_| anyhow::anyhow!("non-UTF8 journal entry"))?;
             anyhow::ensure!(
-                entries.insert(name) && entries.len() <= self.schedule.len() * 2,
+                entries.insert(name) && entries.len() <= allowed,
                 "unexpected journal entries"
             );
         }
         let mut records = Vec::new();
-        let mut pending = false;
-        let mut terminal_failure = false;
+        let (mut pending, mut terminal_failure) = (false, false);
+        let (mut interrupted, mut next_tries) = (0usize, 0u8);
         for (index, slot) in self.schedule.iter().enumerate() {
-            let marker = format!("{index:04}.started");
+            // The tries of this slot that were interrupted and kept.
+            let mut tries = 0u8;
+            while entries.remove(&Self::try_name(index, tries)) {
+                anyhow::ensure!(
+                    !terminal_failure && !pending,
+                    "journal is not a schedule prefix"
+                );
+                let marker = Self::marker(index, tries);
+                anyhow::ensure!(
+                    entries.remove(&marker),
+                    "an interrupted try has no start marker"
+                );
+                let started: Started = serde_json::from_slice(&self.read(&marker)?)?;
+                let seal: Seal =
+                    serde_json::from_slice(&self.read(&Self::try_name(index, tries))?)?;
+                validate_outcome(&seal.record.outcome)?;
+                let expected = slot.tried(tries);
+                anyhow::ensure!(
+                    started.slot == expected
+                        && started.schedule_sha256 == self.schedule_sha256
+                        && seal.record.slot == expected
+                        && seal.record.outcome.is_interruption()
+                        && seal.record_sha256
+                            == stutter_core::hash::sha256_hex(&serde_json::to_vec(&seal.record)?),
+                    "interrupted try seal mismatch"
+                );
+                tries += 1;
+                interrupted += 1;
+                anyhow::ensure!(
+                    usize::from(tries) <= super::driver_failure::MAX_INTERRUPTIONS,
+                    "more interruptions than a study may go on after"
+                );
+            }
+            let marker = Self::marker(index, tries);
             let result = format!("{index:04}.json");
             let started = entries.remove(&marker);
             let sealed = entries.remove(&result);
             if !started && !sealed {
                 pending = true;
+                if tries > 0 {
+                    next_tries = tries;
+                }
                 continue;
             }
             anyhow::ensure!(!terminal_failure, "attempt follows a terminal failure");
             anyhow::ensure!(!pending && started, "journal is not a schedule prefix");
             let started: Started = serde_json::from_slice(&self.read(&marker)?)?;
             anyhow::ensure!(
-                &started.slot == slot && started.schedule_sha256 == self.schedule_sha256,
+                started.slot == slot.tried(tries)
+                    && started.schedule_sha256 == self.schedule_sha256,
                 "started slot or frozen schedule mismatch"
             );
             if !sealed {
                 anyhow::ensure!(
-                    allow_active && self.active == Some(index),
+                    allow_active && self.active == Some((index, tries)),
                     "UnsafeToResume: started attempt has no seal"
                 );
                 pending = true;
+                next_tries = tries;
                 continue;
             }
             let seal: Seal = serde_json::from_slice(&self.read(&result)?)?;
             validate_outcome(&seal.record.outcome)?;
             anyhow::ensure!(
-                seal.record.slot == *slot
+                seal.record.slot == slot.tried(tries)
                     && seal.record_sha256
                         == stutter_core::hash::sha256_hex(&serde_json::to_vec(&seal.record)?),
                 "attempt seal mismatch"
@@ -389,302 +500,19 @@ impl ResearchJournal {
             records.push(seal.record);
         }
         anyhow::ensure!(
-            records
-                .iter()
-                .filter(|r: &&AttemptRecord| r.outcome.is_interruption())
-                .count()
+            interrupted
+                + records
+                    .iter()
+                    .filter(|r: &&AttemptRecord| r.outcome.is_interruption())
+                    .count()
                 <= super::driver_failure::MAX_INTERRUPTIONS,
             "more interruptions than a study may go on after"
         );
         anyhow::ensure!(entries.is_empty(), "unknown or temporary journal entry");
-        Ok(records)
+        Ok((records, interrupted, next_tries))
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use std::{
-        fs,
-        os::unix::fs::{PermissionsExt, symlink},
-    };
-
-    use super::*;
-
-    #[test]
-    fn compatibility_is_derived_from_the_recorded_class_and_unresolved_cannot_be_sealed() {
-        use super::super::driver_failure::FailureClass;
-        let failure = |class, code: &str| AttemptOutcome::ClassifiedFailure {
-            class,
-            code: code.into(),
-        };
-        assert_eq!(
-            failure(FailureClass::Incompatible, "OtherDiagnostic").compatibility_failure(),
-            Some("ExitedWithoutNativeResult")
-        );
-        assert_eq!(
-            failure(FailureClass::Integrity, "ExitedWithoutNativeResult").compatibility_failure(),
-            Some("UnqualifiedFailure")
-        );
-        assert_eq!(
-            AttemptOutcome::Failed {
-                code: "ExitedWithoutNativeResult".into()
-            }
-            .compatibility_failure(),
-            Some("UnqualifiedFailure")
-        );
-        assert!(
-            validate_outcome(&failure(FailureClass::OwnershipUnresolved, "Unsettled")).is_err()
-        );
-    }
-
-    fn schedule() -> Vec<AttemptSlot> {
-        [ProtonSource::Ge, ProtonSource::Em]
-            .into_iter()
-            .enumerate()
-            .map(|(index, arm)| AttemptSlot {
-                study_sha256: "a".repeat(64),
-                context_sha256: "b".repeat(64),
-                index: index as u32,
-                arm,
-            })
-            .collect()
-    }
-
-    fn open(path: &std::path::Path) -> anyhow::Result<ResearchJournal> {
-        ResearchJournal::open(
-            crate::syscall::open_dir_nofollow(path)?,
-            crate::syscall::geteuid(),
-            schedule(),
-        )
-    }
-
-    fn private_dir() -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
-        dir
-    }
-
-    fn record(slot: AttemptSlot) -> AttemptRecord {
-        AttemptRecord {
-            slot,
-            outcome: AttemptOutcome::Completed {
-                evidence_sha256: "c".repeat(64),
-            },
-        }
-    }
-
-    #[test]
-    fn terminal_classified_failures_forbid_start_and_forged_later_records() {
-        use super::super::driver_failure::FailureClass;
-        for class in [
-            FailureClass::Environment,
-            FailureClass::Resource,
-            FailureClass::Integrity,
-            FailureClass::Health,
-        ] {
-            let dir = private_dir();
-            let mut journal = open(dir.path()).unwrap();
-            let slot = journal.start().unwrap();
-            journal
-                .seal(AttemptRecord {
-                    slot,
-                    outcome: AttemptOutcome::ClassifiedFailure {
-                        class,
-                        code: "Stopped".into(),
-                    },
-                })
-                .unwrap();
-            assert!(journal.start().is_err());
-            drop(journal);
-            let reopened = open(dir.path()).unwrap();
-            assert_eq!(
-                reopened
-                    .verify()
-                    .unwrap()
-                    .last()
-                    .unwrap()
-                    .outcome
-                    .terminal_failure(),
-                Some(class)
-            );
-        }
-        // A self-consistent pair of seals is still illegal if the first is changed to terminal.
-        let dir = private_dir();
-        let mut journal = open(dir.path()).unwrap();
-        let first = journal.start().unwrap();
-        journal.seal(record(first)).unwrap();
-        let second = journal.start().unwrap();
-        journal.seal(record(second)).unwrap();
-        let path = dir.path().join("0000.json");
-        let mut seal: Seal = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        seal.record.outcome = AttemptOutcome::ClassifiedFailure {
-            class: FailureClass::Integrity,
-            code: "Stopped".into(),
-        };
-        seal.record_sha256 =
-            stutter_core::hash::sha256_hex(&serde_json::to_vec(&seal.record).unwrap());
-        fs::write(path, serde_json::to_vec(&seal).unwrap()).unwrap();
-        assert!(journal.verify().is_err());
-        drop(journal);
-        assert!(open(dir.path()).is_err());
-    }
-
-    #[test]
-    fn sealed_prefix_resumes_and_exclusive_lock_rejects_a_duplicated_descriptor() {
-        let dir = private_dir();
-        let fd = crate::syscall::open_dir_nofollow(dir.path()).unwrap();
-        let duplicate = fd.try_clone().unwrap();
-        let mut journal = ResearchJournal::open(fd, crate::syscall::geteuid(), schedule()).unwrap();
-        assert!(ResearchJournal::open(duplicate, crate::syscall::geteuid(), schedule()).is_err());
-        let first = journal.start().unwrap();
-        assert!(journal.start().is_err());
-        journal.seal(record(first.clone())).unwrap();
-        assert_eq!(journal.verify().unwrap(), vec![record(first)]);
-        drop(journal);
-        let mut resumed = open(dir.path()).unwrap();
-        let second = resumed.start().unwrap();
-        assert_eq!(second.index, 1);
-        resumed.seal(record(second)).unwrap();
-        assert_eq!(resumed.verify().unwrap().len(), 2);
-        assert!(resumed.start().is_err());
-    }
-
-    #[test]
-    fn interrupted_attempt_and_temporary_files_are_never_replayed() {
-        let dir = private_dir();
-        let mut journal = open(dir.path()).unwrap();
-        journal.start().unwrap();
-        drop(journal);
-        assert!(
-            matches!(open(dir.path()), Err(error) if error.to_string().contains("UnsafeToResume"))
-        );
-        let other = private_dir();
-        fs::write(other.path().join("0000.tmp"), b"torn").unwrap();
-        assert!(open(other.path()).is_err());
-    }
-
-    #[test]
-    fn wrong_slot_and_bad_result_cannot_create_a_seal() {
-        let dir = private_dir();
-        let mut journal = open(dir.path()).unwrap();
-        let first = journal.start().unwrap();
-        let mut wrong_slot = record(first.clone());
-        wrong_slot.slot.index = 1;
-        assert!(journal.seal(wrong_slot).is_err());
-        let mut bad_digest = record(first.clone());
-        bad_digest.outcome = AttemptOutcome::Completed {
-            evidence_sha256: "0".into(),
-        };
-        assert!(journal.seal(bad_digest).is_err());
-        assert!(!dir.path().join("0000.json").exists());
-        assert!(!dir.path().join("0000.tmp").exists());
-        journal.seal(record(first)).unwrap();
-        fs::copy(
-            dir.path().join("0000.started"),
-            dir.path().join("0002.started"),
-        )
-        .unwrap();
-        assert!(journal.verify().is_err());
-    }
-
-    #[test]
-    fn altered_seals_wrong_context_and_symlinks_fail_closed() {
-        let dir = private_dir();
-        let mut journal = open(dir.path()).unwrap();
-        let slot = journal.start().unwrap();
-        journal.seal(record(slot)).unwrap();
-        drop(journal);
-        fs::write(dir.path().join("0000.json"), b"{}").unwrap();
-        assert!(open(dir.path()).is_err());
-
-        let dir = private_dir();
-        let mut journal = open(dir.path()).unwrap();
-        let slot = journal.start().unwrap();
-        journal.seal(record(slot)).unwrap();
-        drop(journal);
-        let mut wrong = schedule();
-        for slot in &mut wrong {
-            slot.context_sha256 = "d".repeat(64);
-        }
-        assert!(
-            ResearchJournal::open(
-                crate::syscall::open_dir_nofollow(dir.path()).unwrap(),
-                crate::syscall::geteuid(),
-                wrong
-            )
-            .is_err()
-        );
-        let mut changed_future_arm = schedule();
-        changed_future_arm[1].arm = ProtonSource::ValveExperimental;
-        assert!(
-            ResearchJournal::open(
-                crate::syscall::open_dir_nofollow(dir.path()).unwrap(),
-                crate::syscall::geteuid(),
-                changed_future_arm,
-            )
-            .is_err()
-        );
-
-        let dir = private_dir();
-        symlink("/etc/passwd", dir.path().join("0000.started")).unwrap();
-        assert!(open(dir.path()).is_err());
-        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(open(dir.path()).is_err());
-    }
-
-    fn recovery_open(
-        path: &std::path::Path,
-    ) -> anyhow::Result<(ResearchJournal, Option<AttemptSlot>)> {
-        ResearchJournal::open_for_recovery(
-            crate::syscall::open_dir_nofollow(path)?,
-            crate::syscall::geteuid(),
-            schedule(),
-        )
-    }
-
-    #[test]
-    fn a_restarted_journal_adopts_one_unsealed_attempt_and_seals_it_without_replay() {
-        let dir = private_dir();
-        let mut journal = open(dir.path()).unwrap();
-        let first = journal.start().unwrap();
-        // The controller crashes after the durable start marker: dropping releases the lock.
-        drop(journal);
-        // A normal open still refuses the interrupted attempt.
-        assert!(open(dir.path()).is_err());
-        let (mut journal, adopted) = recovery_open(dir.path()).unwrap();
-        assert_eq!(adopted, Some(first.clone()));
-        journal
-            .seal(AttemptRecord {
-                slot: first,
-                outcome: AttemptOutcome::Failed {
-                    code: "InterruptedBeforeDispatch".into(),
-                },
-            })
-            .unwrap();
-        drop(journal);
-        // After the seal the journal opens normally and the next start is the NEXT slot.
-        let mut journal = open(dir.path()).unwrap();
-        assert_eq!(journal.start().unwrap().index, 1);
-    }
-
-    #[test]
-    fn a_sealed_prefix_has_nothing_to_adopt_and_a_torn_journal_is_refused() {
-        let dir = private_dir();
-        let mut journal = open(dir.path()).unwrap();
-        let first = journal.start().unwrap();
-        journal.seal(record(first)).unwrap();
-        drop(journal);
-        let (_journal, adopted) = recovery_open(dir.path()).unwrap();
-        assert_eq!(adopted, None);
-        drop(_journal);
-
-        // Two started-but-unsealed attempts can never come from the real driver.
-        let torn = private_dir();
-        for name in ["0000.started", "0001.started"] {
-            let path = torn.path().join(name);
-            fs::write(&path, b"{}").unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        }
-        assert!(recovery_open(torn.path()).is_err());
-    }
-}
+#[path = "journal_tests.rs"]
+mod tests;

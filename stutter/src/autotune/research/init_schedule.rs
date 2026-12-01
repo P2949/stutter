@@ -27,6 +27,7 @@ pub(super) fn slots(
             context_sha256: context_sha256.clone(),
             index: index as u32,
             arm: *arm,
+            attempt: 0,
         })
         .collect())
 }

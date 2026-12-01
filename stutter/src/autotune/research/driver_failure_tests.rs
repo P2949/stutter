@@ -356,5 +356,8 @@ fn two_interruptions_are_survived_and_the_third_ends_the_study() {
         driver.tick(&mut host, now).unwrap(),
         Step::Stopped(FailureClass::Environment)
     );
-    assert_eq!(driver.records().unwrap().len(), 3);
+    // The two interrupted tries are kept beside slot 0 and only its last try, the terminal one, is its result.
+    let records = driver.records().unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!((records[0].slot.index, records[0].slot.attempt), (0, 2));
 }
