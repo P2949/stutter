@@ -8,6 +8,9 @@ use serde_json::Value;
 
 use super::super::{child_rows, crosswalk, feature_dispositions, result_of, stage_of, studies};
 
+#[path = "final_bundle_ranking.rs"]
+mod ranking;
+
 fn text(value: &Value) -> String {
     match value {
         Value::Null => "unknown".to_owned(),
@@ -175,6 +178,16 @@ fn secondary_figures(out: &mut String, rows: &[Value]) {
     }
     if !any {
         out.push_str("- None recorded.\n");
+    }
+    out.push_str(
+        "\nRanking and multiobjective view, each within one study (descriptive; no global best is named):\n\n",
+    );
+    let before = out.len();
+    for row in rows.iter().filter(|row| row["profile"] != "long") {
+        ranking::describe(out, &label(row), row, qualified(row));
+    }
+    if out.len() == before {
+        out.push_str("- Nothing to rank.\n");
     }
 }
 
