@@ -671,3 +671,26 @@ fn a_runtime_that_changes_within_one_treatment_is_not_one_context() {
     // A slot the schedule does not name has no treatment.
     assert!(!one_runtime_per_build(&swapped, Some(&arms[..3])));
 }
+
+/// A feature switches a backend, so each side has its own runtime; a monitoring study changes nothing of the game and
+/// both sides must have mapped the same one.
+#[test]
+fn only_a_feature_that_changes_the_game_lets_its_sides_map_different_runtimes() {
+    use super::super::ResearchFactor;
+    let mut intent = intent();
+    intent.tools.truncate(1);
+    intent.child_study_sha256 = Some("a".repeat(64));
+    intent.max_attempts = 8;
+    for (factor, sides) in [
+        (ResearchFactor::NtSync, Some(8)),
+        (ResearchFactor::StutterObservation, None),
+    ] {
+        intent.factors = vec![factor];
+        intent.treatment = Some(super::super::TreatmentSpec::Factor(factor));
+        assert_eq!(
+            super::runtime_arms(&intent).unwrap().map(|arms| arms.len()),
+            sides,
+            "{factor:?}"
+        );
+    }
+}

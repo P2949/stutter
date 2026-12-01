@@ -620,17 +620,26 @@ fn one_runtime_per_build(
     })
 }
 
+/// The treatment of each slot whose sides may map different runtimes: only a feature that switches something of the game.
+/// A monitoring study changes nothing of the game, so both its sides must have mapped one runtime.
+fn runtime_arms(intent: &ResearchIntentV1) -> Result<Option<Vec<super::Treatment>>, ()> {
+    match intent.treatment {
+        Some(super::TreatmentSpec::Factor(super::ResearchFactor::StutterObservation)) => Ok(None),
+        Some(super::TreatmentSpec::Factor(_)) => match super::treatment::treatments_of(intent) {
+            Ok(Some(arms)) => Ok(Some(arms)),
+            _ => Err(()),
+        },
+        _ => Ok(None),
+    }
+}
+
 pub(super) fn evidence_context_consistent(
     evidence: &BTreeMap<u32, AttemptEvidenceV1>,
     intent: &ResearchIntentV1,
 ) -> bool {
     let treatment = intent.treatment.as_ref();
-    let arms = match treatment {
-        Some(super::TreatmentSpec::Factor(_)) => match super::treatment::treatments_of(intent) {
-            Ok(Some(arms)) => Some(arms),
-            _ => return false,
-        },
-        _ => None,
+    let Ok(arms) = runtime_arms(intent) else {
+        return false;
     };
     if !one_runtime_per_build(evidence, arms.as_deref()) {
         return false;
