@@ -32,7 +32,7 @@ fn feed(
         })
         .collect();
     let polls = Cell::new(0u32);
-    move |slot, treatment| {
+    move |_, treatment| {
         let Some(case) = six::child().and_then(|study| cases.get(&study).copied()) else {
             return false;
         };
