@@ -58,7 +58,7 @@ pub(crate) fn passing_detail(class: &str) -> Value {
         }
         "wrong_target_refused" => json!({ "fence": "Operator", "target_unchanged": true }),
         "other_process_intact_after_action" => json!({
-            "same_process": true, "actions_applied": 1,
+            "same_process": true, "actions_applied": 1, "bystander_pid": 7, "bystander_start_ticks": 70,
             "before": { "cpus_allowed": "0-3" }, "after": { "cpus_allowed": "0-3" },
         }),
         "launch_cancellation_bounded" => {

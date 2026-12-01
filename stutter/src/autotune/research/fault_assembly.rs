@@ -38,6 +38,38 @@ fn files_in(dir: &Path) -> Vec<std::path::PathBuf> {
     files
 }
 
+/// Whether the worker's own history, archived beside the record, agrees with what the record claims about the bystander: the
+/// worker never issued a transaction for it, and issued at least the applies the record says were made on the game.
+fn worker_history_agrees(class: &str, record: &Value, dir: Option<&Path>) -> bool {
+    if class != "other_process_intact_after_action" {
+        return true;
+    }
+    let detail = &record["detail"];
+    let (Some(dir), Some(pid), Some(ticks), Some(claimed)) = (
+        dir,
+        detail["bystander_pid"].as_u64(),
+        detail["bystander_start_ticks"].as_u64(),
+        detail["actions_applied"].as_u64(),
+    ) else {
+        return false;
+    };
+    let Some(history) = std::fs::read(dir.join(crate::autotune::research::worker_provenance::FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Vec<Value>>(&bytes).ok())
+    else {
+        return false;
+    };
+    let touched = history.iter().any(|entry| {
+        entry["process"]["pid"].as_u64() == Some(pid)
+            && entry["process"]["start_ticks"].as_u64() == Some(ticks)
+    });
+    let applied = history
+        .iter()
+        .filter(|entry| entry["event"] == "applied")
+        .count() as u64;
+    !touched && applied >= claimed
+}
+
 /// The first record of `class` among `files` that passed, for this binary, in the mode its class needs.
 fn passing(
     files: &[std::path::PathBuf],
@@ -55,7 +87,9 @@ fn passing(
             && record["mode"] == name
             && record["outcome"] == "passed"
             && record["binary_sha256"] == binary
-            && (mode == Mode::Fixture || semantics::reconstructed(class, &record).is_ok());
+            && (mode == Mode::Fixture
+                || (semantics::reconstructed(class, &record).is_ok()
+                    && worker_history_agrees(class, &record, path.parent())));
         stands.then(|| {
             let case = FaultCase {
                 class: class.to_owned(),
@@ -165,6 +199,25 @@ mod tests {
             };
             put(&dir, &name, &record);
         }
+        // The worker's own history beside the probes: it applied once, on the game, and never touched the bystander.
+        let history = |process: (u32, u64)| {
+            let mut export = crate::autotune::research::evidence_producers::WorkerExport::default();
+            export.transaction(
+                "tx",
+                "cpu-affinity-profile:g",
+                process,
+                (1_100, 1_101, 1_104),
+            );
+            serde_json::to_vec(export.records()).unwrap()
+        };
+        let archive = study.join(crate::autotune::research::worker_provenance::FILE);
+        // Without the history the bystander record cannot be cross-checked, so there is no matrix.
+        let missing = assemble_from_campaign(root.path(), &campaign, &binary, now).unwrap();
+        assert!(!missing);
+        // A history in which the worker issued a transaction for the bystander contradicts the record.
+        std::fs::write(&archive, history((7, 70))).unwrap();
+        assert!(!assemble_from_campaign(root.path(), &campaign, &binary, now + 2).unwrap());
+        std::fs::write(&archive, history((100, 50))).unwrap();
         assert!(assemble_from_campaign(root.path(), &campaign, &binary, now).unwrap());
         assert_eq!(
             crate::autotune::research::fault_matrix::gate_status(root.path(), &binary, now),

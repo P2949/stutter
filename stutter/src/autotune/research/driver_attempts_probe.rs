@@ -228,7 +228,8 @@ impl DriverStudyAttempts {
             "other_process_intact_after_action",
             same && after.as_ref() == Some(&probe.before),
             json!({ "study": study.study_sha256, "actions_applied": applied,
-                    "bystander_pid": probe.target.pid, "same_process": same,
+                    "bystander_pid": probe.target.pid, "bystander_start_ticks": probe.target.start_ticks,
+                    "same_process": same,
                     "before": { "cpus_allowed": probe.before.0, "cgroup": probe.before.1 },
                     "after": after.map(|(cpus, cgroup)| json!({ "cpus_allowed": cpus, "cgroup": cgroup })) }),
         );
