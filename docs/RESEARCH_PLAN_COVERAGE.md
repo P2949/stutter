@@ -757,3 +757,9 @@ per-build feature children; allowlisted export schema; the composed acceptance c
 the game loaded the named save or moved along the route; a file hash and acknowledged keys show neither. The resident
 controller therefore records every long-profile study `BlockedNoComparableLongWorkUnit`. This makes gate G5 (a real
 supported action) unreachable until such a witness exists. The action machinery stays built and tested with fixtures.
+
+**Production callers (Audit 24, section 7).** With every dead-code allowance removed, the unused items of the research
+and runtime modules are the same as before this audit: superseded designs (`action_bridge`, `action_study`, `join`,
+`prefix_init`, `summary`, funnel helpers), fixtures (`evidence_producers`), small accessors and the unconnected input
+helper. Nothing built for the audit is uncalled. Being called is not being exercised on the host: no gate has been
+accepted by a real campaign.
