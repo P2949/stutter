@@ -643,3 +643,28 @@ plan names them:
 - Section 6.1 and P8's `VK_EXT_present_timing` prototype (optional in P8; its 8.1 group 8 tests follow it).
 
 Not audited line by line: sections 1, 3.1, 4, 5, 8.3 and 10, beyond what earlier passes checked.
+
+## PLAN.md audit, sections 1, 3.1, 4, 8.3 and 10
+
+**Open, important: an interruption ends the campaign.** Section 1 asks that user activity or a second game mid-attempt
+pause the campaign, restore, and retry a bounded number of times at a new quiet window (6.3: at most two, for
+predeclared environmental errors). Today `DesktopInterrupted` is an `Environment` terminal failure: the study fails and
+the campaign stops. The new suspend failure behaves the same. Nothing is unsafe, but a long unattended campaign is
+unlikely to finish. Not changed here because it alters campaign semantics that the offline replay shares: attempt slots
+cannot be rerun, so a retry needs either a new study identity per retry or (smaller) letting the campaign go on to its
+independent studies after at most two such interruptions, the interrupted study staying failed. Either needs the
+operator's choice.
+
+**Open: oracle grading fields (4).** A diagnosis row records the reported causes, abstention and whether an action was
+proposed; the truth file records the injected cause. The other fields the plan requires per case (contradictory or
+unknown evidence, allowed suggestions, forbidden operations, expected abstention, the policy gate, the action's diff and
+restore, other-work guardrails, a holdout id) are not recorded, so "zero forbidden applied operations" is not graded per
+case.
+
+Also open from these sections: typed blockers carry no exact unblock condition (10); a campaign that waits out its
+deadline on an occupied desktop ends as expired, not `BlockedOccupiedSession` (1).
+
+Checked and satisfied: the study directory survives the ephemeral root (8.3); the six arms and the matched CachyOS study
+(3.1); dry activation changes only the research units (8.3).
+
+Section 5's 34 dossiers were closed by earlier passes and not re-audited.
