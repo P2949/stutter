@@ -105,10 +105,15 @@ pub struct SteamAttemptHost<P: SteamPort> {
         super::thermal::ThermalReading,
         super::thermal::ThermalReading,
     )>,
+    /// Whether the machine slept since the attempt was launched.
+    suspend: suspend_watch::SuspendWatch,
 }
 
 #[path = "steam_host_init.rs"]
 mod init;
+/// Whether the machine slept during an attempt.
+#[path = "suspend_watch.rs"]
+pub(crate) mod suspend_watch;
 
 impl<P: SteamPort> SteamAttemptHost<P> {
     /// The study's factors and whether this attempt runs them On. A within-source Off attempt runs
@@ -167,6 +172,7 @@ impl<P: SteamPort> SteamAttemptHost<P> {
             hwmon_root: PathBuf::from("/sys/class/hwmon"),
             stop_hold: None,
             thermal_start: None,
+            suspend: Default::default(),
         }
     }
 }
@@ -276,6 +282,7 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
         self.initializing = context.intent.initialization;
         self.warm_since = None;
         self.tool_dir = Some(tool_dir);
+        self.suspend.arm();
         self.thermal_start = Some((
             super::thermal::read(&self.hwmon_root),
             super::thermal::read_limits(&self.hwmon_root),
@@ -292,6 +299,13 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
         };
         if let Some(outcome) = self.settling.take() {
             return self.after_settlement(outcome);
+        }
+        // A sleep inside the attempt breaks what it measured, however its own monotonic clocks read.
+        if self.suspend.slept() {
+            return self.after_settlement(Progress::Failed {
+                class: super::driver_failure::FailureClass::Environment,
+                code: "SystemSuspendedDuringAttempt".into(),
+            });
         }
         let state = self.port.state();
         let state = if self.initializing {

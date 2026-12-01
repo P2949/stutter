@@ -552,3 +552,43 @@ fn the_game_is_not_stopped_while_an_action_is_held_on_it() {
     assert_eq!(host.abort_step(), StopStep::Settled);
     assert_eq!(host.port.stops, 1);
 }
+
+/// A sleep inside an attempt fails it, though the game then reports a fresh result: what it measured is broken. A
+/// clock that runs evenly changes nothing.
+#[test]
+fn an_attempt_the_machine_slept_through_is_never_sealed() {
+    use super::suspend_watch::SuspendWatch;
+    use crate::daemon::lifecycle::LifecycleClockSample;
+    let watched = |wall_jump_ms: u128| {
+        let mut host = host(vec![
+            GameState::Running,
+            GameState::Result {
+                completion: Box::new(completion()),
+            },
+        ]);
+        let mut reads = 0u128;
+        host.suspend = SuspendWatch::on(Box::new(move || {
+            reads += 1;
+            // The sleep falls between the first poll and the second.
+            let slept = if reads > 2 { wall_jump_ms } else { 0 };
+            LifecycleClockSample {
+                realtime_ms: 1_000_000 + reads * 1_000 + slept,
+                monotonic_ms: reads * 1_000,
+            }
+        }));
+        launch(&mut host);
+        assert_eq!(host.poll(), Progress::Running);
+        (host.poll(), host.port.stops)
+    };
+    let (outcome, _) = watched(0);
+    assert!(matches!(outcome, Progress::Finished { .. }), "{outcome:?}");
+    let (outcome, stops) = watched(600_000);
+    assert_eq!(
+        outcome,
+        Progress::Failed {
+            class: super::super::driver_failure::FailureClass::Environment,
+            code: "SystemSuspendedDuringAttempt".into(),
+        }
+    );
+    assert_eq!(stops, 1, "the game is stopped as for any other end");
+}
