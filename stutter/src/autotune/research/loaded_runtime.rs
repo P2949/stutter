@@ -124,16 +124,13 @@ fn runtime_kind(path: &str) -> (bool, bool, bool) {
     )
 }
 
-/// A graphics DLL a Proton prefix holds in its own Windows directory. Proton and prefix overrides put the translation
-/// layer there, under a path that names no runtime, so it is recognised by its place and name. Part of the file set
-/// that is compared across attempts; it says nothing about which Proton build was mapped.
-fn prefix_graphics(path: &str) -> bool {
+/// A graphics translation DLL by name, wherever it was loaded from. Proton and overrides put the translation layer in
+/// the prefix's Windows directory, the game's folder or wherever a DLL path names, under a path that names no runtime.
+/// Part of the file set that is compared across attempts; it says nothing about which Proton build was mapped.
+fn graphics_override(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
-    let Some((dir, name)) = lower.rsplit_once('/') else {
-        return false;
-    };
-    (dir.ends_with("/drive_c/windows/system32") || dir.ends_with("/drive_c/windows/syswow64"))
-        && matches!(
+    lower.rsplit_once('/').is_some_and(|(_, name)| {
+        matches!(
             name,
             "d3d8.dll"
                 | "d3d9.dll"
@@ -146,6 +143,12 @@ fn prefix_graphics(path: &str) -> bool {
                 | "nvapi64.dll"
                 | "amdxcffx64.dll"
         )
+    })
+}
+
+/// Whether a mapped file is in a prefix's Windows directory: a graphics DLL there counts toward no component.
+fn in_prefix(path: &str) -> bool {
+    path.to_ascii_lowercase().contains("/drive_c/windows/")
 }
 
 /// The content digest of the runtime files `maps` names, `hash` giving the SHA-256 of the file a path and inode name.
@@ -157,7 +160,7 @@ pub fn content_digest(maps: &[u8], hash: impl Fn(&str, &str) -> Option<String>) 
             continue;
         };
         let (wine, vkd3d, dxvk) = runtime_kind(path);
-        if !path.starts_with('/') || !(wine || vkd3d || dxvk || prefix_graphics(path)) {
+        if !path.starts_with('/') || !(wine || vkd3d || dxvk || graphics_override(path)) {
             continue;
         }
         if !files.contains_key(path) {
@@ -187,14 +190,13 @@ pub fn summarize(maps: &[u8]) -> anyhow::Result<LoadedRuntime> {
         if !path.starts_with('/') {
             continue;
         }
-        // A prefix's own graphics DLL is compared, but is not counted as a loaded component or a Proton root.
-        let prefixed = prefix_graphics(path);
-        let (is_wine, is_vkd3d, is_dxvk) = if prefixed {
+        // A graphics DLL that names no runtime is compared, but is not counted as a loaded component or a Proton root.
+        let (is_wine, is_vkd3d, is_dxvk) = if in_prefix(path) && graphics_override(path) {
             (false, false, false)
         } else {
             runtime_kind(path)
         };
-        if !(is_vkd3d || is_dxvk || is_wine || prefixed) {
+        if !(is_vkd3d || is_dxvk || is_wine || graphics_override(path)) {
             continue;
         }
         wine |= is_wine;
@@ -329,6 +331,24 @@ mod tests {
 #[cfg(test)]
 mod content_tests {
     use super::*;
+
+    /// A graphics DLL loaded from a game folder is compared too, and counts toward no component.
+    #[test]
+    fn a_graphics_dll_outside_the_tree_and_the_prefix_is_compared() {
+        let with = |inode: u32| {
+            format!(
+                "a-b r-xp 0 08:01 11 /tools/t/files/lib/wine/ntdll.so\n\
+                 c-d r-xp 0 08:01 {inode} /games/Cyberpunk 2077/bin/x64/DXGI.dll\n"
+            )
+        };
+        let runtime = summarize(with(20).as_bytes()).unwrap();
+        assert_eq!(runtime.mapped_file_count, 2);
+        assert!(!runtime.dxvk_loaded && !runtime.vkd3d_loaded);
+        assert_ne!(
+            runtime.runtime_paths_sha256,
+            summarize(with(21).as_bytes()).unwrap().runtime_paths_sha256
+        );
+    }
 
     /// A graphics DLL swapped in the prefix is another runtime, though its path names none.
     #[test]
