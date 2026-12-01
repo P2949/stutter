@@ -433,20 +433,7 @@ impl Driver {
             "campaign clock moved backward"
         );
         if self.unresolved_launch.is_some() {
-            // The refusal to launch again is itself the fault, as it happened: this driver still owns the unresolved launch.
-            if let Some(index) = self.unresolved_launch {
-                use super::fault_matrix::records::{UNRESOLVED_OWNERSHIP_FILE, put};
-                if let Some(study) = self.study_dir() {
-                    put(
-                        &study,
-                        UNRESOLVED_OWNERSHIP_FILE,
-                        "unresolved_launch_retains_ownership",
-                        self.has_owned_attempt(),
-                        serde_json::json!({ "slot": index, "ownership_retained": self.has_owned_attempt(),
-                        "relaunch_refused": true }),
-                    );
-                }
-            }
+            self.record_unresolved_refusal();
             // Typed, so no caller mistakes a later refusal for an ordinary failure to abort.
             return Err(LaunchUnresolved(
                 "UnsafeToResume: an earlier launch request is unresolved and needs independent reconciliation",

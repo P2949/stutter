@@ -141,6 +141,23 @@ impl Driver {
         );
     }
 
+    /// The refusal to launch again while a launch is unresolved is itself the fault, as it happened: this driver still
+    /// owns the unresolved launch.
+    pub(super) fn record_unresolved_refusal(&self) {
+        use crate::autotune::research::fault_matrix::records::{UNRESOLVED_OWNERSHIP_FILE, put};
+        let (Some(index), Some(study)) = (self.unresolved_launch, self.study_dir()) else {
+            return;
+        };
+        put(
+            &study,
+            UNRESOLVED_OWNERSHIP_FILE,
+            "unresolved_launch_retains_ownership",
+            self.has_owned_attempt(),
+            serde_json::json!({ "slot": index, "ownership_retained": self.has_owned_attempt(),
+                "relaunch_refused": true }),
+        );
+    }
+
     /// The study directory that holds the dispatch root; fault records go beside the dispatch root, never in it, because
     /// the dispatcher refuses a dispatch root that holds anything but attempt directories.
     pub(super) fn study_dir(&self) -> Option<File> {
