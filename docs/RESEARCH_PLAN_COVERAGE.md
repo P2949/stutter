@@ -521,7 +521,10 @@ accepted.
 - Two earlier notes are out of date: the replay requires the controller's reported end with its replayable evidence, and
   the exported receipts carry the washout boundary (`measure_from_unix`). The controller journal's eviction markers
   exist.
-- Still open from earlier passes, as refinements to what is judged rather than missing producers: campaign start and end
-  cursors for the worker export; per-dossier notes on what an inventory reading does not show; cutting a telemetry
-  stretch by source time instead of arrival second; reserving by frozen selected-arm counts with setup time before a
-  launch (the setup time has not been measured); a pooled estimate across pairs.
+- A dossier standing on an inventory reading now says what that reading does not show (`does_not_show`).
+- The pilot reserve already uses the arm count its screens kept. Setup time before a launch is not reserved: it has not
+  been measured, and a guessed constant would only move the bound.
+- A pooled estimate across pairs is not added: the plan asks for none.
+- Still open: campaign start and end cursors for the worker export (rotation and a broken chain are already refused, so
+  they would only make a truncated tail visible), and cutting a telemetry stretch by source time instead of arrival
+  second (it needs a clock correspondence between the source and the controller that no source gives yet).
