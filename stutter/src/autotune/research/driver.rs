@@ -77,6 +77,10 @@ pub enum Step {
     OwnershipUnresolved(&'static str),
 }
 
+/// When each attempt ran, whatever its outcome.
+#[path = "attempt_times.rs"]
+mod attempt_times;
+
 pub struct Driver {
     journal: ResearchJournal,
     intent: ResearchIntentV1,
@@ -347,6 +351,9 @@ impl Driver {
         };
         let record = AttemptRecord { slot, outcome };
         self.journal.seal(record.clone())?;
+        if let Some((slot, started, monotonic_start)) = &self.active {
+            attempt_times::record(&self.root, slot.index, *started, *monotonic_start, now);
+        }
         drop(guards);
         drop(worker_guard);
         if let Some((_, started, monotonic_start)) = &self.active {
