@@ -145,3 +145,73 @@ pub fn matches_windows(
 #[cfg(test)]
 #[path = "planner_observation_tests.rs"]
 mod tests;
+
+/// What a child study's own files describe beside its result, for the final report: the mapped files that told a
+/// feature's treatments apart, and what the planner evaluated, proposed and was denied across the study's resident
+/// windows. `None` when the study recorded neither.
+pub fn described(studies: &std::fs::File, name: &str, uid: u32) -> Option<serde_json::Value> {
+    use std::os::fd::AsFd;
+    let dir = crate::syscall::openat_dir_nofollow(studies.as_fd(), name)
+        .map(std::fs::File::from)
+        .ok()?;
+    let mapped = super::report_store::read_private(&dir, super::feature_proof::FILE, uid)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .and_then(|record| super::feature_proof::mapped_difference(&record));
+    let planner = super::resident_observer::archive::read_array(
+        &dir,
+        super::resident_observer::WINDOWS_FILE,
+        uid,
+    )
+    .ok()
+    .and_then(|windows| planner_totals(windows.as_array()?));
+    let mut out = serde_json::Map::new();
+    if let Some(mapped) = mapped {
+        out.insert("mapped_difference".into(), mapped);
+    }
+    if let Some(planner) = planner {
+        out.insert("planner".into(), planner);
+    }
+    (!out.is_empty()).then(|| out.into())
+}
+
+/// The windows' planner counts summed. A window lacking one of them leaves the whole total unstated.
+fn planner_totals(windows: &[serde_json::Value]) -> Option<serde_json::Value> {
+    let total = |field: &str| {
+        windows.iter().try_fold(0u64, |sum, window| {
+            Some(sum.saturating_add(window[field].as_u64()?))
+        })
+    };
+    (!windows.is_empty()).then_some(())?;
+    Some(serde_json::json!({
+        "windows": windows.len(),
+        "evaluations": total("evaluations")?,
+        "denied_evaluations": total("denied_evaluations")?,
+        "affinity_candidates": total("affinity_candidates")?,
+        "cgroup_candidates": total("cgroup_candidates")?,
+    }))
+}
+
+#[cfg(test)]
+mod totals_tests {
+    use serde_json::json;
+
+    use super::planner_totals;
+
+    #[test]
+    fn planner_counts_are_summed_whole_or_not_stated() {
+        let window = |denied: u64| {
+            json!({ "evaluations": 10, "denied_evaluations": denied,
+                    "affinity_candidates": 1, "cgroup_candidates": 0 })
+        };
+        let totals = planner_totals(&[window(2), window(3)]).unwrap();
+        assert_eq!(totals["evaluations"], 20);
+        assert_eq!(totals["denied_evaluations"], 5);
+        assert_eq!(totals["affinity_candidates"], 2);
+        assert_eq!(planner_totals(&[]), None);
+        assert_eq!(
+            planner_totals(&[window(1), json!({ "evaluations": 1 })]),
+            None
+        );
+    }
+}

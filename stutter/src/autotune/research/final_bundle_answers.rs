@@ -38,6 +38,40 @@ fn arms(row: &Value) -> impl Iterator<Item = &Value> {
         .flatten()
 }
 
+/// One conclusion per scenario, never across them: only a holdout that reproduced its confirmation says anything.
+fn conclusion(out: &mut String, rows: &[Value]) {
+    out.push_str("\n## Conclusion\n\n");
+    let mut any = false;
+    for row in rows
+        .iter()
+        .filter(|row| row["stage"] == "holdout" && qualified(row))
+    {
+        let better: Vec<String> = arms(row)
+            .filter(|arm| arm["numeric_verdict"] == "improved")
+            .map(|arm| text(&arm["source"]))
+            .collect();
+        let line = match row["replication"].as_str() {
+            Some("reproduced") if !better.is_empty() => format!(
+                "best source-qualified configuration: {}, reproduced on its holdout",
+                better.join(", ")
+            ),
+            Some("reproduced") => {
+                "the confirmation reproduced on its holdout and no candidate improved on the control".to_owned()
+            }
+            Some("reproduced_null") => "no useful difference, reproduced on its holdout".to_owned(),
+            _ => continue,
+        };
+        any = true;
+        let _ = writeln!(out, "- {}: {line}.", label(row));
+    }
+    if !any {
+        out.push_str(
+            "- Inconclusive: no confirmed comparison was reproduced on a qualified holdout, so no best configuration is \
+             claimed.\n",
+        );
+    }
+}
+
 fn tools_and_features(out: &mut String, rows: &[Value]) {
     out.push_str("\n## (a) Which tools launched and which features activated\n\n");
     // A tool is shown to have launched by a verified child that measured pairs with it.
@@ -109,6 +143,9 @@ fn scenario_results(out: &mut String, rows: &[Value]) {
     }
 }
 
+/// The dossiers of the tools that can own a scheduling or power decision beside Stutter.
+const OWNER_ROWS: [&str; 6] = ["5.1", "5.2", "5.3", "5.4", "5.5", "5.7"];
+
 fn correlated_layers(out: &mut String, response: &Value) {
     out.push_str(
         "\n## (c) Which layers are correlated with stutters, and what evidence was missing\n\n",
@@ -140,6 +177,23 @@ fn correlated_layers(out: &mut String, response: &Value) {
         }
         None => out.push_str("- The integration crosswalk could not be established.\n"),
     }
+    let owners: Vec<&str> = table["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["observed_disposition"] == "ObservedInCampaign")
+        .filter_map(|row| row["id"].as_str())
+        .filter(|id| OWNER_ROWS.contains(id))
+        .collect();
+    let _ = writeln!(
+        out,
+        "- Competing owners whose state was read: {}. Reading a state does not show that an owner acted.",
+        if owners.is_empty() {
+            "none".to_owned()
+        } else {
+            owners.join(", ")
+        }
+    );
 }
 
 fn operations(out: &mut String, rows: &[Value], planned: &[&Value]) {
@@ -174,9 +228,23 @@ fn operations(out: &mut String, rows: &[Value], planned: &[&Value]) {
     if !any {
         out.push_str("- No applied action or recorded abstention.\n");
     }
+    for row in rows.iter().filter(|row| row["planner"].is_object()) {
+        let planner = &row["planner"];
+        let _ = writeln!(
+            out,
+            "- {}: the planner evaluated {} times over {} windows, proposed {} affinity and {} cgroup candidates, and was \
+             denied {} times.",
+            label(row),
+            text(&planner["evaluations"]),
+            text(&planner["windows"]),
+            text(&planner["affinity_candidates"]),
+            text(&planner["cgroup_candidates"]),
+            text(&planner["denied_evaluations"]),
+        );
+    }
     out.push_str(
-        "- Candidates the planner evaluated or was denied are counted in each study's resident windows, not here. \
-         Worker transactions are checked against these receipts at verification.\n",
+        "- A study with no planner line recorded no counts: they are unknown, not zero. Worker transactions are checked \
+         against these receipts at verification.\n",
     );
 }
 
@@ -295,6 +363,7 @@ pub(in super::super) fn section(response: &Value) -> String {
     let rows = child_rows(response, true);
     let planned = studies(response);
     let mut out = String::new();
+    conclusion(&mut out, &rows);
     tools_and_features(&mut out, &rows);
     scenario_results(&mut out, &rows);
     correlated_layers(&mut out, response);

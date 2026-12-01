@@ -70,3 +70,41 @@ fn only_qualified_comparisons_are_results_and_actions_carry_their_transactions()
     assert!(text.contains("Restoration is verified"), "{text}");
     assert!(text.contains("decided to keep: 1."), "{text}");
 }
+
+/// A scenario is concluded only from a holdout that reproduced its confirmation; planner counts and denials are stated
+/// where a study recorded them.
+#[test]
+fn the_conclusion_stands_on_reproduced_holdouts_and_denials_are_listed() {
+    let holdout = |study: &str, replication: &str, verdict: &str| {
+        json!({ "study": study, "reconstruction": true, "replication": replication,
+                "report": { "arms": [ { "source": "ge", "pairs": 8, "numeric_verdict": verdict } ] } })
+    };
+    let planned = |digest: &str, profile: &str| {
+        json!({ "study_sha256": digest, "profile": profile, "stage": {"stage": "holdout"},
+                "result": "qualified", "reason": "" })
+    };
+    let mut denied = holdout("dddd", "contradicted", "improved");
+    denied["described"] = json!({ "planner": { "windows": 2, "evaluations": 40, "denied_evaluations": 7,
+                                               "affinity_candidates": 3, "cgroup_candidates": 0 } });
+    let response = json!({
+        "child_studies": [ planned("aaaa", "cpu"), planned("bbbb", "gpu"), planned("dddd", "long") ],
+        "child_reports": { "missing": [], "children": [
+            holdout("aaaa", "reproduced", "improved"),
+            holdout("bbbb", "reproduced_null", "no_useful_effect"),
+            denied,
+        ] }
+    });
+    let text = section(&response);
+    assert!(
+        text.contains("cpu holdout (aaaa): best source-qualified configuration: ge"),
+        "{text}"
+    );
+    assert!(
+        text.contains("gpu holdout (bbbb): no useful difference"),
+        "{text}"
+    );
+    assert!(!text.contains("long holdout (dddd): best"), "{text}");
+    assert!(text.contains("evaluated 40 times over 2 windows"), "{text}");
+    assert!(text.contains("denied 7 times"), "{text}");
+    assert!(section(&json!({})).contains("Inconclusive: no confirmed comparison"));
+}
