@@ -198,39 +198,6 @@ impl DriverStudyAttempts {
         }
     }
 
-    /// During a feature study, once per attempt: does the factor's treatment (on or off) show in the
-    /// sighted game process's own environment? Observation only; an unreadable process records nothing.
-    fn observe_feature(&mut self, study: &ChildStudy, now: u64) {
-        let Stage::Feature(factor) = study.stage else {
-            return;
-        };
-        let (Some(source), Some(target)) = (self.feature_source, self.host.game_process()) else {
-            return;
-        };
-        let (Some(treatment), Some(index)) =
-            (self.host.attempt_treatment(), self.host.attempt_index())
-        else {
-            return;
-        };
-        // The backend's modules load after the process appears: the witness is merged over the whole attempt, read at
-        // most every few seconds, so a backend that shows at any point counts and one that never shows does not.
-        let key = (target.pid, target.start_ticks, target.uid);
-        self.merge_witness(factor, index, treatment, key, now);
-        if self.feature_observed.contains_key(&index) {
-            return;
-        }
-        let Some(environ) = (self.environ_of)(u32::from(target.pid)) else {
-            return;
-        };
-        let reached = super::features::treatment_effective(
-            &environ,
-            source,
-            factor,
-            treatment == super::Treatment::On,
-        );
-        self.feature_observed.insert(index, (treatment, reached));
-    }
-
     /// Record what a finished child spent of the campaign's active-time and evidence budgets.
     fn record_budget(&self, study: &ChildStudy, driver: &Driver) -> anyhow::Result<()> {
         let studies = open_dir(&self.campaign, STUDIES_DIR)?;
@@ -424,13 +391,24 @@ impl DriverStudyAttempts {
         self.seal_resident_observation(&study_dir, &windows, &evidence)?;
         self.seal_planner_observation(study, &study_dir, &windows, &evidence)?;
         self.archive_provenance(study, &study_dir, &evidence)?;
-        let activation = self.feature_activation(study, u32::try_from(report.attempts_completed)?);
-        let functional = self.feature_functional(study, &evidence);
+        let native = super::native_settings::factor_of(study);
+        let (activation, functional) = match native {
+            Some(factor) => {
+                super::native_settings::judged(factor, &evidence, &applied, driver.intent())
+            }
+            None => (
+                self.feature_activation(study, u32::try_from(report.attempts_completed)?),
+                self.feature_functional(study, &evidence),
+            ),
+        };
         // The game's own report of a factor is not its proof: the kernel witness below is.
         let mut action_not_indicated = false;
         let stage_evidence = match study.stage {
             // The treatment reached the game and the kernel's own witness of its process shows the factor's modelled
             // backend on every On attempt and no Off attempt; a factor whose backend is not modelled stays unproven.
+            Stage::Feature(_) if native.is_some() => {
+                Some(super::native_settings::proven(activation, functional))
+            }
             Stage::Feature(factor) => Some(
                 activation == Some(true)
                     && super::child_judgement::feature_proof_valid(
@@ -632,6 +610,16 @@ impl StudyAttempts for DriverStudyAttempts {
         remaining_attempts: u32,
         fence: &mut dyn FnMut() -> anyhow::Result<()>,
     ) -> anyhow::Result<Option<AttemptsOutcome>> {
+        self.poll_switched(study, remaining_attempts, fence, &mut |_| Ok(()))
+    }
+
+    fn poll_switched(
+        &mut self,
+        study: &ChildStudy,
+        remaining_attempts: u32,
+        fence: &mut dyn FnMut() -> anyhow::Result<()>,
+        switch: &mut dyn FnMut(super::Treatment) -> anyhow::Result<()>,
+    ) -> anyhow::Result<Option<AttemptsOutcome>> {
         if self.pending_end.is_some() {
             // Settled and only awaiting durable accounting: retry that, never the launch machinery.
             return self.persist_end(study);
@@ -640,13 +628,8 @@ impl StudyAttempts for DriverStudyAttempts {
             self.begin(study, remaining_attempts)?;
         }
         let now = self.override_now.take().unwrap_or_else(|| (self.clock)());
-        let own_fence = &mut self.launch_fence;
-        let step = match self.running.as_mut() {
-            Some((_, driver)) => driver.tick_with_launch_fence(self.host.as_mut(), now, || {
-                own_fence()?;
-                fence()
-            })?,
-            None => return Ok(None),
+        let Some(step) = self.tick_switched(now, fence, switch)? else {
+            return Ok(None);
         };
         self.last_step = Some(step.clone());
         self.tick_pressure(study, now, matches!(step, Step::Running(_)));
@@ -692,6 +675,8 @@ mod pressure;
 mod resident;
 #[path = "driver_attempts_stream.rs"]
 mod stream;
+#[path = "driver_attempts_switch.rs"]
+mod switch;
 pub(crate) use persistence::{SETTLE_WINDOW_SECONDS, TimeFacts};
 #[cfg(test)]
 #[path = "driver_attempts_tests.rs"]

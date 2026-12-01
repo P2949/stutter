@@ -48,6 +48,10 @@ pub trait ProfileHook {
     ) -> Result<bool, ProfileFailure> {
         self.apply_study(study)
     }
+    /// Before an attempt of a study that switches a setting: put that attempt's side in place.
+    fn select(&mut self, _treatment: super::Treatment) -> Result<(), &'static str> {
+        Ok(())
+    }
     /// After a crash or restart: put back the settings of any application that was never proven
     /// restored. Run before any study; an `Err` means a profile may still be applied.
     fn recover(&mut self) -> Result<(), &'static str>;
@@ -63,6 +67,9 @@ pub trait ProfileHook {
 impl ProfileHook for Box<dyn ProfileHook + Send> {
     fn applied_digests(&self) -> Vec<String> {
         (**self).applied_digests()
+    }
+    fn select(&mut self, treatment: super::Treatment) -> Result<(), &'static str> {
+        (**self).select(treatment)
     }
     fn apply(&mut self, profile: Profile) -> Result<bool, ProfileFailure> {
         (**self).apply(profile)
@@ -161,6 +168,17 @@ pub trait StudyAttempts {
         _fence: &mut dyn FnMut() -> anyhow::Result<()>,
     ) -> anyhow::Result<Option<AttemptsOutcome>> {
         self.poll(study, budget)
+    }
+    /// As `poll_fenced`, for a study that switches a setting: `switch` puts the next attempt's side in place before it
+    /// is launched. A runner that ignores it leaves the off file, which an on attempt is then refused for.
+    fn poll_switched(
+        &mut self,
+        study: &ChildStudy,
+        budget: u32,
+        fence: &mut dyn FnMut() -> anyhow::Result<()>,
+        _switch: &mut dyn FnMut(super::Treatment) -> anyhow::Result<()>,
+    ) -> anyhow::Result<Option<AttemptsOutcome>> {
+        self.poll_fenced(study, budget, fence)
     }
     /// The attempt has settled and only its durable accounting failed; polling again retries just
     /// that, within a bound. Never true while a game or worker could still be owned.
@@ -518,7 +536,16 @@ impl<P: ProfileHook, A: StudyAttempts> StudyExecutor for HostStudyExecutor<P, A>
         let State::Running { applied } = self.state else {
             return Ok(None);
         };
-        let outcome = match self.attempts.poll_fenced(study, remaining_attempts, fence) {
+        let profiles = &mut self.profiles;
+        let mut switch = |treatment| {
+            profiles
+                .select(treatment)
+                .map_err(|why| anyhow::anyhow!(why))
+        };
+        let polled = self
+            .attempts
+            .poll_switched(study, remaining_attempts, fence, &mut switch);
+        let outcome = match polled {
             Ok(None) => return Ok(None),
             Ok(Some(outcome)) => outcome,
             // A settled child whose accounting could not be written yet owns nothing: keep the

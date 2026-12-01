@@ -60,7 +60,9 @@ pub fn watched(factor: ResearchFactor) -> Vec<&'static str> {
 /// `BlockedNoFunctionalWitness`, which acceptance still treats as unresolved (eligible but unproven is not tested).
 pub fn unwitnessable(study: &super::child_study::ChildStudy) -> Option<&'static str> {
     match study.stage {
-        super::child_study::Stage::Feature(factor) if backend(factor).is_none() => {
+        super::child_study::Stage::Feature(factor)
+            if backend(factor).is_none() && !super::native_settings::is_native(factor) =>
+        {
             Some("BlockedNoFunctionalWitness")
         }
         _ => None,

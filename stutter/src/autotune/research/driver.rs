@@ -392,6 +392,14 @@ impl Driver {
         Ok(Step::Sealed(record))
     }
 
+    /// The schedule slot a tick would launch if it launches one; `None` while an attempt is already in progress.
+    pub(super) fn upcoming_slot(&self) -> anyhow::Result<Option<usize>> {
+        Ok(match self.active {
+            Some(_) => None,
+            None => Some(self.journal.verify()?.len()),
+        })
+    }
+
     #[cfg(test)]
     pub fn tick(&mut self, host: &mut dyn AttemptHost, now: u64) -> anyhow::Result<Step> {
         self.tick_with_launch_fence(host, now, || Ok(()))

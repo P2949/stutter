@@ -6,17 +6,17 @@
 use ResearchFactor as F;
 use serde_json::{Value, json};
 
-use crate::autotune::research::{ResearchFactor, feature_proof};
+use crate::autotune::research::{ResearchFactor, feature_proof, native_settings};
 
 /// `(test ids, the factor a study of this build switches for it)`; `None`: no study of this build runs the case.
 const CASES: [(&str, Option<ResearchFactor>); 20] = [
     ("CP-W-GE/CA/C3/EM", Some(F::WineWayland)),
     ("CP-VLL-CA/C3", Some(F::Vkd3dLowLatency)),
     ("CP-NTSYNC-GE/CA/C3/EM", Some(F::NtSync)),
-    ("CP-FSR-NATIVE", None),
+    ("CP-FSR-NATIVE", Some(F::NativeUpscaler)),
     ("CP-FSR-GE", Some(F::Fsr4)),
     ("CP-FSR-CA/C3/EM", Some(F::Fsr4)),
-    ("CP-FG-NATIVE", None),
+    ("CP-FG-NATIVE", Some(F::NativeFrameGeneration)),
     ("CP-MLFG-EM", Some(F::FrameGeneration)),
     ("CP-AL2", Some(F::AntiLag2)),
     ("CP-GAMESCOPE", Some(F::Gamescope)),
@@ -35,9 +35,6 @@ const CASES: [(&str, Option<ResearchFactor>); 20] = [
 /// Why this build runs no study of a case that has no factor, so that no row is left merely absent.
 fn why_no_study(cases: &str) -> &'static str {
     match cases {
-        "CP-FSR-NATIVE" | "CP-FG-NATIVE" => {
-            "not built: the game's own setting would have to be switched between attempts of one study"
-        }
         "CP-OBS-OVERHEAD" => {
             "not built: Stutter's own observation would have to be switched off between runs"
         }
@@ -102,6 +99,8 @@ pub(crate) fn matrix(studies: &[&Value]) -> Value {
         .map(|&(cases, factor)| {
             let capability = match factor {
                 None => "NoStudyInThisBuild",
+                // Proven by the settings file of each side and the game's own report, not by a mapped backend.
+                Some(factor) if native_settings::is_native(factor) => "StudyWithGameReport",
                 Some(factor) if feature_proof::backend(factor).is_none() => {
                     "BlockedNoFunctionalWitness"
                 }
@@ -159,7 +158,7 @@ mod tests {
         );
         assert_eq!(row("CP-W-GE/CA/C3/EM")["campaign_studies"], json!([]));
         assert_eq!(row("CP-AL2")["capability"], "BlockedNoFunctionalWitness");
-        assert_eq!(row("CP-FSR-NATIVE")["capability"], "NoStudyInThisBuild");
+        assert_eq!(row("CP-FSR-NATIVE")["capability"], "StudyWithGameReport");
         // Every case without a study says why.
         for row in matrix["rows"].as_array().unwrap() {
             if row["capability"] == "NoStudyInThisBuild" {

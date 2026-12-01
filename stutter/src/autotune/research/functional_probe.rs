@@ -25,8 +25,10 @@ pub enum Functional {
 /// The game-reported value that says the factor is in use, from one result's context.
 fn reported(factor: ResearchFactor, context: &NativeContext) -> Option<Option<i64>> {
     match factor {
-        ResearchFactor::FrameGeneration => Some(context.frame_generation_type),
-        ResearchFactor::Fsr4 => Some(context.upscaling_type),
+        ResearchFactor::FrameGeneration | ResearchFactor::NativeFrameGeneration => {
+            Some(context.frame_generation_type)
+        }
+        ResearchFactor::Fsr4 | ResearchFactor::NativeUpscaler => Some(context.upscaling_type),
         _ => None,
     }
 }
@@ -36,18 +38,26 @@ pub fn probe(
     factor: ResearchFactor,
     attempts: &[(Treatment, Option<&NativeContext>)],
 ) -> Functional {
-    if !matches!(
-        factor,
-        ResearchFactor::FrameGeneration | ResearchFactor::Fsr4
-    ) {
+    let native = super::native_settings::is_native(factor);
+    if !native
+        && !matches!(
+            factor,
+            ResearchFactor::FrameGeneration | ResearchFactor::Fsr4
+        )
+    {
         return Functional::NotObservable;
     }
     let (mut on, mut off) = (0usize, 0usize);
+    let mut selected = None;
     for (treatment, context) in attempts {
         let Some(Some(value)) = context.and_then(|context| reported(factor, context)) else {
             return Functional::Unproven;
         };
         let in_use = value != 0;
+        // A setting study's on side is one setting: two different reported types are not one condition.
+        if native && in_use && *selected.get_or_insert(value) != value {
+            return Functional::Unproven;
+        }
         match (treatment, in_use) {
             (Treatment::On, true) => on += 1,
             (Treatment::Off, false) => off += 1,

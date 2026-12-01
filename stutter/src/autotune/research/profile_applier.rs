@@ -7,6 +7,7 @@
 //! guessed. Nothing here touches Steam's own files or a prefix outside the study.
 
 use std::{
+    borrow::Cow,
     io::Write,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
@@ -23,7 +24,7 @@ pub enum Setting {
     Int(i64),
     /// A list option: the value text and its observed `index` (`None` = never observed).
     Choice {
-        value: &'static str,
+        value: Cow<'static, str>,
         index: Option<u32>,
     },
 }
@@ -87,10 +88,13 @@ pub fn target_resolution(profile: super::child_study::Profile) -> Option<(u32, u
 pub fn cpu_profile() -> ProfileSpec {
     let mut spec = ray_tracing_off();
     spec.name = "cpu_1080p_raster";
-    let choice = |group, name, value| ProfileEdit {
+    let choice = |group, name, value: &'static str| ProfileEdit {
         group,
         name,
-        to: Setting::Choice { value, index: None },
+        to: Setting::Choice {
+            value: Cow::Borrowed(value),
+            index: None,
+        },
     };
     // PLAN CP-CPU: 1080p raster with no frame generation and no upscaler (the settings the arms
     // ship with select an upscaler, which the native result's context would then flag).
@@ -110,10 +114,13 @@ pub fn cpu_profile() -> ProfileSpec {
 pub fn gpu_profile() -> ProfileSpec {
     let mut spec = ray_tracing_off();
     spec.name = "gpu_native_raster";
-    let choice = |group, name, value| ProfileEdit {
+    let choice = |group, name, value: &'static str| ProfileEdit {
         group,
         name,
-        to: Setting::Choice { value, index: None },
+        to: Setting::Choice {
+            value: Cow::Borrowed(value),
+            index: None,
+        },
     };
     spec.edits.extend([
         choice("/video/display", "Resolution", "3440x1440"),
@@ -210,7 +217,7 @@ fn write_edit(root: &mut Value, edit: &Planned) {
             Setting::Bool(value) => option["value"] = Value::Bool(*value),
             Setting::Int(value) => option["value"] = Value::from(*value),
             Setting::Choice { value, index } => {
-                option["value"] = Value::from(*value);
+                option["value"] = Value::from(value.as_ref());
                 option["index"] = index.map_or(Value::Null, Value::from);
             }
         }
@@ -304,151 +311,8 @@ impl StudySettingsFile {
     }
 }
 
-impl StudySettingsFile {
-    /// The durable copy of the original bytes, written before any edit and removed only after a
-    /// proven restore. Its existence means the settings may still be edited.
-    fn snapshot_path(&self) -> PathBuf {
-        let mut name = self
-            .path
-            .file_name()
-            .map(|n| n.to_os_string())
-            .unwrap_or_default();
-        name.push(".stutter-original");
-        self.path.with_file_name(name)
-    }
-
-    /// Durably record the original bytes (private, new, fsynced with its directory).
-    fn write_snapshot(&self, original: &[u8]) -> Result<(), Refusal> {
-        let path = self.snapshot_path();
-        let mut created = false;
-        let result = (|| {
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&path)?;
-            created = true;
-            file.write_all(original)?;
-            file.sync_all()?;
-            std::fs::File::open(path.parent().unwrap_or(Path::new(".")))?.sync_all()
-        })();
-        match result {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                Err(Refusal::RecoveryPending)
-            }
-            Err(_) => {
-                if created {
-                    let _ = std::fs::remove_file(&path);
-                }
-                Err(Refusal::Io)
-            }
-        }
-    }
-
-    /// The durable hash of the bytes this application writes, recorded before the edit: after a crash
-    /// it tells the bytes we wrote from bytes something else wrote.
-    fn marker_path(&self) -> PathBuf {
-        let mut name = self
-            .path
-            .file_name()
-            .map(|n| n.to_os_string())
-            .unwrap_or_default();
-        name.push(".stutter-applied");
-        self.path.with_file_name(name)
-    }
-
-    fn write_marker(&self, applied: &[u8]) -> Result<(), Refusal> {
-        let path = self.marker_path();
-        let result = (|| {
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&path)?;
-            file.write_all(stutter_core::hash::sha256_hex(applied).as_bytes())?;
-            file.sync_all()?;
-            std::fs::File::open(path.parent().unwrap_or(Path::new(".")))?.sync_all()
-        })();
-        result.map_err(|_| Refusal::Io)
-    }
-
-    fn read_marker(&self) -> Option<String> {
-        use std::io::Read;
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(self.marker_path())
-            .ok()?;
-        let meta = file.metadata().ok()?;
-        if !meta.is_file()
-            || meta.uid() != self.owner_uid
-            || meta.nlink() != 1
-            || meta.mode() & 0o077 != 0
-            || meta.len() != 64
-        {
-            return None;
-        }
-        let mut text = String::new();
-        file.take(65).read_to_string(&mut text).ok()?;
-        (text.len() == 64
-            && text
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
-        .then_some(text)
-    }
-
-    fn remove_snapshot(&self) -> Result<(), Refusal> {
-        let path = self.snapshot_path();
-        match std::fs::symlink_metadata(self.marker_path()) {
-            Ok(_) => {
-                if self.read_marker().is_none() {
-                    return Err(Refusal::UnsafeFile);
-                }
-                std::fs::remove_file(self.marker_path()).map_err(|_| Refusal::Io)?;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err(Refusal::Io),
-        }
-        match std::fs::remove_file(&path) {
-            Ok(()) => {}
-            // Already removed by an earlier, proven restore: removing it again is a success.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(_) => return Err(Refusal::Io),
-        }
-        std::fs::File::open(path.parent().unwrap_or(Path::new(".")))
-            .and_then(|dir| dir.sync_all())
-            .map_err(|_| Refusal::Io)
-    }
-
-    fn read_snapshot(&self) -> Result<Option<Vec<u8>>, Refusal> {
-        use std::io::Read;
-        let path = self.snapshot_path();
-        let file = match std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&path)
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err(Refusal::Io),
-        };
-        let meta = file.metadata().map_err(|_| Refusal::Io)?;
-        if !meta.is_file()
-            || meta.uid() != self.owner_uid
-            || meta.nlink() != 1
-            || meta.mode() & 0o077 != 0
-            || meta.len() > MAX_SETTINGS_BYTES
-        {
-            return Err(Refusal::UnsafeFile);
-        }
-        let mut bytes = Vec::new();
-        file.take(MAX_SETTINGS_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| Refusal::Io)?;
-        Ok(Some(bytes))
-    }
-}
+#[path = "profile_applier_snapshot.rs"]
+mod snapshot;
 
 /// Proof that a profile was applied: what to restore and what the applied file must still be.
 #[derive(Debug)]
@@ -456,12 +320,60 @@ pub struct AppliedProfile {
     pub profile: &'static str,
     original: Vec<u8>,
     applied_sha256: String,
+    /// A setting study's two files, off then on; the file on disk is always one of them or the original.
+    variants: Option<Box<[Vec<u8>; 2]>>,
 }
 
 impl AppliedProfile {
     pub fn original_sha256(&self) -> String {
         stutter_core::hash::sha256_hex(&self.original)
     }
+
+    /// The digests a setting study's attempts must run with, off then on.
+    pub fn variant_sha256(&self) -> Option<[String; 2]> {
+        self.variants
+            .as_ref()
+            .map(|files| [&files[0], &files[1]].map(|bytes| stutter_core::hash::sha256_hex(bytes)))
+    }
+
+    fn wrote(&self, sha256: &str) -> bool {
+        sha256 == self.applied_sha256
+            || self
+                .variant_sha256()
+                .is_some_and(|both| both.iter().any(|known| known == sha256))
+    }
+}
+
+/// Put a setting study's off or on file in place, only over one of the two this application prepared, and prove it by
+/// reading it back. Never while the game runs.
+pub fn select_guarded(
+    file: &StudySettingsFile,
+    applied: &AppliedProfile,
+    on: bool,
+    game_running: &dyn Fn() -> bool,
+) -> Result<(), Refusal> {
+    let files = applied.variants.as_ref().ok_or(Refusal::Malformed)?;
+    let wanted = &files[usize::from(on)];
+    if game_running() {
+        return Err(Refusal::GameRunning);
+    }
+    let current = file.read()?;
+    if current != files[0] && current != files[1] {
+        return Err(Refusal::RestoreMismatch);
+    }
+    if current != *wanted {
+        if game_running() {
+            return Err(Refusal::GameRunning);
+        }
+        file.replace(wanted)?;
+    }
+    if file.read()? != *wanted {
+        return Err(Refusal::ReadbackMismatch);
+    }
+    if game_running() {
+        return Err(Refusal::GameRunning);
+    }
+    Ok(())
 }
 
 /// Apply `spec` while the game is not running and verify by reading the file back. A failure is
@@ -480,6 +392,17 @@ pub fn apply_guarded(
     spec: &ProfileSpec,
     game_running: &dyn Fn() -> bool,
 ) -> Result<AppliedProfile, Refusal> {
+    apply_variants_guarded(file, spec, None, game_running)
+}
+
+/// As `apply_guarded`; with `on`, the setting study's second file is prepared and its digest recorded before any edit.
+/// The file left in place is the off one.
+pub fn apply_variants_guarded(
+    file: &StudySettingsFile,
+    spec: &ProfileSpec,
+    on: Option<&ProfileSpec>,
+    game_running: &dyn Fn() -> bool,
+) -> Result<AppliedProfile, Refusal> {
     if game_running() {
         return Err(Refusal::GameRunning);
     }
@@ -488,6 +411,12 @@ pub fn apply_guarded(
     }
     let original = file.read()?;
     let (bytes, planned) = edited(&original, spec)?;
+    // Both sides are planned before anything is written: an unobserved value blocks with nothing changed.
+    let on = on.map(|spec| edited(&original, spec)).transpose()?;
+    let on = on.map(|(bytes, _)| bytes);
+    if on.as_ref() == Some(&bytes) {
+        return Err(Refusal::ReadbackMismatch);
+    }
     // The original is durable before the first edit: a crash from here on is recoverable.
     file.write_snapshot(&original).map_err(|error| {
         if pending_edit(&file.path) && error != Refusal::RecoveryPending {
@@ -496,7 +425,10 @@ pub fn apply_guarded(
             error
         }
     })?;
-    file.write_marker(&bytes)
+    let written: Vec<&[u8]> = std::iter::once(bytes.as_slice())
+        .chain(on.as_deref())
+        .collect();
+    file.write_marker(&written)
         .map_err(|_| Refusal::RestoreUnproven)?;
     if game_running() {
         return Err(Refusal::RestoreUnproven);
@@ -530,6 +462,7 @@ pub fn apply_guarded(
     Ok(AppliedProfile {
         profile: spec.name,
         applied_sha256: stutter_core::hash::sha256_hex(&bytes),
+        variants: on.map(|on| Box::new([bytes, on])),
         original,
     })
 }
@@ -551,7 +484,7 @@ pub fn restore_guarded(
     }
     let current = file.read()?;
     let sha = stutter_core::hash::sha256_hex(&current);
-    if sha != applied.applied_sha256 && sha != applied.original_sha256() {
+    if !applied.wrote(&sha) && sha != applied.original_sha256() {
         return Err(Refusal::RestoreMismatch);
     }
     if sha != applied.original_sha256() {
@@ -644,7 +577,7 @@ pub fn recover_guarded(
         // party since, and overwriting it from a stale snapshot would destroy its changes.
         let ours = file
             .read_marker()
-            .is_some_and(|hash| hash == stutter_core::hash::sha256_hex(&current));
+            .is_some_and(|hashes| hashes.contains(&stutter_core::hash::sha256_hex(&current)));
         if !ours {
             return Err(Refusal::RestoreMismatch);
         }

@@ -32,9 +32,21 @@ pub(super) mod export;
 
 /// A qualified feature child passed `feature_proof_valid` (backend in use, which is not a measured effect) and states
 /// its own comparison beside that note; no other row carries either.
-pub(super) fn annotate(row: &mut Value, child: &Value) {
+pub(super) fn annotate(row: &mut Value, child: &Value, study: Option<&&&Value>) {
     if row["stage"] == "feature" && row["study_result"] == "qualified" && row["problem"].is_null() {
-        row["feature_evidence"] = "BackendWitnessedInUseNotAMeasuredEffect".into();
+        // A game setting study compares two settings of one build: its proof is the game's report, not a backend, and
+        // its effect says nothing about a Proton build.
+        let setting = study.is_some_and(|study| {
+            ["native_upscaler", "native_frame_generation"]
+                .iter()
+                .any(|name| study["stage"].get(name).is_some())
+        });
+        row["feature_evidence"] = if setting {
+            "GameReportedSettingInUseNotAMeasuredEffectAndNotAProtonComparison"
+        } else {
+            "BackendWitnessedInUseNotAMeasuredEffect"
+        }
+        .into();
         row["feature_effect"] = feature_effect(child);
         if let Some(difference) = child.pointer("/described/mapped_difference") {
             row["mapped_difference"] = difference.clone();

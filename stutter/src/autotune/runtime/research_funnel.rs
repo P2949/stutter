@@ -85,8 +85,10 @@ fn profiles(study_dir: &std::path::Path, intent: &ResearchIntentV1) -> Box<dyn P
     // settings now show. A profile is resolved against them; a value never observed keeps it blocked.
     let mapping_dir = study_dir.to_path_buf();
     let uid = intent.uid;
+    let native_values = intent.native_values.clone();
     Box::new(
         FileProfileHook::new(files, production_spec, cyberpunk_running)
+            .with_native_values(native_values)
             .with_unavailable(unavailable)
             .with_arm_map(file_arms, unavailable_arms)
             .with_mapping_loader(Box::new(move |files| {
@@ -164,6 +166,16 @@ impl ProfileHook for RefreshingProfiles {
 
     fn applied_digests(&self) -> Vec<String> {
         self.current.applied_digests()
+    }
+
+    fn select(
+        &mut self,
+        treatment: crate::autotune::research::Treatment,
+    ) -> Result<(), &'static str> {
+        if self.unresolved {
+            return Err("ProfileOwnershipUnresolved");
+        }
+        self.current.select(treatment)
     }
 
     fn restore(&mut self) -> Result<(), &'static str> {

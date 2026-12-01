@@ -6,8 +6,8 @@
 use super::{
     child_study::Profile,
     profile_applier::{
-        AppliedProfile, ProfileSpec, Refusal, StudySettingsFile, apply_guarded, cpu_profile,
-        pending_edit, recover_guarded, restore_guarded,
+        AppliedProfile, ProfileSpec, Refusal, StudySettingsFile, apply_variants_guarded,
+        cpu_profile, pending_edit, recover_guarded, restore_guarded, select_guarded,
     },
     study_executor::{ProfileFailure, ProfileHook},
 };
@@ -43,6 +43,8 @@ pub struct FileProfileHook {
     /// Observed list mappings the profiles are resolved against before they are applied.
     mappings: super::profile_mappings::Mappings,
     mapping_loader: Option<MappingLoader>,
+    /// The campaign's authorized on values for native setting studies.
+    native_values: Vec<super::native_settings::NativeValue>,
 }
 
 impl FileProfileHook {
@@ -62,6 +64,7 @@ impl FileProfileHook {
             applied_digests: Vec::new(),
             mappings: super::profile_mappings::Mappings::default(),
             mapping_loader: None,
+            native_values: Vec::new(),
         }
     }
 
@@ -69,6 +72,12 @@ impl FileProfileHook {
     /// list index is blocked as `BlockedProfileMapping`.
     pub fn with_mappings(mut self, mappings: super::profile_mappings::Mappings) -> Self {
         self.mappings = mappings;
+        self
+    }
+
+    /// The on values a native setting study switches to (the intent's own).
+    pub fn with_native_values(mut self, values: Vec<super::native_settings::NativeValue>) -> Self {
+        self.native_values = values;
         self
     }
 
@@ -107,6 +116,7 @@ impl FileProfileHook {
         &mut self,
         profile: Profile,
         selected: Option<&[super::ProtonSource]>,
+        native: Option<super::ResearchFactor>,
     ) -> Result<bool, ProfileFailure> {
         let Some(spec) = (self.spec_for)(profile)? else {
             return Ok(false);
@@ -163,6 +173,18 @@ impl FileProfileHook {
                 .collect();
             self.mappings = loader(&chosen)?;
         }
+        // A setting study also prepares its on side; without an authorized value there is nothing to switch to.
+        let on = match native {
+            Some(factor) => Some(
+                self.native_values
+                    .iter()
+                    .find(|item| item.factor == factor)
+                    .and_then(|item| super::native_settings::on_spec(&spec, factor, &item.value))
+                    .map(|on| self.mappings.resolve(on))
+                    .ok_or(ProfileFailure::Blocked("BlockedProfileMapping"))?,
+            ),
+            None => None,
+        };
         let spec = self.mappings.resolve(spec);
         for (index, file) in self.files.iter().enumerate() {
             if mapped && !wanted(&self.file_arms[index]) {
@@ -177,7 +199,7 @@ impl FileProfileHook {
                     ProfileFailure::Unrestored("GameRunningDuringApply")
                 });
             }
-            match apply_guarded(file, &spec, &self.game_running) {
+            match apply_variants_guarded(file, &spec, on.as_ref(), &self.game_running) {
                 Ok(applied) => self.applied.push((index, applied)),
                 Err(refusal) => {
                     // Never restore earlier edits while a game may be using these settings. Keep
@@ -199,14 +221,19 @@ impl FileProfileHook {
         // What the games will run with: the digest of every file as the profile left it.
         // One digest per arm or none: an arm whose file cannot be read back is not silently dropped from
         // the record, it fails the application and puts the edits back.
-        let digests: Option<Vec<String>> = self
+        // A setting study records two per arm, off then on.
+        let digests: Option<Vec<Vec<String>>> = self
             .applied
             .iter()
-            .map(|(index, _)| {
-                self.files[*index]
+            .map(|(index, applied)| {
+                let left = self.files[*index]
                     .read()
                     .ok()
-                    .map(|bytes| stutter_core::hash::sha256_hex(&bytes))
+                    .map(|bytes| stutter_core::hash::sha256_hex(&bytes))?;
+                match applied.variant_sha256() {
+                    Some(both) => (both[0] == left).then(|| both.to_vec()),
+                    None => Some(vec![left]),
+                }
             })
             .collect();
         let Some(digests) = digests else {
@@ -216,7 +243,7 @@ impl FileProfileHook {
                 ProfileFailure::Unrestored("RollbackUnproven")
             });
         };
-        self.applied_digests = digests;
+        self.applied_digests = digests.concat();
         Ok(true)
     }
 }
@@ -238,7 +265,7 @@ fn failure(refusal: &Refusal) -> ProfileFailure {
 
 impl ProfileHook for FileProfileHook {
     fn apply(&mut self, profile: Profile) -> Result<bool, ProfileFailure> {
-        self.apply_selected(profile, None)
+        self.apply_selected(profile, None, None)
     }
 
     fn apply_arms(
@@ -246,7 +273,23 @@ impl ProfileHook for FileProfileHook {
         study: &super::child_study::ChildStudy,
         arms: Option<&[super::ProtonSource]>,
     ) -> Result<bool, ProfileFailure> {
-        self.apply_selected(study.profile, arms)
+        self.apply_selected(
+            study.profile,
+            arms,
+            super::native_settings::factor_of(study),
+        )
+    }
+
+    /// Put the next attempt's side of a setting study in place. Only a study that applied both sides has one.
+    fn select(&mut self, treatment: super::Treatment) -> Result<(), &'static str> {
+        let on = treatment == super::Treatment::On;
+        for (index, applied) in &self.applied {
+            if applied.variant_sha256().is_some() {
+                select_guarded(&self.files[*index], applied, on, &self.game_running)
+                    .map_err(|_| "SettingsSwitchUnproven")?;
+            }
+        }
+        Ok(())
     }
 
     fn applied_digests(&self) -> Vec<String> {

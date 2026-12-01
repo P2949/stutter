@@ -927,3 +927,27 @@ funnel builder; the audit path of a root worker is configured by the deployment)
   `IsolatedSeat`; reads the stream record by record and injects only what `decode` accepts through an `Injector` trait; tracks
   every key it holds and, on a clean end, a torn record, a refused event or a failed injection, releases every one and reports
   whether every release was accepted. The `Injector` that registers a virtual keyboard is the one part not in this build.
+
+## The game's own settings as a study (CP-FSR-NATIVE, CP-FG-NATIVE)
+
+Two factors, `native_upscaler` and `native_frame_generation`, switch `ResolutionScaling` or `FrameGeneration` in
+`/graphics/presets` between the attempts of one feature study on one build. They are planned only when the intent lists
+the factor and names the value its on side selects:
+
+    "factors": ["native_upscaler"],
+    "native_values": [{"factor": "native_upscaler", "value": "<the game's own value text>"}]
+
+- **No guessed index.** The on value's list index must have been observed in a settings file (`profile_mappings`). If it
+  never was, the study is `BlockedProfileMapping` and nothing is written.
+- **Crash safety.** Both files are built before the first edit, and the marker records both digests. Recovery restores
+  the original from either one and refuses bytes that neither side wrote. A switch happens only before a launch is armed,
+  never while the game runs, and only over one of the two files.
+- **Proof.** `applied-settings.json` holds the off then the on digest. Every attempt must have run the file of its own
+  side, and the game's result must report the setting off on the off side and one same nonzero type on the on side. The
+  live outcome and the offline replay use the same two checks.
+- **What it does not show.** It compares two graphics settings of one build. It is not evidence about any Proton build,
+  and the final bundle says so beside a qualified row.
+
+The upscaler's on side renders below the output resolution by design, so the resolution check is excused there only.
+Whether selecting the value is enough for the game to turn the feature on has not been tried on the real game; if it is
+not, the study reports the feature as not observed.

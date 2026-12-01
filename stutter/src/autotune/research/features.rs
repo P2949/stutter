@@ -5,7 +5,29 @@
 
 use std::collections::BTreeMap;
 
-use super::{ProtonSource, ResearchFactor, dispatcher::controlled};
+use serde::{Deserialize, Serialize};
+
+use super::{ProtonSource, dispatcher::controlled};
+
+/// One feature a study may switch off and on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResearchFactor {
+    WineWayland,
+    Vkd3dLowLatency,
+    NtSync,
+    Fsr4,
+    FrameGeneration,
+    AntiLag2,
+    Gamescope,
+    AudioBackend,
+    InputBackend,
+    Hdr,
+    /// The game's own upscaler setting, off or on (`native_settings`).
+    NativeUpscaler,
+    /// The game's own frame generation setting, off or on.
+    NativeFrameGeneration,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FactorBlock {
@@ -46,6 +68,8 @@ pub fn factor_env(
     use ResearchFactor::*;
     let cachy = matches!(source, CachyOs | CachyOsV3);
     match factor {
+        // A setting of the game itself: both sides run the same environment (`native_settings`).
+        NativeUpscaler | NativeFrameGeneration => Ok(Env::new()),
         WineWayland if custom(source) => Ok(env(&[(
             "PROTON_ENABLE_WAYLAND",
             if on { "1" } else { "0" },

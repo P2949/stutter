@@ -108,7 +108,7 @@ fn a_list_value_whose_index_was_never_observed_is_blocked_and_nothing_is_written
             group: "/video/display",
             name: "WindowMode",
             to: Setting::Choice {
-                value: "Windowed",
+                value: "Windowed".into(),
                 index: Some(0),
             },
         }],
@@ -417,7 +417,7 @@ fn game_activity_inside_apply_and_recovery_retains_the_durable_snapshot() {
 fn a_marker_without_its_original_snapshot_is_not_a_clean_recovery() {
     let f = fixture();
     let file = open(&f);
-    file.write_marker(b"unsettled").unwrap();
+    file.write_marker(&[b"unsettled"]).unwrap();
     let marker = std::fs::read(file.marker_path()).unwrap();
     assert_eq!(
         apply_guarded(&file, &ray_tracing_off(), &|| false).unwrap_err(),
@@ -451,7 +451,7 @@ fn untrusted_recovery_sidecars_cannot_authorize_a_restore() {
     assert_eq!(std::fs::read(&f.path).unwrap(), edited);
     assert!(snapshot_of(&f).exists());
     std::fs::remove_file(&marker).unwrap();
-    file.write_marker(&edited).unwrap();
+    file.write_marker(&[&edited]).unwrap();
     std::fs::set_permissions(snapshot_of(&f), std::fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(recover_guarded(&file, &|| false), Err(Refusal::UnsafeFile));
     assert_eq!(std::fs::read(&f.path).unwrap(), edited);

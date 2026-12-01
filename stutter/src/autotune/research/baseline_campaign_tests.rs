@@ -143,8 +143,13 @@ impl NativeHost {
         } else {
             String::new()
         };
+        // The stand-in game reports the upscaler its own settings file selects.
+        let upscaling = self.settings_root.as_ref().map_or(0, |root| {
+            let path = root.join(slot.arm.dir_name()).join("UserSettings.json");
+            u8::from(std::fs::read_to_string(path).unwrap().contains("FSR4")) * 7
+        });
         let summary = format!(
-            r#"{{"RootType":"worldBenchmarkSummary","Data":{{"averageFps":{fps},"frameNumber":{frames},"gameVersion":"2.5","presetName":"P","gpuName":"G","upscalingType":0,"rayTracingEnabled":false,"frameGenerationType":0{resolution}}}}}"#
+            r#"{{"RootType":"worldBenchmarkSummary","Data":{{"averageFps":{fps},"frameNumber":{frames},"gameVersion":"2.5","presetName":"P","gpuName":"G","upscalingType":{upscaling},"rayTracingEnabled":false,"frameGenerationType":0{resolution}}}}}"#
         );
         let mut csv = String::from("Frame index, Frame time (ms)\n");
         for index in 0..frames {

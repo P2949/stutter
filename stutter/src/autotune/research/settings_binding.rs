@@ -60,6 +60,9 @@ pub(crate) fn conformances(
     study: &ChildStudy,
     modern: bool,
 ) -> Vec<ProfileConformance> {
+    // A setting study records its off and on files; each attempt is held to the one of its own side.
+    let sides = super::native_settings::factor_of(study)
+        .map(|_| super::treatment::treatments_of(intent).ok().flatten());
     let arms: BTreeMap<u32, super::ProtonSource> = super::driver::build_schedule(intent)
         .map(|slots| {
             slots
@@ -71,9 +74,17 @@ pub(crate) fn conformances(
     evidence
         .values()
         .map(|item| {
-            let expected = match arms.get(&item.slot_index) {
-                Some(arm) => expected_for(recorded, intent, study, *arm, modern),
-                None => ArmSettings::Unbound,
+            let expected = match (&sides, arms.get(&item.slot_index)) {
+                (Some(sides), _) => sides
+                    .as_ref()
+                    .and_then(|sides| sides.get(item.slot_index as usize))
+                    .zip(recorded)
+                    .and_then(|(side, recorded)| {
+                        super::native_settings::expected_digest(recorded, *side)
+                    })
+                    .map_or(ArmSettings::Unbound, ArmSettings::Digest),
+                (None, Some(arm)) => expected_for(recorded, intent, study, *arm, modern),
+                (None, None) => ArmSettings::Unbound,
             };
             super::init_receipt::conformance_of(item, &expected, study)
         })

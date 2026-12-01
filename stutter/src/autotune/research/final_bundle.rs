@@ -343,7 +343,7 @@ fn child_rows(response: &Value, with_report: bool) -> Vec<Value> {
                         "completed_attempts": child.get("completed_attempts"),
                         "completed_processes": child.get("completed_processes"),
                     });
-                    feature::annotate(&mut row, child);
+                    feature::annotate(&mut row, child, study.as_ref());
                     if with_report {
                         row["report"] = child.get("report").cloned().unwrap_or(Value::Null);
                     }

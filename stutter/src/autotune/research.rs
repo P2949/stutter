@@ -95,6 +95,7 @@ pub(crate) mod feature_proof;
     )
 )]
 pub(crate) mod features;
+pub use features::ResearchFactor;
 pub(crate) mod final_bundle;
 pub(crate) mod frame_stats;
 pub(crate) mod functional_probe;
@@ -164,6 +165,7 @@ pub(crate) mod native_context;
     )
 )]
 pub(crate) mod native_probe;
+pub(crate) mod native_settings;
 #[cfg_attr(
     not(test),
     expect(
@@ -380,21 +382,6 @@ impl ProtonSource {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ResearchFactor {
-    WineWayland,
-    Vkd3dLowLatency,
-    NtSync,
-    Fsr4,
-    FrameGeneration,
-    AntiLag2,
-    Gamescope,
-    AudioBackend,
-    InputBackend,
-    Hdr,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum ResearchAction {
     CpuAffinityProfile,
     CgroupPlacement,
@@ -484,6 +471,9 @@ pub struct ResearchIntentV1 {
     pub build_id: u64,
     pub tools: Vec<ResearchTool>,
     pub factors: Vec<ResearchFactor>,
+    /// The value each authorized native setting factor selects on its on side; absent otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub native_values: Vec<native_settings::NativeValue>,
     pub actions: Vec<ResearchAction>,
     pub issued_unix_seconds: u64,
     pub deadline_unix_seconds: u64,
@@ -657,6 +647,7 @@ impl ResearchIntentV1 {
             self.factors.iter().collect::<BTreeSet<_>>().len() == self.factors.len(),
             "duplicate factor"
         );
+        native_settings::validate(&self.factors, &self.native_values)?;
         anyhow::ensure!(
             self.actions.iter().collect::<BTreeSet<_>>().len() == self.actions.len(),
             "duplicate action"

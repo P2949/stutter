@@ -58,6 +58,15 @@ fn six_arm_campaign() -> Six {
 fn six_arm_campaign_observed(
     resident: Option<crate::autotune::research::resident_observer::SharedResident>,
 ) -> Six {
+    six_arm_campaign_of(resident, SETTINGS, |_| {}, |hook| hook)
+}
+
+fn six_arm_campaign_of(
+    resident: Option<crate::autotune::research::resident_observer::SharedResident>,
+    initial: &str,
+    authorize: impl FnOnce(&mut ResearchIntentV1),
+    configure: impl FnOnce(FileProfileHook) -> FileProfileHook,
+) -> Six {
     let root = tempfile::tempdir().unwrap();
     std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let results = tempfile::tempdir().unwrap();
@@ -78,17 +87,18 @@ fn six_arm_campaign_observed(
     parent.deadline_unix_seconds = parent.issued_unix_seconds + 40_000;
     parent.max_active_seconds = 28_000;
     parent.max_attempts = 400;
+    authorize(&mut parent);
     let uid = crate::syscall::geteuid();
     let (mut files, mut arms) = (Vec::new(), Vec::new());
     for source in SIX {
         let dir = settings_root.join(source.dir_name());
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("UserSettings.json");
-        std::fs::write(&path, SETTINGS).unwrap();
+        std::fs::write(&path, initial).unwrap();
         files.push(StudySettingsFile::new(&settings_root, path, uid).unwrap());
         arms.push(source);
     }
-    let hook = FileProfileHook::new(files, spec, idle).with_arm_map(arms, Vec::new());
+    let hook = configure(FileProfileHook::new(files, spec, idle).with_arm_map(arms, Vec::new()));
     let rules: RuleRegistry = Default::default();
     let host = NativeHost {
         settings_root: Some(settings_root),
@@ -406,3 +416,6 @@ fn six_arms_at_a_long_attempts_evidence_volume_stay_whole_and_inside_the_budget(
     assert!(bytes < run.parent.max_evidence_bytes, "{bytes}");
     eprintln!("volume: {windows} windows, {bytes} bytes");
 }
+
+#[path = "baseline_campaign_setting_tests.rs"]
+mod native_setting;

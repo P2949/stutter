@@ -303,14 +303,25 @@ impl NativeContext {
         match profile {
             Profile::Long => ProfileConformance::NotSpecified,
             Profile::Cpu | Profile::Gpu => {
-                let free_frame_generation =
-                    matches!(stage, Stage::Feature(ResearchFactor::FrameGeneration));
-                let free_upscaler = matches!(stage, Stage::Feature(ResearchFactor::Fsr4));
+                let free_frame_generation = matches!(
+                    stage,
+                    Stage::Feature(
+                        ResearchFactor::FrameGeneration | ResearchFactor::NativeFrameGeneration
+                    )
+                );
+                let free_upscaler = matches!(
+                    stage,
+                    Stage::Feature(ResearchFactor::Fsr4 | ResearchFactor::NativeUpscaler)
+                );
+                // The game's own upscaler renders below the output resolution on its on side, by design.
+                let upscaled = matches!(stage, Stage::Feature(ResearchFactor::NativeUpscaler))
+                    && self.upscaling_type.is_some_and(|value| value != 0);
                 let ray_tracing = self.ray_tracing_enabled;
                 let off = |value: Option<i64>| value.is_some_and(|value| value != 0);
                 if ray_tracing == Some(true)
                     || self.software_renderer()
-                    || self.effective_resolution(profile) == EffectiveResolution::Contradicted
+                    || (!upscaled
+                        && self.effective_resolution(profile) == EffectiveResolution::Contradicted)
                     || (!free_frame_generation && off(self.frame_generation_type))
                     || (!free_upscaler && off(self.upscaling_type))
                 {

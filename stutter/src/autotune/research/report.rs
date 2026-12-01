@@ -517,6 +517,9 @@ fn context_state_with_treatment(
     }
     // The built-in benchmark is a fixed fly-through: every run lasts the same time. A run of another
     // length is a scene that did not repeat, and its numbers are not comparable with the others'.
+    // A setting study's two sides have two settings files on purpose; which file each attempt must have had is held
+    // against the study's own record (`settings_binding`), per side.
+    let switched = factor.is_some_and(super::native_settings::is_native);
     let seconds = |native: &super::cyberpunk::CyberpunkBenchmarkCompletion| {
         native
             .context
@@ -531,7 +534,7 @@ fn context_state_with_treatment(
         };
         if native.build_id != first.build_id
             || native.scene != first.scene
-            || native.settings_sha256 != first.settings_sha256
+            || (!switched && native.settings_sha256 != first.settings_sha256)
             || native.process.executable_sha256 != first.process.executable_sha256
         {
             return ContextState::Drifted;
@@ -552,11 +555,18 @@ fn context_state_with_treatment(
             && (differs(&a.game_version, &b.game_version)
                 || differs(&a.preset_name, &b.preset_name)
                 || differs(&a.gpu_name, &b.gpu_name)
-                || (factor != Some(super::ResearchFactor::Fsr4)
-                    && differs(&a.upscaling_type, &b.upscaling_type))
+                || (!matches!(
+                    factor,
+                    Some(super::ResearchFactor::Fsr4 | super::ResearchFactor::NativeUpscaler)
+                ) && differs(&a.upscaling_type, &b.upscaling_type))
                 || differs(&a.ray_tracing_enabled, &b.ray_tracing_enabled)
-                || (factor != Some(super::ResearchFactor::FrameGeneration)
-                    && differs(&a.frame_generation_type, &b.frame_generation_type)))
+                || (!matches!(
+                    factor,
+                    Some(
+                        super::ResearchFactor::FrameGeneration
+                            | super::ResearchFactor::NativeFrameGeneration
+                    )
+                ) && differs(&a.frame_generation_type, &b.frame_generation_type)))
         {
             return ContextState::Drifted;
         }

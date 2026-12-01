@@ -695,3 +695,8 @@ The matrix now gives each one its reason instead of only `NoStudyInThisBuild`. F
 observation overhead (Stutter's observation off between runs, which 6.3 also wants for rejecting a probe over budget),
 and a native-AGS study with a witness that the game's own AGS library replaced the tool's. The rest need hardware, a
 physical observation, or (OptiScaler) a download into the prefix at launch that cannot be frozen.
+
+**Native upscaler and native frame generation (3.2), built later.** Feature studies `native_upscaler` and
+`native_frame_generation` switch the game's own setting between attempts (see `RESEARCH_CHILD_FUNNEL.md`). Offline only:
+no value of either setting has been tried on the real game. Choosing a quality mode (the plan's separate Quality and
+Balanced children) is not built; one study switches one option.

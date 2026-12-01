@@ -167,6 +167,7 @@ fn fixture() -> (crate::autotune::research::ResearchIntentV1, CampaignFacts) {
         prefix_init_arms: Vec::new(),
         initialization: false,
         diagnosis_cases: false,
+        native_values: Vec::new(),
         long_work_unit: None,
         treatment: None,
     };
