@@ -109,6 +109,13 @@ impl ResearchCoordinator {
         if !self.deadline_due(now) {
             return;
         }
+        // A campaign still waiting for a safe window at its deadline never got the desktop (PLAN 1): that is what
+        // is reported, not merely that time ran out.
+        let never_got_the_desktop = self.driver.is_some()
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|active| active.lease.phase() == ResearchPhase::AwaitSafeWindow);
         let cause = match self.settle_owned_driver(now) {
             Ok(cause) => cause,
             Err(error) => {
@@ -150,6 +157,11 @@ impl ResearchCoordinator {
             } else {
                 match (report_failed, active.lease.block_reason()) {
                     (true, _) => "ReportPersistenceFailed",
+                    (false, Some(CampaignBlockReason::DeadlineExpired))
+                        if never_got_the_desktop =>
+                    {
+                        "BlockedOccupiedSession"
+                    }
                     (false, Some(CampaignBlockReason::DeadlineExpired)) => "DeadlineExpired",
                     (false, Some(CampaignBlockReason::GpuHealthIncident)) => "BlockedGpuStability",
                     (false, None) => "Blocked",

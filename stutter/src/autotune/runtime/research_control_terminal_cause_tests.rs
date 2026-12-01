@@ -164,3 +164,51 @@ fn a_sealed_urgent_failure_survives_interruption_before_the_next_tick() {
         assert_eq!(script.lock().unwrap().launches, 1);
     }
 }
+
+/// A campaign whose desktop was never idle ends as an occupied session, not merely as time running out.
+#[test]
+fn a_campaign_still_waiting_for_the_desktop_at_its_deadline_is_blocked_as_occupied() {
+    let campaign = tempfile::tempdir().unwrap();
+    let study = tempfile::tempdir().unwrap();
+    for dir in [&campaign, &study] {
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let meta = std::fs::metadata(study.path()).unwrap();
+    let root = crate::autotune::research::StudyRootIdentity {
+        device: std::os::unix::fs::MetadataExt::dev(&meta),
+        inode: std::os::unix::fs::MetadataExt::ino(&meta),
+    };
+    let (mut intent, mut facts) = fixture();
+    facts.study_root = Some(root);
+    intent.study_root = Some(root);
+    intent.tools.push(ResearchTool {
+        source: ProtonSource::ValveStable,
+        identity_sha256: "b".repeat(64),
+    });
+    facts.tools = intent.tools.clone();
+    intent.max_attempts = 8;
+    intent.max_attempt_seconds = 50;
+    let script = Arc::new(Mutex::new(Script::default()));
+    let mut coordinator = ResearchCoordinator::new(
+        Some(campaign.path().to_path_buf()),
+        Some(facts),
+        "BlockedHostIdentity",
+    );
+    coordinator.set_study_dir(Some(study.path().to_path_buf()));
+    let handle = script.clone();
+    coordinator.set_host_factory(Some(Box::new(move |_| Ok(Box::new(Fake(handle.clone()))))));
+    send(
+        &mut coordinator,
+        ResearchRequest::Submit {
+            intent: Box::new(intent),
+        },
+        100,
+    );
+    coordinator.drive_attempts(101);
+    coordinator.on_deadline(4_000);
+    assert_eq!(script.lock().unwrap().launches, 0);
+    assert_eq!(
+        coordinator.terminal.as_ref().map(|terminal| terminal.code),
+        Some("BlockedOccupiedSession")
+    );
+}

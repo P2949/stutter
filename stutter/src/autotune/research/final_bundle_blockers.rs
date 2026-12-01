@@ -2,7 +2,7 @@
 //! exact condition that would unblock it (PLAN 10). A reason not listed is stated as such, never given a guess.
 
 /// `(this build's code, the plan's name, what must be true before trying again)`.
-const CODES: [(&str, Option<&str>, &str); 62] = [
+const CODES: [(&str, Option<&str>, &str); 63] = [
     (
         "ActionNotIndicated",
         None,
@@ -77,6 +77,11 @@ const CODES: [(&str, Option<&str>, &str); 62] = [
         "BlockedLongWorkUnitExceedsAuthorizedWindow",
         Some("NoComparableWorkUnit"),
         "a unit no longer than the authorized long window",
+    ),
+    (
+        "BlockedOccupiedSession",
+        Some("OccupiedSession"),
+        "a campaign whose desktop is idle before its deadline",
     ),
     (
         "BlockedMutationSlot",
