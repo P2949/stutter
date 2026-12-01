@@ -559,7 +559,7 @@ pub fn write(dir: &File, report: &Value, response: &Value) -> anyhow::Result<Str
             Err(error) => return Err(error),
         }
     }
-    Ok(name)
+    Ok(feature::export::beside(dir, &files, name))
 }
 
 /// Reopen every published artifact and compare it with the deterministic bundle and manifest.

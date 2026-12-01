@@ -26,6 +26,9 @@ fn feature_effect(child: &Value) -> Value {
 /// The final report's seven questions, answered beside the summary.
 #[path = "final_bundle_answers.rs"]
 pub(super) mod answers;
+/// The private redacted copy written beside each bundle.
+#[path = "final_bundle_export.rs"]
+pub(super) mod export;
 
 /// A qualified feature child passed `feature_proof_valid` (backend in use, which is not a measured effect) and states
 /// its own comparison beside that note; no other row carries either.
@@ -33,8 +36,11 @@ pub(super) fn annotate(row: &mut Value, child: &Value) {
     if row["stage"] == "feature" && row["study_result"] == "qualified" && row["problem"].is_null() {
         row["feature_evidence"] = "BackendWitnessedInUseNotAMeasuredEffect".into();
         row["feature_effect"] = feature_effect(child);
-        if let Some(difference) = child.get("mapped_difference") {
+        if let Some(difference) = child.pointer("/described/mapped_difference") {
             row["mapped_difference"] = difference.clone();
         }
+    }
+    if let Some(planner) = child.pointer("/described/planner") {
+        row["planner"] = planner.clone();
     }
 }
