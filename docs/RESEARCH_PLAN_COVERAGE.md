@@ -397,10 +397,10 @@ accepted.
 
 ## Twenty-third audit, section 6 (in part)
 
-- The NixOS integration branch (local) merges the live configuration's Zen and MO2-LINT commits and pins `1893be9a`
+- The NixOS integration branch (local) merges the live configuration's Zen and MO2-LINT commits and pins `a382a1b9`
   with its release binary; `validate full` passed and a dry activation restarts only the two Stutter units. Not
   switched; `childFunnel` is not enabled in the host configuration. `release-check` and the
-  autotune safety matrix passed at `1893be9a`.
+  autotune safety matrix passed at `a382a1b9`.
 - Not done in section 6: one composed campaign driven through `AutotuneRuntime::on_event` (a single-event path test
   exists for the settlement request and diagnosis capture).
 - An archived transaction's states must only move forward (planned to reverted); stamps and identity alone used to
