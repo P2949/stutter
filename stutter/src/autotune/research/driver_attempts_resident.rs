@@ -111,6 +111,22 @@ impl DriverStudyAttempts {
         Ok(())
     }
 
+    /// A study that ends without its ordinary outcome (cancellation, shutdown, a health stop) still keeps what the
+    /// controller and worker recorded of the games it acted on.
+    pub(super) fn preserve_provenance(&self) {
+        let Some((digest, _)) = self.running.as_ref() else {
+            return;
+        };
+        let name = digest.get(..16).unwrap_or(digest);
+        let written = (|| -> anyhow::Result<()> {
+            let studies = open_dir(&self.campaign, STUDIES_DIR)?;
+            self.archive_unsealed(&open_dir(&studies, name)?, &[])
+        })();
+        if let Err(error) = written {
+            log::warn!("action provenance of the interrupted study not kept: {error:#}");
+        }
+    }
+
     /// The controller's and the worker's records for games an action was applied to whose attempt left no completed
     /// evidence, kept apart from the accounts replay joins to receipts: they show what a failed attempt did and whether
     /// it was restored, and qualify nothing.

@@ -509,12 +509,39 @@ pub(super) fn settlement_of(
             .and_then(|study| study.stage.gated_action())
             .is_some_and(|action| receipts_valid(receipts, action, owner).is_ok())
     });
-    super::action_coverage::settlement(
+    let settled = super::action_coverage::settlement(
         study_file(studies, name, uid, super::action_coverage::MUTATION_LEDGER).as_ref(),
         receipts,
         restored,
         started_any(studies, name),
-    )
+    );
+    // A game acted on by an attempt that never completed must have its own receipt among the restored ones.
+    let unsealed = study_file_state(studies, name, uid, super::driver_attempts::UNSEALED_FILE);
+    if unsealed_covered(&unsealed, receipts) {
+        settled
+    } else {
+        super::action_coverage::Settlement::Unknown
+    }
+}
+
+/// Whether every process the unsealed provenance names has a receipt of its own. No such file: nothing to cover.
+fn unsealed_covered(unsealed: &FileState, receipts: Option<&serde_json::Value>) -> bool {
+    let value = match unsealed {
+        FileState::Absent => return true,
+        FileState::Invalid => return false,
+        FileState::Present(value) => value,
+    };
+    let held = receipts.and_then(serde_json::Value::as_array);
+    value["processes"].as_array().is_some_and(|processes| {
+        processes.iter().all(|process| {
+            held.is_some_and(|receipts| {
+                receipts.iter().any(|receipt| {
+                    receipt["pid"] == process["pid"]
+                        && receipt["start_ticks"] == process["start_ticks"]
+                })
+            })
+        })
+    })
 }
 
 /// Whether the study's journal shows any attempt started; a journal that cannot be read counts as started.
@@ -596,5 +623,29 @@ impl super::child_verify::ChildrenVerification {
             })
             .map(|child| child.study.clone())
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod unsealed_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_game_acted_on_by_a_failed_attempt_needs_its_own_receipt() {
+        let receipts = json!([{ "pid": 7, "start_ticks": 70 }]);
+        let named = |pid: u32| {
+            FileState::Present(json!({ "processes": [{ "pid": pid, "start_ticks": 70 }] }))
+        };
+        assert!(unsealed_covered(&FileState::Absent, None));
+        assert!(unsealed_covered(&named(7), Some(&receipts)));
+        assert!(!unsealed_covered(&named(8), Some(&receipts)));
+        assert!(!unsealed_covered(&named(7), None));
+        assert!(!unsealed_covered(&FileState::Invalid, Some(&receipts)));
+        assert!(!unsealed_covered(
+            &FileState::Present(json!({})),
+            Some(&receipts)
+        ));
     }
 }

@@ -528,6 +528,7 @@ impl StudyAttempts for DriverStudyAttempts {
         } else {
             self.host.abort().map_err(|_| "SettlementUnproven")?;
         }
+        self.preserve_provenance();
         self.running = None;
         Ok(())
     }
@@ -684,6 +685,7 @@ mod pressure;
 #[path = "driver_attempts_resident.rs"]
 mod resident;
 pub(crate) use pressure::outside::described as outside_work;
+pub(crate) use resident::UNSEALED_FILE;
 #[path = "driver_attempts_stream.rs"]
 mod stream;
 #[path = "driver_attempts_switch.rs"]
