@@ -141,10 +141,42 @@ fn scenario_results(out: &mut String, rows: &[Value]) {
     if !any {
         out.push_str("- None: no qualified, verified comparison carries a numeric verdict.\n");
     }
+    secondary_figures(out, rows);
 }
 
 /// The dossiers of the tools that can own a scheduling or power decision beside Stutter.
 const OWNER_ROWS: [&str; 6] = ["5.1", "5.2", "5.3", "5.4", "5.5", "5.7"];
+
+fn secondary_figures(out: &mut String, rows: &[Value]) {
+    out.push_str("\nSecondary figures per build (descriptive; no verdict rests on them):\n\n");
+    let mut any = false;
+    for row in rows {
+        for (build, figures) in row["secondary"].as_object().into_iter().flatten() {
+            any = true;
+            let value = |field: &str| text(&figures[field]);
+            let mean = |field: &str| text(&figures[field]["mean"]);
+            let _ = writeln!(
+                out,
+                "- {} {build}: {} of {} attempts failed; mean FPS {}, 1%-low FPS (mean of the slowest 1% of frames) {}, \
+                 99th-percentile frame ms {} (game) and {} (Stutter); thermal-degraded windows {}, CPU and GPU \
+                 power-limited windows {} and {}.",
+                label(row),
+                value("attempts_failed"),
+                value("attempts_sealed"),
+                mean("mean_fps"),
+                mean("one_percent_low_fps"),
+                mean("game_p99_frame_ms"),
+                mean("stutter_p99_frame_ms"),
+                value("thermal_degraded_windows"),
+                value("cpu_power_limited_windows"),
+                value("gpu_power_limited_windows"),
+            );
+        }
+    }
+    if !any {
+        out.push_str("- None recorded.\n");
+    }
+}
 
 fn correlated_layers(out: &mut String, response: &Value) {
     out.push_str(

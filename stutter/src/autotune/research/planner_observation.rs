@@ -146,6 +146,10 @@ pub fn matches_windows(
 #[path = "planner_observation_tests.rs"]
 mod tests;
 
+/// The secondary figures of a study, per build.
+#[path = "secondary_metrics.rs"]
+mod secondary;
+
 /// What a child study's own files describe beside its result, for the final report: the mapped files that told a
 /// feature's treatments apart, and what the planner evaluated, proposed and was denied across the study's resident
 /// windows. `None` when the study recorded neither.
@@ -171,6 +175,9 @@ pub fn described(studies: &std::fs::File, name: &str, uid: u32) -> Option<serde_
     }
     if let Some(planner) = planner {
         out.insert("planner".into(), planner);
+    }
+    if let Some(secondary) = secondary::of(&dir, uid) {
+        out.insert("secondary".into(), secondary);
     }
     (!out.is_empty()).then(|| out.into())
 }

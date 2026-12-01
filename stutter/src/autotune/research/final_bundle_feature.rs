@@ -43,4 +43,7 @@ pub(super) fn annotate(row: &mut Value, child: &Value) {
     if let Some(planner) = child.pointer("/described/planner") {
         row["planner"] = planner.clone();
     }
+    if let Some(secondary) = child.pointer("/described/secondary") {
+        row["secondary"] = secondary.clone();
+    }
 }
