@@ -679,5 +679,6 @@ Section 5's 34 dossiers were closed by earlier passes and not re-audited.
 - Every sealed attempt with a directory records UTC start and seal times with its monotonic duration, whatever its
   outcome.
 
-Still open: the interruption handling (a design choice), `BlockedOccupiedSession` as the name of a campaign that expired
-while waiting for an idle desktop, the section 3.2 cases without a study, and the optional present-timing probe.
+A campaign still waiting for a safe window at its deadline is now reported `BlockedOccupiedSession`.
+
+Still open: the interruption handling (a design choice), the section 3.2 cases without a study, and the optional present-timing probe.
