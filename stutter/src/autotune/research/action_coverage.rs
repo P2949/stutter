@@ -91,7 +91,10 @@ pub fn settlement(
     any_attempt_started: bool,
 ) -> Settlement {
     let count = |field: &str| ledger.and_then(|ledger| ledger[field].as_u64());
-    let clean = ledger.is_some_and(|ledger| ledger["clean"] == true);
+    // The gate's own account and the worker's readback must both say nothing is left: a token count that is not zero,
+    // or was never read, leaves the study unknown.
+    let clean = ledger
+        .is_some_and(|ledger| ledger["clean"] == true && ledger["tokens"].as_u64() == Some(0));
     match (receipts, count("receipts"), count("settled")) {
         (None, Some(0), Some(0)) if clean => Settlement::NoMutation,
         (Some(items), Some(recorded), _)
@@ -116,7 +119,22 @@ mod settlement_tests {
 
     #[test]
     fn only_a_recorded_nothing_a_full_set_of_restored_receipts_or_no_start_is_settled() {
-        let ledger = |receipts: u64, settled: u64, clean: bool| json!({ "receipts": receipts, "settled": settled, "clean": clean });
+        let ledger = |receipts: u64, settled: u64, clean: bool| json!({ "receipts": receipts, "settled": settled, "clean": clean, "tokens": 0 });
+        // A worker that still holds a token, or could not be asked, proves nothing.
+        for tokens in [json!(1), serde_json::Value::Null] {
+            let mut held = ledger(0, 0, true);
+            held["tokens"] = tokens.clone();
+            assert_eq!(
+                settlement(Some(&held), None, false, true),
+                Settlement::Unknown
+            );
+            let mut held = ledger(1, 1, true);
+            held["tokens"] = tokens;
+            assert_eq!(
+                settlement(Some(&held), Some(&json!([{}])), true, true),
+                Settlement::Unknown
+            );
+        }
         let one = json!([{}]);
         assert_eq!(
             settlement(Some(&ledger(0, 0, true)), None, false, true),
