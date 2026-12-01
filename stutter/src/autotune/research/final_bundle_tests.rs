@@ -388,13 +388,13 @@ fn a_bundle_that_cannot_be_written_is_reported_not_just_logged() {
     std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let dir = File::open(root.path()).unwrap();
     // A written bundle names itself.
-    let name = write_reporting(&dir, &json!({}), &response()).unwrap();
+    let name = write_reporting(&dir, &json!({}), &response(), &|_| Ok(())).unwrap();
     assert!(name.starts_with("bundle-"), "{name}");
     // A directory that does not hold a private bundle location cannot take one: the error comes back.
     let file = root.path().join("not-a-dir");
     std::fs::write(&file, b"x").unwrap();
     let handle = File::open(&file).unwrap();
-    assert!(write_reporting(&handle, &json!({}), &response()).is_err());
+    assert!(write_reporting(&handle, &json!({}), &response(), &|_| Ok(())).is_err());
 }
 
 #[test]
@@ -650,4 +650,25 @@ fn a_qualified_feature_child_states_its_own_measured_effect_or_why_it_has_none()
     // An unqualified child carries neither the witness note nor an effect.
     assert!(rows[2].get("feature_effect").is_none());
     assert!(rows[0].get("frame_population").is_none());
+}
+
+#[test]
+fn a_bundle_is_not_written_when_the_evidence_cap_has_no_room_for_it_and_its_copy() {
+    use std::{cell::Cell, os::unix::fs::PermissionsExt};
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let handle = File::open(dir.path()).unwrap();
+    let refuse = |_: u64| Err(anyhow::anyhow!("evidence cap"));
+    assert!(write_within(&handle, &json!({}), &response(), &refuse).is_err());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+
+    let asked = Cell::new(0);
+    let allow = |bytes: u64| {
+        asked.set(bytes);
+        Ok(())
+    };
+    write_within(&handle, &json!({}), &response(), &allow).unwrap();
+    assert!(asked.get() > 0, "a new bundle asks for room");
+    write_within(&handle, &json!({}), &response(), &allow).unwrap();
+    assert_eq!(asked.get(), 0, "a bundle already there costs nothing more");
 }

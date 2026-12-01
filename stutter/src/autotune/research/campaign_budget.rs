@@ -220,6 +220,30 @@ fn sidecar_bytes(dir: &File, depth: u32) -> anyhow::Result<u64> {
 #[path = "campaign_budget_tests.rs"]
 mod tests;
 
+/// Refuse `extra` more bytes in the campaign directory `campaign` when what is already spent plus `extra` would exceed
+/// the evidence bytes the operator authorized. A flat campaign has no studies to spend and no such cap.
+pub fn ensure_extra(
+    campaign: &File,
+    parent: &super::ResearchIntentV1,
+    extra: u64,
+) -> anyhow::Result<()> {
+    let Ok(studies) =
+        crate::syscall::openat_dir_nofollow(campaign.as_fd(), "studies").map(File::from)
+    else {
+        return Ok(());
+    };
+    let used = spent(&studies, parent.uid, u64::from(parent.max_active_seconds))?;
+    let total = used.evidence_bytes.saturating_add(extra);
+    if total > parent.max_evidence_bytes {
+        return Err(super::report_store::EvidenceBudgetExceeded {
+            total,
+            limit: parent.max_evidence_bytes,
+        }
+        .into());
+    }
+    Ok(())
+}
+
 /// Refuse to write `files` into `study` when what the campaign already spent plus the files not yet there would exceed
 /// the evidence bytes the operator authorized. A retry of a partly written archive is not charged twice.
 pub fn ensure_room(

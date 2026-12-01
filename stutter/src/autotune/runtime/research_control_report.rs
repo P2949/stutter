@@ -411,8 +411,17 @@ impl ResearchCoordinator {
                 if preparing || self.active.is_some() {
                     return body.to_string() + "\n";
                 }
-                match crate::autotune::research::final_bundle::write_reporting(&dir, &report, &body)
-                {
+                match crate::autotune::research::final_bundle::write_reporting(
+                    &dir,
+                    &report,
+                    &body,
+                    &|extra| match &intent {
+                        Some(intent) => crate::autotune::research::campaign_budget::ensure_extra(
+                            &dir, intent, extra,
+                        ),
+                        None => Ok(()),
+                    },
+                ) {
                     Ok(name) => {
                         body["bundle"] = serde_json::json!({ "written": true, "name": name })
                     }

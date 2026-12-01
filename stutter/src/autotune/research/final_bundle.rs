@@ -7,10 +7,13 @@ use std::fs::File;
 
 use serde_json::{Value, json};
 
-use super::report_store::write_new;
-
 #[path = "final_bundle_feature.rs"]
 mod feature;
+#[path = "final_bundle_store.rs"]
+mod store;
+pub use store::write_reporting;
+#[cfg(test)]
+pub use store::{write, write_within};
 
 fn pretty(value: &Value) -> Vec<u8> {
     let mut bytes = serde_json::to_vec_pretty(value).unwrap_or_default();
@@ -524,44 +527,6 @@ pub fn build(report: &Value, response: &Value) -> Vec<(&'static str, Vec<u8>)> {
     files
 }
 
-/// Write the bundle under `dir` as `bundle-<first 16 hex of its manifest digest>/`: the identity of a
-/// bundle is its content, so a repeated identical verification finds every file already there and
-/// compares it byte for byte (a mismatch is refused, never accepted as stale output), and a changed
-/// verification result is a new bundle beside the old one, which is never overwritten.
-pub fn write(dir: &File, report: &Value, response: &Value) -> anyhow::Result<String> {
-    use std::os::fd::AsFd;
-    let files = build(report, response);
-    let manifest = files
-        .last()
-        .map(|(_, bytes)| bytes.as_slice())
-        .unwrap_or(&[]);
-    let name = format!("bundle-{}", &stutter_core::hash::sha256_hex(manifest)[..16]);
-    match crate::syscall::mkdir_private_at(dir.as_fd(), &name) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error.into()),
-    }
-    let bundle = File::from(crate::syscall::openat_dir_nofollow(dir.as_fd(), &name)?);
-    let uid = crate::syscall::geteuid();
-    for (file, bytes) in &files {
-        match write_new(&bundle, file, bytes) {
-            Ok(()) => {}
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) =>
-            {
-                anyhow::ensure!(
-                    super::report_store::read_private(&bundle, file, uid)? == *bytes,
-                    "{name}/{file} differs from the verification it claims to record"
-                );
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(feature::export::beside(dir, &files, name))
-}
-
 /// Reopen every published artifact and compare it with the deterministic bundle and manifest.
 pub(crate) fn verify_written(
     dir: &File,
@@ -679,20 +644,6 @@ pub(crate) fn verify_manifest(
         "bundle entries differ"
     );
     Ok(())
-}
-
-/// Write the bundle for a verified report and say what happened. A verdict with no durable bundle is
-/// not a final one, so a failure is returned for the response to carry, not merely logged.
-pub fn write_reporting(
-    dir: &File,
-    report: &impl serde::Serialize,
-    response: &Value,
-) -> Result<String, String> {
-    let report = serde_json::to_value(report).map_err(|error| format!("{error:#}"))?;
-    write(dir, &report, response).map_err(|error| {
-        log::warn!("final bundle not written: {error:#}");
-        format!("{error:#}")
-    })
 }
 
 #[cfg(test)]
