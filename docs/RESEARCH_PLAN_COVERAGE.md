@@ -687,3 +687,11 @@ recorded as the terminal environmental failure. The journal refuses more than tw
 attempt can still end unqualified (its block is incomplete); the lost slot is not rerun, and the bound is per study.
 
 Still open: the section 3.2 cases without a study, and the optional present-timing probe.
+
+## Section 3.2 cases without a study
+
+The matrix now gives each one its reason instead of only `NoStudyInThisBuild`. Four would be buildable offline and are
+**not built**: native FSR and native frame generation (the game's own setting switched between attempts of one study),
+observation overhead (Stutter's observation off between runs, which 6.3 also wants for rejecting a probe over budget),
+and a native-AGS study with a witness that the game's own AGS library replaced the tool's. The rest need hardware, a
+physical observation, or (OptiScaler) a download into the prefix at launch that cannot be frozen.
