@@ -164,3 +164,30 @@ fn a_frame_generation_study_states_a_presented_rate_and_no_performance_verdict()
         );
     }
 }
+
+#[test]
+fn a_feature_row_states_configured_activated_functional_and_measured_apart() {
+    let study = |result: &str, reason: &str, factor: &str| {
+        let mut stage = serde_json::json!({"stage": "feature"});
+        stage[factor] = serde_json::Value::Null;
+        serde_json::json!({
+            "child_studies": [{ "study_sha256": "f1", "profile": "cpu", "stage": stage,
+                "result": result, "reason": reason }],
+            "child_reports": { "children": [{ "study": "f1", "problem": null }] },
+        })
+    };
+    let states =
+        |response| super::super::super::child_rows(&response, false)[0]["feature_states"].clone();
+    let selected = states(study("qualified", "", "native_upscaler"));
+    assert_eq!(selected["functional"], "GameReportedSelectionOnly");
+    assert_eq!(selected["measured"], false);
+    assert_eq!(
+        states(study("qualified", "", "nt_sync"))["functional"],
+        "BackendWitnessedOnly"
+    );
+    let unproven = states(study("unqualified", "FeatureActivationUnproven", "nt_sync"));
+    assert_eq!(unproven["activated"], false);
+    let blocked = states(study("blocked", "BlockedProfileMapping", "native_upscaler"));
+    assert_eq!(blocked["configured"], false);
+    assert!(blocked["activated"].is_null());
+}

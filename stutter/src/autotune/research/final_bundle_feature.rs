@@ -38,6 +38,27 @@ fn presented_rate(effect: Value) -> Value {
     })
 }
 
+/// A feature study's four states apart, from its recorded reason and effect: configured (its two treatments were
+/// planned), activated (the treatment reached the game), functional (the feature was shown working; a game-reported
+/// selection is only that, not proof of the algorithm or quality mode), measured (a performance comparison exists).
+fn states(row: &Value, reason: &str, selection_only: bool) -> Value {
+    let qualified = row["study_result"] == "qualified" && row["problem"].is_null();
+    let (activated, functional) = match reason {
+        _ if qualified && selection_only => (Some(true), "GameReportedSelectionOnly"),
+        _ if qualified => (Some(true), "BackendWitnessedOnly"),
+        "FeatureActivatedButNotFunctional" => (Some(true), "No"),
+        "FeatureNotObservable" | "FeatureFunctionalUnproven" => (Some(true), "Unknown"),
+        "FeatureActivationUnproven" => (Some(false), "Unknown"),
+        _ => (None, "Unknown"),
+    };
+    json!({
+        "configured": row["study_result"] != "blocked" && row["study_result"] != "deferred_budget",
+        "activated": activated,
+        "functional": functional,
+        "measured": row["feature_effect"]["numeric_verdict"].is_string(),
+    })
+}
+
 /// The final report's seven questions, answered beside the summary.
 #[path = "final_bundle_answers.rs"]
 pub(super) mod answers;
@@ -84,6 +105,23 @@ pub(super) fn annotate(row: &mut Value, child: &Value, study: Option<&&&Value>) 
         if let Some(difference) = child.pointer("/described/mapped_difference") {
             row["mapped_difference"] = difference.clone();
         }
+    }
+    if row["stage"] == "feature" {
+        let selection = study.is_some_and(|study| {
+            [
+                "native_upscaler",
+                "native_frame_generation",
+                "fsr4",
+                "frame_generation",
+            ]
+            .iter()
+            .any(|name| study["stage"].get(name).is_some())
+        });
+        let reason = study
+            .and_then(|study| study["reason"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        row["feature_states"] = states(row, &reason, selection);
     }
     if let Some(work) = child.pointer("/described/outside_work") {
         row["outside_work"] = work.clone();

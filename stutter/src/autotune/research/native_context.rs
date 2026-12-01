@@ -172,15 +172,18 @@ pub fn verify_frames(summary: &[u8], frames_csv: &[u8]) -> anyhow::Result<Native
         game_version: text(data, "gameVersion"),
         preset_name: text(data, "presetName"),
         gpu_name: text(data, "gpuName"),
+        // The game's types are small non-negative codes: anything else is not a report.
         upscaling_type: data
             .get("upscalingType")
-            .and_then(serde_json::Value::as_i64),
+            .and_then(serde_json::Value::as_i64)
+            .filter(|code| (0..=64).contains(code)),
         ray_tracing_enabled: data
             .get("rayTracingEnabled")
             .and_then(serde_json::Value::as_bool),
         frame_generation_type: data
             .get("frameGenerationType")
-            .and_then(serde_json::Value::as_i64),
+            .and_then(serde_json::Value::as_i64)
+            .filter(|code| (0..=64).contains(code)),
         render_width: data
             .get("renderWidth")
             .and_then(serde_json::Value::as_u64)

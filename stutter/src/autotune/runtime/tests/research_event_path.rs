@@ -289,7 +289,10 @@ pub(crate) fn event_revert_at(
     let _ = runtime.rollback_on_stop("test end");
     crate::autotune::runtime::research_gate::PERMIT_AT.set(None);
     crate::autotune::controller_journal::STAMP_SECONDS.set(None);
-    experiment.map(Some)
+    // As `gated_revert_at`: no experiment on a treated attempt means nothing was changed and the round is missed, to
+    // be run again, never silently counted as an attempt that needed nothing. A runtime that never acts fails every
+    // round.
+    Some(experiment)
 }
 
 /// Only a profile named for the game is a candidate in a game situation.
