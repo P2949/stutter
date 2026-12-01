@@ -566,9 +566,13 @@ Open because no source gives what it needs: source start times and cutting by so
 share no clock with the controller); focus in GNOME and KDE Wayland sessions; focus enforced at the moment of injection
 (the helper is the operator's program).
 
-Not built by choice: a pooled estimate across pairs (not asked for by the plan); requiring a feature study's two
-treatments to map identical sets outside the factor (what legitimately differs is unknown until real runs show it);
-confining the game's own cpuset to force competition (it changes what is measured); frame and GPU events in the six-arm
-volume run (one attempt of them is tested alone); and one synthetic campaign holding every stage at once (action,
-control, diagnosis and fault cases are exercised in separate campaigns; synthetic diagnosis conditions end unproven and
-physical faults are the operator's).
+Built after this list was first written: the six-arm volume run now carries GPU samples and 9,000 frame events for
+every game it observes, beside its 1,200 intervals; one synthetic campaign now holds every stage at once (six builds,
+every comparison stage, the matched comparison, a feature, an abstained long action, its qualifying control and the
+diagnosis cases, whose conditions it cannot show; physical faults stay the operator's); and a feature row now lists
+which mapped files told its two treatments apart (`mapped_difference`), described and never judged.
+
+Not work the plan asks for, so not built: a pooled estimate across pairs (the plan names pooled frames among what does
+not prove its comparison gate); and confining the game's own CPU set (its separated-CPU diagnosis case places the
+campaign's load elsewhere, and changing the game's placement would change what is measured). A rule that rejects a
+feature study for differences outside its factor waits for real runs to show what legitimately differs.
