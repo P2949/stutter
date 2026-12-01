@@ -601,6 +601,15 @@ has a private redacted copy beside it (`export-<digest>`): paths, account and ho
 command lines, Steam account numbers, addresses and secret-named values replaced, its own digests, a rescan, and only a
 refusal written if anything is left. It is a directory, not the `tar.zst` of the plan's suggested layout.
 
+**PLAN P5's secondary figures** (failed attempts, mean and 1%-low FPS, the game's and Stutter's own 99th-percentile frame
+time, thermal and power flags and peak temperatures) are now listed per build from each study's sealed records, beside
+the primary metric and deciding nothing.
+
+**Not built, needs a decision: D3, the fixed-work compile case.** Running an owned compile is buildable; the plan states
+neither the ground truth the oracle would freeze for it (one compile may or may not delay the game on a given machine)
+nor what counts as starving the compile. Choosing either here would set a qualification threshold by guess. D2 is not
+planned for the reason recorded in `diagnosis_case`: nothing sanctions confining the game.
+
 The rest are earlier designs with a live replacement, or fixtures: `action_bridge` and `action_study` (the action gate
 and child judgement); the funnel helpers in `child_study` and `child_runner::rule_for` (funnel driver, ledger and rule
 registry); `prefix_init`'s journal (the funnel's initialization study); `join` (the telemetry observer);
