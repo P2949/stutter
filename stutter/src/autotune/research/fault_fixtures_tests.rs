@@ -37,8 +37,8 @@ fn receipt_with(study: &std::path::Path, fixtures: Vec<FaultCase>) -> FaultMatri
         .iter()
         .filter(|class| !DESTRUCTIVE_CLASSES.contains(class))
     {
-        let record =
-            json!({ "class": class, "mode": "physical", "outcome": "passed", "binary_sha256": me });
+        let record = json!({ "class": class, "mode": "physical", "outcome": "passed", "binary_sha256": me,
+            "detail": crate::autotune::research::fault_matrix::semantics::passing_detail(class) });
         let bytes = serde_json::to_vec(&record).unwrap();
         let digest = stutter_core::hash::sha256_hex(&bytes);
         std::fs::write(

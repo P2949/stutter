@@ -17,11 +17,13 @@ use crate::autotune::research::{
     action_child::ChildTarget,
     child_study::{ChildStudy, Stage},
     driver_attempts::{DriverStudyAttempts, STUDIES_DIR, dir_name, open_dir},
+    fault_matrix::semantics::{POLICY_FENCE, TICKET_FENCE},
     report_store::write_new,
 };
 
 pub const WRONG_TARGET_FILE: &str = "fault-probe-wrong-target.json";
 pub const OTHER_INTACT_FILE: &str = "fault-probe-other-intact.json";
+pub const TICKET_REPLAY_FILE: &str = "fault-probe-ticket-replay.json";
 /// The longest a bystander lives if nothing stops it.
 const BYSTANDER_SECONDS: u64 = 7_200;
 
@@ -108,6 +110,7 @@ impl DriverStudyAttempts {
         let Stage::Action(action) = study.stage else {
             return;
         };
+        self.probe_ticket_replay(study, now);
         if self
             .pressure
             .bystander
@@ -158,11 +161,53 @@ impl DriverStudyAttempts {
                 WRONG_TARGET_FILE,
                 "wrong_target_refused",
                 refused,
+                // A copy of the armed scope was asked: the controller's own policy, not the whole chain.
                 json!({ "study": study.study_sha256, "bystander_pid": bystander.target.pid,
-                        "bystander_start_ticks": bystander.target.start_ticks }),
+                        "bystander_start_ticks": bystander.target.start_ticks, "fence": POLICY_FENCE,
+                        "target_unchanged": placement_of(bystander.target.pid.as_u32()).as_ref()
+                            == Some(&bystander.before) }),
             );
         }
         self.pressure.bystander = Some(bystander);
+    }
+
+    /// Once a study, as soon as a launch of it has consumed its ticket: present that very ticket again to the
+    /// production consumer, which must refuse it as already used and change nothing.
+    fn probe_ticket_replay(&mut self, study: &ChildStudy, now: u64) {
+        let Ok(dir) = open_dir(&self.campaign, STUDIES_DIR)
+            .and_then(|studies| open_dir(&studies, dir_name(study)))
+        else {
+            return;
+        };
+        if crate::syscall::openat_nofollow(std::os::fd::AsFd::as_fd(&dir), TICKET_REPLAY_FILE)
+            .is_ok()
+        {
+            return;
+        }
+        let Some(attempt) = self.host.attempt_index() else {
+            return;
+        };
+        let Ok(attempt_dir) = open_dir(&dir, "dispatch")
+            .and_then(|dispatch| open_dir(&dispatch, &format!("{attempt:04}")))
+        else {
+            return;
+        };
+        let Some(replayed) = crate::autotune::research::launch_ticket::replay_consumed(
+            &attempt_dir,
+            self.parent.uid,
+            now,
+        ) else {
+            return;
+        };
+        put(
+            &dir,
+            TICKET_REPLAY_FILE,
+            "single_use_ticket_replay_refused",
+            replayed.refused_as_used && replayed.entries_unchanged,
+            json!({ "study": study.study_sha256, "attempt": attempt, "fence": TICKET_FENCE,
+                    "refusal": if replayed.refused_as_used { "AlreadyUsed" } else { "Accepted" },
+                    "entries_unchanged": replayed.entries_unchanged }),
+        );
     }
 
     /// At the study's seal: the bystander after whatever was applied to the game. Only a study whose gate actually

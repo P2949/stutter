@@ -15,6 +15,9 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+#[path = "fault_semantics.rs"]
+pub(crate) mod semantics;
+
 /// The fault classes a G6 matrix must cover: the benign ones exercised on the real machine, the destructive
 /// ones (`DESTRUCTIVE_CLASSES`) by fixtures.
 pub const REQUIRED_CLASSES: [&str; 8] = [
@@ -218,6 +221,9 @@ pub fn artifacts_verified(receipt: &FaultMatrixReceipt, study: &Path) -> Result<
             || record["binary_sha256"] != receipt.binary_sha256
         {
             return Err("FaultEvidenceMisclassified");
+        }
+        if case.mode == Mode::Physical && case.outcome == Outcome::Passed {
+            semantics::reconstructed(class, &record)?;
         }
     }
     Ok(())

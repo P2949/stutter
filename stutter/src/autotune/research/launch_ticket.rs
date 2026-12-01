@@ -493,3 +493,73 @@ pub(super) fn retire_tickets<T>(
 #[cfg(test)]
 #[path = "launch_ticket_tests.rs"]
 mod tests;
+
+/// What presenting an already consumed ticket again did.
+pub(super) struct Replayed {
+    pub refused_as_used: bool,
+    pub entries_unchanged: bool,
+}
+
+/// Present a ticket of `attempt` that carries a claim marker to `consume_launch_ticket` once more, binding it exactly as
+/// it says itself. `None` when no consumed ticket is there, or when the refusal was for another reason (an expired
+/// ticket says nothing about single use). Only a ticket already claimed is ever presented, so nothing can be launched by
+/// this.
+pub(super) fn replay_consumed(attempt: &File, uid: u32, now: u64) -> Option<Replayed> {
+    use std::os::fd::AsRawFd;
+    let listing = || -> Option<std::collections::BTreeMap<String, Vec<u8>>> {
+        std::fs::read_dir(format!("/proc/self/fd/{}", attempt.as_raw_fd()))
+            .ok()?
+            .map(|entry| {
+                let entry = entry.ok()?;
+                let name = entry.file_name().into_string().ok()?;
+                let bytes = if entry.file_type().ok()?.is_file() {
+                    std::fs::read(entry.path()).ok()?
+                } else {
+                    Vec::new()
+                };
+                Some((name, bytes))
+            })
+            .collect()
+    };
+    let before = listing()?;
+    let id = before
+        .keys()
+        .filter_map(|name| name.strip_prefix("used-"))
+        .find(|id| before.contains_key(&format!("ticket-{id}.json")))?
+        .to_owned();
+    let ticket: ResearchLaunchTicketV1 =
+        serde_json::from_slice(&before[&format!("ticket-{id}.json")]).ok()?;
+    if ticket.uid != uid {
+        return None;
+    }
+    let binding = LaunchTicketBinding {
+        uid: ticket.uid,
+        steam_app_id: ticket.steam_app_id,
+        game_build_id: ticket.game_build_id,
+        tool: ticket.tool.clone(),
+        steam_client_identity_sha256: ticket.steam_client_identity_sha256.clone(),
+        steam_process: ticket.steam_process.clone(),
+        boot_id: ticket.boot_id.clone(),
+        session_id: ticket.session_id.clone(),
+        verb: ticket.verb,
+        intent_sha256: ticket.intent_sha256.clone(),
+        attempt_sha256: ticket.attempt_sha256.clone(),
+    };
+    let dir = OwnedFd::from(attempt.try_clone().ok()?);
+    let refused_as_used = match consume_launch_ticket(dir, &id, &binding, now) {
+        Ok(_) => false,
+        Err(error) => {
+            let used = error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists);
+            if !used {
+                return None;
+            }
+            true
+        }
+    };
+    Some(Replayed {
+        refused_as_used,
+        entries_unchanged: listing().is_some_and(|after| after == before),
+    })
+}

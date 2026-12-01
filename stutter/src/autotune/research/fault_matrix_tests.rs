@@ -165,6 +165,7 @@ fn seal_evidence(study: &Path, receipt: &mut FaultMatrixReceipt) {
             "mode": if case.mode == Mode::Fixture { "fixture" } else { "physical" },
             "outcome": if case.outcome == Outcome::Passed { "passed" } else { "failed" },
             "binary_sha256": receipt.binary_sha256,
+            "detail": super::semantics::passing_detail(&case.class),
         });
         let bytes = serde_json::to_vec(&record).unwrap();
         case.evidence_sha256 = stutter_core::hash::sha256_hex(&bytes);

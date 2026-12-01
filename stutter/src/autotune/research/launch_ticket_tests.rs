@@ -52,6 +52,11 @@ fn ticket_binds_exact_game_tool_session_attempt_and_steam_verb_then_cannot_repla
     let consumed = consume_launch_ticket(fd(&dir), &ticket.ticket_id, &expected, 12).unwrap();
     assert_eq!(consumed, ticket);
     assert!(consume_launch_ticket(fd(&dir), &ticket.ticket_id, &expected, 12).is_err());
+    // The campaign's own replay probe: refused as already used, nothing changed. An expired ticket proves nothing.
+    let attempt = std::fs::File::open(dir.path()).unwrap();
+    let replayed = replay_consumed(&attempt, expected.uid, 12).expect("a consumed ticket");
+    assert!(replayed.refused_as_used && replayed.entries_unchanged);
+    assert!(replay_consumed(&attempt, expected.uid, 10_000).is_none());
     assert!(
         dir.path()
             .join(format!("used-{}", ticket.ticket_id))
