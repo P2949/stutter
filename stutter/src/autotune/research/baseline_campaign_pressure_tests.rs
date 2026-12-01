@@ -72,6 +72,7 @@ pub(in super::super) fn loaded_attempt_continues(route: &mut Route) -> bool {
         histogram.record(delay);
     }
     let record = IntervalRecord {
+        elapsed_ms: now * 1_000,
         process_pid: Some(process.pid.as_u32()),
         class: TaskClass::Game,
         samples: 200,

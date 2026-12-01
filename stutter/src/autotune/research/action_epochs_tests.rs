@@ -5,7 +5,7 @@ fn epoch(unix: u64, events: u64, max_ns: u64, bucket: usize) -> Epoch {
     counts[bucket] = events;
     Epoch {
         unix,
-        source_ms: 0,
+        source_ms: unix * 1_000,
         events,
         max_ns,
         counts,
@@ -102,6 +102,25 @@ fn a_source_interval_seen_twice_or_a_restarted_source_gives_no_population() {
         None
     );
     assert_eq!(population(&[at(100, 5_000), at(101, 10)], 0, 1_000), None);
-    // A source that states no clock is judged by arrival alone.
-    assert!(population(&[at(100, 0), at(101, 0)], 0, 1_000).is_some());
+    // A source that states no clock gives no population: arrival order alone places nothing.
+    assert_eq!(population(&[at(100, 0), at(101, 0)], 0, 1_000), None);
+}
+
+/// Epochs are placed by the source's clock: one delivered late still lands where its events happened, and one that
+/// states no source time makes the record unusable.
+#[test]
+fn a_late_delivery_does_not_move_an_epochs_events_and_a_missing_source_time_refuses() {
+    let mut epochs = [
+        epoch(100, 1, 1, 0),
+        epoch(101, 20, 900, 1),
+        epoch(102, 30, 700, 1),
+    ];
+    // The second interval happened at 101 but arrived at 105.
+    epochs[1].unix = 105;
+    epochs[2].unix = 106;
+    let late = [epochs[0].clone(), epochs[1].clone(), epochs[2].clone()];
+    assert_eq!(population(&late, 100, 101).unwrap().2, 20);
+    let mut unsourced = late.clone();
+    unsourced[1].source_ms = 0;
+    assert_eq!(population(&unsourced, 100, 106), None);
 }

@@ -147,6 +147,7 @@ fn window() -> Vec<AttemptResident> {
             histogram.record(delay);
         }
         let record = IntervalRecord {
+            elapsed_ms: at * 1_000,
             process_pid: Some(PID),
             class: TaskClass::Game,
             samples: 100,
@@ -490,6 +491,7 @@ fn quiet_pair() -> Vec<AttemptResident> {
                 histogram.record(100_000);
             }
             let record = IntervalRecord {
+                elapsed_ms: at * 1_000,
                 process_pid: Some(PID),
                 class: TaskClass::Game,
                 samples: 100,

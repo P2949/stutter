@@ -408,7 +408,8 @@ fn the_latency_record_is_derived_from_the_runtimes_own_events_and_decides_throug
                 guard.observe_intervals(
                     &[IntervalRecord {
                         psi_read: true,
-                        elapsed_ms: elapsed,
+                        // The source's clock agrees with the second the observer sees it, a millisecond apart each.
+                        elapsed_ms: at * 1_000 + elapsed / 1_000,
                         process_pid: Some(process.pid.as_u32()),
                         class: TaskClass::Game,
                         samples: 500,

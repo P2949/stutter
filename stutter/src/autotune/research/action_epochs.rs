@@ -30,31 +30,36 @@ pub struct Epoch {
 }
 
 /// The sum of the epochs lying wholly inside `[from, to]`, as a canonical population: its buckets, its maximum and its
-/// events. An epoch holds what happened since the one before it, so it counts only when that earlier stamp is already
-/// inside the stretch and its own is not past the end; one straddling an edge, and the first (whose start is unknown), is
-/// left out. `None` when a counted epoch is not in the canonical layout (it is refused, never reinterpreted) or the stamps go
-/// back.
+/// events. Each epoch is placed by the source's own clock: it holds what happened from the previous interval's source
+/// time to its own, mapped to wall time by the least delayed delivery of the window. One straddling an edge, and the
+/// first (whose start is unknown), is left out. `None` when any epoch states no source time (arrival order alone says
+/// nothing of when its events happened), when either clock goes back, or when a counted epoch is not canonical.
 pub fn population(
     epochs: &[Epoch],
     from: u64,
     to: u64,
 ) -> Option<(Vec<LatencyHistogramBucket>, u64, u64)> {
     let mut buckets = LatencyHistogram::new().snapshot();
-    // A stamp that goes back means the record is not one clock's account of one stretch.
-    // The source's clock is held to more: the same or an earlier source interval twice is a duplicate or a restarted
-    // source, whatever second it arrived in.
-    if epochs.windows(2).any(|pair| {
-        pair[1].unix < pair[0].unix
-            || (pair[0].source_ms != 0
-                && pair[1].source_ms != 0
-                && pair[1].source_ms <= pair[0].source_ms)
-    }) {
+    if epochs.iter().any(|epoch| epoch.source_ms == 0)
+        || epochs
+            .windows(2)
+            .any(|pair| pair[1].unix < pair[0].unix || pair[1].source_ms <= pair[0].source_ms)
+    {
         return None;
     }
+    // Wall time minus source time is smallest for the delivery that waited least.
+    let relation = epochs
+        .iter()
+        .map(|epoch| i128::from(epoch.unix) * 1_000 - i128::from(epoch.source_ms))
+        .min()?;
+    let second = |source_ms: u64| (relation + i128::from(source_ms)).div_euclid(1_000);
     let (mut max_ns, mut events) = (0u64, 0u64);
     let inside = epochs
         .windows(2)
-        .filter(|pair| pair[0].unix >= from && pair[1].unix <= to)
+        .filter(|pair| {
+            second(pair[0].source_ms) >= i128::from(from)
+                && second(pair[1].source_ms) <= i128::from(to)
+        })
         .map(|pair| &pair[1]);
     for epoch in inside {
         if epoch.counts.len() != buckets.len() {
