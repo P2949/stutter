@@ -22,6 +22,38 @@ use super::{
     resident_observation::MIN_SAMPLES, resident_observer::WINDOWS_FILE,
 };
 
+/// What an inventory reading does not show, by provider: the closure note of a dossier that stands on one. A direct
+/// provider has none.
+pub(super) fn does_not_show(provider: &str) -> Option<&'static str> {
+    Some(match provider {
+        "host-cpu-topology-files" => "which CPUs the game ran on, or what its placement cost",
+        "host-numa-node-online" => {
+            "anything beyond there being one online node: no latency or locality was measured"
+        }
+        "host-memory-guard-files" => {
+            "that memory pressure, swapping or an OOM kill did or did not happen: values are not compared"
+        }
+        "host-irq-affinity-files" => {
+            "where interrupts were handled while the game ran, or any delay from them"
+        }
+        "host-power-policy-files" => {
+            "the clocks reached or a throttle; only that the first CPU's governor and preference exist"
+        }
+        "host-sched-ext-state-file" => {
+            "which scheduler served the game's threads or how it behaved"
+        }
+        "host-damon-admin-interface" => "any access pattern: only that the DAMON interface answers",
+        "host-cpu-rdt-flags" => {
+            "cache or memory bandwidth contention: only that allocation is not offered here"
+        }
+        "host-io-pressure-files" => "any stall: only that the pressure files can be read",
+        "host-kernel-cmdline" => {
+            "the effect of any boot option: only that the command line can be read"
+        }
+        _ => return None,
+    })
+}
+
 /// The dossiers produced, with the provider that fed each and the raw counter that shows it.
 /// A reading of a host file or the process list says what exists and could be read: an inventory fact, not an observation
 /// of what it did while the game ran. Event streams and a tool's own answered owner state are direct.

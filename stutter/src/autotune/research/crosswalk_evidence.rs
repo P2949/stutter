@@ -122,10 +122,14 @@ pub fn verified(
                 return Err(INVALID);
             }
         }
-        checked.push(json!({
+        let mut row = json!({
             "id": id, "evidence_sha256": digest,
             "provider": artifact.provider, "source_quality": artifact.source_quality,
-        }));
+        });
+        if let Some(limit) = super::crosswalk_producer::does_not_show(&artifact.provider) {
+            row["does_not_show"] = limit.into();
+        }
+        checked.push(row);
     }
     Ok(json!({ "rows": checked }))
 }

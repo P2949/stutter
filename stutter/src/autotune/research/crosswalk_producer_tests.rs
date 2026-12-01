@@ -239,3 +239,14 @@ fn host_file_readings_are_inventory_and_event_streams_are_direct() {
     assert_eq!(quality["5.9"], "inventory");
     assert_eq!(quality["5.22"], "direct");
 }
+
+#[test]
+fn every_inventory_reading_says_what_it_does_not_show_and_no_direct_one_does() {
+    for (_, provider, _) in PRODUCED {
+        assert_eq!(
+            does_not_show(provider).is_some(),
+            source_quality(provider) == "inventory",
+            "{provider}"
+        );
+    }
+}
