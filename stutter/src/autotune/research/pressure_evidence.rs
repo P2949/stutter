@@ -166,6 +166,7 @@ pub fn reconstruct(
     let owned = load.workers > 0
         && load.started_unix < load.stopped_unix
         && load.all_joined
+        && load.cleaned
         && load.pid.as_u32() != 0
         && load.start_ticks != 0
         // Every worker is a process of its own, identified, and not the campaign itself.
@@ -255,6 +256,7 @@ mod tests;
 pub(crate) fn competed(load: &LoadRecord) -> bool {
     load.workers > 0
         && load.all_joined
+        && load.cleaned
         && load.processes.len() == load.workers as usize
         && sampled(load)
         && in_own_cgroup(load)
@@ -272,6 +274,7 @@ pub(crate) fn wrote(load: &LoadRecord) -> bool {
         })
     };
     load.all_joined
+        && load.cleaned
         && read_throughout(load)
         && in_own_cgroup(load)
         && written(load.samples.last()) > written(load.samples.first())
@@ -310,6 +313,7 @@ pub(crate) fn competing_load_for_tests(cpu: u32) -> LoadRecord {
         started_unix: 1_000,
         stopped_unix: 1_300,
         all_joined: true,
+        cleaned: true,
         samples,
     }
 }

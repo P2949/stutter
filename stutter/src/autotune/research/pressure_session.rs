@@ -46,7 +46,7 @@ enum State {
         baseline: (u64, u64),
         /// When the load started, by the monotonic clock.
         since: u64,
-        load: OwnedLoad,
+        load: Box<OwnedLoad>,
     },
     Over,
 }
@@ -141,7 +141,7 @@ impl PressureSession {
                 self.state = State::Loaded {
                     baseline: (from, now),
                     since,
-                    load,
+                    load: Box::new(load),
                 };
             }
             State::Loaded {

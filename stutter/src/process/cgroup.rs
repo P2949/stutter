@@ -48,6 +48,11 @@ pub fn move_own_child_into(dir: &Path, pid: u32) -> std::io::Result<()> {
     fs::write(dir.join("cgroup.procs"), pid.to_string())
 }
 
+/// The members the kernel lists in the cgroup at `dir`, as it writes them. Read only.
+pub fn members(dir: &Path) -> std::io::Result<String> {
+    std::fs::read_to_string(dir.join("cgroup.procs"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

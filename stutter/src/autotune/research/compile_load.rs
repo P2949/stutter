@@ -34,12 +34,29 @@ impl CompileCase {
         Ok(())
     }
 
-    /// Whether the file at the named path is still the one authorized.
+    /// Whether the file at the named path is still the one authorized, carries no privilege of its own and lies where
+    /// what it pulls in cannot be changed under it: the read-only store (a wrapper's hash alone fixes only the wrapper).
     pub(crate) fn matches(&self) -> bool {
-        std::fs::read(&self.compiler).is_ok_and(|bytes| {
-            stutter_core::hash::sha256_hex(&bytes).eq_ignore_ascii_case(&self.compiler_sha256)
-        })
+        // Fixtures stand compilers in temporary directories; the location rule is tested on its own.
+        let located = cfg!(test) || immutable(&self.compiler);
+        located
+            && unprivileged(&self.compiler)
+            && std::fs::read(&self.compiler).is_ok_and(|bytes| {
+                stutter_core::hash::sha256_hex(&bytes).eq_ignore_ascii_case(&self.compiler_sha256)
+            })
     }
+}
+
+/// The path, with its links resolved, is inside the Nix store.
+fn immutable(path: &Path) -> bool {
+    std::fs::canonicalize(path).is_ok_and(|real| real.starts_with("/nix/store"))
+}
+
+/// A regular file with no set-user or set-group bit.
+fn unprivileged(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o6000 == 0)
 }
 
 /// How long a worker waits before its first compile, so that it is already in its cgroup and pinned: what it starts
@@ -187,6 +204,18 @@ mod tests {
             .unwrap();
         assert!(status.success());
         println!("one unit took {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_compiler_outside_the_store_or_with_privilege_bits_is_not_frozen() {
+        let tools = tempfile::tempdir().unwrap();
+        let path = compiler(tools.path(), "exit 0");
+        assert!(!immutable(&path) && unprivileged(&path));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o4700)).unwrap();
+        assert!(!unprivileged(&path));
+        // A link into the store counts as what it points to; a store path itself is immutable.
+        let store = std::fs::canonicalize("/proc/self/exe").unwrap();
+        assert_eq!(immutable(&store), store.starts_with("/nix/store"));
     }
 
     #[test]

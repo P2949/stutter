@@ -12,6 +12,9 @@ pub(super) enum LoadCgroup {
     Delegated {
         dir: PathBuf,
         name: String,
+        /// Settled once; whether it was shown empty and removed. Never replaced by assigning to `self`, which would
+        /// drop the old value and settle it again.
+        settled: Option<bool>,
     },
     /// Tests do not move processes between cgroups.
     #[cfg(test)]
@@ -34,7 +37,12 @@ impl LoadCgroup {
         }
         #[cfg(not(test))]
         {
-            Self::under(&own().ok_or(NOT_DELEGATED)?)
+            let parent = own().ok_or(NOT_DELEGATED)?;
+            // What an earlier load left occupied is found from the kernel itself, across restarts of this process.
+            if occupied(&parent) {
+                return Err("OwnedLoadCleanupUnresolved");
+            }
+            Self::under(&parent)
         }
     }
 
@@ -47,13 +55,17 @@ impl LoadCgroup {
         );
         let dir = parent.join(&name);
         std::fs::create_dir(&dir).map_err(|_| NOT_DELEGATED)?;
-        Ok(Self::Delegated { dir, name })
+        Ok(Self::Delegated {
+            dir,
+            name,
+            settled: None,
+        })
     }
 
     /// Move the worker `pid` in, and give the cgroup the kernel then shows for it.
     pub(super) fn place(&self, pid: u32) -> Result<String, &'static str> {
         match self {
-            Self::Delegated { dir, name } => {
+            Self::Delegated { dir, name, .. } => {
                 crate::process::cgroup::move_own_child_into(dir, pid).map_err(|_| NOT_DELEGATED)?;
                 std::fs::read_to_string(format!("/proc/{pid}/cgroup"))
                     .ok()
@@ -72,23 +84,60 @@ impl LoadCgroup {
 
 const NOT_DELEGATED: &str = "OwnedLoadNoDelegatedCgroup";
 
-impl Drop for LoadCgroup {
-    /// Kill whatever is still inside and remove it. The workers are normally already reaped.
-    fn drop(&mut self) {
-        let dir = match self {
-            Self::Delegated { dir, .. } => dir,
+/// How long the killed members of a load's cgroup may take to leave it.
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether a load cgroup under `parent` still has a process in it, or cannot be read to say it has none.
+fn occupied(parent: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return true;
+    };
+    entries.flatten().any(|entry| {
+        entry.file_name().to_string_lossy().starts_with(PREFIX)
+            && crate::process::cgroup::members(&entry.path())
+                .map_or(true, |members| !members.trim().is_empty())
+    })
+}
+
+impl LoadCgroup {
+    /// Kill whatever is inside, wait until the kernel lists nothing there and remove the cgroup. `true` only when it is
+    /// shown empty and is gone: a compiler a worker started is as much the load as the worker.
+    pub(super) fn settle(&mut self) -> bool {
+        let (dir, settled) = match self {
+            Self::Delegated { dir, settled, .. } => (dir.clone(), settled),
             #[cfg(test)]
-            Self::Fixture => return,
+            Self::Fixture => return true,
         };
-        let _ = std::fs::write(dir.join("cgroup.kill"), "1");
-        // A killed process leaves the cgroup when it is reaped; give that a moment.
-        for _ in 0..50 {
-            if std::fs::remove_dir(&*dir).is_ok() || !dir.exists() {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+        if let Some(done) = *settled {
+            return done;
         }
-        log::warn!("owned load cgroup {} was not removed", dir.display());
+        let _ = std::fs::write(dir.join("cgroup.kill"), "1");
+        let deadline = std::time::Instant::now() + SETTLE;
+        let empty = loop {
+            match crate::process::cgroup::members(&dir) {
+                Ok(members) if members.trim().is_empty() => break true,
+                _ if std::time::Instant::now() >= deadline => break false,
+                _ => std::thread::sleep(std::time::Duration::from_millis(10)),
+            }
+        };
+        let done = empty && {
+            // The kernel's own files go with the directory.
+            std::fs::remove_dir(&dir).is_ok() || !dir.exists()
+        };
+        if !done {
+            log::warn!(
+                "owned load cgroup {} was not shown empty and removed",
+                dir.display()
+            );
+        }
+        *settled = Some(done);
+        done
+    }
+}
+
+impl Drop for LoadCgroup {
+    fn drop(&mut self) {
+        self.settle();
     }
 }
 
@@ -120,5 +169,24 @@ mod tests {
             Err("OwnedLoadNoDelegatedCgroup")
         ));
         drop(second);
+    }
+
+    #[test]
+    fn a_cgroup_not_shown_empty_is_unresolved_and_found_again() {
+        let parent = tempfile::tempdir().unwrap();
+        let mut load = LoadCgroup::under(parent.path()).unwrap();
+        // A plain directory has no member list: it cannot be shown empty, so it is not settled.
+        let name = std::fs::read_dir(parent.path())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        std::fs::write(name.join("cgroup.procs"), "4242\n").unwrap();
+        assert!(occupied(parent.path()), "found from the directory itself");
+        assert!(!load.settle());
+        assert!(!load.settle(), "the answer stands");
+        std::fs::write(name.join("cgroup.procs"), "").unwrap();
+        assert!(!occupied(parent.path()));
     }
 }

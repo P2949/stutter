@@ -75,6 +75,9 @@ pub struct LoadRecord {
     pub stopped_unix: u64,
     /// Every worker process was killed and reaped: the load is over, not merely asked to stop.
     pub all_joined: bool,
+    /// The load's cgroup was then shown empty and removed: nothing it started, compilers included, is left running.
+    #[serde(default)]
+    pub cleaned: bool,
     /// Where the workers ran and what they had consumed, through the load: at most one reading per second.
     #[serde(default)]
     pub samples: Vec<LoadSample>,
@@ -258,6 +261,7 @@ impl OwnedLoad {
                 started_unix: now_unix,
                 stopped_unix: 0,
                 all_joined: false,
+                cleaned: false,
                 samples: Vec::new(),
             },
         };
@@ -413,6 +417,7 @@ impl OwnedLoad {
         }
         self.record.stopped_unix = now_unix.max(self.record.started_unix);
         self.record.all_joined = joined;
+        self.record.cleaned = self.cgroup.settle();
     }
 }
 

@@ -103,6 +103,7 @@ fn good() -> PressureControlEvidence {
             started_unix: 1_000,
             stopped_unix: 1_300,
             all_joined: true,
+            cleaned: true,
             samples: samples((1_000..=1_300).step_by(20)),
         },
         baseline: population(900, 1_000, 1_500, 2_000_000),
