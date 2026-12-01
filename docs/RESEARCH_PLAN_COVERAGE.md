@@ -621,3 +621,25 @@ own pairing); `evidence_producers` (test fixtures); and small accessors. `Exited
 source is unused because a missing fresh result gives the same state.
 
 Unwired on purpose: the seat helper, its virtual keyboard and the probe-to-guard adapter (P1.1 safety note).
+
+## PLAN.md audit, sections 6, 7 and 8.1
+
+Section 8.1's offline test matrix was matched case by case against the tests; groups 1-3, 5 and 7 are covered. Found and
+built:
+
+- Suspend gap (8.1, group 4): nothing failed an attempt the machine slept through. It now fails as interrupted.
+- Driver drift (6.2): Mesa's driver libraries and the card's VBIOS were not attested. Both are now compared.
+- Report-time ranking and multiobjective view (6.2): added, per study, naming no global best.
+
+**Offline work this audit found and did not build.** These are not blocked by hardware or by a missing decision, and the
+plan names them:
+
+- Section 3.2 advanced cases with no study (`NoStudyInThisBuild` in the matrix): native FSR, native frame generation,
+  EM Wayland UI settings, GE pad, GE fullscreen FSR, AGS, OptiScaler, VRR/cap and observation overhead
+  (`CP-OBS-OVERHEAD`, which 6.3 also asks for to reject a probe over budget). Several apply only if an interface is
+  present on the host.
+- Section 7.1's exact failure-code names: most are expressed under other names; there is no mapping table.
+- Section 7.1: journal records carry no UTC and monotonic timestamps of their own (completed evidence does).
+- Section 6.1 and P8's `VK_EXT_present_timing` prototype (optional in P8; its 8.1 group 8 tests follow it).
+
+Not audited line by line: sections 1, 3.1, 4, 5, 8.3 and 10, beyond what earlier passes checked.
