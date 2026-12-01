@@ -730,3 +730,25 @@ first.
 **Earlier list entries now settled.** The section 3.2 and open-item lists above are as written at their time. Since then:
 interruptions, oracle grading fields, failure names, attempt times, native FSR and frame generation, observation
 overhead and D3 were built.
+
+## Audit 24 (2026-12-01), as far as it has gone
+
+The audit found that module presence was not integration. Done since:
+
+- Monitoring study: bounded non-blocking stop and restart that ends the session on failure; zero worker tokens before a
+  stop; exact record; only proven off attempts of an actionless monitoring study skip G3; one runtime across both sides.
+- Frame generation studies state a presented-rate change and no performance verdict.
+- Diagnosis: conditions from matched measured attempts by existing rules; block-I/O events archived; D2 planned with
+  physical cores or `BlockedNoSeparateCores`; oracle rebuilt from the case studies; outside compile work measured with
+  its threshold unavailable.
+- Faults: physical records must show their fence and what stayed untouched; the wrong-target probe is a policy test and
+  refused as physical evidence; ticket-replay probe; automatic matrix assembly.
+- Long session: no input receipt is refused; readiness is attributed to the process group and teardown shown empty.
+- Cleanup and accounting: load cgroups shown empty and removed; compiler only from the store; failed attempts' actions
+  covered by receipts; provenance kept on abort; the required action's pressure control reserved from the start.
+- Reports: feature states apart; export staged, exact, atomic, numeric identifiers redacted.
+
+Not done: campaign-run launch cancellation, unresolved-ownership, focus and worker-denial faults and their time
+reservation; session definition generation and Steam routing, ACK sequence reconstruction, loaded-scene contract;
+bounded retry under new attempt identities; source-timestamp action epochs; evidence-byte reservation; per-value and
+per-build feature children; allowlisted export schema; the composed acceptance campaign.

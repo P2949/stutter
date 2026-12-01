@@ -7,7 +7,7 @@ use crate::autotune::research::{
     native_settings::NativeValue, profile_mappings::Mappings,
 };
 
-const WITH_PRESETS: &str = r#"{"version":1,"data":[{"group_name":"/graphics/raytracing","options":[
+pub(super) const WITH_PRESETS: &str = r#"{"version":1,"data":[{"group_name":"/graphics/raytracing","options":[
 {"name":"RayTracing","type":"bool","value":true},
 {"name":"RayTracedReflections","type":"bool","value":true},
 {"name":"RayTracedSunShadows","type":"bool","value":true},

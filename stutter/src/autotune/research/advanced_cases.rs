@@ -6,7 +6,7 @@
 use ResearchFactor as F;
 use serde_json::{Value, json};
 
-use crate::autotune::research::{ResearchFactor, feature_proof, native_settings};
+use crate::autotune::research::{ResearchFactor, feature_proof, features, native_settings};
 
 /// `(test ids, the factor a study of this build switches for it)`; `None`: no study of this build runs the case.
 const CASES: [(&str, Option<ResearchFactor>); 20] = [
@@ -73,15 +73,23 @@ const CATALOG_ONLY: [(&str, &str); 5] = [
     ),
 ];
 
-/// The outcomes of the campaign's feature studies of `factor`.
-fn observed(studies: &[&Value], factor: ResearchFactor) -> Vec<Value> {
+/// The outcomes of the campaign's feature studies of `factor`, each with the build its own report measured.
+fn observed(studies: &[&Value], children: &[Value], factor: ResearchFactor) -> Vec<Value> {
     let name = serde_json::to_value(factor).unwrap_or_default();
     let name = name.as_str().unwrap_or_default();
     studies
         .iter()
         .filter(|study| study["stage"]["stage"] == "feature" && study["stage"].get(name).is_some())
         .map(|study| {
+            let build = children.iter().find_map(|child| {
+                let name = child["study"].as_str()?;
+                study["study_sha256"]
+                    .as_str()?
+                    .starts_with(name)
+                    .then(|| child["report"]["control"].clone())
+            });
             json!({
+                "build": build,
                 "study_sha256": study["study_sha256"],
                 "result": study["result"],
                 "reason": study["reason"],
@@ -90,7 +98,23 @@ fn observed(studies: &[&Value], factor: ResearchFactor) -> Vec<Value> {
         .collect()
 }
 
-pub(crate) fn matrix(studies: &[&Value]) -> Value {
+/// Which builds the case applies to, which a study of this campaign measured and which none did: a study of one build
+/// says nothing about the others.
+fn builds(factor: ResearchFactor, campaign: &[Value]) -> (Vec<Value>, Vec<Value>) {
+    let applicable: Vec<Value> = features::ALL_SOURCES
+        .iter()
+        .filter(|source| features::factor_env(**source, factor, true).is_ok())
+        .filter_map(|source| serde_json::to_value(source).ok())
+        .collect();
+    applicable
+        .into_iter()
+        .partition(|build| campaign.iter().any(|study| study["build"] == *build))
+}
+
+pub(crate) fn matrix(studies: &[&Value], response: &Value) -> Value {
+    let children = response["child_reports"]["children"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
     let rows: Vec<Value> = CASES
         .iter()
         .map(|&(cases, factor)| {
@@ -105,9 +129,14 @@ pub(crate) fn matrix(studies: &[&Value]) -> Value {
                 Some(_) => "StudyWithBackendWitness",
             };
             let campaign = factor
-                .map(|factor| observed(studies, factor))
+                .map(|factor| observed(studies, children, factor))
+                .unwrap_or_default();
+            let (studied, unstudied) = factor
+                .map(|factor| builds(factor, &campaign))
                 .unwrap_or_default();
             json!({
+                "builds_studied": studied,
+                "builds_not_studied": unstudied,
                 "cases": cases,
                 "factor": factor,
                 "capability": capability,
@@ -138,7 +167,11 @@ mod tests {
             "stage": serde_json::to_value(Stage::Feature(F::NtSync)).unwrap(),
             "study_sha256": "abc", "result": "unqualified", "reason": "FeatureActivationUnproven",
         });
-        let matrix = matrix(&[&study]);
+        let child = json!({ "study": "abc", "report": { "control": "ge" } });
+        let matrix = matrix(
+            &[&study],
+            &json!({ "child_reports": { "children": [child] } }),
+        );
         let row = |cases: &str| {
             matrix["rows"]
                 .as_array()
@@ -152,6 +185,14 @@ mod tests {
         assert_eq!(ntsync["capability"], "StudyWithBackendWitness");
         assert_eq!(
             ntsync["campaign_studies"][0]["result"], "unqualified",
+            "{ntsync}"
+        );
+        // One build studied; the others the case applies to are named as not studied.
+        assert_eq!(ntsync["builds_studied"], json!(["ge"]));
+        assert!(
+            ntsync["builds_not_studied"]
+                .as_array()
+                .is_some_and(|rest| !rest.is_empty() && !rest.contains(&json!("ge"))),
             "{ntsync}"
         );
         assert_eq!(row("CP-W-GE/CA/C3/EM")["campaign_studies"], json!([]));

@@ -7,6 +7,8 @@ use crate::autotune::research::{
     child_verify::verify_children,
     driver::Step,
     monitor_switch::{FILE, SharedMonitorSwitch},
+    native_settings::NativeValue,
+    profile_mappings::Mappings,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -240,4 +242,68 @@ fn a_cancellation_while_the_monitor_is_wanted_off_asks_for_it_back() {
         let _ = run.driver.tick(&mut || Ok(())).unwrap();
     }
     assert!(!switch.lock().unwrap().wanted_off());
+}
+
+/// One campaign holding both studies that switch something between attempts: the setting study's file and the
+/// monitoring study's monitor change independently, each judged from its own record, and every child replays.
+#[test]
+fn a_setting_study_and_a_monitoring_study_compose_in_one_campaign() {
+    use super::native_setting;
+    let switch: SharedMonitorSwitch = Default::default();
+    let mut known = Mappings::observe(native_setting::WITH_PRESETS.as_bytes()).unwrap();
+    let selected =
+        native_setting::WITH_PRESETS.replace(r#""Off","index":0"#, r#""FSR4","index":5"#);
+    known
+        .merge(&Mappings::observe(selected.as_bytes()).unwrap())
+        .unwrap();
+    let values = vec![NativeValue {
+        factor: ResearchFactor::NativeUpscaler,
+        value: "FSR4".to_owned(),
+        mode: None,
+    }];
+    let authorized = values.clone();
+    let mut run = six_arm_campaign_of(
+        None,
+        Some(switch.clone()),
+        native_setting::WITH_PRESETS,
+        move |parent| {
+            parent.factors = vec![
+                ResearchFactor::NativeUpscaler,
+                ResearchFactor::StutterObservation,
+            ];
+            parent.native_values = authorized;
+        },
+        move |hook| hook.with_mappings(known).with_native_values(values),
+    );
+    assert!(drive(&mut run, &switch, Session::Follows, 60_000));
+    let feature: Vec<_> = run
+        .driver
+        .dispositions()
+        .into_iter()
+        .filter(|d| matches!(d.stage, Stage::Feature(_)))
+        .map(|d| (d.stage, d.result, d.reason.to_owned()))
+        .collect();
+    assert_eq!(feature.len(), 2, "{feature:?}");
+    assert!(
+        feature.iter().all(
+            |(_, result, reason)| *result == Some(StudyResult::Qualified) && reason.is_empty()
+        ),
+        "{feature:?}"
+    );
+    assert_eq!(problems(&run), 0);
+    let state = switch.lock().unwrap().observed();
+    assert!(!state.off && state.restarts > 0, "{state:?}");
+    // Every arm's settings are back to what they were.
+    for source in SIX {
+        let path = run
+            .settings
+            .path()
+            .join(source.dir_name())
+            .join("UserSettings.json");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            native_setting::WITH_PRESETS,
+            "{source:?}"
+        );
+    }
 }

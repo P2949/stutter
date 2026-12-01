@@ -1,5 +1,21 @@
 use super::*;
 
+/// What the campaign starts holds no ambient capability, whatever its parent holds.
+#[test]
+fn a_child_started_without_ambient_capabilities_has_none() {
+    let mut command = Command::new("cat");
+    let output = crate::syscall::without_ambient_capabilities(&mut command)
+        .arg("/proc/self/status")
+        .output()
+        .unwrap();
+    let status = String::from_utf8(output.stdout).unwrap();
+    let ambient = status
+        .lines()
+        .find_map(|line| line.strip_prefix("CapAmb:"))
+        .expect("the kernel reports the ambient set");
+    assert_eq!(ambient.trim().trim_start_matches('0'), "", "{ambient}");
+}
+
 /// A stand-in worker that only waits, so the tests do not load the machine.
 fn waiting(_: u64, _: u32) -> Command {
     let mut command = Command::new("sleep");

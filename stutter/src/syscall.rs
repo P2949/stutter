@@ -2,6 +2,10 @@
 
 use std::{ffi::CStr, io, mem, os::unix::ffi::OsStrExt, path::Path};
 
+#[path = "syscall/ambient/syscall.rs"]
+mod ambient;
+pub use ambient::without_ambient_capabilities;
+
 #[path = "syscall/unix_diag/syscall.rs"]
 mod unix_diag;
 pub(crate) use unix_diag::unix_diag_dump;

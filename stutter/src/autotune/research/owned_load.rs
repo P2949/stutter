@@ -267,7 +267,8 @@ impl OwnedLoad {
         };
         // Any failure drops `load`, which kills and reaps whatever had started.
         for _ in 0..workers {
-            let child = command(max_seconds, pid)
+            let mut worker = command(max_seconds, pid);
+            let child = crate::syscall::without_ambient_capabilities(&mut worker)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())

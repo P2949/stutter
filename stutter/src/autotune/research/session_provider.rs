@@ -96,7 +96,8 @@ impl CommandSession {
             {
                 return Err("LongSessionTeardownUnproven");
             }
-            let child = Command::new(&program)
+            let mut command = Command::new(&program);
+            let child = crate::syscall::without_ambient_capabilities(&mut command)
                 .args(&process.argv[1..])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())

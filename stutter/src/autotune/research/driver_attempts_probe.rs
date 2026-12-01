@@ -57,7 +57,7 @@ fn placement_of(pid: u32) -> Option<(String, String)> {
 }
 
 fn start(command: &mut Command, study: &str) -> Option<Bystander> {
-    let mut child = command
+    let mut child = crate::syscall::without_ambient_capabilities(command)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
