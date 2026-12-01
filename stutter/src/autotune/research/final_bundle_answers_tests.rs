@@ -66,7 +66,10 @@ fn only_qualified_comparisons_are_results_and_actions_carry_their_transactions()
         "{text}"
     );
     assert!(text.contains("decision keep over 4 pairs."), "{text}");
-    assert!(text.contains("unqualified, TooFewPairs"), "{text}");
+    assert!(
+        text.contains("unqualified, TooFewPairs (no unblock condition"),
+        "{text}"
+    );
     assert!(text.contains("Restoration is verified"), "{text}");
     assert!(text.contains("decided to keep: 1."), "{text}");
 }

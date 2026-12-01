@@ -1,0 +1,384 @@
+//! For each reason a study or gate did not pass: the plan's own failure name where it has one (PLAN 7.1) and the
+//! exact condition that would unblock it (PLAN 10). A reason not listed is stated as such, never given a guess.
+
+/// `(this build's code, the plan's name, what must be true before trying again)`.
+const CODES: [(&str, Option<&str>, &str); 62] = [
+    (
+        "ActionNotIndicated",
+        None,
+        "a session in which the controller itself sees runnable pressure on the game",
+    ),
+    (
+        "ActiveBudgetExceeded",
+        Some("BudgetExhausted"),
+        "a new intent authorizing more active time",
+    ),
+    (
+        "AttemptTimeout",
+        Some("NoBenchmarkCompletion"),
+        "a run that finishes inside the authorized attempt time",
+    ),
+    (
+        "BlockedActionChild",
+        None,
+        "a qualified long-session driver for action studies",
+    ),
+    (
+        "BlockedCampaignOrStats",
+        None,
+        "a completed campaign whose comparisons meet their frozen rules",
+    ),
+    (
+        "BlockedDesktopSession",
+        Some("OccupiedSession"),
+        "the authorized user's own desktop session, idle",
+    ),
+    (
+        "BlockedDiskReserve",
+        None,
+        "the study filesystem's free-space reserve",
+    ),
+    (
+        "BlockedGameInstallation",
+        None,
+        "the game installed and its manifest readable",
+    ),
+    (
+        "BlockedGameUpdate",
+        Some("GameUpdated"),
+        "no pending game update; a campaign frozen on the installed build",
+    ),
+    (
+        "BlockedGpuHealthProbeMissing",
+        None,
+        "a readable GPU health source",
+    ),
+    (
+        "BlockedGpuStability",
+        Some("GPUReset"),
+        "the operator acknowledging the recorded GPU incident",
+    ),
+    (
+        "BlockedHardware",
+        None,
+        "hardware the plan names that this host does not have",
+    ),
+    (
+        "BlockedHostIdentity",
+        None,
+        "the host, kernel and binary matching the frozen identity",
+    ),
+    (
+        "BlockedInvalidLongWorkUnit",
+        Some("NoComparableWorkUnit"),
+        "a valid authorized long work unit",
+    ),
+    (
+        "BlockedLongWorkUnitExceedsAuthorizedWindow",
+        Some("NoComparableWorkUnit"),
+        "a unit no longer than the authorized long window",
+    ),
+    (
+        "BlockedMutationSlot",
+        None,
+        "no other validation override or mutable action active",
+    ),
+    (
+        "BlockedNoComparableLongWorkUnit",
+        Some("NoComparableWorkUnit"),
+        "an authorized unit the long session can play",
+    ),
+    (
+        "BlockedNoEligibleSource",
+        None,
+        "an installed, eligible Proton build for the study",
+    ),
+    (
+        "BlockedNoFunctionalWitness",
+        None,
+        "a modelled witness showing the factor's backend in use",
+    ),
+    (
+        "BlockedNoLongAttemptAuthorization",
+        None,
+        "an intent that authorizes long attempts",
+    ),
+    (
+        "BlockedNoLongSessionDriver",
+        Some("NoComparableWorkUnit"),
+        "a session file naming a working input helper and route",
+    ),
+    (
+        "BlockedPilotTooThin",
+        None,
+        "a pilot with enough valid pairs to freeze a rule",
+    ),
+    ("BlockedPolicy", None, "a plan that permits the dossier"),
+    ("BlockedPolicyIdentity", None, "the policy the intent froze"),
+    (
+        "BlockedPredecessorCorrupt",
+        None,
+        "the predecessor study's records intact",
+    ),
+    (
+        "BlockedPrefixNotInitialized",
+        None,
+        "the arm's prefix initialized by its initialization study",
+    ),
+    (
+        "BlockedPrivilegedSteamLauncher",
+        None,
+        "an unprivileged launcher",
+    ),
+    (
+        "BlockedProfileApplier",
+        None,
+        "a profile applier for the arm's settings file",
+    ),
+    (
+        "BlockedProfileMapping",
+        None,
+        "the setting's list index observed once from the game's own file",
+    ),
+    (
+        "BlockedProtonInventory",
+        None,
+        "a readable inventory of the installed Proton builds",
+    ),
+    (
+        "BlockedProtonSources",
+        None,
+        "the six named Proton sources installed",
+    ),
+    (
+        "BlockedResearchConfiguration",
+        None,
+        "a valid research configuration for the resident controller",
+    ),
+    (
+        "BlockedResearchStorage",
+        None,
+        "a private study directory on a filesystem with room",
+    ),
+    (
+        "BlockedRouteDoesNotMatchTheUnit",
+        Some("NoComparableWorkUnit"),
+        "a session route equal to the authorized unit",
+    ),
+    (
+        "BlockedRoutePhaseHasNoScript",
+        Some("NoComparableWorkUnit"),
+        "a script for every route phase",
+    ),
+    ("BlockedSaveUnreadable", None, "a readable save directory"),
+    (
+        "BlockedScreenUnavailable",
+        None,
+        "a screen with a viable arm",
+    ),
+    (
+        "BlockedSourceIdentity",
+        Some("ProtonUpdated"),
+        "the Proton builds matching the frozen identities",
+    ),
+    (
+        "BlockedSteamAutomation",
+        None,
+        "Steam honouring the research dispatcher for the game",
+    ),
+    (
+        "BlockedSteamClientIdentity",
+        None,
+        "the frozen Steam client installation and process",
+    ),
+    (
+        "BlockedSteamLibraries",
+        None,
+        "readable Steam library folders",
+    ),
+    ("BlockedSteamLogin", None, "Steam running and logged in"),
+    (
+        "BlockedSteamSessionEnvironment",
+        None,
+        "the Steam session's environment available to the launcher",
+    ),
+    (
+        "BlockedStudyStorage",
+        None,
+        "a private, writable study directory",
+    ),
+    (
+        "BlockedTransientLauncherRequired",
+        None,
+        "the transient user-manager launcher",
+    ),
+    ("BlockedWrongUser", None, "the authorized user"),
+    (
+        "CampaignDeadline",
+        Some("BudgetExhausted"),
+        "a new intent with a later deadline",
+    ),
+    ("Cancelled", None, "a new campaign"),
+    (
+        "DeferredBudget",
+        Some("BudgetExhausted"),
+        "a follow-up campaign with budget for the frozen study",
+    ),
+    (
+        "DesktopInterrupted",
+        Some("OccupiedSession"),
+        "a new campaign while the desktop stays idle",
+    ),
+    (
+        "DiagnosisConditionUnproven",
+        None,
+        "an attempt in which the case's condition is shown to have held",
+    ),
+    (
+        "EnvironmentInterrupted",
+        None,
+        "a new campaign in an undisturbed session",
+    ),
+    (
+        "ExitedWithoutNativeResult",
+        Some("NoBenchmarkCompletion"),
+        "a build with which the benchmark completes",
+    ),
+    (
+        "GpuReset",
+        Some("GPUReset"),
+        "the operator acknowledging the recorded GPU incident",
+    ),
+    (
+        "IdentityMismatch",
+        Some("WrongGame"),
+        "the launched process being the frozen game",
+    ),
+    (
+        "InvalidNativeResult",
+        Some("NoBenchmarkCompletion"),
+        "a native result the verifier accepts",
+    ),
+    (
+        "PressureControlUnproven",
+        None,
+        "a control in which the load, the action and its restoration are all shown",
+    ),
+    (
+        "RestoreUnproven",
+        Some("RestoreFailed"),
+        "the research settings restored and proven",
+    ),
+    (
+        "RuntimeIdentityMismatch",
+        Some("WrongFork"),
+        "the game mapping the arm's own Proton build",
+    ),
+    (
+        "SettlementUnproven",
+        Some("RestoreFailed"),
+        "the launched tree proven gone",
+    ),
+    (
+        "SettlementUnverified",
+        Some("RestoreFailed"),
+        "the launched tree proven gone",
+    ),
+    (
+        "SystemSuspendedDuringAttempt",
+        Some("ClockUncertain"),
+        "a new campaign during which the machine does not sleep",
+    ),
+];
+
+/// The plan's name and the unblock condition for a recorded reason.
+pub fn lookup(code: &str) -> Option<(Option<&'static str>, &'static str)> {
+    CODES
+        .iter()
+        .find(|entry| entry.0 == code)
+        .map(|entry| (entry.1, entry.2))
+}
+
+/// The sentence the report appends to a study that did not qualify.
+pub fn explain(code: &str) -> String {
+    match lookup(code) {
+        Some((Some(name), unblock)) => format!("plan code {name}; unblocks with {unblock}"),
+        Some((None, unblock)) => format!("unblocks with {unblock}"),
+        None => "no unblock condition is recorded for this reason".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_listed_code_is_unique_and_uses_only_the_plans_own_names() {
+        const PLAN: [&str; 19] = [
+            "WrongGame",
+            "WrongFork",
+            "NoBenchmarkCompletion",
+            "UntrustedFrameSource",
+            "ClockUncertain",
+            "NoGameRunnableSamples",
+            "ExternalOwnerConflict",
+            "GameUpdated",
+            "ProtonUpdated",
+            "OccupiedSession",
+            "MissingInputHardware",
+            "HDRProtocolMissing",
+            "GPUReset",
+            "ThermalDrift",
+            "WorkerDenied",
+            "RestoreFailed",
+            "NoComparableWorkUnit",
+            "UnsafeToResume",
+            "BudgetExhausted",
+        ];
+        let codes: std::collections::BTreeSet<_> = CODES.iter().map(|entry| entry.0).collect();
+        assert_eq!(codes.len(), CODES.len());
+        assert!(
+            CODES
+                .iter()
+                .filter_map(|entry| entry.1)
+                .all(|name| PLAN.contains(&name))
+        );
+        assert!(explain("GpuReset").starts_with("plan code GPUReset; unblocks with"));
+        assert!(explain("SomethingElse").starts_with("no unblock condition"));
+    }
+
+    /// Every `Blocked...` code the research sources emit has its condition here.
+    #[test]
+    fn every_blocked_code_in_the_sources_has_an_unblock_condition() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/autotune");
+        let mut pending = vec![root];
+        let mut missing = std::collections::BTreeSet::new();
+        while let Some(dir) = pending.pop() {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    pending.push(path);
+                    continue;
+                }
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                if !name.ends_with(".rs") || name.ends_with("_tests.rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                for piece in text.split("\"Blocked").skip(1) {
+                    let rest: String = piece
+                        .chars()
+                        .take_while(char::is_ascii_alphabetic)
+                        .collect();
+                    if !rest.is_empty() && piece[rest.len()..].starts_with('"') {
+                        let code = format!("Blocked{rest}");
+                        if lookup(&code).is_none() {
+                            missing.insert(code);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(missing.is_empty(), "{missing:?}");
+    }
+}

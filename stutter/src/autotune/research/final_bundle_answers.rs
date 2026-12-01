@@ -8,6 +8,8 @@ use serde_json::Value;
 
 use super::super::{child_rows, crosswalk, feature_dispositions, result_of, stage_of, studies};
 
+#[path = "final_bundle_blockers.rs"]
+mod blockers;
 #[path = "final_bundle_ranking.rs"]
 mod ranking;
 
@@ -344,7 +346,7 @@ fn open_items(out: &mut String, planned: &[&Value]) {
             study["reason"]
                 .as_str()
                 .filter(|reason| !reason.is_empty())
-                .map(|reason| format!(", {reason}"))
+                .map(|reason| format!(", {reason} ({})", blockers::explain(reason)))
                 .unwrap_or_default(),
         );
     }
