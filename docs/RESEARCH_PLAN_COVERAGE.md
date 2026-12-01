@@ -544,3 +544,31 @@ accepted.
   relies on the window's stated `_NET_WM_PID`. GNOME and KDE Wayland sessions have no query this project can use and
   remain unsupported.
 - Graphics translation DLLs are compared wherever they were loaded from, including a game's own folder.
+
+## Standing of every earlier "Not done" note
+
+Each note above is as it was when written. This is where they stand after the last section.
+
+Built later: producers for the dossiers the plan wants observed; the production pressure stage and its scheduling,
+delegated cgroup and release of kept actions; observed phase times and per-phase input acknowledgements; per-treatment
+runtime consistency and content digests; export cursors and the controller-only read permission; journal eviction
+markers and forward-only states; inventory closure notes; the zero-token requirement; source cuts and generation
+numbers; the helper's binding to a campaign-run session and its recheck at each phase; renderer authentication of long
+sessions; the campaign binary's identity from its own record; the washout boundary and the required controller end;
+the six-arm volume run and the event-driven composed study.
+
+Open because only a real machine or run can supply it: confirmation of every host layout (container paths, the render
+node, delegation under the real unit, the export's permissions), the operator's physical fault injections, proof of the
+loaded save and scene, functional witnesses for input, frame generation, Anti-Lag 2 and HDR, setup time before a launch,
+and the operator's session file and Steam launch configuration.
+
+Open because no source gives what it needs: source start times and cutting by source time (events carry no start and
+share no clock with the controller); focus in GNOME and KDE Wayland sessions; focus enforced at the moment of injection
+(the helper is the operator's program).
+
+Not built by choice: a pooled estimate across pairs (not asked for by the plan); requiring a feature study's two
+treatments to map identical sets outside the factor (what legitimately differs is unknown until real runs show it);
+confining the game's own cpuset to force competition (it changes what is measured); frame and GPU events in the six-arm
+volume run (one attempt of them is tested alone); and one synthetic campaign holding every stage at once (action,
+control, diagnosis and fault cases are exercised in separate campaigns; synthetic diagnosis conditions end unproven and
+physical faults are the operator's).
