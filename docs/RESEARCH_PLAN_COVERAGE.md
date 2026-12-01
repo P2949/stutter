@@ -591,8 +591,15 @@ code. With every dead-code allowance removed, a non-test build listed about nine
 **One was a real gap and is now built.** PLAN 7.2 wants the final report to answer seven questions separately and its
 completion gate wants it to state what was not measured. `campaign-summary.md` listed only gate flags; the renderer that
 had a "Not measured" section was never called. The summary now answers (a) to (g) from the verified response and says
-what was not measured. Where the bundle does not carry a fact (planner candidates and denials, remaining cooldown, files
-outside the research prefixes), the summary says so.
+what was not measured. Where the bundle does not carry a fact (remaining cooldown, files outside the research prefixes), the
+summary says so.
+
+**Two more from reading PLAN 5's report gate against the code, also built now.** The summary opens with one conclusion
+per scenario, taken only from a holdout that reproduced its confirmation (otherwise inconclusive), names the competing
+owners whose state was read, and lists each study's planner evaluations, candidates and denials. And each bundle now
+has a private redacted copy beside it (`export-<digest>`): paths, account and host names, boot and session identities,
+command lines, Steam account numbers, addresses and secret-named values replaced, its own digests, a rescan, and only a
+refusal written if anything is left. It is a directory, not the `tar.zst` of the plan's suggested layout.
 
 The rest are earlier designs with a live replacement, or fixtures: `action_bridge` and `action_study` (the action gate
 and child judgement); the funnel helpers in `child_study` and `child_runner::rule_for` (funnel driver, ledger and rule
