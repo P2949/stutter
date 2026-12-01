@@ -70,6 +70,22 @@ pub enum Probe {
 }
 
 impl Probe {
+    /// This probe as the check a helper inside the session makes before every press: anything but proof that the game
+    /// is focused refuses the key.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "staged: for the helper inside the isolated session; nothing in this build runs one"
+        )
+    )]
+    pub fn guard(
+        self,
+        game_pid: u32,
+    ) -> crate::autotune::research::scripted_input::seat_helper::FocusGuard {
+        Box::new(move || self.game_is_focused(game_pid).is_ok())
+    }
+
     /// Whether the compositor of the isolated session shows process `game_pid` as the focused window.
     pub fn game_is_focused(&self, game_pid: u32) -> Result<(), &'static str> {
         match self {
