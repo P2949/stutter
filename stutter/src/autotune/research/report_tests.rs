@@ -269,9 +269,15 @@ fn native_completions_decide_consistent_or_drifted_context() {
         .as_mut()
         .unwrap()
         .frame_generation_type = Some(1);
-    let factor = super::super::TreatmentSpec::Factor(super::super::ResearchFactor::FrameGeneration);
-    assert!(evidence_context_consistent(&feature, Some(&factor)));
-    assert!(!evidence_context_consistent(&feature, None));
+    let mut factor = intent.clone();
+    factor.tools.truncate(1);
+    factor.child_study_sha256 = Some("a".repeat(64));
+    factor.factors = vec![super::super::ResearchFactor::FrameGeneration];
+    factor.treatment = Some(super::super::TreatmentSpec::Factor(
+        super::super::ResearchFactor::FrameGeneration,
+    ));
+    assert!(evidence_context_consistent(&feature, &factor));
+    assert!(!evidence_context_consistent(&feature, &intent));
     feature
         .get_mut(&3)
         .unwrap()
@@ -282,7 +288,7 @@ fn native_completions_decide_consistent_or_drifted_context() {
         .as_mut()
         .unwrap()
         .ray_tracing_enabled = Some(false);
-    assert!(!evidence_context_consistent(&feature, Some(&factor)));
+    assert!(!evidence_context_consistent(&feature, &factor));
     evidence
         .get_mut(&3)
         .unwrap()
@@ -609,7 +615,7 @@ mod within_source {
 #[path = "report_context_tests.rs"]
 mod context;
 
-/// One build's attempts must have mapped one runtime; a feature study's treatment may change it.
+/// One build's attempts must have mapped one runtime; a feature study's two treatments may each have their own.
 #[test]
 fn a_build_whose_runtime_differs_between_its_attempts_is_not_one_context() {
     let (intent, schedule) = study(4);
@@ -630,4 +636,38 @@ fn a_build_whose_runtime_differs_between_its_attempts_is_not_one_context() {
     };
     same.native_completion.as_mut().unwrap().proton_source = other_source;
     assert!(one_runtime_per_build(&items(same), None));
+}
+
+/// A feature study's treatment may swap the runtime, but one treatment is one runtime.
+#[test]
+fn a_runtime_that_changes_within_one_treatment_is_not_one_context() {
+    use super::super::Treatment::{Off, On};
+    let (_, schedule) = study(4);
+    let attempt = |slot: u32, digest: &str| {
+        let mut item = valid_native_evidence(&study(4).0, &schedule[0]);
+        item.slot_index = slot;
+        let native = item.native_completion.as_mut().unwrap();
+        let mut runtime = matched_runtime();
+        runtime.runtime_paths_sha256 = digest.repeat(64);
+        native.loaded_runtime = Some(runtime);
+        (slot, item)
+    };
+    let arms = [Off, On, On, Off];
+    let swapped = BTreeMap::from([
+        attempt(0, "a"),
+        attempt(1, "b"),
+        attempt(2, "b"),
+        attempt(3, "a"),
+    ]);
+    assert!(one_runtime_per_build(&swapped, Some(&arms)));
+    assert!(!one_runtime_per_build(&swapped, None));
+    let drifted = BTreeMap::from([
+        attempt(0, "a"),
+        attempt(1, "b"),
+        attempt(2, "c"),
+        attempt(3, "a"),
+    ]);
+    assert!(!one_runtime_per_build(&drifted, Some(&arms)));
+    // A slot the schedule does not name has no treatment.
+    assert!(!one_runtime_per_build(&swapped, Some(&arms[..3])));
 }

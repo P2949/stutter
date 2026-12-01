@@ -472,10 +472,7 @@ impl DriverStudyAttempts {
                 .collect(),
             health_halt,
             terminal_failure,
-            context_consistent: evidence_context_consistent(
-                &evidence,
-                driver.intent().treatment.as_ref(),
-            ),
+            context_consistent: evidence_context_consistent(&evidence, driver.intent()),
             conformance,
             raw_verified: raw.passed(),
             runtime_matched,

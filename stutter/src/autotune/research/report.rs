@@ -582,33 +582,47 @@ fn context_state_with_treatment(
 /// Whether the sealed native completions prove one consistent comparison context (identity,
 /// settings, graphics context and matched runtime). Used by child studies to qualify their result.
 /// Whether every attempt of one build mapped the same runtime files. A build whose files changed under it between
-/// attempts is not one condition. A feature study is exempt: swapping a backend is its treatment, and its own witness
-/// judges that.
+/// attempts is not one condition. A feature study swaps a backend by its treatment (`arms`, one per slot), so there
+/// each treatment has its own runtime; what the two differ in is judged by the factor's witness, not here.
 fn one_runtime_per_build(
     evidence: &BTreeMap<u32, AttemptEvidenceV1>,
-    treatment: Option<&super::TreatmentSpec>,
+    arms: Option<&[super::Treatment]>,
 ) -> bool {
-    if matches!(treatment, Some(super::TreatmentSpec::Factor(_))) {
-        return true;
-    }
-    let mut seen: BTreeMap<Option<super::ProtonSource>, &super::loaded_runtime::LoadedRuntime> =
-        BTreeMap::new();
-    evidence.values().all(|item| {
+    let mut seen: BTreeMap<_, &super::loaded_runtime::LoadedRuntime> = BTreeMap::new();
+    evidence.iter().all(|(slot, item)| {
+        let on = match arms.map(|arms| arms.get(*slot as usize)) {
+            Some(Some(arm)) => Some(*arm == super::Treatment::On),
+            // A slot the schedule does not name has no arm to belong to.
+            Some(None) => return false,
+            None => None,
+        };
         let (build, runtime) = match (&item.native_completion, &item.long_session) {
             (Some(native), _) => (Some(native.proton_source), native.loaded_runtime.as_ref()),
             // Long attempts of one study run one build.
             (None, Some(session)) => (None, session.runtime.as_ref().map(|w| &w.runtime)),
             (None, None) => (None, None),
         };
-        runtime.is_none_or(|runtime| seen.entry(build).or_insert(runtime).same_runtime(runtime))
+        runtime.is_none_or(|runtime| {
+            seen.entry((build, on))
+                .or_insert(runtime)
+                .same_runtime(runtime)
+        })
     })
 }
 
 pub(super) fn evidence_context_consistent(
     evidence: &BTreeMap<u32, AttemptEvidenceV1>,
-    treatment: Option<&super::TreatmentSpec>,
+    intent: &ResearchIntentV1,
 ) -> bool {
-    if !one_runtime_per_build(evidence, treatment) {
+    let treatment = intent.treatment.as_ref();
+    let arms = match treatment {
+        Some(super::TreatmentSpec::Factor(_)) => match super::treatment::treatments_of(intent) {
+            Ok(Some(arms)) => Some(arms),
+            _ => return false,
+        },
+        _ => None,
+    };
+    if !one_runtime_per_build(evidence, arms.as_deref()) {
         return false;
     }
     // Long sessions carry no graphics context: they are consistent when every one played the same unit.

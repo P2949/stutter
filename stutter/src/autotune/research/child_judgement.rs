@@ -78,7 +78,7 @@ pub(super) fn verify_qualification(
             .collect(),
         health_halt: terminal_failure == Some(FailureClass::Health),
         terminal_failure,
-        context_consistent: evidence_context_consistent(&evidence, intent.treatment.as_ref()),
+        context_consistent: evidence_context_consistent(&evidence, &intent),
         conformance,
         raw_verified,
         runtime_matched,
