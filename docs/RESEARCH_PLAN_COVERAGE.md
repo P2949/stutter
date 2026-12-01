@@ -763,3 +763,24 @@ and runtime modules are the same as before this audit: superseded designs (`acti
 `prefix_init`, `summary`, funnel helpers), fixtures (`evidence_producers`), small accessors and the unconnected input
 helper. Nothing built for the audit is uncalled. Being called is not being exercised on the host: no gate has been
 accepted by a real campaign.
+
+## Gate audit after Audit 24 (what production requires, and what stands in the way)
+
+Read from `gate_verdict` and its callers. No gate has been accepted by a real campaign. A GPU health incident blocks
+every launch, so every gate that needs a launch is blocked first by that.
+
+| Gate | What the verdict needs | Beyond the health halt |
+|---|---|---|
+| G0 | host, build, tools, client and entitlement unchanged since the campaign | a real campaign |
+| G1 | lease chain, terminal phase, peer and admission facts | a real campaign |
+| G2 | qualified CPU and GPU screens, replayed raw files, matched runtime, protected state unchanged | real launches |
+| G3 | resident observation of every measured attempt (proven monitor-off attempts excepted) and the oracle rebuilt from the planned cases | real diagnosis attempts; the I/O and runnable contrasts must occur |
+| G4 | qualified comparisons and verified child reports | real launches |
+| G5 | a qualified action study, or a justified abstention with its control, and restoration | **long studies are `BlockedNoComparableLongWorkUnit`: no loaded-scene witness** |
+| G6 | a fault matrix of every class | no campaign-run launch-cancellation or unresolved-ownership injection; the wrong-target probe is policy-only; destructive fixtures need a release test log beside the study |
+| G7 | qualified feature studies | witnesses missing for several features; per-value and per-build children not planned |
+| G8 | deployment receipt of the running binary | switching |
+| G9 | qualified holdouts that replicate | real launches |
+
+So with this build, a real campaign could at most reach a partial qualification: G5 cannot be accepted, and G6 only if
+the two missing benign injections are supplied as physical records that show their fences.
