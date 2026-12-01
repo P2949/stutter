@@ -23,6 +23,10 @@ fn feature_effect(child: &Value) -> Value {
     })
 }
 
+/// The final report's seven questions, answered beside the summary.
+#[path = "final_bundle_answers.rs"]
+pub(super) mod answers;
+
 /// A qualified feature child passed `feature_proof_valid` (backend in use, which is not a measured effect) and states
 /// its own comparison beside that note; no other row carries either.
 pub(super) fn annotate(row: &mut Value, child: &Value) {

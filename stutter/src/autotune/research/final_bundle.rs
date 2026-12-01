@@ -305,7 +305,7 @@ fn summary(report: &Value, response: &Value) -> String {
         flag("final_gate_qualified"),
         all.len(),
         completed_attempts(report, response),
-    )
+    ) + &feature::answers::section(response)
 }
 
 /// The verified children, joined to their planned study (profile and stage by digest prefix).

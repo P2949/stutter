@@ -1,0 +1,311 @@
+//! The final report's seven questions (PLAN 7.2), answered separately from the verified response alone, and a
+//! statement of what was not measured. Nothing here is computed: a fact the response does not carry is said to be
+//! absent, never filled in.
+
+use std::{collections::BTreeMap, fmt::Write};
+
+use serde_json::Value;
+
+use super::super::{child_rows, crosswalk, feature_dispositions, result_of, stage_of, studies};
+
+fn text(value: &Value) -> String {
+    match value {
+        Value::Null => "unknown".to_owned(),
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// The study's plan entry, as `profile stage`.
+fn label(row: &Value) -> String {
+    format!(
+        "{} {} ({})",
+        text(&row["profile"]),
+        text(&row["stage"]),
+        text(&row["study"])
+    )
+}
+
+/// A child counts as a result only if it qualified, reconstructed and has no problem.
+fn qualified(row: &Value) -> bool {
+    row["study_result"] == "qualified" && row["reconstruction"] == true && row["problem"].is_null()
+}
+
+fn arms(row: &Value) -> impl Iterator<Item = &Value> {
+    row.pointer("/report/arms")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+}
+
+fn tools_and_features(out: &mut String, rows: &[Value]) {
+    out.push_str("\n## (a) Which tools launched and which features activated\n\n");
+    // A tool is shown to have launched by a verified child that measured pairs with it.
+    let mut pairs: BTreeMap<String, u64> = BTreeMap::new();
+    for row in rows.iter().filter(|row| row["reconstruction"] == true) {
+        for arm in arms(row) {
+            let seen = pairs.entry(text(&arm["source"])).or_default();
+            *seen = seen.saturating_add(arm["pairs"].as_u64().unwrap_or(0));
+        }
+    }
+    if pairs.values().all(|count| *count == 0) {
+        out.push_str("- No tool is shown by a verified child report to have been measured.\n");
+    }
+    for (source, count) in pairs.iter().filter(|(_, count)| **count > 0) {
+        let _ = writeln!(
+            out,
+            "- {source}: {count} measured pairs in verified child reports."
+        );
+    }
+    let features: Vec<&Value> = rows
+        .iter()
+        .filter(|row| row["stage"] == "feature")
+        .collect();
+    if features.is_empty() {
+        out.push_str(
+            "- No feature study has a child report: no feature is shown to have activated.\n",
+        );
+    }
+    for row in features {
+        let _ = writeln!(
+            out,
+            "- Feature study {}: {}; witness: {}.",
+            label(row),
+            text(&row["study_result"]),
+            row["feature_evidence"]
+                .as_str()
+                .unwrap_or("none, so activation is not established"),
+        );
+    }
+}
+
+fn scenario_results(out: &mut String, rows: &[Value]) {
+    out.push_str("\n## (b) Which comparisons produced a valid FPS or tail result\n\n");
+    let mut any = false;
+    for row in rows.iter().filter(|row| row["profile"] != "long") {
+        for arm in arms(row).filter(|arm| !arm["numeric_verdict"].is_null()) {
+            if !qualified(row) {
+                continue;
+            }
+            any = true;
+            let _ = writeln!(
+                out,
+                "- {}: {} {} over {} pairs, mean effect {}% (interval {}% to {}%), metric {}.",
+                label(row),
+                text(&arm["source"]),
+                text(&arm["numeric_verdict"]),
+                text(&arm["pairs"]),
+                text(&arm["mean_effect_percent"]),
+                text(&arm["ci_low_percent"]),
+                text(&arm["ci_high_percent"]),
+                row.pointer("/report/primary_metric")
+                    .and_then(Value::as_str)
+                    .unwrap_or("average FPS"),
+            );
+        }
+    }
+    if !any {
+        out.push_str("- None: no qualified, verified comparison carries a numeric verdict.\n");
+    }
+}
+
+fn correlated_layers(out: &mut String, response: &Value) {
+    out.push_str(
+        "\n## (c) Which layers are correlated with stutters, and what evidence was missing\n\n",
+    );
+    let scored = &response["diagnosis_oracle"];
+    if scored.is_null() {
+        out.push_str(
+            "- No layer is stated as correlated with a stutter: there is no scored diagnosis.\n",
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "- Only the scored diagnosis in diagnosis-oracle.json states a cause: {}.",
+            scored
+                .get("status")
+                .or_else(|| scored.get("error"))
+                .map_or_else(|| "see the file".to_owned(), text)
+        );
+    }
+    let table = crosswalk(response);
+    match table["observed_in_campaign"].as_u64() {
+        Some(observed) => {
+            let _ = writeln!(
+                out,
+                "- Integration dossiers this campaign supplied evidence for: {observed} of {}. Observing a source is \
+                 not a correlation; the others and their reasons are in crosswalk-34.json.",
+                text(&table["count"])
+            );
+        }
+        None => out.push_str("- The integration crosswalk could not be established.\n"),
+    }
+}
+
+fn operations(out: &mut String, rows: &[Value], planned: &[&Value]) {
+    out.push_str("\n## (d) What Stutter considered, applied, kept or reverted\n\n");
+    let mut any = false;
+    for row in rows {
+        for receipt in row["action_receipts"].as_array().into_iter().flatten() {
+            any = true;
+            let _ = writeln!(
+                out,
+                "- {}: {} on pid {}, transaction {}, controller ended it {} ({}).",
+                label(row),
+                text(&receipt["action"]),
+                text(&receipt["pid"]),
+                text(&receipt["transaction"]),
+                text(&receipt["controller_ended"]),
+                text(&receipt["controller_reason"]),
+            );
+        }
+    }
+    for study in planned
+        .iter()
+        .filter(|study| study["reason"] == "ActionNotIndicated")
+    {
+        any = true;
+        let _ = writeln!(
+            out,
+            "- Study {}: the controller never applied the action (ActionNotIndicated).",
+            text(&study["study_sha256"])
+        );
+    }
+    if !any {
+        out.push_str("- No applied action or recorded abstention.\n");
+    }
+    out.push_str(
+        "- Candidates the planner evaluated or was denied are counted in each study's resident windows, not here. \
+         Worker transactions are checked against these receipts at verification.\n",
+    );
+}
+
+fn improvement(out: &mut String, rows: &[Value]) {
+    out.push_str(
+        "\n## (e) Whether a change improved GameRunnableLatency, and what it did to frames\n\n",
+    );
+    let mut any = false;
+    for row in rows
+        .iter()
+        .filter(|row| row["action_latency_result"].is_object())
+    {
+        any = true;
+        let latency = &row["action_latency_result"];
+        let _ = writeln!(
+            out,
+            "- {}: decision {} over {} pairs{}.",
+            label(row),
+            text(&latency["decision"]),
+            text(&latency["pairs"]),
+            if qualified(row) {
+                ""
+            } else {
+                "; the study is not qualified, so this is not a result"
+            },
+        );
+    }
+    if !any {
+        out.push_str("- No improvement is shown: no study has a runnable-latency result.\n");
+    }
+    out.push_str(
+        "- A long session has no native FPS, so no effect on frame rate is claimed from it. The foreground guard \
+         values each decision used are in its receipts.\n",
+    );
+}
+
+fn open_items(out: &mut String, planned: &[&Value]) {
+    out.push_str("\n## (f) What remains inapplicable, unknown, ineligible or blocked\n\n");
+    let mut any = false;
+    for study in planned
+        .iter()
+        .filter(|study| result_of(study) != "qualified")
+    {
+        any = true;
+        let _ = writeln!(
+            out,
+            "- Study {} ({} {}): {}{}.",
+            text(&study["study_sha256"]),
+            text(&study["profile"]),
+            stage_of(study),
+            result_of(study),
+            study["reason"]
+                .as_str()
+                .filter(|reason| !reason.is_empty())
+                .map(|reason| format!(", {reason}"))
+                .unwrap_or_default(),
+        );
+    }
+    if !any {
+        out.push_str("- No planned study is left unqualified.\n");
+    }
+    let mut cells: BTreeMap<String, u32> = BTreeMap::new();
+    for cell in feature_dispositions() {
+        *cells.entry(text(&cell["disposition"])).or_default() += 1;
+    }
+    let counts: Vec<String> = cells
+        .iter()
+        .map(|(what, n)| format!("{what} {n}"))
+        .collect();
+    let _ = writeln!(
+        out,
+        "- Feature cells by disposition (capability-matrix.json): {}.",
+        counts.join(", ")
+    );
+}
+
+fn restoration(out: &mut String, response: &Value, rows: &[Value]) {
+    out.push_str("\n## (g) Restoration, cooldown, kept actions and the user's state\n\n");
+    let verified = response.pointer("/verdict/restoration_verified") == Some(&Value::Bool(true));
+    let _ = writeln!(
+        out,
+        "- Restoration {}.",
+        if verified {
+            "is verified: every applied action is restored and no research prefix keeps a settings edit"
+        } else {
+            "is NOT established: unknown is not restored (see restore-proof.json)"
+        }
+    );
+    let receipts = rows
+        .iter()
+        .flat_map(|row| row["action_receipts"].as_array().into_iter().flatten());
+    let kept = receipts
+        .filter(|receipt| receipt["controller_ended"] == "kept")
+        .count();
+    let _ = writeln!(
+        out,
+        "- Receipts whose action the controller decided to keep: {kept}."
+    );
+    out.push_str(
+        "- Remaining controller cooldown is not carried by this bundle and is unknown here.\n\
+         - Files outside the research prefixes and the actions above were not compared: their state is not attested.\n",
+    );
+}
+
+fn not_measured(out: &mut String) {
+    out.push_str(
+        "\n## Not measured\n\n\
+         - Input-to-photon latency and optical display timing: no hardware source exists.\n\
+         - Anything absent from the sealed evidence; missing data is unknown, not zero.\n\
+         - A benefit of any product change, unless section (e) states a qualified result.\n",
+    );
+}
+
+/// The seven answers and the statement of what was not measured, as Markdown.
+pub(in super::super) fn section(response: &Value) -> String {
+    let rows = child_rows(response, true);
+    let planned = studies(response);
+    let mut out = String::new();
+    tools_and_features(&mut out, &rows);
+    scenario_results(&mut out, &rows);
+    correlated_layers(&mut out, response);
+    operations(&mut out, &rows, &planned);
+    improvement(&mut out, &rows);
+    open_items(&mut out, &planned);
+    restoration(&mut out, response, &rows);
+    not_measured(&mut out);
+    out
+}
+
+#[cfg(test)]
+#[path = "final_bundle_answers_tests.rs"]
+mod tests;
