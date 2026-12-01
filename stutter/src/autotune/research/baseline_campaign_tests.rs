@@ -298,6 +298,7 @@ impl AttemptHost for NativeHost {
         })
     }
     fn launch(&mut self, slot: &AttemptSlot, context: &DispatchContextV1) -> anyhow::Result<()> {
+        six::note_child(context.intent.child_study_sha256.as_deref());
         ACTION_SESSION.with(|now| {
             now.set(matches!(
                 context.intent.treatment,
@@ -319,11 +320,8 @@ impl AttemptHost for NativeHost {
     }
     fn poll(&mut self) -> Progress {
         let slot = self.current.clone().expect("polled before launch");
-        if six::interrupt_now() {
-            return Progress::Failed {
-                class: crate::autotune::research::driver_failure::FailureClass::Interrupted,
-                code: "DesktopInterrupted".into(),
-            };
+        if let Some(progress) = six::on_poll(&slot, self.attempt_treatment()) {
+            return progress;
         }
         if self.initializing {
             // The game created its prefix and was stopped: nothing was measured.

@@ -423,7 +423,9 @@ fn build_campaign(
         warms_prefix: true,
         initialization_launches: 0,
         screens_before_init: 0,
-        processes: acting.is_some() || factor.is_some(),
+        processes: acting.is_some()
+            || factor.is_some()
+            || DIAGNOSIS_CASES.with(std::cell::Cell::get),
         scheduled: None,
         treatment_now: Default::default(),
     };

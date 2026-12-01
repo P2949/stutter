@@ -1,0 +1,209 @@
+//! The diagnosis cases through the whole funnel: the stand-in game's readings reach the real resident observer while the
+//! campaign's own load runs, and each case's record is derived from them by the production path. With readings that
+//! show the condition the cases are scored; with readings that do not, the same campaign refuses them for that reason.
+
+use std::{cell::Cell, collections::BTreeMap};
+
+use super::*;
+use crate::{
+    autotune::research::{
+        Treatment,
+        child_study::{Stage, plan},
+        driver_attempts::tests::baseline_campaign::six::{self, POLL_FEED},
+        oracle_cases::{diagnosis_campaign::CaseRecord, diagnosis_case::DiagnosisCase},
+    },
+    metrics::{IntervalRecord, LatencyHistogram},
+    process_tree::TaskClass,
+};
+
+/// How many polls an attempt of a case stays running, so the load is charged CPU time and the readings accumulate.
+const POLLS: u32 = 3;
+
+fn feed(
+    parent: &ResearchIntentV1,
+    shows: bool,
+) -> impl FnMut(&AttemptSlot, Option<Treatment>) -> bool + use<> {
+    let cases: BTreeMap<String, DiagnosisCase> = plan(parent)
+        .unwrap()
+        .into_iter()
+        .filter_map(|study| match study.stage {
+            Stage::Diagnosis(case) => Some((study.study_sha256, case)),
+            _ => None,
+        })
+        .collect();
+    let polls = Cell::new(0u32);
+    move |slot, treatment| {
+        let Some(case) = six::child().and_then(|study| cases.get(&study).copied()) else {
+            return false;
+        };
+        let Some(observer) = OBSERVER.with(|slot| slot.borrow().clone()) else {
+            return false;
+        };
+        let seen = polls.get();
+        if seen >= POLLS {
+            polls.set(0);
+            return false;
+        }
+        polls.set(seen + 1);
+        let treated = treatment == Some(Treatment::On);
+        let mut observer = observer.lock().unwrap();
+        let (Some(started), Some(target)) = (observer.started_unix(), observer.target()) else {
+            return false;
+        };
+        let at = started + 1 + u64::from(seen);
+        let delay = if shows && treated && case == DiagnosisCase::Contention {
+            9_000_000
+        } else {
+            1_000_000
+        };
+        let mut histogram = LatencyHistogram::new();
+        for _ in 0..400 {
+            histogram.record(delay);
+        }
+        let record = IntervalRecord {
+            elapsed_ms: at * 1_000,
+            process_pid: Some(target.pid.as_u32()),
+            class: TaskClass::Game,
+            samples: 400,
+            max_ns: delay,
+            histogram: histogram.snapshot(),
+            psi_read: true,
+            ..Default::default()
+        };
+        observer.observe_intervals_at(&[record], 0, at);
+        let busy = if shows && treated && case == DiagnosisCase::GpuSaturated {
+            99
+        } else {
+            30
+        };
+        for _ in 0..12 {
+            observer.observe_gpu_at(
+                &crate::recorder::GpuSample {
+                    render_node: Some("renderD128".into()),
+                    gpu_busy_percent: Some(busy),
+                    ..Default::default()
+                },
+                at,
+            );
+        }
+        // The controller looks at the game each poll, and says what the case's truth is when the readings show it.
+        observer.observe_decision(Some(target.pid.as_u32()), Some(&Default::default()));
+        if shows && treated {
+            match case {
+                DiagnosisCase::Contention => observer
+                    .observe_diagnosis(&[crate::diagnosis::StutterCause::GameThreadSchedulerDelay]),
+                DiagnosisCase::GpuSaturated => {
+                    observer.observe_diagnosis(&[crate::diagnosis::StutterCause::GpuBoundCandidate])
+                }
+                _ => {}
+            }
+        }
+        observer.observe_load_at(at);
+        drop(observer);
+        // Long enough for the load's workers to be charged CPU time.
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        true
+    }
+}
+
+/// Every case's record the campaign wrote, by case.
+fn records(run_of: &Campaign) -> BTreeMap<DiagnosisCase, CaseRecord> {
+    let studies = std::fs::read_link(format!(
+        "/proc/self/fd/{}",
+        std::os::fd::AsRawFd::as_raw_fd(&run_of.campaign)
+    ))
+    .unwrap()
+    .join("studies");
+    std::fs::read_dir(studies)
+        .unwrap()
+        .filter_map(|study| {
+            let bytes = std::fs::read(study.unwrap().path().join("diagnosis-case.json")).ok()?;
+            let record: CaseRecord = serde_json::from_slice(&bytes).ok()?;
+            Some((record.case, record))
+        })
+        .collect()
+}
+
+fn campaign(shows: bool) -> Campaign {
+    PRESSURE_FIXTURE.with(|flag| flag.set(true));
+    DIAGNOSIS_CASES.with(|flag| flag.set(true));
+    let mut run_of = build_campaign(None, None);
+    DIAGNOSIS_CASES.with(|flag| flag.set(false));
+    let mut feeder = feed(&run_of.parent, shows);
+    POLL_FEED.with(|slot| *slot.borrow_mut() = Some(Box::new(move |s, t| feeder(s, t))));
+    run(&mut run_of);
+    POLL_FEED.with(|slot| *slot.borrow_mut() = None);
+    PRESSURE_FIXTURE.with(|flag| flag.set(false));
+    run_of
+}
+
+#[test]
+fn readings_that_show_the_conditions_score_the_cases_and_the_same_run_without_them_refuses_them() {
+    use DiagnosisCase::{BlockIo, CleanIdle, Contention, GpuSaturated, Separated};
+    let run_shown = campaign(true);
+    let shown = records(&run_shown);
+    let row = |case| shown[&case].row.as_ref().expect("a scored case has a row");
+    // The negative control abstains; the contended game is explained by runnable delay, the saturated GPU by the GPU.
+    assert!(row(CleanIdle).abstained);
+    assert_eq!(row(Contention).reported, ["runnable_delay"]);
+    assert!(!row(GpuSaturated).reported.is_empty() && !row(GpuSaturated).abstained);
+    // What the host cannot show stays unscored, for its own reason: no separate cores here, and no writer competed.
+    assert_eq!(
+        shown[&Separated].refused.as_deref(),
+        Some("BlockedNoSeparateCores")
+    );
+    assert_eq!(
+        shown[&BlockIo].refused.as_deref(),
+        Some("DiagnosisLoadDidNotCompete")
+    );
+    // Each scored case carries what its two attempts measured, and the independent replay accepts the whole campaign.
+    assert!(shown[&Contention].measured.is_some());
+    let verified = verify_all(&run_shown);
+    assert!(
+        verified
+            .children
+            .iter()
+            .all(|child| child.problem.is_none()),
+        "{:#?}",
+        verified.children
+    );
+
+    // A case record whose row is not what its own archived windows give is found by the same replay.
+    let studies = std::fs::read_link(format!(
+        "/proc/self/fd/{}",
+        std::os::fd::AsRawFd::as_raw_fd(&run_shown.campaign)
+    ))
+    .unwrap()
+    .join("studies");
+    let case_file = std::fs::read_dir(studies)
+        .unwrap()
+        .map(|study| study.unwrap().path().join("diagnosis-case.json"))
+        .find(|path| {
+            std::fs::read_to_string(path).is_ok_and(|text| text.contains("runnable_delay"))
+        })
+        .expect("the contention case record");
+    let text = std::fs::read_to_string(&case_file).unwrap();
+    std::fs::set_permissions(&case_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::write(&case_file, text.replace("runnable_delay", "gpu_bound")).unwrap();
+    assert!(
+        verify_all(&run_shown)
+            .children
+            .iter()
+            .any(|child| child.problem.is_some()),
+        "a forged row must not verify"
+    );
+
+    // The same campaign with readings that do not show the conditions: the negative control is still scored, the
+    // others are refused because the matched attempts did not differ, never scored from the load having started.
+    let quiet = records(&campaign(false));
+    assert!(quiet[&CleanIdle].row.is_some());
+    assert_eq!(
+        quiet[&Contention].refused.as_deref(),
+        Some("DiagnosisNoRunnableContrast")
+    );
+    assert_eq!(
+        quiet[&GpuSaturated].refused.as_deref(),
+        Some("DiagnosisGpuNotSaturated")
+    );
+    assert!(quiet[&Contention].row.is_none() && quiet[&GpuSaturated].row.is_none());
+}

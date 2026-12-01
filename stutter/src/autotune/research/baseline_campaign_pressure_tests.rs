@@ -19,7 +19,7 @@ use crate::{
 };
 
 thread_local! {
-    static OBSERVER: RefCell<Option<SharedResident>> = const { RefCell::new(None) };
+    pub(super) static OBSERVER: RefCell<Option<SharedResident>> = const { RefCell::new(None) };
 }
 
 fn enabled() -> bool {
@@ -275,3 +275,6 @@ fn one_campaign_holding_every_stage_runs_and_verifies() {
     );
     assert!(verified.actions_restored(&dispositions));
 }
+
+#[path = "baseline_campaign_oracle_tests.rs"]
+mod oracle;

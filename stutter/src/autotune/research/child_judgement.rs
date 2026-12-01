@@ -126,6 +126,22 @@ pub(super) fn verify_qualification(
                     activation == Some(true)
                         && feature_proof_valid(dir, uid, factor, &intent, &evidence),
                 ),
+                // A case that was scored: the record on disk is the one its own archived windows give, and has a row.
+                Stage::Diagnosis(case) => Some(
+                    super::treatment::treatments_of(&intent)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|treatments| {
+                            super::oracle_cases::diagnosis_campaign::replay(
+                                dir,
+                                uid,
+                                case,
+                                &super::child_verify_rules::processes_of(&evidence),
+                                &treatments,
+                            )
+                            .is_ok_and(|record| record.row.is_some())
+                        }),
+                ),
                 _ => None,
             }
         },

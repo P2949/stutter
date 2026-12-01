@@ -516,6 +516,12 @@ impl ResidentObserver {
 
     /// The process the open window is armed on.
     #[cfg(test)]
+    /// When the running attempt's window began, for a test that feeds it readings.
+    #[cfg(test)]
+    pub(crate) fn started_unix(&self) -> Option<u64> {
+        self.running.as_ref().map(|running| running.started_unix)
+    }
+
     pub fn target(&self) -> Option<ChildTarget> {
         self.running.as_ref().map(|running| running.target)
     }

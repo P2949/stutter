@@ -190,8 +190,51 @@ thread_local! {
     static INTERRUPT_AFTER: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
+type PollFeed = Box<dyn FnMut(&AttemptSlot, Option<crate::autotune::research::Treatment>) -> bool>;
+
+thread_local! {
+    /// What a test makes of each poll of the stand-in host: it may feed the observers, and answer that the attempt is
+    /// still running.
+    pub(crate) static POLL_FEED: std::cell::RefCell<Option<PollFeed>> = const { std::cell::RefCell::new(None) };
+}
+
+thread_local! {
+    /// The study the running attempt belongs to, as its child intent names it.
+    static CHILD: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn note_child(study: Option<&str>) {
+    CHILD.with(|child| *child.borrow_mut() = study.map(str::to_owned));
+}
+
+pub(crate) fn child() -> Option<String> {
+    CHILD.with(|child| child.borrow().clone())
+}
+
+/// What a poll of the stand-in host reports instead of finishing: an interruption once, or still running while the
+/// test's feed says so.
+pub(crate) fn on_poll(
+    slot: &AttemptSlot,
+    treatment: Option<crate::autotune::research::Treatment>,
+) -> Option<crate::autotune::research::driver::Progress> {
+    use crate::autotune::research::driver::Progress;
+    if interrupt_now() {
+        return Some(Progress::Failed {
+            class: crate::autotune::research::driver_failure::FailureClass::Interrupted,
+            code: "DesktopInterrupted".into(),
+        });
+    }
+    POLL_FEED
+        .with(|feed| {
+            feed.borrow_mut()
+                .as_mut()
+                .is_some_and(|feed| feed(slot, treatment))
+        })
+        .then_some(Progress::Running)
+}
+
 /// Whether this poll is the interrupted one: the host reports it once, `after` polls from the moment it was asked.
-pub(super) fn interrupt_now() -> bool {
+fn interrupt_now() -> bool {
     INTERRUPT_AFTER.with(|left| match left.get() {
         Some(0) => {
             left.set(None);
