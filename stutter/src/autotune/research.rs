@@ -155,6 +155,7 @@ pub(crate) mod long_host;
 pub(crate) mod long_receipt;
 pub(crate) mod long_session;
 pub(crate) mod metric_plan;
+pub(crate) mod monitor_switch;
 mod mounts;
 pub(crate) mod native_context;
 #[cfg_attr(
@@ -516,6 +517,9 @@ pub struct ResearchIntentV1 {
     /// Plan the P6 diagnosis cases, which run the campaign's own load and writer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub diagnosis_cases: bool,
+    /// The compiler diagnosis case D3 may run; absent plans no D3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compile_case: Option<oracle_cases::diagnosis_case::compile_load::CompileCase>,
     /// The one long work unit the operator authorized (CP-LONG, PLAN section 7), frozen with the intent so
     /// that what a long session must have played can be checked offline. Requires `long_attempt_seconds`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -648,6 +652,9 @@ impl ResearchIntentV1 {
             "duplicate factor"
         );
         native_settings::validate(&self.factors, &self.native_values)?;
+        self.compile_case
+            .iter()
+            .try_for_each(|case| case.validate())?;
         anyhow::ensure!(
             self.actions.iter().collect::<BTreeSet<_>>().len() == self.actions.len(),
             "duplicate action"

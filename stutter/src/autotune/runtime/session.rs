@@ -7,6 +7,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::{
     autotune::runtime::{
         AutotuneDecisionStreamEntry, AutotuneRuntime, AutotuneRuntimeConfig,
+        monitor_pause::{self, PausableMonitor},
         validate_runtime_config,
         worker::{maybe_spawn_privileged_worker, warn_if_unmanaged_privileged_worker_missing},
     },
@@ -27,7 +28,6 @@ pub async fn run_autotune_controller_session(
     duration: Option<Duration>,
 ) -> anyhow::Result<AutotuneControllerExit> {
     validate_runtime_config(&runtime_config).map_err(anyhow::Error::new)?;
-    let (event_tx, mut event_rx) = mpsc::channel::<MonitorEvent>(1024);
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
     let mut runtime = AutotuneRuntime::new(runtime_config);
     let (research_tx, mut research_rx) = mpsc::channel(8);
@@ -175,12 +175,24 @@ pub async fn run_autotune_controller_session(
         (None, Some(stop_tx))
     };
 
-    let monitor_task = tokio::spawn(async move {
-        crate::session::run_monitor(monitor_config, None, Some(event_tx), Some(stop_rx)).await
-    });
+    let mut monitor = PausableMonitor::start(
+        move |event_tx, stop_rx| {
+            let config = monitor_config.clone();
+            tokio::spawn(async move {
+                crate::session::run_monitor(config, None, Some(event_tx), Some(stop_rx)).await
+            })
+        },
+        stop_rx,
+    );
+    // The monitoring study's switch of the running campaign, kept while management work holds the coordinator.
+    let mut monitor_switch = None;
 
     let controller_result: anyhow::Result<()> = async {
     loop {
+        if let Some(coordinator) = research_coordinator.as_ref() {
+            monitor_switch = coordinator.monitor_switch();
+        }
+        monitor_pause::follow(&mut monitor, monitor_switch.as_ref(), &mut runtime).await?;
         #[cfg(feature = "wayland-probe")]
         if let Some(coordinator) = research_coordinator.as_mut() {
             research_idle.set_target(coordinator.desktop_idle_target());
@@ -211,7 +223,7 @@ pub async fn run_autotune_controller_session(
                 }
                 continue;
             }
-            event = event_rx.recv() => match event {
+            event = monitor.next() => match event {
                 Some(event) => event,
                 None => break Ok(()),
             },
@@ -277,6 +289,11 @@ pub async fn run_autotune_controller_session(
         runtime.research_campaign_active = _research_server.is_some()
             && research_coordinator.as_ref().is_none_or(|coordinator| coordinator.owns_action_slot());
         install_research_observers(&mut runtime, research_coordinator.as_ref());
+        if matches!(event, MonitorEvent::Interval { .. })
+            && let Some(Ok(mut switch)) = monitor_switch.as_ref().map(|switch| switch.lock())
+        {
+            switch.interval();
+        }
         runtime.on_event(event)?;
         event_loop_iterations = event_loop_iterations.saturating_add(1);
         if event_loop_iterations.is_multiple_of(30)
@@ -341,11 +358,10 @@ pub async fn run_autotune_controller_session(
     };
     let monitor_result = match controller_result {
         Err(error) => {
-            monitor_task.abort();
-            let _ = monitor_task.await;
+            let _ = monitor.finish(true).await;
             Err(error)
         }
-        Ok(()) => monitor_task.await.unwrap_or_else(|error| Err(error.into())),
+        Ok(()) => monitor.finish(false).await,
     };
     let shutdown_poll = Duration::from_millis(
         runtime

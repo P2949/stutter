@@ -344,6 +344,15 @@ impl ResearchCoordinator {
             .and_then(FunnelDriver::resident)
     }
 
+    pub(in crate::autotune::runtime) fn monitor_switch(
+        &self,
+    ) -> Option<crate::autotune::research::monitor_switch::SharedMonitorSwitch> {
+        self.driver
+            .as_ref()
+            .and_then(|state| state.funnel.as_ref())
+            .and_then(FunnelDriver::monitor_switch)
+    }
+
     pub(in crate::autotune::runtime) fn action_gate(
         &self,
     ) -> Option<crate::autotune::research::action_gate::SharedActionGate> {

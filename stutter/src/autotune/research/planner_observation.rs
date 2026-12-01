@@ -176,6 +176,9 @@ pub fn described(studies: &std::fs::File, name: &str, uid: u32) -> Option<serde_
     if let Some(planner) = planner {
         out.insert("planner".into(), planner);
     }
+    if let Some(observation) = super::monitor_switch::described(&dir, uid) {
+        out.insert("observation".into(), observation);
+    }
     if let Some(secondary) = secondary::of(&dir, uid) {
         out.insert("secondary".into(), secondary);
     }

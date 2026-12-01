@@ -7,6 +7,9 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+#[path = "compile_load.rs"]
+pub mod compile_load;
+
 use super::{DiagnosisRow, TruthRow, name_of, oracle_causes};
 use crate::autotune::research::{
     oracle::Cause,
@@ -27,14 +30,16 @@ pub enum DiagnosisCase {
     GpuSaturated,
     /// An owned writer competing for storage (PLAN P6's non-destructive I/O competition).
     BlockIo,
+    /// An owned fixed-work compile pinned to CPUs the game runs on (PLAN D3), planned only with a named compiler.
+    Compile,
 }
 
 /// The least median GPU busy share at which the GPU counts as saturated, and the fewest samples that may show it.
 const SATURATED_BUSY_PERCENT: u32 = 95;
 const MIN_GPU_SAMPLES: usize = 30;
 
-/// Every case a campaign plans, in order. Two of PLAN's are not among them. D3, fixed-work compile: this build owns no
-/// compile workload, and spinning load under another name would repeat the contention case. D2, separated competitors: a
+/// Every case every diagnosis campaign plans, in order; `Compile` (D3) is added when the intent names a compiler. One of
+/// PLAN's is not among them. D2, separated competitors: a
 /// game may use every CPU and the campaign has no sanctioned way to confine it, so its truth could be frozen with no row
 /// ever able to answer it, which would leave the whole set unscorable.
 pub const CASES: [DiagnosisCase; 4] = [
@@ -52,6 +57,7 @@ impl DiagnosisCase {
             Self::Separated => "D2",
             Self::GpuSaturated => "D5",
             Self::BlockIo => "P6-IO",
+            Self::Compile => "D3",
         }
     }
 
@@ -59,7 +65,8 @@ impl DiagnosisCase {
     pub fn truth(self) -> Option<Cause> {
         match self {
             Self::CleanIdle | Self::Separated => None,
-            Self::Contention => Some(Cause::RunnableDelay),
+            // A compile pinned to the game's CPUs competes for them as the contenders do.
+            Self::Contention | Self::Compile => Some(Cause::RunnableDelay),
             Self::GpuSaturated => Some(Cause::GpuBound),
             Self::BlockIo => Some(Cause::IoPressure),
         }
@@ -74,7 +81,10 @@ impl DiagnosisCase {
 
     /// Whether the campaign starts a load of its own for this case.
     pub fn loads(self) -> bool {
-        matches!(self, Self::Contention | Self::Separated | Self::BlockIo)
+        matches!(
+            self,
+            Self::Contention | Self::Separated | Self::BlockIo | Self::Compile
+        )
     }
 }
 
@@ -86,6 +96,9 @@ pub struct CaseSetup {
     pub attempt: u32,
     pub game_cpus: String,
     pub load: Option<LoadRecord>,
+    /// The compiles a compile case's workers finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compile_units: Option<u64>,
 }
 
 /// What the runtime saw of the attempt: its raw events, bounds and the planner's own account.
@@ -166,6 +179,13 @@ pub fn condition_held(
     match case {
         DiagnosisCase::CleanIdle => Ok(()),
         DiagnosisCase::Contention => load_held(setup, window, true),
+        DiagnosisCase::Compile => {
+            // A compiler that never finished a unit did not do the case's work.
+            if setup.compile_units.is_none_or(|units| units == 0) {
+                return Err("DiagnosisCompileFinishedNothing");
+            }
+            load_held(setup, window, true)
+        }
         DiagnosisCase::Separated => load_held(setup, window, false),
         DiagnosisCase::BlockIo => {
             let load = setup.load.as_ref().ok_or("DiagnosisLoadMissing")?;

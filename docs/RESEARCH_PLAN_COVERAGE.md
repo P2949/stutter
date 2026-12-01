@@ -700,3 +700,22 @@ physical observation, or (OptiScaler) a download into the prefix at launch that 
 `native_frame_generation` switch the game's own setting between attempts (see `RESEARCH_CHILD_FUNNEL.md`). Offline only:
 no value of either setting has been tried on the real game. Choosing a quality mode (the plan's separate Quality and
 Balanced children) is not built; one study switches one option.
+
+**Observation overhead (3.2), built later.** Feature study `stutter_observation` (see `RESEARCH_CHILD_FUNNEL.md`): basic
+monitoring off and on, with a per-attempt record. Not built: CPU observer cost, per-probe runs for the optional probes,
+and rejecting a probe over its budget (6.3). The real monitor restart is untested.
+
+**D3 and the upscaler's quality modes, built later.** D3 (see `RESEARCH_CHILD_FUNNEL.md`) is a diagnosis case, so the
+earlier open question about a starvation threshold does not arise: nothing is applied to the game during it. An action
+study run against a background compile, which would need such a threshold, is not built. Quality modes are an optional
+second setting of the native upscaler study. The monitoring study also records the controller's CPU time.
+
+Left out, with the reason:
+
+- The input helper stays unconnected to any real device (P1.1 safety note). Connecting it is not offline work: it
+  registers a virtual keyboard.
+- The present-timing probe is optional in the plan, and admission needs real swapchain capability negotiation and a
+  measured observer effect on the GPU.
+- Native AGS (EM) is `NotApplicable` or `NotActivated` unless the game's use of a compatible AGS is confirmed, which
+  needs the running game.
+- D2 needs the game confined to a CPU set, which nothing sanctions.

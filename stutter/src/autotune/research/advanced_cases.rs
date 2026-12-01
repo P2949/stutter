@@ -29,15 +29,12 @@ const CASES: [(&str, Option<ResearchFactor>); 20] = [
     ("CP-OPTISCALER-CA/C3", None),
     ("CP-HDR/GE-HDRFORCE/EM-HDR", Some(F::Hdr)),
     ("CP-VRR/CAP", None),
-    ("CP-OBS-OVERHEAD", None),
+    ("CP-OBS-OVERHEAD", Some(F::StutterObservation)),
 ];
 
 /// Why this build runs no study of a case that has no factor, so that no row is left merely absent.
 fn why_no_study(cases: &str) -> &'static str {
     match cases {
-        "CP-OBS-OVERHEAD" => {
-            "not built: Stutter's own observation would have to be switched off between runs"
-        }
         "CP-EM-WAYLAND-UI" => {
             "no witness: pointer capture, window behaviour and IME need physical observation"
         }
@@ -101,6 +98,7 @@ pub(crate) fn matrix(studies: &[&Value]) -> Value {
                 None => "NoStudyInThisBuild",
                 // Proven by the settings file of each side and the game's own report, not by a mapped backend.
                 Some(factor) if native_settings::is_native(factor) => "StudyWithGameReport",
+                Some(ResearchFactor::StutterObservation) => "StudyWithMonitorRecord",
                 Some(factor) if feature_proof::backend(factor).is_none() => {
                     "BlockedNoFunctionalWitness"
                 }

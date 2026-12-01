@@ -937,6 +937,8 @@ the factor and names the value its on side selects:
     "factors": ["native_upscaler"],
     "native_values": [{"factor": "native_upscaler", "value": "<the game's own value text>"}]
 
+- **Quality modes.** An upscaler value may add `"mode": {"option": "FSR4", "value": "Balanced"}` (`FSR2`, `FSR3` or
+  `FSR4`). One study switches one mode, so Quality and Balanced are two campaigns and are never pooled.
 - **No guessed index.** The on value's list index must have been observed in a settings file (`profile_mappings`). If it
   never was, the study is `BlockedProfileMapping` and nothing is written.
 - **Crash safety.** Both files are built before the first edit, and the marker records both digests. Recovery restores
@@ -951,3 +953,37 @@ the factor and names the value its on side selects:
 The upscaler's on side renders below the output resolution by design, so the resolution check is excused there only.
 Whether selecting the value is enough for the game to turn the feature on has not been tried on the real game; if it is
 not, the study reports the feature as not observed.
+
+## Stutter's own overhead as a study (CP-OBS-OVERHEAD)
+
+The factor `stutter_observation` runs one build with the controller's monitor stopped (off) and running (on). It is
+planned only when the intent lists it. No value, setting or environment variable changes.
+
+- **Who stops the monitor.** The study only asks (`monitor_switch`). The resident session loop stops the monitor task,
+  waits until it has ended, and starts a new one afterwards. It never stops it while an action is applied or being
+  tried. An off attempt is not launched until the loop reports the monitor stopped, and no other attempt until it
+  reports it running.
+- **What stays on.** The GPU reset scan reads the kernel journal and does not depend on the monitor. The desktop idle
+  and input signals are separate too.
+- **Proof.** `observation-switch.json` holds, per attempt, whether the monitor was in its side's state at launch and at
+  seal without a restart between, and how many interval events reached the controller. Off needs none, on needs some.
+- **What it measures.** The native benchmark's own frame figures with and without Stutter's basic monitoring, and the
+  controller process's CPU ticks per attempt on each side (its own threads: not the kernel's time in its probes, nor
+  the root worker). The optional probes (GPU, DRM, PMU, Wayland) and a per-probe budget rejection are not measured.
+
+Stopping and restarting the real monitor, with its eBPF programs, has only been tried with a stand-in. If the restart
+fails on the real host the controller session ends with that error and the campaign goes through recovery.
+
+## The fixed-work compile case (D3)
+
+Planned with the diagnosis cases only when the intent names a compiler:
+
+    "compile_case": {"compiler": "/absolute/path/to/c++", "compiler_sha256": "<sha256 of that file>"}
+
+During the treated attempt the campaign's own workers, pinned to CPUs the game may use and kept in the load's own
+cgroup, compile one generated source file (no headers) again and again in a private directory of the study, which is
+removed afterwards. The frozen truth is runnable delay, the same injected competition as D1. The attempt gives a row
+only if the load competed through most of it and at least one compile finished. The count is kept in the case record.
+No action is applied during a diagnosis case, so no starvation threshold is needed or chosen. A compiler whose hash
+differs starts nothing. Hashing the named file does not fix what a wrapper script runs. Not tried with a real compiler
+on the real host.

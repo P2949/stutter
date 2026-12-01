@@ -10,13 +10,14 @@ use crate::autotune::research::{
     driver_attempts::{DriverStudyAttempts, STUDIES_DIR, dir_name, open_dir},
     oracle_cases::{
         diagnosis_campaign,
-        diagnosis_case::{CaseSetup, DiagnosisCase},
+        diagnosis_case::{CaseSetup, DiagnosisCase, compile_load},
     },
     pressure_control::owned_load::{MAX_SECONDS, OwnedLoad, placement},
     report::AttemptEvidenceV1,
 };
 
 const IO_FILE: &str = "diagnosis-io.bin";
+const COMPILE_DIR: &str = "diagnosis-compile";
 
 #[derive(Default)]
 pub(super) struct DiagnosisRun {
@@ -25,6 +26,7 @@ pub(super) struct DiagnosisRun {
     load: Option<OwnedLoad>,
     game_cpus: String,
     io_file: Option<PathBuf>,
+    compile_dir: Option<PathBuf>,
     origin: Option<std::time::Instant>,
     /// The finished setup of a study.
     finished: Option<(String, CaseSetup)>,
@@ -34,6 +36,11 @@ impl DiagnosisRun {
     #[cfg(test)]
     pub(super) fn loading(&self) -> bool {
         self.load.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn finished_units(&self) -> Option<u64> {
+        self.finished.as_ref()?.1.compile_units
     }
 
     fn milliseconds(&self) -> u64 {
@@ -55,12 +62,19 @@ impl DiagnosisRun {
         if let Some(file) = self.io_file.take() {
             let _ = std::fs::remove_file(file);
         }
+        // The load is stopped (its cgroup killed with it), so the counts are final.
+        let compile_units = self.compile_dir.take().map(|dir| {
+            let units = compile_load::finished_units(&dir);
+            let _ = std::fs::remove_dir_all(dir);
+            units
+        });
         self.finished = Some((
             study,
             CaseSetup {
                 attempt,
                 game_cpus: std::mem::take(&mut self.game_cpus),
                 load,
+                compile_units,
             },
         ));
     }
@@ -77,7 +91,7 @@ fn online_cpus() -> Vec<u32> {
 /// when the game may use every CPU).
 fn case_cpus(case: DiagnosisCase, game: &[u32], online: &[u32]) -> Vec<u32> {
     let candidates: Vec<u32> = match case {
-        DiagnosisCase::Contention => game.to_vec(),
+        DiagnosisCase::Contention | DiagnosisCase::Compile => game.to_vec(),
         DiagnosisCase::Separated => online
             .iter()
             .copied()
@@ -167,18 +181,38 @@ impl DriverStudyAttempts {
                     Ok(load)
                 })
             }
+            DiagnosisCase::Compile => {
+                let game = crate::topology::parse_cpu_list(&allowed).unwrap_or_default();
+                let cpus = case_cpus(case, &game, &online_cpus());
+                let compile = self.parent.compile_case.clone();
+                let (Some(compile), Some(dir)) = (compile, self.study_path(study)) else {
+                    return;
+                };
+                let dir = dir.join(COMPILE_DIR);
+                if cpus.is_empty() || !compile.matches() || compile_load::scratch(&dir).is_err() {
+                    log::info!("diagnosis case {} cannot compile here", case.id());
+                    return;
+                }
+                self.pressure.diagnosis.compile_dir = Some(dir.clone());
+                #[cfg(test)]
+                let started = match self.pressure.worker {
+                    Some(worker) => {
+                        OwnedLoad::start_with(cpus.len(), seconds, now, &move |_, _| worker())
+                    }
+                    None => {
+                        OwnedLoad::start_compile(cpus.len(), &compile.compiler, &dir, seconds, now)
+                    }
+                };
+                #[cfg(not(test))]
+                let started =
+                    OwnedLoad::start_compile(cpus.len(), &compile.compiler, &dir, seconds, now);
+                started.and_then(|mut load| {
+                    load.place(&allowed, &cpus)?;
+                    Ok(load)
+                })
+            }
             DiagnosisCase::BlockIo => {
-                // The writer is another process: it reaches the study directory through this one's descriptor.
-                let file = open_dir(&self.campaign, STUDIES_DIR)
-                    .and_then(|studies| open_dir(&studies, dir_name(study)))
-                    .ok()
-                    .and_then(|dir| {
-                        use std::os::fd::AsRawFd;
-                        let path = format!("/proc/{}/fd/{}", std::process::id(), dir.as_raw_fd());
-                        std::fs::read_link(path).ok()
-                    })
-                    .map(|dir| dir.join(IO_FILE));
-                let Some(file) = file else {
+                let Some(file) = self.study_path(study).map(|dir| dir.join(IO_FILE)) else {
                     return;
                 };
                 self.pressure.diagnosis.io_file = Some(file.clone());
@@ -189,6 +223,20 @@ impl DriverStudyAttempts {
             Ok(load) => self.pressure.diagnosis.load = Some(load),
             Err(code) => log::warn!("diagnosis case {} load refused: {code}", case.id()),
         }
+    }
+
+    /// The study directory as another process can reach it: through this one's descriptor.
+    fn study_path(&self, study: &ChildStudy) -> Option<PathBuf> {
+        use std::os::fd::AsRawFd;
+        let dir = open_dir(&self.campaign, STUDIES_DIR)
+            .and_then(|studies| open_dir(&studies, dir_name(study)))
+            .ok()?;
+        std::fs::read_link(format!(
+            "/proc/{}/fd/{}",
+            std::process::id(),
+            dir.as_raw_fd()
+        ))
+        .ok()
     }
 
     /// Seal a diagnosis study's case record, and the campaign's capture once every case has one. `true` when this

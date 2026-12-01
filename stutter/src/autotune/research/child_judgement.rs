@@ -66,14 +66,16 @@ pub(super) fn verify_qualification(
             .values()
             .filter_map(|item| item.native_completion.as_deref()),
     );
-    let native = super::native_settings::factor_of(&study);
-    let (activation, functional) = match native {
-        Some(factor) => super::native_settings::judged(
-            factor,
-            &evidence,
-            applied.as_deref().unwrap_or_default(),
-            &intent,
-        ),
+    let recorded = super::monitor_switch::judged_record(
+        dir,
+        uid,
+        &study,
+        &evidence,
+        applied.as_deref().unwrap_or_default(),
+        &intent,
+    );
+    let (activation, functional) = match recorded {
+        Some((activation, functional, _)) => (activation, functional),
         None => feature_replay(dir, uid, &intent, &study, &evidence),
     };
     let outcome = AttemptsOutcome {
@@ -119,9 +121,7 @@ pub(super) fn verify_qualification(
         } else {
             // Activation reached the game and the kernel's witness proves the factor's modelled backend, or neither.
             match study.stage {
-                Stage::Feature(_) if native.is_some() => {
-                    Some(super::native_settings::proven(activation, functional))
-                }
+                Stage::Feature(_) if recorded.is_some() => recorded.map(|(_, _, proven)| proven),
                 Stage::Feature(factor) => Some(
                     activation == Some(true)
                         && feature_proof_valid(dir, uid, factor, &intent, &evidence),

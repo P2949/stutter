@@ -217,6 +217,8 @@ pub(in crate::autotune::runtime) fn build(
     let telemetry: SharedTelemetry = Default::default();
     let resident: crate::autotune::research::resident_observer::SharedResident = Default::default();
     spawn_owner_sampler(&resident);
+    let monitor: crate::autotune::research::monitor_switch::SharedMonitorSwitch =
+        Default::default();
     // The controller journal's own records of each action, kept as it writes them, and the worker's audit file they are
     // joined to, archived beside each action study.
     let journal_archive: crate::autotune::research::evidence_archive::SharedJournalArchive =
@@ -242,6 +244,7 @@ pub(in crate::autotune::runtime) fn build(
     .with_action_gate(gate.clone())
     .with_telemetry(telemetry.clone())
     .with_resident(resident.clone())
+    .with_monitor_switch(monitor.clone())
     .with_provenance(
         journal_archive,
         crate::autotune::research::evidence_archive::worker_export_path(worker_socket),
@@ -283,6 +286,7 @@ pub(in crate::autotune::runtime) fn build(
     .with_selection_blocker(selection)
     .with_telemetry(telemetry)
     .with_resident(resident)
+    .with_monitor_switch(monitor)
     .with_action_gate(gate))
 }
 

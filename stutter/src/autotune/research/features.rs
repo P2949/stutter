@@ -27,6 +27,8 @@ pub enum ResearchFactor {
     NativeUpscaler,
     /// The game's own frame generation setting, off or on.
     NativeFrameGeneration,
+    /// Stutter's own monitor, stopped (off) or running (on) (`monitor_switch`).
+    StutterObservation,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +72,8 @@ pub fn factor_env(
     match factor {
         // A setting of the game itself: both sides run the same environment (`native_settings`).
         NativeUpscaler | NativeFrameGeneration => Ok(Env::new()),
+        // The controller's own state, not the game's.
+        StutterObservation => Ok(Env::new()),
         WineWayland if custom(source) => Ok(env(&[(
             "PROTON_ENABLE_WAYLAND",
             if on { "1" } else { "0" },

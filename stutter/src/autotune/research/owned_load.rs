@@ -157,13 +157,18 @@ pub fn run_io_worker(seconds: u64, parent: u32, file: &Path) -> std::io::Result<
     Ok(written)
 }
 
-/// User plus system time of a process, in clock ticks (the 14th and 15th fields of its `stat`).
+/// User plus system time of a process and of the children it has reaped (a compile worker's compiles), in clock ticks
+/// (the 14th to 17th fields of its `stat`).
 fn cpu_ticks(pid: u32) -> u64 {
     std::fs::read_to_string(format!("/proc/{pid}/stat"))
         .ok()
         .and_then(|stat| {
             let mut fields = stat.rsplit_once(')')?.1.split_whitespace().skip(11);
-            Some(fields.next()?.parse::<u64>().ok()? + fields.next()?.parse::<u64>().ok()?)
+            let mut total = 0u64;
+            for _ in 0..4 {
+                total = total.saturating_add(fields.next()?.parse::<u64>().ok()?);
+            }
+            Some(total)
         })
         .unwrap_or(0)
 }
@@ -279,6 +284,30 @@ impl OwnedLoad {
             });
         }
         Ok(load)
+    }
+
+    /// As `start`, each worker compiling in `scratch` with `compiler` instead of spinning.
+    pub fn start_compile(
+        workers: usize,
+        compiler: &Path,
+        scratch: &Path,
+        max_seconds: u64,
+        now_unix: u64,
+    ) -> Result<Self, &'static str> {
+        let program = std::env::current_exe().map_err(|_| "OwnedLoadProgramUnknown")?;
+        Self::start_with(workers, max_seconds, now_unix, &|seconds, parent| {
+            let mut command = Command::new(&program);
+            command
+                .args(["research", "load-worker", "--seconds"])
+                .arg(seconds.to_string())
+                .arg("--parent")
+                .arg(parent.to_string())
+                .arg("--compile-with")
+                .arg(compiler)
+                .arg("--scratch")
+                .arg(scratch);
+            command
+        })
     }
 
     /// Pin each worker to its own CPU of `cpus`, which are CPUs the game itself may run on (`target`), so the load competes

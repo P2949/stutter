@@ -179,7 +179,7 @@ impl FileProfileHook {
                 self.native_values
                     .iter()
                     .find(|item| item.factor == factor)
-                    .and_then(|item| super::native_settings::on_spec(&spec, factor, &item.value))
+                    .and_then(|item| super::native_settings::on_spec(&spec, item))
                     .map(|on| self.mappings.resolve(on))
                     .ok_or(ProfileFailure::Blocked("BlockedProfileMapping"))?,
             ),

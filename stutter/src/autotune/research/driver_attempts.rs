@@ -56,6 +56,8 @@ pub struct DriverStudyAttempts {
     /// accounting; the driver is never ticked again, only the persistence is retried.
     pending_end: Option<(bool, Option<super::driver::FailureClass>)>,
     persist_failures: u32,
+    /// A monitoring study's switch and per-attempt record.
+    observation: switch::ObservationRun,
     /// The settings digests the applied profile left (set by the executor before the first attempt).
     applied_settings: Vec<String>,
     /// An initialization study only: whether every listed arm was warm at its end, seen once before recording.
@@ -130,6 +132,7 @@ impl DriverStudyAttempts {
             last_step: None,
             pending_end: None,
             persist_failures: 0,
+            observation: Default::default(),
             applied_settings: Vec::new(),
             init_observed: None,
             override_now: None,
@@ -391,11 +394,17 @@ impl DriverStudyAttempts {
         self.seal_resident_observation(&study_dir, &windows, &evidence)?;
         self.seal_planner_observation(study, &study_dir, &windows, &evidence)?;
         self.archive_provenance(study, &study_dir, &evidence)?;
-        let native = super::native_settings::factor_of(study);
-        let (activation, functional) = match native {
-            Some(factor) => {
-                super::native_settings::judged(factor, &evidence, &applied, driver.intent())
-            }
+        self.seal_observation(study, &study_dir)?;
+        let recorded = super::monitor_switch::judged_record(
+            &study_dir,
+            self.parent.uid,
+            study,
+            &evidence,
+            &applied,
+            driver.intent(),
+        );
+        let (activation, functional) = match recorded {
+            Some((activation, functional, _)) => (activation, functional),
             None => (
                 self.feature_activation(study, u32::try_from(report.attempts_completed)?),
                 self.feature_functional(study, &evidence),
@@ -406,9 +415,7 @@ impl DriverStudyAttempts {
         let stage_evidence = match study.stage {
             // The treatment reached the game and the kernel's own witness of its process shows the factor's modelled
             // backend on every On attempt and no Off attempt; a factor whose backend is not modelled stays unproven.
-            Stage::Feature(_) if native.is_some() => {
-                Some(super::native_settings::proven(activation, functional))
-            }
+            Stage::Feature(_) if recorded.is_some() => recorded.map(|(_, _, proven)| proven),
             Stage::Feature(factor) => Some(
                 activation == Some(true)
                     && super::child_judgement::feature_proof_valid(
@@ -500,6 +507,7 @@ impl StudyAttempts for DriverStudyAttempts {
 
     fn abort(&mut self) -> Result<(), &'static str> {
         self.stop_pressure();
+        self.release_monitor();
         // Cancellation goes through the owning Driver: it refuses an ambiguous launch and, for a
         // started attempt, retires tickets with independent witnesses before sealing the journal.
         // A host abort alone cannot prove that a sent launcher will not arrive later, nor settle a
@@ -628,7 +636,8 @@ impl StudyAttempts for DriverStudyAttempts {
             self.begin(study, remaining_attempts)?;
         }
         let now = self.override_now.take().unwrap_or_else(|| (self.clock)());
-        let Some(step) = self.tick_switched(now, fence, switch)? else {
+        let observing = super::monitor_switch::observes(study);
+        let Some(step) = self.tick_switched(now, observing, fence, switch)? else {
             return Ok(None);
         };
         self.last_step = Some(step.clone());

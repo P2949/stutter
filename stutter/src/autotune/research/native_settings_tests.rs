@@ -14,6 +14,7 @@ fn value(factor: ResearchFactor, value: &str) -> NativeValue {
     NativeValue {
         factor,
         value: value.to_owned(),
+        mode: None,
     }
 }
 
@@ -74,7 +75,7 @@ fn both_sides_are_switched_and_either_one_left_by_a_crash_is_recovered() {
     let root = tempfile::tempdir().unwrap();
     let (file, path) = study_file(root.path());
     let base = cpu_profile();
-    let on = on_spec(&base, ResearchFactor::NativeUpscaler, "FSR4").unwrap();
+    let on = on_spec(&base, &value(ResearchFactor::NativeUpscaler, "FSR4")).unwrap();
     let (base, on) = (mappings().resolve(base), mappings().resolve(on));
     let idle = || false;
     let applied = apply_variants_guarded(&file, &base, Some(&on), &idle).unwrap();
@@ -115,7 +116,7 @@ fn an_unobserved_on_value_blocks_before_anything_is_written() {
     let root = tempfile::tempdir().unwrap();
     let (file, path) = study_file(root.path());
     let base = cpu_profile();
-    let on = on_spec(&base, ResearchFactor::NativeFrameGeneration, "FSR3").unwrap();
+    let on = on_spec(&base, &value(ResearchFactor::NativeFrameGeneration, "FSR3")).unwrap();
     let refused = apply_variants_guarded(
         &file,
         &mappings().resolve(base),
@@ -152,4 +153,29 @@ fn a_side_is_held_to_its_own_file_and_nothing_proves_an_empty_study() {
         Some(Functional::GameReportedSelection)
     ));
     assert!(proven(Some(true), Some(Functional::GameReportedSelection)));
+}
+
+#[test]
+fn a_quality_mode_is_a_second_edit_of_the_upscalers_on_side_only() {
+    use ResearchFactor::{NativeFrameGeneration as Fg, NativeUpscaler as Up};
+    let moded = |factor, option: &str| NativeValue {
+        mode: Some(NativeMode {
+            option: option.to_owned(),
+            value: "Balanced".to_owned(),
+        }),
+        ..value(factor, "FSR4")
+    };
+    assert!(validate(&[Up], &[moded(Up, "FSR4")]).is_ok());
+    assert!(validate(&[Up], &[moded(Up, "DLSS")]).is_err());
+    assert!(validate(&[Fg], &[moded(Fg, "FSR4")]).is_err());
+    let spec = on_spec(&cpu_profile(), &moded(Up, "FSR4")).unwrap();
+    let names: Vec<_> = spec.edits.iter().map(|edit| edit.name).collect();
+    assert_eq!(
+        names
+            .iter()
+            .filter(|name| **name == "ResolutionScaling")
+            .count(),
+        1
+    );
+    assert!(names.contains(&"FSR4"));
 }

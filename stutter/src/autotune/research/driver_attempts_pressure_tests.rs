@@ -568,5 +568,47 @@ fn a_contention_case_loads_only_while_its_attempt_runs() {
     assert!(!rig.attempts.pressure.diagnosis_loading());
 }
 
+#[test]
+fn a_compile_case_compiles_only_while_its_attempt_runs_and_keeps_what_was_finished() {
+    use crate::autotune::research::oracle_cases::diagnosis_case::{
+        DiagnosisCase, compile_load::CompileCase,
+    };
+    let mut rig = rig();
+    // Any file stands for the compiler here: the rig's worker is a spinner, not a compile.
+    let compiler = rig.root.path().join("cc");
+    std::fs::write(&compiler, "stand-in").unwrap();
+    let compile = CompileCase {
+        compiler,
+        compiler_sha256: stutter_core::hash::sha256_hex(b"stand-in"),
+    };
+    let mut authorized = parent();
+    authorized.compile_case = Some(compile.clone());
+    rig.attempts.parent.compile_case = Some(compile);
+    let study = plan(&authorized)
+        .unwrap()
+        .into_iter()
+        .find(|study| study.stage == Stage::Diagnosis(DiagnosisCase::Compile))
+        .expect("planned with a named compiler");
+    let dir = rig
+        .root
+        .path()
+        .join("studies")
+        .join(&study.study_sha256[..16]);
+    std::fs::create_dir_all(&dir).unwrap();
+    rig.seen.lock().unwrap().treatment = Some(Treatment::On);
+    rig.attempts.tick_pressure(&study, 1_000, true);
+    assert!(rig.attempts.pressure.diagnosis_loading());
+    let work = dir.join("diagnosis-compile");
+    std::fs::write(work.join("done-1"), "3").unwrap();
+    rig.attempts.tick_pressure(&study, 1_060, false);
+    assert!(!rig.attempts.pressure.diagnosis_loading());
+    assert_eq!(rig.attempts.pressure.diagnosis.finished_units(), Some(3));
+    assert!(!work.exists(), "the private directory is removed");
+    // A compiler that is not the one authorized starts nothing.
+    std::fs::write(rig.root.path().join("cc"), "another").unwrap();
+    rig.attempts.tick_pressure(&study, 1_070, true);
+    assert!(!rig.attempts.pressure.diagnosis_loading());
+}
+
 #[path = "driver_attempts_stream_tests.rs"]
 mod streaming;

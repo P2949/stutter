@@ -16,6 +16,7 @@ pub(crate) mod history;
 mod kept_release;
 mod kpi_source;
 mod lifecycle;
+mod monitor_pause;
 mod phase;
 mod plan_output;
 pub(crate) mod planning;

@@ -58,11 +58,12 @@ fn six_arm_campaign() -> Six {
 fn six_arm_campaign_observed(
     resident: Option<crate::autotune::research::resident_observer::SharedResident>,
 ) -> Six {
-    six_arm_campaign_of(resident, SETTINGS, |_| {}, |hook| hook)
+    six_arm_campaign_of(resident, None, SETTINGS, |_| {}, |hook| hook)
 }
 
 fn six_arm_campaign_of(
     resident: Option<crate::autotune::research::resident_observer::SharedResident>,
+    monitor: Option<crate::autotune::research::monitor_switch::SharedMonitorSwitch>,
     initial: &str,
     authorize: impl FnOnce(&mut ResearchIntentV1),
     configure: impl FnOnce(FileProfileHook) -> FileProfileHook,
@@ -132,6 +133,10 @@ fn six_arm_campaign_of(
     );
     let attempts = match resident {
         Some(resident) => attempts.with_resident(resident),
+        None => attempts,
+    };
+    let attempts = match monitor {
+        Some(monitor) => attempts.with_monitor_switch(monitor),
         None => attempts,
     };
     let driver = FunnelDriver::new(
@@ -417,5 +422,7 @@ fn six_arms_at_a_long_attempts_evidence_volume_stay_whole_and_inside_the_budget(
     eprintln!("volume: {windows} windows, {bytes} bytes");
 }
 
+#[path = "baseline_campaign_monitor_tests.rs"]
+mod monitor_study;
 #[path = "baseline_campaign_setting_tests.rs"]
 mod native_setting;

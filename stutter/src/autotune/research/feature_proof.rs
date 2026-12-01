@@ -61,7 +61,7 @@ pub fn watched(factor: ResearchFactor) -> Vec<&'static str> {
 pub fn unwitnessable(study: &super::child_study::ChildStudy) -> Option<&'static str> {
     match study.stage {
         super::child_study::Stage::Feature(factor)
-            if backend(factor).is_none() && !super::native_settings::is_native(factor) =>
+            if backend(factor).is_none() && !super::monitor_switch::proven_by_record(factor) =>
         {
             Some("BlockedNoFunctionalWitness")
         }

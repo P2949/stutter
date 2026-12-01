@@ -281,7 +281,8 @@ fn diagnosis_studies(
     {
         return Ok(());
     }
-    for case in CASES {
+    let compile = intent.compile_case.as_ref().map(|_| DiagnosisCase::Compile);
+    for case in CASES.into_iter().chain(compile) {
         let profile = if case == DiagnosisCase::GpuSaturated {
             Profile::Gpu
         } else {

@@ -25,6 +25,29 @@ pub struct NativeValue {
     pub factor: ResearchFactor,
     /// The value text the game writes for that option, for example as seen in a settings file it saved.
     pub value: String,
+    /// The upscaler's quality mode on the on side, for example `Balanced`; one mode is one study, so two modes are two
+    /// campaigns and are never pooled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<NativeMode>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeMode {
+    /// `FSR2`, `FSR3` or `FSR4`.
+    pub option: String,
+    pub value: String,
+}
+
+/// The quality options a mode may name.
+const MODES: [&str; 3] = ["FSR2", "FSR3", "FSR4"];
+
+fn plain(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 32
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b" _.-".contains(&byte))
 }
 
 /// The settings option a native factor switches; `None` for a factor that is not a game setting.
@@ -62,37 +85,42 @@ pub(super) fn validate(factors: &[ResearchFactor], values: &[NativeValue]) -> an
             "a native value belongs to an authorized native setting factor"
         );
         anyhow::ensure!(
-            !item.value.is_empty()
-                && item.value.len() <= 32
-                && !item.value.eq_ignore_ascii_case("off")
-                && item
-                    .value
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b" _.-".contains(&byte)),
+            plain(&item.value) && !item.value.eq_ignore_ascii_case("off"),
             "a native on value is a short plain name other than off"
+        );
+        anyhow::ensure!(
+            item.mode.as_ref().is_none_or(|mode| {
+                item.factor == ResearchFactor::NativeUpscaler
+                    && MODES.contains(&mode.option.as_str())
+                    && plain(&mode.value)
+            }),
+            "a quality mode belongs to the upscaler and names one of its quality options"
         );
     }
     Ok(())
 }
 
-/// The study profile with only this factor's option changed to the named value.
-pub(super) fn on_spec(
-    base: &ProfileSpec,
-    factor: ResearchFactor,
-    value: &str,
-) -> Option<ProfileSpec> {
-    let (group, name) = option_of(factor)?;
+/// The study profile with only this factor's option, and its quality option if a mode is named, changed.
+pub(super) fn on_spec(base: &ProfileSpec, item: &NativeValue) -> Option<ProfileSpec> {
+    let (group, name) = option_of(item.factor)?;
+    let mut changes = vec![(name, item.value.as_str())];
+    if let Some(mode) = &item.mode {
+        let option = MODES.iter().find(|option| **option == mode.option)?;
+        changes.push((option, mode.value.as_str()));
+    }
     let mut spec = base.clone();
-    spec.edits
-        .retain(|edit| !(edit.group == group && edit.name == name));
-    spec.edits.push(ProfileEdit {
-        group,
-        name,
-        to: Setting::Choice {
-            value: Cow::Owned(value.to_owned()),
-            index: None,
-        },
-    });
+    for (name, value) in changes {
+        spec.edits
+            .retain(|edit| !(edit.group == group && edit.name == name));
+        spec.edits.push(ProfileEdit {
+            group,
+            name,
+            to: Setting::Choice {
+                value: Cow::Owned(value.to_owned()),
+                index: None,
+            },
+        });
+    }
     Some(spec)
 }
 

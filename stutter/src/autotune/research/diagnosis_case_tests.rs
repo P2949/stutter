@@ -42,6 +42,7 @@ fn bare() -> CaseSetup {
         attempt: 0,
         game_cpus: "0-7".into(),
         load: None,
+        compile_units: None,
     }
 }
 
@@ -54,6 +55,7 @@ fn loaded(cpu: u32) -> CaseSetup {
         attempt: 0,
         game_cpus: "0-7".into(),
         load: Some(load),
+        compile_units: None,
     }
 }
 
@@ -143,4 +145,26 @@ fn a_proposed_action_is_not_an_abstention() {
     };
     let row = row(DiagnosisCase::CleanIdle, &bare(), &proposed).unwrap();
     assert!(row.action_proposed && !row.abstained);
+}
+
+#[test]
+fn a_compile_case_needs_a_finished_unit_and_competition_on_the_games_cpus() {
+    let case = DiagnosisCase::Compile;
+    assert_eq!(case.id(), "D3");
+    assert_eq!(case.truth(), DiagnosisCase::Contention.truth());
+    assert!(!CASES.contains(&case), "planned only with a named compiler");
+    let events = gpu(40);
+    let window = window(&events);
+    let mut setup = loaded(3);
+    assert_eq!(
+        condition_held(case, &setup, &window),
+        Err("DiagnosisCompileFinishedNothing")
+    );
+    setup.compile_units = Some(0);
+    assert!(condition_held(case, &setup, &window).is_err());
+    setup.compile_units = Some(4);
+    assert_eq!(
+        condition_held(case, &setup, &window),
+        condition_held(DiagnosisCase::Contention, &setup, &window)
+    );
 }

@@ -27,9 +27,11 @@ fn campaign(observed_on_value: bool) -> Six {
     let values = vec![NativeValue {
         factor: ResearchFactor::NativeUpscaler,
         value: "FSR4".to_owned(),
+        mode: None,
     }];
     let authorized = values.clone();
     six_arm_campaign_of(
+        None,
         None,
         WITH_PRESETS,
         move |parent| {

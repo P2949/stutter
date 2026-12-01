@@ -209,6 +209,7 @@ pub struct FunnelDriver {
     gate: Option<SharedActionGate>,
     /// What the resident runtime sees of the game, shared with it (absent: none kept).
     telemetry: Option<SharedTelemetry>,
+    monitor: Option<super::monitor_switch::SharedMonitorSwitch>,
     /// The resident runtime's observed windows of each attempt, shared with it (absent: none kept).
     resident: Option<super::resident_observer::SharedResident>,
 }
@@ -234,6 +235,7 @@ impl FunnelDriver {
             rules,
             gate: None,
             telemetry: None,
+            monitor: None,
             resident: None,
         })
     }
@@ -254,6 +256,19 @@ impl FunnelDriver {
     pub fn with_telemetry(mut self, telemetry: SharedTelemetry) -> Self {
         self.telemetry = Some(telemetry);
         self
+    }
+
+    /// The switch a monitoring study asks through; the session loop follows it.
+    pub fn with_monitor_switch(
+        mut self,
+        switch: super::monitor_switch::SharedMonitorSwitch,
+    ) -> Self {
+        self.monitor = Some(switch);
+        self
+    }
+
+    pub fn monitor_switch(&self) -> Option<super::monitor_switch::SharedMonitorSwitch> {
+        self.monitor.clone()
     }
 
     /// Share the observer whose windows each attempt keeps.

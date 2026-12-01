@@ -75,6 +75,11 @@ enum ResearchCommand {
         /// Do nothing instead of spinning.
         #[arg(long)]
         idle: bool,
+        /// Compile with this compiler instead of spinning, in `--scratch`.
+        #[arg(long, requires = "scratch")]
+        compile_with: Option<PathBuf>,
+        #[arg(long)]
+        scratch: Option<PathBuf>,
     },
     /// Print the definition digest and duration a long work unit must carry for a session file (the route, the key script
     /// and the save as it is now). Read-only and local; sends nothing to the game.
@@ -163,11 +168,14 @@ impl From<ResearchArgs> for ResearchClientInput {
                 parent,
                 io_file,
                 idle,
+                compile_with,
+                scratch,
             } => ResearchClientAction::LoadWorker {
                 seconds,
                 parent,
                 io_file,
                 idle,
+                compile: compile_with.zip(scratch),
             },
             ResearchCommand::SessionDefinition { session_file } => {
                 ResearchClientAction::SessionDefinition { session_file }

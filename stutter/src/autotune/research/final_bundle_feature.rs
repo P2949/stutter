@@ -41,7 +41,12 @@ pub(super) fn annotate(row: &mut Value, child: &Value, study: Option<&&&Value>) 
                 .iter()
                 .any(|name| study["stage"].get(name).is_some())
         });
-        row["feature_evidence"] = if setting {
+        let monitor =
+            study.is_some_and(|study| study["stage"].get("stutter_observation").is_some());
+        row["feature_evidence"] = if monitor {
+            // Off is the monitor stopped, so the comparison beside this row is Stutter's own cost on the game.
+            "MonitorRecordedStoppedAndRunningTheEffectIsTheObservationOverhead"
+        } else if setting {
             "GameReportedSettingInUseNotAMeasuredEffectAndNotAProtonComparison"
         } else {
             "BackendWitnessedInUseNotAMeasuredEffect"
@@ -51,6 +56,9 @@ pub(super) fn annotate(row: &mut Value, child: &Value, study: Option<&&&Value>) 
         if let Some(difference) = child.pointer("/described/mapped_difference") {
             row["mapped_difference"] = difference.clone();
         }
+    }
+    if let Some(observation) = child.pointer("/described/observation") {
+        row["observation"] = observation.clone();
     }
     if let Some(planner) = child.pointer("/described/planner") {
         row["planner"] = planner.clone();

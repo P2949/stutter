@@ -45,6 +45,8 @@ pub enum ResearchClientAction {
         parent: u32,
         io_file: Option<PathBuf>,
         idle: bool,
+        /// The compiler and scratch directory of a compile worker.
+        compile: Option<(PathBuf, PathBuf)>,
     },
     /// Print the definition digest and duration a long work unit must carry for a session file. Read-only and local.
     SessionDefinition {
@@ -364,9 +366,16 @@ pub async fn run(input: ResearchClientInput) -> anyhow::Result<()> {
         parent,
         io_file,
         idle,
+        compile,
     } = input.action
     {
-        use crate::autotune::research::pressure_control::owned_load;
+        use crate::autotune::research::{
+            oracle_cases::diagnosis_case::compile_load, pressure_control::owned_load,
+        };
+        if let Some((compiler, scratch)) = compile {
+            compile_load::run_command(seconds, parent, &compiler, &scratch)?;
+            return Ok(());
+        }
         match io_file {
             None if idle => owned_load::run_idle(seconds, parent),
             Some(file) => {

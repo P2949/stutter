@@ -49,6 +49,7 @@ pub(super) fn intent() -> ResearchIntentV1 {
         prefix_init_arms: Vec::new(),
         initialization: false,
         diagnosis_cases: false,
+        compile_case: None,
         native_values: Vec::new(),
         long_work_unit: None,
         treatment: None,
