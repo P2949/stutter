@@ -532,9 +532,19 @@ fn unsealed_covered(unsealed: &FileState, receipts: Option<&serde_json::Value>) 
         FileState::Present(value) => value,
     };
     let held = receipts.and_then(serde_json::Value::as_array);
+    // The worker's own account of each such game: its transactions prepared, applied and restored.
+    let worker = value["worker"].as_array();
     value["processes"].as_array().is_some_and(|processes| {
         processes.iter().all(|process| {
-            held.is_some_and(|receipts| {
+            worker.is_some_and(|records| {
+                process["pid"]
+                    .as_u64()
+                    .zip(process["start_ticks"].as_u64())
+                    .is_some_and(|(pid, start_ticks)| {
+                        super::worker_provenance::unsealed_restored(records, pid, start_ticks)
+                            .is_ok()
+                    })
+            }) && held.is_some_and(|receipts| {
                 receipts.iter().any(|receipt| {
                     receipt["pid"] == process["pid"]
                         && receipt["start_ticks"] == process["start_ticks"]
@@ -631,21 +641,40 @@ mod unsealed_tests {
     use serde_json::json;
 
     use super::*;
+    use crate::autotune::research::evidence_producers::WorkerExport;
+
+    const ACTION: &str = "cpu-affinity-profile:game-main";
+
+    /// The unsealed record of one process, with the worker's own account of it when `lifecycle` says it restored.
+    fn named(pid: u32, restored: bool) -> FileState {
+        let mut worker = WorkerExport::default();
+        worker.push("prepared", "tx", ACTION, (pid, 70), 1_100);
+        worker.push("applied", "tx", ACTION, (pid, 70), 1_101);
+        if restored {
+            worker.push("restored", "tx", ACTION, (pid, 70), 1_104);
+        }
+        FileState::Present(json!({
+            "processes": [{ "pid": pid, "start_ticks": 70 }],
+            "worker": worker.records(),
+        }))
+    }
 
     #[test]
-    fn a_game_acted_on_by_a_failed_attempt_needs_its_own_receipt() {
+    fn a_game_acted_on_by_a_failed_attempt_needs_its_own_receipt_and_the_workers_restoration() {
         let receipts = json!([{ "pid": 7, "start_ticks": 70 }]);
-        let named = |pid: u32| {
-            FileState::Present(json!({ "processes": [{ "pid": pid, "start_ticks": 70 }] }))
-        };
         assert!(unsealed_covered(&FileState::Absent, None));
-        assert!(unsealed_covered(&named(7), Some(&receipts)));
-        assert!(!unsealed_covered(&named(8), Some(&receipts)));
-        assert!(!unsealed_covered(&named(7), None));
+        assert!(unsealed_covered(&named(7, true), Some(&receipts)));
+        assert!(!unsealed_covered(&named(8, true), Some(&receipts)));
+        assert!(!unsealed_covered(&named(7, true), None));
         assert!(!unsealed_covered(&FileState::Invalid, Some(&receipts)));
         assert!(!unsealed_covered(
             &FileState::Present(json!({})),
             Some(&receipts)
         ));
+        // A receipt alone is the gate's account: without the worker showing the restoration it is not covered.
+        assert!(!unsealed_covered(&named(7, false), Some(&receipts)));
+        let without_worker =
+            FileState::Present(json!({ "processes": [{ "pid": 7, "start_ticks": 70 }] }));
+        assert!(!unsealed_covered(&without_worker, Some(&receipts)));
     }
 }

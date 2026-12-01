@@ -324,3 +324,39 @@ fn every_record_of_a_claimed_transaction_is_of_the_campaigns_boot_and_inside_the
         );
     }
 }
+
+/// A game acted on by an attempt that never completed is shown restored by the worker's own account of it, from the
+/// unsealed record alone: a restored lifecycle passes; an unrestored, failed, unknown or tampered one does not.
+#[test]
+fn an_attempt_that_never_completed_is_shown_restored_by_the_workers_own_records() {
+    let restored = export(|_| {});
+    assert_eq!(unsealed_restored(restored.records(), 100, 50), Ok(()));
+    // The worker has no transaction for a process the gate says it acted on.
+    assert_eq!(
+        unsealed_restored(restored.records(), 999, 9),
+        Err("WorkerTransactionsDoNotMatchReceipts")
+    );
+    assert_eq!(
+        unsealed_restored(&[], 100, 50),
+        Err("WorkerTransactionsDoNotMatchReceipts")
+    );
+    let mut applied_only = WorkerExport::default();
+    applied_only.push("prepared", "tx-0", ACTION, (100, 50), 1_100);
+    applied_only.push("applied", "tx-0", ACTION, (100, 50), 1_101);
+    assert_eq!(
+        unsealed_restored(applied_only.records(), 100, 50),
+        Err("WorkerTransactionNotRestored")
+    );
+    let mut failed = WorkerExport::default();
+    failed.push("prepared", "tx-0", ACTION, (100, 50), 1_100);
+    failed.push("applied", "tx-0", ACTION, (100, 50), 1_101);
+    failed.push("restore_failed", "tx-0", ACTION, (100, 50), 1_102);
+    assert_eq!(
+        unsealed_restored(failed.records(), 100, 50),
+        Err("WorkerTransactionNotRestored")
+    );
+    // A record changed after it was exported breaks the chain.
+    let mut tampered = restored.records().to_vec();
+    tampered[1]["success"] = json!(false);
+    assert!(unsealed_restored(&tampered, 100, 50).is_err());
+}

@@ -119,6 +119,39 @@ fn lifecycle_is_exact(
     Ok(())
 }
 
+/// Whether the worker's own account shows every transaction it issued for the process (`pid`, `start_ticks`) of an attempt that
+/// never completed prepared, applied and restored, each successfully, with the export intact. A process the worker has no
+/// transaction for is not shown restored: the gate's account alone does not say so.
+pub fn unsealed_restored(
+    records: &[Value],
+    pid: u64,
+    start_ticks: u64,
+) -> Result<(), &'static str> {
+    intact(records)?;
+    let mut transactions: Vec<&str> = records
+        .iter()
+        .filter(|record| {
+            record["process"]["pid"].as_u64() == Some(pid)
+                && record["process"]["start_ticks"].as_u64() == Some(start_ticks)
+        })
+        .filter_map(|record| record["transaction"].as_str())
+        .collect();
+    transactions.sort_unstable();
+    transactions.dedup();
+    if transactions.is_empty() {
+        return Err("WorkerTransactionsDoNotMatchReceipts");
+    }
+    for transaction in transactions {
+        let boot = records
+            .iter()
+            .find(|record| record["transaction"].as_str() == Some(transaction))
+            .and_then(|record| record["boot_id"].as_str())
+            .unwrap_or("");
+        lifecycle_is_exact(records, transaction, boot, (0, u64::MAX))?;
+    }
+    Ok(())
+}
+
 /// Why the archived worker transactions do not corroborate these receipts, or `Ok`.
 pub fn verify(
     bytes: &[u8],
