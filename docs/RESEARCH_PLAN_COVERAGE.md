@@ -528,3 +528,19 @@ accepted.
 - Still open: campaign start and end cursors for the worker export (rotation and a broken chain are already refused, so
   they would only make a truncated tail visible), and cutting a telemetry stretch by source time instead of arrival
   second (it needs a clock correspondence between the source and the controller that no source gives yet).
+
+## Twenty-third audit: composition and the last buildable notes
+
+- The composed action study now also runs with the production runtime reached only through monitor events: it proposes,
+  the study's gate permits, it applies a real affinity change and, after its window, restores it. Still stood in: the
+  permit and journal stamps, the session route and the worker's export.
+- The six-arm funnel runs with the resident observer fed 1,200 one-second intervals for every game it observed: every
+  study qualifies inside its budget and every window is archived whole. It feeds no frame or GPU events, and it does not
+  combine the action study, pressure control, oracle and fault cases into that same campaign.
+- An action study records where the worker's export stood before its first attempt. Its copy is everything written
+  since, and the replay requires it to chain from that start cursor and finish at the end cursor. Older studies without
+  a start cursor are replayed as before.
+- Focus can now be checked in an isolated X11 session of any desktop (`xprop`, its own display, never the live one). It
+  relies on the window's stated `_NET_WM_PID`. GNOME and KDE Wayland sessions have no query this project can use and
+  remain unsupported.
+- Graphics translation DLLs are compared wherever they were loaded from, including a game's own folder.
