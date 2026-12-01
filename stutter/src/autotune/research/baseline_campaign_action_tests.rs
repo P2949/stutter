@@ -141,6 +141,18 @@ impl Acting {
             .expect("the running study")
     }
 
+    /// Whether the running study is an action study: a feature study plays long sessions too, and its are not these.
+    fn in_action_study(&self) -> bool {
+        let intent: ResearchIntentV1 = serde_json::from_slice(
+            &std::fs::read(self.running_study().join("intent.json")).unwrap(),
+        )
+        .unwrap();
+        matches!(
+            intent.treatment,
+            Some(crate::autotune::research::TreatmentSpec::Action(_))
+        )
+    }
+
     /// What the planner saw in each session: it evaluated the game throughout and never proposed the action.
     fn seal_planner_observation(&self) {
         let attempts: Vec<_> = self
@@ -305,7 +317,9 @@ impl LongSessionDriver for Route {
             start_ticks: 99,
             uid: crate::syscall::geteuid(),
         });
-        if let Some(acting) = self.acting.as_mut() {
+        if let Some(acting) = self.acting.as_mut()
+            && acting.in_action_study()
+        {
             acting.history.push((process, started, ended));
             if acting.history.len() == 8 {
                 if acting.applies {
@@ -356,6 +370,8 @@ thread_local! {
     pub(super) static ACTIVE_SECONDS: std::cell::Cell<u32> = const { std::cell::Cell::new(28_000) };
     /// Whether the campaign authorizes all six builds.
     pub(super) static SIX_BUILDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether the campaign also asks for the diagnosis cases.
+    pub(super) static DIAGNOSIS_CASES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn campaign_with_an_action() -> Campaign {
@@ -392,6 +408,7 @@ fn build_campaign(
     if SIX_BUILDS.with(std::cell::Cell::get) {
         super::baseline_campaign::six::six(&mut parent);
     }
+    parent.diagnosis_cases = DIAGNOSIS_CASES.with(std::cell::Cell::get);
     parent.validate().unwrap();
     let rules: RuleRegistry = Default::default();
     let host = NativeHost {
@@ -532,8 +549,11 @@ fn run(campaign: &mut Campaign) {
     for _ in 0..20_000 {
         match campaign.driver.tick(&mut || Ok(())).unwrap() {
             Step::Done => return,
-            Step::Stopped(_) | Step::Halted(_) | Step::OwnershipUnresolved(_) => {
-                panic!("the campaign stopped")
+            stopped @ (Step::Stopped(_) | Step::Halted(_) | Step::OwnershipUnresolved(_)) => {
+                panic!(
+                    "the campaign stopped: {stopped:?} after {:#?}",
+                    campaign.driver.dispositions()
+                )
             }
             _ => {}
         }

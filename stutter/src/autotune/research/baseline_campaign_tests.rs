@@ -22,6 +22,9 @@ const SCENE_SECONDS: f64 = 64.25;
 thread_local! {
     /// A campaign whose pressure control is driven through: its two attempts show a game process.
     pub(crate) static PRESSURE_FIXTURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether the last launch was of an action study. Its sessions' windows are the acting stand-in's to write, so under
+    /// the pressure fixture the host names no process for the observer to record them from.
+    static ACTION_SESSION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// How long the fixture's controller holds an action before its restoration is accepted.
@@ -244,7 +247,13 @@ impl AttemptHost for NativeHost {
         self.current.as_ref().map(|slot| slot.index)
     }
     fn game_process(&mut self) -> Option<crate::autotune::research::action_child::ChildTarget> {
-        (self.processes
+        let observed_by_fixture = PRESSURE_FIXTURE.with(std::cell::Cell::get)
+            && ACTION_SESSION.with(std::cell::Cell::get)
+            && self
+                .scheduled
+                .as_ref()
+                .is_some_and(|slots| slots.len() != 2);
+        ((self.processes && !observed_by_fixture)
             || (PRESSURE_FIXTURE.with(std::cell::Cell::get)
                 && self
                     .scheduled
@@ -276,6 +285,12 @@ impl AttemptHost for NativeHost {
         })
     }
     fn launch(&mut self, slot: &AttemptSlot, context: &DispatchContextV1) -> anyhow::Result<()> {
+        ACTION_SESSION.with(|now| {
+            now.set(matches!(
+                context.intent.treatment,
+                Some(crate::autotune::research::TreatmentSpec::Action(_))
+            ))
+        });
         self.launches += 1;
         self.current = Some(slot.clone());
         let now = self.attempt_treatment();

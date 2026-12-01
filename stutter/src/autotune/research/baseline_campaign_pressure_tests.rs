@@ -229,3 +229,48 @@ fn an_action_the_controller_never_applied_is_a_justified_abstention_through_the_
     .unwrap();
     assert!(tampered.children.iter().any(|c| c.problem.is_some()));
 }
+
+/// One campaign holding every stage there is: six builds through the comparisons, the matched comparison, a feature, a
+/// long action the controller leaves alone and the control that then qualifies it, and the diagnosis cases. The cases
+/// show no condition here and the physical fault cases are the operator's; everything else qualifies and the whole
+/// campaign verifies inside one budget.
+#[test]
+fn one_campaign_holding_every_stage_runs_and_verifies() {
+    PRESSURE_FIXTURE.with(|flag| flag.set(true));
+    SIX_BUILDS.with(|flag| flag.set(true));
+    DIAGNOSIS_CASES.with(|flag| flag.set(true));
+    let mut run_of = build_campaign(
+        None,
+        Some(crate::autotune::research::ResearchFactor::NtSync),
+    );
+    SIX_BUILDS.with(|flag| flag.set(false));
+    DIAGNOSIS_CASES.with(|flag| flag.set(false));
+    run(&mut run_of);
+    PRESSURE_FIXTURE.with(|flag| flag.set(false));
+    assert_eq!(run_of.parent.tools.len(), 6);
+    let dispositions = run_of.driver.dispositions();
+    let count =
+        |wanted: fn(&Stage) -> bool| dispositions.iter().filter(|d| wanted(&d.stage)).count();
+    assert!(
+        count(|s| matches!(s, Stage::Feature(_))) >= 1,
+        "{dispositions:#?}"
+    );
+    assert_eq!(count(|s| matches!(s, Stage::PressureControl(_))), 1);
+    assert_eq!(count(|s| matches!(s, Stage::Diagnosis(_))), 4);
+    for study in &dispositions {
+        let expected = match study.stage {
+            Stage::Action(_) => (Some(StudyResult::Unqualified), "ActionNotIndicated"),
+            Stage::Diagnosis(_) => (Some(StudyResult::Unqualified), "DiagnosisConditionUnproven"),
+            _ => (Some(StudyResult::Qualified), ""),
+        };
+        assert_eq!((study.result, study.reason.as_str()), expected, "{study:?}");
+    }
+    let verified = verify_all(&run_of);
+    assert_eq!(verified.budget_problem, None);
+    assert!(
+        verified.children.iter().all(|c| c.problem.is_none()),
+        "{:#?}",
+        verified.children
+    );
+    assert!(verified.actions_restored(&dispositions));
+}
