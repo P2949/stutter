@@ -387,6 +387,7 @@ pub fn apply(
     apply_guarded(file, spec, &|| game_running)
 }
 
+#[cfg(test)]
 pub fn apply_guarded(
     file: &StudySettingsFile,
     spec: &ProfileSpec,
