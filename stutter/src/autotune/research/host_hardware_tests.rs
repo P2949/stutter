@@ -65,7 +65,8 @@ fn the_kernel_cpu_topology_and_gpu_are_read_and_a_connector_is_not_a_gpu() {
         vec![Gpu {
             vendor: "0x1002".into(),
             device: "0x744c".into(),
-            driver: "amdgpu".into()
+            driver: "amdgpu".into(),
+            vbios: None,
         }]
     );
 }

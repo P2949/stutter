@@ -114,6 +114,15 @@ impl LoadedRuntime {
     }
 }
 
+/// A host Vulkan or GPU driver library (Mesa's): part of the compared file set, so a driver changed between attempts is
+/// another runtime (PLAN 6.2). It counts toward no Proton component or root.
+fn graphics_driver(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.rsplit_once('/').is_some_and(|(_, name)| {
+        (name.starts_with("libvulkan_") || name.starts_with("libgallium")) && name.contains(".so")
+    })
+}
+
 /// Whether a mapped path belongs to the Wine/Proton runtime, as `(wine, vkd3d, dxvk)`.
 fn runtime_kind(path: &str) -> (bool, bool, bool) {
     let lower = path.to_ascii_lowercase();
@@ -160,7 +169,9 @@ pub fn content_digest(maps: &[u8], hash: impl Fn(&str, &str) -> Option<String>) 
             continue;
         };
         let (wine, vkd3d, dxvk) = runtime_kind(path);
-        if !path.starts_with('/') || !(wine || vkd3d || dxvk || graphics_override(path)) {
+        if !path.starts_with('/')
+            || !(wine || vkd3d || dxvk || graphics_override(path) || graphics_driver(path))
+        {
             continue;
         }
         if !files.contains_key(path) {
@@ -196,7 +207,7 @@ pub fn summarize(maps: &[u8]) -> anyhow::Result<LoadedRuntime> {
         } else {
             runtime_kind(path)
         };
-        if !(is_vkd3d || is_dxvk || is_wine || graphics_override(path)) {
+        if !(is_vkd3d || is_dxvk || is_wine || graphics_override(path) || graphics_driver(path)) {
             continue;
         }
         wine |= is_wine;
@@ -331,6 +342,27 @@ mod tests {
 #[cfg(test)]
 mod content_tests {
     use super::*;
+
+    /// Mesa's driver libraries are compared as well; the Vulkan loader and other system libraries are not.
+    #[test]
+    fn a_changed_host_driver_is_another_runtime() {
+        let with = |driver: &str| {
+            format!(
+                "a-b r-xp 0 08:01 11 /tools/t/files/lib/wine/ntdll.so\n\
+                 c-d r-xp 0 08:01 12 /nix/store/{driver}-mesa/lib/libvulkan_radeon.so\n\
+                 e-f r-xp 0 08:01 13 /usr/lib/libvulkan.so.1\n"
+            )
+        };
+        let runtime = summarize(with("aaa").as_bytes()).unwrap();
+        assert_eq!(runtime.mapped_file_count, 2);
+        assert_eq!(runtime.proton_roots, vec!["/tools/t/files".to_owned()]);
+        assert_ne!(
+            runtime.runtime_paths_sha256,
+            summarize(with("bbb").as_bytes())
+                .unwrap()
+                .runtime_paths_sha256
+        );
+    }
 
     /// A graphics DLL loaded from a game folder is compared too, and counts toward no component.
     #[test]

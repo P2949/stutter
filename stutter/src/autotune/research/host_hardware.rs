@@ -19,6 +19,9 @@ pub struct Gpu {
     pub vendor: String,
     pub device: String,
     pub driver: String,
+    /// The card's firmware image, where the driver reports one (absent from older records).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vbios: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,6 +108,7 @@ fn gpus(sys: &Path) -> Vec<Gpu> {
                     vendor: text(&device.join("vendor"))?,
                     device: text(&device.join("device"))?,
                     driver,
+                    vbios: text(&device.join("vbios_version")),
                 },
             ))
         })
