@@ -621,6 +621,15 @@ fn a_focus_probe_that_names_no_complete_compositor_or_two_is_an_invalid_session_
     let mut both = sway;
     both["hyprctl"] = "/bin/sh".into();
     assert!(!accepted(both));
+    // An X display names a session too, but never the live desktop's, and never beside a compositor.
+    let x11 = |display: &str| serde_json::json!({ "xprop": "/bin/sh", "x_display": display });
+    assert!(accepted(x11(":7")));
+    assert!(!accepted(x11(":0")));
+    assert!(!accepted(x11(":0.0")));
+    assert!(!accepted(serde_json::json!({ "xprop": "/bin/sh" })));
+    let mut mixed = x11(":7");
+    mixed["swaymsg"] = "/bin/sh".into();
+    assert!(!accepted(mixed));
 }
 
 #[path = "long_session_input_session_tests.rs"]

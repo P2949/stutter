@@ -92,11 +92,36 @@ struct FocusProbeFile {
     hyprctl: Option<PathBuf>,
     hyprland_instance: Option<String>,
     runtime_dir: Option<PathBuf>,
+    xprop: Option<PathBuf>,
+    x_display: Option<String>,
+    xauthority: Option<PathBuf>,
 }
 
 impl FocusProbeFile {
-    /// Exactly one compositor's complete set of names: a Sway socket, or a Hyprland instance; anything else is invalid.
-    fn probe(self) -> Option<Probe> {
+    /// Exactly one session's complete set of names: a Sway socket, a Hyprland instance, or an X display (not the live
+    /// desktop's, `live_x`); anything else is invalid.
+    fn probe(self, live_x: &str) -> Option<Probe> {
+        let x11_named =
+            self.xprop.is_some() || self.x_display.is_some() || self.xauthority.is_some();
+        if x11_named {
+            let others = self.swaymsg.is_some()
+                || self.sway_socket.is_some()
+                || self.hyprctl.is_some()
+                || self.hyprland_instance.is_some()
+                || self.runtime_dir.is_some();
+            // `:1` and `:1.0` are one display.
+            let server = |name: &str| name.split('.').next().unwrap_or_default().to_owned();
+            return match (self.xprop, self.x_display) {
+                (Some(xprop), Some(display)) if !others && server(&display) != server(live_x) => {
+                    Some(Probe::X11 {
+                        xprop,
+                        display,
+                        xauthority: self.xauthority,
+                    })
+                }
+                _ => None,
+            };
+        }
         match self {
             Self {
                 swaymsg: Some(swaymsg),
@@ -104,6 +129,7 @@ impl FocusProbeFile {
                 hyprctl: None,
                 hyprland_instance: None,
                 runtime_dir: None,
+                ..
             } => Some(Probe::Sway { swaymsg, socket }),
             Self {
                 swaymsg: None,
@@ -111,6 +137,7 @@ impl FocusProbeFile {
                 hyprctl: Some(hyprctl),
                 hyprland_instance: Some(instance_signature),
                 runtime_dir: Some(runtime_dir),
+                ..
             } => Some(Probe::Hyprland {
                 hyprctl,
                 instance_signature,
@@ -213,7 +240,10 @@ pub fn load(path: &Path, uid: u32) -> Result<Loaded, &'static str> {
     }
     let focus_probe = match parsed.focus_probe {
         None => None,
-        Some(file) => Some(file.probe().ok_or("LongSessionConfigInvalid")?),
+        Some(file) => Some(
+            file.probe(&parsed.live.x_display)
+                .ok_or("LongSessionConfigInvalid")?,
+        ),
     };
     let session = if parsed.owned_processes.is_empty() {
         None
@@ -347,6 +377,7 @@ impl SessionInput {
             None => "none",
             Some(Probe::Sway { .. }) => "sway",
             Some(Probe::Hyprland { .. }) => "hyprland",
+            Some(Probe::X11 { .. }) => "x11",
         }
     }
 

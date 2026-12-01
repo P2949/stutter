@@ -114,3 +114,54 @@ fn a_hyprland_session_is_asked_through_its_own_instance_and_only_the_games_pid_p
         Err("IsolatedFocusUnreadable")
     );
 }
+
+/// An X11 session is asked for its active window and then that window's own pid, with only its display named.
+#[test]
+fn an_x11_session_passes_only_when_the_active_windows_pid_is_the_games() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let script = |name: &str, body: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        path
+    };
+    let probe = |xprop: std::path::PathBuf| Probe::X11 {
+        xprop,
+        display: ":7".to_owned(),
+        xauthority: None,
+    };
+    let answering = |name: &str, active: &str, pid: &str| {
+        script(
+            name,
+            &format!(
+                "[ \"$DISPLAY\" = :7 ] && [ -z \"$HOME\" ] || exit 1\n\
+                 case \"$*\" in\n\
+                 '-root _NET_ACTIVE_WINDOW') echo '_NET_ACTIVE_WINDOW(WINDOW): window id # {active}' ;;\n\
+                 '-id 0x2a _NET_WM_PID') echo '{pid}' ;;\n\
+                 *) exit 1 ;;\n\
+                 esac"
+            ),
+        )
+    };
+    let good = answering("good", "0x2a", "_NET_WM_PID(CARDINAL) = 100");
+    assert_eq!(probe(good.clone()).game_is_focused(100), Ok(()));
+    assert_eq!(
+        probe(good).game_is_focused(200),
+        Err("GameNotFocusedInTheIsolatedSession")
+    );
+    let anonymous = answering("anonymous", "0x2a", "_NET_WM_PID:  not found.");
+    assert_eq!(
+        probe(anonymous).game_is_focused(100),
+        Err("IsolatedFocusUnattributed")
+    );
+    // No active window, or an answer that is not a window id, is never passed back to the program.
+    for active in ["0x0", "-version"] {
+        let none = answering("none", active, "_NET_WM_PID(CARDINAL) = 100");
+        assert_eq!(
+            probe(none).game_is_focused(100),
+            Err("IsolatedFocusUnreadable"),
+            "{active}"
+        );
+    }
+}

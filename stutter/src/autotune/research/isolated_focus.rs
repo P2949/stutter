@@ -1,4 +1,4 @@
-//! Whether the game is the focused window of the isolated session, asked of that session's own Sway-protocol compositor.
+//! Whether the game is the focused window of the isolated session, asked of that session's own compositor or X server.
 //! A route's keys go to whatever has focus in the session they are sent to, so a route that starts (or enters a phase) while
 //! something else is focused would play into the wrong window. The tree is read with the isolated session's socket and
 //! nothing else of the environment, parsed by the foreground module's own Sway parser, and must show a focused window
@@ -13,6 +13,7 @@ use std::{
 
 use crate::foreground::{
     model::{CONFIDENCE_HIGH, ForegroundProviderStatus, ForegroundWindowSnapshot},
+    parse::x11::{parse_x11_active_window_id, parse_x11_window_properties},
     providers::{hyprland::hyprland_snapshot_from_activewindow_json, sway::SwayForegroundProvider},
 };
 
@@ -59,6 +60,13 @@ pub enum Probe {
         instance_signature: String,
         runtime_dir: PathBuf,
     },
+    /// `xprop` against the session's own X display, for an X11 session of any desktop. The process id is the one the
+    /// window's client states (`_NET_WM_PID`).
+    X11 {
+        xprop: PathBuf,
+        display: String,
+        xauthority: Option<PathBuf>,
+    },
 }
 
 impl Probe {
@@ -88,6 +96,31 @@ impl Probe {
                     &hyprland_snapshot_from_activewindow_json(0, &json),
                     game_pid,
                 )
+            }
+            Self::X11 {
+                xprop,
+                display,
+                xauthority,
+            } => {
+                let mut env = vec![("DISPLAY", OsStr::new(display))];
+                if let Some(file) = xauthority {
+                    env.push(("XAUTHORITY", file.as_os_str()));
+                }
+                let active = run(xprop, &["-root", "_NET_ACTIVE_WINDOW"], &env)?;
+                // Only a window id is ever passed back to the program.
+                let window = parse_x11_active_window_id(&active)
+                    .filter(|id| {
+                        id.strip_prefix("0x").is_some_and(|hex| {
+                            !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                        })
+                    })
+                    .ok_or("IsolatedFocusUnreadable")?;
+                let properties = run(xprop, &["-id", &window, "_NET_WM_PID"], &env)?;
+                match parse_x11_window_properties(&properties).pid {
+                    Some(pid) if pid == game_pid => Ok(()),
+                    Some(_) => Err("GameNotFocusedInTheIsolatedSession"),
+                    None => Err("IsolatedFocusUnattributed"),
+                }
             }
         }
     }
