@@ -109,7 +109,7 @@ fn record(definition: &str) -> LongSessionRecord {
             observed_ms: [(1000) * 1_000, (2200) * 1_000],
         }],
         max_poll_gap_seconds: Some(1),
-        input: None,
+        input: Some(crate::autotune::research::long_receipt::fixture_input(1)),
         settled: true,
         runtime: None,
     }

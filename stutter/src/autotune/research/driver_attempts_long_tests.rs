@@ -168,7 +168,7 @@ fn session(definition: &str) -> LongSessionRecord {
             observed_ms: [(5_000) * 1_000, (6_200) * 1_000],
         }],
         max_poll_gap_seconds: Some(1),
-        input: None,
+        input: Some(crate::autotune::research::long_receipt::fixture_input(1)),
         settled: true,
         runtime: None,
     }
@@ -456,6 +456,13 @@ fn a_session_that_played_another_unit_cannot_qualify_the_study() {
 struct CountingInput(std::sync::Arc<std::sync::atomic::AtomicU32>);
 
 impl crate::autotune::research::route_driver::RouteInput for CountingInput {
+    fn receipt(
+        &self,
+    ) -> Result<Option<crate::autotune::research::long_receipt::InputReceipt>, &'static str> {
+        Ok(Some(
+            crate::autotune::research::long_receipt::fixture_input(1),
+        ))
+    }
     fn available(&self) -> bool {
         true
     }

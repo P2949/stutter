@@ -180,29 +180,6 @@ pub fn verify(
     if !record.settled {
         return Err("LongSessionNotSettled");
     }
-    if record.input.as_ref().is_some_and(|input| {
-        input.helper_pid == 0
-            || input.helper_start_ticks == 0
-            || input.helper_sha256.len() != 64
-            || input.display.is_empty()
-            || input.acknowledged == 0
-            || input.phase_acknowledged.len() != record.phases.len()
-            || input
-                .phase_acknowledged
-                .windows(2)
-                .any(|pair| pair[0] > pair[1])
-            || input
-                .phase_acknowledged
-                .last()
-                .is_some_and(|&last| last > input.acknowledged)
-            || input.acknowledged_at_ms.len() != (input.acknowledged as usize).min(MAX_ACK_TIMES)
-            || input
-                .acknowledged_at_ms
-                .windows(2)
-                .any(|pair| pair[0] > pair[1])
-    }) {
-        return Err("LongSessionInputReceiptInvalid");
-    }
     match record.max_poll_gap_seconds {
         None => return Err("LongSessionDeliveryUnproven"),
         Some(gap) if gap > super::route_driver::MAX_POLL_GAP_SECONDS => {
@@ -240,9 +217,50 @@ pub fn verify(
         }
         observed_end = closed;
     }
+    // Every authorized unit is a scripted route: one that delivered nothing through a bound helper was not played.
+    let Some(input) = record.input.as_ref() else {
+        return Err("LongSessionInputReceiptMissing");
+    };
+    if input.helper_pid == 0
+        || input.helper_start_ticks == 0
+        || input.helper_sha256.len() != 64
+        || input.display.is_empty()
+        || input.acknowledged == 0
+        || input.phase_acknowledged.len() != record.phases.len()
+        || input
+            .phase_acknowledged
+            .windows(2)
+            .any(|pair| pair[0] > pair[1])
+        || input
+            .phase_acknowledged
+            .last()
+            .is_some_and(|&last| last > input.acknowledged)
+        || input.acknowledged_at_ms.len() != (input.acknowledged as usize).min(MAX_ACK_TIMES)
+        || input
+            .acknowledged_at_ms
+            .windows(2)
+            .any(|pair| pair[0] > pair[1])
+    {
+        return Err("LongSessionInputReceiptInvalid");
+    }
+
     Ok(())
 }
 
 #[cfg(test)]
 #[path = "long_receipt_tests.rs"]
 mod tests;
+
+/// A receipt of a helper that acknowledged one transition in each of `phases` phases, for fixtures.
+#[cfg(test)]
+pub(crate) fn fixture_input(phases: u32) -> InputReceipt {
+    InputReceipt {
+        helper_pid: 4_000,
+        helper_start_ticks: 40,
+        helper_sha256: "e".repeat(64),
+        display: ":99".into(),
+        acknowledged: phases,
+        acknowledged_at_ms: (0..u64::from(phases)).collect(),
+        phase_acknowledged: (1..=phases).collect(),
+    }
+}

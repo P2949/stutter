@@ -342,7 +342,7 @@ impl LongSessionDriver for Route {
                 observed_ms: [(started) * 1_000, (ended) * 1_000],
             }],
             max_poll_gap_seconds: Some(1),
-            input: None,
+            input: Some(crate::autotune::research::long_receipt::fixture_input(1)),
             settled: true,
             runtime: None,
         }))

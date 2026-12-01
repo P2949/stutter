@@ -23,6 +23,13 @@ struct Recording {
 }
 
 impl RouteInput for Recording {
+    fn receipt(
+        &self,
+    ) -> Result<Option<crate::autotune::research::long_receipt::InputReceipt>, &'static str> {
+        Ok(Some(
+            crate::autotune::research::long_receipt::fixture_input(1),
+        ))
+    }
     fn available(&self) -> bool {
         self.available
     }
