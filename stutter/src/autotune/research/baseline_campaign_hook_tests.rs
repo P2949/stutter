@@ -278,8 +278,10 @@ fn six_parent_arms_narrowed_to_two_run_with_the_real_hook_and_every_result_binds
     assert!(tampered.children.iter().any(|c| c.problem.is_some()));
 }
 
-/// One-second intervals each attempt of the volume campaign is fed.
+/// One-second intervals and GPU samples each attempt of the volume campaign is fed, and its frame events: a 64 second
+/// benchmark at 144 frames a second.
 const VOLUME_SECONDS: u64 = 1_200;
+const VOLUME_FRAMES: u64 = 9_000;
 
 /// The same six-arm funnel with the resident observer recording a long attempt's volume for every launch: every
 /// study still qualifies inside its evidence budget, and every window is archived whole.
@@ -292,6 +294,7 @@ fn six_arms_at_a_long_attempts_evidence_volume_stay_whole_and_inside_the_budget(
         },
         metrics::{IntervalRecord, LatencyHistogram},
         process_tree::TaskClass,
+        recorder::{FrameEvent, GpuSample},
     };
     let resident: SharedResident = Default::default();
     let mut run = six_arm_campaign_observed(Some(resident.clone()));
@@ -329,6 +332,26 @@ fn six_arms_at_a_long_attempts_evidence_volume_stay_whole_and_inside_the_budget(
         };
         for second in 0..VOLUME_SECONDS {
             observer.observe_intervals_at(std::slice::from_ref(&record), 0, started + second);
+            observer.observe_gpu_at(
+                &GpuSample {
+                    elapsed_ms: second * 1_000,
+                    render_node: Some("renderD128".into()),
+                    gpu_busy_percent: Some(90),
+                    vram_used_bytes: Some(4 << 30),
+                    vram_total_bytes: Some(16 << 30),
+                    ..Default::default()
+                },
+                started + second,
+            );
+        }
+        for frame in 0..VOLUME_FRAMES {
+            observer.observe_frame_at(
+                &FrameEvent {
+                    elapsed_ms: frame * 7,
+                    frametime_ms: 6.9,
+                },
+                started + frame / 144,
+            );
         }
     }
     assert!(done, "the funnel ended");
@@ -352,6 +375,20 @@ fn six_arms_at_a_long_attempts_evidence_volume_stay_whole_and_inside_the_budget(
         .flatten()
     {
         let rows = archive::rows_for_test(&entry.path(), WINDOWS_FILE);
+        // Every attempt's raw events are all there: the intervals, the GPU samples and the frames.
+        if !rows.is_empty() {
+            let events = archive::rows_for_test(
+                &entry.path(),
+                crate::autotune::research::resident_observer::guard_events::FILE,
+            );
+            assert_eq!(events.len(), rows.len());
+            for attempt in &events {
+                assert_eq!(
+                    attempt["events"].as_array().unwrap().len() as u64,
+                    2 * VOLUME_SECONDS + VOLUME_FRAMES
+                );
+            }
+        }
         for row in &rows {
             assert_eq!(row["epochs_truncated"], false);
             assert_eq!(
