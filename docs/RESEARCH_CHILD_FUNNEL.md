@@ -993,3 +993,24 @@ only if the load competed through most of it and at least one compile finished. 
 No action is applied during a diagnosis case, so no starvation threshold is needed or chosen. A compiler whose hash
 differs starts nothing. Hashing the named file does not fix what a wrapper script runs. Not tried with a real compiler
 on the real host.
+
+## Diagnosis cases are judged from what was measured
+
+A case's load is exposure, not truth. Each case compares its untreated and treated attempts' own raw windows, using
+only rules the product already holds (`diagnosis_condition`):
+
+| Case | Needed |
+|---|---|
+| D0 | both attempts below the scheduler-pressure trigger (p99 2 ms over at least the sample floor) |
+| D1, D3 | untreated below it, treated at or above it (one causal family) |
+| D2 | treated below it, with the load on physical cores none of whose threads the game may use |
+| D5 | treated GPU median busy at least 95% and no runnable pressure beside it |
+| P6-IO | writer and game on one filesystem device; block-I/O overlaps in the treated attempt and none untreated |
+
+A population that is too small or lossy leaves the case unscorable. D2 is planned again; where the game leaves no
+separate physical core it is `BlockedNoSeparateCores` and left out of the oracle on both sides. The campaign's oracle
+is rebuilt from the planned case studies against the one truth commitment; the capture file is no longer read.
+
+Action studies run one unpinned compile of the campaign's own in every attempt when the intent names a compiler, and
+report units per second untreated and treated. No existing policy says what slowdown of outside work is acceptable, so
+the threshold is `Unavailable` and no pass is claimed.

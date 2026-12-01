@@ -1,0 +1,225 @@
+//! Outside work measured beside an action experiment (PLAN G5's outside-work guardrail). When the intent names a
+//! compiler, every attempt of an action study runs one unpinned fixed-work compile of the campaign's own, untreated and
+//! treated alike, and keeps how many units it finished and for how long. No existing frozen policy says how much slower
+//! such outside work may become under a game action, so the comparison is reported with that threshold unavailable and
+//! never as a pass.
+
+use std::{fs::File, path::PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::autotune::research::{
+    Treatment,
+    child_study::{ChildStudy, Stage},
+    driver_attempts::{DriverStudyAttempts, STUDIES_DIR, dir_name, open_dir},
+    oracle_cases::diagnosis_case::compile_load,
+    pressure_control::owned_load::{MAX_SECONDS, OwnedLoad},
+    report_store::{read_private, write_new},
+};
+
+pub(crate) const FILE: &str = "outside-work.json";
+const DIR: &str = "outside-compile";
+/// One worker: enough to be real work, the least that disturbs what is being compared.
+const WORKERS: usize = 1;
+
+/// One attempt's outside work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AttemptWork {
+    pub slot: u32,
+    pub treatment: Treatment,
+    pub units: u64,
+    pub seconds: u64,
+}
+
+struct Running {
+    study: String,
+    slot: u32,
+    treatment: Treatment,
+    started: u64,
+    load: OwnedLoad,
+    dir: PathBuf,
+}
+
+#[derive(Default)]
+pub(in crate::autotune::research::driver_attempts) struct OutsideRun {
+    running: Option<Running>,
+    study: String,
+    rows: Vec<AttemptWork>,
+}
+
+impl OutsideRun {
+    pub(super) fn abandon(&mut self) {
+        if let Some(running) = self.running.take() {
+            drop(running.load);
+            let _ = std::fs::remove_dir_all(&running.dir);
+        }
+    }
+
+    /// Stop the compile, if one runs, and keep what it finished.
+    pub(super) fn finish(&mut self, now: u64) {
+        let Some(running) = self.running.take() else {
+            return;
+        };
+        // Dropped with its cgroup, so the count is final.
+        drop(running.load.stop(now));
+        let units = compile_load::finished_units(&running.dir);
+        let _ = std::fs::remove_dir_all(&running.dir);
+        if self.study != running.study {
+            self.study = running.study;
+            self.rows.clear();
+        }
+        self.rows.push(AttemptWork {
+            slot: running.slot,
+            treatment: running.treatment,
+            units,
+            seconds: now.saturating_sub(running.started),
+        });
+    }
+}
+
+impl DriverStudyAttempts {
+    /// Keep an action study's outside work running while its attempt runs.
+    pub(in crate::autotune::research::driver_attempts) fn tick_outside_work(
+        &mut self,
+        study: &ChildStudy,
+        now: u64,
+        running: bool,
+    ) {
+        if !matches!(study.stage, Stage::Action(_)) {
+            return;
+        }
+        let current =
+            (running && self.host.game_process().is_some() && !self.host.health_blocked())
+                .then(|| self.host.attempt_index().zip(self.host.attempt_treatment()))
+                .flatten();
+        let same = self.pressure.outside.running.as_ref().is_some_and(|run| {
+            current.is_some_and(|(slot, _)| run.slot == slot && run.study == study.study_sha256)
+        });
+        if same {
+            return;
+        }
+        self.pressure.outside.finish(now);
+        let Some((slot, treatment)) = current else {
+            return;
+        };
+        let (Some(compile), Some(dir)) = (self.parent.compile_case.clone(), self.work_path(study))
+        else {
+            return;
+        };
+        let dir = dir.join(DIR);
+        if !compile.matches() || compile_load::scratch(&dir).is_err() {
+            log::info!("outside work cannot be compiled here");
+            return;
+        }
+        let seconds = u64::from(self.parent.max_attempt_seconds).clamp(1, MAX_SECONDS);
+        #[cfg(test)]
+        let started = match self.pressure.worker {
+            Some(worker) => OwnedLoad::start_with(WORKERS, seconds, now, &move |_, _| worker()),
+            None => OwnedLoad::start_compile(WORKERS, &compile.compiler, &dir, seconds, now),
+        };
+        #[cfg(not(test))]
+        let started = OwnedLoad::start_compile(WORKERS, &compile.compiler, &dir, seconds, now);
+        match started {
+            Ok(load) => {
+                self.pressure.outside.running = Some(Running {
+                    study: study.study_sha256.clone(),
+                    slot,
+                    treatment,
+                    started: now,
+                    load,
+                    dir,
+                });
+            }
+            Err(code) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                log::warn!("outside work refused: {code}");
+            }
+        }
+    }
+
+    fn work_path(&self, study: &ChildStudy) -> Option<PathBuf> {
+        use std::os::fd::AsRawFd;
+        let dir = open_dir(&self.campaign, STUDIES_DIR)
+            .and_then(|studies| open_dir(&studies, dir_name(study)))
+            .ok()?;
+        std::fs::read_link(format!(
+            "/proc/{}/fd/{}",
+            std::process::id(),
+            dir.as_raw_fd()
+        ))
+        .ok()
+    }
+
+    /// The study's outside-work record, once.
+    pub(in crate::autotune::research::driver_attempts) fn seal_outside_work(
+        &self,
+        study: &ChildStudy,
+        study_dir: &File,
+    ) -> anyhow::Result<()> {
+        let run = &self.pressure.outside;
+        if run.study != study.study_sha256 || run.rows.is_empty() {
+            return Ok(());
+        }
+        match write_new(study_dir, FILE, &serde_json::to_vec(&run.rows)?) {
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_none_or(|io| io.kind() != std::io::ErrorKind::AlreadyExists) =>
+            {
+                Err(error)
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The record as the final report states it: each side's units per second, and that no threshold judges them.
+pub(crate) fn described(dir: &File, uid: u32) -> Option<serde_json::Value> {
+    let bytes = read_private(dir, FILE, uid).ok()?;
+    let rows: Vec<AttemptWork> = serde_json::from_slice(&bytes).ok()?;
+    let rate = |side: Treatment| {
+        let (units, seconds) = rows
+            .iter()
+            .filter(|row| row.treatment == side)
+            .fold((0u64, 0u64), |(units, seconds), row| {
+                (units + row.units, seconds + row.seconds)
+            });
+        (seconds > 0).then(|| units as f64 / seconds as f64)
+    };
+    Some(serde_json::json!({
+        "units_per_second_off": rate(Treatment::Off),
+        "units_per_second_on": rate(Treatment::On),
+        "attempts": rows.len(),
+        "safety_threshold": "Unavailable",
+        "verdict": null,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_report_gives_each_sides_rate_and_never_a_verdict() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let dir = File::open(root.path()).unwrap();
+        let uid = crate::syscall::geteuid();
+        assert_eq!(described(&dir, uid), None);
+        let row = |slot, treatment, units| AttemptWork {
+            slot,
+            treatment,
+            units,
+            seconds: 100,
+        };
+        let rows = [row(0, Treatment::Off, 50), row(1, Treatment::On, 10)];
+        write_new(&dir, FILE, &serde_json::to_vec(&rows).unwrap()).unwrap();
+        let said = described(&dir, uid).unwrap();
+        assert_eq!(said["units_per_second_off"], 0.5);
+        assert_eq!(said["units_per_second_on"], 0.1);
+        assert_eq!(said["safety_threshold"], "Unavailable");
+        assert!(said["verdict"].is_null());
+    }
+}

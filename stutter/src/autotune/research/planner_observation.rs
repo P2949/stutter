@@ -179,6 +179,9 @@ pub fn described(studies: &std::fs::File, name: &str, uid: u32) -> Option<serde_
     if let Some(observation) = super::monitor_switch::described(&dir, uid) {
         out.insert("observation".into(), observation);
     }
+    if let Some(work) = crate::autotune::research::driver_attempts::outside_work(&dir, uid) {
+        out.insert("outside_work".into(), work);
+    }
     if let Some(secondary) = secondary::of(&dir, uid) {
         out.insert("secondary".into(), secondary);
     }

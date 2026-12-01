@@ -392,6 +392,7 @@ impl DriverStudyAttempts {
         );
         self.feature_receipt(&study_dir, study)?;
         self.seal_observation(study, &study_dir)?;
+        self.seal_outside_work(study, &study_dir)?;
         self.seal_resident_observation(&study_dir, &windows, &evidence, driver.intent())?;
         self.seal_planner_observation(study, &study_dir, &windows, &evidence)?;
         self.archive_provenance(study, &study_dir, &evidence)?;
@@ -682,6 +683,7 @@ mod persistence;
 mod pressure;
 #[path = "driver_attempts_resident.rs"]
 mod resident;
+pub(crate) use pressure::outside::described as outside_work;
 #[path = "driver_attempts_stream.rs"]
 mod stream;
 #[path = "driver_attempts_switch.rs"]

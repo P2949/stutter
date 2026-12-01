@@ -85,6 +85,9 @@ pub(super) fn annotate(row: &mut Value, child: &Value, study: Option<&&&Value>) 
             row["mapped_difference"] = difference.clone();
         }
     }
+    if let Some(work) = child.pointer("/described/outside_work") {
+        row["outside_work"] = work.clone();
+    }
     if let Some(observation) = child.pointer("/described/observation") {
         row["observation"] = observation.clone();
     }

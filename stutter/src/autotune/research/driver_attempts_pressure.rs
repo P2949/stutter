@@ -33,11 +33,14 @@ const SETTLE_LEAD_SECONDS: u64 = 45;
 
 #[path = "driver_attempts_diagnosis.rs"]
 mod diagnosis;
+#[path = "driver_attempts_outside.rs"]
+pub(crate) mod outside;
 #[path = "driver_attempts_probe.rs"]
 pub(crate) mod probe;
 
 #[derive(Default)]
 pub(super) struct PressureRun {
+    pub(super) outside: outside::OutsideRun,
     /// The study and attempt the session belongs to.
     owner: Option<(String, u32)>,
     session: Option<PressureSession>,
@@ -95,6 +98,8 @@ impl DriverStudyAttempts {
     pub(super) fn stop_pressure(&mut self) {
         self.pressure.session = None;
         self.pressure.diagnosis = Default::default();
+        // An interrupted attempt's outside work is stopped and not kept.
+        self.pressure.outside.abandon();
         self.pressure.bystander = None;
     }
 
@@ -141,6 +146,7 @@ impl DriverStudyAttempts {
         self.stream_resident(study);
         self.tick_probe(study, now);
         self.tick_diagnosis(study, now, running);
+        self.tick_outside_work(study, now, running);
         if !matches!(study.stage, Stage::PressureControl(_)) {
             return;
         }
