@@ -256,6 +256,13 @@ pub(super) fn action_replay(
         super::controller_provenance::verify(&journal, action, &receipts, &processes).ok()?;
         // And the privileged worker's own audit must show the apply and the restoration the receipts claim.
         let worker = read_provenance(dir, super::worker_provenance::FILE, uid)?;
+        // A study that recorded where the export stood when it began must hold everything written from there.
+        super::evidence_archive::cursor::replayed(
+            read_provenance(dir, super::evidence_archive::cursor::START_FILE, uid).as_deref(),
+            read_provenance(dir, super::evidence_archive::cursor::END_FILE, uid).as_deref(),
+            &worker,
+        )
+        .ok()?;
         super::worker_provenance::verify(&worker, action, &intent.boot_id, &receipts, &processes)
             .ok()?;
         super::worker_provenance::bind_controller_tokens(&journal, &receipts, &worker).ok()?;

@@ -151,25 +151,10 @@ fn open_pair(
     Err("WorkerTransactionExportRotating")
 }
 
-/// The contiguous run of the worker's export over the study's attempts: every record from the first to the last stamped
-/// inside them, whatever its action, so the chain can be checked through and an apply of another action family before or
-/// after this one's own transactions is in the run the replay judges. A missing file has none; one that cannot be read whole, or any line of
-/// it that is not a record, is an error rather than a silent gap.
-pub fn worker_transactions_for(
-    path: &Path,
-    processes: &[AttemptProcess],
-) -> Result<Vec<serde_json::Value>, &'static str> {
+/// Every record of the export, the rotated file first. A missing file has none; one that cannot be read whole, or any
+/// line of it that is not a record, is an error rather than a silent gap.
+pub fn export_records(path: &Path) -> Result<Vec<serde_json::Value>, &'static str> {
     use std::io::Read;
-    let (Some(from), Some(to)) = (
-        processes.iter().map(|p| p.started_unix).min(),
-        processes.iter().map(|p| p.completed_unix).max(),
-    ) else {
-        return Ok(Vec::new());
-    };
-    let (from, to) = (
-        from.saturating_sub(SLACK_SECONDS),
-        to.saturating_add(SLACK_SECONDS),
-    );
     // The rotated file first, then the current one: the chain runs through both. Both are opened before either is read,
     // so a rotation by the worker meanwhile cannot take the records between them out of the read.
     let read = |file: Option<std::fs::File>| -> Result<Option<Vec<u8>>, &'static str> {
@@ -207,6 +192,27 @@ pub fn worker_transactions_for(
                 .map_err(|_| "WorkerTransactionsUnreadable")?,
         );
     }
+    Ok(records)
+}
+
+/// The contiguous run of the worker's export over the study's attempts: every record from the first to the last stamped
+/// inside them, whatever its action, so the chain can be checked through and an apply of another action family before or
+/// after this one's own transactions is in the run the replay judges.
+pub fn worker_transactions_for(
+    path: &Path,
+    processes: &[AttemptProcess],
+) -> Result<Vec<serde_json::Value>, &'static str> {
+    let (Some(from), Some(to)) = (
+        processes.iter().map(|p| p.started_unix).min(),
+        processes.iter().map(|p| p.completed_unix).max(),
+    ) else {
+        return Ok(Vec::new());
+    };
+    let (from, to) = (
+        from.saturating_sub(SLACK_SECONDS),
+        to.saturating_add(SLACK_SECONDS),
+    );
+    let records = export_records(path)?;
     let seconds_of = |record: &serde_json::Value| {
         record["unix_nanos"]
             .as_str()
@@ -230,6 +236,10 @@ pub fn worker_transactions_for(
         _ => Vec::new(),
     })
 }
+
+/// Where the export stood when a study began, and where the study's copy of it ends.
+#[path = "export_cursor.rs"]
+pub(crate) mod cursor;
 
 /// The tap is process-wide, so tests that install it take turns.
 #[cfg(test)]

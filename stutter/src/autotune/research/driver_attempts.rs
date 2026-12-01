@@ -316,6 +316,7 @@ impl DriverStudyAttempts {
         // The child's own frozen intent, so a verifier can rebuild its schedule and report exactly as
         // it does for a whole campaign (`report_store::load_and_verify` on this directory).
         write_new(&study_dir, "intent.json", &serde_json::to_vec(&intent)?)?;
+        self.mark_export_start(study, &study_dir)?;
         // The cache cohort the arms ran in (PLAN D6, section 6.1), recorded beside the study so a
         // cold and a warm study are never mistaken for one another in the bundle.
         if let Some(cohort) = cohort {

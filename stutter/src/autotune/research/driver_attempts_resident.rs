@@ -27,6 +27,8 @@ impl DriverStudyAttempts {
         study_dir: &std::fs::File,
         evidence: &std::collections::BTreeMap<u32, super::super::report::AttemptEvidenceV1>,
     ) -> anyhow::Result<()> {
+        use evidence_archive::cursor as export_cursor;
+
         use super::super::{controller_provenance, evidence_archive, worker_provenance};
         let (Some((archive, audit_path)), Some(_)) = (&self.provenance, study.stage.gated_action())
         else {
@@ -42,7 +44,22 @@ impl DriverStudyAttempts {
                 archive.evicted_for(&processes),
             )
         };
-        let transactions = evidence_archive::worker_transactions_for(audit_path, &processes);
+        // With a start cursor recorded the copy is everything written since; without one, what the attempts' times cover.
+        let start: Option<export_cursor::ExportCursor> = super::super::report_store::read_private(
+            study_dir,
+            export_cursor::START_FILE,
+            self.parent.uid,
+        )
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let mut end = None;
+        let transactions = match &start {
+            Some(start) => export_cursor::since(audit_path, start).map(|(records, last)| {
+                end = Some(last);
+                records
+            }),
+            None => evidence_archive::worker_transactions_for(audit_path, &processes),
+        };
         // A worker export this process cannot read whole is a stated reason, never a silent absence: the action then has
         // no independent corroboration and does not qualify, and the report can say why.
         let unavailable = match (
@@ -72,6 +89,9 @@ impl DriverStudyAttempts {
         let mut files = vec![journal];
         if let Ok(transactions) = &transactions {
             files.push((worker_provenance::FILE, serde_json::to_vec(transactions)?));
+        }
+        if let Some(end) = &end {
+            files.push((export_cursor::END_FILE, serde_json::to_vec(end)?));
         }
         for (name, bytes) in files {
             if records.is_empty() && evicted == 0 {
@@ -221,6 +241,37 @@ impl DriverStudyAttempts {
         &self,
     ) -> Option<super::super::evidence_archive::SharedJournalArchive> {
         self.provenance.as_ref().map(|(archive, _)| archive.clone())
+    }
+
+    /// Note where the worker's export stands before an action study's first attempt, so its copy can be shown to hold
+    /// everything written since. An export that cannot be read now leaves no cursor and the study claims none.
+    pub(super) fn mark_export_start(
+        &self,
+        study: &ChildStudy,
+        study_dir: &std::fs::File,
+    ) -> anyhow::Result<()> {
+        use super::super::evidence_archive::cursor as export_cursor;
+        let (Some((_, audit_path)), Some(_)) = (&self.provenance, study.stage.gated_action())
+        else {
+            return Ok(());
+        };
+        let Ok(cursor) = export_cursor::current(audit_path) else {
+            return Ok(());
+        };
+        match write_new(
+            study_dir,
+            export_cursor::START_FILE,
+            &serde_json::to_vec(&cursor)?,
+        ) {
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_none_or(|io| io.kind() != std::io::ErrorKind::AlreadyExists) =>
+            {
+                Err(error)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Archive the controller's and the worker's own records of an action beside its study.
