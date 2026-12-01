@@ -752,3 +752,8 @@ Not done: campaign-run launch cancellation, unresolved-ownership, focus and work
 reservation; session definition generation and Steam routing, ACK sequence reconstruction, loaded-scene contract;
 bounded retry under new attempt identities; source-timestamp action epochs; evidence-byte reservation; per-value and
 per-build feature children; allowlisted export schema; the composed acceptance campaign.
+
+**The long work unit has no loaded-scene witness (Audit 24, section 4).** Nothing independent of the input shows that
+the game loaded the named save or moved along the route; a file hash and acknowledged keys show neither. The resident
+controller therefore records every long-profile study `BlockedNoComparableLongWorkUnit`. This makes gate G5 (a real
+supported action) unreachable until such a witness exists. The action machinery stays built and tested with fixtures.

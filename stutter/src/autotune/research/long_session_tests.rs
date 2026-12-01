@@ -187,3 +187,17 @@ fn a_long_child_intent_carries_the_long_window_validates_and_is_derived_from_its
     }
     assert!(long_children > 0, "no long child was exercised");
 }
+
+/// Without an independent loaded-scene witness the production controller runs no long study; every other study is
+/// untouched.
+#[test]
+fn no_long_study_runs_without_a_loaded_scene_witness() {
+    let plan = crate::autotune::research::child_study::plan(&studies_parent()).unwrap();
+    let (long, short): (Vec<_>, Vec<_>) = plan.iter().partition(|s| s.profile == Profile::Long);
+    assert!(!short.is_empty());
+    assert!(
+        long.iter()
+            .all(|s| scene_witness_blocker(s) == Some("BlockedNoComparableLongWorkUnit"))
+    );
+    assert!(short.iter().all(|s| scene_witness_blocker(s).is_none()));
+}

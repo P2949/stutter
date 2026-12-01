@@ -86,6 +86,13 @@ pub fn long_unit_blocker(
     }
 }
 
+/// A long work unit is comparable only if something independent of the input can show that the game loaded the named
+/// save and moved along the route (PLAN section 7): a file hash and acknowledged keys show neither. No such witness
+/// exists in this build, so the resident controller runs no long study and the benchmark is never put in its place.
+pub fn scene_witness_blocker(study: &ChildStudy) -> Option<&'static str> {
+    (study.profile == Profile::Long).then_some("BlockedNoComparableLongWorkUnit")
+}
+
 #[cfg(test)]
 #[path = "long_session_tests.rs"]
 mod tests;
