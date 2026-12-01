@@ -508,3 +508,20 @@ accepted.
   keeps what is left in `controller-journal-evicted.json` and publishes no controller journal, so it does not qualify.
 - A bound helper's input receipt says how many acknowledgements there were at each phase's close, which places each
   acknowledged transition in a phase.
+
+## Twenty-third audit: older open notes revisited
+
+- Runtime across attempts: a feature study was exempt from the one-runtime rule altogether. Each of its two treatments
+  must now map one runtime of its own. What the two differ in is still judged only by the factor's witness.
+- The graphics DLLs a prefix holds in its Windows directory (where Proton and overrides put the translation layer) are
+  now in the compared file set. They count toward no loaded component and no Proton root. Files loaded from anywhere
+  else outside the Proton tree are still not in the set, and the layout is unconfirmed on a real run.
+- A study's mutation ledger counts as no mutation or settled only if the worker's token count, which it already
+  recorded, was read and was zero.
+- Two earlier notes are out of date: the replay requires the controller's reported end with its replayable evidence, and
+  the exported receipts carry the washout boundary (`measure_from_unix`). The controller journal's eviction markers
+  exist.
+- Still open from earlier passes, as refinements to what is judged rather than missing producers: campaign start and end
+  cursors for the worker export; per-dossier notes on what an inventory reading does not show; cutting a telemetry
+  stretch by source time instead of arrival second; reserving by frozen selected-arm counts with setup time before a
+  launch (the setup time has not been measured); a pooled estimate across pairs.
