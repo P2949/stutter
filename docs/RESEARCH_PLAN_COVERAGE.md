@@ -681,4 +681,9 @@ Section 5's 34 dossiers were closed by earlier passes and not re-audited.
 
 A campaign still waiting for a safe window at its deadline is now reported `BlockedOccupiedSession`.
 
-Still open: the interruption handling (a design choice), the section 3.2 cases without a study, and the optional present-timing probe.
+**Interruptions (1, 6.3), built.** Desktop use and suspend are now a non-terminal `Interrupted` failure: the attempt stays
+a failure and is never data, the study goes on at the next safe window, and the third interruption in a study is
+recorded as the terminal environmental failure. The journal refuses more than two on replay. A study that lost an
+attempt can still end unqualified (its block is incomplete); the lost slot is not rerun, and the bound is per study.
+
+Still open: the section 3.2 cases without a study, and the optional present-timing probe.
