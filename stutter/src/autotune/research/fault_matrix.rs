@@ -15,6 +15,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+#[path = "fault_assembly.rs"]
+pub(crate) mod assembly;
 #[path = "fault_semantics.rs"]
 pub(crate) mod semantics;
 

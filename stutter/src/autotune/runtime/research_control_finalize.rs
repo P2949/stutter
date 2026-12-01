@@ -279,6 +279,29 @@ impl ResearchCoordinator {
     }
 
     /// Called on the existing research-management worker, with the action slot reserved.
+    /// Assemble the fault matrix from the campaign's own records; a failure is logged and leaves the gate without it.
+    fn assemble_fault_matrix(&self, now: u64) {
+        let (Some(root), Some(binary), Some(digest)) = (
+            self.study_dir.as_deref(),
+            crate::autotune::research::deploy_receipt::own_binary_sha256(),
+            self.active
+                .as_ref()
+                .and_then(|active| active.intent_sha256.get(..16)),
+        ) else {
+            return;
+        };
+        if let Err(error) =
+            crate::autotune::research::fault_matrix::assembly::assemble_from_campaign(
+                root,
+                &root.join(digest),
+                &binary,
+                now,
+            )
+        {
+            log::warn!("fault matrix not assembled: {error:#}");
+        }
+    }
+
     pub(in crate::autotune::runtime) fn finalize_done(&mut self, now: u64) {
         let resumed = self.driver.is_none()
             && self
@@ -348,6 +371,8 @@ impl ResearchCoordinator {
             let dir = self
                 .open_campaign_study_dir()
                 .ok_or_else(|| anyhow::anyhow!("campaign study unavailable"))?;
+            // The fault matrix is put together here from the campaign's own records, before the decision that reads it.
+            self.assemble_fault_matrix(now);
             // The protected-state seal is part of this durable preterminal step: written once, here, while the lease is
             // still held, before the evidence that reads it and bound by digest into the decision below.
             let intent_for_seal = self
