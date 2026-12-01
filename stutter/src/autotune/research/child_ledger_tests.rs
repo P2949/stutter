@@ -356,9 +356,20 @@ fn the_mandatory_floor_counts_one_required_action_and_shrinks_as_studies_are_dec
     let mut ledger = ChildLedger::open(handle, crate::syscall::geteuid(), plan.clone()).unwrap();
     let required = ledger.required_action(facts).map(str::to_owned);
     assert!(required.is_some(), "one action study is required");
+    let conditional = plan
+        .iter()
+        .find_map(|s| match s.stage {
+            Stage::Action(action) if Some(&s.study_sha256) == required.as_ref() => Some(action),
+            _ => None,
+        })
+        .expect("the required action");
     let all: u64 = plan
         .iter()
-        .filter(|s| s.is_mandatory() || Some(&s.study_sha256) == required.as_ref())
+        .filter(|s| {
+            s.is_mandatory()
+                || Some(&s.study_sha256) == required.as_ref()
+                || s.stage == Stage::PressureControl(conditional)
+        })
         .map(|s| s.least_seconds(facts))
         .sum();
     assert!(

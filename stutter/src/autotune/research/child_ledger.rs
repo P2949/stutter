@@ -392,11 +392,18 @@ impl ChildLedger {
         facts: super::driver_attempts::TimeFacts,
     ) -> u64 {
         let required = self.required_action(facts);
+        // The required action's pressure control is held back with it, before it is known whether it will abstain: found
+        // out only afterwards, optional work could already have spent its time.
+        let conditional = self.plan.iter().find_map(|study| match study.stage {
+            Stage::Action(action) if required == Some(study.study_sha256.as_str()) => Some(action),
+            _ => None,
+        });
         self.plan
             .iter()
             .filter(|study| {
                 (study.is_mandatory()
                     || required == Some(study.study_sha256.as_str())
+                    || matches!(study.stage, Stage::PressureControl(action) if conditional == Some(action))
                     || matches!(study.stage, Stage::PressureControl(action) if self.pressure_control_needed(action)))
                     && study.study_sha256 != except
             })
