@@ -231,3 +231,62 @@ fn a_source_that_lost_events_in_the_treated_attempt_leaves_its_case_unscored() {
     // The attempts that lost nothing are unaffected.
     assert!(lossy[&CleanIdle].row.is_some());
 }
+
+/// Every stage in one campaign: six builds through the comparisons, a feature, an action the controller leaves alone and
+/// its control, and the diagnosis cases with readings that show their conditions, with one attempt interrupted by the
+/// desktop and retried. Every study is decided, the scored cases are the ones the readings support, and the whole
+/// campaign verifies independently inside one budget.
+#[test]
+fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_verifies() {
+    use crate::autotune::research::child_study::StudyResult;
+    PRESSURE_FIXTURE.with(|flag| flag.set(true));
+    SIX_BUILDS.with(|flag| flag.set(true));
+    DIAGNOSIS_CASES.with(|flag| flag.set(true));
+    let mut run_of = build_campaign(
+        None,
+        Some(crate::autotune::research::ResearchFactor::NtSync),
+    );
+    SIX_BUILDS.with(|flag| flag.set(false));
+    DIAGNOSIS_CASES.with(|flag| flag.set(false));
+    let mut feeder = feed(&run_of.parent, true, 0);
+    POLL_FEED.with(|slot| *slot.borrow_mut() = Some(Box::new(move |s, t| feeder(s, t))));
+    six::interrupt_after(40);
+    run(&mut run_of);
+    POLL_FEED.with(|slot| *slot.borrow_mut() = None);
+    PRESSURE_FIXTURE.with(|flag| flag.set(false));
+    assert!(
+        !six::interruption_pending(),
+        "the interruption was injected"
+    );
+    assert_eq!(run_of.parent.tools.len(), 6);
+    let dispositions = run_of.driver.dispositions();
+    assert!(
+        dispositions.iter().all(|d| d.result.is_some()),
+        "{dispositions:#?}"
+    );
+    for study in &dispositions {
+        let expected = match study.stage {
+            Stage::Action(_) => (StudyResult::Unqualified, "ActionNotIndicated"),
+            Stage::Diagnosis(DiagnosisCase::Separated | DiagnosisCase::BlockIo) => {
+                (StudyResult::Unqualified, "DiagnosisConditionUnproven")
+            }
+            _ => (StudyResult::Qualified, ""),
+        };
+        assert_eq!(
+            (study.result, study.reason.as_str()),
+            (Some(expected.0), expected.1),
+            "{study:?}"
+        );
+    }
+    let verified = verify_all(&run_of);
+    assert_eq!(verified.budget_problem, None);
+    assert!(
+        verified
+            .children
+            .iter()
+            .all(|child| child.problem.is_none()),
+        "{:#?}",
+        verified.children
+    );
+    assert!(verified.actions_restored(&dispositions));
+}

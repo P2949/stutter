@@ -234,6 +234,16 @@ pub(crate) fn on_poll(
 }
 
 /// Whether this poll is the interrupted one: the host reports it once, `after` polls from the moment it was asked.
+/// Whether an interruption asked for has not yet been reported.
+pub(crate) fn interruption_pending() -> bool {
+    INTERRUPT_AFTER.with(|left| left.get().is_some())
+}
+
+/// Make the stand-in host report the desktop interrupting the attempt that is polled `after` polls from now.
+pub(crate) fn interrupt_after(after: u32) {
+    INTERRUPT_AFTER.with(|left| left.set(Some(after)));
+}
+
 fn interrupt_now() -> bool {
     INTERRUPT_AFTER.with(|left| match left.get() {
         Some(0) => {
