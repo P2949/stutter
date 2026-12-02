@@ -46,6 +46,8 @@ pub(super) struct PausableMonitor<S> {
     /// The session was told to stop: nothing is started again.
     ending: bool,
     deadlines: (Duration, Duration),
+    /// Monitors that were told to abort and have not yet been seen to end: kept, never detached, until the session's end.
+    abandoned: Vec<Task>,
 }
 
 impl<S> PausableMonitor<S>
@@ -60,6 +62,7 @@ where
             external: Some(external),
             ending: false,
             deadlines: (STOP_DEADLINE, START_DEADLINE),
+            abandoned: Vec::new(),
         }
     }
 
@@ -114,6 +117,7 @@ where
             std::mem::replace(&mut self.state, State::Failed(reason))
         {
             live.task.abort();
+            self.abandoned.push(live.task);
         }
     }
 
@@ -167,10 +171,12 @@ where
                     let deadline = *deadline;
                     tokio::select! {
                         () = drain(live) => {
-                            self.state = match (&mut live.task).await {
-                                Ok(Ok(_)) => State::Stopped,
-                                _ => State::Failed("MonitorStopFailed"),
-                            };
+                            // The channel closing is not the task ending: the join is under the same deadline.
+                            match tokio::time::timeout_at(deadline, &mut live.task).await {
+                                Ok(Ok(Ok(_))) => self.state = State::Stopped,
+                                Ok(_) => self.state = State::Failed("MonitorStopFailed"),
+                                Err(_) => self.fail("MonitorStopTimedOut"),
+                            }
                             // The caller records the stop before anything else is waited for.
                             if self.ending || self.failed().is_some() {
                                 return None;
@@ -199,8 +205,14 @@ where
     /// The session's end: the running monitor's own result, that none was running, or why a switch failed.
     pub(super) async fn finish(self, abort: bool) -> anyhow::Result<String> {
         let limit = self.deadlines.0;
+        // Every monitor this session aborted is seen to end before the session does.
+        let mut unsettled = false;
+        for task in self.abandoned {
+            unsettled |= settle(task, limit).await.is_none();
+        }
         let live = match self.state {
             State::Failed(reason) => anyhow::bail!(reason),
+            State::Stopped if unsettled => anyhow::bail!("MonitorStopTimedOut"),
             State::Stopped => return Ok("monitor stopped while paused for a study".to_owned()),
             State::Running(live) => live,
             State::Starting(live, _) | State::Stopping(live, _) => {
@@ -213,8 +225,24 @@ where
         if abort {
             live.task.abort();
         }
-        live.task.await.unwrap_or_else(|error| Err(error.into()))
+        match settle(live.task, limit).await {
+            Some(result) if !unsettled => result,
+            _ => anyhow::bail!("MonitorStopTimedOut"),
+        }
     }
+}
+
+/// Wait for a monitor task to end within `limit`; a task that does not is aborted and given the same time again, and
+/// `None` says it is still not known to have ended. Its result is the monitor's own.
+async fn settle(mut task: Task, limit: Duration) -> Option<anyhow::Result<String>> {
+    if let Ok(joined) = tokio::time::timeout(limit, &mut task).await {
+        return Some(joined.unwrap_or_else(|error| Err(error.into())));
+    }
+    task.abort();
+    tokio::time::timeout(limit, task)
+        .await
+        .ok()
+        .map(|joined| joined.unwrap_or_else(|error| Err(error.into())))
 }
 
 fn launch<S>(start: &mut S) -> Live

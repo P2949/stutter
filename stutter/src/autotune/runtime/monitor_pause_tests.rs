@@ -23,12 +23,24 @@ enum Behaviour {
     RestartDies,
     /// Started again, it stays silent.
     RestartSilent,
+    /// Closes its channel when asked to stop, and then never ends.
+    HangsAfterClose,
 }
 
 #[derive(Clone, Default)]
 struct Seen {
     started: Arc<AtomicUsize>,
     ended: Arc<AtomicUsize>,
+    /// How many hung monitors were dropped, which is what aborting one does to it.
+    released: Arc<AtomicUsize>,
+}
+
+struct Release(Arc<AtomicUsize>);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 fn stand_in(
@@ -38,6 +50,7 @@ fn stand_in(
     move |events, stop| {
         let first = seen.started.fetch_add(1, Ordering::SeqCst) == 0;
         let ended = seen.ended.clone();
+        let released = seen.released.clone();
         tokio::spawn(async move {
             match behaviour {
                 Behaviour::RestartDies if !first => return Ok("died".to_owned()),
@@ -47,6 +60,12 @@ fn stand_in(
                 }
             }
             let _ = stop.await;
+            if behaviour == Behaviour::HangsAfterClose {
+                let _held = Release(released);
+                drop(events);
+                std::future::pending::<()>().await;
+                return Ok("never".to_owned());
+            }
             if behaviour == Behaviour::Deaf {
                 std::future::pending::<()>().await;
             }
@@ -165,4 +184,28 @@ async fn the_external_stop_ends_the_session_running_stopping_or_paused() {
         assert!(monitor.finish(false).await.is_ok());
         assert_eq!(seen.ended.load(Ordering::SeqCst), 1, "{turns:?}");
     }
+}
+
+#[tokio::test]
+async fn a_monitor_that_closes_its_channel_and_never_ends_is_bounded_aborted_and_settled() {
+    let (mut monitor, seen, _external) = monitor(Behaviour::HangsAfterClose);
+    assert!(matches!(turn(&mut monitor).await, Some(Some(_))));
+    monitor.begin_pause();
+    // The channel closes at once, so draining is done; the task still has to end, within the same deadline.
+    let began = Instant::now();
+    let mut turns = 0;
+    while monitor.failed().is_none() && turns < 100 {
+        turn(&mut monitor).await;
+        turns += 1;
+    }
+    assert_eq!(monitor.failed(), Some("MonitorStopTimedOut"));
+    assert!(began.elapsed() < Duration::from_secs(2), "bounded");
+    // The aborted task is kept and seen to end by the session's end, never left running detached.
+    let error = monitor.finish(false).await.unwrap_err();
+    assert_eq!(error.to_string(), "MonitorStopTimedOut");
+    assert_eq!(
+        seen.released.load(Ordering::SeqCst),
+        1,
+        "the hung monitor was dropped by its abort"
+    );
 }
