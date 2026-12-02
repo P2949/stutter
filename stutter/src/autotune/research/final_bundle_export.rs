@@ -184,6 +184,12 @@ fn redact_value(value: &mut Value, local: &Local) {
                     *item = "<ID>".into();
                     continue;
                 }
+                // A number under a secret-named key is as secret as a string would be.
+                let secret = SECRET_KEYS.iter().any(|secret| lower.contains(secret));
+                if secret && item.is_number() {
+                    *item = "<SECRET>".into();
+                    continue;
+                }
                 let held = !item.is_null() && !item.is_number() && !item.is_boolean();
                 if held && SECRET_KEYS.iter().any(|secret| lower.contains(secret)) {
                     *item = "<SECRET>".into();
@@ -222,6 +228,9 @@ pub fn findings(text: &str, local: &Local) -> BTreeSet<&'static str> {
     if !steam_ids(text).is_empty() {
         found.insert("Steam account number");
     }
+    if super::allowlist::parent_component(text) {
+        found.insert("a path with a parent component");
+    }
     if super::allowlist::unlisted_path(text) {
         found.insert("path outside the system roots");
     }
@@ -250,6 +259,10 @@ pub fn build(
         .iter()
         .filter(|(name, _)| *name != "manifest-and-hashes.txt")
     {
+        if !super::allowlist::listed_file(name) {
+            refused.push(json!({ "file": name, "found": ["a file the bundle does not define"] }));
+            continue;
+        }
         let Some(copy) = redacted(name, bytes, local) else {
             refused.push(json!({ "file": name, "found": ["unreadable content"] }));
             continue;

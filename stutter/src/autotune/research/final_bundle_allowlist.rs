@@ -32,6 +32,36 @@ pub fn unlisted_path(text: &str) -> bool {
     })
 }
 
+/// The files a bundle defines besides its manifest, which the copy replaces with its own; nothing else may be copied.
+const FILES: [&str; 11] = [
+    "campaign-summary.md",
+    "report.json",
+    "crosswalk-34.json",
+    "capability-matrix.json",
+    "proton-comparison.json",
+    "diagnosis-oracle.json",
+    "action-transactions.json",
+    "excluded-and-blocked.json",
+    "source-integrity.json",
+    "restore-proof.json",
+    "verify-result.json",
+];
+
+pub fn listed_file(name: &str) -> bool {
+    FILES.contains(&name)
+}
+
+/// Whether `text` holds a path that climbs out of where it starts (`../x`, `a/../b`).
+pub fn parent_component(text: &str) -> bool {
+    text.match_indices("..").any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + 2..].chars().next();
+        let opens = before.is_none_or(|c| c == '/' || starts_path(Some(c)));
+        let closes = after.is_none_or(|c| c == '/' || c.is_whitespace() || c == '"');
+        (opens && after == Some('/')) || (before == Some('/') && closes)
+    })
+}
+
 /// Whether every object key in `value` is a plain schema word.
 pub fn keys_are_words(value: &Value) -> bool {
     match value {
@@ -70,6 +100,17 @@ mod tests {
             "/data",
         ] {
             assert!(unlisted_path(refused), "{refused}");
+        }
+    }
+
+    #[test]
+    fn only_the_files_the_bundle_defines_are_copied_and_no_path_climbs() {
+        assert!(listed_file("report.json") && !listed_file("notes.json"));
+        for climbing in ["see ../secret", "<HOME>/a/../b", "\"../x\"", "a/.."] {
+            assert!(parent_component(climbing), "{climbing}");
+        }
+        for fine in ["wait... what", "a..b", "1..10 frames", "https://x.org/a/b"] {
+            assert!(!parent_component(fine), "{fine}");
         }
     }
 

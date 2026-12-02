@@ -88,6 +88,19 @@ fn a_copy_replaces_secrets_and_identities_by_key_and_verifies() {
 }
 
 #[test]
+fn an_unlisted_file_a_numeric_secret_or_a_climbing_path_is_not_copied() {
+    let extra = vec![("notes.json", b"{}".to_vec())];
+    let refused = build(&extra, &local()).unwrap_err();
+    assert_eq!(refused["refused"][0]["file"], "notes.json");
+    let climbing = vec![("report.json", br#"{"a": "../../etc/shadow"}"#.to_vec())];
+    assert!(build(&climbing, &local()).is_err());
+    let numeric = vec![("report.json", br#"{"api_secret": 123456789}"#.to_vec())];
+    let copy = build(&numeric, &local()).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&copy[0].1).unwrap();
+    assert_eq!(value["api_secret"], "<SECRET>");
+}
+
+#[test]
 fn a_file_that_cannot_be_read_refuses_the_whole_copy_without_its_content() {
     let files = vec![("report.json", b"{not json /home/playerone".to_vec())];
     let refused = build(&files, &local()).unwrap_err();

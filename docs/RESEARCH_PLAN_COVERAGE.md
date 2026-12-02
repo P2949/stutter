@@ -820,7 +820,7 @@ Not done, and why:
 - Monitor restart readiness by generation and provider initialization: `MonitorEvent` carries no startup event, so it
   needs a change inside `run_monitor`.
 - Streaming archive memory bound, throughput over actual load lifespan, clock-uncertainty exclusion of boundary intervals,
-  D2 affinity union over the whole Wine tree, per-feature activation proofs, schema-specific export allowlists, the
+  D2 affinity union over the whole Wine tree, per-feature activation proofs, per-file schema value allowlists for the export (file names, numeric secrets and parent path components are now closed), the
   single composed final-acceptance fixture, session stop settlement and the exact NixOS integration were not reached.
 - Every gate remains unaccepted: none has been shown by a real campaign.
 
