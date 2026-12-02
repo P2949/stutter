@@ -2,7 +2,7 @@
 //! campaign's own load runs, and each case's record is derived from them by the production path. With readings that
 //! show the condition the cases are scored; with readings that do not, the same campaign refuses them for that reason.
 
-use std::{cell::Cell, collections::BTreeMap};
+use std::{cell::Cell, collections::BTreeMap, os::unix::fs::PermissionsExt};
 
 use super::*;
 use crate::{
@@ -289,4 +289,42 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
         verified.children
     );
     assert!(verified.actions_restored(&dispositions));
+    // Negative variants of the same campaign: a forged case row, an understated spend and a missing spend record are each
+    // found by the independent replay, none of them accepted as the campaign it was.
+    let campaign_dir = std::fs::read_link(format!(
+        "/proc/self/fd/{}",
+        std::os::fd::AsRawFd::as_raw_fd(&run_of.campaign)
+    ))
+    .unwrap();
+    let studies = campaign_dir.join("studies");
+    let case_file = std::fs::read_dir(&studies)
+        .unwrap()
+        .map(|study| study.unwrap().path().join("diagnosis-case.json"))
+        .find(|path| std::fs::read_to_string(path).is_ok_and(|t| t.contains("runnable_delay")))
+        .expect("the contention case record");
+    let original = std::fs::read_to_string(&case_file).unwrap();
+    std::fs::set_permissions(&case_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::write(&case_file, original.replace("runnable_delay", "gpu_bound")).unwrap();
+    assert!(
+        verify_all(&run_of)
+            .children
+            .iter()
+            .any(|c| c.problem.is_some()),
+        "a forged row must not verify"
+    );
+    std::fs::write(&case_file, &original).unwrap();
+    let budget = std::fs::read_dir(&studies)
+        .unwrap()
+        .map(|study| study.unwrap().path().join("budget.json"))
+        .next()
+        .unwrap();
+    let kept = std::fs::read(&budget).unwrap();
+    let mut spent: crate::autotune::research::campaign_budget::Spent =
+        serde_json::from_slice(&kept).unwrap();
+    spent.evidence_bytes -= 1;
+    std::fs::set_permissions(&budget, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::write(&budget, serde_json::to_vec(&spent).unwrap()).unwrap();
+    assert!(verify_all(&run_of).budget_problem.is_some());
+    std::fs::remove_file(&budget).unwrap();
+    assert!(verify_all(&run_of).budget_problem.is_some());
 }
