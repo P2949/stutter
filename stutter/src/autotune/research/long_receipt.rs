@@ -155,6 +155,27 @@ impl LongSessionDriver for UnavailableDriver {
     }
 }
 
+/// Whether the acknowledgement times and the phases tell one story. The helper's clock and the route's start from different
+/// origins, so a single unknown offset is allowed between them; but every acknowledgement a phase owns (those counted past
+/// the phase before and up to its own number) must fall inside that phase's observed window under that one offset. The
+/// offset is bounded above by each phase's first acknowledgement and below by its last, and there must be one that fits all.
+fn ack_timeline_consistent(phases: &[Phase], input: &InputReceipt) -> bool {
+    let times = &input.acknowledged_at_ms;
+    let (mut lowest, mut highest) = (i128::MIN, i128::MAX);
+    let mut from = 0usize;
+    for (phase, &upto) in phases.iter().zip(&input.phase_acknowledged) {
+        let upto = (upto as usize).min(times.len());
+        if from < upto {
+            let (first, last) = (i128::from(times[from]), i128::from(times[upto - 1]));
+            let [begun, closed] = phase.observed_ms.map(i128::from);
+            highest = highest.min(first - begun);
+            lowest = lowest.max(last - closed);
+        }
+        from = upto.max(from);
+    }
+    lowest <= highest
+}
+
 /// Whether a record stands for the authorized session of `unit` within `authorized_seconds`.
 pub fn verify(
     record: &LongSessionRecord,
@@ -242,6 +263,10 @@ pub fn verify(
             .any(|pair| pair[0] > pair[1])
     {
         return Err("LongSessionInputReceiptInvalid");
+    }
+
+    if !ack_timeline_consistent(&record.phases, input) {
+        return Err("LongSessionAckTimelineInconsistent");
     }
 
     Ok(())

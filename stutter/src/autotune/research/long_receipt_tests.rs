@@ -13,7 +13,7 @@ fn unit() -> LongWorkUnit {
 /// A complete session of the unit: 26 minutes in three phases that cover it.
 fn record() -> LongSessionRecord {
     let start = 10_000;
-    LongSessionRecord {
+    let mut record = LongSessionRecord {
         unit_id: unit().id,
         definition_sha256: unit().definition_sha256,
         started_unix: start,
@@ -47,7 +47,14 @@ fn record() -> LongSessionRecord {
         input: Some(fixture_input(3)),
         settled: true,
         runtime: None,
-    }
+    };
+    // One acknowledgement a second into each phase, on the helper's own clock.
+    record.input.as_mut().unwrap().acknowledged_at_ms = record
+        .phases
+        .iter()
+        .map(|phase| phase.observed_ms[0] + 1_000)
+        .collect();
+    record
 }
 
 #[test]
@@ -207,7 +214,10 @@ fn a_helpers_receipt_must_place_its_acknowledgements_in_the_phases() {
             helper_sha256: "a".repeat(64),
             display: "wayland-77".into(),
             acknowledged: 2,
-            acknowledged_at_ms: vec![1, 2],
+            acknowledged_at_ms: vec![
+                r.phases[0].observed_ms[0] + 1_000,
+                r.phases[1].observed_ms[0] + 1_000,
+            ],
             phase_acknowledged,
         });
         verify(&r, &unit(), WINDOW)
@@ -217,4 +227,40 @@ fn a_helpers_receipt_must_place_its_acknowledgements_in_the_phases() {
     for wrong in [vec![1, 2], vec![2, 1, 2], vec![1, 2, 3]] {
         assert_eq!(with(wrong), Err("LongSessionInputReceiptInvalid"));
     }
+}
+
+/// The acknowledgements a phase owns must fall inside that phase's observed window under one clock offset: a receipt
+/// whose acknowledgements cannot be laid over the phases at any single offset does not describe the route that was played.
+#[test]
+fn acknowledgements_that_cannot_be_laid_over_the_phases_at_one_offset_are_refused() {
+    let phased = |acks: [u64; 3]| {
+        let mut ok = record();
+        let input = ok.input.as_mut().unwrap();
+        input.acknowledged_at_ms = acks.to_vec();
+        ok
+    };
+    // One ack in each phase, spaced as the phases are, on a clock that started 5 s earlier than the route's.
+    let [begun, middle, last] = [
+        record().phases[0].observed_ms[0] + 5_000,
+        record().phases[1].observed_ms[0] + 5_000 + 30_000,
+        record().phases[2].observed_ms[0] + 5_000 + 60_000,
+    ];
+    assert_eq!(
+        verify(&phased([begun, middle, last]), &unit(), WINDOW),
+        Ok(())
+    );
+    // The second phase's acknowledgement arrives far later than the route could have taken to reach it.
+    assert_eq!(
+        verify(
+            &phased([begun, begun + 3_000_000, last + 3_000_000]),
+            &unit(),
+            WINDOW
+        ),
+        Err("LongSessionAckTimelineInconsistent")
+    );
+    // Every acknowledgement arrives together, as if the route had not been played over its length.
+    assert_eq!(
+        verify(&phased([begun, begun, begun]), &unit(), WINDOW),
+        Err("LongSessionAckTimelineInconsistent")
+    );
 }
