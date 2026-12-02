@@ -780,6 +780,50 @@ and runtime modules are the same as before this audit: superseded designs (`acti
 helper. Nothing built for the audit is uncalled. Being called is not being exercised on the host: no gate has been
 accepted by a real campaign.
 
+## Audit 25 (2026-12-02), as far as it has gone
+
+Starting point `a99099c3`. Done, each with tests, at the commits after it:
+
+- **Scene witness contract (section 1).** `scene_witness.rs`: a `SceneContract` a long unit freezes (provider kind, scene
+  identity, ordered route markers, load deadline), process-bound raw `SceneObservation`s from a `SceneProvider`, a sealed
+  `SceneReceipt` in the long record, and `verify` replaying them (wrong target, reorder, stale, loss, drift, late load,
+  missing evidence, route not progressed, exposure under 90%, unbounded count). `LongAttemptHost::with_scene` watches the
+  provider while the session runs and stops it on loss, drift or a missed load; `long_receipt::verify` requires the
+  receipt when the unit froze a contract; admission (`scene_witness_blocker`) needs a frozen contract and an installed
+  provider of that kind. **No provider exists for the real game** (`scene_witness::provider()` is `None`), so a long
+  study there stays `BlockedNoComparableLongWorkUnit`; fixtures install one in tests only.
+- **Fault grading derived, not asserted (section 2).** A cancellation is judged on its own asked and settled unix times
+  against the frozen bound; the record's own bound and elapsed are not read. Wrong-target needs the live authorization
+  fence and refusal (the campaign's copied-scope probe still cannot stand for it). The bystander check reads the worker's
+  history carried inside the hashed evidence, so the final verifier reopens it. Two classes added to the required set:
+  `focus_interruption_cancels_and_restores` (a desktop interruption of a launched attempt now leaves a record) and
+  `worker_denial_restores_without_write` (graded from the carried worker history).
+- **Campaign-wide retry allowance (section 4).** Two interruptions in all, counted over every study's journal
+  (`journal::interruptions_in`); an unreadable journal leaves none.
+- **Exact bundle accounting (section 4).** `write_within` asks for the bundle's missing bytes plus the exact size of the
+  redacted copy (nothing if published), not twice the bundle.
+- **Monitor stop (section 3).** The join after a drained stop shares the stop deadline; an aborted monitor is kept and
+  seen to end (or reported) at `finish`, never detached.
+- **Diagnosis exclusions (section 3).** `evaluate_reconstructed` leaves a case out only for the separated control ruled out
+  as `BlockedNoSeparateCores` whose recorded raw topology recomputes to no separate physical core; any other blocked case
+  is `OracleCaseExclusionUnsupported`.
+- **EM archive (section 8).** The pinned Proton-EM archive (SHA-256 and SHA-512 verified) is kept in
+  `StutterProtonStudies/source-archives/` beside its recorded digests; the upstream artifact expires 2026-12-27.
+
+Not done, and why:
+
+- No campaign-owned fault *stage*: nothing schedules the benign faults. The wrong-target (live path), unresolved-ownership
+  and worker-denial classes have no producer, and focus interruption and cancellation are recorded only when they happen,
+  so the matrix still cannot assemble. A worker-denial probe needs the real worker and game.
+- No real scene provider, no deterministic session definition or Steam routing, no key/state ACK reconstruction (all
+  need the game or live input, forbidden while the GPU halt holds).
+- Monitor restart readiness by generation and provider initialization: `MonitorEvent` carries no startup event, so it
+  needs a change inside `run_monitor`.
+- Streaming archive memory bound, throughput over actual load lifespan, clock-uncertainty exclusion of boundary intervals,
+  D2 affinity union over the whole Wine tree, per-feature activation proofs, schema-specific export allowlists, the
+  single composed final-acceptance fixture, session stop settlement and the exact NixOS integration were not reached.
+- Every gate remains unaccepted: none has been shown by a real campaign.
+
 ## Gate audit after Audit 24 (what production requires, and what stands in the way)
 
 Read from `gate_verdict` and its callers. No gate has been accepted by a real campaign. A GPU health incident blocks
