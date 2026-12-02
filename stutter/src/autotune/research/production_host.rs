@@ -226,10 +226,11 @@ fn build_guarded_host(
                 Box::new(|| 0),
             )),
         };
-    Ok(Box::new(super::long_host::LongAttemptHost::new(
-        SteamAttemptHost::new(port),
-        driver,
-    )))
+    let mut host = super::long_host::LongAttemptHost::new(SteamAttemptHost::new(port), driver);
+    if let Some(provider) = super::scene_witness::provider() {
+        host = host.with_scene(provider);
+    }
+    Ok(Box::new(host))
 }
 
 #[cfg(test)]

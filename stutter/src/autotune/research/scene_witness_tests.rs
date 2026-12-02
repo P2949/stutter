@@ -118,10 +118,7 @@ fn every_way_the_witness_can_fail_is_refused_with_its_own_reason() {
         }),
         "LongSceneMarkerBeforeLoad"
     );
-    assert_eq!(
-        edit(&|r| r.observations.truncate(0)),
-        "LongSceneNeverWitnessed"
-    );
+    assert_eq!(edit(&|r| r.observations.clear()), "LongSceneNeverWitnessed");
     assert_eq!(
         edit(&|r| {
             r.observations.pop();

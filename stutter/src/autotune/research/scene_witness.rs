@@ -113,6 +113,11 @@ pub fn installed() -> Option<&'static str> {
     tests_support::installed()
 }
 
+/// The provider this build supplies for the real game: none, until a witness for it has been shown safe.
+pub fn provider() -> Option<Box<dyn SceneProvider>> {
+    None
+}
+
 /// Whether the game is already known to have left the scene: loss or a change to another scene. Used while the session
 /// runs, to stop it instead of measuring something else.
 pub fn departed(contract: &SceneContract, seen: &[SceneObservation]) -> Option<&'static str> {
