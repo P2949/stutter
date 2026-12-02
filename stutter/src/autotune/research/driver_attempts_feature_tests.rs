@@ -398,6 +398,7 @@ fn a_feature_study_qualifies_only_on_the_kernels_witness_of_its_backend() {
                     input: None,
                     settled: true,
                     runtime: None,
+                    scene: None,
                 };
                 let item = crate::autotune::research::report::AttemptEvidenceV1 {
                     schema_version: 1,

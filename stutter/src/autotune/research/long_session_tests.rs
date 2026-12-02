@@ -9,6 +9,7 @@ fn unit() -> LongWorkUnit {
         id: "save-12-route-a".into(),
         duration_seconds: 25 * 60,
         definition_sha256: "ab".repeat(32),
+        scene: None,
     }
 }
 
@@ -195,9 +196,12 @@ fn no_long_study_runs_without_a_loaded_scene_witness() {
     let plan = crate::autotune::research::child_study::plan(&studies_parent()).unwrap();
     let (long, short): (Vec<_>, Vec<_>) = plan.iter().partition(|s| s.profile == Profile::Long);
     assert!(!short.is_empty());
+    assert!(long.iter().all(
+        |s| scene_witness_blocker(s, Some(&unit())) == Some("BlockedNoComparableLongWorkUnit")
+    ));
     assert!(
-        long.iter()
-            .all(|s| scene_witness_blocker(s) == Some("BlockedNoComparableLongWorkUnit"))
+        short
+            .iter()
+            .all(|s| scene_witness_blocker(s, Some(&unit())).is_none())
     );
-    assert!(short.iter().all(|s| scene_witness_blocker(s).is_none()));
 }

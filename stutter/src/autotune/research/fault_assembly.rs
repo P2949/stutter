@@ -38,36 +38,33 @@ fn files_in(dir: &Path) -> Vec<std::path::PathBuf> {
     files
 }
 
-/// Whether the worker's own history, archived beside the record, agrees with what the record claims about the bystander: the
-/// worker never issued a transaction for it, and issued at least the applies the record says were made on the game.
-fn worker_history_agrees(class: &str, record: &Value, dir: Option<&Path>) -> bool {
+/// The record with the worker's own history, archived beside it, carried inside it: what the final verifier reads to judge the
+/// bystander is then part of the evidence it hashes, and is the worker's account, not the record's. A record with no history
+/// beside it is returned unchanged and cannot stand.
+fn with_worker_history(class: &str, mut record: Value, dir: Option<&Path>) -> Value {
     if class != "other_process_intact_after_action" {
-        return true;
+        return record;
     }
-    let detail = &record["detail"];
-    let (Some(dir), Some(pid), Some(ticks), Some(claimed)) = (
-        dir,
-        detail["bystander_pid"].as_u64(),
-        detail["bystander_start_ticks"].as_u64(),
-        detail["actions_applied"].as_u64(),
-    ) else {
-        return false;
-    };
-    let Some(history) = std::fs::read(dir.join(crate::autotune::research::worker_provenance::FILE))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Vec<Value>>(&bytes).ok())
-    else {
-        return false;
-    };
-    let touched = history.iter().any(|entry| {
-        entry["process"]["pid"].as_u64() == Some(pid)
-            && entry["process"]["start_ticks"].as_u64() == Some(ticks)
-    });
-    let applied = history
-        .iter()
-        .filter(|entry| entry["event"] == "applied")
-        .count() as u64;
-    !touched && applied >= claimed
+    // Whatever history the probe wrote about itself is not the worker's account.
+    if let Some(detail) = record["detail"].as_object_mut() {
+        detail.remove("worker_history");
+    }
+    let history = dir
+        .and_then(|dir| {
+            std::fs::read(dir.join(crate::autotune::research::worker_provenance::FILE)).ok()
+        })
+        .and_then(|bytes| serde_json::from_slice::<Vec<Value>>(&bytes).ok());
+    if let Some(history) = history {
+        let compact: Vec<Value> = history
+            .iter()
+            .map(|entry| {
+                json!({ "event": entry["event"], "pid": entry["process"]["pid"],
+                    "start_ticks": entry["process"]["start_ticks"] })
+            })
+            .collect();
+        record["detail"]["worker_history"] = Value::Array(compact);
+    }
+    record
 }
 
 /// The first record of `class` among `files` that passed, for this binary, in the mode its class needs.
@@ -82,14 +79,16 @@ fn passing(
         (Mode::Physical, "physical")
     };
     files.iter().find_map(|path| {
-        let (bytes, record, observed_unix) = record_at(path)?;
+        let (mut bytes, record, observed_unix) = record_at(path)?;
+        let record = with_worker_history(class, record, path.parent());
         let stands = record["class"] == class
             && record["mode"] == name
             && record["outcome"] == "passed"
             && record["binary_sha256"] == binary
-            && (mode == Mode::Fixture
-                || (semantics::reconstructed(class, &record).is_ok()
-                    && worker_history_agrees(class, &record, path.parent())));
+            && (mode == Mode::Fixture || semantics::reconstructed(class, &record).is_ok());
+        if mode == Mode::Physical {
+            bytes = serde_json::to_vec_pretty(&record).ok()?;
+        }
         stands.then(|| {
             let case = FaultCase {
                 class: class.to_owned(),

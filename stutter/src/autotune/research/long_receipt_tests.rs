@@ -7,6 +7,7 @@ fn unit() -> LongWorkUnit {
         id: "save-12-route-a".into(),
         duration_seconds: 25 * 60,
         definition_sha256: "ab".repeat(32),
+        scene: None,
     }
 }
 
@@ -47,6 +48,7 @@ fn record() -> LongSessionRecord {
         input: Some(fixture_input(3)),
         settled: true,
         runtime: None,
+        scene: None,
     };
     // One acknowledgement a second into each phase, on the helper's own clock.
     record.input.as_mut().unwrap().acknowledged_at_ms = record

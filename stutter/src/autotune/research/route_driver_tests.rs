@@ -63,6 +63,7 @@ fn unit() -> LongWorkUnit {
         id: "save-a-route-1".into(),
         duration_seconds: 1200,
         definition_sha256: definition(),
+        scene: None,
     }
 }
 

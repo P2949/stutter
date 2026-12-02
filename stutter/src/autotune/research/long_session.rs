@@ -25,6 +25,9 @@ pub struct LongWorkUnit {
     /// SHA-256 (hex) over the session's definition: the save, the route and the in-game conditions
     /// that must be identical across runs for them to be comparable.
     pub definition_sha256: String,
+    /// The scene the game must be witnessed in; without one, no provider can admit the unit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<super::scene_witness::SceneContract>,
 }
 
 impl LongWorkUnit {
@@ -36,6 +39,9 @@ impl LongWorkUnit {
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
         let named = !self.id.trim().is_empty() && self.id.len() <= 128;
+        if let Some(scene) = &self.scene {
+            scene.validate()?;
+        }
         let sized =
             (MIN_LONG_SESSION_SECONDS..=MAX_LONG_SESSION_SECONDS).contains(&self.duration_seconds);
         if named && hex && sized {
@@ -87,10 +93,21 @@ pub fn long_unit_blocker(
 }
 
 /// A long work unit is comparable only if something independent of the input can show that the game loaded the named
-/// save and moved along the route (PLAN section 7): a file hash and acknowledged keys show neither. No such witness
-/// exists in this build, so the resident controller runs no long study and the benchmark is never put in its place.
-pub fn scene_witness_blocker(study: &ChildStudy) -> Option<&'static str> {
-    (study.profile == Profile::Long).then_some("BlockedNoComparableLongWorkUnit")
+/// scene and moved along the route (PLAN section 7): a file hash and acknowledged keys show neither. The unit must freeze a
+/// scene contract and a provider of that kind must be installed; the real game has no such provider in this build, so the
+/// resident controller runs no long study there and the benchmark is never put in its place.
+pub fn scene_witness_blocker(
+    study: &ChildStudy,
+    unit: Option<&LongWorkUnit>,
+) -> Option<&'static str> {
+    if study.profile != Profile::Long {
+        return None;
+    }
+    let contract = unit.and_then(|unit| unit.scene.as_ref());
+    match (contract, super::scene_witness::installed()) {
+        (Some(contract), Some(kind)) if contract.provider == kind => None,
+        _ => Some("BlockedNoComparableLongWorkUnit"),
+    }
 }
 
 #[cfg(test)]

@@ -128,6 +128,9 @@ impl Driver {
             return;
         }
         let took = asked.elapsed().as_secs();
+        let settled_unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
         let Some(study) = self.study_dir() else {
             return;
         };
@@ -137,7 +140,7 @@ impl Driver {
             "launch_cancellation_bounded",
             took <= CANCEL_BOUND_SECONDS,
             serde_json::json!({ "slot": slot.index, "attempt": slot.attempt, "settled": true,
-                "cancel_seconds": took, "bound_seconds": CANCEL_BOUND_SECONDS }),
+                "asked_unix": settled_unix.saturating_sub(took), "settled_unix": settled_unix }),
         );
     }
 

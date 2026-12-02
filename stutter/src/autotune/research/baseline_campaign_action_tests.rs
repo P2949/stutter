@@ -26,6 +26,7 @@ fn unit() -> LongWorkUnit {
         id: "save-a-route-1".into(),
         duration_seconds: 1200,
         definition_sha256: "a".repeat(64),
+        scene: None,
     }
 }
 
@@ -345,6 +346,7 @@ impl LongSessionDriver for Route {
             input: Some(crate::autotune::research::long_receipt::fixture_input(1)),
             settled: true,
             runtime: None,
+            scene: None,
         }))
     }
     fn abort(&mut self) -> anyhow::Result<()> {

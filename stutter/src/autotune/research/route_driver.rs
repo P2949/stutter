@@ -370,6 +370,7 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
             // Never the driver's claim: the host attests settlement before the record is verified.
             settled: false,
             runtime: None,
+            scene: None,
         };
         self.state = None;
         LongProgress::Completed(Box::new(record))

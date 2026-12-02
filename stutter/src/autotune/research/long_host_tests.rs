@@ -21,9 +21,13 @@ struct Inner {
     poll: Option<Progress>,
     abort_fails: bool,
     steps: VecDeque<crate::autotune::research::steam_host::StopStep>,
+    target: Option<ChildTarget>,
 }
 
 impl AttemptHost for Inner {
+    fn game_process(&mut self) -> Option<ChildTarget> {
+        self.target
+    }
     fn runtime_witness(
         &mut self,
     ) -> Option<crate::autotune::research::loaded_runtime::RuntimeWitness> {
@@ -88,6 +92,7 @@ fn unit() -> LongWorkUnit {
         id: "save-a-route-1".into(),
         duration_seconds: 1200,
         definition_sha256: "a".repeat(64),
+        scene: None,
     }
 }
 
@@ -112,6 +117,7 @@ fn record(definition: &str) -> LongSessionRecord {
         input: Some(crate::autotune::research::long_receipt::fixture_input(1)),
         settled: true,
         runtime: None,
+        scene: None,
     }
 }
 
@@ -161,6 +167,11 @@ fn host(
                 poll: None,
                 abort_fails,
                 steps: VecDeque::new(),
+                target: Some(ChildTarget {
+                    pid: stutter_core::ids::Pid::new(4242),
+                    start_ticks: 9,
+                    uid: 1000,
+                }),
             },
             Scripted {
                 calls: calls.clone(),
@@ -236,6 +247,7 @@ fn without_a_driver_or_a_unit_a_long_attempt_is_refused_with_its_typed_reason() 
             poll: None,
             abort_fails: false,
             steps: VecDeque::new(),
+            target: None,
         },
         UnavailableDriver,
     );
@@ -329,6 +341,7 @@ fn the_loaded_runtime_is_recorded_and_another_builds_files_refuse_the_session() 
                 poll: None,
                 abort_fails: false,
                 steps: VecDeque::new(),
+                target: None,
             },
             Scripted {
                 calls,
@@ -355,4 +368,141 @@ fn the_loaded_runtime_is_recorded_and_another_builds_files_refuse_the_session() 
     let mut partial = RuntimeWitness::fixture_matched();
     partial.runtime.vkd3d_loaded = false;
     assert!(!partial.matched());
+}
+
+mod scene {
+    use super::*;
+    use crate::autotune::research::scene_witness::{
+        SceneContract, SceneEvent, SceneObservation, SceneProvider,
+    };
+
+    fn contract() -> SceneContract {
+        SceneContract {
+            provider: "fixture".into(),
+            scene_sha256: "cd".repeat(32),
+            route_markers: vec!["district".into(), "dock".into()],
+            load_deadline_seconds: 120,
+        }
+    }
+
+    /// Reports what it is told to, one event per look, always about the process it is asked about.
+    struct Fixture {
+        events: VecDeque<SceneEvent>,
+    }
+
+    impl SceneProvider for Fixture {
+        fn kind(&self) -> &str {
+            "fixture"
+        }
+        fn observe(&mut self, process: SessionProcess, now_ms: u64) -> Vec<SceneObservation> {
+            self.events
+                .pop_front()
+                .map(|event| SceneObservation {
+                    at_ms: now_ms,
+                    pid: process.pid.as_u32(),
+                    start_ticks: process.start_ticks,
+                    event,
+                })
+                .into_iter()
+                .collect()
+        }
+    }
+
+    fn loaded() -> SceneEvent {
+        SceneEvent::Loaded {
+            scene_sha256: contract().scene_sha256,
+        }
+    }
+
+    fn marker(name: &str) -> SceneEvent {
+        SceneEvent::Marker { name: name.into() }
+    }
+
+    fn scened_context() -> DispatchContextV1 {
+        let mut context = context(true, true);
+        context.intent.long_work_unit.as_mut().unwrap().scene = Some(contract());
+        context
+    }
+
+    fn witnessed(
+        events: Vec<SceneEvent>,
+        states: Vec<LongProgress>,
+    ) -> LongAttemptHost<Inner, Scripted> {
+        host(states, false).0.with_scene(Box::new(Fixture {
+            events: events.into(),
+        }))
+    }
+
+    #[test]
+    fn a_unit_that_froze_a_scene_is_played_only_with_a_witness_of_that_kind() {
+        let (mut bare, calls) = host(vec![], false);
+        let refusal = bare.launch(&slot(), &scened_context()).unwrap_err();
+        assert!(format!("{refusal:#}").contains("BlockedNoComparableLongWorkUnit"));
+        assert_eq!(calls.lock().unwrap().launched, 0, "nothing is launched");
+    }
+
+    #[test]
+    fn a_witnessed_scene_goes_into_the_record_and_the_session_verifies() {
+        let mut done = record(&"a".repeat(64));
+        done.input = Some(crate::autotune::research::long_receipt::fixture_input(1));
+        let mut host = witnessed(
+            vec![loaded(), marker("district"), marker("dock")],
+            vec![
+                LongProgress::Running,
+                LongProgress::Running,
+                LongProgress::Running,
+                LongProgress::Completed(Box::new(done)),
+            ],
+        );
+        host.launch(&slot(), &scened_context()).unwrap();
+        for _ in 0..3 {
+            assert!(matches!(host.poll(), Progress::Running));
+        }
+        let Progress::Finished { evidence } = host.poll() else {
+            panic!("a witnessed session finishes the attempt");
+        };
+        let scene = evidence
+            .long_session
+            .as_deref()
+            .unwrap()
+            .scene
+            .as_ref()
+            .unwrap();
+        assert_eq!(scene.observations.len(), 3);
+    }
+
+    #[test]
+    fn a_scene_lost_or_changed_mid_session_stops_it_instead_of_measuring_something_else() {
+        for (event, code) in [
+            (SceneEvent::Lost, "LongSceneLost"),
+            (
+                SceneEvent::Changed {
+                    scene_sha256: "ee".repeat(32),
+                },
+                "LongSceneDrifted",
+            ),
+        ] {
+            let mut host = witnessed(vec![loaded(), event], vec![]);
+            host.launch(&slot(), &scened_context()).unwrap();
+            assert!(matches!(host.poll(), Progress::Running));
+            let Progress::Failed { code: got, .. } = host.poll() else {
+                panic!("a departure fails the attempt");
+            };
+            assert_eq!(got, code);
+        }
+    }
+
+    #[test]
+    fn a_session_whose_record_carries_no_witness_receipt_does_not_verify() {
+        let mut host = witnessed(
+            vec![],
+            vec![LongProgress::Completed(Box::new(record(&"a".repeat(64))))],
+        );
+        host.launch(&slot(), &scened_context()).unwrap();
+        // The provider saw nothing: the receipt it leaves is empty and the verifier refuses it.
+        let Progress::Failed { code, .. } = host.poll() else {
+            panic!("an unwitnessed session fails");
+        };
+        assert_eq!(code, "LongSceneNeverWitnessed");
+    }
 }

@@ -206,6 +206,7 @@ pub(crate) mod replication;
 pub mod resident_observation;
 pub(crate) mod resident_observer;
 pub(crate) mod route_driver;
+pub(crate) mod scene_witness;
 #[cfg_attr(
     not(test),
     expect(

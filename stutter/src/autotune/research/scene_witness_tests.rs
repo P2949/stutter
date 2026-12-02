@@ -1,0 +1,224 @@
+use stutter_core::ids::Pid;
+
+use super::{tests_support::install, *};
+use crate::autotune::research::{
+    child_study::{Profile, plan},
+    long_session::{LongWorkUnit, scene_witness_blocker},
+};
+
+const SESSION_MS: u64 = 25 * 60 * 1_000;
+
+fn contract() -> SceneContract {
+    SceneContract {
+        provider: "fixture".into(),
+        scene_sha256: "cd".repeat(32),
+        route_markers: vec!["district".into(), "dock".into(), "tower".into()],
+        load_deadline_seconds: 120,
+    }
+}
+
+fn process() -> SessionProcess {
+    SessionProcess {
+        pid: Pid::new(4_000),
+        start_ticks: 77,
+        uid: 1_000,
+    }
+}
+
+fn seen(at_ms: u64, event: SceneEvent) -> SceneObservation {
+    SceneObservation {
+        at_ms,
+        pid: 4_000,
+        start_ticks: 77,
+        event,
+    }
+}
+
+fn receipt() -> SceneReceipt {
+    let contract = contract();
+    let marker = |at_ms, name: &str| seen(at_ms, SceneEvent::Marker { name: name.into() });
+    SceneReceipt {
+        provider: contract.provider.clone(),
+        contract_sha256: contract.sha256(),
+        observations: vec![
+            seen(
+                30_000,
+                SceneEvent::Loaded {
+                    scene_sha256: contract.scene_sha256.clone(),
+                },
+            ),
+            marker(300_000, "district"),
+            marker(700_000, "dock"),
+            marker(1_200_000, "tower"),
+        ],
+    }
+}
+
+fn refused(receipt: &SceneReceipt) -> &'static str {
+    verify(receipt, &contract(), process(), SESSION_MS).unwrap_err()
+}
+
+#[test]
+fn a_scene_the_provider_saw_loaded_and_progressed_in_the_game_process_stands() {
+    assert_eq!(
+        verify(&receipt(), &contract(), process(), SESSION_MS),
+        Ok(())
+    );
+}
+
+#[test]
+fn every_way_the_witness_can_fail_is_refused_with_its_own_reason() {
+    let edit = |change: &dyn Fn(&mut SceneReceipt)| {
+        let mut changed = receipt();
+        change(&mut changed);
+        refused(&changed)
+    };
+    assert_eq!(
+        edit(&|r| r.observations[2].pid = 4_001),
+        "LongSceneWrongTarget"
+    );
+    assert_eq!(
+        edit(&|r| r.observations[2].start_ticks = 78),
+        "LongSceneWrongTarget"
+    );
+    assert_eq!(
+        edit(&|r| r.observations.swap(2, 3)),
+        "LongSceneObservationsReordered"
+    );
+    assert_eq!(
+        edit(&|r| r.observations[3].at_ms = SESSION_MS + 1),
+        "LongSceneObservationOutsideSession"
+    );
+    assert_eq!(
+        edit(&|r| r.observations.push(seen(1_300_000, SceneEvent::Lost))),
+        "LongSceneLost"
+    );
+    assert_eq!(
+        edit(&|r| r.observations.push(seen(
+            1_300_000,
+            SceneEvent::Changed {
+                scene_sha256: "ee".repeat(32)
+            }
+        ))),
+        "LongSceneDrifted"
+    );
+    assert_eq!(
+        edit(&|r| r.observations[0].at_ms = 121_000),
+        "LongSceneLoadedTooLate"
+    );
+    assert_eq!(
+        edit(&|r| r.observations[0].event = SceneEvent::Loaded {
+            scene_sha256: "ee".repeat(32)
+        }),
+        "LongSceneNotTheFrozenScene"
+    );
+    assert_eq!(
+        edit(&|r| {
+            r.observations.remove(0);
+        }),
+        "LongSceneMarkerBeforeLoad"
+    );
+    assert_eq!(
+        edit(&|r| r.observations.truncate(0)),
+        "LongSceneNeverWitnessed"
+    );
+    assert_eq!(
+        edit(&|r| {
+            r.observations.pop();
+        }),
+        "LongSceneRouteNotProgressed"
+    );
+    let mut doubled = receipt();
+    doubled.observations.insert(
+        2,
+        seen(
+            400_000,
+            SceneEvent::Marker {
+                name: "district".into(),
+            },
+        ),
+    );
+    assert_eq!(refused(&doubled), "LongSceneRouteNotProgressed");
+}
+
+#[test]
+fn a_receipt_for_another_contract_or_a_short_exposure_is_not_comparable() {
+    let mut foreign = receipt();
+    foreign.contract_sha256 = "00".repeat(32);
+    assert_eq!(refused(&foreign), "LongSceneNotTheFrozenContract");
+    let mut other = receipt();
+    other.provider = "other".into();
+    assert_eq!(refused(&other), "LongSceneNotTheFrozenContract");
+    // Loaded in time but only for a small part of the session the unit authorized.
+    let mut late = contract();
+    late.load_deadline_seconds = 1_400;
+    let mut slow = receipt();
+    slow.contract_sha256 = late.sha256();
+    slow.observations[0].at_ms = 1_300_000;
+    for marker in 1..4 {
+        slow.observations[marker].at_ms = 1_310_000 + marker as u64;
+    }
+    assert_eq!(
+        verify(&slow, &late, process(), SESSION_MS),
+        Err("LongSceneExposureNotComparable")
+    );
+    let mut huge = receipt();
+    let again = huge.observations[1].clone();
+    huge.observations
+        .extend(std::iter::repeat_n(again, MAX_OBSERVATIONS));
+    assert_eq!(refused(&huge), "LongSceneObservationsOverflow");
+}
+
+#[test]
+fn departure_and_a_missed_load_are_seen_while_the_session_runs() {
+    let contract = contract();
+    let mut so_far = receipt().observations[..2].to_vec();
+    assert_eq!(departed(&contract, &so_far), None);
+    so_far.push(seen(400_000, SceneEvent::Lost));
+    assert_eq!(departed(&contract, &so_far), Some("LongSceneLost"));
+    assert!(load_overdue(&contract, &[], 121_000));
+    assert!(!load_overdue(&contract, &[], 119_000));
+    assert!(!load_overdue(&contract, &receipt().observations, 900_000));
+}
+
+#[test]
+fn the_funnel_admits_a_long_study_only_for_a_frozen_contract_and_a_matching_installed_provider() {
+    let mut parent = crate::autotune::research::tests::intent();
+    parent.tools.push(crate::autotune::research::ResearchTool {
+        source: crate::autotune::research::ProtonSource::ValveStable,
+        identity_sha256: "b".repeat(64),
+    });
+    parent.actions = vec![crate::autotune::research::ResearchAction::CpuAffinityProfile];
+    parent.factors = vec![crate::autotune::research::ResearchFactor::NtSync];
+    let long = plan(&parent)
+        .unwrap()
+        .into_iter()
+        .find(|study| study.profile == Profile::Long)
+        .unwrap();
+    let unit = |scene: Option<SceneContract>| LongWorkUnit {
+        id: "save-12-route-a".into(),
+        duration_seconds: 25 * 60,
+        definition_sha256: "ab".repeat(32),
+        scene,
+    };
+    let blocked = Some("BlockedNoComparableLongWorkUnit");
+    // Nothing is installed for the real game: even a frozen contract is refused.
+    assert_eq!(
+        scene_witness_blocker(&long, Some(&unit(Some(contract())))),
+        blocked
+    );
+    install(Some("fixture"));
+    assert_eq!(
+        scene_witness_blocker(&long, Some(&unit(Some(contract())))),
+        None
+    );
+    // No contract, no unit, or a provider of another kind: still blocked.
+    assert_eq!(scene_witness_blocker(&long, Some(&unit(None))), blocked);
+    assert_eq!(scene_witness_blocker(&long, None), blocked);
+    install(Some("other"));
+    assert_eq!(
+        scene_witness_blocker(&long, Some(&unit(Some(contract())))),
+        blocked
+    );
+    install(None);
+}

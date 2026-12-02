@@ -8,6 +8,8 @@ use serde_json::Value;
 pub const TICKET_FENCE: &str = "ConsumeLaunchTicket";
 /// The fence name of the wrong-target probe the campaign can run: a copy of the armed gate scope.
 pub const POLICY_FENCE: &str = "ActionGateScopeCopy";
+/// The fence of a wrong-target refusal by the live authorization path, which is the only one that stands for the class.
+pub const LIVE_WRONG_TARGET_FENCE: &str = "ActionGateAuthorize";
 
 /// Why a passed physical record of `class` cannot stand for it, or `Ok`.
 pub(in crate::autotune::research) fn reconstructed(
@@ -26,27 +28,65 @@ pub(in crate::autotune::research) fn reconstructed(
             if fence == POLICY_FENCE {
                 return Err("FaultWrongTargetIsPolicyOnly");
             }
-            !fence.is_empty() && yes("target_unchanged")
+            fence == LIVE_WRONG_TARGET_FENCE
+                && detail["refusal"] == "WrongTarget"
+                && detail["target_pid"].is_u64()
+                && detail["target_start_ticks"].is_u64()
+                && yes("target_unchanged")
         }
         "other_process_intact_after_action" => {
             yes("same_process")
                 && detail["actions_applied"].as_u64().is_some_and(|n| n > 0)
                 && detail["before"].is_object()
                 && detail["before"] == detail["after"]
+                && worker_history_agrees(detail)
         }
-        "launch_cancellation_bounded" => {
-            yes("settled")
-                && detail["cancel_seconds"]
-                    .as_u64()
-                    .zip(detail["bound_seconds"].as_u64())
-                    .is_some_and(|(took, bound)| took <= bound)
-        }
+        "launch_cancellation_bounded" => cancellation_bounded(detail),
         "unresolved_launch_retains_ownership" => {
             yes("ownership_retained") && yes("relaunch_refused")
         }
         _ => true,
     };
     shown.then_some(()).ok_or(WHY)
+}
+
+/// A cancellation stands only for the bound the contract freezes, and for the time between the cancellation the driver
+/// asked for and the settlement it proved, both as unix times; what the record reports about either is not read.
+fn cancellation_bounded(detail: &Value) -> bool {
+    let bound = super::records::CANCEL_BOUND_SECONDS;
+    let (Some(asked), Some(settled)) = (
+        detail["asked_unix"].as_u64(),
+        detail["settled_unix"].as_u64(),
+    ) else {
+        return false;
+    };
+    detail["settled"].as_bool() == Some(true)
+        && detail["bound_seconds"]
+            .as_u64()
+            .is_none_or(|stated| stated == bound)
+        && settled >= asked
+        && settled - asked <= bound
+}
+
+/// The worker's own history, carried in the record as the campaign read it from the worker's archive, shows the bystander
+/// was never the subject of a transaction and shows at least the applies the record says the game received.
+fn worker_history_agrees(detail: &Value) -> bool {
+    let (Some(pid), Some(ticks), Some(claimed), Some(history)) = (
+        detail["bystander_pid"].as_u64(),
+        detail["bystander_start_ticks"].as_u64(),
+        detail["actions_applied"].as_u64(),
+        detail["worker_history"].as_array(),
+    ) else {
+        return false;
+    };
+    let touched = history.iter().any(|entry| {
+        entry["pid"].as_u64() == Some(pid) && entry["start_ticks"].as_u64() == Some(ticks)
+    });
+    let applied = history
+        .iter()
+        .filter(|entry| entry["event"] == "applied")
+        .count() as u64;
+    !touched && applied >= claimed
 }
 
 #[cfg(test)]
@@ -56,13 +96,17 @@ pub(crate) fn passing_detail(class: &str) -> Value {
         "single_use_ticket_replay_refused" => {
             json!({ "fence": TICKET_FENCE, "refusal": "AlreadyUsed", "entries_unchanged": true })
         }
-        "wrong_target_refused" => json!({ "fence": "Operator", "target_unchanged": true }),
+        "wrong_target_refused" => {
+            json!({ "fence": LIVE_WRONG_TARGET_FENCE, "refusal": "WrongTarget", "target_pid": 8,
+            "target_start_ticks": 80, "target_unchanged": true })
+        }
         "other_process_intact_after_action" => json!({
             "same_process": true, "actions_applied": 1, "bystander_pid": 7, "bystander_start_ticks": 70,
             "before": { "cpus_allowed": "0-3" }, "after": { "cpus_allowed": "0-3" },
+            "worker_history": [{ "event": "applied", "pid": 5, "start_ticks": 50 }],
         }),
         "launch_cancellation_bounded" => {
-            json!({ "settled": true, "cancel_seconds": 5, "bound_seconds": 150 })
+            json!({ "settled": true, "asked_unix": 1_000, "settled_unix": 1_005 })
         }
         "unresolved_launch_retains_ownership" => {
             json!({ "ownership_retained": true, "relaunch_refused": true })
@@ -104,8 +148,26 @@ mod tests {
             ),
             Err("FaultWrongTargetIsPolicyOnly")
         );
-        let slow = json!({ "settled": true, "cancel_seconds": 151, "bound_seconds": 150 });
+        let slow = json!({ "settled": true, "asked_unix": 1_000, "settled_unix": 1_151 });
         assert!(reconstructed("launch_cancellation_bounded", &record(slow)).is_err());
+        // Its own report of a short cancellation, or of a longer bound, is not what is read.
+        let boasting = json!({ "settled": true, "asked_unix": 1_000, "settled_unix": 1_151,
+            "cancel_seconds": 1, "bound_seconds": 150 });
+        assert!(reconstructed("launch_cancellation_bounded", &record(boasting)).is_err());
+        let loose = json!({ "settled": true, "asked_unix": 1_000, "settled_unix": 1_151, "bound_seconds": 200 });
+        assert!(reconstructed("launch_cancellation_bounded", &record(loose)).is_err());
+        let backwards = json!({ "settled": true, "asked_unix": 1_100, "settled_unix": 1_000 });
+        assert!(reconstructed("launch_cancellation_bounded", &record(backwards)).is_err());
+        // A wrong-target refusal needs the live path's fence and refusal, not any name.
+        let named = json!({ "fence": "Operator", "target_unchanged": true });
+        assert!(reconstructed("wrong_target_refused", &record(named)).is_err());
+        // A bystander the worker's history names, or too few applies in it, is refused.
+        let mut touched = passing_detail("other_process_intact_after_action");
+        touched["worker_history"] = json!([{ "event": "applied", "pid": 7, "start_ticks": 70 }]);
+        assert!(reconstructed("other_process_intact_after_action", &record(touched)).is_err());
+        let mut few = passing_detail("other_process_intact_after_action");
+        few["worker_history"] = json!([]);
+        assert!(reconstructed("other_process_intact_after_action", &record(few)).is_err());
         let moved = json!({ "same_process": true, "actions_applied": 1,
             "before": { "cpus_allowed": "0-3" }, "after": { "cpus_allowed": "0" } });
         assert!(reconstructed("other_process_intact_after_action", &record(moved)).is_err());

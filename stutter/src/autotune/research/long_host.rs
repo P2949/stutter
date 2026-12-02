@@ -15,6 +15,7 @@ use super::{
     long_receipt::{LongProgress, LongSessionDriver, LongSessionRecord, SessionProcess, verify},
     long_session::LongWorkUnit,
     report::AttemptEvidenceV1,
+    scene_witness::{SceneObservation, SceneProvider, SceneReceipt},
     steam_host::StopStep,
     user_launcher::is_long_study,
 };
@@ -26,6 +27,10 @@ pub struct LongAttemptHost<H: AttemptHost, D: LongSessionDriver> {
     session: Option<(LongWorkUnit, u32)>,
     /// An outcome decided on an earlier poll whose game tree is still being stopped, one bounded step per poll.
     settling: Option<Outcome>,
+    /// What witnesses the scene the unit froze, and what it has seen of this session so far.
+    scene: Option<Box<dyn SceneProvider>>,
+    scene_seen: Vec<SceneObservation>,
+    began: Option<std::time::Instant>,
 }
 
 /// What the attempt reports once its game is proven gone.
@@ -46,7 +51,41 @@ impl<H: AttemptHost, D: LongSessionDriver> LongAttemptHost<H, D> {
             driver,
             session: None,
             settling: None,
+            scene: None,
+            scene_seen: Vec::new(),
+            began: None,
         }
+    }
+
+    /// The provider that witnesses the scene a unit freezes; without one such a unit is refused at launch.
+    pub fn with_scene(mut self, provider: Box<dyn SceneProvider>) -> Self {
+        self.scene = Some(provider);
+        self
+    }
+
+    /// One look at the scene while the session runs: what the provider sees is kept raw, and a loss, a change of scene or
+    /// a scene that never loaded in time stops the session instead of letting it be measured.
+    fn watch_scene(
+        &mut self,
+        unit: &LongWorkUnit,
+        process: Option<SessionProcess>,
+    ) -> Option<&'static str> {
+        let (Some(contract), Some(provider), Some(process), Some(began)) = (
+            unit.scene.as_ref(),
+            self.scene.as_mut(),
+            process,
+            self.began,
+        ) else {
+            return None;
+        };
+        let now_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let room = super::scene_witness::MAX_OBSERVATIONS.saturating_sub(self.scene_seen.len());
+        self.scene_seen
+            .extend(provider.observe(process, now_ms).into_iter().take(room));
+        super::scene_witness::departed(contract, &self.scene_seen).or_else(|| {
+            super::scene_witness::load_overdue(contract, &self.scene_seen, now_ms)
+                .then_some("LongSceneLoadTimeout")
+        })
     }
 
     /// An attempt of a child study on the long profile: it carries the authorized unit and runs under
@@ -177,6 +216,17 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
         }
         // A session that could never be played is refused before Steam is asked for the game.
         if let Some((unit, _)) = &long {
+            // A scene the unit freezes needs a witness of that kind before anything is launched.
+            if unit.scene.as_ref().is_some_and(|contract| {
+                self.scene.as_ref().map(|provider| provider.kind())
+                    != Some(contract.provider.as_str())
+            }) {
+                return Err(LaunchFailure {
+                    class: FailureClass::Environment,
+                    code: "BlockedNoComparableLongWorkUnit",
+                }
+                .into());
+            }
             self.driver.check(unit).map_err(|code| LaunchFailure {
                 class: FailureClass::Environment,
                 code,
@@ -200,6 +250,8 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
                 .into());
             }
             self.session = Some((unit, window));
+            self.scene_seen.clear();
+            self.began = Some(std::time::Instant::now());
         }
         Ok(())
     }
@@ -224,12 +276,22 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
             uid: target.uid,
         });
         self.driver.observe_process(sighted);
+        if let Some(code) = self.watch_scene(&unit, sighted) {
+            return self.begin_settling(Outcome::Fail(FailureClass::Incompatible, code.into()));
+        }
         match self.driver.poll() {
             LongProgress::Running => Progress::Running,
             LongProgress::Failed(code) => {
                 self.begin_settling(Outcome::Fail(FailureClass::Incompatible, code.into()))
             }
             LongProgress::Completed(mut record) => {
+                if let Some(contract) = unit.scene.as_ref() {
+                    record.scene = Some(SceneReceipt {
+                        provider: contract.provider.clone(),
+                        contract_sha256: contract.sha256(),
+                        observations: std::mem::take(&mut self.scene_seen),
+                    });
+                }
                 // Read what the game has mapped while it still runs; another build's files are refused at once.
                 record.runtime = self.inner.runtime_witness();
                 if record.runtime.as_ref().is_some_and(|witness| {

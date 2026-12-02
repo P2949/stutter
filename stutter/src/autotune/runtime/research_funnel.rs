@@ -275,7 +275,12 @@ pub(in crate::autotune::runtime) fn build(
                 long_unit.as_ref(),
                 long_window,
             )
-            .or_else(|| crate::autotune::research::long_session::scene_witness_blocker(study))
+            .or_else(|| {
+                crate::autotune::research::long_session::scene_witness_blocker(
+                    study,
+                    long_unit.as_ref(),
+                )
+            })
             .or_else(|| crate::autotune::research::feature_proof::unwitnessable(study))
             .or_else(|| screened(study))
         });

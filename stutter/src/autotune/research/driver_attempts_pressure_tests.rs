@@ -217,6 +217,7 @@ fn sealed_study(rig: &Rig) -> (std::fs::File, BTreeMap<u32, AttemptEvidenceV1>) 
         input: None,
         settled: true,
         runtime: None,
+        scene: None,
     };
     let evidence = BTreeMap::from([(
         1,

@@ -186,6 +186,7 @@ fn unit_for(driver: &RouteDriver<SessionInput>) -> LongWorkUnit {
         id: "save-a-route-1".into(),
         duration_seconds: 3,
         definition_sha256: driver.definition_sha256(),
+        scene: None,
     }
 }
 

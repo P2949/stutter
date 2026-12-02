@@ -186,6 +186,7 @@ fn the_route_driver_feeds_the_scripted_input_its_time_and_everything_is_released
         id: "u".into(),
         duration_seconds: 1200,
         definition_sha256: driver.definition_sha256(),
+        scene: None,
     };
     driver.start(&unit).unwrap();
     driver.observe_process(Some(SessionProcess {

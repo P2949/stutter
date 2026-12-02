@@ -35,6 +35,7 @@ fn unit() -> LongWorkUnit {
             }),
             "",
         ),
+        scene: None,
     }
 }
 
@@ -171,6 +172,7 @@ fn session(definition: &str) -> LongSessionRecord {
         input: Some(crate::autotune::research::long_receipt::fixture_input(1)),
         settled: true,
         runtime: None,
+        scene: None,
     }
 }
 

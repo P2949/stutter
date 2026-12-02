@@ -2,7 +2,7 @@
 //! exact condition that would unblock it (PLAN 10). A reason not listed is stated as such, never given a guess.
 
 /// `(this build's code, the plan's name, what must be true before trying again)`.
-const CODES: [(&str, Option<&str>, &str); 64] = [
+const CODES: [(&str, Option<&str>, &str); 65] = [
     (
         "ActionNotIndicated",
         None,
@@ -67,6 +67,11 @@ const CODES: [(&str, Option<&str>, &str); 64] = [
         "BlockedHostIdentity",
         None,
         "the host, kernel and binary matching the frozen identity",
+    ),
+    (
+        "BlockedInvalidSceneContract",
+        Some("NoComparableWorkUnit"),
+        "a valid frozen scene contract for the long work unit",
     ),
     (
         "BlockedInvalidLongWorkUnit",

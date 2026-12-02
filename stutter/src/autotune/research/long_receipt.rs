@@ -80,6 +80,9 @@ pub struct LongSessionRecord {
     /// What the game had mapped when the route completed, read before it was stopped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<super::loaded_runtime::RuntimeWitness>,
+    /// The raw scene observations of the provider that witnessed the session, when the unit froze a scene contract.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<super::scene_witness::SceneReceipt>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -267,6 +270,19 @@ pub fn verify(
 
     if !ack_timeline_consistent(&record.phases, input) {
         return Err("LongSessionAckTimelineInconsistent");
+    }
+
+    // A unit that froze a scene is played only if an independent witness saw the game in that scene throughout.
+    if let Some(contract) = &unit.scene {
+        let Some(receipt) = &record.scene else {
+            return Err("LongSceneNeverWitnessed");
+        };
+        super::scene_witness::verify(
+            receipt,
+            contract,
+            record.process,
+            elapsed.saturating_mul(1_000),
+        )?;
     }
 
     Ok(())
