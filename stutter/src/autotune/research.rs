@@ -96,6 +96,7 @@ pub(crate) mod feature_proof;
 )]
 pub(crate) mod features;
 pub use features::ResearchFactor;
+pub(crate) mod diagnosis_affinity;
 pub(crate) mod final_bundle;
 pub(crate) mod frame_stats;
 pub(crate) mod functional_probe;

@@ -175,17 +175,22 @@ impl DriverStudyAttempts {
     }
 
     fn start_case(&mut self, study: &ChildStudy, case: DiagnosisCase, game: u32, now: u64) {
-        let allowed = std::fs::read_to_string(format!("/proc/{game}/status"))
-            .ok()
-            .and_then(|status| {
-                status.lines().find_map(|line| {
-                    line.strip_prefix("Cpus_allowed_list:")
-                        .map(|list| list.trim().to_owned())
-                })
-            })
-            .unwrap_or_default();
+        // Every thread of the game and of its Wine and helper processes, not one status file: a load kept off only the main
+        // thread's CPUs could land on a sibling of a thread the game moved elsewhere.
+        let allowed = crate::autotune::research::diagnosis_affinity::tree_allowed_cpus(
+            std::path::Path::new("/proc"),
+            game,
+        )
+        .map(|cpus| cpu_list(&cpus));
         #[cfg(test)]
-        let allowed = self.pressure.target_cpus.clone().unwrap_or(allowed);
+        let allowed = self.pressure.target_cpus.clone().or(allowed);
+        let Some(allowed) = allowed else {
+            log::info!(
+                "diagnosis case {} cannot read the game's affinity",
+                case.id()
+            );
+            return;
+        };
         let seconds =
             u64::from(self.parent.max_owned_pressure_seconds_per_study).clamp(1, MAX_SECONDS);
         self.pressure.diagnosis.origin = Some(std::time::Instant::now());

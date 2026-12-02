@@ -820,7 +820,7 @@ Not done, and why:
 - Monitor restart readiness now waits for `MonitorEvent::Started`, which `run_monitor` sends once its providers are up
   (each generation has its own channel, so a stale event cannot arrive). Done and tested.
 - Streaming archive memory bound, throughput over actual load lifespan, clock-uncertainty exclusion of boundary intervals,
-  D2 affinity union over the whole Wine tree, per-feature activation proofs, per-file schema value allowlists for the export (file names, numeric secrets and parent path components are now closed), the
+  per-feature activation proofs, per-file schema value allowlists for the export (file names, numeric secrets and parent path components are now closed), the
   single composed final-acceptance fixture, session stop settlement and the exact NixOS integration were not reached.
 - Every gate remains unaccepted: none has been shown by a real campaign.
 
@@ -854,3 +854,11 @@ kernel no longer shows the process, which has been reaped) against the frozen 15
 cancelled game launch: it proves the settlement path, and the ledger does not count it as more. A dedicated fault *stage*
 with its own reserved slots, and producers for the live wrong-target path, unresolved ownership and worker denial, are
 still not built.
+
+### Audit 25 addendum: the D2 affinity union
+
+`diagnosis_affinity::tree_allowed_cpus` reads every thread of the game and of all its descendants (parent links of every
+process the kernel shows) and returns the union of their allowed CPUs; `start_case` uses it for the contention, separated
+and compile cases, so a separated load keeps off the siblings of every CPU any thread of the tree may use. An unreadable
+game, unreadable affinity or a tree over 16,384 threads is unknown, and the case does not start (it is unscorable, not
+loaded on a guess). Not done: recording worker placement and continued separation throughout the measured exposure.
