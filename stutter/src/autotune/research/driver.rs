@@ -107,6 +107,8 @@ pub struct Driver {
     cancel: bool,
     /// When the cancellation was asked, so a cancelled launch can be shown to have settled within its bound.
     cancel_asked: Option<std::time::Instant>,
+    /// When a desktop interruption was first reported for the attempt in flight, for the focus-interruption record.
+    interrupt_asked: Option<std::time::Instant>,
     /// An attempt whose stop is in progress (see `driver_abort`).
     pending_abort: Option<abort::PendingAbort>,
 }
@@ -188,6 +190,7 @@ impl Driver {
             terminal_failure: None,
             cancel: false,
             cancel_asked: None,
+            interrupt_asked: None,
             pending_abort: None,
         }
     }
@@ -574,6 +577,10 @@ impl Driver {
                     }
                 }
                 Progress::Failed { class, code } => {
+                    if code == "DesktopInterrupted" {
+                        self.interrupt_asked
+                            .get_or_insert_with(std::time::Instant::now);
+                    }
                     if class == FailureClass::OwnershipUnresolved {
                         self.unresolved_launch = Some(slot.index);
                         return Ok(Step::OwnershipUnresolved("SettlementUnproven"));

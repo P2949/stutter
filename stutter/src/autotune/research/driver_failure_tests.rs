@@ -418,3 +418,37 @@ fn a_cancelled_launch_and_an_unresolved_one_leave_their_fault_records() {
         Ok(())
     );
 }
+
+/// A desktop interruption of a launched attempt is the focus fault as it happened: the record carries the code and the
+/// times of the interruption and of the proven settlement, and the verifier derives the bound itself.
+#[test]
+fn a_desktop_interruption_of_a_launched_attempt_leaves_its_focus_record() {
+    use crate::autotune::research::fault_matrix::{records, semantics};
+    let (dir, mut driver, intent) = setup(4);
+    let mut host = fake();
+    let now = intent.issued_unix_seconds + 1;
+    assert_eq!(driver.tick(&mut host, now).unwrap(), Step::Running(0));
+    host.polls.push_back(Progress::Failed {
+        class: FailureClass::Interrupted,
+        code: "DesktopInterrupted".into(),
+    });
+    assert!(matches!(
+        driver.tick(&mut host, now + 1).unwrap(),
+        Step::Sealed(_)
+    ));
+    let record: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(dir.path().join(records::FOCUS_INTERRUPTION_FILE))
+            .expect("an interruption is recorded"),
+    )
+    .unwrap();
+    assert_eq!(record["class"], "focus_interruption_cancels_and_restores");
+    assert_eq!(record["detail"]["code"], "DesktopInterrupted");
+    // The worker's history arrives at assembly; without it the record cannot stand.
+    assert!(semantics::reconstructed("focus_interruption_cancels_and_restores", &record).is_err());
+    let mut with_history = record.clone();
+    with_history["detail"]["worker_history"] = serde_json::json!([]);
+    assert_eq!(
+        semantics::reconstructed("focus_interruption_cancels_and_restores", &with_history),
+        Ok(())
+    );
+}

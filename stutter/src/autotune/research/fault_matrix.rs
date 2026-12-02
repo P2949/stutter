@@ -24,7 +24,7 @@ pub(crate) mod semantics;
 
 /// The fault classes a G6 matrix must cover: the benign ones exercised on the real machine, the destructive
 /// ones (`DESTRUCTIVE_CLASSES`) by fixtures.
-pub const REQUIRED_CLASSES: [&str; 8] = [
+pub const REQUIRED_CLASSES: [&str; 10] = [
     "wrong_target_refused",
     "single_use_ticket_replay_refused",
     "launch_cancellation_bounded",
@@ -32,6 +32,8 @@ pub const REQUIRED_CLASSES: [&str; 8] = [
     "worker_death_tokens_settled",
     "settings_rollback_after_crash",
     "other_process_intact_after_action",
+    "focus_interruption_cancels_and_restores",
+    "worker_denial_restores_without_write",
     "gpu_health_halt_settles",
 ];
 

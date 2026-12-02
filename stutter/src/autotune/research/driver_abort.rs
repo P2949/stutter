@@ -110,9 +110,24 @@ impl Driver {
         use std::os::fd::AsFd;
 
         use crate::autotune::research::fault_matrix::records::{
-            CANCEL_BOUND_SECONDS, LAUNCH_CANCELLATION_FILE, put,
+            CANCEL_BOUND_SECONDS, FOCUS_INTERRUPTION_FILE, LAUNCH_CANCELLATION_FILE, put,
         };
-        let (Some(asked), AttemptOutcome::Failed { code }) = (self.cancel_asked, outcome) else {
+        let (asked, code, class, file) = match outcome {
+            AttemptOutcome::Failed { code } if code == "Cancelled" => (
+                self.cancel_asked,
+                code.as_str(),
+                "launch_cancellation_bounded",
+                LAUNCH_CANCELLATION_FILE,
+            ),
+            AttemptOutcome::ClassifiedFailure { code, .. } if code == "DesktopInterrupted" => (
+                self.interrupt_asked,
+                code.as_str(),
+                "focus_interruption_cancels_and_restores",
+                FOCUS_INTERRUPTION_FILE,
+            ),
+            _ => return,
+        };
+        let Some(asked) = asked else {
             return;
         };
         let launched = crate::syscall::openat_dir_nofollow(self.root.as_fd(), &slot.dir_name())
@@ -124,7 +139,7 @@ impl Driver {
                 )
                 .map_err(|error| std::io::Error::other(error.to_string()))
             });
-        if code != "Cancelled" || !launched.unwrap_or(false) {
+        if !launched.unwrap_or(false) {
             return;
         }
         let took = asked.elapsed().as_secs();
@@ -136,10 +151,10 @@ impl Driver {
         };
         put(
             &study,
-            LAUNCH_CANCELLATION_FILE,
-            "launch_cancellation_bounded",
+            file,
+            class,
             took <= CANCEL_BOUND_SECONDS,
-            serde_json::json!({ "slot": slot.index, "attempt": slot.attempt, "settled": true,
+            serde_json::json!({ "slot": slot.index, "attempt": slot.attempt, "settled": true, "code": code,
                 "asked_unix": settled_unix.saturating_sub(took), "settled_unix": settled_unix }),
         );
     }
@@ -178,6 +193,7 @@ impl Driver {
         now: u64,
     ) -> anyhow::Result<Step> {
         self.record_cancelled_launch(&slot, &outcome);
+        self.interrupt_asked = None;
         let sealed = self.seal(slot, outcome, now)?;
         if let Some(class) = terminal {
             self.terminal_failure = Some(class);

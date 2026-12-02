@@ -42,7 +42,13 @@ fn files_in(dir: &Path) -> Vec<std::path::PathBuf> {
 /// bystander is then part of the evidence it hashes, and is the worker's account, not the record's. A record with no history
 /// beside it is returned unchanged and cannot stand.
 fn with_worker_history(class: &str, mut record: Value, dir: Option<&Path>) -> Value {
-    if class != "other_process_intact_after_action" {
+    if ![
+        "other_process_intact_after_action",
+        "focus_interruption_cancels_and_restores",
+        "worker_denial_restores_without_write",
+    ]
+    .contains(&class)
+    {
         return record;
     }
     // Whatever history the probe wrote about itself is not the worker's account.

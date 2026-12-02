@@ -42,6 +42,18 @@ pub(in crate::autotune::research) fn reconstructed(
                 && worker_history_agrees(detail)
         }
         "launch_cancellation_bounded" => cancellation_bounded(detail),
+        "focus_interruption_cancels_and_restores" => {
+            detail["code"] == "DesktopInterrupted"
+                && cancellation_bounded(detail)
+                && history_settled(detail)
+        }
+        "worker_denial_restores_without_write" => {
+            detail["refusal"]
+                .as_str()
+                .is_some_and(|code| !code.is_empty())
+                && target_untouched(detail)
+                && history_settled(detail)
+        }
         "unresolved_launch_retains_ownership" => {
             yes("ownership_retained") && yes("relaunch_refused")
         }
@@ -89,6 +101,36 @@ fn worker_history_agrees(detail: &Value) -> bool {
     !touched && applied >= claimed
 }
 
+/// The worker's history, as the campaign read it, ends with nothing outstanding: every prepared change was restored.
+fn history_settled(detail: &Value) -> bool {
+    let Some(history) = detail["worker_history"].as_array() else {
+        return false;
+    };
+    let count = |event: &str| {
+        history
+            .iter()
+            .filter(|entry| entry["event"] == event)
+            .count()
+    };
+    count("prepared") == count("restored") && count("restore_failed") == 0
+}
+
+/// The worker's history shows no change applied to the target the record names.
+fn target_untouched(detail: &Value) -> bool {
+    let (Some(pid), Some(ticks), Some(history)) = (
+        detail["target_pid"].as_u64(),
+        detail["target_start_ticks"].as_u64(),
+        detail["worker_history"].as_array(),
+    ) else {
+        return false;
+    };
+    !history.iter().any(|entry| {
+        entry["event"] == "applied"
+            && entry["pid"].as_u64() == Some(pid)
+            && entry["start_ticks"].as_u64() == Some(ticks)
+    })
+}
+
 #[cfg(test)]
 pub(crate) fn passing_detail(class: &str) -> Value {
     use serde_json::json;
@@ -107,6 +149,15 @@ pub(crate) fn passing_detail(class: &str) -> Value {
         }),
         "launch_cancellation_bounded" => {
             json!({ "settled": true, "asked_unix": 1_000, "settled_unix": 1_005 })
+        }
+        "focus_interruption_cancels_and_restores" => {
+            json!({ "code": "DesktopInterrupted", "settled": true,
+            "asked_unix": 2_000, "settled_unix": 2_004, "worker_history": [] })
+        }
+        "worker_denial_restores_without_write" => {
+            json!({ "refusal": "NotAutonomous", "target_pid": 9,
+            "target_start_ticks": 90, "worker_history": [{ "event": "prepared", "pid": 5, "start_ticks": 50 },
+                { "event": "restored", "pid": 5, "start_ticks": 50 }] })
         }
         "unresolved_launch_retains_ownership" => {
             json!({ "ownership_retained": true, "relaunch_refused": true })
@@ -130,6 +181,8 @@ mod tests {
             "other_process_intact_after_action",
             "launch_cancellation_bounded",
             "unresolved_launch_retains_ownership",
+            "focus_interruption_cancels_and_restores",
+            "worker_denial_restores_without_write",
         ] {
             assert_eq!(
                 reconstructed(class, &record(passing_detail(class))),

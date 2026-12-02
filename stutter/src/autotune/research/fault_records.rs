@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::autotune::research::report_store::write_new;
 
 pub const LAUNCH_CANCELLATION_FILE: &str = "fault-probe-launch-cancellation.json";
+pub const FOCUS_INTERRUPTION_FILE: &str = "fault-probe-focus-interruption.json";
 pub const UNRESOLVED_OWNERSHIP_FILE: &str = "fault-probe-unresolved-ownership.json";
 /// How long a cancelled launch may take to be proven settled.
 pub const CANCEL_BOUND_SECONDS: u64 = 150;
