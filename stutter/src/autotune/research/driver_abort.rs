@@ -24,6 +24,70 @@ pub(super) struct PendingAbort {
 }
 
 impl Driver {
+    /// The interruptions recorded by every study of this campaign, this one included: journals sit beside each other
+    /// under the campaign's studies directory. A journal that cannot be read is an error, never a zero.
+    pub(super) fn campaign_interruptions(&self) -> anyhow::Result<usize> {
+        use std::os::fd::{AsFd, AsRawFd};
+        let study = self
+            .study_dir()
+            .ok_or_else(|| anyhow::anyhow!("no study directory"))?;
+        // Only a study inside a campaign shares an allowance; a bare driver has only its own journal.
+        let under_studies = std::fs::read_link(format!("/proc/self/fd/{}", study.as_raw_fd()))
+            .ok()
+            .and_then(|path| {
+                path.parent()
+                    .and_then(|parent| parent.file_name().map(|name| name == "studies"))
+            })
+            == Some(true);
+        if !under_studies {
+            return Ok(0);
+        }
+        let studies = File::from(crate::syscall::openat_dir_nofollow(study.as_fd(), "..")?);
+        let path = format!("/proc/self/fd/{}", studies.as_raw_fd());
+        let mut total = 0usize;
+        for entry in std::fs::read_dir(path)? {
+            let name = entry?.file_name();
+            let Some(name) = name.to_str() else {
+                anyhow::bail!("non-UTF8 study entry");
+            };
+            let journal = crate::syscall::openat_dir_nofollow(studies.as_fd(), name)
+                .and_then(|dir| crate::syscall::openat_dir_nofollow(dir.as_fd(), "journal"));
+            match journal {
+                Ok(journal) => {
+                    total += super::super::journal::interruptions_in(&File::from(journal))?
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(total)
+    }
+
+    /// An interruption past the study's bound is recorded as the terminal environmental failure it then is.
+    pub(super) fn bounded_interruption(
+        &self,
+        outcome: AttemptOutcome,
+    ) -> anyhow::Result<AttemptOutcome> {
+        if !outcome.is_interruption() {
+            return Ok(outcome);
+        }
+        let earlier = self.journal.interruptions()?;
+        // Every study of the campaign draws on one allowance; a journal that cannot be read leaves none.
+        let campaign = self.campaign_interruptions().unwrap_or(usize::MAX);
+        Ok(match outcome {
+            AttemptOutcome::ClassifiedFailure { code, .. }
+                if earlier >= super::super::driver_failure::MAX_INTERRUPTIONS
+                    || campaign >= super::super::driver_failure::MAX_CAMPAIGN_INTERRUPTIONS =>
+            {
+                AttemptOutcome::ClassifiedFailure {
+                    class: super::super::driver_failure::FailureClass::Environment,
+                    code,
+                }
+            }
+            within => within,
+        })
+    }
+
     /// Cancel-time ticks to proven settlement: an explicit shutdown or cancellation may wait for the settlement window
     /// (bounded), unlike an ordinary tick, so the settlement is proven or reported unproven before it returns.
     pub fn tick_cancelled_to_settlement(

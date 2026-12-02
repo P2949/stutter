@@ -181,10 +181,19 @@ fn setup_with_budget(
     active_budget: Option<u32>,
 ) -> (tempfile::TempDir, Driver, ResearchIntentV1) {
     let dir = tempfile::tempdir().unwrap();
+    let (driver, intent) = setup_at(dir.path(), max_attempts, active_budget);
+    (dir, driver, intent)
+}
+
+/// A driver whose study lives in the directory `at`, which must exist.
+fn setup_at(
+    at: &std::path::Path,
+    max_attempts: u32,
+    active_budget: Option<u32>,
+) -> (Driver, ResearchIntentV1) {
     for sub in ["journal", "dispatch", "evidence"] {
-        std::fs::create_dir(dir.path().join(sub)).unwrap();
-        std::fs::set_permissions(dir.path().join(sub), std::fs::Permissions::from_mode(0o700))
-            .unwrap();
+        std::fs::create_dir(at.join(sub)).unwrap();
+        std::fs::set_permissions(at.join(sub), std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     let mut intent = super::super::tests::intent();
     intent.uid = crate::syscall::geteuid();
@@ -202,17 +211,14 @@ fn setup_with_budget(
     let schedule = build_schedule(&intent).unwrap();
     let len = schedule.len();
     let journal = ResearchJournal::open(
-        crate::syscall::open_dir_no_symlinks(&dir.path().join("journal")).unwrap(),
+        crate::syscall::open_dir_no_symlinks(&at.join("journal")).unwrap(),
         intent.uid,
         schedule,
     )
     .unwrap();
-    let root =
-        File::from(crate::syscall::open_dir_no_symlinks(&dir.path().join("dispatch")).unwrap());
-    let evidence =
-        File::from(crate::syscall::open_dir_no_symlinks(&dir.path().join("evidence")).unwrap());
+    let root = File::from(crate::syscall::open_dir_no_symlinks(&at.join("dispatch")).unwrap());
+    let evidence = File::from(crate::syscall::open_dir_no_symlinks(&at.join("evidence")).unwrap());
     (
-        dir,
         Driver::new(journal, intent.clone(), root, evidence, len),
         intent,
     )

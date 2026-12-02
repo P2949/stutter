@@ -452,3 +452,56 @@ fn a_desktop_interruption_of_a_launched_attempt_leaves_its_focus_record() {
         Ok(())
     );
 }
+
+/// The allowance of interruptions is the campaign's, not each study's: what one study already went on after is spent for
+/// every other, and a journal beside it that cannot be read leaves none.
+#[test]
+fn two_interruptions_in_all_are_allowed_across_the_studies_of_a_campaign() {
+    use std::os::unix::fs::PermissionsExt;
+    let interrupted_by = |earlier_elsewhere: usize| {
+        let root = tempfile::tempdir().unwrap();
+        let studies = root.path().join("studies");
+        std::fs::create_dir(&studies).unwrap();
+        std::fs::set_permissions(&studies, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let (here, other) = (studies.join("here"), studies.join("other"));
+        for dir in [&here, &other] {
+            std::fs::create_dir(dir).unwrap();
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let (mut driver, intent) = setup_at(&here, 4, None);
+        let (_, _) = setup_at(&other, 4, None);
+        for attempt in 0..earlier_elsewhere {
+            std::fs::write(
+                other
+                    .join("journal")
+                    .join(format!("0000.try{attempt}.json")),
+                b"{}",
+            )
+            .unwrap();
+        }
+        let mut host = fake();
+        let now = intent.issued_unix_seconds + 1;
+        assert_eq!(driver.tick(&mut host, now).unwrap(), Step::Running(0));
+        host.polls.push_back(Progress::Failed {
+            class: FailureClass::Interrupted,
+            code: "DesktopInterrupted".into(),
+        });
+        let Step::Sealed(record) = driver.tick(&mut host, now + 1).unwrap() else {
+            panic!("an interrupted attempt is sealed");
+        };
+        record.outcome
+    };
+    // None, or one, spent elsewhere: still an interruption the study goes on after.
+    for spent in [0, 1] {
+        assert!(interrupted_by(spent).is_interruption(), "{spent} spent");
+    }
+    // Two spent elsewhere: this one is the terminal environmental failure it then is.
+    assert!(!interrupted_by(2).is_interruption());
+    assert!(matches!(
+        interrupted_by(2),
+        AttemptOutcome::ClassifiedFailure {
+            class: FailureClass::Environment,
+            ..
+        }
+    ));
+}

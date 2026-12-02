@@ -341,6 +341,36 @@ pub fn verify(copy: &File, uid: u32, local: &Local) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The files the redacted copy will hold, or the one record of why there is none, and whether it is a refusal.
+fn planned(
+    files: &[(&'static str, Vec<u8>)],
+    local: &Local,
+) -> anyhow::Result<(Vec<(String, Vec<u8>)>, bool)> {
+    Ok(match build(files, local) {
+        Ok(written) => (written, false),
+        Err(why) => (
+            vec![(REFUSED.to_owned(), serde_json::to_vec_pretty(&why)?)],
+            true,
+        ),
+    })
+}
+
+/// What the copy beside `bundle` will add to the evidence directory: nothing if it is already published, otherwise the exact
+/// size of the files it will hold (or of its refusal), which staging then renames into place and so does not double.
+pub(in super::super::super) fn unwritten_bytes(
+    dir: &File,
+    files: &[(&'static str, Vec<u8>)],
+    bundle: &str,
+) -> anyhow::Result<u64> {
+    use std::os::fd::AsFd;
+    let name = bundle.replacen("bundle-", "export-", 1);
+    if crate::syscall::openat_dir_nofollow(dir.as_fd(), &name).is_ok() {
+        return Ok(0);
+    }
+    let (written, _) = planned(files, &Local::here())?;
+    Ok(written.iter().map(|(_, bytes)| bytes.len() as u64).sum())
+}
+
 fn write(
     dir: &File,
     bundle: &str,
@@ -349,13 +379,7 @@ fn write(
 ) -> anyhow::Result<()> {
     use std::os::fd::AsRawFd;
     let name = bundle.replacen("bundle-", "export-", 1);
-    let (written, refused) = match build(files, local) {
-        Ok(written) => (written, false),
-        Err(why) => (
-            vec![(REFUSED.to_owned(), serde_json::to_vec_pretty(&why)?)],
-            true,
-        ),
-    };
+    let (written, refused) = planned(files, local)?;
     let uid = crate::syscall::geteuid();
     // Published whole or not at all: written and checked under a name of its own, then renamed into place.
     let published = crate::syscall::openat_dir_nofollow(dir.as_fd(), &name)

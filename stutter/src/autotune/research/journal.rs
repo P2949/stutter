@@ -518,6 +518,37 @@ impl ResearchJournal {
     }
 }
 
+/// The interruptions a journal directory records, read without its schedule: the tries kept beside their slots and the
+/// results sealed as an interruption. An entry that cannot be read is an error, never a zero.
+pub(crate) fn interruptions_in(dir: &File) -> anyhow::Result<usize> {
+    let path = format!("/proc/self/fd/{}", dir.as_raw_fd());
+    let mut total = 0usize;
+    for entry in std::fs::read_dir(path)? {
+        let name = entry?
+            .file_name()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("non-UTF8 journal entry"))?;
+        if name.contains(".try") && name.ends_with(".json") {
+            total += 1;
+        } else if name.len() == 9
+            && name.ends_with(".json")
+            && name[..4].bytes().all(|byte| byte.is_ascii_digit())
+        {
+            let mut bytes = Vec::new();
+            Read::read_to_end(
+                &mut Read::take(
+                    crate::syscall::openat_nofollow(dir.as_fd(), &name)?,
+                    1 << 20,
+                ),
+                &mut bytes,
+            )?;
+            let seal: Seal = serde_json::from_slice(&bytes)?;
+            total += usize::from(seal.record.outcome.is_interruption());
+        }
+    }
+    Ok(total)
+}
+
 #[cfg(test)]
 #[path = "journal_tests.rs"]
 mod tests;

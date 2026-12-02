@@ -18,6 +18,10 @@ pub enum FailureClass {
 /// The most interruptions one study goes on after; the next one ends it as any environmental failure does.
 pub const MAX_INTERRUPTIONS: usize = 2;
 
+/// The most interruptions a whole authorized campaign goes on after, across every study: two retries in all, not two for
+/// each study.
+pub const MAX_CAMPAIGN_INTERRUPTIONS: usize = 2;
+
 /// A launch admission refusal whose class is supplied at the observing boundary.
 #[derive(Debug, thiserror::Error)]
 #[error("{code}")]

@@ -39,8 +39,8 @@ pub fn write_within(
         })
         .map(|(_, bytes)| bytes.len() as u64)
         .sum();
-    // The copy is about as large as the bundle it redacts.
-    room(unwritten.saturating_mul(2))?;
+    // The copy is exactly as large as the redaction of these files, not a multiple of the bundle.
+    room(unwritten.saturating_add(feature::export::unwritten_bytes(dir, &files, &name)?))?;
     match crate::syscall::mkdir_private_at(dir.as_fd(), &name) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}

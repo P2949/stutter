@@ -315,25 +315,6 @@ impl Driver {
         self.claim_verifier = Some(verifier);
     }
 
-    /// An interruption past the study's bound is recorded as the terminal environmental failure it then is.
-    fn bounded_interruption(&self, outcome: AttemptOutcome) -> anyhow::Result<AttemptOutcome> {
-        if !outcome.is_interruption() {
-            return Ok(outcome);
-        }
-        let earlier = self.journal.interruptions()?;
-        Ok(match outcome {
-            AttemptOutcome::ClassifiedFailure { code, .. }
-                if earlier >= super::driver_failure::MAX_INTERRUPTIONS =>
-            {
-                AttemptOutcome::ClassifiedFailure {
-                    class: super::driver_failure::FailureClass::Environment,
-                    code,
-                }
-            }
-            within => within,
-        })
-    }
-
     fn seal(
         &mut self,
         slot: AttemptSlot,
