@@ -817,8 +817,8 @@ Not done, and why:
   so the matrix still cannot assemble. A worker-denial probe needs the real worker and game.
 - No real scene provider, no deterministic session definition or Steam routing, no key/state ACK reconstruction (all
   need the game or live input, forbidden while the GPU halt holds).
-- Monitor restart readiness by generation and provider initialization: `MonitorEvent` carries no startup event, so it
-  needs a change inside `run_monitor`.
+- Monitor restart readiness now waits for `MonitorEvent::Started`, which `run_monitor` sends once its providers are up
+  (each generation has its own channel, so a stale event cannot arrive). Done and tested.
 - Streaming archive memory bound, throughput over actual load lifespan, clock-uncertainty exclusion of boundary intervals,
   D2 affinity union over the whole Wine tree, per-feature activation proofs, per-file schema value allowlists for the export (file names, numeric secrets and parent path components are now closed), the
   single composed final-acceptance fixture, session stop settlement and the exact NixOS integration were not reached.
