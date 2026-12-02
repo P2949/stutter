@@ -375,3 +375,33 @@ fn a_phase_with_inputs_still_owed_is_not_credited() {
     };
     assert_eq!(outcome, LongProgress::Failed("LongInputIncomplete"));
 }
+
+/// An input whose helper is a named program: the session is the same only if the same program plays it.
+struct Helped(Option<&'static str>);
+
+impl RouteInput for Helped {
+    fn available(&self) -> bool {
+        true
+    }
+    fn begin_phase(&mut self, _: &str) -> Result<(), &'static str> {
+        Ok(())
+    }
+    fn helper_sha256(&self) -> Result<Option<String>, &'static str> {
+        Ok(self.0.map(str::to_owned))
+    }
+    fn stop(&mut self) {}
+}
+
+#[test]
+fn the_helper_that_plays_a_session_is_part_of_the_definition_a_unit_must_carry() {
+    let of = |helper| {
+        RouteDriver::new(Helped(helper), route(), Box::new(|| 0))
+            .definition()
+            .unwrap()
+    };
+    // Without a helper the definition is the route's alone, as before; with one it changes with the program.
+    assert_eq!(of(None), definition_sha256_of(&route(), ""));
+    assert_ne!(of(Some("aa")), of(None));
+    assert_ne!(of(Some("aa")), of(Some("bb")));
+    assert_eq!(of(Some("aa")), of(Some("aa")));
+}

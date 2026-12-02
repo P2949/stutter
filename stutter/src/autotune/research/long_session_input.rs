@@ -261,6 +261,7 @@ pub fn load(path: &Path, uid: u32) -> Result<Loaded, &'static str> {
     };
     Ok(Loaded {
         input: SessionInput {
+            helper_digest: helper_digest_of(&parsed.helper_executable),
             script_sha256: script_sha256_of(&script),
             script,
             helper_socket: parsed.helper_socket,
@@ -319,9 +320,44 @@ pub fn authorization(path: &Path, uid: u32) -> Result<serde_json::Value, &'stati
     }))
 }
 
+/// The digest of the helper program at `path`. A test binary is large and read many times, so tests remember one by its
+/// path, size and modification time; production always reads the file.
+fn helper_digest_of(path: &Path) -> Result<String, &'static str> {
+    let read = || {
+        std::fs::read(path)
+            .map(|bytes| stutter_core::hash::sha256_hex(&bytes))
+            .map_err(|_| "SinkHelperUnknown")
+    };
+    #[cfg(test)]
+    {
+        use std::sync::{Mutex, OnceLock};
+        type Key = (std::path::PathBuf, u64, std::time::SystemTime);
+        static SEEN: OnceLock<Mutex<std::collections::HashMap<Key, String>>> = OnceLock::new();
+        let meta = std::fs::metadata(path).map_err(|_| "SinkHelperUnknown")?;
+        let key = (
+            path.to_owned(),
+            meta.len(),
+            meta.modified().map_err(|_| "SinkHelperUnknown")?,
+        );
+        let seen = SEEN.get_or_init(Default::default);
+        if let Some(digest) = seen.lock().unwrap().get(&key) {
+            return Ok(digest.clone());
+        }
+        let digest = read()?;
+        seen.lock().unwrap().insert(key, digest.clone());
+        Ok(digest)
+    }
+    #[cfg(not(test))]
+    {
+        read()
+    }
+}
+
 /// The route's input: bound to the attested game when the session starts, and refusing everything before then.
 pub struct SessionInput {
     script: Vec<PhaseScript>,
+    /// The helper program's digest as it was when the session file was read: part of the definition a unit carries.
+    helper_digest: Result<String, &'static str>,
     script_sha256: String,
     helper_socket: PathBuf,
     helper_executable: PathBuf,
@@ -426,6 +462,10 @@ impl RouteInput for SessionInput {
         let seat = attest_confirmed(&environ, &self.live, &self.logind_dir, self.uid)?;
         let mut sink = SeatSocketSink::connect(&self.helper_socket, self.uid, seat.display())?;
         sink.require_helper(&self.helper_executable, self.uid)?;
+        // The program playing the route is the one the unit's definition carries, not another that happens to sit there now.
+        if self.helper_digest.as_deref().ok() != sink.helper_digest() {
+            return Err("LongSessionHelperNotTheDefinedOne");
+        }
         // A campaign-run session's input goes only to a helper the campaign itself started.
         if let Some(session) = self.session.as_mut()
             && !sink.helper_pid().is_some_and(|pid| session.owns(pid))
@@ -440,6 +480,10 @@ impl RouteInput for SessionInput {
 
     fn script_sha256(&self) -> String {
         self.script_sha256.clone()
+    }
+
+    fn helper_sha256(&self) -> Result<Option<String>, &'static str> {
+        self.helper_digest.clone().map(Some)
     }
 
     fn prepare(&mut self) -> Result<(), &'static str> {

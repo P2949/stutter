@@ -34,6 +34,11 @@ pub trait RouteInput: Send {
         }
     }
     /// The route enters a phase: start sending that phase's inputs.
+    /// The digest of the helper that delivers the inputs, when there is one: the session is not the same session played by
+    /// another program, so it is part of the definition a unit must carry.
+    fn helper_sha256(&self) -> Result<Option<String>, &'static str> {
+        Ok(None)
+    }
     fn begin_phase(&mut self, phase: &str) -> Result<(), &'static str>;
     /// Time has passed inside the current phase: send whatever that phase scheduled by now.
     fn tick(&mut self, _elapsed_ms: u64) -> Result<(), &'static str> {
@@ -147,15 +152,20 @@ impl<I: RouteInput> RouteDriver<I> {
     /// has no definition).
     pub(crate) fn definition(&self) -> Result<String, &'static str> {
         let route = definition_sha256_of(&self.route, &self.input.script_sha256());
-        let Some(dir) = &self.save_dir else {
-            return Ok(route);
+        let base = match &self.save_dir {
+            None => route,
+            Some(dir) => save_identity::session_definition_sha256(
+                &self.route,
+                &self.input.script_sha256(),
+                &save_identity::save_identity_sha256(dir)?,
+            ),
         };
-        let save = save_identity::save_identity_sha256(dir)?;
-        Ok(save_identity::session_definition_sha256(
-            &self.route,
-            &self.input.script_sha256(),
-            &save,
-        ))
+        Ok(match self.input.helper_sha256()? {
+            None => base,
+            Some(helper) => stutter_core::hash::sha256_hex(
+                format!("stutter-long-helper-v1\nbase:{base}\nhelper:{helper}\n").as_bytes(),
+            ),
+        })
     }
 
     /// The session starts from this save directory, and its identity is part of the definition a unit must carry.

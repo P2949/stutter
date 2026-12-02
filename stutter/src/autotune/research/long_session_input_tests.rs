@@ -264,15 +264,18 @@ fn the_definition_a_unit_must_carry_binds_the_route_the_script_and_the_save_as_i
     let mut driver = driver_on(&config, &clock);
     let unit = unit_for(&driver);
     let loaded = load(&config, uid()).unwrap();
-    let expected =
-        crate::autotune::research::route_driver::save_identity::session_definition_sha256(
-            &loaded.route,
-            &loaded.input.script_sha256(),
-            &crate::autotune::research::route_driver::save_identity::save_identity_sha256(
-                &rig.save(),
-            )
+    let session = crate::autotune::research::route_driver::save_identity::session_definition_sha256(
+        &loaded.route,
+        &loaded.input.script_sha256(),
+        &crate::autotune::research::route_driver::save_identity::save_identity_sha256(&rig.save())
             .unwrap(),
-        );
+    );
+    // The program that plays it is part of the definition too.
+    let helper =
+        stutter_core::hash::sha256_hex(&std::fs::read(std::env::current_exe().unwrap()).unwrap());
+    let expected = stutter_core::hash::sha256_hex(
+        format!("stutter-long-helper-v1\nbase:{session}\nhelper:{helper}\n").as_bytes(),
+    );
     assert_eq!(unit.definition_sha256, expected);
     assert_eq!(driver.start(&unit), Ok(()));
     // The save changed after the unit was authorized: it is another session, and it does not start.
@@ -634,3 +637,25 @@ fn a_focus_probe_that_names_no_complete_compositor_or_two_is_an_invalid_session_
 
 #[path = "long_session_input_session_tests.rs"]
 mod campaign_session;
+
+#[test]
+fn a_helper_other_than_the_one_the_definition_carries_gets_no_key() {
+    let rig = Rig::new();
+    let helper = rig.helper();
+    let clock = Arc::new(AtomicU64::new(100));
+    let mut driver = driver_on(&rig.config(|_| {}), &clock);
+    let (mut child, process) = game(&OWN_SEAT);
+    rig.focus(process.pid.as_u32());
+    driver.start(&unit_for(&driver)).unwrap();
+    // The program at the helper's path is not the one the unit was authorized with.
+    driver.input.helper_digest = Ok("0".repeat(64));
+    driver.observe_process(Some(process));
+    assert!(matches!(
+        driver.poll(),
+        LongProgress::Failed("LongSessionHelperNotTheDefinedOne")
+    ));
+    drop(std::os::unix::net::UnixStream::connect(rig.socket()));
+    assert!(helper.join().unwrap().is_empty());
+    let _ = child.kill();
+    let _ = child.wait();
+}
