@@ -235,7 +235,8 @@ impl AutotuneRuntime {
             MonitorEvent::Finished { reason } => {
                 return self.evaluate_and_emit(Some(&reason));
             }
-            MonitorEvent::Alert { .. }
+            MonitorEvent::Started
+            | MonitorEvent::Alert { .. }
             | MonitorEvent::MigrationEvent { .. }
             | MonitorEvent::SchedulerSample { .. }
             | MonitorEvent::Spike { .. }

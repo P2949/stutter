@@ -115,6 +115,8 @@ pub enum MonitorEvent {
         old_kind: Option<FocusGroupKind>,
         reason: String,
     },
+    /// Sent once, first, after every provider the session needs has initialized; a restart is ready on it alone.
+    Started,
     Finished {
         reason: String,
     },
@@ -131,9 +133,10 @@ pub enum MonitorEventDeliveryClass {
 impl MonitorEvent {
     pub fn delivery_class(&self) -> MonitorEventDeliveryClass {
         match self {
-            Self::Finished { .. } | Self::DataQualityWarning { .. } | Self::Alert { .. } => {
-                MonitorEventDeliveryClass::AuditCritical
-            }
+            Self::Started
+            | Self::Finished { .. }
+            | Self::DataQualityWarning { .. }
+            | Self::Alert { .. } => MonitorEventDeliveryClass::AuditCritical,
             Self::TargetSnapshot { .. }
             | Self::WorkloadProgress { .. }
             | Self::FocusRefreshed { .. }
@@ -187,6 +190,7 @@ impl MonitorEvent {
             Self::FocusRefreshed { .. } => "focus_refreshed",
             Self::FocusChanged { .. } => "focus_changed",
             Self::FocusCleared { .. } => "focus_cleared",
+            Self::Started => "started",
             Self::Finished { .. } => "finished",
         }
     }
@@ -217,6 +221,7 @@ impl MonitorEvent {
             Self::DataQualityWarning { .. } | Self::FocusRefreshed { .. } => None,
             Self::FocusChanged { elapsed_ms, .. } => Some(*elapsed_ms),
             Self::FocusCleared { elapsed_ms, .. } => Some(*elapsed_ms),
+            Self::Started => None,
             Self::Finished { .. } => None,
         }
     }

@@ -1,6 +1,6 @@
 //! The controller's monitor task, which a monitoring study may stop and start again (`research::monitor_switch`). Each
 //! running monitor has its own event channel and stop signal. Nothing here blocks the controller loop: a stop is drained
-//! as the loop polls, a restart is ready only once the new monitor delivers an event, and both have a deadline. A stop or
+//! as the loop polls, a restart is ready only once the new monitor reports that its providers are initialized, and both have a deadline. A stop or
 //! restart that does not complete ends the session with an error, so its ordinary rollback, worker shutdown and campaign
 //! recovery settle what is outstanding. Without a pause it behaves as the single monitor task it replaces.
 
@@ -19,7 +19,7 @@ use crate::{
 
 type Task = JoinHandle<anyhow::Result<String>>;
 
-/// How long a stopping monitor may take to end, and a started one to deliver its first event.
+/// How long a stopping monitor may take to end, and a started one to report itself initialized.
 pub(super) const STOP_DEADLINE: Duration = Duration::from_secs(30);
 pub(super) const START_DEADLINE: Duration = Duration::from_secs(60);
 
@@ -153,6 +153,10 @@ where
                                 self.fail("MonitorRestartFailed");
                                 return None;
                             };
+                            // Only the monitor saying its providers are up is ready; anything it sent before that is discarded.
+                            if !matches!(event, MonitorEvent::Started) {
+                                continue;
+                            }
                             if let State::Starting(live, _) =
                                 std::mem::replace(&mut self.state, State::Stopped)
                             {

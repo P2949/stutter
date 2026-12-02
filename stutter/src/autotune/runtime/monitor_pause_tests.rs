@@ -8,6 +8,10 @@ use std::sync::{
 use super::*;
 
 fn event() -> MonitorEvent {
+    MonitorEvent::Started
+}
+
+fn other_event() -> MonitorEvent {
     MonitorEvent::Finished {
         reason: "stand-in".to_owned(),
     }
@@ -23,6 +27,8 @@ enum Behaviour {
     RestartDies,
     /// Started again, it stays silent.
     RestartSilent,
+    /// Started again, it says things but never that it is initialized.
+    RestartChatty,
     /// Closes its channel when asked to stop, and then never ends.
     HangsAfterClose,
 }
@@ -55,6 +61,11 @@ fn stand_in(
             match behaviour {
                 Behaviour::RestartDies if !first => return Ok("died".to_owned()),
                 Behaviour::RestartSilent if !first => {}
+                Behaviour::RestartChatty if !first => {
+                    for _ in 0..3 {
+                        events.send(other_event()).await.ok();
+                    }
+                }
                 _ => {
                     events.send(event()).await.ok();
                 }
@@ -69,7 +80,7 @@ fn stand_in(
             if behaviour == Behaviour::Deaf {
                 std::future::pending::<()>().await;
             }
-            events.send(event()).await.ok();
+            events.send(other_event()).await.ok();
             ended.fetch_add(1, Ordering::SeqCst);
             Ok("stopped".to_owned())
         })
@@ -136,6 +147,7 @@ async fn a_monitor_that_will_not_stop_or_come_back_ends_the_session_in_bounded_t
         (Behaviour::Deaf, "MonitorStopTimedOut"),
         (Behaviour::RestartDies, "MonitorRestartFailed"),
         (Behaviour::RestartSilent, "MonitorRestartNotReady"),
+        (Behaviour::RestartChatty, "MonitorRestartNotReady"),
     ] {
         let (mut monitor, _seen, _external) = monitor(behaviour);
         assert!(monitor.next().await.is_some());

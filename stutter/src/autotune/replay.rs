@@ -117,6 +117,7 @@ impl ReplayPolicyEngine for ObserveOnlyReplayPolicy {
                 self.report.data_quality_warnings += 1;
                 self.report.validation_warnings.push(message.clone());
             }
+            MonitorEvent::Started => {}
             MonitorEvent::Finished { .. } => {
                 self.report.finished_events += 1;
             }

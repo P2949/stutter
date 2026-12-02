@@ -211,6 +211,9 @@ pub async fn run_monitor(
     stop_rx: Option<tokio::sync::oneshot::Receiver<()>>,
 ) -> anyhow::Result<String> {
     let mut session = MonitorSession::new((*config).clone(), shared_hwmon, event_tx).await?;
+    session
+        .dispatch_monitor_event(MonitorEvent::Started)
+        .await?;
     let stop_reason = session.run(stop_rx).await?;
     session
         .dispatch_monitor_event(MonitorEvent::Finished {

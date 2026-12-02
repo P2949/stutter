@@ -23,12 +23,7 @@ type Task = JoinHandle<anyhow::Result<String>>;
 /// Delivers one event, then waits to be stopped.
 fn stand_in(events: mpsc::Sender<MonitorEvent>, stop: oneshot::Receiver<()>) -> Task {
     tokio::spawn(async move {
-        events
-            .send(MonitorEvent::Finished {
-                reason: "stand-in".to_owned(),
-            })
-            .await
-            .ok();
+        events.send(MonitorEvent::Started).await.ok();
         let _ = stop.await;
         Ok("stopped".to_owned())
     })
