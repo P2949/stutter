@@ -10,7 +10,7 @@ use crate::autotune::research::{
     driver_attempts::{DriverStudyAttempts, STUDIES_DIR, dir_name, open_dir},
     oracle_cases::{
         diagnosis_campaign,
-        diagnosis_case::{CaseSetup, DiagnosisCase, compile_load},
+        diagnosis_case::{CaseSetup, CaseTopology, DiagnosisCase, compile_load},
     },
     pressure_control::owned_load::{MAX_SECONDS, OwnedLoad, placement},
     report::AttemptEvidenceV1,
@@ -29,6 +29,7 @@ pub(super) struct DiagnosisRun {
     compile_dir: Option<PathBuf>,
     shared_device: Option<bool>,
     blocked: Option<String>,
+    topology: Option<CaseTopology>,
     origin: Option<std::time::Instant>,
     /// The finished setup of a study.
     finished: Option<(String, CaseSetup)>,
@@ -79,9 +80,18 @@ impl DiagnosisRun {
                 compile_units,
                 shared_device: self.shared_device.take(),
                 blocked: self.blocked.take(),
+                topology: self.topology.take(),
             },
         ));
     }
+}
+
+/// CPUs as a list the topology parser reads back.
+fn cpu_list(cpus: &[u32]) -> String {
+    cpus.iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 fn online_cpus() -> Vec<u32> {
@@ -189,6 +199,14 @@ impl DriverStudyAttempts {
                     log::info!("diagnosis case {} has no CPU to load", case.id());
                     if case == DiagnosisCase::Separated && !game.is_empty() {
                         self.pressure.diagnosis.blocked = Some("BlockedNoSeparateCores".to_owned());
+                        let online = online_cpus();
+                        self.pressure.diagnosis.topology = Some(CaseTopology {
+                            online: cpu_list(&online),
+                            cores: online
+                                .iter()
+                                .map(|cpu| cpu_list(&super::smt_siblings(*cpu)))
+                                .collect(),
+                        });
                     }
                     return;
                 }

@@ -106,6 +106,43 @@ pub struct CaseSetup {
     /// Why the case could not be set up on this host, when the host itself rules it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked: Option<String>,
+    /// The raw CPU topology a blocked separated case was ruled out from, so the ruling can be recomputed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topology: Option<CaseTopology>,
+}
+
+/// The online CPUs and the thread groups of their physical cores, as lists, read when a case was ruled out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaseTopology {
+    pub online: String,
+    pub cores: Vec<String>,
+}
+
+impl CaseSetup {
+    /// Whether the host really leaves the game no physical core of its own to separate onto: the game uses some CPU, and every
+    /// online CPU shares a core with a thread the game may use or has no readable core. Recomputed from the raw topology.
+    pub fn leaves_no_separate_core(&self) -> bool {
+        let parse = |list: &str| crate::topology::parse_cpu_list(list).ok();
+        let (Some(topology), Some(game)) = (self.topology.as_ref(), parse(&self.game_cpus)) else {
+            return false;
+        };
+        let Some(online) = parse(&topology.online) else {
+            return false;
+        };
+        let cores: Option<Vec<Vec<u32>>> = topology.cores.iter().map(|list| parse(list)).collect();
+        let Some(cores) = cores else {
+            return false;
+        };
+        !game.is_empty()
+            && !online.is_empty()
+            && online.iter().all(|cpu| {
+                cores
+                    .iter()
+                    .find(|core| core.contains(cpu))
+                    .is_none_or(|core| core.iter().any(|thread| game.contains(thread)))
+            })
+    }
 }
 
 /// What the runtime saw of the attempt: its raw events, bounds and the planner's own account.

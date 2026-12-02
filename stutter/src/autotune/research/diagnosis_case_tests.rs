@@ -96,6 +96,7 @@ fn bare() -> CaseSetup {
         compile_units: None,
         shared_device: None,
         blocked: None,
+        topology: None,
     }
 }
 
@@ -214,6 +215,7 @@ fn what_the_attempts_measured_decides_whether_a_case_can_be_scored() {
     );
     let blocked = CaseSetup {
         blocked: Some("BlockedNoSeparateCores".into()),
+        topology: None,
         ..bare()
     };
     assert_eq!(
@@ -307,4 +309,34 @@ fn a_compile_case_needs_a_finished_unit_and_competition_on_the_games_cpus() {
         condition_held(case, &setup, &window),
         condition_held(DiagnosisCase::Contention, &setup, &window)
     );
+}
+
+/// The host's ruling out of the separated control stands only if the raw topology bears it out.
+#[test]
+fn a_ruling_out_is_recomputed_from_the_topology_it_names() {
+    use super::{CaseSetup, CaseTopology};
+    let ruled = |game: &str, online: &str, cores: &[&str]| CaseSetup {
+        game_cpus: game.into(),
+        blocked: Some("BlockedNoSeparateCores".into()),
+        topology: Some(CaseTopology {
+            online: online.into(),
+            cores: cores.iter().map(|core| (*core).to_owned()).collect(),
+        }),
+        ..bare()
+    };
+    // Four threads on two cores, the game on all of them: no core of its own to separate onto.
+    assert!(ruled("0-3", "0-3", &["0,1", "0,1", "2,3", "2,3"]).leaves_no_separate_core());
+    // The game on one core only: the other is free, so the ruling out is false.
+    assert!(!ruled("0-1", "0-3", &["0,1", "0,1", "2,3", "2,3"]).leaves_no_separate_core());
+    // CPUs 2 and 3 have no readable core: a core that cannot be read is not known to be separate, so the ruling stands.
+    assert!(ruled("0-1", "0-3", &["0,1", "0,1"]).leaves_no_separate_core());
+    // No topology, or none for the game's CPUs: nothing to recompute from.
+    assert!(
+        !CaseSetup {
+            blocked: Some("BlockedNoSeparateCores".into()),
+            ..bare()
+        }
+        .leaves_no_separate_core()
+    );
+    assert!(!ruled("", "0-3", &["0,1"]).leaves_no_separate_core());
 }

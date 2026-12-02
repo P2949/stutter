@@ -307,8 +307,16 @@ pub fn evaluate_reconstructed(
     let (mut scored, mut rows) = (Vec::new(), Vec::new());
     for ((case, name), truth) in cases.iter().zip(truths) {
         let record = reconstructed(&studies, name, uid, *case)?;
+        // Only the host's own ruling out of the separated control, which its raw topology bears out, leaves a case out;
+        // any other exclusion is a failure, not a missing row.
         if record.setup.blocked.is_some() {
-            continue;
+            if *case == DiagnosisCase::Separated
+                && record.setup.blocked.as_deref() == Some("BlockedNoSeparateCores")
+                && record.setup.leaves_no_separate_core()
+            {
+                continue;
+            }
+            return Err("OracleCaseExclusionUnsupported");
         }
         rows.push(record.row.ok_or("OracleCaseConditionNotShown")?);
         scored.push(truth);
