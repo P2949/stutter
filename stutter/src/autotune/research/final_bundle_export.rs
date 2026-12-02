@@ -341,11 +341,11 @@ pub fn verify(copy: &File, uid: u32, local: &Local) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The named files of a redacted copy.
+type Copy = Vec<(String, Vec<u8>)>;
+
 /// The files the redacted copy will hold, or the one record of why there is none, and whether it is a refusal.
-fn planned(
-    files: &[(&'static str, Vec<u8>)],
-    local: &Local,
-) -> anyhow::Result<(Vec<(String, Vec<u8>)>, bool)> {
+fn planned(files: &[(&'static str, Vec<u8>)], local: &Local) -> anyhow::Result<(Copy, bool)> {
     Ok(match build(files, local) {
         Ok(written) => (written, false),
         Err(why) => (
