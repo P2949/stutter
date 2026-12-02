@@ -28,7 +28,7 @@ fn process() -> SessionProcess {
 fn seen(at_ms: u64, event: SceneEvent) -> SceneObservation {
     SceneObservation {
         at_ms,
-        pid: 4_000,
+        pid: Pid::new(4_000),
         start_ticks: 77,
         event,
     }
@@ -74,7 +74,7 @@ fn every_way_the_witness_can_fail_is_refused_with_its_own_reason() {
         refused(&changed)
     };
     assert_eq!(
-        edit(&|r| r.observations[2].pid = 4_001),
+        edit(&|r| r.observations[2].pid = Pid::new(4_001)),
         "LongSceneWrongTarget"
     );
     assert_eq!(

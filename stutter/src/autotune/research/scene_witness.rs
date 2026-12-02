@@ -78,7 +78,7 @@ pub enum SceneEvent {
 pub struct SceneObservation {
     /// Milliseconds on the monotonic clock since the session started.
     pub at_ms: u64,
-    pub pid: u32,
+    pub pid: stutter_core::ids::Pid,
     pub start_ticks: u64,
     pub event: SceneEvent,
 }
@@ -156,8 +156,7 @@ pub fn verify(
     }
     let mut last = 0u64;
     for observation in &receipt.observations {
-        if observation.pid != process.pid.as_u32() || observation.start_ticks != process.start_ticks
-        {
+        if observation.pid != process.pid || observation.start_ticks != process.start_ticks {
             return Err("LongSceneWrongTarget");
         }
         if observation.at_ms < last {

@@ -649,3 +649,7 @@ pub(crate) fn verify_manifest(
 #[cfg(test)]
 #[path = "final_bundle_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "final_bundle_room_tests.rs"]
+mod room_tests;

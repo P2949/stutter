@@ -399,7 +399,7 @@ mod scene {
                 .pop_front()
                 .map(|event| SceneObservation {
                     at_ms: now_ms,
-                    pid: process.pid.as_u32(),
+                    pid: process.pid,
                     start_ticks: process.start_ticks,
                     event,
                 })
