@@ -96,6 +96,7 @@ impl DriverStudyAttempts {
             return;
         };
         self.probe_ticket_replay(study, now);
+        self.probe_owned_cancellation(study);
         if self
             .pressure
             .bystander
@@ -232,6 +233,99 @@ impl DriverStudyAttempts {
                     "same_process": same,
                     "before": { "cpus_allowed": probe.before.0, "cgroup": probe.before.1 },
                     "after": after.map(|(cpus, cgroup)| json!({ "cpus_allowed": cpus, "cgroup": cgroup })) }),
+        );
+    }
+}
+
+/// A cancellation of a process the campaign owns, asked for and proven settled by the kernel, as unix seconds. It is the
+/// campaign's own bounded cancellation: an idle process of its own is asked to end and must be gone, reaped and absent
+/// from `/proc`, within the frozen bound. It says nothing about a game's launch, which only a real cancelled launch can.
+fn owned_cancellation(command: &mut Command, bound_seconds: u64) -> Option<serde_json::Value> {
+    let unix = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|since| since.as_secs())
+    };
+    let started = std::time::Instant::now();
+    let mut owned = start(command, "owned-cancellation")?;
+    let pid = owned.target.pid.as_u32();
+    let asked_unix = unix()?;
+    owned.child.kill().ok()?;
+    owned.child.wait().ok()?;
+    let gone = loop {
+        let present = crate::process_tree::process_starttime_at(Path::new("/proc"), pid);
+        if present != Some(owned.target.start_ticks) {
+            break true;
+        }
+        if started.elapsed().as_secs() > bound_seconds {
+            break false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let settled_unix = unix()?;
+    Some(
+        json!({ "settled": gone, "asked_unix": asked_unix, "settled_unix": settled_unix,
+        "bound_seconds": bound_seconds, "owned": "idle_process",
+        "target_pid": pid, "target_start_ticks": owned.target.start_ticks }),
+    )
+}
+
+impl DriverStudyAttempts {
+    /// Once per study: the campaign's own cancellation, timed against the frozen bound.
+    pub(in crate::autotune::research::driver_attempts) fn probe_owned_cancellation(
+        &self,
+        study: &ChildStudy,
+    ) {
+        let Ok(dir) = open_dir(&self.campaign, STUDIES_DIR)
+            .and_then(|studies| open_dir(&studies, dir_name(study)))
+        else {
+            return;
+        };
+        if crate::syscall::openat_nofollow(
+            std::os::fd::AsFd::as_fd(&dir),
+            crate::autotune::research::fault_matrix::records::LAUNCH_CANCELLATION_FILE,
+        )
+        .is_ok()
+        {
+            return;
+        }
+        let bound = crate::autotune::research::fault_matrix::records::CANCEL_BOUND_SECONDS;
+        #[cfg(not(test))]
+        let mut command = {
+            let Ok(program) = std::env::current_exe() else {
+                return;
+            };
+            let mut command = Command::new(program);
+            command
+                .args([
+                    "research",
+                    "load-worker",
+                    "--idle",
+                    "--seconds",
+                    "60",
+                    "--parent",
+                ])
+                .arg(std::process::id().to_string());
+            command
+        };
+        #[cfg(test)]
+        let mut command = {
+            let mut command = Command::new("sleep");
+            command.arg("60");
+            command
+        };
+        let Some(mut detail) = owned_cancellation(&mut command, bound) else {
+            return;
+        };
+        detail["study"] = json!(study.study_sha256);
+        let passed = detail["settled"] == true;
+        put(
+            &dir,
+            crate::autotune::research::fault_matrix::records::LAUNCH_CANCELLATION_FILE,
+            "launch_cancellation_bounded",
+            passed,
+            detail,
         );
     }
 }

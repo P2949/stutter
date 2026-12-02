@@ -844,3 +844,13 @@ every launch, so every gate that needs a launch is blocked first by that.
 
 So with this build, a real campaign could at most reach a partial qualification: G5 cannot be accepted, and G6 only if
 the two missing benign injections are supplied as physical records that show their fences.
+
+### Audit 25 addendum: the campaign's own cancellation probe
+
+`driver_attempts_probe::probe_owned_cancellation` runs once per action study beside the ticket-replay and wrong-target
+probes. It starts an idle process the campaign owns, asks it to end, and records the asked and settled unix times (the
+kernel no longer shows the process, which has been reaped) against the frozen 150 s bound, as `launch_cancellation_bounded`.
+`fault_semantics` derives the grade from those times alone. This is a real, bounded, campaign-owned cancellation, not a
+cancelled game launch: it proves the settlement path, and the ledger does not count it as more. A dedicated fault *stage*
+with its own reserved slots, and producers for the live wrong-target path, unresolved ownership and worker denial, are
+still not built.
