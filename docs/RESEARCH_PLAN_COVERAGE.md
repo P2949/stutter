@@ -1065,6 +1065,17 @@ looked only in `compatibilitytools.d`.
   nothing and a tool that ships none is refused (`FeatureProofToolBuildsUnknown`). Activation itself stays physical.
 - Removed the stray tracked fragment `research/.fn2` (unreferenced).
 
+### Audit 26: later commits (after `b75330bb`)
+
+- **A long unit counts only measured time** (`scene_witness`, `MIN_MEASURED_MS` = 20 minutes): the minutes counted toward a
+  long unit start at the confirmed scene, and a 20-minute window with a high event rate is exercised
+  (`resident_stress_tests`).
+- **Destination binding** (`route_driver`, `long_session_input`): the session definition a unit carries binds where it is
+  delivered (socket, helper executable, live wayland/x/session).
+- **Durable session cleanup record** (`session_provider`): an escaped descendant or an unremoved ready path is written beside
+  the session file and read back by identity before the next start; an unreadable record refuses; the final reconciliation
+  waits a bounded time for a killed descendant. Tested with a simulated crash.
+
 ### Audit 26: not done, and exactly why
 
 - **Dedicated G6 fault stage**: adding a `Stage` variant touches every `Stage` match (35+ sites across plan, runner, driver,
@@ -1074,15 +1085,16 @@ looked only in `compatibilitytools.d`.
 - **Composed final-acceptance fixture** (PLAN 7): the existing test still proves only partial qualification; extending it to
   every stage through the production funnel and ordinary worker IPC was not attempted.
 - **Real route/measurement separation of setup from the 20-minute window**, deterministic session-definition preparation
-  and Steam routing, durable (on-disk) session cleanup records, and fixture-provider injection through
-  `build_production_host`: not done; the session provider has no owned state directory to write a durable record to.
-- **Clock uncertainty** (`action_epochs`, `guard_events`), outside-work binding to the exact retry, and the 20-minute
-  high-event-rate archive stress fixture: not done.
+  and Steam routing, and fixture-provider injection through `build_production_host`: not done.
+- **Clock uncertainty** (`action_epochs`, `guard_events`): not done. `population` already places events by the source's own
+  monotonic clock against the least delayed delivery, but a delay common to every delivery cannot be bounded without an
+  independent anchor, and the repository has no such anchor to reuse; adding one is a new timing source, not a change to
+  these functions. Outside-work binding to the exact retry is not done either.
 - **Physical**: the GPU halt, the real scene provider, focus/worker-denial exercises, native activation and every §9 gate.
 
 ### Audit 26: exact-source validation and the prepared NixOS pin
 
-Code frozen at `b75330bbd778932af498c659b329af98fdddc23d`. Guarded, in the clean worktree `stutter-ci` at that commit:
+Code frozen at `b75330bbd778932af498c659b329af98fdddc23d` (superseded: see the final paragraph). Guarded, in the clean worktree `stutter-ci` at that commit:
 `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo xtask ci` (which runs
 `cargo test -p stutter --lib`: 4763 passed, 32 ignored), `cargo build --release`, `scripts/check-autotune-safety.sh` and
 `cargo xtask release-check` all exit 0; `cargo test -p xtask` 620 + 1 passed. (An earlier run at `2ec6ecdd` failed two tests, a
