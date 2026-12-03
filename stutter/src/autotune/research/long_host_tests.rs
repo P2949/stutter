@@ -13,6 +13,8 @@ struct Calls {
     launched: u32,
     inner_aborts: u32,
     driver_aborts: u32,
+    /// The session's own teardown cannot be proven.
+    retire_fails: bool,
 }
 
 struct Inner {
@@ -72,6 +74,13 @@ struct Scripted {
 }
 
 impl LongSessionDriver for Scripted {
+    fn retire(&mut self) -> Result<(), &'static str> {
+        if self.calls.lock().unwrap().retire_fails {
+            Err("LongSessionTeardownUnproven")
+        } else {
+            Ok(())
+        }
+    }
     fn check(&mut self, _: &LongWorkUnit) -> Result<(), &'static str> {
         Ok(())
     }
@@ -301,6 +310,21 @@ fn a_long_hosts_stop_step_is_the_inner_hosts_and_the_session_is_stopped_either_w
     // The inner host cannot be proven settled: the step is unsettled, never settled by the session alone.
     let (mut stuck, _) = host(Vec::new(), true);
     assert_eq!(stuck.abort_step(), StopStep::Unsettled);
+}
+
+/// A game proven gone is not a settled attempt while the session it ran in is not proven down: no lease or token is
+/// released on it, and no success is reported.
+#[test]
+fn a_session_whose_teardown_is_not_proven_is_not_settled_even_with_the_game_gone() {
+    use super::super::steam_host::StopStep;
+    let (mut host, calls) = host(Vec::new(), false);
+    calls.lock().unwrap().retire_fails = true;
+    assert_eq!(host.abort_step(), StopStep::Unsettled);
+    let (mut blocking, calls) = self::host(Vec::new(), false);
+    calls.lock().unwrap().retire_fails = true;
+    assert!(blocking.abort().is_err());
+    let (mut fine, _) = self::host(Vec::new(), false);
+    assert!(fine.abort().is_ok());
 }
 
 /// A finished session is reported only once the game tree is proven gone, one bounded step per poll: while the stop is

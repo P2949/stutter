@@ -492,12 +492,12 @@ impl RouteInput for SessionInput {
             .map_or(Ok(()), |session| session.start())
     }
 
-    fn retire(&mut self) {
+    fn retire(&mut self) -> Result<(), &'static str> {
         self.stop();
         self.inner = None;
-        if let Some(session) = self.session.as_mut() {
-            session.stop();
-        }
+        self.session
+            .as_mut()
+            .map_or(Ok(()), |session| session.stop())
     }
 
     fn begin_phase(&mut self, phase: &str) -> Result<(), &'static str> {

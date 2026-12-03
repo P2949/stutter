@@ -56,8 +56,10 @@ pub trait RouteInput: Send {
     fn prepare(&mut self) -> Result<(), &'static str> {
         Ok(())
     }
-    /// The game is proven gone: take the session down.
-    fn retire(&mut self) {}
+    /// The game is proven gone: take the session down, and say whether it is proven down.
+    fn retire(&mut self) -> Result<(), &'static str> {
+        Ok(())
+    }
     /// The route is over or abandoned: stop sending anything.
     fn stop(&mut self);
     /// The game process the host attested for this session: an input that must prove where it sends (the seat the game
@@ -222,8 +224,8 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
         self.input.prepare()
     }
 
-    fn retire(&mut self) {
-        self.input.retire();
+    fn retire(&mut self) -> Result<(), &'static str> {
+        self.input.retire()
     }
 
     fn observe_process(&mut self, process: Option<SessionProcess>) {

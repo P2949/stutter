@@ -16,8 +16,9 @@ impl crate::autotune::research::route_driver::session_provider::SessionProvider 
     fn owns(&mut self, _pid: u32) -> bool {
         self.owns_helper
     }
-    fn stop(&mut self) {
+    fn stop(&mut self) -> Result<(), &'static str> {
         self.calls.lock().unwrap().push("stop");
+        Ok(())
     }
 }
 
@@ -66,7 +67,7 @@ fn a_campaign_run_session_refuses_a_helper_it_does_not_own_and_ends_only_when_re
             ["start"],
             "stopping input ends no session"
         );
-        driver.retire();
+        assert_eq!(driver.retire(), Ok(()));
         assert_eq!(*calls.lock().unwrap(), ["start", "stop"]);
         drop(driver);
         let _ = helper.join();

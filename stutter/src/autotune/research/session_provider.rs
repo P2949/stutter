@@ -20,6 +20,14 @@ const READY_WITHIN: Duration = Duration::from_secs(10);
 #[path = "session_readiness.rs"]
 mod readiness;
 
+/// The device and inode of what is at `path`, without following a link.
+fn identity(path: &std::path::Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path)
+        .ok()
+        .map(|meta| (meta.dev(), meta.ino()))
+}
+
 /// One process of the session: its executable and arguments, and the path whose appearance means it is ready.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,7 +43,9 @@ pub trait SessionProvider: Send {
     fn start(&mut self) -> Result<(), &'static str>;
     /// Whether `pid` is a running process of the session this provider started.
     fn owns(&mut self, pid: u32) -> bool;
-    fn stop(&mut self);
+    /// Take the session down and say whether it is proven down: `Err` when a process group is not shown empty or a ready
+    /// path is no longer the one this session made. A session not proven down is never reported as retired.
+    fn stop(&mut self) -> Result<(), &'static str>;
 }
 
 /// The session's processes as owned children.
@@ -45,6 +55,9 @@ pub struct CommandSession {
     children: Vec<Child>,
     /// Process groups of earlier children that were not shown empty after they were stopped.
     leftover: Vec<u32>,
+    /// The device and inode of each ready path as it was when this session saw it made ready, by process index, so a
+    /// replacement of it is never removed as if it were ours.
+    ready_ids: Vec<Option<(u64, u64)>>,
 }
 
 impl CommandSession {
@@ -68,6 +81,7 @@ impl CommandSession {
             uid,
             children: Vec::new(),
             leftover: Vec::new(),
+            ready_ids: Vec::new(),
         })
     }
 
@@ -107,6 +121,7 @@ impl CommandSession {
                 .map_err(|_| FAILED)?;
             let group = child.id();
             self.children.push(child);
+            self.ready_ids.push(None);
             let Some(ready) = &process.wait_for else {
                 continue;
             };
@@ -122,6 +137,10 @@ impl CommandSession {
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
+            // Remembered, so that only this very file is removed at the end.
+            if let Some(slot) = self.ready_ids.last_mut() {
+                *slot = identity(ready);
+            }
         }
         Ok(())
     }
@@ -132,8 +151,11 @@ impl SessionProvider for CommandSession {
         if self.all_running() {
             return Ok(());
         }
-        self.stop();
-        self.bring_up().inspect_err(|_| self.stop())
+        // A session whose earlier teardown is not proven is not started over.
+        self.stop()?;
+        self.bring_up().inspect_err(|_| {
+            let _ = self.stop();
+        })
     }
 
     fn owns(&mut self, pid: u32) -> bool {
@@ -144,7 +166,8 @@ impl SessionProvider for CommandSession {
 
     /// Last started, first stopped. Each process leads its own group, so what it forked ends with it; it is reaped, and
     /// the ready path it made is removed.
-    fn stop(&mut self) {
+    fn stop(&mut self) -> Result<(), &'static str> {
+        let mut proven = Ok(());
         while let Some(mut child) = self.children.pop() {
             // Before the reap: until then the leader's number cannot name another group.
             let _ = crate::syscall::signal_process_group(child.id(), libc::SIGKILL);
@@ -160,21 +183,34 @@ impl SessionProvider for CommandSession {
             if !readiness::members(child.id()).is_empty() {
                 log::warn!("session process group {} was not shown empty", child.id());
                 self.leftover.push(child.id());
+                proven = Err("LongSessionTeardownUnproven");
             }
+            let index = self.children.len();
+            let made = self.ready_ids.pop().flatten();
             if let Some(ready) = self
                 .processes
-                .get(self.children.len())
+                .get(index)
                 .and_then(|process| process.wait_for.as_ref())
             {
-                let _ = std::fs::remove_file(ready);
+                // Only the file this session saw made ready: a replacement is somebody else's and stays.
+                match (identity(ready), made) {
+                    (Some(now), Some(made)) if now == made => {
+                        if std::fs::remove_file(ready).is_err() {
+                            proven = Err("LongSessionReadyPathNotRemoved");
+                        }
+                    }
+                    (Some(_), _) => proven = Err("LongSessionReadyPathReplaced"),
+                    (None, _) => {}
+                }
             }
         }
+        proven
     }
 }
 
 impl Drop for CommandSession {
     fn drop(&mut self) {
-        self.stop();
+        let _ = self.stop();
     }
 }
 
@@ -220,12 +256,40 @@ mod tests {
         // Starting a running session starts nothing more.
         session.start().unwrap();
         assert_eq!(session.children.len(), 2);
-        session.stop();
+        assert_eq!(session.stop(), Ok(()), "proven down");
         assert!(!first.exists() && !second.exists());
         assert!(
             pids.iter()
                 .all(|pid| !std::path::Path::new(&format!("/proc/{pid}")).exists()),
             "reaped"
+        );
+    }
+
+    #[test]
+    fn a_ready_path_that_was_replaced_is_left_alone_and_the_teardown_is_not_proven() {
+        let dir = tempfile::tempdir().unwrap();
+        let ready = dir.path().join("ready");
+        let mut session = CommandSession::new(
+            vec![OwnedProcess {
+                argv: vec![script(
+                    dir.path(),
+                    "holds.sh",
+                    &format!("exec 3> {}\nexec sleep 30", ready.display()),
+                )],
+                wait_for: Some(ready.clone()),
+            }],
+            crate::syscall::geteuid(),
+        )
+        .unwrap();
+        session.start().unwrap();
+        // Somebody else put another file where the session's was.
+        std::fs::remove_file(&ready).unwrap();
+        std::fs::write(&ready, b"theirs").unwrap();
+        assert_eq!(session.stop(), Err("LongSessionReadyPathReplaced"));
+        assert_eq!(std::fs::read(&ready).unwrap(), b"theirs", "not unlinked");
+        assert!(
+            session.children.is_empty(),
+            "the processes are down all the same"
         );
     }
 
@@ -260,7 +324,7 @@ mod tests {
             })
         };
         assert!(running());
-        session.stop();
+        assert_eq!(session.stop(), Ok(()));
         let began = Instant::now();
         while running() && began.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(20));

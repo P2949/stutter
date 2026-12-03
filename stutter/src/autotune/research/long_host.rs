@@ -120,7 +120,10 @@ impl<H: AttemptHost, D: LongSessionDriver> LongAttemptHost<H, D> {
             }
             StopStep::Unsettled => Self::unverified(),
             StopStep::Settled => {
-                self.driver.retire();
+                // Settled only once the session's own teardown is proven too.
+                if self.driver.retire().is_err() {
+                    return Self::unverified();
+                }
                 self.settled_outcome(outcome)
             }
         }
@@ -324,10 +327,12 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
         let session = self.driver.abort();
         let process = self.inner.abort();
         // The session is taken down only once the game is gone: it is the game's display.
-        if process.is_ok() {
-            self.driver.retire();
-        }
-        session.and(process)
+        let retired = if process.is_ok() {
+            self.driver.retire().map_err(|code| anyhow::anyhow!(code))
+        } else {
+            Ok(())
+        };
+        session.and(process).and(retired)
     }
 
     fn tool_file_sha256(&mut self, relative: &str) -> Option<String> {
@@ -342,10 +347,9 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
         self.session = None;
         let session = self.driver.abort();
         let process = self.inner.abort_step();
-        if process == super::steam_host::StopStep::Settled {
-            self.driver.retire();
-        }
-        if session.is_err() {
+        let retired =
+            process != super::steam_host::StopStep::Settled || self.driver.retire().is_ok();
+        if session.is_err() || !retired {
             return super::steam_host::StopStep::Unsettled;
         }
         process

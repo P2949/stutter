@@ -105,8 +105,10 @@ pub trait LongSessionDriver {
     fn prepare(&mut self) -> Result<(), &'static str> {
         Ok(())
     }
-    /// Take it down again, once the game is proven gone.
-    fn retire(&mut self) {}
+    /// Take it down again, once the game is proven gone; `Err` when its teardown is not proven.
+    fn retire(&mut self) -> Result<(), &'static str> {
+        Ok(())
+    }
     fn start(&mut self, unit: &LongWorkUnit) -> Result<(), &'static str>;
     fn poll(&mut self) -> LongProgress;
     fn abort(&mut self) -> anyhow::Result<()>;
@@ -116,8 +118,8 @@ impl<D: LongSessionDriver + ?Sized> LongSessionDriver for Box<D> {
     fn prepare(&mut self) -> Result<(), &'static str> {
         (**self).prepare()
     }
-    fn retire(&mut self) {
-        (**self).retire();
+    fn retire(&mut self) -> Result<(), &'static str> {
+        (**self).retire()
     }
     fn observe_process(&mut self, process: Option<SessionProcess>) {
         (**self).observe_process(process);

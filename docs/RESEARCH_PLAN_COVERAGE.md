@@ -820,7 +820,7 @@ Not done, and why:
 - Monitor restart readiness now waits for `MonitorEvent::Started`, which `run_monitor` sends once its providers are up
   (each generation has its own channel, so a stale event cannot arrive). Done and tested.
 - Streaming archive memory bound, throughput over actual load lifespan, (clock-uncertainty exclusion is now done for the objective epochs only; see the addendum), per-feature activation proofs, per-file schema value allowlists for the export (file names, numeric secrets and parent path components are now closed), the
-  single composed final-acceptance fixture, session stop settlement and the exact NixOS integration were not reached.
+  single composed final-acceptance fixture and the exact NixOS integration were not reached.
 - Every gate remains unaccepted: none has been shown by a real campaign.
 
 ## Gate audit after Audit 24 (what production requires, and what stands in the way)
@@ -880,3 +880,14 @@ refusals (missing source time, a clock going back, a repeated source interval) s
 (`guard_events::guards_over`: foreground, frames, thermal/power) now leave out events stamped within the same second of
 either edge, for seal and replay alike, and a stretch with no interior has no guard facts. They are still placed by
 arrival second, not source time (the archived events do not carry a source clock), which a later format change could fix.
+
+### Audit 25 addendum: session stop settlement
+
+`SessionProvider::stop` and `LongSessionDriver::retire` now return a typed result. `CommandSession::stop` reports
+`LongSessionTeardownUnproven` when a process group is not shown empty, and removes a ready path only if it is the very
+file (device and inode) this session saw made ready: a replaced one is left alone and reported as
+`LongSessionReadyPathReplaced` (a failed removal is `LongSessionReadyPathNotRemoved`). `start` refuses to start over a
+session whose earlier teardown is not proven. `LongAttemptHost` treats a failed retirement as unsettled (`abort` errors,
+`abort_step` is `Unsettled`, a settling poll reports unverified), so no success is reported and no lease or token is
+released on it. Not done: a durable unresolved-cleanup record that survives a restart, and the group check still cannot
+see a descendant that left its group by its own `setsid`.
