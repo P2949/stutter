@@ -987,3 +987,13 @@ runs on a committed `HEAD`, so none of them has been run against this state (the
 system closure was evaluated, not built; nothing was activated, deployed or rebooted. If a later Stutter commit changes
 code, the rev and the binary hash must be redone. To finish: commit this change on that branch when asked, run
 `./scripts/validate fast` and `affected`, and build the closure when a build is authorized and the desktop is idle.
+
+### Audit 25: the blockers, as observed on this machine (2026-12-03, read-only)
+
+- GPU incident halt: `~/Development/StutterProtonStudies/gpu-stability-incident-1794843957-1794843957875625981-4057272-0.json`
+  (11 amdgpu events) is on disk, there is no `gpu-stability-acks` file, so it is unacknowledged; only a human may
+  acknowledge it, and the controller refuses health-blocked launches. Game, GPU and live-input work is therefore not done.
+- Proton tool trees: `~/.steam/steam/compatibilitytools.d` holds only `stutter-research-dispatcher` and
+  `mo2_22380_proton_redirector`. Valve Stable (`Proton 11.0`) and Experimental are in `steamapps/common`; GE, CachyOS and EM
+  are not installed, so their DLL paths (fork-FSR) are not observable here.
+- NixOS repository: its `AGENTS.md` says not to commit unless asked, and `scripts/validate` reads a committed `HEAD`.
