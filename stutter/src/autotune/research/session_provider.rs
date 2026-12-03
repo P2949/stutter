@@ -55,6 +55,11 @@ pub struct CommandSession {
     children: Vec<Child>,
     /// Process groups of earlier children that were not shown empty after they were stopped.
     leftover: Vec<u32>,
+    /// Descendants that left their group and were still running after the teardown, by identity.
+    escaped: Vec<readiness::Identity>,
+    /// Ready paths a stop could not take down or found replaced, kept until they are gone: a later stop that finds nothing
+    /// left to kill does not erase them.
+    stuck_paths: Vec<PathBuf>,
     /// The device and inode of each ready path as it was when this session saw it made ready, by process index, so a
     /// replacement of it is never removed as if it were ours.
     ready_ids: Vec<Option<(u64, u64)>>,
@@ -81,6 +86,8 @@ impl CommandSession {
             uid,
             children: Vec::new(),
             leftover: Vec::new(),
+            escaped: Vec::new(),
+            stuck_paths: Vec::new(),
             ready_ids: Vec::new(),
         })
     }
@@ -169,8 +176,13 @@ impl SessionProvider for CommandSession {
     fn stop(&mut self) -> Result<(), &'static str> {
         let mut proven = Ok(());
         while let Some(mut child) = self.children.pop() {
+            // The tree as it is before its leader ends, so a descendant that left the group is still named.
+            let tree = readiness::descendants(child.id());
             // Before the reap: until then the leader's number cannot name another group.
             let _ = crate::syscall::signal_process_group(child.id(), libc::SIGKILL);
+            for identity in &tree {
+                readiness::kill(*identity);
+            }
             let _ = child.kill();
             let _ = child.wait();
             // What it forked in its group was killed with it; show that nothing of the group still runs.
@@ -185,6 +197,20 @@ impl SessionProvider for CommandSession {
                 self.leftover.push(child.id());
                 proven = Err("LongSessionTeardownUnproven");
             }
+            // Each descendant named before the stop is shown gone, by identity, whatever group or session it made for itself.
+            let began = Instant::now();
+            while tree.iter().any(|identity| readiness::alive(*identity))
+                && began.elapsed() < Duration::from_secs(5)
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            for identity in tree {
+                if readiness::alive(identity) {
+                    log::warn!("session descendant {} escaped the teardown", identity.0);
+                    self.escaped.push(identity);
+                    proven = Err("LongSessionTeardownUnproven");
+                }
+            }
             let index = self.children.len();
             let made = self.ready_ids.pop().flatten();
             if let Some(ready) = self
@@ -196,13 +222,32 @@ impl SessionProvider for CommandSession {
                 match (identity(ready), made) {
                     (Some(now), Some(made)) if now == made => {
                         if std::fs::remove_file(ready).is_err() {
+                            self.stuck_paths.push(ready.clone());
                             proven = Err("LongSessionReadyPathNotRemoved");
                         }
                     }
-                    (Some(_), _) => proven = Err("LongSessionReadyPathReplaced"),
+                    (Some(_), _) => {
+                        self.stuck_paths.push(ready.clone());
+                        proven = Err("LongSessionReadyPathReplaced");
+                    }
                     (None, _) => {}
                 }
             }
+        }
+        // What an earlier stop could not settle is reconciled again now, from what is there, not from this call finding nothing
+        // to stop: a group still running, a descendant still alive, a ready path still in the way is still unproven.
+        self.leftover
+            .retain(|group| !readiness::members(*group).is_empty());
+        for identity in &self.escaped {
+            readiness::kill(*identity);
+        }
+        self.escaped.retain(|identity| readiness::alive(*identity));
+        self.stuck_paths.retain(|path| path.exists());
+        if proven.is_ok() && !(self.leftover.is_empty() && self.escaped.is_empty()) {
+            proven = Err("LongSessionTeardownUnproven");
+        }
+        if proven.is_ok() && !self.stuck_paths.is_empty() {
+            proven = Err("LongSessionReadyPathReplaced");
         }
         proven
     }
@@ -381,5 +426,66 @@ mod tests {
         ] {
             assert!(CommandSession::new(bad, uid).is_err());
         }
+    }
+
+    /// A descendant that leaves the group by its own `setsid` is still named by its ancestry while the leader runs: it is
+    /// ended by identity and shown gone, instead of surviving the teardown unseen.
+    #[test]
+    fn a_descendant_that_left_the_group_is_ended_and_shown_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("escaped.pid");
+        let body = format!(
+            "setsid sh -c 'echo $$ > {}; exec sleep 60' &\nexec sleep 60",
+            pidfile.display()
+        );
+        let leader = script(dir.path(), "leader", &body);
+        let mut session = CommandSession::new(
+            vec![OwnedProcess {
+                argv: vec![leader],
+                wait_for: None,
+            }],
+            crate::syscall::geteuid(),
+        )
+        .unwrap();
+        session.start().unwrap();
+        let began = Instant::now();
+        while !pidfile.exists() && began.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let escaped: u32 = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(std::path::Path::new(&format!("/proc/{escaped}")).exists());
+        assert_eq!(session.stop(), Ok(()));
+        let began = Instant::now();
+        while std::path::Path::new(&format!("/proc/{escaped}")).exists()
+            && began.elapsed() < Duration::from_secs(5)
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!std::path::Path::new(&format!("/proc/{escaped}")).exists());
+    }
+
+    /// A stop that could not settle something is not erased by the next stop finding nothing left to stop.
+    #[test]
+    fn a_repeated_stop_does_not_erase_an_unsettled_obligation() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("replaced-ready-path");
+        std::fs::write(&blocker, b"somebody else's").unwrap();
+        let mut session = CommandSession::new(
+            vec![OwnedProcess {
+                argv: vec!["/bin/true".into()],
+                wait_for: None,
+            }],
+            crate::syscall::geteuid(),
+        )
+        .unwrap();
+        session.stuck_paths.push(blocker.clone());
+        assert_eq!(session.stop(), Err("LongSessionReadyPathReplaced"));
+        assert_eq!(session.stop(), Err("LongSessionReadyPathReplaced"));
+        std::fs::remove_file(&blocker).unwrap();
+        assert_eq!(session.stop(), Ok(()));
     }
 }
