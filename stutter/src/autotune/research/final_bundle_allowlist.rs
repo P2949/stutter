@@ -47,7 +47,7 @@ const FILES: [&str; 11] = [
     "verify-result.json",
 ];
 
-/// The top-level keys each fixed-shape bundle file may hold; `None` for a file whose shape follows the report it carries.
+/// The top-level keys each fixed-shape bundle file may hold; `None` for `report.json`, whose shape follows the report it carries.
 pub fn schema_keys(name: &str) -> Option<&'static [&'static str]> {
     Some(match name {
         "crosswalk-34.json" => &["crosswalk_34", "gate_scope"],
@@ -78,6 +78,21 @@ pub fn schema_keys(name: &str) -> Option<&'static [&'static str]> {
             "raw_native_files",
         ],
         "restore-proof.json" => &["basis", "restoration_verified"],
+        // The serialized `Verdict`, exactly its fields (a test keeps the two in step).
+        "verify-result.json" => &[
+            "child_reports_verified",
+            "child_studies_qualified",
+            "disposition",
+            "final_gate_qualified",
+            "gates",
+            "historical_evidence_qualified",
+            "historical_notes",
+            "loaded_runtime_qualified",
+            "qualification_scope",
+            "raw_files_verified",
+            "reconstruction_passed",
+            "restoration_verified",
+        ],
         _ => return None,
     })
 }
@@ -147,6 +162,35 @@ mod tests {
         for fine in ["wait... what", "a..b", "1..10 frames", "https://x.org/a/b"] {
             assert!(!parent_component(fine), "{fine}");
         }
+    }
+
+    #[test]
+    fn the_verify_result_schema_is_exactly_the_verdicts_own_fields() {
+        let verdict = crate::autotune::research::verdict::Verdict {
+            reconstruction_passed: true,
+            raw_files_verified: true,
+            loaded_runtime_qualified: true,
+            child_studies_qualified: true,
+            child_reports_verified: true,
+            restoration_verified: true,
+            final_gate_qualified: true,
+            historical_evidence_qualified: true,
+            qualification_scope: "QualifiedEndToEnd",
+            historical_notes: Vec::new(),
+            disposition: "Qualified",
+            gates: Vec::new(),
+        };
+        let value = serde_json::to_value(&verdict).unwrap();
+        let mut written: Vec<&str> = value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        written.sort_unstable();
+        let mut listed = schema_keys("verify-result.json").unwrap().to_vec();
+        listed.sort_unstable();
+        assert_eq!(written, listed);
     }
 
     #[test]
