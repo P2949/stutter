@@ -108,3 +108,59 @@ fn the_campaigns_own_files_count_toward_the_evidence_cap() {
     parent.max_evidence_bytes = 1_000;
     assert_eq!(replay(&studies, uid(), &parent, &Default::default()), None);
 }
+
+/// Every try a study ran, the failed and the interrupted ones too, is charged from the times it wrote when it was sealed;
+/// a record that charged less, or a try with no times, is not a clean replay.
+#[test]
+fn a_study_that_charged_less_than_its_tries_ran_is_an_understated_spend() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let (_, studies) = private_dir(root.path(), "studies");
+    let (study_path, _) = private_dir(&root.path().join("studies"), "0123456789abcdef");
+    private_dir(&study_path, "evidence");
+    let (dispatch_path, _) = private_dir(&study_path, "dispatch");
+    let times = |dir: &str, body: &str| {
+        let (path, _) = private_dir(&dispatch_path, dir);
+        std::fs::write(path.join("attempt-times.json"), body).unwrap();
+        std::fs::set_permissions(
+            path.join("attempt-times.json"),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+    };
+    // A completed try of 60 s and an interrupted retry of 40 s: 61 + 41 charged seconds.
+    times(
+        "0001",
+        r#"{"schema":1,"started_unix":100,"sealed_unix":160,"monotonic_elapsed_ms":60000}"#,
+    );
+    times(
+        "0001r1",
+        r#"{"schema":1,"started_unix":200,"sealed_unix":240,"monotonic_elapsed_ms":39000}"#,
+    );
+    let record = |seconds: u64| {
+        let path = study_path.join("budget.json");
+        let _ = std::fs::remove_file(&path);
+        std::fs::write(
+            &path,
+            format!(r#"{{"active_seconds":{seconds},"evidence_bytes":0}}"#),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    let mut parent = crate::autotune::research::tests::intent();
+    parent.uid = uid();
+    // Only the completed try was charged.
+    record(61);
+    assert!(
+        replay(&studies, uid(), &parent, &Default::default())
+            .is_some_and(|why| why.starts_with("BudgetActiveSecondsUnderstated"))
+    );
+    record(102);
+    assert_eq!(replay(&studies, uid(), &parent, &Default::default()), None);
+    // A try that left no times is charged the whole attempt window.
+    private_dir(&dispatch_path, "0002");
+    assert!(
+        replay(&studies, uid(), &parent, &Default::default())
+            .is_some_and(|why| why.starts_with("BudgetActiveSecondsUnderstated"))
+    );
+}

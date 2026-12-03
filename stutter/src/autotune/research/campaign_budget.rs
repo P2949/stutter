@@ -164,6 +164,13 @@ pub fn replay(
             if recorded.active_seconds < witnessed {
                 return Ok(Some(format!("BudgetActiveSecondsUnderstated:{name}")));
             }
+            // Every try the study ran, completed or not, interrupted or failed, wrote its own times when it was sealed. What the
+            // record charged must cover them all, each as the driver charges it (the longer of the two clocks, and the
+            // boundary second); a try whose directory holds no times (sealed by nothing, or lost) is charged the whole attempt
+            // window, so a missing record is never a free one.
+            if recorded.active_seconds < attempts_charge(&dir, uid, parent)? {
+                return Ok(Some(format!("BudgetActiveSecondsUnderstated:{name}")));
+            }
             // What is on disk beside the sealed records (the raw archive, receipts) counts toward the
             // same cap, measured now rather than read from a record.
             sidecars = sidecars.saturating_add(sidecar_bytes(&dir, 0)?);
@@ -187,6 +194,46 @@ pub fn replay(
         Ok(None)
     })();
     outcome.unwrap_or_else(|error| Some(format!("BudgetReplayFailed:{error:#}")))
+}
+
+/// The active seconds the tries of a study ran for, as its dispatch directories show them, charged as the driver charges
+/// each: the longer of the wall-clock and the monotonic elapsed time, and one second for the partial boundary one.
+fn attempts_charge(
+    study: &File,
+    uid: u32,
+    parent: &super::ResearchIntentV1,
+) -> anyhow::Result<u64> {
+    let Ok(dispatch) = crate::syscall::openat_dir_nofollow(study.as_fd(), "dispatch") else {
+        return Ok(0);
+    };
+    let dispatch = File::from(dispatch);
+    let mut charge = 0u64;
+    for entry in std::fs::read_dir(format!(
+        "/proc/self/fd/{}",
+        std::os::fd::AsRawFd::as_raw_fd(&dispatch)
+    ))? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        let Ok(attempt) = crate::syscall::openat_dir_nofollow(dispatch.as_fd(), &name) else {
+            continue;
+        };
+        let attempt = File::from(attempt);
+        let times: Option<serde_json::Value> =
+            read_private(&attempt, super::driver::attempt_times::FILE, uid)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let seconds = times
+            .as_ref()
+            .and_then(|times| {
+                let wall = times["sealed_unix"]
+                    .as_u64()?
+                    .checked_sub(times["started_unix"].as_u64()?)?;
+                let monotonic = times["monotonic_elapsed_ms"].as_u64()? / 1_000;
+                Some(wall.max(monotonic).saturating_add(1))
+            })
+            .unwrap_or_else(|| u64::from(parent.max_attempt_seconds).saturating_add(1));
+        charge = charge.saturating_add(seconds);
+    }
+    Ok(charge)
 }
 
 /// The bytes every regular file under a study directory occupies besides its sealed evidence records

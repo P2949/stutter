@@ -79,7 +79,7 @@ pub enum Step {
 
 /// When each attempt ran, whatever its outcome.
 #[path = "attempt_times.rs"]
-mod attempt_times;
+pub(in crate::autotune::research) mod attempt_times;
 
 pub struct Driver {
     journal: ResearchJournal,
