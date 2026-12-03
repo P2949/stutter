@@ -47,6 +47,41 @@ const FILES: [&str; 11] = [
     "verify-result.json",
 ];
 
+/// The top-level keys each fixed-shape bundle file may hold; `None` for a file whose shape follows the report it carries.
+pub fn schema_keys(name: &str) -> Option<&'static [&'static str]> {
+    Some(match name {
+        "crosswalk-34.json" => &["crosswalk_34", "gate_scope"],
+        "capability-matrix.json" => &[
+            "advanced_cases_3_2",
+            "child_studies",
+            "effective_graphics",
+            "feature_dispositions",
+            "integration_coverage",
+        ],
+        "proton-comparison.json" => &["child_reports", "flat_campaign_report", "note"],
+        "diagnosis-oracle.json" => &["note", "scored", "status", "studies"],
+        "action-transactions.json" => &[
+            "benefit_demonstrated",
+            "note",
+            "outcome_comparison",
+            "receipts",
+            "status",
+            "studies",
+        ],
+        "excluded-and-blocked.json" => &["studies"],
+        "source-integrity.json" => &[
+            "child_reports",
+            "children_missing",
+            "intent_sha256",
+            "loaded_runtime_qualified",
+            "raw_files_verified",
+            "raw_native_files",
+        ],
+        "restore-proof.json" => &["basis", "restoration_verified"],
+        _ => return None,
+    })
+}
+
 pub fn listed_file(name: &str) -> bool {
     FILES.contains(&name)
 }

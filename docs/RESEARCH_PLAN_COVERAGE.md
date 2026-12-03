@@ -819,7 +819,7 @@ Not done, and why:
   need the game or live input, forbidden while the GPU halt holds).
 - Monitor restart readiness now waits for `MonitorEvent::Started`, which `run_monitor` sends once its providers are up
   (each generation has its own channel, so a stale event cannot arrive). Done and tested.
-- Streaming archive memory bound, throughput over actual load lifespan, (clock-uncertainty exclusion is now done for the objective epochs only; see the addendum), per-feature activation proofs, per-file schema value allowlists for the export (file names, numeric secrets and parent path components are now closed), the
+- Streaming archive memory bound, throughput over actual load lifespan, (clock-uncertainty exclusion is now done for the objective epochs only; see the addendum), per-feature activation proofs, per-file schema value allowlists for the export (file names, numeric secrets, parent path components and the top-level keys of the fixed-shape files are now closed; values and the report.json/verify-result.json shapes are not), the
   single composed final-acceptance fixture and the exact NixOS integration were not reached.
 - Every gate remains unaccepted: none has been shown by a real campaign.
 

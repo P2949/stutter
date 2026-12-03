@@ -268,6 +268,13 @@ pub fn build(
             continue;
         };
         let mut found = findings(&String::from_utf8_lossy(&copy), local);
+        if let (Some(keys), Ok(Value::Object(map))) = (
+            super::allowlist::schema_keys(name),
+            serde_json::from_slice::<Value>(&copy),
+        ) && map.keys().any(|key| !keys.contains(&key.as_str()))
+        {
+            found.insert("a key outside the file's schema");
+        }
         if name.ends_with(".json")
             && serde_json::from_slice::<Value>(&copy)
                 .is_ok_and(|value| !super::allowlist::keys_are_words(&value))

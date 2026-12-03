@@ -88,6 +88,24 @@ fn a_copy_replaces_secrets_and_identities_by_key_and_verifies() {
 }
 
 #[test]
+fn a_key_outside_a_files_own_schema_refuses_the_copy() {
+    let known = vec![(
+        "restore-proof.json",
+        br#"{"basis": "x", "restoration_verified": true}"#.to_vec(),
+    )];
+    assert!(build(&known, &local()).is_ok());
+    let extra = vec![(
+        "restore-proof.json",
+        br#"{"basis": "x", "restoration_verified": true, "note_to_self": "hi"}"#.to_vec(),
+    )];
+    let refused = build(&extra, &local()).unwrap_err();
+    assert_eq!(
+        refused["refused"][0]["found"][0],
+        "a key outside the file's schema"
+    );
+}
+
+#[test]
 fn an_unlisted_file_a_numeric_secret_or_a_climbing_path_is_not_copied() {
     let extra = vec![("notes.json", b"{}".to_vec())];
     let refused = build(&extra, &local()).unwrap_err();
