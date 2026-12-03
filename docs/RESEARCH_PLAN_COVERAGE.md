@@ -1079,3 +1079,21 @@ looked only in `compatibilitytools.d`.
 - **Clock uncertainty** (`action_epochs`, `guard_events`), outside-work binding to the exact retry, and the 20-minute
   high-event-rate archive stress fixture: not done.
 - **Physical**: the GPU halt, the real scene provider, focus/worker-denial exercises, native activation and every §9 gate.
+
+### Audit 26: exact-source validation and the prepared NixOS pin
+
+Code frozen at `b75330bbd778932af498c659b329af98fdddc23d`. Guarded, in the clean worktree `stutter-ci` at that commit:
+`cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo xtask ci` (which runs
+`cargo test -p stutter --lib`: 4763 passed, 32 ignored), `cargo build --release`, `scripts/check-autotune-safety.sh` and
+`cargo xtask release-check` all exit 0; `cargo test -p xtask` 620 + 1 passed. (An earlier run at `2ec6ecdd` failed two tests, a
+file over 700 lines and the focus record test; both were real and fixed in `b75330bb`.)
+
+Release binary `cargo build --release -p stutter --features wayland-probe` at that commit: sha256
+`ff7fc37dcc8c3cd57e6b5c1fbc2518cc69181065c48d69087d1e3e3fc7f7be66`, store path
+`/nix/store/mm835vs25831rgjp2hl9l2vj5v9mpc37-stutter`. In `~/Development/nixosconf-stutter-integration` (uncommitted, by its
+policy) `flake.nix` pins that rev, `flake.lock` is updated, `hosts/desktop/default.nix` `binarySha256` is that hash. The
+configuration evaluates; the non-activating toplevel was built
+(`/nix/store/yb2zyr6bsqvw2ngsbg1p0lxamz46br62-nixos-system-desktop-…`); the rendered worker and controller units execute the
+pinned store path and the rendered `autotune-bounded-p2949.toml` has `research_live_launch = true` and
+`research_child_funnel = true`. Not done, by policy: `./scripts/validate fast|affected|full` (reads a committed HEAD, and the
+repository forbids committing unasked), activation, deployment, reboot. Any later Stutter code commit invalidates the pin.
