@@ -993,9 +993,9 @@ code, the rev and the binary hash must be redone. To finish: commit this change 
 - GPU incident halt: `~/Development/StutterProtonStudies/gpu-stability-incident-1794843957-1794843957875625981-4057272-0.json`
   (11 amdgpu events) is on disk, there is no `gpu-stability-acks` file, so it is unacknowledged; only a human may
   acknowledge it, and the controller refuses health-blocked launches. Game, GPU and live-input work is therefore not done.
-- Proton tool trees: `~/.steam/steam/compatibilitytools.d` holds only `stutter-research-dispatcher` and
-  `mo2_22380_proton_redirector`. Valve Stable (`Proton 11.0`) and Experimental are in `steamapps/common`; GE, CachyOS and EM
-  are not installed, so their DLL paths (fork-FSR) are not observable here.
+- Proton tool trees: CORRECTED in Audit 26. `~/.steam/steam/compatibilitytools.d` holds only the dispatcher and the MO2 redirector,
+  but that is not evidence of missing tools: all four fork trees are realized Nix store outputs (see the Audit 26 inventory
+  below).
 - NixOS repository: its `AGENTS.md` says not to commit unless asked, and `scripts/validate` reads a committed `HEAD`.
 
 Pin refreshed to the code of `a3edd50d2c15…` (the export checks changed code after the first pin): `flake.nix` rev
@@ -1003,3 +1003,79 @@ Pin refreshed to the code of `a3edd50d2c15…` (the export checks changed code a
 (store path `/nix/store/hk839hfbm4l4nqqsi0sf1gmnfvw3p7jz-stutter`), the configuration still evaluates, and everything else
 about the section above (uncommitted, unvalidated, not built, not activated) is unchanged. Any later Stutter commit that
 changes code needs the rev and hash redone; ledger-only commits do not.
+
+## Audit 26 (finite closure queue)
+
+Baseline `ef056ba5` (code `a3edd50d`). Everything below is software, fixture or read-only; no physical gate is accepted
+(0/10), the GPU incident halt is untouched and unacknowledged, and nothing was activated, deployed, pushed or published.
+
+### Audit 26: the read-only Proton inventory (PLAN 6)
+
+`proton-lab inventory` (not `probe`/`run`) lists all four fork trees as realized store outputs, from the generated manifest
+`/nix/store/yil0jp9a0baj0485136g83dzrnpkzhcj-proton-lab.json`: CachyOS 11.0-20261015 SLR (`fq2sb89x…`), CachyOS v3
+(`am1ass4h…`), Proton-EM 11 beta1-34-g57d3b63a (`98g8z2lf…`) and GE-Proton 11-12 (`3mdx7xqk…`), each with `proton`,
+`toolmanifest.vdf`, `compatibilitytool.vdf` and `files/`. The earlier statement that they were not installed was wrong; it
+looked only in `compatibilitytools.d`.
+
+- Only the EM tree ships an FSR4 replacement: `contrib/amdxcffx64.dll` (65,657,608 bytes, sha256 prefix `4e7dc37aebea3a90`)
+  with `protonfixes/verbs/amdxcffx64.verb`. CachyOS, CachyOS v3 and GE ship no `amdxcffx64.dll`, only the Wine
+  `amdxc64.dll` (a different library); their `fsr4-cachyos` feature is "game-dependent; identify actual DLL".
+- EM archive `proton-EM-11.0-1-beta1-34-g57d3b63a-x86_64.tar.xz` is in the store as the original archive
+  (`ww928scg…-proton-EM-11.0-1-beta1-34-g57d3b63a-x86_64.tar.xz`, 334,084,700 bytes) and rooted by
+  `~/Development/ProtonExperiments/gcroots/`. Recomputed here: sha256
+  `37b22bc68459280e7e90ed8e4d5c9790aae065be6ea38dedec0a1901bb0baf49` (SRI `sha256-N7IrxoRZKA5+kO2OTVyXkKrgZb5uo43t7AoZAbsLr0k=`)
+  and sha512 `904e42a4…e64230f`, both equal to `packages/proton/sources.nix`. It is recoverable before the 2026-12-27 upstream
+  expiry; nothing was downloaded.
+
+### Audit 26: what changed in code (all committed locally, none pushed)
+
+- **Scene lifecycle** (`scene_witness`, `long_host`): the contract freezes `max_silence_seconds`; `verify` reconstructs
+  continuity from the load to the end of the session and refuses a silent gap or a silent end (`LongSceneWitnessSilent`);
+  `SceneEvent::Present` is the heartbeat and a heartbeat from another scene is a drift; while the session runs a silent
+  witness stops it; `watch_scene` no longer truncates: more observations than a receipt keeps fail the attempt
+  (`LongSceneObservationsOverflow`). `DriverHost::scene_admits` gates `arm_gate_for` (the gate permits nothing) and
+  `arm_resident` (no measurement window) until the frozen scene is loaded, and again after a loss until relaunch.
+- **ACK identity** (`seat_socket_sink`, `seat_helper`, `scripted_input`, `long_receipt`): an acknowledgement is now 13 bytes,
+  sequence plus a digest of the exact key and state injected; the sink chains the acknowledged transitions
+  (`transcript_sha256` in `InputReceipt`), the route chains what it sent, a receipt whose counts or chains differ is refused
+  (`LongInputTranscriptDiffers`) and the verifier requires the transcript. Substituted key/state, stale or repeated number
+  are refused.
+- **Session teardown** (`session_provider`, `session_readiness`): every descendant of an owned process is named by pid and
+  start time before the leader ends, ended through a pidfd and shown gone, so a `setsid` escapee no longer survives unseen;
+  unresolved groups, descendants and ready paths are reconciled by every later stop, not erased by one that finds nothing to
+  stop.
+- **G6 evidence** (`driver_attempts_probe`, `fault_records`, `fault_semantics`, `fault_assembly`): the idle-process
+  cancellation has its own class/file (`owned_idle_process_cancellation`, `fault-probe-owned-idle-cancellation.json`) and can
+  neither satisfy nor occupy the immutable `launch_cancellation_bounded` receipt; that class (and the focus class) now needs
+  the attempt's slot and attempt, and a monotonic `elapsed_seconds` the wall-clock stamps agree with. The carried worker
+  history keeps transaction, success, order, boot and action from an intact lossless chain, and `history_settled` requires a
+  non-empty history in which every transaction is exactly prepared/restored or prepared/applied/restored of one process and
+  boot; a count-balanced wrong restoration and an empty history no longer pass.
+- **D2** (`diagnosis_affinity`): an exited process or thread is told from an unreadable one; any unreadable part, an
+  unlistable entry, or a tree that differs between two reads leaves the union unknown.
+- **Budget** (`campaign_budget::replay`): every dispatch directory's `attempt-times.json` (failed and interrupted tries
+  included) is charged as the driver charges it; a try with no times is charged the whole attempt window, so the study's
+  recorded active seconds cannot be understated.
+- **Export** (`final_bundle_*`): the redacted copy's failure is a typed `RedactedExportNotMade` carried to the response
+  (blocked) instead of a log line; `verify_written` reopens and verifies the copy; the copy's `verify` repeats the schema
+  checks on disk; `report.json` must read as the typed `ResearchReportV1` and write back as the identical document, which
+  closes it recursively and rejects stray keys, wrong types and nested free text.
+- **FSR4 identity** (`feature_proof`, `driver_attempts_resident`): `Backend::Replacement` shows the factor only when the
+  process maps a file with the content of the tool's own `contrib/amdxcffx64.dll`; a native file of the same name shows
+  nothing and a tool that ships none is refused (`FeatureProofToolBuildsUnknown`). Activation itself stays physical.
+- Removed the stray tracked fragment `research/.fn2` (unreferenced).
+
+### Audit 26: not done, and exactly why
+
+- **Dedicated G6 fault stage**: adding a `Stage` variant touches every `Stage` match (35+ sites across plan, runner, driver,
+  verification and report) and the frozen schedule; I judged a half-built stage riskier than the evidence-level
+  strengthening above, so G6 still rests on the probes the driver runs inside ordinary studies plus automatic assembly. The
+  physical producers for focus interruption and worker denial remain unauthorized in any case.
+- **Composed final-acceptance fixture** (PLAN 7): the existing test still proves only partial qualification; extending it to
+  every stage through the production funnel and ordinary worker IPC was not attempted.
+- **Real route/measurement separation of setup from the 20-minute window**, deterministic session-definition preparation
+  and Steam routing, durable (on-disk) session cleanup records, and fixture-provider injection through
+  `build_production_host`: not done; the session provider has no owned state directory to write a durable record to.
+- **Clock uncertainty** (`action_epochs`, `guard_events`), outside-work binding to the exact retry, and the 20-minute
+  high-event-rate archive stress fixture: not done.
+- **Physical**: the GPU halt, the real scene provider, focus/worker-denial exercises, native activation and every §9 gate.
