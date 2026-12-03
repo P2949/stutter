@@ -48,6 +48,13 @@ pub trait SessionProvider: Send {
     fn stop(&mut self) -> Result<(), &'static str>;
 }
 
+/// What an unsettled teardown owes, as it is written down.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Left {
+    escaped: Vec<readiness::Identity>,
+    stuck_paths: Vec<PathBuf>,
+}
+
 /// The session's processes as owned children.
 pub struct CommandSession {
     processes: Vec<OwnedProcess>,
@@ -60,12 +67,60 @@ pub struct CommandSession {
     /// Ready paths a stop could not take down or found replaced, kept until they are gone: a later stop that finds nothing
     /// left to kill does not erase them.
     stuck_paths: Vec<PathBuf>,
+    /// Where an unsettled obligation is written (private, beside the session file) so that a crash does not forget it: the next
+    /// start reads it back, by identity, before anything is started.
+    record: Option<PathBuf>,
     /// The device and inode of each ready path as it was when this session saw it made ready, by process index, so a
     /// replacement of it is never removed as if it were ours.
     ready_ids: Vec<Option<(u64, u64)>>,
 }
 
 impl CommandSession {
+    /// Keep unsettled obligations in `path`, and take back the ones an earlier run left there: a descendant still alive by the
+    /// identity recorded, a ready path still in the way. A record that cannot be read is an obligation unknown, and refuses.
+    pub fn with_record(mut self, path: PathBuf) -> Result<Self, &'static str> {
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                let left: Left =
+                    serde_json::from_slice(&bytes).map_err(|_| "LongSessionTeardownUnproven")?;
+                self.escaped = left
+                    .escaped
+                    .into_iter()
+                    .filter(|identity| readiness::alive(*identity))
+                    .collect();
+                self.stuck_paths = left
+                    .stuck_paths
+                    .into_iter()
+                    .filter(|path| path.exists())
+                    .collect();
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err("LongSessionTeardownUnproven"),
+        }
+        self.record = Some(path);
+        self.persist();
+        Ok(self)
+    }
+
+    /// Write what is owed, or take the record away when nothing is.
+    fn persist(&self) {
+        let Some(path) = &self.record else {
+            return;
+        };
+        if self.escaped.is_empty() && self.stuck_paths.is_empty() {
+            let _ = std::fs::remove_file(path);
+            return;
+        }
+        let left = Left {
+            escaped: self.escaped.clone(),
+            stuck_paths: self.stuck_paths.clone(),
+        };
+        if let Ok(bytes) = serde_json::to_vec(&left) {
+            let _ = std::fs::remove_file(path);
+            let _ = std::fs::write(path, bytes);
+        }
+    }
+
     /// `Err` for an empty or oversized list, a command without an absolute executable, or a path that is not absolute.
     pub fn new(processes: Vec<OwnedProcess>, uid: u32) -> Result<Self, &'static str> {
         let valid = |process: &OwnedProcess| {
@@ -88,6 +143,7 @@ impl CommandSession {
             leftover: Vec::new(),
             escaped: Vec::new(),
             stuck_paths: Vec::new(),
+            record: None,
             ready_ids: Vec::new(),
         })
     }
@@ -241,6 +297,15 @@ impl SessionProvider for CommandSession {
         for identity in &self.escaped {
             readiness::kill(*identity);
         }
+        let began = Instant::now();
+        while self
+            .escaped
+            .iter()
+            .any(|identity| readiness::alive(*identity))
+            && began.elapsed() < Duration::from_secs(5)
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         self.escaped.retain(|identity| readiness::alive(*identity));
         self.stuck_paths.retain(|path| path.exists());
         if proven.is_ok() && !(self.leftover.is_empty() && self.escaped.is_empty()) {
@@ -249,6 +314,7 @@ impl SessionProvider for CommandSession {
         if proven.is_ok() && !self.stuck_paths.is_empty() {
             proven = Err("LongSessionReadyPathReplaced");
         }
+        self.persist();
         proven
     }
 }
@@ -487,5 +553,44 @@ mod tests {
         assert_eq!(session.stop(), Err("LongSessionReadyPathReplaced"));
         std::fs::remove_file(&blocker).unwrap();
         assert_eq!(session.stop(), Ok(()));
+    }
+    /// What a crash left behind is read back from its record and settled by identity; an unreadable record refuses.
+    #[test]
+    fn an_unsettled_descendant_a_crash_left_is_reconciled_from_its_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut orphan = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let identity = *readiness::descendants(std::process::id())
+            .iter()
+            .find(|(pid, _)| *pid == orphan.id())
+            .unwrap();
+        let record = dir.path().join("session.cleanup.json");
+        let left = Left {
+            escaped: vec![identity],
+            stuck_paths: vec![],
+        };
+        std::fs::write(&record, serde_json::to_vec(&left).unwrap()).unwrap();
+        let uid = crate::syscall::geteuid();
+        let process = || OwnedProcess {
+            argv: vec!["/bin/true".into()],
+            wait_for: None,
+        };
+        let mut session = CommandSession::new(vec![process()], uid)
+            .unwrap()
+            .with_record(record.clone())
+            .unwrap();
+        assert_eq!(session.escaped, vec![identity], "read back, by identity");
+        assert_eq!(session.stop(), Ok(()));
+        assert!(orphan.wait().is_ok(), "ended by the reconciliation");
+        assert!(!record.exists(), "settled, so nothing is owed any more");
+        std::fs::write(&record, b"not json").unwrap();
+        assert!(
+            CommandSession::new(vec![process()], uid)
+                .unwrap()
+                .with_record(record)
+                .is_err()
+        );
     }
 }

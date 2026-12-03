@@ -248,10 +248,10 @@ pub fn load(path: &Path, uid: u32) -> Result<Loaded, &'static str> {
     let session = if parsed.owned_processes.is_empty() {
         None
     } else {
-        Some(Box::new(super::session_provider::CommandSession::new(
-            parsed.owned_processes,
-            uid,
-        )?)
+        Some(Box::new(
+            super::session_provider::CommandSession::new(parsed.owned_processes, uid)?
+                .with_record(path.with_extension("cleanup.json"))?,
+        )
             as Box<dyn super::session_provider::SessionProvider>)
     };
     let live = LiveSession {
