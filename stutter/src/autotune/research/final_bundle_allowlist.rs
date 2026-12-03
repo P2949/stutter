@@ -47,7 +47,7 @@ const FILES: [&str; 11] = [
     "verify-result.json",
 ];
 
-/// The top-level keys each fixed-shape bundle file may hold; `None` for `report.json`, whose shape follows the report it carries.
+/// The top-level keys each fixed-shape bundle file may hold; `None` for a name with no fixed shape.
 pub fn schema_keys(name: &str) -> Option<&'static [&'static str]> {
     Some(match name {
         "crosswalk-34.json" => &["crosswalk_34", "gate_scope"],
@@ -78,6 +78,18 @@ pub fn schema_keys(name: &str) -> Option<&'static [&'static str]> {
             "raw_native_files",
         ],
         "restore-proof.json" => &["basis", "restoration_verified"],
+        // The flat campaign report, `ResearchReportV1`; the two optional keys appear only when it carries them.
+        "report.json" => &[
+            "arms",
+            "attempts_completed",
+            "attempts_scheduled",
+            "attempts_sealed",
+            "control",
+            "intent_sha256",
+            "primary_metric",
+            "schema_version",
+            "treatment",
+        ],
         // The serialized `Verdict`, exactly its fields (a test keeps the two in step).
         "verify-result.json" => &[
             "child_reports_verified",
@@ -225,6 +237,34 @@ mod tests {
         let mut listed = schema_keys("verify-result.json").unwrap().to_vec();
         listed.sort_unstable();
         assert_eq!(written, listed);
+    }
+
+    #[test]
+    fn the_report_schema_is_the_report_structs_own_keys() {
+        let report = crate::autotune::research::report::ResearchReportV1 {
+            schema_version: 1,
+            intent_sha256: String::new(),
+            attempts_scheduled: 0,
+            attempts_sealed: 0,
+            attempts_completed: 0,
+            control: crate::autotune::research::ProtonSource::ValveStable,
+            arms: Vec::new(),
+            treatment: None,
+            primary_metric: None,
+        };
+        let value = serde_json::to_value(&report).unwrap();
+        let listed = schema_keys("report.json").unwrap();
+        let written: Vec<&str> = value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        // Every key written is listed, and the only listed keys not written are the two optional ones.
+        assert!(written.iter().all(|key| listed.contains(key)));
+        let mut absent: Vec<&&str> = listed.iter().filter(|key| !written.contains(key)).collect();
+        absent.sort_unstable();
+        assert_eq!(absent, [&"primary_metric", &"treatment"]);
     }
 
     #[test]

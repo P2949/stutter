@@ -47,10 +47,9 @@ fn a_copy_replaces_secrets_and_identities_by_key_and_verifies() {
         ("campaign-summary.md", b"on gamingbox".to_vec()),
         ("manifest-and-hashes.txt", b"unredacted".to_vec()),
     ];
-    let copy = build(&files, &local()).unwrap();
-    let names: Vec<&str> = copy.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(names, ["report.json", "campaign-summary.md", INDEX, SUMS]);
-    let redacted: serde_json::Value = serde_json::from_slice(&copy[0].1).unwrap();
+    // The redaction by key is judged on its own; the schema of report.json is judged in the other tests.
+    let redacted: serde_json::Value =
+        serde_json::from_slice(&redacted("report.json", &files[0].1, &local()).unwrap()).unwrap();
     assert_eq!(redacted["boot_id"], "<BOOT>");
     assert_eq!(redacted["session_id"], "<SESSION>");
     assert_eq!(redacted["argv"], "<COMMAND>");
@@ -63,6 +62,17 @@ fn a_copy_replaces_secrets_and_identities_by_key_and_verifies() {
     assert_eq!(redacted["uid"], "<ID>");
     assert_eq!(redacted["frames"], 4321);
 
+    let files = vec![
+        (
+            "report.json",
+            br#"{"schema_version": 1, "arms": []}"#.to_vec(),
+        ),
+        ("campaign-summary.md", b"on gamingbox".to_vec()),
+        ("manifest-and-hashes.txt", b"unredacted".to_vec()),
+    ];
+    let copy = build(&files, &local()).unwrap();
+    let names: Vec<&str> = copy.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["report.json", "campaign-summary.md", INDEX, SUMS]);
     // Written beside the bundle it verifies; an altered copy does not.
     use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().unwrap();
@@ -89,6 +99,11 @@ fn a_copy_replaces_secrets_and_identities_by_key_and_verifies() {
 
 #[test]
 fn a_key_outside_a_files_own_schema_refuses_the_copy() {
+    let report = vec![(
+        "report.json",
+        br#"{"schema_version": 1, "stray": 2}"#.to_vec(),
+    )];
+    assert!(build(&report, &local()).is_err());
     let known = vec![(
         "restore-proof.json",
         br#"{"basis": "x", "restoration_verified": true}"#.to_vec(),
@@ -130,12 +145,15 @@ fn an_unlisted_file_a_numeric_secret_or_a_climbing_path_is_not_copied() {
     let extra = vec![("notes.json", b"{}".to_vec())];
     let refused = build(&extra, &local()).unwrap_err();
     assert_eq!(refused["refused"][0]["file"], "notes.json");
-    let climbing = vec![("report.json", br#"{"a": "../../etc/shadow"}"#.to_vec())];
+    let climbing = vec![("report.json", br#"{"arms": "../../etc/shadow"}"#.to_vec())];
     assert!(build(&climbing, &local()).is_err());
-    let numeric = vec![("report.json", br#"{"api_secret": 123456789}"#.to_vec())];
+    let numeric = vec![(
+        "report.json",
+        br#"{"arms": [{"api_secret": 123456789}]}"#.to_vec(),
+    )];
     let copy = build(&numeric, &local()).unwrap();
     let value: serde_json::Value = serde_json::from_slice(&copy[0].1).unwrap();
-    assert_eq!(value["api_secret"], "<SECRET>");
+    assert_eq!(value["arms"][0]["api_secret"], "<SECRET>");
 }
 
 #[test]
