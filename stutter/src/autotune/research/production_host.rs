@@ -402,4 +402,41 @@ mod tests {
         other_owner.uid = crate::syscall::geteuid() + 1;
         assert!(build_guarded_host(&other_owner, inputs(&other_owner), trusted_probe()).is_err());
     }
+    /// The funnel's real host construction takes up the provider the build supplies, so a fixture capability and its
+    /// observations reach the host through the same door a real witness would, and an absent one leaves none.
+    #[test]
+    fn the_host_takes_up_the_provider_the_build_supplies() {
+        use crate::autotune::research::{
+            long_receipt::SessionProcess,
+            scene_witness::{SceneObservation, SceneProvider, tests_support},
+        };
+        struct Fixture;
+        impl SceneProvider for Fixture {
+            fn kind(&self) -> &str {
+                "fixture"
+            }
+            fn observe(&mut self, _: SessionProcess, _: u64) -> Vec<SceneObservation> {
+                Vec::new()
+            }
+        }
+        let made = std::rc::Rc::new(std::cell::Cell::new(0u32));
+        let counter = made.clone();
+        let intent = intent();
+        build_guarded_host(&intent, inputs(&intent), trusted_probe()).unwrap();
+        assert_eq!(made.get(), 0, "no provider is made when none is installed");
+        tests_support::install_provider(Some((
+            "fixture",
+            Box::new(move || {
+                counter.set(counter.get() + 1);
+                Box::new(Fixture)
+            }),
+        )));
+        build_guarded_host(&intent, inputs(&intent), trusted_probe()).unwrap();
+        tests_support::install_provider(None);
+        assert_eq!(
+            made.get(),
+            1,
+            "the host asked the build for its provider once"
+        );
+    }
 }

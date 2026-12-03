@@ -136,8 +136,16 @@ pub fn installed() -> Option<&'static str> {
 }
 
 /// The provider this build supplies for the real game: none, until a witness for it has been shown safe.
+#[cfg(not(test))]
 pub fn provider() -> Option<Box<dyn SceneProvider>> {
     None
+}
+
+/// Under test, the fixture provider a test installed (kind and provider together, so the capability the contract names and
+/// the observations that back it are one coherent thing), else none.
+#[cfg(test)]
+pub fn provider() -> Option<Box<dyn SceneProvider>> {
+    tests_support::made()
 }
 
 /// Whether the game is already known to have left the scene: loss or a change to another scene. Used while the session
@@ -279,6 +287,23 @@ pub(crate) mod tests_support {
 
     pub fn installed() -> Option<&'static str> {
         KIND.with(|kind| *kind.borrow())
+    }
+
+    type Make = Box<dyn Fn() -> Box<dyn super::SceneProvider>>;
+
+    thread_local! {
+        static MAKE: RefCell<Option<Make>> = const { RefCell::new(None) };
+    }
+
+    /// Install a fixture provider for the current test thread: its kind is what `installed` reports and `provider` makes one
+    /// of it; `None` removes both.
+    pub fn install_provider(make: Option<(&'static str, Make)>) {
+        install(make.as_ref().map(|(kind, _)| *kind));
+        MAKE.with(|slot| *slot.borrow_mut() = make.map(|(_, make)| make));
+    }
+
+    pub fn made() -> Option<Box<dyn super::SceneProvider>> {
+        MAKE.with(|slot| slot.borrow().as_ref().map(|make| make()))
     }
 
     /// Install a fixture provider kind for the current test thread; `None` removes it.
