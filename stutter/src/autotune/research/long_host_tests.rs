@@ -406,6 +406,7 @@ mod scene {
             scene_sha256: "cd".repeat(32),
             route_markers: vec!["district".into(), "dock".into()],
             load_deadline_seconds: 120,
+            max_silence_seconds: 2_000,
         }
     }
 
@@ -514,6 +515,33 @@ mod scene {
             };
             assert_eq!(got, code);
         }
+    }
+
+    #[test]
+    fn more_observations_than_a_receipt_keeps_fail_the_attempt_instead_of_dropping_the_rest() {
+        struct Flood;
+        impl SceneProvider for Flood {
+            fn kind(&self) -> &str {
+                "fixture"
+            }
+            fn observe(&mut self, process: SessionProcess, now_ms: u64) -> Vec<SceneObservation> {
+                (0..=crate::autotune::research::scene_witness::MAX_OBSERVATIONS)
+                    .map(|_| SceneObservation {
+                        at_ms: now_ms,
+                        pid: process.pid,
+                        start_ticks: process.start_ticks,
+                        event: SceneEvent::Lost,
+                    })
+                    .collect()
+            }
+        }
+        let mut host = witnessed(vec![], vec![]);
+        host.scene = Some(Box::new(Flood));
+        host.launch(&slot(), &scened_context()).unwrap();
+        let Progress::Failed { code, .. } = host.poll() else {
+            panic!("an overflow fails the attempt");
+        };
+        assert_eq!(code, "LongSceneObservationsOverflow");
     }
 
     #[test]

@@ -28,6 +28,9 @@ pub struct SceneContract {
     pub route_markers: Vec<String>,
     /// The longest the scene may take to be reported loaded, in seconds from the session's start.
     pub load_deadline_seconds: u32,
+    /// The longest the provider may stay without reporting anything once the scene has loaded, in seconds; a witness that
+    /// falls silent for longer, or is silent at the end of the session, shows nothing about the time it did not see.
+    pub max_silence_seconds: u32,
 }
 
 impl SceneContract {
@@ -50,7 +53,13 @@ impl SceneContract {
             .len()
             == self.route_markers.len();
         let provider = !self.provider.is_empty() && self.provider.len() <= 64;
-        if hex && markers && distinct && provider && self.load_deadline_seconds > 0 {
+        if hex
+            && markers
+            && distinct
+            && provider
+            && self.load_deadline_seconds > 0
+            && self.max_silence_seconds > 0
+        {
             Ok(())
         } else {
             Err("BlockedInvalidSceneContract")
@@ -67,9 +76,19 @@ impl SceneContract {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SceneEvent {
-    Loaded { scene_sha256: String },
-    Marker { name: String },
-    Changed { scene_sha256: String },
+    Loaded {
+        scene_sha256: String,
+    },
+    Marker {
+        name: String,
+    },
+    Changed {
+        scene_sha256: String,
+    },
+    /// A heartbeat: the game is still in this scene.
+    Present {
+        scene_sha256: String,
+    },
     Lost,
 }
 
@@ -124,7 +143,9 @@ pub fn departed(contract: &SceneContract, seen: &[SceneObservation]) -> Option<&
     seen.iter()
         .find_map(|observation| match &observation.event {
             SceneEvent::Lost => Some("LongSceneLost"),
-            SceneEvent::Changed { scene_sha256 } if *scene_sha256 != contract.scene_sha256 => {
+            SceneEvent::Changed { scene_sha256 } | SceneEvent::Present { scene_sha256 }
+                if *scene_sha256 != contract.scene_sha256 =>
+            {
                 Some("LongSceneDrifted")
             }
             _ => None,
@@ -137,6 +158,19 @@ pub fn load_overdue(contract: &SceneContract, seen: &[SceneObservation], now_ms:
         .iter()
         .any(|observation| matches!(observation.event, SceneEvent::Loaded { .. }));
     !loaded && now_ms > u64::from(contract.load_deadline_seconds) * 1_000
+}
+
+/// Whether the provider has been silent for longer than the contract allows by `now_ms`, once the scene has loaded.
+pub fn silent_overdue(contract: &SceneContract, seen: &[SceneObservation], now_ms: u64) -> bool {
+    let loaded = seen
+        .iter()
+        .any(|observation| matches!(observation.event, SceneEvent::Loaded { .. }));
+    let last = seen
+        .iter()
+        .map(|observation| observation.at_ms)
+        .max()
+        .unwrap_or(0);
+    loaded && now_ms.saturating_sub(last) > u64::from(contract.max_silence_seconds) * 1_000
 }
 
 /// Whether a receipt shows the game in `process` loaded the contract's scene, passed its route in order and stayed there
@@ -188,7 +222,7 @@ pub fn verify(
                 }
                 markers.push(name.as_str());
             }
-            SceneEvent::Changed { .. } | SceneEvent::Lost => {}
+            SceneEvent::Changed { .. } | SceneEvent::Present { .. } | SceneEvent::Lost => {}
         }
     }
     let Some(loaded_at) = loaded_at else {
@@ -205,6 +239,23 @@ pub fn verify(
             .collect::<Vec<_>>()
     {
         return Err("LongSceneRouteNotProgressed");
+    }
+    // Continuity: from the load to the end of the session no stretch longer than the frozen bound passed unobserved,
+    // and the witness was still reporting at the end.
+    let bound = u64::from(contract.max_silence_seconds) * 1_000;
+    let mut previous = loaded_at;
+    for observation in receipt
+        .observations
+        .iter()
+        .filter(|seen| seen.at_ms >= loaded_at)
+    {
+        if observation.at_ms - previous > bound {
+            return Err("LongSceneWitnessSilent");
+        }
+        previous = observation.at_ms;
+    }
+    if session_ms.saturating_sub(previous) > bound {
+        return Err("LongSceneWitnessSilent");
     }
     if session_ms.saturating_sub(loaded_at) * 100 < session_ms * MIN_EXPOSURE_PERCENT {
         return Err("LongSceneExposureNotComparable");

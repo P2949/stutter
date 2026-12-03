@@ -14,6 +14,7 @@ fn contract() -> SceneContract {
         scene_sha256: "cd".repeat(32),
         route_markers: vec!["district".into(), "dock".into(), "tower".into()],
         load_deadline_seconds: 120,
+        max_silence_seconds: 600,
     }
 }
 
@@ -218,4 +219,47 @@ fn the_funnel_admits_a_long_study_only_for_a_frozen_contract_and_a_matching_inst
         blocked
     );
     install(None);
+}
+
+#[test]
+fn a_witness_that_falls_silent_or_is_silent_at_the_end_shows_nothing_of_that_time() {
+    // The last report is the final marker at 1_200 s; a session of 1_900 s ends 700 s later, past the 600 s bound.
+    assert_eq!(
+        verify(&receipt(), &contract(), process(), 1_900_000),
+        Err("LongSceneWitnessSilent")
+    );
+    // A heartbeat keeps the witness continuous to the end.
+    let mut kept = receipt();
+    kept.observations.push(seen(
+        1_800_000,
+        SceneEvent::Present {
+            scene_sha256: contract().scene_sha256,
+        },
+    ));
+    assert_eq!(verify(&kept, &contract(), process(), 1_900_000), Ok(()));
+    // A gap inside the session is as bad as one at its end.
+    let mut gap = receipt();
+    gap.observations[2].at_ms = 1_000_000;
+    gap.observations[3].at_ms = 1_100_000;
+    assert_eq!(refused(&gap), "LongSceneWitnessSilent");
+    // A heartbeat from another scene is a drift.
+    let mut drift = receipt();
+    drift.observations.push(seen(
+        1_300_000,
+        SceneEvent::Present {
+            scene_sha256: "ee".repeat(32),
+        },
+    ));
+    assert_eq!(refused(&drift), "LongSceneDrifted");
+    assert!(silent_overdue(
+        &contract(),
+        &receipt().observations,
+        1_900_000
+    ));
+    assert!(!silent_overdue(
+        &contract(),
+        &receipt().observations,
+        1_500_000
+    ));
+    assert!(!silent_overdue(&contract(), &[], 1_900_000));
 }

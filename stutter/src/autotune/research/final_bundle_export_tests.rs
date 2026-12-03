@@ -42,11 +42,7 @@ fn a_copy_replaces_secrets_and_identities_by_key_and_verifies() {
         "boot_id": "0f3c", "session_id": "s-1", "argv": ["steam", "-x"], "rollback_token": { "k": "v" },
         "tokens": 0, "path": "/home/playerone/a/b.txt", "sha256": "ab12", "pid": 4321, "uid": 1000, "frames": 4321
     });
-    let files = vec![
-        ("report.json", serde_json::to_vec(&report).unwrap()),
-        ("campaign-summary.md", b"on gamingbox".to_vec()),
-        ("manifest-and-hashes.txt", b"unredacted".to_vec()),
-    ];
+    let files = [("report.json", serde_json::to_vec(&report).unwrap())];
     // The redaction by key is judged on its own; the schema of report.json is judged in the other tests.
     let redacted: serde_json::Value =
         serde_json::from_slice(&redacted("report.json", &files[0].1, &local()).unwrap()).unwrap();

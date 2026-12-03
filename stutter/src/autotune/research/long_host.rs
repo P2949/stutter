@@ -80,12 +80,21 @@ impl<H: AttemptHost, D: LongSessionDriver> LongAttemptHost<H, D> {
         };
         let now_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
         let room = super::scene_witness::MAX_OBSERVATIONS.saturating_sub(self.scene_seen.len());
-        self.scene_seen
-            .extend(provider.observe(process, now_ms).into_iter().take(room));
-        super::scene_witness::departed(contract, &self.scene_seen).or_else(|| {
-            super::scene_witness::load_overdue(contract, &self.scene_seen, now_ms)
-                .then_some("LongSceneLoadTimeout")
-        })
+        let seen = provider.observe(process, now_ms);
+        // More than the receipt can keep is a failure to witness, never a silent drop of what came after.
+        if seen.len() > room {
+            return Some("LongSceneObservationsOverflow");
+        }
+        self.scene_seen.extend(seen);
+        super::scene_witness::departed(contract, &self.scene_seen)
+            .or_else(|| {
+                super::scene_witness::load_overdue(contract, &self.scene_seen, now_ms)
+                    .then_some("LongSceneLoadTimeout")
+            })
+            .or_else(|| {
+                super::scene_witness::silent_overdue(contract, &self.scene_seen, now_ms)
+                    .then_some("LongSceneWitnessSilent")
+            })
     }
 
     /// An attempt of a child study on the long profile: it carries the authorized unit and runs under
