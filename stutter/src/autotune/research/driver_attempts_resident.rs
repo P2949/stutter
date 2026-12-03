@@ -321,6 +321,8 @@ impl DriverStudyAttempts {
         else {
             return;
         };
+        let replacement = super::super::feature_proof::replacement_build(factor)
+            .map(|build| self.host.tool_file_sha256(build));
         let builds = super::super::feature_proof::tool_builds(factor).map(|(on, off)| {
             (
                 self.host.tool_file_sha256(on),
@@ -343,6 +345,8 @@ impl DriverStudyAttempts {
         if let Some((on, off)) = builds {
             seen.2.tool_on_sha256 = on;
             seen.2.tool_off_sha256 = off;
+        } else if let Some(build) = replacement {
+            seen.2.tool_on_sha256 = build;
         }
         seen.3 = now;
     }
@@ -359,6 +363,9 @@ impl DriverStudyAttempts {
     /// Observe the attested game process of the running attempt: the runtime's interval and GPU events are counted
     /// against it from here on.
     pub(super) fn arm_resident(&mut self, now: u64) {
+        if !self.host.scene_admits() {
+            return;
+        }
         let Some(target) = self.host.game_process() else {
             return;
         };

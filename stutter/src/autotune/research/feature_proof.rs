@@ -35,6 +35,14 @@ pub enum Backend {
         on: &'static str,
         off: &'static str,
     },
+    /// A file of one name the tool ships as its replacement of something the game brings itself (path relative to the tool
+    /// directory): the factor is shown only by the process mapping a file with the content of the tool's own copy, and a
+    /// mapped file of that name with other content is the game's native one, not the replacement. A tool that ships no
+    /// such file has nothing to compare, and its study is refused as `FeatureProofToolBuildsUnknown`.
+    Replacement {
+        basename: &'static str,
+        build: &'static str,
+    },
 }
 
 /// The tool-relative paths of the two builds a `Content` backend compares (on, off).
@@ -45,10 +53,19 @@ pub fn tool_builds(factor: ResearchFactor) -> Option<(&'static str, &'static str
     }
 }
 
+/// The tool-relative path of the replacement a `Replacement` backend compares.
+pub fn replacement_build(factor: ResearchFactor) -> Option<&'static str> {
+    match backend(factor) {
+        Some(Backend::Replacement { build, .. }) => Some(build),
+        _ => None,
+    }
+}
+
 /// Base names whose mapped files are hashed (those a `Content` backend compares).
 pub fn watched(factor: ResearchFactor) -> Vec<&'static str> {
     match backend(factor) {
         Some(Backend::Content { basename, .. }) => vec![basename],
+        Some(Backend::Replacement { basename, .. }) => vec![basename],
         // A library the factor loads is hashed too, so the version actually loaded is on record (a fallback build is a
         // different identity); the proof stands on its presence, the hash is the evidence beside it.
         Some(Backend::Module(name)) if name.ends_with(".dll") => vec![name],
@@ -86,7 +103,10 @@ pub fn backend(factor: ResearchFactor) -> Option<Backend> {
         // The NT synchronisation primitives are served by the ntsync device the Wine process holds open.
         ResearchFactor::NtSync => Some(Backend::Device("/dev/ntsync")),
         // The FSR4 runtime library the factor replaces the upscaler with.
-        ResearchFactor::Fsr4 => Some(Backend::Module("amdxcffx64.dll")),
+        ResearchFactor::Fsr4 => Some(Backend::Replacement {
+            basename: "amdxcffx64.dll",
+            build: "contrib/amdxcffx64.dll",
+        }),
         // The game runs inside gamescope's session.
         ResearchFactor::Gamescope => Some(Backend::Ancestor("gamescope")),
         // `PROTON_USE_PIPEWIRE=0` drops the pipewire driver and sets `WINE_AUDIO_DRIVER=pulse,alsa`: the pulse driver the
@@ -147,6 +167,13 @@ impl Witness {
                 self.tool_on_sha256.as_deref(),
                 self.tool_off_sha256.as_deref(),
             ),
+            Backend::Replacement { basename, .. } => {
+                self.tool_on_sha256.as_deref().is_some_and(|build| {
+                    self.mapped
+                        .get(basename)
+                        .is_some_and(|hashes| hashes.contains(build))
+                })
+            }
         }
     }
 }
@@ -309,6 +336,7 @@ pub fn verify(
     }
     let (mut on, mut off) = (0usize, 0usize);
     let mut tool_hashes: Option<(&str, &str)> = None;
+    let mut replacement: Option<&str> = None;
     for entry in &record.attempts {
         let process = processes
             .iter()
@@ -322,6 +350,15 @@ pub fn verify(
         }
         if treatments.get(entry.slot as usize) != Some(&entry.treatment) {
             return Err("FeatureProofTreatmentMismatch");
+        }
+        if let Backend::Replacement { .. } = backend {
+            // The tool's own copy must be known and the same on every attempt.
+            let Some(build) = entry.witness.tool_on_sha256.as_deref() else {
+                return Err("FeatureProofToolBuildsUnknown");
+            };
+            if *replacement.get_or_insert(build) != build {
+                return Err("FeatureProofToolBuildsUnknown");
+            }
         }
         if let Backend::Content { basename, .. } = backend {
             // The two builds must be known and distinct, the same on every attempt, and the process must show the

@@ -557,4 +557,21 @@ mod scene {
         };
         assert_eq!(code, "LongSceneNeverWitnessed");
     }
+
+    #[test]
+    fn nothing_is_admitted_before_the_scene_is_confirmed_and_nothing_after_it_is_lost() {
+        let mut host = witnessed(vec![marker("district"), loaded(), SceneEvent::Lost], vec![]);
+        assert!(
+            host.scene_admits(),
+            "no unit in flight: the inner host decides"
+        );
+        host.launch(&slot(), &scened_context()).unwrap();
+        assert!(!host.scene_admits(), "launched, not yet seen");
+        host.poll();
+        assert!(!host.scene_admits(), "a marker is not the scene");
+        host.poll();
+        assert!(host.scene_admits(), "loaded");
+        host.poll();
+        assert!(!host.scene_admits(), "lost");
+    }
 }

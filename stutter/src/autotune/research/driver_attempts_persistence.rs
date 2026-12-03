@@ -37,7 +37,14 @@ impl DriverStudyAttempts {
         }
         // In a treatment study the action may be applied only while an attempt treated On runs; this
         // is set after arming, which starts from permitting.
-        if self.treatment_study {
+        let admitted = self.host.scene_admits();
+        if !admitted {
+            // A scene that is not confirmed, or is gone, admits no action: the gate permits nothing further and what it
+            // already holds is restored by the ordinary settlement.
+            if let Ok(mut gate) = gate.lock() {
+                gate.set_attempt_on(false);
+            }
+        } else if self.treatment_study {
             let on = self.host.attempt_treatment() == Some(super::super::Treatment::On);
             // In a pressure control the action may be applied only while the campaign's load runs.
             let on = on
@@ -45,6 +52,8 @@ impl DriverStudyAttempts {
             if let Ok(mut gate) = gate.lock() {
                 gate.set_attempt_on(on);
             }
+        } else if let Ok(mut gate) = gate.lock() {
+            gate.set_attempt_on(true);
         }
     }
     /// Replace how a game process's witness is read.

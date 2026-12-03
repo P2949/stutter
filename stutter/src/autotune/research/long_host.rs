@@ -210,6 +210,23 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
     fn game_process(&mut self) -> Option<ChildTarget> {
         self.inner.game_process()
     }
+    fn scene_admits(&mut self) -> bool {
+        let Some(contract) = self
+            .session
+            .as_ref()
+            .and_then(|(unit, _)| unit.scene.as_ref())
+        else {
+            return self.inner.scene_admits();
+        };
+        let loaded = self
+            .scene_seen
+            .iter()
+            .any(|seen| matches!(seen.event, super::scene_witness::SceneEvent::Loaded { .. }));
+        loaded
+            && self.settling.is_none()
+            && super::scene_witness::departed(contract, &self.scene_seen).is_none()
+            && self.inner.scene_admits()
+    }
     fn safe_window(&mut self) -> bool {
         self.inner.safe_window()
     }

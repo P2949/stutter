@@ -43,6 +43,11 @@ pub trait AttemptHost {
     fn game_process(&mut self) -> Option<super::super::action_child::ChildTarget> {
         None
     }
+    /// Whether the scene the running work unit froze, if it froze one, is confirmed now: loaded, not lost or drifted, and
+    /// still witnessed. No action is applied and no measurement window opens before it is, and neither continues after.
+    fn scene_admits(&mut self) -> bool {
+        true
+    }
     /// What the running game has mapped, bound to the arm's installation, when it can be read.
     fn runtime_witness(&mut self) -> Option<super::super::loaded_runtime::RuntimeWitness> {
         None

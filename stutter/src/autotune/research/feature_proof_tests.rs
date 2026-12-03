@@ -397,3 +397,62 @@ fn the_difference_between_treatments_lists_only_what_every_attempt_of_one_and_no
     assert_eq!(mapped_difference(&one_sided), None);
     assert_eq!(mapped_difference(&json!({})), None);
 }
+
+fn replacement_record(edit: impl FnOnce(&mut Value)) -> Vec<u8> {
+    let (tool, native) = ("a".repeat(64), "b".repeat(64));
+    let attempts: Vec<Value> = schedule()
+        .iter()
+        .enumerate()
+        .map(|(slot, treatment)| {
+            // On maps the tool's replacement; Off maps the game's own file of the same name.
+            let mapped = if *treatment == Treatment::On { &tool } else { &native };
+            json!({
+                "slot": slot, "treatment": treatment, "pid": 100 + slot, "start_ticks": 50 + slot, "uid": 1000,
+                "witness": {
+                    "modules": ["amdxcffx64.dll"], "devices": [], "ancestors": [], "complete": true,
+                    "mapped": { "amdxcffx64.dll": [mapped] }, "tool_on_sha256": tool,
+                },
+            })
+        })
+        .collect();
+    let mut value = json!({ "schema": 1, "factor": "fsr4", "attempts": attempts });
+    edit(&mut value);
+    serde_json::to_vec(&value).unwrap()
+}
+
+#[test]
+fn a_replacement_is_shown_by_the_tools_own_copy_and_not_by_a_native_file_of_the_same_name() {
+    let check = |bytes: &[u8]| verify(bytes, ResearchFactor::Fsr4, &schedule(), &processes());
+    assert_eq!(check(&replacement_record(|_| {})), Ok(()));
+    // An On attempt that mapped a file of that name with other content, as the native library is, shows no replacement.
+    assert_eq!(
+        check(&replacement_record(|v| {
+            v["attempts"][1]["witness"]["mapped"] = json!({ "amdxcffx64.dll": ["c".repeat(64)] })
+        })),
+        Err("FeatureBackendAbsentWhereOn")
+    );
+    // An Off attempt that mapped the tool's copy is not the baseline.
+    assert_eq!(
+        check(&replacement_record(|v| {
+            v["attempts"][0]["witness"]["mapped"] = json!({ "amdxcffx64.dll": ["a".repeat(64)] })
+        })),
+        Err("FeatureBackendPresentWhereOff")
+    );
+    // A tool that ships no such file has no copy to compare: the study is refused, not guessed.
+    assert_eq!(
+        check(&replacement_record(|v| {
+            v["attempts"][2]["witness"]
+                .as_object_mut()
+                .unwrap()
+                .remove("tool_on_sha256");
+        })),
+        Err("FeatureProofToolBuildsUnknown")
+    );
+    // A tool whose copy differs between attempts is not one tool.
+    assert_eq!(
+        check(&replacement_record(|v| {
+            v["attempts"][2]["witness"]["tool_on_sha256"] = json!("d".repeat(64))
+        })),
+        Err("FeatureProofToolBuildsUnknown")
+    );
+}
