@@ -997,3 +997,9 @@ code, the rev and the binary hash must be redone. To finish: commit this change 
   `mo2_22380_proton_redirector`. Valve Stable (`Proton 11.0`) and Experimental are in `steamapps/common`; GE, CachyOS and EM
   are not installed, so their DLL paths (fork-FSR) are not observable here.
 - NixOS repository: its `AGENTS.md` says not to commit unless asked, and `scripts/validate` reads a committed `HEAD`.
+
+Pin refreshed to the code of `a3edd50d2c15…` (the export checks changed code after the first pin): `flake.nix` rev
+`a3edd50d2c153656e71ae3b86f755afc9e06d956`, binary SHA-256 `1a96bc8763744132143056e9d941daa2489e21b5ec6b2561e5784e06d1abe14a`
+(store path `/nix/store/hk839hfbm4l4nqqsi0sf1gmnfvw3p7jz-stutter`), the configuration still evaluates, and everything else
+about the section above (uncommitted, unvalidated, not built, not activated) is unchanged. Any later Stutter commit that
+changes code needs the rev and hash redone; ledger-only commits do not.
