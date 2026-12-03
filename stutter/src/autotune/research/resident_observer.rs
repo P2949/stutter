@@ -684,3 +684,7 @@ use guard_events::GuardEvent;
 #[cfg(test)]
 #[path = "resident_observer_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "resident_stress_tests.rs"]
+mod stress_tests;

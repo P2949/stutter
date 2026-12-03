@@ -15,6 +15,9 @@ pub const MAX_OBSERVATIONS: usize = 4_096;
 const MAX_MARKERS: usize = 64;
 /// Share of the session that must lie after the scene was loaded, so the measured exposure is the scene's.
 const MIN_EXPOSURE_PERCENT: u64 = 90;
+/// The shortest measured stretch, after the scene was confirmed, that stands for a long work unit: what came before the load
+/// is setup and navigation, budgeted apart, and never part of the twenty minutes.
+const MIN_MEASURED_MS: u64 = 20 * 60 * 1_000;
 
 /// What the work unit freezes about the scene.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -259,6 +262,9 @@ pub fn verify(
     }
     if session_ms.saturating_sub(loaded_at) * 100 < session_ms * MIN_EXPOSURE_PERCENT {
         return Err("LongSceneExposureNotComparable");
+    }
+    if session_ms.saturating_sub(loaded_at) < MIN_MEASURED_MS {
+        return Err("LongSceneMeasurementShorterThanQualified");
     }
     Ok(())
 }

@@ -263,3 +263,18 @@ fn a_witness_that_falls_silent_or_is_silent_at_the_end_shows_nothing_of_that_tim
     ));
     assert!(!silent_overdue(&contract(), &[], 1_900_000));
 }
+
+#[test]
+fn setup_before_the_load_is_not_part_of_the_qualified_measurement() {
+    // Loaded 110 s in, of a 1_250 s session: 90 % of it is after the load, yet only 1_140 s were measured in the scene.
+    let mut late = receipt();
+    late.observations[0].at_ms = 110_000;
+    assert_eq!(
+        verify(&late, &contract(), process(), 1_250_000),
+        Err("LongSceneMeasurementShorterThanQualified")
+    );
+    assert_eq!(
+        verify(&receipt(), &contract(), process(), SESSION_MS),
+        Ok(())
+    );
+}
