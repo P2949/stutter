@@ -274,10 +274,23 @@ fn the_definition_a_unit_must_carry_binds_the_route_the_script_and_the_save_as_i
     // The program that plays it is part of the definition too.
     let helper =
         stutter_core::hash::sha256_hex(&std::fs::read(std::env::current_exe().unwrap()).unwrap());
-    let expected = stutter_core::hash::sha256_hex(
+    let bound = stutter_core::hash::sha256_hex(
         format!("stutter-long-helper-v1\nbase:{session}\nhelper:{helper}\n").as_bytes(),
     );
+    // And where it is delivered: the socket, the helper program and the live session its seat must not be.
+    let destination = loaded.input.destination_sha256().unwrap();
+    let expected = stutter_core::hash::sha256_hex(
+        format!("stutter-long-destination-v1\nbase:{bound}\ndest:{destination}\n").as_bytes(),
+    );
     assert_eq!(unit.definition_sha256, expected);
+    // The same route through another socket is another session.
+    let other = rig.config(|value| {
+        value["helper_socket"] = serde_json::json!(rig.dir.path().join("other.sock"))
+    });
+    assert_ne!(
+        unit_for(&driver_on(&other, &clock)).definition_sha256,
+        unit.definition_sha256
+    );
     assert_eq!(driver.start(&unit), Ok(()));
     // The save changed after the unit was authorized: it is another session, and it does not start.
     std::fs::write(rig.save().join("manual.dat"), b"another save").unwrap();

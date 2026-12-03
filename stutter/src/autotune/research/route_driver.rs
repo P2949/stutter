@@ -39,6 +39,11 @@ pub trait RouteInput: Send {
     fn helper_sha256(&self) -> Result<Option<String>, &'static str> {
         Ok(None)
     }
+    /// Where the session is delivered and what delivers it, bound into the definition so that the same route played through
+    /// another socket, program or seat is not the unit's session. `None` for an input with no destination of its own.
+    fn destination_sha256(&self) -> Option<String> {
+        None
+    }
     fn begin_phase(&mut self, phase: &str) -> Result<(), &'static str>;
     /// Time has passed inside the current phase: send whatever that phase scheduled by now.
     fn tick(&mut self, _elapsed_ms: u64) -> Result<(), &'static str> {
@@ -162,10 +167,17 @@ impl<I: RouteInput> RouteDriver<I> {
                 &save_identity::save_identity_sha256(dir)?,
             ),
         };
-        Ok(match self.input.helper_sha256()? {
+        let bound = match self.input.helper_sha256()? {
             None => base,
             Some(helper) => stutter_core::hash::sha256_hex(
                 format!("stutter-long-helper-v1\nbase:{base}\nhelper:{helper}\n").as_bytes(),
+            ),
+        };
+        Ok(match self.input.destination_sha256() {
+            None => bound,
+            Some(destination) => stutter_core::hash::sha256_hex(
+                format!("stutter-long-destination-v1\nbase:{bound}\ndest:{destination}\n")
+                    .as_bytes(),
             ),
         })
     }

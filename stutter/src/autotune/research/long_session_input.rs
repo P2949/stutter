@@ -486,6 +486,21 @@ impl RouteInput for SessionInput {
         self.helper_digest.clone().map(Some)
     }
 
+    fn destination_sha256(&self) -> Option<String> {
+        // The socket the helper listens on, the program it is, and the live session its seat must not be.
+        Some(stutter_core::hash::sha256_hex(
+            format!(
+                "socket:{}\nhelper:{}\nlive:{}|{}|{}\n",
+                self.helper_socket.display(),
+                self.helper_executable.display(),
+                self.live.wayland_display,
+                self.live.x_display,
+                self.live.session_id,
+            )
+            .as_bytes(),
+        ))
+    }
+
     fn prepare(&mut self) -> Result<(), &'static str> {
         self.session
             .as_mut()
