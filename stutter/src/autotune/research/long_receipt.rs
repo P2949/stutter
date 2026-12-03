@@ -39,6 +39,10 @@ pub struct InputReceipt {
     pub helper_sha256: String,
     pub display: String,
     pub acknowledged: u32,
+    /// The chain over every acknowledged transition in order, each the helper's own answer for the exact key and state it
+    /// injected; what the route sent must chain to the same value.
+    #[serde(default)]
+    pub transcript_sha256: String,
     /// When each of the first transitions was acknowledged, in milliseconds on the monotonic clock since the helper was
     /// connected.
     pub acknowledged_at_ms: Vec<u64>,
@@ -250,6 +254,11 @@ pub fn verify(
     if input.helper_pid == 0
         || input.helper_start_ticks == 0
         || input.helper_sha256.len() != 64
+        || input.transcript_sha256.len() != 64
+        || !input
+            .transcript_sha256
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         || input.display.is_empty()
         || input.acknowledged == 0
         || input.phase_acknowledged.len() != record.phases.len()
@@ -303,6 +312,7 @@ pub(crate) fn fixture_input(phases: u32) -> InputReceipt {
         helper_sha256: "e".repeat(64),
         display: ":99".into(),
         acknowledged: phases,
+        transcript_sha256: "f".repeat(64),
         acknowledged_at_ms: (0..u64::from(phases)).collect(),
         phase_acknowledged: (1..=phases).collect(),
     }

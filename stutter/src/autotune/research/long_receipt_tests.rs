@@ -215,6 +215,7 @@ fn a_helpers_receipt_must_place_its_acknowledgements_in_the_phases() {
             helper_start_ticks: 9,
             helper_sha256: "a".repeat(64),
             display: "wayland-77".into(),
+            transcript_sha256: "e".repeat(64),
             acknowledged: 2,
             acknowledged_at_ms: vec![
                 r.phases[0].observed_ms[0] + 1_000,

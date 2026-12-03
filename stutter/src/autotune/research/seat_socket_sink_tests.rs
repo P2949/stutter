@@ -96,7 +96,7 @@ fn a_route_reaches_the_helper_only_through_an_attested_seat_whole_and_a_dead_hel
         while helper.read_exact(&mut record).is_ok() {
             received.extend_from_slice(&record);
             count += 1;
-            if helper.write_all(&ack(count)).is_err() {
+            if helper.write_all(&ack_of(count, &record)).is_err() {
                 break;
             }
         }
@@ -208,10 +208,10 @@ fn a_wrong_or_stale_acknowledgement_terminates_the_connection() {
     let helper = std::thread::spawn(move || {
         let mut record = [0u8; 2 * EVENT_BYTES];
         helper.read_exact(&mut record).unwrap();
-        helper.write_all(&ack(1)).unwrap();
+        helper.write_all(&ack_of(1, &record)).unwrap();
         helper.read_exact(&mut record).unwrap();
         // The first acknowledgement again, as a stale one would read.
-        helper.write_all(&ack(1)).unwrap();
+        helper.write_all(&ack_of(1, &record)).unwrap();
         let mut rest = Vec::new();
         let _ = helper.read_to_end(&mut rest);
         rest
@@ -268,7 +268,7 @@ fn one_deadline_covers_every_acknowledgement_of_a_write() {
         helper.read_exact(&mut record).unwrap();
         for count in 1..=2 {
             std::thread::sleep(std::time::Duration::from_millis(1_400));
-            if helper.write_all(&ack(count)).is_err() {
+            if helper.write_all(&ack_of(count, &record)).is_err() {
                 break;
             }
         }
@@ -279,4 +279,44 @@ fn one_deadline_covers_every_acknowledgement_of_a_write() {
     assert_eq!(sink.write(&two), Err("SinkDeliveryUnacknowledged"));
     assert!(began.elapsed() < std::time::Duration::from_millis(2_600));
     helper.join().unwrap();
+}
+
+/// The helper must answer for the exact transition sent: the right number with another key, or the other state, is a
+/// substitution and ends the connection, and what was acknowledged chains to the transcript the receipt carries.
+#[test]
+fn an_acknowledgement_names_the_exact_key_and_state_and_the_receipt_chains_them() {
+    use crate::autotune::research::scripted_input::encode_key;
+    for (key, down) in [(Key::E, true), (Key::W, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, listener) = socket(&dir, 0o600);
+        let mut sink =
+            SeatSocketSink::connect(&path, crate::syscall::geteuid(), "wayland-77").unwrap();
+        let (mut helper, _) = listener.accept().unwrap();
+        let thread = std::thread::spawn(move || {
+            let mut record = [0u8; 2 * EVENT_BYTES];
+            helper.read_exact(&mut record).unwrap();
+            helper.write_all(&ack(1, key, down)).unwrap();
+        });
+        assert_eq!(
+            sink.write(&encode_key(Key::W, true)),
+            Err("SinkDeliveryUnacknowledged")
+        );
+        thread.join().unwrap();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (path, listener) = socket(&dir, 0o600);
+    let mut sink = SeatSocketSink::connect(&path, crate::syscall::geteuid(), "wayland-77").unwrap();
+    let (mut helper, _) = listener.accept().unwrap();
+    let thread = std::thread::spawn(move || {
+        let mut record = [0u8; 2 * EVENT_BYTES];
+        for count in 1..=2 {
+            helper.read_exact(&mut record).unwrap();
+            helper.write_all(&ack_of(count, &record)).unwrap();
+        }
+    });
+    assert_eq!(sink.write(&encode_key(Key::W, true)), Ok(()));
+    assert_eq!(sink.write(&encode_key(Key::W, false)), Ok(()));
+    thread.join().unwrap();
+    let expected = chain(&chain("", 1, Key::W, true), 2, Key::W, false);
+    assert_eq!(sink.transcript, expected);
 }

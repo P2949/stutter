@@ -28,13 +28,52 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 /// delivery.
 const ACK: u8 = 0x06;
 
-/// An acknowledgement: `ACK`, then the number of the transition on this connection, counting from one.
-pub const ACK_BYTES: usize = 5;
+/// An acknowledgement: `ACK`, the number of the transition on this connection (counting from one), then a digest of that
+/// very transition, the key and the state the helper injected. A bare sequence only said that something was injected; the
+/// digest says what, so a helper that injected another key or state, or answered for a transition it did not make, does not
+/// match the transition the sender sent.
+pub const ACK_BYTES: usize = 13;
 
-/// The acknowledgement of the connection's `sequence`th transition.
-pub fn ack(sequence: u32) -> [u8; ACK_BYTES] {
-    let [a, b, c, d] = sequence.to_le_bytes();
-    [ACK, a, b, c, d]
+const DIGEST_BYTES: usize = 8;
+
+/// The digest of the connection's `sequence`th transition: which key, pressed or released.
+fn transition_digest(sequence: u32, key: super::Key, down: bool) -> [u8; DIGEST_BYTES] {
+    let mut bytes = b"stutter-seat-ack-v2".to_vec();
+    bytes.extend_from_slice(&sequence.to_le_bytes());
+    bytes.extend_from_slice(&key.code().to_le_bytes());
+    bytes.push(u8::from(down));
+    let hex = stutter_core::hash::sha256_hex(&bytes);
+    let mut out = [0u8; DIGEST_BYTES];
+    for (at, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[2 * at..2 * at + 2], 16).unwrap_or(0);
+    }
+    out
+}
+
+/// The acknowledgement of the connection's `sequence`th transition, which was `key` pressed (`down`) or released.
+pub fn ack(sequence: u32, key: super::Key, down: bool) -> [u8; ACK_BYTES] {
+    let mut out = [0u8; ACK_BYTES];
+    out[0] = ACK;
+    out[1..5].copy_from_slice(&sequence.to_le_bytes());
+    out[5..].copy_from_slice(&transition_digest(sequence, key, down));
+    out
+}
+
+/// The acknowledgement a helper owes for the transition in `record` (one key event and its report), for fixtures.
+#[cfg(test)]
+pub fn ack_of(sequence: u32, record: &[u8]) -> [u8; ACK_BYTES] {
+    let (key, down) = decode(record).unwrap()[0];
+    ack(sequence, key, down)
+}
+
+/// The running digest over every transition acknowledged on a connection, in order: each is chained to everything before
+/// it, so a substituted, dropped, repeated or reordered transition changes the end of it.
+pub fn chain(previous: &str, sequence: u32, key: super::Key, down: bool) -> String {
+    let mut bytes = previous.as_bytes().to_vec();
+    bytes.extend_from_slice(&sequence.to_le_bytes());
+    bytes.extend_from_slice(&key.code().to_le_bytes());
+    bytes.push(u8::from(down));
+    stutter_core::hash::sha256_hex(&bytes)
 }
 
 /// Events carried to the helper in the isolated session.
@@ -49,6 +88,8 @@ pub struct SeatSocketSink {
     helper: Option<(u32, u64, String)>,
     connected: std::time::Instant,
     acknowledged_at_ms: Vec<u64>,
+    /// The chain over every transition acknowledged so far.
+    transcript: String,
 }
 
 impl SeatSocketSink {
@@ -86,6 +127,7 @@ impl SeatSocketSink {
             helper: None,
             connected: std::time::Instant::now(),
             acknowledged_at_ms: Vec::new(),
+            transcript: String::new(),
         })
     }
 }
@@ -110,6 +152,7 @@ impl EventSink for SeatSocketSink {
                 display: self.display.clone(),
                 acknowledged: self.sent,
                 acknowledged_at_ms: self.acknowledged_at_ms.clone(),
+                transcript_sha256: self.transcript.clone(),
                 phase_acknowledged: Vec::new(),
             },
         ))
@@ -142,7 +185,8 @@ impl SeatSocketSink {
         // One acknowledgement per key transition (a key event and its report): the helper says it injected each.
         // One deadline covers them all, so a slow helper cannot hold the route for a timeout per transition.
         let deadline = std::time::Instant::now() + WRITE_TIMEOUT;
-        for _ in 0..events.len() / (2 * EVENT_BYTES) {
+        let transitions = decode(events)?;
+        for (key, down) in transitions {
             self.sent = self.sent.checked_add(1).ok_or("SinkWriteFailed")?;
             let mut answer = [0u8; ACK_BYTES];
             let remaining = deadline
@@ -154,9 +198,12 @@ impl SeatSocketSink {
                 .map_err(|_| "SinkDeliveryUnacknowledged")?;
             std::io::Read::read_exact(&mut self.stream, &mut answer)
                 .map_err(|_| "SinkDeliveryUnacknowledged")?;
-            if answer != ack(self.sent) {
+            // The helper must answer for exactly the transition sent, under its number: another key, another state or a
+            // stale number is not an acknowledgement of this one.
+            if answer != ack(self.sent, key, down) {
                 return Err("SinkDeliveryUnacknowledged");
             }
+            self.transcript = chain(&self.transcript, self.sent, key, down);
             if self.acknowledged_at_ms.len()
                 < crate::autotune::research::long_receipt::MAX_ACK_TIMES
             {

@@ -127,7 +127,7 @@ impl<I: Injector> SeatHelper<I> {
                 // Acknowledged only after the transition was injected, under its number on this connection.
                 let sequence = u32::try_from(injected).unwrap_or(u32::MAX);
                 if acks
-                    .write_all(&ack(sequence))
+                    .write_all(&ack(sequence, key, down))
                     .and_then(|()| acks.flush())
                     .is_err()
                 {

@@ -30,6 +30,8 @@ pub struct LongAttemptHost<H: AttemptHost, D: LongSessionDriver> {
     /// What witnesses the scene the unit froze, and what it has seen of this session so far.
     scene: Option<Box<dyn SceneProvider>>,
     scene_seen: Vec<SceneObservation>,
+    /// The scene was lost, drifted, went silent or overflowed in this session: nothing is admitted again until the next launch.
+    scene_gone: bool,
     began: Option<std::time::Instant>,
 }
 
@@ -53,6 +55,7 @@ impl<H: AttemptHost, D: LongSessionDriver> LongAttemptHost<H, D> {
             settling: None,
             scene: None,
             scene_seen: Vec::new(),
+            scene_gone: false,
             began: None,
         }
     }
@@ -211,6 +214,9 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
         self.inner.game_process()
     }
     fn scene_admits(&mut self) -> bool {
+        if self.scene_gone {
+            return false;
+        }
         let Some(contract) = self
             .session
             .as_ref()
@@ -280,6 +286,7 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
             }
             self.session = Some((unit, window));
             self.scene_seen.clear();
+            self.scene_gone = false;
             self.began = Some(std::time::Instant::now());
         }
         Ok(())
@@ -306,6 +313,7 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
         });
         self.driver.observe_process(sighted);
         if let Some(code) = self.watch_scene(&unit, sighted) {
+            self.scene_gone = true;
             return self.begin_settling(Outcome::Fail(FailureClass::Incompatible, code.into()));
         }
         match self.driver.poll() {

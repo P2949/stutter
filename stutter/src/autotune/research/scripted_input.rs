@@ -127,6 +127,9 @@ pub struct ScriptedInput<S: EventSink> {
     /// The running phase's script index and how many of its steps were already sent.
     running: Option<(usize, usize)>,
     held: Vec<Key>,
+    /// What this input itself sent, by number and chained as the helper's acknowledgements are: the two must agree.
+    sent: u32,
+    transcript: String,
 }
 
 impl<S: EventSink> ScriptedInput<S> {
@@ -136,11 +139,19 @@ impl<S: EventSink> ScriptedInput<S> {
             scripts,
             running: None,
             held: Vec::new(),
+            sent: 0,
+            transcript: String::new(),
         }
+    }
+
+    fn sent_one(&mut self, key: Key, down: bool) {
+        self.sent = self.sent.saturating_add(1);
+        self.transcript = seat_socket_sink::chain(&self.transcript, self.sent, key, down);
     }
 
     fn send(&mut self, key: Key, down: bool) -> Result<(), &'static str> {
         self.sink.write(&encode_key(key, down))?;
+        self.sent_one(key, down);
         if down {
             if !self.held.contains(&key) {
                 self.held.push(key);
@@ -157,6 +168,8 @@ impl<S: EventSink> ScriptedInput<S> {
         for key in std::mem::take(&mut self.held) {
             if self.sink.write(&encode_key(key, false)).is_err() {
                 self.held.push(key);
+            } else {
+                self.sent_one(key, false);
             }
         }
     }
@@ -164,7 +177,15 @@ impl<S: EventSink> ScriptedInput<S> {
 
 impl<S: EventSink> RouteInput for ScriptedInput<S> {
     fn receipt(&self) -> Result<Option<super::long_receipt::InputReceipt>, &'static str> {
-        self.sink.receipt()
+        let receipt = self.sink.receipt()?;
+        // The helper acknowledged exactly the transitions this input sent, in order and by key and state: a substituted, extra,
+        // missing or repeated one chains to another value.
+        if let Some(receipt) = &receipt
+            && (receipt.acknowledged != self.sent || receipt.transcript_sha256 != self.transcript)
+        {
+            return Err("LongInputTranscriptDiffers");
+        }
+        Ok(receipt)
     }
 
     fn phase_delivered(&self) -> bool {

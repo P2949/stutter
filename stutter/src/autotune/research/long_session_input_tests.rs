@@ -11,7 +11,7 @@ use super::*;
 use crate::autotune::research::{
     long_receipt::{LongProgress, LongSessionDriver},
     long_session::LongWorkUnit,
-    scripted_input::{EVENT_BYTES, seat_socket_sink::ack},
+    scripted_input::{EVENT_BYTES, seat_socket_sink::ack_of},
 };
 
 fn uid() -> u32 {
@@ -104,7 +104,7 @@ impl Rig {
                 while stream.read_exact(&mut record).is_ok() {
                     received.extend_from_slice(&record);
                     count += 1;
-                    if stream.write_all(&ack(count)).is_err() {
+                    if stream.write_all(&ack_of(count, &record)).is_err() {
                         break;
                     }
                 }

@@ -157,8 +157,10 @@ fn the_helper_acknowledges_exactly_the_transitions_it_injected() {
     assert_eq!((served.injected, served.stopped), (3, None));
     assert_eq!(
         acks,
-        [1, 2, 3].map(super::super::seat_socket_sink::ack).concat(),
-        "one acknowledgement per injected transition"
+        [(1, Key::W, true), (2, Key::W, false), (3, Key::E, true)]
+            .map(|(sequence, key, down)| super::super::seat_socket_sink::ack(sequence, key, down))
+            .concat(),
+        "one acknowledgement per injected transition, naming the key and state"
     );
     // A transition the device refuses is not acknowledged.
     let mut refusing = SeatHelper::new(
