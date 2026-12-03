@@ -29,7 +29,15 @@ pub(crate) struct AttemptWork {
     pub slot: u32,
     pub treatment: Treatment,
     pub units: u64,
+    /// How long the attempt ran, which the load need not have.
     pub seconds: u64,
+    /// How long the load itself lived: until it was last seen running, or the attempt's end. Absent in a record made
+    /// before it was kept, which then states no rate.
+    #[serde(default)]
+    pub load_seconds: Option<u64>,
+    /// The load had ended before the attempt did.
+    #[serde(default)]
+    pub early_exit: bool,
 }
 
 struct Running {
@@ -37,6 +45,8 @@ struct Running {
     slot: u32,
     treatment: Treatment,
     started: u64,
+    /// When the load was first seen to have ended, if it did before the attempt.
+    ended: Option<u64>,
     load: OwnedLoad,
     dir: PathBuf,
 }
@@ -74,6 +84,8 @@ impl OutsideRun {
             treatment: running.treatment,
             units,
             seconds: now.saturating_sub(running.started),
+            load_seconds: Some(running.ended.unwrap_or(now).saturating_sub(running.started)),
+            early_exit: running.ended.is_some(),
         });
     }
 }
@@ -97,6 +109,12 @@ impl DriverStudyAttempts {
             current.is_some_and(|(slot, _)| run.slot == slot && run.study == study.study_sha256)
         });
         if same {
+            if let Some(run) = self.pressure.outside.running.as_mut()
+                && run.ended.is_none()
+                && run.load.alive() == 0
+            {
+                run.ended = Some(now.max(run.started));
+            }
             return;
         }
         self.pressure.outside.finish(now);
@@ -127,6 +145,7 @@ impl DriverStudyAttempts {
                     slot,
                     treatment,
                     started: now,
+                    ended: None,
                     load,
                     dir,
                 });
@@ -179,18 +198,23 @@ pub(crate) fn described(dir: &File, uid: u32) -> Option<serde_json::Value> {
     let bytes = read_private(dir, FILE, uid).ok()?;
     let rows: Vec<AttemptWork> = serde_json::from_slice(&bytes).ok()?;
     let rate = |side: Treatment| {
-        let (units, seconds) = rows
-            .iter()
-            .filter(|row| row.treatment == side)
-            .fold((0u64, 0u64), |(units, seconds), row| {
-                (units + row.units, seconds + row.seconds)
-            });
+        // Over the time the load lived, not the attempt's: a load that finished early is not slow for the rest of it. A side
+        // with a row that kept no lifespan states no rate.
+        let mut units = 0u64;
+        let mut seconds = 0u64;
+        for row in rows.iter().filter(|row| row.treatment == side) {
+            units += row.units;
+            seconds += row.load_seconds?;
+        }
         (seconds > 0).then(|| units as f64 / seconds as f64)
     };
     Some(serde_json::json!({
         "units_per_second_off": rate(Treatment::Off),
         "units_per_second_on": rate(Treatment::On),
         "attempts": rows.len(),
+        "load_seconds": rows.iter().filter_map(|row| row.load_seconds).sum::<u64>(),
+        "attempt_seconds": rows.iter().map(|row| row.seconds).sum::<u64>(),
+        "early_exits": rows.iter().filter(|row| row.early_exit).count(),
         "safety_threshold": "Unavailable",
         "verdict": null,
     }))
@@ -213,12 +237,38 @@ mod tests {
             treatment,
             units,
             seconds: 100,
+            load_seconds: Some(100),
+            early_exit: false,
         };
         let rows = [row(0, Treatment::Off, 50), row(1, Treatment::On, 10)];
         write_new(&dir, FILE, &serde_json::to_vec(&rows).unwrap()).unwrap();
         let said = described(&dir, uid).unwrap();
         assert_eq!(said["units_per_second_off"], 0.5);
         assert_eq!(said["units_per_second_on"], 0.1);
+        // A load that ended at 40 s of a 100 s attempt is rated over its 40 s, and the early exit is counted.
+        let early = [AttemptWork {
+            load_seconds: Some(40),
+            early_exit: true,
+            ..row(2, Treatment::Off, 20)
+        }];
+        std::fs::remove_file(root.path().join(FILE)).unwrap();
+        write_new(&dir, FILE, &serde_json::to_vec(&early).unwrap()).unwrap();
+        let said = described(&dir, uid).unwrap();
+        assert_eq!(said["units_per_second_off"], 0.5);
+        assert_eq!(
+            (
+                said["early_exits"].as_u64(),
+                said["attempt_seconds"].as_u64()
+            ),
+            (Some(1), Some(100))
+        );
+        // A record from before the lifespan was kept states no rate.
+        let old = r#"[{"slot":0,"treatment":"off","units":5,"seconds":10}]"#;
+        std::fs::remove_file(root.path().join(FILE)).unwrap();
+        write_new(&dir, FILE, old.as_bytes()).unwrap();
+        assert!(described(&dir, uid).unwrap()["units_per_second_off"].is_null());
+        std::fs::remove_file(root.path().join(FILE)).unwrap();
+        write_new(&dir, FILE, &serde_json::to_vec(&rows).unwrap()).unwrap();
         assert_eq!(said["safety_threshold"], "Unavailable");
         assert!(said["verdict"].is_null());
     }

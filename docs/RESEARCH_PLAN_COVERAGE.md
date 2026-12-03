@@ -862,3 +862,11 @@ process the kernel shows) and returns the union of their allowed CPUs; `start_ca
 and compile cases, so a separated load keeps off the siblings of every CPU any thread of the tree may use. An unreadable
 game, unreadable affinity or a tree over 16,384 threads is unknown, and the case does not start (it is unscorable, not
 loaded on a guess). Not done: recording worker placement and continued separation throughout the measured exposure.
+
+### Audit 25 addendum: outside-work throughput over the load's own lifespan
+
+`driver_attempts_outside` now records, per attempt, how long the load itself lived (`load_seconds`: until it was first
+seen to have ended on a tick, else the attempt's end) and whether it exited early, beside the attempt's own seconds. The
+report's rate is units over load lifespan; a record from before this kept no lifespan and states no rate rather than a
+guess. Still no invented starvation threshold (`safety_threshold` stays `Unavailable`). Granularity is the controller
+tick, and exposure overlap with the matched action interval is not yet recorded.
