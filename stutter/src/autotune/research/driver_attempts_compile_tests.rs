@@ -91,6 +91,8 @@ fn an_action_study_with_a_named_compiler_measures_outside_work_on_both_sides() {
     )
     .expect("recorded");
     assert_eq!(said["units_per_second_off"], 0.04);
-    assert_eq!(said["units_per_second_on"], 0.01);
+    // No gate receipt places the action over the treated load here, so that side is counted but not rated.
+    assert!(said["units_per_second_on"].is_null());
+    assert_eq!(said["treated_attempts_without_exposure"], 1);
     assert_eq!(said["safety_threshold"], "Unavailable");
 }
