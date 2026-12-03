@@ -960,3 +960,14 @@ exists. Items that wait on a condition this session cannot meet, each a genuine 
 
 Verification state: clean-worktree CI (fmt, clippy, `xtask ci` including `cargo test -p stutter --lib`, release build,
 `check-autotune-safety.sh`, `release-check`) green at 7440f46a; `cargo test -p xtask` green at f8358cd1.
+
+### Audit 25: why a dedicated G6 fault stage is not built on its own
+
+A fault stage would only schedule producers, and every producer that can run without the game already runs inside the
+action studies (ticket replay, wrong target on the live scope, bystander, owned cancellation; unresolved ownership is
+recorded when a launch genuinely goes unresolved). The producers that are missing are the ones the table above marks as
+needing authorization (focus interruption, worker denial) and the destructive classes, which are fixture-only by the plan.
+Adding a `Stage` variant through scheduling, journals and verification, without a producer to put in it, would change
+nothing the matrix can assemble from, so it is held until those producers can be authorized. Likewise the value-level
+export allowlists need a closed value domain per field, and the free-text fields (notes, reasons, paths) have none; that is
+a design decision for the reviewer, not something to invent.
