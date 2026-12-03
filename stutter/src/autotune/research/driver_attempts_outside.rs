@@ -27,6 +27,10 @@ const WORKERS: usize = 1;
 #[serde(deny_unknown_fields)]
 pub(crate) struct AttemptWork {
     pub slot: u32,
+    /// Which try of the slot this was (0 for the first): a failed try is kept, but only the last one of a slot is the try
+    /// whose result the study used. Absent in a record made before it was kept, which is then its slot's only try.
+    #[serde(default)]
+    pub try_number: u32,
     pub treatment: Treatment,
     pub units: u64,
     /// How long the attempt ran, which the load need not have.
@@ -79,8 +83,14 @@ impl OutsideRun {
             self.study = running.study;
             self.rows.clear();
         }
+        let try_number = self
+            .rows
+            .iter()
+            .filter(|row| row.slot == running.slot)
+            .count() as u32;
         self.rows.push(AttemptWork {
             slot: running.slot,
+            try_number,
             treatment: running.treatment,
             units,
             seconds: now.saturating_sub(running.started),
@@ -197,12 +207,22 @@ impl DriverStudyAttempts {
 pub(crate) fn described(dir: &File, uid: u32) -> Option<serde_json::Value> {
     let bytes = read_private(dir, FILE, uid).ok()?;
     let rows: Vec<AttemptWork> = serde_json::from_slice(&bytes).ok()?;
+    // The try each slot's result stands on is its last; the earlier ones were failed or interrupted tries and are counted, not
+    // rated, so their work is never mixed into the accepted attempt's rate.
+    let accepted: Vec<&AttemptWork> = rows
+        .iter()
+        .filter(|row| {
+            !rows
+                .iter()
+                .any(|other| other.slot == row.slot && other.try_number > row.try_number)
+        })
+        .collect();
     let rate = |side: Treatment| {
         // Over the time the load lived, not the attempt's: a load that finished early is not slow for the rest of it. A side
         // with a row that kept no lifespan states no rate.
         let mut units = 0u64;
         let mut seconds = 0u64;
-        for row in rows.iter().filter(|row| row.treatment == side) {
+        for row in accepted.iter().filter(|row| row.treatment == side) {
             units += row.units;
             seconds += row.load_seconds?;
         }
@@ -211,7 +231,8 @@ pub(crate) fn described(dir: &File, uid: u32) -> Option<serde_json::Value> {
     Some(serde_json::json!({
         "units_per_second_off": rate(Treatment::Off),
         "units_per_second_on": rate(Treatment::On),
-        "attempts": rows.len(),
+        "attempts": accepted.len(),
+        "failed_tries": rows.len() - accepted.len(),
         "load_seconds": rows.iter().filter_map(|row| row.load_seconds).sum::<u64>(),
         "attempt_seconds": rows.iter().map(|row| row.seconds).sum::<u64>(),
         "early_exits": rows.iter().filter(|row| row.early_exit).count(),
@@ -234,6 +255,7 @@ mod tests {
         assert_eq!(described(&dir, uid), None);
         let row = |slot, treatment, units| AttemptWork {
             slot,
+            try_number: 0,
             treatment,
             units,
             seconds: 100,
@@ -271,5 +293,33 @@ mod tests {
         write_new(&dir, FILE, &serde_json::to_vec(&rows).unwrap()).unwrap();
         assert_eq!(said["safety_threshold"], "Unavailable");
         assert!(said["verdict"].is_null());
+    }
+    #[test]
+    fn a_failed_try_is_counted_but_never_rated_with_the_accepted_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let dir = File::open(root.path()).unwrap();
+        let row = |try_number, units| AttemptWork {
+            slot: 0,
+            try_number,
+            treatment: Treatment::On,
+            units,
+            seconds: 100,
+            load_seconds: Some(100),
+            early_exit: false,
+        };
+        write_new(
+            &dir,
+            FILE,
+            &serde_json::to_vec(&[row(0, 900), row(1, 10)]).unwrap(),
+        )
+        .unwrap();
+        let said = described(&dir, crate::syscall::geteuid()).unwrap();
+        assert_eq!(said["units_per_second_on"], 0.1, "the accepted try alone");
+        assert_eq!(
+            (said["attempts"].as_u64(), said["failed_tries"].as_u64()),
+            (Some(1), Some(1))
+        );
     }
 }
