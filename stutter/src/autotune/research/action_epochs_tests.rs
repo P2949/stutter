@@ -15,17 +15,22 @@ fn epoch(unix: u64, events: u64, max_ns: u64, bucket: usize) -> Epoch {
 #[test]
 fn a_population_is_only_the_epochs_wholly_inside_the_stretch_in_the_canonical_layout() {
     let epochs = [
-        epoch(99, 10, 500, 0),
-        epoch(100, 20, 900, 1),
-        epoch(101, 30, 700, 1),
-        epoch(110, 40, 100, 2),
-        epoch(111, 50, 100, 2),
+        epoch(98, 10, 500, 0),
+        epoch(99, 20, 900, 0),
+        epoch(100, 30, 900, 0),
+        epoch(101, 40, 900, 0),
+        epoch(102, 50, 300, 1),
+        epoch(103, 60, 200, 1),
+        epoch(109, 70, 700, 2),
+        epoch(110, 80, 100, 2),
+        epoch(111, 90, 100, 2),
     ];
     let (buckets, max_ns, events) = population(&epochs, 100, 110).unwrap();
-    // The one stamped 100 holds the second before the stretch, the one stamped 111 runs past its end.
-    assert_eq!((events, max_ns), (70, 700));
-    assert_eq!((buckets[1].count, buckets[2].count), (30, 40));
-    assert_eq!(buckets.iter().map(|b| b.count).sum::<u64>(), 70);
+    // Each edge is known to a second: the epochs holding the second before the stretch (stamped 100 and 101, whose spans
+    // reach within a second of its start) and those within a second of its end (110, 111) are boundary intervals.
+    assert_eq!((events, max_ns), (180, 700));
+    assert_eq!((buckets[1].count, buckets[2].count), (110, 70));
+    assert_eq!(buckets.iter().map(|b| b.count).sum::<u64>(), 180);
     // The first epoch's start is unknown, so it never counts.
     assert_eq!(population(&epochs[..1], 0, 1_000).unwrap().2, 0);
     // An epoch in another layout is refused, not reinterpreted.
@@ -114,13 +119,23 @@ fn a_late_delivery_does_not_move_an_epochs_events_and_a_missing_source_time_refu
         epoch(100, 1, 1, 0),
         epoch(101, 20, 900, 1),
         epoch(102, 30, 700, 1),
+        epoch(103, 40, 700, 1),
+        epoch(104, 50, 700, 1),
     ];
-    // The second interval happened at 101 but arrived at 105.
-    epochs[1].unix = 105;
-    epochs[2].unix = 106;
-    let late = [epochs[0].clone(), epochs[1].clone(), epochs[2].clone()];
-    assert_eq!(population(&late, 100, 101).unwrap().2, 20);
+    // The fourth interval happened at 103 but arrived at 107.
+    epochs[3].unix = 107;
+    epochs[4].unix = 108;
+    let late = epochs.clone();
+    // Placed by the source's clock and calibrated by the three deliveries that agree: the late one still counts, and the
+    // intervals within a second of either edge do not.
+    assert_eq!(population(&late, 100, 104).unwrap().2, 30 + 40);
+    // Deliveries that never agree on the least delay calibrate nothing.
+    let mut scattered = late.clone();
+    for (epoch, unix) in scattered.iter_mut().zip([100, 103, 106, 109, 112]) {
+        epoch.unix = unix;
+    }
+    assert_eq!(population(&scattered, 100, 104), None);
     let mut unsourced = late.clone();
     unsourced[1].source_ms = 0;
-    assert_eq!(population(&unsourced, 100, 106), None);
+    assert_eq!(population(&unsourced, 100, 104), None);
 }

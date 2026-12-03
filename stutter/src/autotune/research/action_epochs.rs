@@ -12,6 +12,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::metrics::{LatencyHistogram, LatencyHistogramBucket};
 
+/// How far an epoch's placement in wall time may be off: the whole-second stamp it was observed at truncates, so its
+/// wall time is known only to a second. Epochs this close to an edge of a measured stretch are boundary intervals.
+pub const UNCERTAINTY_MS: u64 = 1_000;
+/// How many deliveries must agree (to within `UNCERTAINTY_MS`) on the least delayed one for the clock to be calibrated.
+const MIN_CALIBRATION_EPOCHS: usize = 3;
+
 /// The most epochs one attempt keeps (an hour of one-second intervals and more); beyond it the window is marked truncated.
 pub const MAX_EPOCHS: usize = 8_192;
 
@@ -48,17 +54,31 @@ pub fn population(
         return None;
     }
     // Wall time minus source time is smallest for the delivery that waited least.
-    let relation = epochs
+    let offsets: Vec<i128> = epochs
         .iter()
         .map(|epoch| i128::from(epoch.unix) * 1_000 - i128::from(epoch.source_ms))
-        .min()?;
-    let second = |source_ms: u64| (relation + i128::from(source_ms)).div_euclid(1_000);
+        .collect();
+    let relation = *offsets.iter().min()?;
+    // The least delay is calibrated only if several deliveries agree on it: one lone fast delivery may be a fluke of the
+    // whole-second stamp, and a clock whose deliveries never agree is not one this places events by.
+    if offsets.len() >= MIN_CALIBRATION_EPOCHS
+        && offsets
+            .iter()
+            .filter(|offset| **offset - relation < i128::from(UNCERTAINTY_MS))
+            .count()
+            < MIN_CALIBRATION_EPOCHS
+    {
+        return None;
+    }
+    let at = |source_ms: u64| relation + i128::from(source_ms);
     let (mut max_ns, mut events) = (0u64, 0u64);
     let inside = epochs
         .windows(2)
         .filter(|pair| {
-            second(pair[0].source_ms) >= i128::from(from)
-                && second(pair[1].source_ms) <= i128::from(to)
+            // Whole seconds are stamped by truncation, so each edge is known only to within `UNCERTAINTY_MS`: an epoch whose
+            // span comes that close to an edge of the stretch is a boundary interval and is left out.
+            at(pair[0].source_ms) - i128::from(UNCERTAINTY_MS) >= i128::from(from) * 1_000
+                && at(pair[1].source_ms) + i128::from(UNCERTAINTY_MS) < (i128::from(to) + 1) * 1_000
         })
         .map(|pair| &pair[1]);
     for epoch in inside {

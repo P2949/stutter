@@ -819,8 +819,7 @@ Not done, and why:
   need the game or live input, forbidden while the GPU halt holds).
 - Monitor restart readiness now waits for `MonitorEvent::Started`, which `run_monitor` sends once its providers are up
   (each generation has its own channel, so a stale event cannot arrive). Done and tested.
-- Streaming archive memory bound, throughput over actual load lifespan, clock-uncertainty exclusion of boundary intervals,
-  per-feature activation proofs, per-file schema value allowlists for the export (file names, numeric secrets and parent path components are now closed), the
+- Streaming archive memory bound, throughput over actual load lifespan, (clock-uncertainty exclusion is now done for the objective epochs only; see the addendum), per-feature activation proofs, per-file schema value allowlists for the export (file names, numeric secrets and parent path components are now closed), the
   single composed final-acceptance fixture, session stop settlement and the exact NixOS integration were not reached.
 - Every gate remains unaccepted: none has been shown by a real campaign.
 
@@ -870,3 +869,13 @@ seen to have ended on a tick, else the attempt's end) and whether it exited earl
 report's rate is units over load lifespan; a record from before this kept no lifespan and states no rate rather than a
 guess. Still no invented starvation threshold (`safety_threshold` stays `Unavailable`). Granularity is the controller
 tick, and exposure overlap with the matched action interval is not yet recorded.
+
+### Audit 25 addendum: clock uncertainty in the objective population
+
+`action_epochs::population` no longer trusts the least-delayed delivery blindly. The whole-second stamp truncates, so each
+placement is known to `UNCERTAINTY_MS` (1 s) and an epoch whose span comes that close to an edge of the measured stretch
+is a boundary interval and is left out; and the clock is calibrated only when at least three deliveries agree on the
+least delay (within 1 s), otherwise there is no population (an incompatible clock, not an exact-phase claim). Existing
+refusals (missing source time, a clock going back, a repeated source interval) stand. Not done: the same treatment of the
+guard populations (`guard_events::{foreground_over,guards_over}`: foreground, frames, thermal/power), which still use
+arrival time.
