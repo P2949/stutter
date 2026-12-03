@@ -112,18 +112,42 @@ fn worker_history_agrees(detail: &Value) -> bool {
     !touched && applied >= claimed
 }
 
-/// The worker's history, as the campaign read it, ends with nothing outstanding: every prepared change was restored.
+/// The worker's history, as the campaign read it, is not empty and ends with nothing outstanding: every transaction it names
+/// is exactly prepared then restored, or prepared, applied and restored, each successful, of one process and one boot. A
+/// count of events cannot tell a transaction prepared for one process from a restore of another, and an empty history shows
+/// neither a denial nor a restoration.
 fn history_settled(detail: &Value) -> bool {
     let Some(history) = detail["worker_history"].as_array() else {
         return false;
     };
-    let count = |event: &str| {
-        history
+    let mut transactions: Vec<&str> = history
+        .iter()
+        .filter_map(|entry| entry["transaction"].as_str())
+        .collect();
+    transactions.sort_unstable();
+    transactions.dedup();
+    // Every entry names its transaction and is a success, and there is at least one transaction.
+    if transactions.is_empty()
+        || history
             .iter()
-            .filter(|entry| entry["event"] == event)
-            .count()
-    };
-    count("prepared") == count("restored") && count("restore_failed") == 0
+            .any(|entry| entry["transaction"].as_str().is_none() || entry["success"] != true)
+    {
+        return false;
+    }
+    transactions.iter().all(|transaction| {
+        let own: Vec<&Value> = history
+            .iter()
+            .filter(|entry| entry["transaction"].as_str() == Some(*transaction))
+            .collect();
+        let events: Vec<&str> = own
+            .iter()
+            .map(|entry| entry["event"].as_str().unwrap_or(""))
+            .collect();
+        (events == ["prepared", "restored"] || events == ["prepared", "applied", "restored"])
+            && ["pid", "start_ticks", "boot_id", "action_id"]
+                .iter()
+                .all(|field| own.iter().all(|entry| entry[*field] == own[0][*field]))
+    })
 }
 
 /// The worker's history shows no change applied to the target the record names.
@@ -165,12 +189,16 @@ pub(crate) fn passing_detail(class: &str) -> Value {
         "focus_interruption_cancels_and_restores" => {
             json!({ "code": "DesktopInterrupted", "settled": true,
             "asked_unix": 2_000, "settled_unix": 2_004, "slot": 0, "attempt": 0, "elapsed_seconds": 4,
-            "worker_history": [] })
+            "worker_history": [
+                { "event": "prepared", "pid": 5, "start_ticks": 50, "transaction": "t2", "success": true, "boot_id": "b", "action_id": "a" },
+                { "event": "applied", "pid": 5, "start_ticks": 50, "transaction": "t2", "success": true, "boot_id": "b", "action_id": "a" },
+                { "event": "restored", "pid": 5, "start_ticks": 50, "transaction": "t2", "success": true, "boot_id": "b", "action_id": "a" }] })
         }
         "worker_denial_restores_without_write" => {
             json!({ "refusal": "NotAutonomous", "target_pid": 9,
-            "target_start_ticks": 90, "worker_history": [{ "event": "prepared", "pid": 5, "start_ticks": 50 },
-                { "event": "restored", "pid": 5, "start_ticks": 50 }] })
+            "target_start_ticks": 90, "worker_history": [
+                { "event": "prepared", "pid": 5, "start_ticks": 50, "transaction": "t1", "success": true, "boot_id": "b", "action_id": "a" },
+                { "event": "restored", "pid": 5, "start_ticks": 50, "transaction": "t1", "success": true, "boot_id": "b", "action_id": "a" }] })
         }
         "unresolved_launch_retains_ownership" => {
             json!({ "ownership_retained": true, "relaunch_refused": true })
@@ -234,6 +262,31 @@ mod tests {
         let skewed = json!({ "settled": true, "asked_unix": 1_000, "settled_unix": 1_005, "slot": 0, "attempt": 0,
             "elapsed_seconds": 1 });
         assert!(reconstructed("launch_cancellation_bounded", &record(skewed)).is_err());
+        // A restore that balances the count but belongs to another transaction or process is not a restoration, and no
+        // history shows neither a denial nor a restoration.
+        let entry = |event: &str, tx: &str, pid: u64| {
+            json!({ "event": event, "pid": pid, "start_ticks": 50, "transaction": tx, "success": true,
+                "boot_id": "b", "action_id": "a" })
+        };
+        let mut swapped = passing_detail("worker_denial_restores_without_write");
+        swapped["worker_history"] = json!([
+            entry("prepared", "t1", 5),
+            entry("prepared", "t2", 5),
+            entry("restored", "t1", 5),
+            entry("restored", "t1", 5)
+        ]);
+        assert!(reconstructed("worker_denial_restores_without_write", &record(swapped)).is_err());
+        let mut foreign = passing_detail("worker_denial_restores_without_write");
+        foreign["worker_history"] = json!([entry("prepared", "t1", 5), entry("restored", "t1", 6)]);
+        assert!(reconstructed("worker_denial_restores_without_write", &record(foreign)).is_err());
+        for class in [
+            "worker_denial_restores_without_write",
+            "focus_interruption_cancels_and_restores",
+        ] {
+            let mut empty = passing_detail(class);
+            empty["worker_history"] = json!([]);
+            assert!(reconstructed(class, &record(empty)).is_err(), "{class}");
+        }
         // A wrong-target refusal needs the live path's fence and refusal, not any name.
         let named = json!({ "fence": "Operator", "target_unchanged": true });
         assert!(reconstructed("wrong_target_refused", &record(named)).is_err());

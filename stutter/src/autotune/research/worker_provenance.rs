@@ -47,7 +47,7 @@ fn seconds(record: &Value) -> u64 {
 }
 
 /// Why the archived run is not an intact, gapless stretch of the worker's chain, or `Ok`.
-fn intact(records: &[Value]) -> Result<(), &'static str> {
+pub fn intact(records: &[Value]) -> Result<(), &'static str> {
     let mut expected: Option<(u64, String)> = None;
     for record in records {
         let mut body = record.clone();

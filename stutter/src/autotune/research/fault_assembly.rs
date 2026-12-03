@@ -60,12 +60,18 @@ fn with_worker_history(class: &str, mut record: Value, dir: Option<&Path>) -> Va
             std::fs::read(dir.join(crate::autotune::research::worker_provenance::FILE)).ok()
         })
         .and_then(|bytes| serde_json::from_slice::<Vec<Value>>(&bytes).ok());
-    if let Some(history) = history {
+    // Only an intact, gapless and lossless stretch of the worker's chain is carried, each entry with the transaction,
+    // success, order, boot and action it names; anything else leaves the record with no history, and it cannot stand.
+    if let Some(history) = history
+        && crate::autotune::research::worker_provenance::intact(&history).is_ok()
+    {
         let compact: Vec<Value> = history
             .iter()
             .map(|entry| {
                 json!({ "event": entry["event"], "pid": entry["process"]["pid"],
-                    "start_ticks": entry["process"]["start_ticks"] })
+                    "start_ticks": entry["process"]["start_ticks"], "transaction": entry["transaction"],
+                    "success": entry["success"], "seq": entry["seq"], "boot_id": entry["boot_id"],
+                    "action_id": entry["action_id"] })
             })
             .collect();
         record["detail"]["worker_history"] = Value::Array(compact);
