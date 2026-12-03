@@ -876,6 +876,7 @@ tick, and exposure overlap with the matched action interval is not yet recorded.
 placement is known to `UNCERTAINTY_MS` (1 s) and an epoch whose span comes that close to an edge of the measured stretch
 is a boundary interval and is left out; and the clock is calibrated only when at least three deliveries agree on the
 least delay (within 1 s), otherwise there is no population (an incompatible clock, not an exact-phase claim). Existing
-refusals (missing source time, a clock going back, a repeated source interval) stand. Not done: the same treatment of the
-guard populations (`guard_events::{foreground_over,guards_over}`: foreground, frames, thermal/power), which still use
-arrival time.
+refusals (missing source time, a clock going back, a repeated source interval) stand. The guard populations
+(`guard_events::guards_over`: foreground, frames, thermal/power) now leave out events stamped within the same second of
+either edge, for seal and replay alike, and a stretch with no interior has no guard facts. They are still placed by
+arrival second, not source time (the archived events do not carry a source clock), which a later format change could fix.

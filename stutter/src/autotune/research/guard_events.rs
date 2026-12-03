@@ -23,6 +23,9 @@ use crate::{
 
 /// The file, beside a study, holding every attempt's raw guard events.
 pub const FILE: &str = "resident-guard-events.json";
+/// How close to an edge of a stretch an event's arrival second is too close to say which side it belongs to.
+pub const UNCERTAINTY_SECONDS: u64 =
+    crate::autotune::research::action_epochs::UNCERTAINTY_MS / 1_000;
 /// Events kept for one attempt; past it the attempt has no cut guard facts (never a sampled subset).
 pub const MAX_EVENTS: usize = 200_000;
 
@@ -153,8 +156,18 @@ fn foreground_over(events: &[GuardEvent], from: u64, to: u64) -> Option<u64> {
     counted
 }
 
-/// The guard facts over the events seen in `[from, to)` seconds.
+/// The guard facts over the events seen in `[from, to)` seconds. An event is stamped with the whole second the observer
+/// received it, not the second it happened, so one stamped within `UNCERTAINTY_SECONDS` of either edge may belong to the
+/// other side of it: those are boundary events and are left out for objective and guards alike, and a stretch too short
+/// to have an interior has no guard facts.
 pub fn guards_over(events: &[GuardEvent], pid: u32, from: u64, to: u64) -> Option<GuardFacts> {
+    let (from, to) = (
+        from.checked_add(UNCERTAINTY_SECONDS)?,
+        to.checked_sub(UNCERTAINTY_SECONDS)?,
+    );
+    if from >= to {
+        return None;
+    }
     let mut window = RollingWindow::new(std::time::Duration::from_secs(24 * 3_600));
     for event in events.iter().filter(|e| (from..to).contains(&e.at())) {
         match event {

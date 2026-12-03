@@ -98,5 +98,10 @@ fn facts_replayed_from_the_archive_carry_the_foreground_count() {
     });
     events.extend((100..=110).map(|at| interval(at, 7, 0)));
     let facts = guards_over(&events, 1, 100, 110).expect("every guard signal was observed");
-    assert_eq!(facts.foreground_over_5ms, 70);
+    // The intervals stamped within a second of either edge may belong to the other side: 102 to 109 are counted, eight of
+    // seven.
+    assert_eq!(facts.foreground_over_5ms, 56);
+    // A stretch with no interior has no guard facts.
+    assert!(guards_over(&events, 1, 100, 102).is_none());
+    assert!(guards_over(&events, 1, 0, 0).is_none());
 }
