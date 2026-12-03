@@ -819,7 +819,7 @@ Not done, and why:
   need the game or live input, forbidden while the GPU halt holds).
 - Monitor restart readiness now waits for `MonitorEvent::Started`, which `run_monitor` sends once its providers are up
   (each generation has its own channel, so a stale event cannot arrive). Done and tested.
-- Streaming archive memory bound, throughput over actual load lifespan, (clock-uncertainty exclusion is now done for the objective epochs only; see the addendum), per-feature activation proofs, per-file schema value allowlists for the export (file names, numeric secrets, parent path components and the top-level keys of the fixed-shape files are now closed; values and the report.json/verify-result.json shapes are not), the
+- Streaming archive memory bound (parsed windows no longer all rehydrated at seal; chunk bytes still all held, see the addendum), throughput over actual load lifespan, (clock-uncertainty exclusion is now done for the objective epochs only; see the addendum), per-feature activation proofs, per-file schema value allowlists for the export (file names, numeric secrets, parent path components and the top-level keys of the fixed-shape files are now closed; values and the report.json/verify-result.json shapes are not), the
   single composed final-acceptance fixture and the exact NixOS integration were not reached.
 - Every gate remains unaccepted: none has been shown by a real campaign.
 
@@ -891,3 +891,12 @@ session whose earlier teardown is not proven. `LongAttemptHost` treats a failed 
 `abort_step` is `Unsettled`, a settling poll reports unverified), so no success is reported and no lease or token is
 released on it. Not done: a durable unresolved-cleanup record that survives a restart, and the group check still cannot
 see a descendant that left its group by its own `setsid`.
+
+### Audit 25 addendum: sealing no longer rehydrates every window
+
+`archive_files` still reads back the very bytes of the released windows' chunks (to keep the archive's format and digests
+unchanged) but no longer parses their events and epochs into memory, so `record_resident` returns released windows empty.
+The two consumers (`latency_document_with` for the paired runnable-latency record, `seal_pressure_control`) load the one
+window they need with `driver_attempts_stream::load_window` from its chunk. Memory for parsed raw events at seal is now
+one window at a time, not the study's. Not done: the chunk bytes themselves are still all held while the archive is
+assembled, and a 20-minute high-rate stream is not yet tested for the bound.

@@ -258,9 +258,10 @@ impl DriverStudyAttempts {
                 .into_iter()
                 .find(|process| process.slot == *attempt)
                 .ok_or("PressureAttemptIncomplete")?;
-            let window = windows
+            let (index, _window) = windows
                 .iter()
-                .find(|window| {
+                .enumerate()
+                .find(|(_, window)| {
                     window.attempt == Some(*attempt)
                         && window.target.pid == process.pid
                         && window.target.start_ticks == process.start_ticks
@@ -271,6 +272,9 @@ impl DriverStudyAttempts {
                 })
                 .ok_or("PressureAttemptUnobserved")?;
             let uid = self.parent.uid;
+            // The window's epochs come from its chunk, the one window at a time.
+            let (_, epochs) = super::stream::load_window(study_dir, uid, index)
+                .ok_or("PressureAttemptUnobserved")?;
             let receipts: Vec<serde_json::Value> =
                 read_private(study_dir, "action-receipts.json", uid)
                     .ok()
@@ -290,7 +294,7 @@ impl DriverStudyAttempts {
             let campaign = self.parent.digest().map_err(|error| error.to_string())?;
             let built = assemble(
                 schedule,
-                &window.epochs,
+                &epochs,
                 &receipts,
                 worker,
                 (&campaign, &self.parent.boot_id),

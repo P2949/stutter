@@ -30,16 +30,17 @@ pub(super) fn remove_superseded(dir: &File, windows: usize) {
     }
 }
 
-/// The windows as the study's archive holds them: the first `released` have their events and epochs read back from
-/// their chunks, whose very bytes are kept. A chunk that cannot be read back is an error, never an empty window.
+/// The files of the study's archive. The first `released` windows have their chunks read back from disk, whose very bytes
+/// are kept; their events and epochs are not parsed into memory (a consumer loads the one window it needs with
+/// `load_window`). A chunk that cannot be read back is an error, never an empty window.
 pub(super) fn archive_files(
     dir: &File,
     uid: u32,
     released: usize,
-    windows: &mut [AttemptResident],
+    windows: &[AttemptResident],
 ) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
     let (mut event_rows, mut window_rows) = (Vec::new(), Vec::new());
-    for (index, window) in windows.iter_mut().enumerate() {
+    for (index, window) in windows.iter().enumerate() {
         if index < released {
             let read = |manifest: &str| -> anyhow::Result<(Vec<u8>, serde_json::Value)> {
                 let name = archive::chunk_name(manifest, index);
@@ -47,11 +48,9 @@ pub(super) fn archive_files(
                 let row = serde_json::from_slice(&bytes)?;
                 Ok((bytes, row))
             };
-            let (events, row) = read(guard_events::FILE)?;
-            window.guard_events = serde_json::from_value(row["events"].clone())?;
+            let (events, _) = read(guard_events::FILE)?;
             event_rows.push(events);
-            let (record, row) = read(WINDOWS_FILE)?;
-            window.epochs = serde_json::from_value(row["epochs"].clone())?;
+            let (record, _) = read(WINDOWS_FILE)?;
             window_rows.push(record);
         } else {
             let events = guard_events::record(std::slice::from_ref(window));
@@ -62,6 +61,29 @@ pub(super) fn archive_files(
     let mut files = archive::encode_chunks(guard_events::FILE, event_rows)?;
     files.extend(archive::encode_chunks(WINDOWS_FILE, window_rows)?);
     Ok(files)
+}
+
+/// One window's raw events and epochs, read back from its chunks (written for every window of the study by then), so a
+/// consumer holds one window's at a time and not the whole study's. `None` when a chunk is missing, unreadable or does
+/// not hold them.
+pub(super) fn load_window(
+    dir: &File,
+    uid: u32,
+    index: usize,
+) -> Option<(
+    Vec<guard_events::GuardEvent>,
+    Vec<super::super::action_epochs::Epoch>,
+)> {
+    let read = |manifest: &str| -> Option<serde_json::Value> {
+        let name = archive::chunk_name(manifest, index);
+        serde_json::from_slice(
+            &read_private_bounded(dir, &name, uid, archive::MAX_CHUNK_BYTES).ok()?,
+        )
+        .ok()
+    };
+    let events = serde_json::from_value(read(guard_events::FILE)?["events"].clone()).ok()?;
+    let epochs = serde_json::from_value(read(WINDOWS_FILE)?["epochs"].clone()).ok()?;
+    Some((events, epochs))
 }
 
 impl DriverStudyAttempts {

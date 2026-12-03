@@ -380,7 +380,7 @@ impl DriverStudyAttempts {
         let Some((resident, latest)) = &self.resident else {
             return Ok(Vec::new());
         };
-        let (mut windows, released) = {
+        let (windows, released) = {
             let mut observer = resident
                 .lock()
                 .map_err(|_| anyhow::anyhow!("the resident observer is poisoned"))?;
@@ -394,7 +394,7 @@ impl DriverStudyAttempts {
         let dir = open_dir(&studies, dir_name(study))?;
         let uid = self.parent.uid;
         // The raw events behind the guard facts, then the windows: one bounded chunk per attempt and a digest manifest.
-        let files = super::stream::archive_files(&dir, uid, released, &mut windows)?;
+        let files = super::stream::archive_files(&dir, uid, released, &windows)?;
         // The bytes are reserved in the campaign's evidence budget before any of them is written.
         super::super::campaign_budget::ensure_room(&studies, &dir, &self.parent, &files)
             .context("resident windows not recorded")?;
@@ -438,7 +438,12 @@ impl DriverStudyAttempts {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
-        let Some(bytes) = latency_document(&schedule, &processes, &receipts, windows) else {
+        let uid = self.parent.uid;
+        let Some(bytes) =
+            latency_document_with(&schedule, &processes, &receipts, windows, &|index| {
+                super::stream::load_window(study_dir, uid, index)
+            })
+        else {
             return Ok(());
         };
         match write_new(study_dir, action_latency::FILE, &bytes) {
@@ -555,6 +560,27 @@ pub(crate) fn latency_document(
     receipts: &[serde_json::Value],
     windows: &[super::super::resident_observer::AttemptResident],
 ) -> Option<Vec<u8>> {
+    latency_document_with(schedule, processes, receipts, windows, &|index| {
+        windows
+            .get(index)
+            .map(|window| (window.guard_events.clone(), window.epochs.clone()))
+    })
+}
+
+/// `latency_document` with the raw events and epochs of window `index` given by `load`, so a study's windows are read one
+/// at a time from the archive and never all held at once.
+pub(crate) fn latency_document_with(
+    schedule: &[super::super::treatment::Treatment],
+    processes: &[super::super::child_verify::AttemptProcess],
+    receipts: &[serde_json::Value],
+    windows: &[super::super::resident_observer::AttemptResident],
+    load: &dyn Fn(
+        usize,
+    ) -> Option<(
+        Vec<super::super::resident_observer::guard_events::GuardEvent>,
+        Vec<super::super::action_epochs::Epoch>,
+    )>,
+) -> Option<Vec<u8>> {
     use super::super::{
         action_epochs, action_latency,
         evidence_producers::{
@@ -564,7 +590,7 @@ pub(crate) fn latency_document(
     };
     let window_json = |slot: u32, range: (u64, u64)| -> Option<serde_json::Value> {
         let process = processes.iter().find(|p| p.slot == slot)?;
-        let window = windows.iter().find(|w| {
+        let (index, window) = windows.iter().enumerate().find(|(_, w)| {
             w.attempt == Some(slot)
                 && w.target.pid == process.pid
                 && w.target.start_ticks == process.start_ticks
@@ -572,15 +598,16 @@ pub(crate) fn latency_document(
         if window.epochs_truncated || window.guard_events_truncated {
             return None;
         }
+        let (events, epochs) = load(index)?;
         // The guard facts are over the same stretch as the population, from the attempt's own raw events.
         let guards = super::super::resident_observer::guard_events::guards_over(
-            &window.guard_events,
+            &events,
             window.target.pid.as_u32(),
             range.0,
             range.1,
         )?;
         // The population is the attempt's own epochs over the stretch the pair compares, not the whole attempt.
-        let (buckets, max_ns, _) = action_epochs::population(&window.epochs, range.0, range.1)?;
+        let (buckets, max_ns, _) = action_epochs::population(&epochs, range.0, range.1)?;
         let mut builder = LatencyWindowBuilder::from_population(range.0, buckets, max_ns)?;
         builder.lost(window.lost_events.saturating_add(window.invalid_intervals));
         if window.target_changed {

@@ -116,11 +116,18 @@ fn an_ended_attempts_window_is_written_before_the_study_is_sealed() {
     let early = std::fs::read(&first).expect("written as soon as it ended");
     assert!(!dir.join(WINDOWS_FILE).exists(), "no manifest yet");
     let windows = attempts.record_resident(&study).unwrap();
-    assert_eq!(windows[0].epochs.len(), 1, "and the epochs too");
-    assert_eq!(
-        windows[0].guard_events.len(),
-        LIVE_BATCH + 2,
-        "read back for the derivations"
+    // Sealing does not read the released windows back into memory; a consumer loads the one it needs from its chunk.
+    assert!(windows[0].epochs.is_empty() && windows[0].guard_events.is_empty());
+    let uid = crate::syscall::geteuid();
+    let handle = std::fs::File::open(&dir).unwrap();
+    let (events, epochs) =
+        crate::autotune::research::driver_attempts::stream::load_window(&handle, uid, 0)
+            .expect("read back from its chunks");
+    assert_eq!(epochs.len(), 1, "and the epochs too");
+    assert_eq!(events.len(), LIVE_BATCH + 2);
+    assert!(
+        crate::autotune::research::driver_attempts::stream::load_window(&handle, uid, 1).is_none(),
+        "no chunk, no window"
     );
     assert_eq!(std::fs::read(&first).unwrap(), early);
     let events = archive::rows_for_test(
