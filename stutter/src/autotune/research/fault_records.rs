@@ -8,6 +8,9 @@ use serde_json::{Value, json};
 use crate::autotune::research::report_store::write_new;
 
 pub const LAUNCH_CANCELLATION_FILE: &str = "fault-probe-launch-cancellation.json";
+/// The campaign's own idle process cancelled and settled: supporting evidence of the cancellation path, under its own class
+/// and file. It is never the cancellation of a launched game, and it must not occupy that class's immutable record.
+pub const OWNED_IDLE_CANCELLATION_FILE: &str = "fault-probe-owned-idle-cancellation.json";
 pub const FOCUS_INTERRUPTION_FILE: &str = "fault-probe-focus-interruption.json";
 pub const UNRESOLVED_OWNERSHIP_FILE: &str = "fault-probe-unresolved-ownership.json";
 /// How long a cancelled launch may take to be proven settled.

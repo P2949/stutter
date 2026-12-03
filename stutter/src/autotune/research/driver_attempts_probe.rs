@@ -286,7 +286,7 @@ impl DriverStudyAttempts {
         };
         if crate::syscall::openat_nofollow(
             std::os::fd::AsFd::as_fd(&dir),
-            crate::autotune::research::fault_matrix::records::LAUNCH_CANCELLATION_FILE,
+            crate::autotune::research::fault_matrix::records::OWNED_IDLE_CANCELLATION_FILE,
         )
         .is_ok()
         {
@@ -324,8 +324,8 @@ impl DriverStudyAttempts {
         let passed = detail["settled"] == true;
         put(
             &dir,
-            crate::autotune::research::fault_matrix::records::LAUNCH_CANCELLATION_FILE,
-            "launch_cancellation_bounded",
+            crate::autotune::research::fault_matrix::records::OWNED_IDLE_CANCELLATION_FILE,
+            "owned_idle_process_cancellation",
             passed,
             detail,
         );

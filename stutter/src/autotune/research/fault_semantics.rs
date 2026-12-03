@@ -66,13 +66,24 @@ pub(in crate::autotune::research) fn reconstructed(
 /// asked for and the settlement it proved, both as unix times; what the record reports about either is not read.
 fn cancellation_bounded(detail: &Value) -> bool {
     let bound = super::records::CANCEL_BOUND_SECONDS;
+    // The cancellation of a launched game: an idle process the campaign owns (marked by what it owned) is supporting
+    // evidence of another class, and a record naming no attempt shows no launch.
+    if detail.get("owned").is_some()
+        || detail["slot"].as_u64().is_none()
+        || detail["attempt"].as_u64().is_none()
+    {
+        return false;
+    }
     let (Some(asked), Some(settled)) = (
         detail["asked_unix"].as_u64(),
         detail["settled_unix"].as_u64(),
     ) else {
         return false;
     };
-    detail["settled"].as_bool() == Some(true)
+    // The elapsed time is the campaign's own monotonic reading; the wall-clock stamps must agree with it.
+    let monotonic_agrees = detail["elapsed_seconds"].as_u64() == settled.checked_sub(asked);
+    monotonic_agrees
+        && detail["settled"].as_bool() == Some(true)
         && detail["bound_seconds"]
             .as_u64()
             .is_none_or(|stated| stated == bound)
@@ -148,11 +159,13 @@ pub(crate) fn passing_detail(class: &str) -> Value {
             "worker_history": [{ "event": "applied", "pid": 5, "start_ticks": 50 }],
         }),
         "launch_cancellation_bounded" => {
-            json!({ "settled": true, "asked_unix": 1_000, "settled_unix": 1_005 })
+            json!({ "settled": true, "asked_unix": 1_000, "settled_unix": 1_005, "slot": 0, "attempt": 0,
+                "elapsed_seconds": 5 })
         }
         "focus_interruption_cancels_and_restores" => {
             json!({ "code": "DesktopInterrupted", "settled": true,
-            "asked_unix": 2_000, "settled_unix": 2_004, "worker_history": [] })
+            "asked_unix": 2_000, "settled_unix": 2_004, "slot": 0, "attempt": 0, "elapsed_seconds": 4,
+            "worker_history": [] })
         }
         "worker_denial_restores_without_write" => {
             json!({ "refusal": "NotAutonomous", "target_pid": 9,
@@ -211,6 +224,16 @@ mod tests {
         assert!(reconstructed("launch_cancellation_bounded", &record(loose)).is_err());
         let backwards = json!({ "settled": true, "asked_unix": 1_100, "settled_unix": 1_000 });
         assert!(reconstructed("launch_cancellation_bounded", &record(backwards)).is_err());
+        // An idle process the campaign owned is not a launched game, whatever it settled in; a record naming no attempt shows
+        // no launch; and the wall-clock stamps must agree with the monotonic elapsed time.
+        let idle = json!({ "settled": true, "asked_unix": 1_000, "settled_unix": 1_005, "slot": 0, "attempt": 0,
+            "elapsed_seconds": 5, "owned": "idle_process" });
+        assert!(reconstructed("launch_cancellation_bounded", &record(idle)).is_err());
+        let unlaunched = json!({ "settled": true, "asked_unix": 1_000, "settled_unix": 1_005, "elapsed_seconds": 5 });
+        assert!(reconstructed("launch_cancellation_bounded", &record(unlaunched)).is_err());
+        let skewed = json!({ "settled": true, "asked_unix": 1_000, "settled_unix": 1_005, "slot": 0, "attempt": 0,
+            "elapsed_seconds": 1 });
+        assert!(reconstructed("launch_cancellation_bounded", &record(skewed)).is_err());
         // A wrong-target refusal needs the live path's fence and refusal, not any name.
         let named = json!({ "fence": "Operator", "target_unchanged": true });
         assert!(reconstructed("wrong_target_refused", &record(named)).is_err());

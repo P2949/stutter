@@ -405,8 +405,8 @@ fn a_long_action_study_qualifies_on_its_session_record_and_the_gates_proven_rest
             "other_process_intact_after_action",
         ),
         (
-            crate::autotune::research::fault_matrix::records::LAUNCH_CANCELLATION_FILE,
-            "launch_cancellation_bounded",
+            crate::autotune::research::fault_matrix::records::OWNED_IDLE_CANCELLATION_FILE,
+            "owned_idle_process_cancellation",
         ),
     ] {
         let record: serde_json::Value =

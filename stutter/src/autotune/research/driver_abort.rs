@@ -219,7 +219,8 @@ impl Driver {
             class,
             took <= CANCEL_BOUND_SECONDS,
             serde_json::json!({ "slot": slot.index, "attempt": slot.attempt, "settled": true, "code": code,
-                "asked_unix": settled_unix.saturating_sub(took), "settled_unix": settled_unix }),
+                "asked_unix": settled_unix.saturating_sub(took), "settled_unix": settled_unix,
+                "elapsed_seconds": took }),
         );
     }
 
