@@ -275,6 +275,11 @@ pub fn build(
         {
             found.insert("a key outside the file's schema");
         }
+        if serde_json::from_slice::<Value>(&copy)
+            .is_ok_and(|value| !super::allowlist::values_are_listed(name, &value))
+        {
+            found.insert("a value outside the file's schema");
+        }
         if name.ends_with(".json")
             && serde_json::from_slice::<Value>(&copy)
                 .is_ok_and(|value| !super::allowlist::keys_are_words(&value))

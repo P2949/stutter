@@ -97,6 +97,40 @@ pub fn schema_keys(name: &str) -> Option<&'static [&'static str]> {
     })
 }
 
+/// Whether the values of the fields of `name` that have a closed set of values are in it: the verdict's `disposition` and
+/// the names of its gates. Free-text fields have no closed set and are not judged here.
+pub fn values_are_listed(name: &str, value: &Value) -> bool {
+    if name != "verify-result.json" {
+        return true;
+    }
+    let disposition = value.get("disposition").is_none_or(|found| {
+        found.as_str().is_some_and(|text| {
+            [
+                "AbortedHealth",
+                "Qualified",
+                "PartiallyQualified",
+                "Unverified",
+            ]
+            .contains(&text)
+        })
+    });
+    let gates = value
+        .get("gates")
+        .and_then(Value::as_array)
+        .is_none_or(|gates| {
+            gates.iter().all(|gate| {
+                gate.get("gate")
+                    .and_then(Value::as_str)
+                    .is_some_and(|name| {
+                        name.len() == 2
+                            && name.starts_with('G')
+                            && name.as_bytes()[1].is_ascii_digit()
+                    })
+            })
+        });
+    disposition && gates
+}
+
 pub fn listed_file(name: &str) -> bool {
     FILES.contains(&name)
 }
