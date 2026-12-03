@@ -911,3 +911,22 @@ lose nothing; then the live scope is, and must answer `WrongTarget`). The record
 (`ActionGateAuthorize`), the refusal and the bystander's identity, and `fault_semantics::reconstructed` accepts it
 (asserted in the long-study test); the policy-copy fence is still refused. This is the production authorization function on
 the live scope, not the full controller-to-worker request chain, which a probe cannot send without risking a grant.
+
+### Audit 25 addendum: NixOS preparation, state and the precise deferred steps (PLAN 8)
+
+Inspected, not changed: the `nixosconf-stutter-integration` worktree is clean at `73cdf63`. `flake.nix` pins Stutter
+`91b3706f` and `hosts/desktop/default.nix` pins the binary `b7554808…aa988`, with `research.enable`, `liveLaunch` and
+`childFunnel = true` already set (so the explicit opt-in the plan asks for is there). It was not edited because the pin
+must name the *final* source and its release binary, and this tree is still changing. The EM archive is retained (see the
+EM section above). Deferred until the code stops changing, and until a build is authorized and the desktop is idle:
+
+1. Final Stutter commit `C` (local, unpublished): point the flake input at an exact local snapshot of `C` with its content
+   identity (no push); do not touch Zen Twilight, MO2-LINT persistence or unrelated inputs.
+2. `cargo build --release -p stutter --features wayland-probe` (the CI builds here omit that feature, so their binary is
+   not the one to pin); `nix-store --add-fixed sha256 <binary>`; `nix hash file --type sha256 --base16 <binary>` into
+   `services.stutterBounded.binarySha256`.
+3. `./scripts/validate fast` while editing, `./scripts/validate affected` on the clean feature state, `validate full` on
+   the exact local merge state if policy requires it; no `nixos-rebuild switch`, no reboot, no activation.
+4. The Stutter checks of PLAN 8 (lib tests, xtask tests, fmt, clippy, `xtask ci`, `xtask release-check`,
+   `scripts/check-autotune-safety.sh`) are run in the clean CI worktree at `C`; the last green run is recorded in the
+   session notes, and any later commit needs one more.
