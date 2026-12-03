@@ -416,6 +416,15 @@ fn a_long_action_study_qualifies_on_its_session_record_and_the_gates_proven_rest
             (&class.into(), &"physical".into(), &"passed".into()),
             "{record}"
         );
+        // And the matrix verifier's own derivation accepts it: the live fence and refusal, not a copied policy scope.
+        // (The bystander record is completed with the worker's archived history only at assembly.)
+        if class != "other_process_intact_after_action" {
+            assert_eq!(
+                crate::autotune::research::fault_matrix::semantics::reconstructed(class, &record),
+                Ok(()),
+                "{record}"
+            );
+        }
     }
     // The session record stands in for the native result everywhere the judgement looks.
     assert!(outcome.raw_verified && outcome.runtime_matched && outcome.context_consistent);

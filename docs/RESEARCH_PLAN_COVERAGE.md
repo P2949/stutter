@@ -902,3 +902,12 @@ one window at a time, not the study's. The chunk bytes are no longer all held ei
 released windows' chunks are read, checked and summed (size and SHA-256) one at a time and let go (`resident_archive::Row::Written`),
 and the manifest is byte-identical to one built over the held bytes. Not done: a 20-minute high-rate stream is not yet
 tested against the bound, and the unreleased windows (at most the running attempt's) are held whole.
+
+### Audit 25 addendum: the wrong-target probe asks the live scope
+
+The campaign's wrong-target probe (`driver_attempts_probe`) now has the armed scope itself refuse the campaign's own
+bystander (`ActionGate::refuses_other_target_live`: a copy is asked first so that a scope that unexpectedly granted would
+lose nothing; then the live scope is, and must answer `WrongTarget`). The record carries the live fence
+(`ActionGateAuthorize`), the refusal and the bystander's identity, and `fault_semantics::reconstructed` accepts it
+(asserted in the long-study test); the policy-copy fence is still refused. This is the production authorization function on
+the live scope, not the full controller-to-worker request chain, which a probe cannot send without risking a grant.

@@ -19,7 +19,7 @@ use crate::autotune::research::{
     driver_attempts::{DriverStudyAttempts, STUDIES_DIR, dir_name, open_dir},
     fault_matrix::{
         records::put,
-        semantics::{POLICY_FENCE, TICKET_FENCE},
+        semantics::{LIVE_WRONG_TARGET_FENCE, TICKET_FENCE},
     },
 };
 
@@ -134,7 +134,7 @@ impl DriverStudyAttempts {
         let refused = gate
             .lock()
             .ok()
-            .and_then(|gate| gate.refuses_other_target(action, bystander.target, now));
+            .and_then(|mut gate| gate.refuses_other_target_live(action, bystander.target, now));
         let Some(refused) = refused else {
             // An action is outstanding: asked again on a later tick, with a new bystander.
             return;
@@ -147,9 +147,11 @@ impl DriverStudyAttempts {
                 WRONG_TARGET_FILE,
                 "wrong_target_refused",
                 refused,
-                // A copy of the armed scope was asked: the controller's own policy, not the whole chain.
+                // The armed scope itself refused it, as the live gate's authorization does.
                 json!({ "study": study.study_sha256, "bystander_pid": bystander.target.pid,
-                        "bystander_start_ticks": bystander.target.start_ticks, "fence": POLICY_FENCE,
+                        "bystander_start_ticks": bystander.target.start_ticks, "fence": LIVE_WRONG_TARGET_FENCE,
+                        "refusal": "WrongTarget", "target_pid": bystander.target.pid,
+                        "target_start_ticks": bystander.target.start_ticks,
                         "target_unchanged": placement_of(bystander.target.pid.as_u32()).as_ref()
                             == Some(&bystander.before) }),
             );

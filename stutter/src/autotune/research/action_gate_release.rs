@@ -87,6 +87,30 @@ impl ActionGate {
         }
     }
 
+    /// The wrong-target refusal as the live gate gives it: the armed scope itself is asked, with the same request, and
+    /// refuses it. A copy is asked first, so that were the scope ever to grant it nothing would be taken from the live one;
+    /// `Some(true)` is the live scope's own `WrongTarget`, `Some(false)` a grant or another refusal, `None` when it cannot
+    /// be told apart (no scope, an action outstanding).
+    pub fn refuses_other_target_live(
+        &mut self,
+        action: ResearchAction,
+        other: ChildTarget,
+        now_unix: u64,
+    ) -> Option<bool> {
+        let asked = self.refuses_other_target(action, other, now_unix);
+        if asked != Some(true) {
+            return asked;
+        }
+        match self.scope.as_mut()?.authorize(ActionRequest {
+            action,
+            target: other,
+            now_unix,
+        }) {
+            Err(Refusal::WrongTarget) => Some(true),
+            _ => Some(false),
+        }
+    }
+
     /// Whether `permit` would grant now, without granting.
     #[cfg(test)]
     pub fn would_permit(&self, action: ResearchAction, target: ChildTarget, now_unix: u64) -> bool {
