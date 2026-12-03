@@ -942,3 +942,21 @@ holdout replication, loaded runtime) or for a gate that is. That is the fixture'
 physical acceptance. Not done: the plan's full composition (eligible scene provider with a matched CP-LONG action decision,
 scheduler and I/O causal positives, the benign fault paths, the redacted bundle through Report/Verify, and the focused
 tamper/loss/budget/denial variants of all of it), which waits on the missing stages above.
+
+### Audit 25: what is left, and what each remaining item waits on (end of this working session)
+
+Independently achievable work that remains (engineering, no outside condition): a campaign-owned G6 fault *stage* with its own
+reserved slots (a new `Stage` variant through scheduling, journals, reservation and verification); the value-level export
+allowlists and the `report.json`/`verify-result.json` shapes; the full composed final-acceptance fixture once the stage
+exists. Items that wait on a condition this session cannot meet, each a genuine blocker:
+
+| Item | Waits on |
+|---|---|
+| Real scene provider; deterministic session definition and Steam routing; key/state ACK reconstruction against a live helper | Game and live input, forbidden while the GPU incident halt holds (safety) |
+| Focus-interruption and worker-denial fault producers | A controlled desktop focus change and the root worker's normal path: live-user interference and privileged action, not authorized here |
+| Fork-FSR activation proof (replacement DLL vs native) | The installed GE/CachyOS/EM tool trees, whose real DLL paths are not on this machine (only the dispatcher is installed); paths are not guessed |
+| NixOS pin of the final source and `wayland-probe` binary; validate affected/full | Build authorization and an idle desktop; exact steps are in the NixOS section above |
+| §9 physical sequence | Everything above, the lifted halt, and existing physical authorization |
+
+Verification state: clean-worktree CI (fmt, clippy, `xtask ci` including `cargo test -p stutter --lib`, release build,
+`check-autotune-safety.sh`, `release-check`) green at 7440f46a; `cargo test -p xtask` green at f8358cd1.
