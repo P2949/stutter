@@ -971,3 +971,19 @@ Adding a `Stage` variant through scheduling, journals and verification, without 
 nothing the matrix can assemble from, so it is held until those producers can be authorized. Likewise the value-level
 export allowlists need a closed value domain per field, and the free-text fields (notes, reasons, paths) have none; that is
 a design decision for the reviewer, not something to invent.
+
+### Audit 25: the NixOS pin as prepared (supersedes the "deferred steps" above where they differ)
+
+Done, in the `nixosconf-stutter-integration` working tree (branch `integration/stutter-research-zen`), **uncommitted**:
+`flake.nix` points the Stutter input at the exact local snapshot `git+file:///home/p2949/Development/stutter?rev=f85eb581df39…`
+(no push; `flake.lock` changed only in the `stutter` node); `hosts/desktop/default.nix` pins the release binary built from that
+very commit with `--features wayland-probe`, SHA-256 `4ed13c359c42e51895f7f8b733221e29cf64fdfbd51beb7dcb39eb4b45258f22`, which
+was added to the store as `/nix/store/q19zqf9hpl818sndp0jafi8794j3dnhr-stutter`. `childFunnel = true` was already set. The
+desktop configuration evaluates (`…toplevel.drvPath` resolves; the pinned binary is found by `requireFile`). Zen Twilight,
+MO2-LINT persistence and every other input are untouched.
+
+Not done, and why: that repository's `AGENTS.md` says not to commit unless asked, and `./scripts/validate fast|affected|full`
+runs on a committed `HEAD`, so none of them has been run against this state (the exact clean-state validation blocker); the
+system closure was evaluated, not built; nothing was activated, deployed or rebooted. If a later Stutter commit changes
+code, the rev and the binary hash must be redone. To finish: commit this change on that branch when asked, run
+`./scripts/validate fast` and `affected`, and build the closure when a build is authorized and the desktop is idle.
