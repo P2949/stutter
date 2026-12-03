@@ -112,3 +112,38 @@ fn the_largest_frame_event_attempt_fits_one_chunk() {
     let oversize = Value::String("x".repeat(MAX_CHUNK_BYTES as usize));
     assert!(encode(NAME, &[oversize]).is_err());
 }
+
+#[test]
+fn a_manifest_over_written_chunks_is_the_very_manifest_over_their_bytes_and_holds_none_of_them() {
+    let rows: Vec<Vec<u8>> = vec![
+        br#"{"a":1}"#.to_vec(),
+        br#"{"b":2}"#.to_vec(),
+        br#"{"c":3}"#.to_vec(),
+    ];
+    let whole = encode_chunks("m.json", rows.clone()).unwrap();
+    let mixed = encode_rows(
+        "m.json",
+        vec![
+            Row::Written {
+                bytes: rows[0].len() as u64,
+                sha256: stutter_core::hash::sha256_hex(&rows[0]),
+            },
+            Row::Held(rows[1].clone()),
+            Row::Held(rows[2].clone()),
+        ],
+    )
+    .unwrap();
+    // The first chunk is not in the files to write; the manifest is the same bytes, so its digest and every chunk's stand.
+    assert_eq!(mixed.len(), whole.len() - 1);
+    assert!(mixed.iter().all(|(name, _)| name != "m.000.json"));
+    assert_eq!(mixed.last(), whole.last());
+    // A written chunk is held to the same bound.
+    let huge = encode_rows(
+        "m.json",
+        vec![Row::Written {
+            bytes: MAX_CHUNK_BYTES + 1,
+            sha256: "0".repeat(64),
+        }],
+    );
+    assert!(huge.is_err());
+}

@@ -898,5 +898,7 @@ see a descendant that left its group by its own `setsid`.
 unchanged) but no longer parses their events and epochs into memory, so `record_resident` returns released windows empty.
 The two consumers (`latency_document_with` for the paired runnable-latency record, `seal_pressure_control`) load the one
 window they need with `driver_attempts_stream::load_window` from its chunk. Memory for parsed raw events at seal is now
-one window at a time, not the study's. Not done: the chunk bytes themselves are still all held while the archive is
-assembled, and a 20-minute high-rate stream is not yet tested for the bound.
+one window at a time, not the study's. The chunk bytes are no longer all held either: the
+released windows' chunks are read, checked and summed (size and SHA-256) one at a time and let go (`resident_archive::Row::Written`),
+and the manifest is byte-identical to one built over the held bytes. Not done: a 20-minute high-rate stream is not yet
+tested against the bound, and the unreleased windows (at most the running attempt's) are held whole.

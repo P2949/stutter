@@ -69,26 +69,49 @@ pub fn encode(manifest: &str, rows: &[Value]) -> anyhow::Result<Vec<(String, Vec
     encode_chunks(manifest, rows)
 }
 
+/// One chunk of an archive being assembled: its bytes, or what an already written chunk is (its size and digest, read
+/// from disk and let go), so a long study's chunks are not all held while the manifest is made.
+pub enum Row {
+    Held(Vec<u8>),
+    Written { bytes: u64, sha256: String },
+}
+
 /// As `encode`, for rows already serialized: a chunk written earlier keeps its very bytes.
+#[cfg(test)]
 pub fn encode_chunks(manifest: &str, rows: Vec<Vec<u8>>) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
+    encode_rows(manifest, rows.into_iter().map(Row::Held).collect())
+}
+
+/// The files still to write for `rows` (the held chunks, then the manifest, which names every chunk).
+pub fn encode_rows(manifest: &str, rows: Vec<Row>) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
     anyhow::ensure!(
         rows.len() <= MAX_CHUNKS,
         "too many attempts for one archive"
     );
     let mut files = Vec::with_capacity(rows.len() + 1);
     let mut chunks = Vec::with_capacity(rows.len());
-    for (index, bytes) in rows.into_iter().enumerate() {
+    for (index, row) in rows.into_iter().enumerate() {
+        let file = chunk_name(manifest, index);
+        let (size, sha256, held) = match row {
+            Row::Held(bytes) => (
+                bytes.len() as u64,
+                stutter_core::hash::sha256_hex(&bytes),
+                Some(bytes),
+            ),
+            Row::Written { bytes, sha256 } => (bytes, sha256, None),
+        };
         anyhow::ensure!(
-            bytes.len() as u64 <= MAX_CHUNK_BYTES,
+            size <= MAX_CHUNK_BYTES,
             "one attempt's evidence exceeds the chunk bound"
         );
-        let file = chunk_name(manifest, index);
         chunks.push(Chunk {
             file: file.clone(),
-            bytes: bytes.len() as u64,
-            sha256: stutter_core::hash::sha256_hex(&bytes),
+            bytes: size,
+            sha256,
         });
-        files.push((file, bytes));
+        if let Some(bytes) = held {
+            files.push((file, bytes));
+        }
     }
     let index = serde_json::to_vec(&Manifest { schema: 2, chunks })?;
     anyhow::ensure!(index.len() as u64 <= MANIFEST_MAX, "manifest too large");

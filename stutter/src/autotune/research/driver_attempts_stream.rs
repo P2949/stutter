@@ -30,8 +30,9 @@ pub(super) fn remove_superseded(dir: &File, windows: usize) {
     }
 }
 
-/// The files of the study's archive. The first `released` windows have their chunks read back from disk, whose very bytes
-/// are kept; their events and epochs are not parsed into memory (a consumer loads the one window it needs with
+/// The files of the study's archive still to write. The first `released` windows have their chunks read back from disk and
+/// only their size and digest kept (the files are already there, and the manifest names them); their events and epochs
+/// are not parsed into memory (a consumer loads the one window it needs with
 /// `load_window`). A chunk that cannot be read back is an error, never an empty window.
 pub(super) fn archive_files(
     dir: &File,
@@ -42,24 +43,28 @@ pub(super) fn archive_files(
     let (mut event_rows, mut window_rows) = (Vec::new(), Vec::new());
     for (index, window) in windows.iter().enumerate() {
         if index < released {
-            let read = |manifest: &str| -> anyhow::Result<(Vec<u8>, serde_json::Value)> {
+            // Read, checked to be one JSON value, summed up and let go: only its size and digest are kept.
+            let read = |manifest: &str| -> anyhow::Result<archive::Row> {
                 let name = archive::chunk_name(manifest, index);
                 let bytes = read_private_bounded(dir, &name, uid, archive::MAX_CHUNK_BYTES)?;
-                let row = serde_json::from_slice(&bytes)?;
-                Ok((bytes, row))
+                serde_json::from_slice::<serde::de::IgnoredAny>(&bytes)?;
+                Ok(archive::Row::Written {
+                    bytes: bytes.len() as u64,
+                    sha256: stutter_core::hash::sha256_hex(&bytes),
+                })
             };
-            let (events, _) = read(guard_events::FILE)?;
-            event_rows.push(events);
-            let (record, _) = read(WINDOWS_FILE)?;
-            window_rows.push(record);
+            event_rows.push(read(guard_events::FILE)?);
+            window_rows.push(read(WINDOWS_FILE)?);
         } else {
             let events = guard_events::record(std::slice::from_ref(window));
-            event_rows.push(serde_json::to_vec(&events[0])?);
-            window_rows.push(serde_json::to_vec(&window_record(window))?);
+            event_rows.push(archive::Row::Held(serde_json::to_vec(&events[0])?));
+            window_rows.push(archive::Row::Held(serde_json::to_vec(&window_record(
+                window,
+            ))?));
         }
     }
-    let mut files = archive::encode_chunks(guard_events::FILE, event_rows)?;
-    files.extend(archive::encode_chunks(WINDOWS_FILE, window_rows)?);
+    let mut files = archive::encode_rows(guard_events::FILE, event_rows)?;
+    files.extend(archive::encode_rows(WINDOWS_FILE, window_rows)?);
     Ok(files)
 }
 
