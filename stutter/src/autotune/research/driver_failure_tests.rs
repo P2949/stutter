@@ -446,7 +446,12 @@ fn a_desktop_interruption_of_a_launched_attempt_leaves_its_focus_record() {
     // The worker's history arrives at assembly; without it the record cannot stand.
     assert!(semantics::reconstructed("focus_interruption_cancels_and_restores", &record).is_err());
     let mut with_history = record.clone();
-    with_history["detail"]["worker_history"] = serde_json::json!([]);
+    let entry = |event: &str| {
+        serde_json::json!({ "event": event, "pid": 5, "start_ticks": 50, "transaction": "t", "success": true,
+            "boot_id": "b", "action_id": "a" })
+    };
+    with_history["detail"]["worker_history"] =
+        serde_json::json!([entry("prepared"), entry("applied"), entry("restored")]);
     assert_eq!(
         semantics::reconstructed("focus_interruption_cancels_and_restores", &with_history),
         Ok(())

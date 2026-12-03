@@ -301,7 +301,7 @@ impl DriverStudyAttempts {
     }
 
     /// Merge the kernel's witness of the attempt's game process into what was seen so far (read at most every few
-    /// seconds), with the hashes of the tool's own two builds when the factor is told apart by content.
+    /// seconds), with the hashes of the tool's own builds when the factor is told apart by content.
     pub(super) fn merge_witness(
         &mut self,
         factor: super::super::ResearchFactor,
@@ -321,14 +321,11 @@ impl DriverStudyAttempts {
         else {
             return;
         };
-        let replacement = super::super::feature_proof::replacement_build(factor)
-            .map(|build| self.host.tool_file_sha256(build));
-        let builds = super::super::feature_proof::tool_builds(factor).map(|(on, off)| {
-            (
-                self.host.tool_file_sha256(on),
-                self.host.tool_file_sha256(off),
-            )
-        });
+        use super::super::feature_proof::{replacement_build, tool_builds};
+        let mut sha = |path| self.host.tool_file_sha256(path);
+        let builds = tool_builds(factor)
+            .map(|(on, off)| (sha(on), sha(off)))
+            .or_else(|| Some((sha(replacement_build(factor)?), None)));
         let first = !self.feature_witness.contains_key(&index);
         let seen =
             self.feature_witness
@@ -345,8 +342,6 @@ impl DriverStudyAttempts {
         if let Some((on, off)) = builds {
             seen.2.tool_on_sha256 = on;
             seen.2.tool_off_sha256 = off;
-        } else if let Some(build) = replacement {
-            seen.2.tool_on_sha256 = build;
         }
         seen.3 = now;
     }
@@ -363,10 +358,8 @@ impl DriverStudyAttempts {
     /// Observe the attested game process of the running attempt: the runtime's interval and GPU events are counted
     /// against it from here on.
     pub(super) fn arm_resident(&mut self, now: u64) {
-        if !self.host.scene_admits() {
-            return;
-        }
-        let Some(target) = self.host.game_process() else {
+        let admitted = self.host.scene_admits();
+        let Some(target) = self.host.game_process().filter(|_| admitted) else {
             return;
         };
         let attempt = self.host.attempt_index();
