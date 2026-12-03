@@ -55,7 +55,7 @@ pub struct Local {
 }
 
 impl Local {
-    fn here() -> Self {
+    pub(in super::super::super) fn here() -> Self {
         Self {
             user: std::env::var("USER").unwrap_or_default(),
             host: std::fs::read_to_string("/proc/sys/kernel/hostname")
@@ -275,6 +275,12 @@ pub fn build(
         {
             found.insert("a key outside the file's schema");
         }
+        if *name == "report.json"
+            && serde_json::from_slice::<Value>(&copy)
+                .is_ok_and(|value| !super::allowlist::report_is_typed(&value))
+        {
+            found.insert("a report that is not the typed campaign report");
+        }
         if serde_json::from_slice::<Value>(&copy)
             .is_ok_and(|value| !super::allowlist::values_are_listed(name, &value))
         {
@@ -362,8 +368,33 @@ pub fn verify(copy: &File, uid: u32, local: &Local) -> anyhow::Result<()> {
             findings(&String::from_utf8_lossy(&bytes), local).is_empty(),
             "{name} holds something a redacted copy must not"
         );
+        // The schema is judged again on what is on disk, not only the hashes and the privacy scan: a file the bundle does not
+        // define, a key or value outside its schema, or a key that is not a schema word is no redacted copy of this bundle.
+        anyhow::ensure!(
+            super::allowlist::listed_file(name) && schema_holds(name, &bytes),
+            "{name} is outside the schema of a redacted copy"
+        );
     }
     Ok(())
+}
+
+/// Whether the JSON of a copy's file keeps to its own schema; a file that is not JSON has none to keep.
+fn schema_holds(name: &str, bytes: &[u8]) -> bool {
+    if !name.ends_with(".json") {
+        return true;
+    }
+    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
+        return false;
+    };
+    let keys = match (super::allowlist::schema_keys(name), &value) {
+        (Some(keys), Value::Object(map)) => map.keys().all(|key| keys.contains(&key.as_str())),
+        _ => true,
+    };
+    let typed = name != "report.json" || super::allowlist::report_is_typed(&value);
+    typed
+        && keys
+        && super::allowlist::values_are_listed(name, &value)
+        && super::allowlist::keys_are_words(&value)
 }
 
 /// The named files of a redacted copy.
@@ -453,16 +484,16 @@ fn write(
 }
 
 /// Write the copy beside the bundle, handing the bundle's name back. A copy that cannot be made safely does not undo
-/// the private bundle: it is logged, and its refusal is on disk.
+/// the private bundle (its refusal is on disk), but it is no success either: the typed failure is returned for the response
+/// to carry, so a bundle without its redacted copy is not a final one.
 pub(in super::super::super) fn beside(
     dir: &File,
     files: &[(&'static str, Vec<u8>)],
     bundle: String,
-) -> String {
-    if let Err(error) = write(dir, &bundle, files, &Local::here()) {
-        log::warn!("redacted export not made: {error:#}");
-    }
-    bundle
+) -> anyhow::Result<String> {
+    write(dir, &bundle, files, &Local::here())
+        .map_err(|error| anyhow::anyhow!("RedactedExportNotMade: {error:#}"))?;
+    Ok(bundle)
 }
 
 #[cfg(test)]

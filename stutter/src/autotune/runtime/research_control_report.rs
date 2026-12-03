@@ -427,7 +427,13 @@ impl ResearchCoordinator {
                     }
                     Err(error) => {
                         body["status"] = "blocked".into();
-                        body["code"] = "BundleNotWritten".into();
+                        // The private bundle may stand while its redacted copy was refused: the code says which.
+                        body["code"] = if error.contains("RedactedExportNotMade") {
+                            "RedactedExportNotMade"
+                        } else {
+                            "BundleNotWritten"
+                        }
+                        .into();
                         body["bundle"] = serde_json::json!({ "written": false, "error": error });
                     }
                 }

@@ -17,6 +17,22 @@ const NAMES: [&str; 12] = [
     "manifest-and-hashes.txt",
 ];
 
+/// A campaign report as the bundle carries it.
+pub(super) fn typed_report() -> Value {
+    serde_json::to_value(crate::autotune::research::report::ResearchReportV1 {
+        schema_version: 1,
+        intent_sha256: "ab".repeat(32),
+        attempts_scheduled: 0,
+        attempts_sealed: 0,
+        attempts_completed: 0,
+        control: crate::autotune::research::ProtonSource::ValveStable,
+        arms: Vec::new(),
+        treatment: None,
+        primary_metric: None,
+    })
+    .unwrap()
+}
+
 pub(super) fn response() -> Value {
     json!({
         "intent_sha256": "ab",
@@ -100,7 +116,8 @@ fn missing_evidence_is_stated_never_filled_in() {
 fn an_unplanned_action_study_is_not_a_result() {
     let mut empty = response();
     empty["child_studies"] = json!([]);
-    let files: std::collections::BTreeMap<_, _> = build(&json!({}), &empty).into_iter().collect();
+    let files: std::collections::BTreeMap<_, _> =
+        build(&typed_report(), &empty).into_iter().collect();
     let oracle: Value = serde_json::from_slice(&files["diagnosis-oracle.json"]).unwrap();
     assert_eq!(oracle["status"], "NotPlanned");
 }
@@ -111,11 +128,11 @@ fn an_identical_verification_replays_and_a_changed_one_is_a_new_bundle_beside_th
     let dir = tempfile::tempdir().unwrap();
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let handle = File::open(dir.path()).unwrap();
-    let first = write(&handle, &json!({}), &response()).unwrap();
-    assert_eq!(write(&handle, &json!({}), &response()).unwrap(), first);
+    let first = write(&handle, &typed_report(), &response()).unwrap();
+    assert_eq!(write(&handle, &typed_report(), &response()).unwrap(), first);
     let mut changed = response();
     changed["verdict"]["disposition"] = json!("Qualified");
-    let second = write(&handle, &json!({}), &changed).unwrap();
+    let second = write(&handle, &typed_report(), &changed).unwrap();
     assert_ne!(first, second);
     let old = std::fs::read_to_string(dir.path().join(&first).join("verify-result.json")).unwrap();
     assert!(
@@ -130,16 +147,16 @@ fn a_tampered_file_in_an_existing_bundle_is_refused_on_replay() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let handle = File::open(dir.path()).unwrap();
-    let name = write(&handle, &json!({}), &response()).unwrap();
+    let name = write(&handle, &typed_report(), &response()).unwrap();
     let uid = crate::syscall::geteuid();
-    verify_written(&handle, uid, &json!({}), &response(), &name).unwrap();
-    verify_manifest(&handle, uid, &name, &json!({}), &response()["verdict"]).unwrap();
+    verify_written(&handle, uid, &typed_report(), &response(), &name).unwrap();
+    verify_manifest(&handle, uid, &name, &typed_report(), &response()["verdict"]).unwrap();
     let file = dir.path().join(&name).join("verify-result.json");
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
     std::fs::write(&file, b"{}\n").unwrap();
-    assert!(verify_written(&handle, uid, &json!({}), &response(), &name).is_err());
-    assert!(verify_manifest(&handle, uid, &name, &json!({}), &response()["verdict"]).is_err());
-    let error = write(&handle, &json!({}), &response())
+    assert!(verify_written(&handle, uid, &typed_report(), &response(), &name).is_err());
+    assert!(verify_manifest(&handle, uid, &name, &typed_report(), &response()["verdict"]).is_err());
+    let error = write(&handle, &typed_report(), &response())
         .unwrap_err()
         .to_string();
     assert!(error.contains("differs"), "{error}");
@@ -220,7 +237,7 @@ fn real_campaign_bundle() {
 #[test]
 fn the_capability_matrix_lists_every_recorded_integration_with_its_own_dispositions() {
     let files: std::collections::BTreeMap<_, _> =
-        build(&json!({}), &response()).into_iter().collect();
+        build(&typed_report(), &response()).into_iter().collect();
     let matrix: Value = serde_json::from_slice(&files["capability-matrix.json"]).unwrap();
     let coverage = &matrix["integration_coverage"];
     assert_eq!(coverage["count"], 34);
@@ -270,7 +287,7 @@ fn a_qualified_action_study_needs_its_receipts_to_be_a_qualified_action() {
         let mut with = full.clone();
         with["child_reports"] = json!({ "children": children, "missing": [] });
         let files: std::collections::BTreeMap<_, _> =
-            build(&json!({}), &with).into_iter().collect();
+            build(&typed_report(), &with).into_iter().collect();
         serde_json::from_slice::<Value>(&files["action-transactions.json"]).unwrap()
     };
     let without = action(json!([
@@ -296,7 +313,7 @@ fn the_summary_lists_every_gate_with_its_blockers() {
         { "gate": "G5", "accepted": false, "blockers": ["ActionNotQualified", "RestorationUnverified"] }
     ]);
     let files: std::collections::BTreeMap<_, _> =
-        build(&json!({}), &with_gates).into_iter().collect();
+        build(&typed_report(), &with_gates).into_iter().collect();
     let text = String::from_utf8(files["campaign-summary.md"].clone()).unwrap();
     assert!(text.contains("- G2: accepted\n"), "{text}");
     assert!(
@@ -325,7 +342,7 @@ fn a_restored_action_is_not_a_demonstrated_benefit() {
             "missing": []
         });
         let files: std::collections::BTreeMap<_, _> =
-            build(&json!({}), &with).into_iter().collect();
+            build(&typed_report(), &with).into_iter().collect();
         serde_json::from_slice::<Value>(&files["action-transactions.json"]).unwrap()
     };
     // Safely applied and restored, but the off/on comparison found nothing: no benefit claimed.
@@ -342,7 +359,7 @@ fn a_restored_action_is_not_a_demonstrated_benefit() {
 #[test]
 fn the_capability_matrix_distinguishes_the_feature_dispositions_and_proves_none() {
     let files: std::collections::BTreeMap<_, _> =
-        build(&json!({}), &response()).into_iter().collect();
+        build(&typed_report(), &response()).into_iter().collect();
     let matrix: Value = serde_json::from_slice(&files["capability-matrix.json"]).unwrap();
     let rows = matrix["feature_dispositions"].as_array().unwrap();
     assert_eq!(rows.len(), 60);
@@ -367,7 +384,8 @@ fn the_child_rows_carry_the_telemetry_and_the_process_identities_the_join_used()
         }],
         "missing": []
     });
-    let files: std::collections::BTreeMap<_, _> = build(&json!({}), &full).into_iter().collect();
+    let files: std::collections::BTreeMap<_, _> =
+        build(&typed_report(), &full).into_iter().collect();
     let integrity: Value = serde_json::from_slice(&files["source-integrity.json"]).unwrap();
     let row = &integrity["child_reports"][0];
     assert_eq!(row["telemetry_receipts"][0]["frame_verdict"], "Eligible");
@@ -388,13 +406,13 @@ fn a_bundle_that_cannot_be_written_is_reported_not_just_logged() {
     std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let dir = File::open(root.path()).unwrap();
     // A written bundle names itself.
-    let name = write_reporting(&dir, &json!({}), &response(), &|_| Ok(())).unwrap();
+    let name = write_reporting(&dir, &typed_report(), &response(), &|_| Ok(())).unwrap();
     assert!(name.starts_with("bundle-"), "{name}");
     // A directory that does not hold a private bundle location cannot take one: the error comes back.
     let file = root.path().join("not-a-dir");
     std::fs::write(&file, b"x").unwrap();
     let handle = File::open(&file).unwrap();
-    assert!(write_reporting(&handle, &json!({}), &response(), &|_| Ok(())).is_err());
+    assert!(write_reporting(&handle, &typed_report(), &response(), &|_| Ok(())).is_err());
 }
 
 #[test]
@@ -404,21 +422,23 @@ fn the_diagnosis_oracle_file_carries_the_scored_cases_or_the_reason_there_are_no
         "status": "scored",
         "evaluation": { "positives": 3, "included": 3, "gate_passed": true }
     });
-    let files: std::collections::BTreeMap<_, _> = build(&json!({}), &scored).into_iter().collect();
+    let files: std::collections::BTreeMap<_, _> =
+        build(&typed_report(), &scored).into_iter().collect();
     let oracle: Value = serde_json::from_slice(&files["diagnosis-oracle.json"]).unwrap();
     assert_eq!(oracle["scored"]["status"], "scored");
     assert_eq!(oracle["scored"]["evaluation"]["gate_passed"], true);
     // With no case file the bundle says why rather than restating a study status.
     let mut none = response();
     none["diagnosis_oracle"] = json!({ "status": "not_scored", "reason": "NoOracleCases" });
-    let files: std::collections::BTreeMap<_, _> = build(&json!({}), &none).into_iter().collect();
+    let files: std::collections::BTreeMap<_, _> =
+        build(&typed_report(), &none).into_iter().collect();
     let oracle: Value = serde_json::from_slice(&files["diagnosis-oracle.json"]).unwrap();
     assert_eq!(oracle["scored"]["reason"], "NoOracleCases");
 }
 
 #[test]
 fn the_bundle_carries_the_complete_thirty_four_row_crosswalk_with_no_validated_benefit() {
-    let files = build(&json!({}), &json!({}));
+    let files = build(&typed_report(), &typed_report());
     let (_, bytes) = files
         .iter()
         .find(|(name, _)| *name == "crosswalk-34.json")
@@ -470,7 +490,7 @@ fn a_numeric_improvement_of_an_unqualified_action_study_is_not_a_demonstrated_be
         })
     };
     let benefit = |response: &Value| -> Value {
-        let files = build(&json!({}), response);
+        let files = build(&typed_report(), response);
         let (_, bytes) = files
             .iter()
             .find(|(n, _)| *n == "action-transactions.json")
@@ -488,7 +508,7 @@ fn a_numeric_improvement_of_an_unqualified_action_study_is_not_a_demonstrated_be
 #[test]
 fn every_bundle_file_fits_the_private_store_record_limit_with_the_real_ledger() {
     // The store refuses a record over 64 KiB, and a refused bundle ends a campaign as unverifiable.
-    for (name, bytes) in build(&json!({}), &json!({})) {
+    for (name, bytes) in build(&typed_report(), &typed_report()) {
         assert!(bytes.len() < 60 * 1024, "{name} is {} bytes", bytes.len());
     }
 }
@@ -496,7 +516,7 @@ fn every_bundle_file_fits_the_private_store_record_limit_with_the_real_ledger() 
 #[test]
 fn only_the_dossiers_the_campaigns_own_record_names_with_a_digest_read_as_observed() {
     let table = |response: Value| -> Value {
-        let files = build(&json!({}), &response);
+        let files = build(&typed_report(), &response);
         let (_, bytes) = files
             .iter()
             .find(|(n, _)| *n == "crosswalk-34.json")
@@ -548,7 +568,7 @@ fn a_long_action_studys_measured_runnable_latency_result_reaches_the_bundle() {
             "missing": []
         });
         let files: std::collections::BTreeMap<_, _> =
-            build(&json!({}), &with).into_iter().collect();
+            build(&typed_report(), &with).into_iter().collect();
         serde_json::from_slice::<Value>(&files["action-transactions.json"]).unwrap()
     };
     let result = |decision: &str, improved: u32, regressed: u32| {

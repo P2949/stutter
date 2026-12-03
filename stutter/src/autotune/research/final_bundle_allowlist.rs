@@ -158,6 +158,16 @@ pub fn parent_component(text: &str) -> bool {
     })
 }
 
+/// Whether `report.json` is exactly a campaign report: it reads as the typed report and writes back as the very same
+/// document, so a field the type does not name (at any depth), a value of the wrong type or a stray key is not the report
+/// and nothing outside the type is carried into a copy.
+pub fn report_is_typed(value: &Value) -> bool {
+    serde_json::from_value::<super::super::super::report::ResearchReportV1>(value.clone())
+        .ok()
+        .and_then(|report| serde_json::to_value(report).ok())
+        .is_some_and(|again| &again == value)
+}
+
 /// Whether every object key in `value` is a plain schema word.
 pub fn keys_are_words(value: &Value) -> bool {
     match value {

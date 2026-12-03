@@ -564,6 +564,13 @@ pub(crate) fn verify_written(
             "bundle artifact differs"
         );
     }
+    // The redacted copy beside it is part of what was written: present, and verified against its own schema and sums.
+    let export = File::from(crate::syscall::openat_dir_nofollow(
+        dir.as_fd(),
+        &name.replacen("bundle-", "export-", 1),
+    )?);
+    feature::export::verify(&export, uid, &feature::export::Local::here())
+        .map_err(|error| anyhow::anyhow!("RedactedExportNotVerified: {error:#}"))?;
     Ok(())
 }
 

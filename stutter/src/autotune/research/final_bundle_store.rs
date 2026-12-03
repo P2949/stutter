@@ -64,7 +64,7 @@ pub fn write_within(
             Err(error) => return Err(error),
         }
     }
-    Ok(feature::export::beside(dir, &files, name))
+    feature::export::beside(dir, &files, name)
 }
 
 /// Write the bundle for a verified report and say what happened. A verdict with no durable bundle is

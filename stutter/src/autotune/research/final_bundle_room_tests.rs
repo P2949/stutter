@@ -1,8 +1,9 @@
 use std::fs::File;
 
-use serde_json::json;
-
-use super::{tests::response, write_within};
+use super::{
+    tests::{response, typed_report},
+    write_within,
+};
 
 #[test]
 fn a_bundle_is_not_written_when_the_evidence_cap_has_no_room_for_it_and_its_copy() {
@@ -11,7 +12,7 @@ fn a_bundle_is_not_written_when_the_evidence_cap_has_no_room_for_it_and_its_copy
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let handle = File::open(dir.path()).unwrap();
     let refuse = |_: u64| Err(anyhow::anyhow!("evidence cap"));
-    assert!(write_within(&handle, &json!({}), &response(), &refuse).is_err());
+    assert!(write_within(&handle, &typed_report(), &response(), &refuse).is_err());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 
     let asked = Cell::new(0);
@@ -19,9 +20,9 @@ fn a_bundle_is_not_written_when_the_evidence_cap_has_no_room_for_it_and_its_copy
         asked.set(bytes);
         Ok(())
     };
-    write_within(&handle, &json!({}), &response(), &allow).unwrap();
+    write_within(&handle, &typed_report(), &response(), &allow).unwrap();
     assert!(asked.get() > 0, "a new bundle asks for room");
-    write_within(&handle, &json!({}), &response(), &allow).unwrap();
+    write_within(&handle, &typed_report(), &response(), &allow).unwrap();
     assert_eq!(asked.get(), 0, "a bundle already there costs nothing more");
 }
 
@@ -65,6 +66,6 @@ fn asked_for(
     allow: &dyn Fn(u64) -> anyhow::Result<()>,
     asked: &std::cell::Cell<u64>,
 ) -> u64 {
-    write_within(handle, &json!({}), &response(), allow).unwrap();
+    write_within(handle, &typed_report(), &response(), allow).unwrap();
     asked.get()
 }
