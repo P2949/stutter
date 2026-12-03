@@ -1101,7 +1101,7 @@ Code frozen at `b75330bbd778932af498c659b329af98fdddc23d` (superseded: see the f
 file over 700 lines and the focus record test; both were real and fixed in `b75330bb`.)
 
 Release binary `cargo build --release -p stutter --features wayland-probe` at that commit: sha256
-`ff7fc37dcc8c3cd57e6b5c1fbc2518cc69181065c48d69087d1e3e3fc7f7be66`, store path
+`ff7fc37dcc8c3cd57e6b5c1fbc2518cc69181065c48d69087d1e3e3fc7f7be66` (superseded), store path
 `/nix/store/mm835vs25831rgjp2hl9l2vj5v9mpc37-stutter`. In `~/Development/nixosconf-stutter-integration` (uncommitted, by its
 policy) `flake.nix` pins that rev, `flake.lock` is updated, `hosts/desktop/default.nix` `binarySha256` is that hash. The
 configuration evaluates; the non-activating toplevel was built
@@ -1109,3 +1109,12 @@ configuration evaluates; the non-activating toplevel was built
 pinned store path and the rendered `autotune-bounded-p2949.toml` has `research_live_launch = true` and
 `research_child_funnel = true`. Not done, by policy: `./scripts/validate fast|affected|full` (reads a committed HEAD, and the
 repository forbids committing unasked), activation, deployment, reboot. Any later Stutter code commit invalidates the pin.
+
+**Final pin (supersedes the paragraph above).** Last code change `436110a0`; ledger commit `68927572bf7383ec0fb12362a5f40b4c8e33faf6`
+passed the same guarded checks in `stutter-ci` (fmt, clippy `-D warnings`, `xtask ci`, release build, safety matrix,
+`release-check`: all rc 0). Release binary with `--features wayland-probe`: sha256
+`f4b77980011816a4cf54797c23ce1f6e34037e7f139a5228a707ecf0d3a00546`, `/nix/store/8f8jsmycxb44agalhlzj8i167baa3ipq-stutter`.
+NixosConf (uncommitted) pins that rev and hash; the non-activating toplevel
+`/nix/store/781pv29fa24g1gw2g83rc3ymr8v4119y-nixos-system-desktop-26.05.20261025.1f607aa` builds and its worker and
+controller units execute that path. Not activated, deployed or rebooted; `./scripts/validate` not run (commit policy). Any
+further Stutter commit, including a ledger edit, moves HEAD past the pinned rev and the pin must be refreshed before deployment.
