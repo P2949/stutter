@@ -930,3 +930,15 @@ EM section above). Deferred until the code stops changing, and until a build is 
 4. The Stutter checks of PLAN 8 (lib tests, xtask tests, fmt, clippy, `xtask ci`, `xtask release-check`,
    `scripts/check-autotune-safety.sh`) are run in the clean CI worktree at `C`; the last green run is recorded in the
    session notes, and any later commit needs one more.
+
+### Audit 25 addendum: the composed fixture reaches the real gate evaluator
+
+`baseline_campaign_oracle_tests::one_campaign_with_every_stage_…` (six tools, the diagnosis cases, one injected
+interruption, the pressure fixture, NtSync) now also feeds its verified dispositions and verification into
+`gate_verdict::gates`, with every physical input left unsupplied. G4 (the comparison funnel) and G7 (features) are accepted
+from the children's own verified evidence; every other gate is unaccepted and only for what a fixture cannot supply
+(host, hardware, lease, socket, protected state, deployment, fault matrix, owned-pressure control, resident observation,
+holdout replication, loaded runtime) or for a gate that is. That is the fixture's statement that it cannot produce a
+physical acceptance. Not done: the plan's full composition (eligible scene provider with a matched CP-LONG action decision,
+scheduler and I/O causal positives, the benign fault paths, the redacted bundle through Report/Verify, and the focused
+tamper/loss/budget/denial variants of all of it), which waits on the missing stages above.

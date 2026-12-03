@@ -289,6 +289,69 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
         verified.children
     );
     assert!(verified.actions_restored(&dispositions));
+    // The campaign's own raw fixture observations go through the real gate evaluator. Nothing physical was supplied, so no
+    // gate that stands on physical evidence is accepted, and the gates that stand on the children' own verified evidence are
+    // not blocked by them.
+    let children_verified = verified
+        .children
+        .iter()
+        .all(|child| child.problem.is_none());
+    let verdicts = crate::autotune::research::gate_verdict::gates(
+        &crate::autotune::research::gate_verdict::GateInputs {
+            raw_files_verified: true,
+            loaded_runtime_qualified: false,
+            child_studies: &dispositions,
+            child_reports_verified: children_verified,
+            restoration_verified: verified.actions_restored(&dispositions),
+            health_blocked: false,
+            telemetry: None,
+            replication: None,
+            fault_matrix: Err("NoFaultMatrixReceipt"),
+            pressure_control: Err("NoPressureControl"),
+            resident_observation: Err("ResidentObservationNotCollected"),
+            protected_state: Err("ProtectedStateNotRecorded"),
+            hardware: Err("HardwareNotRecorded"),
+            control_socket: None,
+            deployment_attested: false,
+            lease: None,
+            host: None,
+        },
+    );
+    let verdict = |gate: &str| verdicts.iter().find(|v| v.gate == gate).expect(gate);
+    // What the children's own verified evidence can carry stands: the comparison funnel (G4) and the features (G7).
+    for gate in ["G4", "G7"] {
+        assert!(
+            verdict(gate).accepted && verdict(gate).blockers.is_empty(),
+            "{gate}: {:?}",
+            verdict(gate)
+        );
+    }
+    // Every other gate is blocked, and only by what the fixture does not supply (host, hardware, lease, socket, protected
+    // state, deployment, fault matrix, owned-pressure control, resident observation, holdout replication, the loaded
+    // runtime) or by a gate that is: a fixture never yields a physical acceptance.
+    let physical = [
+        "HostNotInspected",
+        "HardwareNotRecorded",
+        "LeaseNotInspected",
+        "ControlSocketNotInspected",
+        "LoadedRuntimeUnproven",
+        "ProtectedStateNotRecorded",
+        "ResidentObservationNotCollected",
+        "NoPressureControl",
+        "NoFaultMatrixReceipt",
+        "DeploymentNotAttested",
+        "HoldoutReplicationMissing",
+        "G2NotAccepted",
+        "G5NotAccepted",
+    ];
+    for gate in ["G0", "G1", "G2", "G3", "G5", "G6", "G8", "G9"] {
+        let found = verdict(gate);
+        assert!(!found.accepted && !found.blockers.is_empty(), "{found:?}");
+        assert!(
+            found.blockers.iter().all(|b| physical.contains(b)),
+            "{found:?}"
+        );
+    }
     // Negative variants of the same campaign: a forged case row, an understated spend and a missing spend record are each
     // found by the independent replay, none of them accepted as the campaign it was.
     let campaign_dir = std::fs::read_link(format!(
