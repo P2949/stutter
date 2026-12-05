@@ -376,11 +376,11 @@ fn acknowledgements_that_cannot_be_laid_over_the_phases_at_one_offset_are_refuse
         input.acknowledged_at_ms = acks.to_vec();
         ok
     };
-    // One ack in each phase, spaced as the phases are, on a clock that started 5 s earlier than the route's.
+    // One ack at each phase's due time, on a clock that started 5 s earlier than the route's.
     let [begun, middle, last] = [
         record().phases[0].observed_ms[0] + 5_000,
-        record().phases[1].observed_ms[0] + 5_000 + 30_000,
-        record().phases[2].observed_ms[0] + 5_000 + 60_000,
+        record().phases[1].observed_ms[0] + 5_000,
+        record().phases[2].observed_ms[0] + 5_000,
     ];
     assert_eq!(
         verify(&phased([begun, middle, last]), &unit(), WINDOW),
@@ -413,5 +413,50 @@ fn a_session_with_more_acknowledgements_than_can_be_timed_is_refused_not_truncat
     assert_eq!(
         verify(&over, &unit(), WINDOW),
         Err("LongSessionAckEvidenceOverflow")
+    );
+}
+
+/// Every transition the frozen script owns is due at its own `at_ms` into its phase (releases at the phase boundary or the end), and
+/// an acknowledgement may be at most `MAX_STEP_LATENESS_MS` late under the one clock offset: a phase-wide window is not enough.
+#[test]
+fn each_transition_must_be_acknowledged_when_it_was_due_whatever_the_digests_say() {
+    let phased = |edit: &dyn Fn(&mut Vec<u64>)| {
+        let mut ok = record();
+        let begun: Vec<u64> = ok.phases.iter().map(|p| p.observed_ms[0] + 5_000).collect();
+        let input = ok.input.as_mut().unwrap();
+        input.acknowledged_at_ms = begun;
+        edit(&mut input.acknowledged_at_ms);
+        ok
+    };
+    let late = super::super::scripted_input::MAX_STEP_LATENESS_MS;
+    assert_eq!(verify(&phased(&|_| {}), &unit(), WINDOW), Ok(()));
+    // Late by exactly the allowed lateness is on time; one millisecond more is not.
+    assert_eq!(
+        verify(&phased(&|times| times[1] += late), &unit(), WINDOW),
+        Ok(())
+    );
+    assert_eq!(
+        verify(&phased(&|times| times[1] += late + 1), &unit(), WINDOW),
+        Err("LongSessionAckTimelineInconsistent")
+    );
+    // Early relative to the other transitions' offset cannot be hidden inside its phase.
+    assert_eq!(
+        verify(&phased(&|times| times[0] += 10_000), &unit(), WINDOW),
+        Err("LongSessionAckTimelineInconsistent")
+    );
+    // Missing, extra and unordered times are refused.
+    assert_eq!(
+        verify(
+            &phased(&|times| {
+                times.pop();
+            }),
+            &unit(),
+            WINDOW
+        ),
+        Err("LongSessionInputReceiptInvalid")
+    );
+    assert_eq!(
+        verify(&phased(&|times| times.swap(1, 2)), &unit(), WINDOW),
+        Err("LongSessionInputReceiptInvalid")
     );
 }

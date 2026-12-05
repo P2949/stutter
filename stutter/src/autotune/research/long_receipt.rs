@@ -225,7 +225,7 @@ fn ack_timeline_consistent(phases: &[Phase], input: &InputReceipt) -> bool {
 
 /// Replay the frozen phase script and its release transitions. This independently derives both the helper transcript and
 /// the cumulative phase counts; the receipt's strings and counts are not accepted as their own proof.
-fn script_transcript_consistent(phases: &[Phase], input: &InputReceipt) -> bool {
+fn script_transcript_consistent(phases: &[Phase], input: &InputReceipt) -> Option<Vec<i128>> {
     use std::collections::{BTreeMap, BTreeSet};
 
     use super::scripted_input::{Key, script_sha256_of, seat_socket_sink::chain};
@@ -253,7 +253,7 @@ fn script_transcript_consistent(phases: &[Phase], input: &InputReceipt) -> bool 
     }
 
     if input.script.is_empty() || input.script_sha256 != script_sha256_of(&input.script) {
-        return false;
+        return None;
     }
     let scripts: BTreeMap<_, _> = input
         .script
@@ -269,33 +269,35 @@ fn script_transcript_consistent(phases: &[Phase], input: &InputReceipt) -> bool 
             .try_fold(0usize, usize::checked_add)
             .is_none_or(|steps| steps > MAX_ACK_TIMES)
     {
-        return false;
+        return None;
     }
     let names: BTreeSet<_> = phases.iter().map(|phase| phase.name.as_str()).collect();
     if names != scripts.keys().copied().collect() {
-        return false;
+        return None;
     }
 
     let (mut transcript, mut sequence) = (String::new(), 0u32);
     let mut held = Vec::<Key>::new();
     let mut phase_counts = Vec::with_capacity(phases.len());
+    let mut expected = Vec::<i128>::new();
     for (index, phase) in phases.iter().enumerate() {
         if index > 0 {
             for key in std::mem::take(&mut held) {
+                expected.push(i128::from(phase.observed_ms[0]));
                 if !send(&mut transcript, &mut sequence, &mut held, key, false) {
-                    return false;
+                    return None;
                 }
             }
         }
         let Some(script) = scripts.get(phase.name.as_str()) else {
-            return false;
+            return None;
         };
         let Some(duration_ms) = phase
             .ended_unix
             .checked_sub(phase.started_unix)
             .and_then(|seconds| seconds.checked_mul(1_000))
         else {
-            return false;
+            return None;
         };
         if script.steps.iter().any(|step| step.at_ms >= duration_ms)
             || script
@@ -303,9 +305,10 @@ fn script_transcript_consistent(phases: &[Phase], input: &InputReceipt) -> bool 
                 .windows(2)
                 .any(|steps| steps[0].at_ms > steps[1].at_ms)
         {
-            return false;
+            return None;
         }
         for step in &script.steps {
+            expected.push(i128::from(phase.observed_ms[0]) + i128::from(step.at_ms));
             if !send(
                 &mut transcript,
                 &mut sequence,
@@ -313,19 +316,43 @@ fn script_transcript_consistent(phases: &[Phase], input: &InputReceipt) -> bool 
                 step.key,
                 step.down,
             ) {
-                return false;
+                return None;
             }
         }
         phase_counts.push(sequence);
     }
     for key in std::mem::take(&mut held) {
+        expected.push(
+            phases
+                .last()
+                .map_or(0, |phase| i128::from(phase.observed_ms[1])),
+        );
         if !send(&mut transcript, &mut sequence, &mut held, key, false) {
-            return false;
+            return None;
         }
     }
-    input.acknowledged == sequence
+    (input.acknowledged == sequence
         && input.phase_acknowledged == phase_counts
-        && input.transcript_sha256 == transcript
+        && input.transcript_sha256 == transcript)
+        .then_some(expected)
+}
+
+/// Whether every transition the frozen script owns was acknowledged when it was due. The helper's clock is offset from the route's by
+/// one unknown amount, so each acknowledgement bounds that offset by its transition's due time and the most the driver may be late
+/// (`MAX_STEP_LATENESS_MS`); the times must be complete, in order, and one offset must satisfy every one of them: an early, late
+/// or substituted acknowledgement leaves none, whatever the digests say.
+fn transitions_on_time(expected: &[i128], times: &[u64]) -> bool {
+    if times.len() != expected.len() || times.windows(2).any(|pair| pair[0] > pair[1]) {
+        return false;
+    }
+    let late = i128::from(super::scripted_input::MAX_STEP_LATENESS_MS);
+    let (mut lowest, mut highest) = (i128::MIN, i128::MAX);
+    for (due, &acknowledged) in expected.iter().zip(times) {
+        let delta = i128::from(acknowledged) - due;
+        lowest = lowest.max(delta - late);
+        highest = highest.min(delta);
+    }
+    lowest <= highest
 }
 
 /// Whether a record stands for the authorized session of `unit` within `authorized_seconds`.
@@ -449,8 +476,11 @@ pub fn verify(
     if !ack_timeline_consistent(&record.phases, input) {
         return Err("LongSessionAckTimelineInconsistent");
     }
-    if !script_transcript_consistent(&record.phases, input) {
+    let Some(due) = script_transcript_consistent(&record.phases, input) else {
         return Err("LongSessionTranscriptInconsistent");
+    };
+    if !transitions_on_time(&due, &input.acknowledged_at_ms) {
+        return Err("LongSessionAckTimelineInconsistent");
     }
     let route: Vec<_> = record
         .phases
