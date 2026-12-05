@@ -4,12 +4,17 @@
 //! unless the helper it reaches is one of them. The controller unit's own cgroup kill covers the campaign dying.
 
 use std::{
-    os::unix::process::CommandExt,
+    fs::File,
+    os::{
+        fd::AsFd,
+        unix::{fs::MetadataExt, process::CommandExt},
+    },
     path::PathBuf,
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
 
+use super::super::pressure_control::owned_load::load_cgroup::{CgroupIdentity, LoadCgroup};
 use crate::autotune::research::scripted_input::seat_socket_sink::trusted_helper;
 
 /// The most processes one session names.
@@ -17,19 +22,14 @@ pub const MAX_PROCESSES: usize = 4;
 /// How long a process has to create the path it is waited on for.
 const READY_WITHIN: Duration = Duration::from_secs(10);
 
+#[path = "session_provider_paths.rs"]
+mod paths;
 #[path = "session_readiness.rs"]
 mod readiness;
-
-/// The device and inode of what is at `path`, without following a link.
-fn identity(path: &std::path::Path) -> Option<(u64, u64)> {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::symlink_metadata(path)
-        .ok()
-        .map(|meta| (meta.dev(), meta.ino()))
-}
+use paths::{identity, process_definition_sha256, recover_ready_paths, remains};
 
 /// One process of the session: its executable and arguments, and the path whose appearance means it is ready.
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct OwnedProcess {
     pub argv: Vec<String>,
@@ -38,7 +38,22 @@ pub struct OwnedProcess {
 }
 
 /// Who runs the session's processes. Tests supply their own.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttemptBinding {
+    pub study_sha256: String,
+    pub context_sha256: String,
+    pub slot_index: u32,
+    pub attempt: u8,
+    pub work_unit_id: String,
+    pub work_unit_definition_sha256: String,
+    pub session_id: String,
+}
+
 pub trait SessionProvider: Send {
+    fn bind_attempt(&mut self, _binding: AttemptBinding) -> Result<(), &'static str> {
+        Ok(())
+    }
     /// Bring the session up, if it is not already.
     fn start(&mut self) -> Result<(), &'static str>;
     /// Whether `pid` is a running process of the session this provider started.
@@ -48,16 +63,88 @@ pub trait SessionProvider: Send {
     fn stop(&mut self) -> Result<(), &'static str>;
 }
 
-/// What an unsettled teardown owes, as it is written down.
+/// The record's schema. Anything else, including a record from before this field existed, is ambiguous and refuses.
+const RECORD_VERSION: u32 = 6;
+/// The most a record may hold: it is read back whole, so it is bounded.
+const MAX_RECORD_BYTES: u64 = 64 * 1024;
+
+/// What the session owes, as it is written down: the leaders it has running now, so a crash after a start is still found,
+/// and whatever an unsettled teardown left. Bound to this boot and user, so no identity from another is ever signalled.
 #[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Left {
+    version: u32,
+    boot_id: String,
+    uid: u32,
+    planned: bool,
+    active: Vec<readiness::Identity>,
     escaped: Vec<readiness::Identity>,
+    ready: Vec<(PathBuf, u64, u64)>,
     stuck_paths: Vec<PathBuf>,
+    leftover: Vec<u32>,
+    /// The exact owned helper file identities/content, arguments and ready paths; private argv and program bytes are not retained.
+    process_definition_sha256: String,
+    #[serde(default)]
+    cgroup: Option<CgroupIdentity>,
+    #[serde(default)]
+    binding: Option<AttemptBinding>,
+}
+
+fn boot_id() -> Option<String> {
+    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .ok()
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty())
+}
+
+/// The record directory is pinned before any access to its entries.
+struct RecoveryRecord {
+    dir: File,
+    name: String,
+}
+
+impl RecoveryRecord {
+    fn open(path: &std::path::Path, uid: u32) -> anyhow::Result<Self> {
+        let parent = path
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("missing record directory"))?;
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| anyhow::anyhow!("invalid record name"))?;
+        let dir = File::from(crate::syscall::open_dir_no_symlinks(parent)?);
+        let meta = dir.metadata()?;
+        anyhow::ensure!(
+            meta.uid() == uid && meta.mode() & 0o022 == 0,
+            "untrusted record directory"
+        );
+        anyhow::ensure!(
+            crate::syscall::flock_exclusive_nonblocking(dir.as_fd()),
+            "session recovery directory already has an owner"
+        );
+        Ok(Self {
+            dir,
+            name: name.into(),
+        })
+    }
+
+    fn write(&self, bytes: &[u8]) -> anyhow::Result<()> {
+        super::super::report_store::replace_private(&self.dir, &self.name, bytes)
+    }
+
+    fn clear(&self) -> std::io::Result<()> {
+        match crate::syscall::remove_file_at(self.dir.as_fd(), &self.name) {
+            Ok(()) => self.dir.sync_all(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 /// The session's processes as owned children.
 pub struct CommandSession {
     processes: Vec<OwnedProcess>,
+    process_definition_sha256: String,
     uid: u32,
     children: Vec<Child>,
     /// Process groups of earlier children that were not shown empty after they were stopped.
@@ -69,56 +156,177 @@ pub struct CommandSession {
     stuck_paths: Vec<PathBuf>,
     /// Where an unsettled obligation is written (private, beside the session file) so that a crash does not forget it: the next
     /// start reads it back, by identity, before anything is started.
-    record: Option<PathBuf>,
+    record: Option<RecoveryRecord>,
+    /// Path to reconcile only when an admitted attempt asks to bring up the session.
+    pending_record: Option<PathBuf>,
+    /// A launch was recorded before spawn and has not completed readiness.
+    planned: bool,
     /// The device and inode of each ready path as it was when this session saw it made ready, by process index, so a
     /// replacement of it is never removed as if it were ours.
     ready_ids: Vec<Option<(u64, u64)>>,
+    ownership_unknown: bool,
+    cgroup: Option<LoadCgroup>,
+    binding: Option<AttemptBinding>,
+    #[cfg(test)]
+    test_cgroup_parent: Option<PathBuf>,
 }
 
 impl CommandSession {
+    #[cfg(test)]
+    pub(super) fn with_test_cgroup_parent(mut self, parent: PathBuf) -> Self {
+        self.test_cgroup_parent = Some(parent);
+        self
+    }
+
+    pub fn defer_record(mut self, path: PathBuf) -> Self {
+        self.pending_record = Some(path);
+        self
+    }
+
     /// Keep unsettled obligations in `path`, and take back the ones an earlier run left there: a descendant still alive by the
     /// identity recorded, a ready path still in the way. A record that cannot be read is an obligation unknown, and refuses.
+    #[cfg(test)]
     pub fn with_record(mut self, path: PathBuf) -> Result<Self, &'static str> {
-        match std::fs::read(&path) {
-            Ok(bytes) => {
-                let left: Left =
-                    serde_json::from_slice(&bytes).map_err(|_| "LongSessionTeardownUnproven")?;
-                self.escaped = left
-                    .escaped
-                    .into_iter()
-                    .filter(|identity| readiness::alive(*identity))
-                    .collect();
-                self.stuck_paths = left
-                    .stuck_paths
-                    .into_iter()
-                    .filter(|path| path.exists())
-                    .collect();
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err("LongSessionTeardownUnproven"),
-        }
-        self.record = Some(path);
-        self.persist();
+        self.attach_record(path)?;
         Ok(self)
     }
 
-    /// Write what is owed, or take the record away when nothing is.
-    fn persist(&self) {
-        let Some(path) = &self.record else {
-            return;
+    fn attach_record(&mut self, path: PathBuf) -> Result<(), &'static str> {
+        const UNPROVEN: &str = "LongSessionTeardownUnproven";
+        #[cfg(not(test))]
+        if self.binding.is_none() {
+            return Err(UNPROVEN);
+        }
+        let record = RecoveryRecord::open(&path, self.uid).map_err(|_| UNPROVEN)?;
+        match super::super::report_store::read_private(&record.dir, &record.name, self.uid) {
+            Ok(bytes) => {
+                let left: Left = serde_json::from_slice(&bytes).map_err(|_| UNPROVEN)?;
+                if left.version != RECORD_VERSION
+                    || left.uid != self.uid
+                    || self.process_definition_sha256 != left.process_definition_sha256
+                {
+                    return Err(UNPROVEN);
+                }
+                if left
+                    .binding
+                    .as_ref()
+                    .is_some_and(|binding| self.binding.as_ref() != Some(binding))
+                {
+                    return Err(UNPROVEN);
+                }
+                #[cfg(not(test))]
+                if left.binding.is_none() || self.binding.as_ref() != left.binding.as_ref() {
+                    return Err(UNPROVEN);
+                }
+                let here = boot_id().ok_or(UNPROVEN)?;
+                if left.boot_id != here {
+                    return Err(UNPROVEN);
+                }
+                let cgroup_settled = if let Some(identity) = &left.cgroup {
+                    #[cfg(test)]
+                    let mut group = match &self.test_cgroup_parent {
+                        Some(parent) => LoadCgroup::recover_at(identity, parent),
+                        None => LoadCgroup::recover(identity),
+                    }
+                    .map_err(|_| UNPROVEN)?;
+                    #[cfg(not(test))]
+                    let mut group = LoadCgroup::recover(identity).map_err(|_| UNPROVEN)?;
+                    if !group.settle() {
+                        return Err(UNPROVEN);
+                    }
+                    true
+                } else if left.planned {
+                    return Err(UNPROVEN);
+                } else {
+                    false
+                };
+                #[cfg(not(test))]
+                if left.cgroup.is_none()
+                    && (!left.active.is_empty()
+                        || !left.escaped.is_empty()
+                        || !left.leftover.is_empty()
+                        || !left.ready.is_empty()
+                        || !left.stuck_paths.is_empty())
+                {
+                    return Err(UNPROVEN);
+                }
+                self.escaped = left
+                    .active
+                    .into_iter()
+                    .chain(left.escaped)
+                    .filter(|identity| readiness::alive(*identity))
+                    .collect();
+                self.leftover = left.leftover;
+                self.stuck_paths = left
+                    .stuck_paths
+                    .into_iter()
+                    .filter(|path| remains(path))
+                    .collect();
+                self.stuck_paths
+                    .extend(recover_ready_paths(left.ready, cgroup_settled));
+            }
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) => {}
+            Err(_) => return Err(UNPROVEN),
+        }
+        self.record = Some(record);
+        Ok(())
+    }
+
+    /// Write what is owed, durably and atomically, or take the record away once nothing is. A record that cannot be made
+    /// durable is an error: nothing is then started on the strength of it.
+    fn persist(&mut self) -> Result<(), &'static str> {
+        const UNPROVEN: &str = "LongSessionTeardownUnproven";
+        let Some(record) = &self.record else {
+            #[cfg(test)]
+            return Ok(());
+            #[cfg(not(test))]
+            return Err(UNPROVEN);
         };
-        if self.escaped.is_empty() && self.stuck_paths.is_empty() {
-            let _ = std::fs::remove_file(path);
-            return;
+        let active: Vec<readiness::Identity> = self
+            .children
+            .iter()
+            .map(|child| readiness::identity_of(child.id()).ok_or(UNPROVEN))
+            .collect::<Result<_, _>>()?;
+        let planned = self.planned || self.ownership_unknown;
+        if !planned
+            && active.is_empty()
+            && self.escaped.is_empty()
+            && self.stuck_paths.is_empty()
+            && self.leftover.is_empty()
+            && self.cgroup.is_none()
+        {
+            return record.clear().map_err(|_| UNPROVEN);
         }
         let left = Left {
+            version: RECORD_VERSION,
+            boot_id: boot_id().ok_or(UNPROVEN)?,
+            uid: self.uid,
+            planned,
+            active,
             escaped: self.escaped.clone(),
+            ready: self
+                .processes
+                .iter()
+                .zip(&self.ready_ids)
+                .filter_map(|(process, id)| {
+                    let (device, inode) = (*id)?;
+                    Some((process.wait_for.clone()?, device, inode))
+                })
+                .collect(),
             stuck_paths: self.stuck_paths.clone(),
+            leftover: self.leftover.clone(),
+            process_definition_sha256: self.process_definition_sha256.clone(),
+            cgroup: self.cgroup.as_ref().and_then(LoadCgroup::identity),
+            binding: self.binding.clone(),
         };
-        if let Ok(bytes) = serde_json::to_vec(&left) {
-            let _ = std::fs::remove_file(path);
-            let _ = std::fs::write(path, bytes);
+        let bytes = serde_json::to_vec(&left).map_err(|_| UNPROVEN)?;
+        if bytes.len() as u64 > MAX_RECORD_BYTES {
+            return Err(UNPROVEN);
         }
+        record.write(&bytes).map_err(|_| UNPROVEN)
     }
 
     /// `Err` for an empty or oversized list, a command without an absolute executable, or a path that is not absolute.
@@ -136,15 +344,25 @@ impl CommandSession {
         if processes.is_empty() || processes.len() > MAX_PROCESSES || !processes.iter().all(valid) {
             return Err("LongSessionConfigInvalid");
         }
+        let process_definition_sha256 =
+            process_definition_sha256(&processes, uid).ok_or("LongSessionConfigInvalid")?;
         Ok(Self {
             processes,
+            process_definition_sha256,
             uid,
             children: Vec::new(),
             leftover: Vec::new(),
             escaped: Vec::new(),
             stuck_paths: Vec::new(),
             record: None,
+            pending_record: None,
+            planned: false,
             ready_ids: Vec::new(),
+            ownership_unknown: false,
+            cgroup: None,
+            binding: None,
+            #[cfg(test)]
+            test_cgroup_parent: None,
         })
     }
 
@@ -157,23 +375,42 @@ impl CommandSession {
     }
 
     fn bring_up(&mut self) -> Result<(), &'static str> {
+        if process_definition_sha256(&self.processes, self.uid).as_deref()
+            != Some(self.process_definition_sha256.as_str())
+        {
+            return Err("LongSessionTeardownUnproven");
+        }
         for process in self.processes.clone() {
             const FAILED: &str = "LongSessionOwnedProcessDidNotStart";
             let program = PathBuf::from(process.argv.first().ok_or(FAILED)?);
             trusted_helper(&program, self.uid)?;
             // A ready path left from before would say nothing about this start.
-            if process.wait_for.as_ref().is_some_and(|path| path.exists()) {
+            if process.wait_for.as_ref().is_some_and(|path| remains(path)) {
                 return Err("LongSessionReadyPathAlreadyThere");
             }
-            if !self.leftover.is_empty()
-                && self
-                    .leftover
-                    .iter()
-                    .any(|group| !readiness::members(*group).is_empty())
-            {
-                return Err("LongSessionTeardownUnproven");
+            if self.cgroup.is_none() {
+                #[cfg(test)]
+                let group = match &self.test_cgroup_parent {
+                    Some(parent) => LoadCgroup::under(parent)?,
+                    None => LoadCgroup::create()?,
+                };
+                #[cfg(not(test))]
+                let group = LoadCgroup::create()?;
+                self.cgroup = Some(group);
+                self.persist()?;
             }
+            for group in &self.leftover {
+                if !matches!(readiness::members(*group), Ok(members) if members.is_empty()) {
+                    return Err("LongSessionTeardownUnproven");
+                }
+            }
+            self.planned = true;
+            self.persist()?;
             let mut command = Command::new(&program);
+            self.cgroup
+                .as_ref()
+                .ok_or("LongSessionTeardownUnproven")?
+                .confine_before_exec(&mut command)?;
             let child = crate::syscall::without_ambient_capabilities(&mut command)
                 .args(&process.argv[1..])
                 .stdin(Stdio::null())
@@ -183,9 +420,17 @@ impl CommandSession {
                 .spawn()
                 .map_err(|_| FAILED)?;
             let group = child.id();
+            self.cgroup
+                .as_ref()
+                .ok_or("LongSessionTeardownUnproven")?
+                .verify_member(group)?;
             self.children.push(child);
             self.ready_ids.push(None);
+            // Written down before anything else is waited for, so a crash from here on still finds it by identity.
+            self.persist()?;
             let Some(ready) = &process.wait_for else {
+                self.planned = false;
+                self.persist()?;
                 continue;
             };
             let began = Instant::now();
@@ -204,18 +449,54 @@ impl CommandSession {
             if let Some(slot) = self.ready_ids.last_mut() {
                 *slot = identity(ready);
             }
+            self.planned = false;
+            self.persist()?;
         }
         Ok(())
     }
 }
 
 impl SessionProvider for CommandSession {
+    fn bind_attempt(&mut self, binding: AttemptBinding) -> Result<(), &'static str> {
+        const FAILED: &str = "LongSessionTeardownUnproven";
+        let valid_hash =
+            |value: &str| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit());
+        if !valid_hash(&binding.study_sha256)
+            || !valid_hash(&binding.context_sha256)
+            || !valid_hash(&binding.work_unit_definition_sha256)
+            || binding.work_unit_id.is_empty()
+            || binding.work_unit_id.len() > 128
+            || binding.session_id.is_empty()
+            || binding.session_id.len() > 128
+        {
+            return Err(FAILED);
+        }
+        if self
+            .binding
+            .as_ref()
+            .is_some_and(|existing| existing != &binding)
+        {
+            return Err(FAILED);
+        }
+        self.binding = Some(binding);
+        Ok(())
+    }
+
     fn start(&mut self) -> Result<(), &'static str> {
+        if let Some(path) = self.pending_record.take()
+            && let Err(code) = self.attach_record(path.clone())
+        {
+            self.pending_record = Some(path);
+            return Err(code);
+        }
+        self.persist()?;
         if self.all_running() {
             return Ok(());
         }
         // A session whose earlier teardown is not proven is not started over.
         self.stop()?;
+        // Nor one whose obligations cannot be written down before anything is started.
+        self.persist()?;
         self.bring_up().inspect_err(|_| {
             let _ = self.stop();
         })
@@ -230,41 +511,82 @@ impl SessionProvider for CommandSession {
     /// Last started, first stopped. Each process leads its own group, so what it forked ends with it; it is reaped, and
     /// the ready path it made is removed.
     fn stop(&mut self) -> Result<(), &'static str> {
-        let mut proven = Ok(());
+        let mut proven = if self.ownership_unknown {
+            Err("LongSessionTeardownUnproven")
+        } else {
+            Ok(())
+        };
+        let kernel_contained = self
+            .cgroup
+            .as_ref()
+            .is_some_and(|group| group.identity().is_some());
         while let Some(mut child) = self.children.pop() {
             // The tree as it is before its leader ends, so a descendant that left the group is still named.
-            let tree = readiness::descendants(child.id());
-            // Before the reap: until then the leader's number cannot name another group.
-            let _ = crate::syscall::signal_process_group(child.id(), libc::SIGKILL);
-            for identity in &tree {
-                readiness::kill(*identity);
-            }
+            let tree = if matches!(child.try_wait(), Ok(None)) {
+                // A snapshot supplements cgroup ownership by naming anything that escaped it; it never grants
+                // authority to signal the numerical process group.
+                match readiness::descendants(child.id()) {
+                    Ok(tree) => tree,
+                    Err(_) => {
+                        proven = Err("LongSessionTeardownUnproven");
+                        self.ownership_unknown = true;
+                        Vec::new()
+                    }
+                }
+            } else {
+                // Readiness polling may already have reaped the leader. A numeric group
+                // or parent match can then describe a different process.
+                proven = Err("LongSessionTeardownUnproven");
+                self.ownership_unknown = true;
+                Vec::new()
+            };
+            // The retained Child handle names the direct child; the cgroup settles its complete descendant tree below.
             let _ = child.kill();
             let _ = child.wait();
+            #[cfg(test)]
+            if !kernel_contained {
+                // Unit fixtures have no kernel cgroup. Settle only descendants captured by birth identity.
+                for identity in &tree {
+                    readiness::kill(*identity);
+                }
+                // Include a child that detached from the parent chain before the snapshot, still signaling only its
+                // just-read process birth identity through pidfd.
+                match readiness::members(child.id()) {
+                    Ok(members) => {
+                        for pid in members {
+                            if let Some(identity) = readiness::identity_of(pid) {
+                                readiness::kill(identity);
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        proven = Err("LongSessionTeardownUnproven");
+                        self.ownership_unknown = true;
+                    }
+                }
+            }
             // What it forked in its group was killed with it; show that nothing of the group still runs.
-            let began = Instant::now();
-            while !readiness::members(child.id()).is_empty()
-                && began.elapsed() < Duration::from_secs(5)
-            {
-                std::thread::sleep(Duration::from_millis(20));
+            if !kernel_contained {
+                let began = Instant::now();
+                loop {
+                    match readiness::members(child.id()) {
+                        Ok(members) if members.is_empty() => break,
+                        Ok(_) if began.elapsed() < Duration::from_secs(5) => {
+                            std::thread::sleep(Duration::from_millis(20));
+                        }
+                        Ok(_) | Err(_) => {
+                            log::warn!("session process group {} was not shown empty", child.id());
+                            self.leftover.push(child.id());
+                            proven = Err("LongSessionTeardownUnproven");
+                            break;
+                        }
+                    }
+                }
             }
-            if !readiness::members(child.id()).is_empty() {
-                log::warn!("session process group {} was not shown empty", child.id());
-                self.leftover.push(child.id());
-                proven = Err("LongSessionTeardownUnproven");
-            }
-            // Each descendant named before the stop is shown gone, by identity, whatever group or session it made for itself.
-            let began = Instant::now();
-            while tree.iter().any(|identity| readiness::alive(*identity))
-                && began.elapsed() < Duration::from_secs(5)
-            {
-                std::thread::sleep(Duration::from_millis(20));
-            }
+            // Defer this supplemental identity check until after the exact cgroup has settled.
             for identity in tree {
-                if readiness::alive(identity) {
-                    log::warn!("session descendant {} escaped the teardown", identity.0);
+                if readiness::alive(identity) && !self.escaped.contains(&identity) {
                     self.escaped.push(identity);
-                    proven = Err("LongSessionTeardownUnproven");
                 }
             }
             let index = self.children.len();
@@ -286,14 +608,32 @@ impl SessionProvider for CommandSession {
                         self.stuck_paths.push(ready.clone());
                         proven = Err("LongSessionReadyPathReplaced");
                     }
+                    (None, _) if remains(ready) => {
+                        self.stuck_paths.push(ready.clone());
+                        proven = Err("LongSessionTeardownUnproven");
+                    }
                     (None, _) => {}
                 }
             }
         }
+        if self.cgroup.as_mut().is_some_and(|group| !group.settle()) {
+            proven = Err("LongSessionTeardownUnproven");
+        } else {
+            self.cgroup = None;
+        }
         // What an earlier stop could not settle is reconciled again now, from what is there, not from this call finding nothing
         // to stop: a group still running, a descendant still alive, a ready path still in the way is still unproven.
-        self.leftover
-            .retain(|group| !readiness::members(*group).is_empty());
+        let mut unsettled_groups = Vec::new();
+        for group in self.leftover.drain(..) {
+            match readiness::members(group) {
+                Ok(members) if members.is_empty() => {}
+                Ok(_) | Err(_) => {
+                    unsettled_groups.push(group);
+                    proven = Err("LongSessionTeardownUnproven");
+                }
+            }
+        }
+        self.leftover = unsettled_groups;
         for identity in &self.escaped {
             readiness::kill(*identity);
         }
@@ -307,14 +647,19 @@ impl SessionProvider for CommandSession {
             std::thread::sleep(Duration::from_millis(20));
         }
         self.escaped.retain(|identity| readiness::alive(*identity));
-        self.stuck_paths.retain(|path| path.exists());
+        self.stuck_paths.retain(|path| remains(path));
         if proven.is_ok() && !(self.leftover.is_empty() && self.escaped.is_empty()) {
             proven = Err("LongSessionTeardownUnproven");
         }
         if proven.is_ok() && !self.stuck_paths.is_empty() {
             proven = Err("LongSessionReadyPathReplaced");
         }
-        self.persist();
+        if proven.is_ok() {
+            self.planned = false;
+        }
+        if self.persist().is_err() {
+            proven = Err("LongSessionTeardownUnproven");
+        }
         proven
     }
 }
@@ -326,271 +671,5 @@ impl Drop for CommandSession {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
-    use super::*;
-
-    fn script(dir: &std::path::Path, name: &str, body: &str) -> String {
-        let path = dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-        path.to_str().unwrap().to_owned()
-    }
-
-    #[test]
-    fn the_sessions_processes_start_in_order_are_owned_and_all_end_with_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let (first, second) = (dir.path().join("compositor"), dir.path().join("socket"));
-        let process = |name: &str, ready: &std::path::Path| OwnedProcess {
-            argv: vec![script(
-                dir.path(),
-                name,
-                &format!("exec 3> {}\nexec sleep 30", ready.display()),
-            )],
-            wait_for: Some(ready.to_path_buf()),
-        };
-        let uid = crate::syscall::geteuid();
-        let mut session = CommandSession::new(
-            vec![
-                process("compositor.sh", &first),
-                process("helper.sh", &second),
-            ],
-            uid,
-        )
-        .unwrap();
-        assert!(!session.owns(std::process::id()));
-        session.start().unwrap();
-        let pids: Vec<u32> = session.children.iter().map(Child::id).collect();
-        assert!(pids.iter().all(|&pid| session.owns(pid)));
-        assert!(!session.owns(std::process::id()));
-        // Starting a running session starts nothing more.
-        session.start().unwrap();
-        assert_eq!(session.children.len(), 2);
-        assert_eq!(session.stop(), Ok(()), "proven down");
-        assert!(!first.exists() && !second.exists());
-        assert!(
-            pids.iter()
-                .all(|pid| !std::path::Path::new(&format!("/proc/{pid}")).exists()),
-            "reaped"
-        );
-    }
-
-    #[test]
-    fn a_ready_path_that_was_replaced_is_left_alone_and_the_teardown_is_not_proven() {
-        let dir = tempfile::tempdir().unwrap();
-        let ready = dir.path().join("ready");
-        let mut session = CommandSession::new(
-            vec![OwnedProcess {
-                argv: vec![script(
-                    dir.path(),
-                    "holds.sh",
-                    &format!("exec 3> {}\nexec sleep 30", ready.display()),
-                )],
-                wait_for: Some(ready.clone()),
-            }],
-            crate::syscall::geteuid(),
-        )
-        .unwrap();
-        session.start().unwrap();
-        // Somebody else put another file where the session's was.
-        std::fs::remove_file(&ready).unwrap();
-        std::fs::write(&ready, b"theirs").unwrap();
-        assert_eq!(session.stop(), Err("LongSessionReadyPathReplaced"));
-        assert_eq!(std::fs::read(&ready).unwrap(), b"theirs", "not unlinked");
-        assert!(
-            session.children.is_empty(),
-            "the processes are down all the same"
-        );
-    }
-
-    #[test]
-    fn what_a_session_process_forked_ends_with_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let (noted, ready) = (dir.path().join("forked"), dir.path().join("ready"));
-        let body = format!(
-            "sleep 30 &\necho $! > {}\nexec 3> {}\nexec sleep 30",
-            noted.display(),
-            ready.display()
-        );
-        let mut session = CommandSession::new(
-            vec![OwnedProcess {
-                argv: vec![script(dir.path(), "forks.sh", &body)],
-                wait_for: Some(ready),
-            }],
-            crate::syscall::geteuid(),
-        )
-        .unwrap();
-        session.start().unwrap();
-        let forked: u32 = std::fs::read_to_string(&noted)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        // Gone, or a zombie its new parent has yet to reap.
-        let running = || {
-            std::fs::read_to_string(format!("/proc/{forked}/stat")).is_ok_and(|stat| {
-                stat.rsplit_once(')')
-                    .is_some_and(|(_, rest)| !rest.trim_start().starts_with('Z'))
-            })
-        };
-        assert!(running());
-        assert_eq!(session.stop(), Ok(()));
-        let began = Instant::now();
-        while running() && began.elapsed() < Duration::from_secs(5) {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(!running(), "the forked process outlived the session");
-    }
-
-    #[test]
-    fn a_ready_path_nobody_of_the_process_holds_is_not_ready() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("ready");
-        std::fs::write(&path, b"").unwrap();
-        // This test process holds nothing at the path, and its group is not the file's maker.
-        assert!(!readiness::ready(&path, std::process::id()));
-        let held = std::fs::File::open(&path).unwrap();
-        let group = own_group();
-        assert!(readiness::ready(&path, group), "held by our own group");
-        drop(held);
-        assert!(!readiness::ready(&path, group));
-    }
-
-    fn own_group() -> u32 {
-        let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
-        stat.rsplit_once(')')
-            .unwrap()
-            .1
-            .split_whitespace()
-            .nth(2)
-            .unwrap()
-            .parse()
-            .unwrap()
-    }
-
-    #[test]
-    fn a_process_that_never_gets_ready_leaves_nothing_running() {
-        let dir = tempfile::tempdir().unwrap();
-        let uid = crate::syscall::geteuid();
-        let mut session = CommandSession::new(
-            vec![OwnedProcess {
-                argv: vec![script(dir.path(), "dies.sh", "exit 1")],
-                wait_for: Some(dir.path().join("never")),
-            }],
-            uid,
-        )
-        .unwrap();
-        assert_eq!(session.start(), Err("LongSessionOwnedProcessDidNotStart"));
-        assert!(session.children.is_empty());
-        for bad in [
-            Vec::new(),
-            vec![OwnedProcess {
-                argv: vec!["relative".into()],
-                wait_for: None,
-            }],
-        ] {
-            assert!(CommandSession::new(bad, uid).is_err());
-        }
-    }
-
-    /// A descendant that leaves the group by its own `setsid` is still named by its ancestry while the leader runs: it is
-    /// ended by identity and shown gone, instead of surviving the teardown unseen.
-    #[test]
-    fn a_descendant_that_left_the_group_is_ended_and_shown_gone() {
-        let dir = tempfile::tempdir().unwrap();
-        let pidfile = dir.path().join("escaped.pid");
-        let body = format!(
-            "setsid sh -c 'echo $$ > {}; exec sleep 60' &\nexec sleep 60",
-            pidfile.display()
-        );
-        let leader = script(dir.path(), "leader", &body);
-        let mut session = CommandSession::new(
-            vec![OwnedProcess {
-                argv: vec![leader],
-                wait_for: None,
-            }],
-            crate::syscall::geteuid(),
-        )
-        .unwrap();
-        session.start().unwrap();
-        let began = Instant::now();
-        while !pidfile.exists() && began.elapsed() < Duration::from_secs(5) {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let escaped: u32 = std::fs::read_to_string(&pidfile)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        assert!(std::path::Path::new(&format!("/proc/{escaped}")).exists());
-        assert_eq!(session.stop(), Ok(()));
-        let began = Instant::now();
-        while std::path::Path::new(&format!("/proc/{escaped}")).exists()
-            && began.elapsed() < Duration::from_secs(5)
-        {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(!std::path::Path::new(&format!("/proc/{escaped}")).exists());
-    }
-
-    /// A stop that could not settle something is not erased by the next stop finding nothing left to stop.
-    #[test]
-    fn a_repeated_stop_does_not_erase_an_unsettled_obligation() {
-        let dir = tempfile::tempdir().unwrap();
-        let blocker = dir.path().join("replaced-ready-path");
-        std::fs::write(&blocker, b"somebody else's").unwrap();
-        let mut session = CommandSession::new(
-            vec![OwnedProcess {
-                argv: vec!["/bin/true".into()],
-                wait_for: None,
-            }],
-            crate::syscall::geteuid(),
-        )
-        .unwrap();
-        session.stuck_paths.push(blocker.clone());
-        assert_eq!(session.stop(), Err("LongSessionReadyPathReplaced"));
-        assert_eq!(session.stop(), Err("LongSessionReadyPathReplaced"));
-        std::fs::remove_file(&blocker).unwrap();
-        assert_eq!(session.stop(), Ok(()));
-    }
-    /// What a crash left behind is read back from its record and settled by identity; an unreadable record refuses.
-    #[test]
-    fn an_unsettled_descendant_a_crash_left_is_reconciled_from_its_record() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut orphan = std::process::Command::new("sleep")
-            .arg("60")
-            .spawn()
-            .unwrap();
-        let identity = *readiness::descendants(std::process::id())
-            .iter()
-            .find(|(pid, _)| *pid == orphan.id())
-            .unwrap();
-        let record = dir.path().join("session.cleanup.json");
-        let left = Left {
-            escaped: vec![identity],
-            stuck_paths: vec![],
-        };
-        std::fs::write(&record, serde_json::to_vec(&left).unwrap()).unwrap();
-        let uid = crate::syscall::geteuid();
-        let process = || OwnedProcess {
-            argv: vec!["/bin/true".into()],
-            wait_for: None,
-        };
-        let mut session = CommandSession::new(vec![process()], uid)
-            .unwrap()
-            .with_record(record.clone())
-            .unwrap();
-        assert_eq!(session.escaped, vec![identity], "read back, by identity");
-        assert_eq!(session.stop(), Ok(()));
-        assert!(orphan.wait().is_ok(), "ended by the reconciliation");
-        assert!(!record.exists(), "settled, so nothing is owed any more");
-        std::fs::write(&record, b"not json").unwrap();
-        assert!(
-            CommandSession::new(vec![process()], uid)
-                .unwrap()
-                .with_record(record)
-                .is_err()
-        );
-    }
-}
+#[path = "session_provider_tests.rs"]
+mod tests;

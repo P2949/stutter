@@ -22,8 +22,8 @@ pub struct Phase {
     pub name: String,
     pub started_unix: u64,
     pub ended_unix: u64,
-    /// When the input was told to begin the phase and when it was closed, as observed, in monotonic milliseconds since
-    /// the route started. The seconds above are the planned boundaries.
+    /// When the input was told to begin the phase and when it was closed, in monotonic milliseconds since the launch
+    /// attempt began. Scene admission and every route phase use this same origin. The seconds above are planned boundaries.
     pub observed_ms: [u64; 2],
 }
 
@@ -37,12 +37,20 @@ pub struct InputReceipt {
     pub helper_pid: u32,
     pub helper_start_ticks: u64,
     pub helper_sha256: String,
+    /// Frozen destination identity the work unit authorizes (socket and isolated session).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination_sha256: Option<String>,
     pub display: String,
     pub acknowledged: u32,
     /// The chain over every acknowledged transition in order, each the helper's own answer for the exact key and state it
     /// injected; what the route sent must chain to the same value.
     #[serde(default)]
     pub transcript_sha256: String,
+    /// The exact phase script whose transitions the sender and helper acknowledged.
+    #[serde(default)]
+    pub script: Vec<super::scripted_input::PhaseScript>,
+    #[serde(default)]
+    pub script_sha256: String,
     /// When each of the first transitions was acknowledged, in milliseconds on the monotonic clock since the helper was
     /// connected.
     pub acknowledged_at_ms: Vec<u64>,
@@ -70,6 +78,15 @@ pub struct LongSessionRecord {
     pub definition_sha256: String,
     pub started_unix: u64,
     pub ended_unix: u64,
+    /// Attempt-relative monotonic boundaries of confirmed gameplay. These exclude setup/loading and are replayed against
+    /// the first and final observed route phase below.
+    pub measurement_started_ms: u64,
+    pub measurement_ended_ms: u64,
+    /// Attempt-relative monotonic boundary when teardown/restoration began, after gameplay measurement ended.
+    pub settlement_started_ms: Option<u64>,
+    /// Attempt-relative monotonic time at which the host proved game and session teardown complete. `None` is only an
+    /// in-flight producer value and cannot pass verification.
+    pub settled_at_ms: Option<u64>,
     pub process: SessionProcess,
     pub phases: Vec<Phase>,
     /// The longest silence between two looks at the running route, the bound on how long a scheduled input
@@ -100,9 +117,20 @@ pub enum LongProgress {
 /// The lifecycle a producer follows: start the session for a unit, poll it to its end, and abort it
 /// (the abort must prove the game settled, or say it cannot).
 pub trait LongSessionDriver {
+    /// Bind durable session ownership to the scheduled attempt before any session resource is exposed.
+    fn bind_attempt(
+        &mut self,
+        _slot: &super::journal::AttemptSlot,
+        _unit: &super::long_session::LongWorkUnit,
+    ) -> Result<(), &'static str> {
+        Ok(())
+    }
     /// The game process the host has sighted and attested, or `None` when it is not (yet) there. Called on
     /// every poll; a driver that observes the session uses it, one that does not may ignore it.
     fn observe_process(&mut self, _process: Option<SessionProcess>) {}
+    /// The launch attempt's monotonic elapsed milliseconds, shared with scene admission. Drivers use this to
+    /// express route phase boundaries in the same attempt-relative timeline.
+    fn observe_attempt_elapsed_ms(&mut self, _elapsed_ms: Option<u64>) {}
     /// Whether this driver could play `unit` at all, decided from what exists before anything is launched.
     fn check(&mut self, unit: &LongWorkUnit) -> Result<(), &'static str>;
     /// Bring up whatever the game must be launched into, before it is launched.
@@ -119,6 +147,13 @@ pub trait LongSessionDriver {
 }
 
 impl<D: LongSessionDriver + ?Sized> LongSessionDriver for Box<D> {
+    fn bind_attempt(
+        &mut self,
+        slot: &super::journal::AttemptSlot,
+        unit: &super::long_session::LongWorkUnit,
+    ) -> Result<(), &'static str> {
+        (**self).bind_attempt(slot, unit)
+    }
     fn prepare(&mut self) -> Result<(), &'static str> {
         (**self).prepare()
     }
@@ -127,6 +162,9 @@ impl<D: LongSessionDriver + ?Sized> LongSessionDriver for Box<D> {
     }
     fn observe_process(&mut self, process: Option<SessionProcess>) {
         (**self).observe_process(process);
+    }
+    fn observe_attempt_elapsed_ms(&mut self, elapsed_ms: Option<u64>) {
+        (**self).observe_attempt_elapsed_ms(elapsed_ms);
     }
     fn check(&mut self, unit: &LongWorkUnit) -> Result<(), &'static str> {
         (**self).check(unit)
@@ -185,6 +223,111 @@ fn ack_timeline_consistent(phases: &[Phase], input: &InputReceipt) -> bool {
     lowest <= highest
 }
 
+/// Replay the frozen phase script and its release transitions. This independently derives both the helper transcript and
+/// the cumulative phase counts; the receipt's strings and counts are not accepted as their own proof.
+fn script_transcript_consistent(phases: &[Phase], input: &InputReceipt) -> bool {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use super::scripted_input::{Key, script_sha256_of, seat_socket_sink::chain};
+
+    fn send(
+        transcript: &mut String,
+        sequence: &mut u32,
+        held: &mut Vec<Key>,
+        key: Key,
+        down: bool,
+    ) -> bool {
+        let Some(next) = sequence.checked_add(1) else {
+            return false;
+        };
+        *sequence = next;
+        *transcript = chain(transcript, next, key, down);
+        if down {
+            if !held.contains(&key) {
+                held.push(key);
+            }
+        } else {
+            held.retain(|held| *held != key);
+        }
+        true
+    }
+
+    if input.script.is_empty() || input.script_sha256 != script_sha256_of(&input.script) {
+        return false;
+    }
+    let scripts: BTreeMap<_, _> = input
+        .script
+        .iter()
+        .map(|script| (script.phase.as_str(), script))
+        .collect();
+    if scripts.len() != input.script.len()
+        || input.script.iter().any(|script| script.phase.is_empty())
+        || input
+            .script
+            .iter()
+            .map(|script| script.steps.len())
+            .try_fold(0usize, usize::checked_add)
+            .is_none_or(|steps| steps > MAX_ACK_TIMES)
+    {
+        return false;
+    }
+    let names: BTreeSet<_> = phases.iter().map(|phase| phase.name.as_str()).collect();
+    if names != scripts.keys().copied().collect() {
+        return false;
+    }
+
+    let (mut transcript, mut sequence) = (String::new(), 0u32);
+    let mut held = Vec::<Key>::new();
+    let mut phase_counts = Vec::with_capacity(phases.len());
+    for (index, phase) in phases.iter().enumerate() {
+        if index > 0 {
+            for key in std::mem::take(&mut held) {
+                if !send(&mut transcript, &mut sequence, &mut held, key, false) {
+                    return false;
+                }
+            }
+        }
+        let Some(script) = scripts.get(phase.name.as_str()) else {
+            return false;
+        };
+        let Some(duration_ms) = phase
+            .ended_unix
+            .checked_sub(phase.started_unix)
+            .and_then(|seconds| seconds.checked_mul(1_000))
+        else {
+            return false;
+        };
+        if script.steps.iter().any(|step| step.at_ms >= duration_ms)
+            || script
+                .steps
+                .windows(2)
+                .any(|steps| steps[0].at_ms > steps[1].at_ms)
+        {
+            return false;
+        }
+        for step in &script.steps {
+            if !send(
+                &mut transcript,
+                &mut sequence,
+                &mut held,
+                step.key,
+                step.down,
+            ) {
+                return false;
+            }
+        }
+        phase_counts.push(sequence);
+    }
+    for key in std::mem::take(&mut held) {
+        if !send(&mut transcript, &mut sequence, &mut held, key, false) {
+            return false;
+        }
+    }
+    input.acknowledged == sequence
+        && input.phase_acknowledged == phase_counts
+        && input.transcript_sha256 == transcript
+}
+
 /// Whether a record stands for the authorized session of `unit` within `authorized_seconds`.
 pub fn verify(
     record: &LongSessionRecord,
@@ -210,6 +353,15 @@ pub fn verify(
     if !record.settled {
         return Err("LongSessionNotSettled");
     }
+    let Some(settlement_started_ms) = record.settlement_started_ms else {
+        return Err("LongSessionRestorationBoundaryMissing");
+    };
+    let Some(settled_at_ms) = record.settled_at_ms else {
+        return Err("LongSessionRestorationBoundaryMissing");
+    };
+    if settled_at_ms > u64::from(authorized_seconds) * 1_000 {
+        return Err("LongSessionOutlastedTheAuthorizedWindow");
+    }
     match record.max_poll_gap_seconds {
         None => return Err("LongSessionDeliveryUnproven"),
         Some(gap) if gap > super::route_driver::MAX_POLL_GAP_SECONDS => {
@@ -230,6 +382,12 @@ pub fn verify(
         covered += phase.ended_unix - phase.started_unix;
         previous_end = phase.ended_unix;
     }
+    let Some(first_phase) = record.phases.first() else {
+        return Err("LongSessionPhasesInconsistent");
+    };
+    let Some(last_phase) = record.phases.last() else {
+        return Err("LongSessionPhasesInconsistent");
+    };
     if covered * 100 < elapsed * MIN_PHASE_COVERAGE_PERCENT {
         return Err("LongSessionMostlyUnobserved");
     }
@@ -251,6 +409,15 @@ pub fn verify(
     let Some(input) = record.input.as_ref() else {
         return Err("LongSessionInputReceiptMissing");
     };
+    if unit.helper_sha256.as_deref() != Some(input.helper_sha256.as_str())
+        || unit.destination_sha256 != input.destination_sha256
+    {
+        return Err("LongSessionInputBindingMismatch");
+    }
+    // More acknowledgements than can be timed are refused outright: a timeline of only the first of them is not the session's.
+    if input.acknowledged as usize > MAX_ACK_TIMES {
+        return Err("LongSessionAckEvidenceOverflow");
+    }
     if input.helper_pid == 0
         || input.helper_start_ticks == 0
         || input.helper_sha256.len() != 64
@@ -270,7 +437,7 @@ pub fn verify(
             .phase_acknowledged
             .last()
             .is_some_and(|&last| last > input.acknowledged)
-        || input.acknowledged_at_ms.len() != (input.acknowledged as usize).min(MAX_ACK_TIMES)
+        || input.acknowledged_at_ms.len() != input.acknowledged as usize
         || input
             .acknowledged_at_ms
             .windows(2)
@@ -282,6 +449,23 @@ pub fn verify(
     if !ack_timeline_consistent(&record.phases, input) {
         return Err("LongSessionAckTimelineInconsistent");
     }
+    if !script_transcript_consistent(&record.phases, input) {
+        return Err("LongSessionTranscriptInconsistent");
+    }
+    let route: Vec<_> = record
+        .phases
+        .iter()
+        .map(|phase| super::route_driver::RouteStep {
+            phase: phase.name.clone(),
+            seconds: u32::try_from(phase.ended_unix.saturating_sub(phase.started_unix))
+                .unwrap_or(u32::MAX),
+        })
+        .collect();
+    if input.script_sha256 != unit.script_sha256
+        || super::route_driver::schedule_sha256_of(&route) != unit.route_sha256
+    {
+        return Err("LongSessionDefinitionComponentsDiffer");
+    }
 
     // A unit that froze a scene is played only if an independent witness saw the game in that scene throughout.
     if let Some(contract) = &unit.scene {
@@ -292,8 +476,25 @@ pub fn verify(
             receipt,
             contract,
             record.process,
-            elapsed.saturating_mul(1_000),
+            record.measurement_started_ms,
+            record.measurement_ended_ms,
         )?;
+    }
+
+    if record.measurement_started_ms != first_phase.observed_ms[0] {
+        return Err("LongSessionMeasurementStartMismatch");
+    }
+    if record.measurement_ended_ms != last_phase.observed_ms[1]
+        || record.measurement_ended_ms < record.measurement_started_ms
+    {
+        return Err("LongSessionMeasurementEndMismatch");
+    }
+    if settled_at_ms < record.measurement_ended_ms {
+        return Err("LongSessionRestorationBeforeMeasurementEnd");
+    }
+    if settlement_started_ms < record.measurement_ended_ms || settled_at_ms < settlement_started_ms
+    {
+        return Err("LongSessionRestorationBoundaryInconsistent");
     }
 
     Ok(())
@@ -306,14 +507,48 @@ mod tests;
 /// A receipt of a helper that acknowledged one transition in each of `phases` phases, for fixtures.
 #[cfg(test)]
 pub(crate) fn fixture_input(phases: u32) -> InputReceipt {
+    let names: Vec<String> = match phases {
+        1 => vec!["route".into()],
+        3 => vec!["loading".into(), "travel".into(), "combat".into()],
+        count => (0..count).map(|phase| format!("phase-{phase}")).collect(),
+    };
+    fixture_input_for(&names)
+}
+
+#[cfg(test)]
+pub(crate) fn fixture_input_for(names: &[String]) -> InputReceipt {
+    use super::scripted_input::{
+        Key, KeyStep, PhaseScript, script_sha256_of, seat_socket_sink::chain,
+    };
+
+    let script: Vec<_> = names
+        .iter()
+        .enumerate()
+        .map(|(index, phase)| PhaseScript {
+            phase: phase.clone(),
+            // Releases of keys that are not held are valid transitions and keep this fixture inert.
+            steps: vec![KeyStep {
+                at_ms: 0,
+                key: Key::ALL[index % Key::ALL.len()],
+                down: false,
+            }],
+        })
+        .collect();
+    let mut transcript = String::new();
+    for (index, item) in script.iter().enumerate() {
+        transcript = chain(&transcript, index as u32 + 1, item.steps[0].key, false);
+    }
     InputReceipt {
         helper_pid: 4_000,
         helper_start_ticks: 40,
         helper_sha256: "e".repeat(64),
+        destination_sha256: None,
         display: ":99".into(),
-        acknowledged: phases,
-        transcript_sha256: "f".repeat(64),
-        acknowledged_at_ms: (0..u64::from(phases)).collect(),
-        phase_acknowledged: (1..=phases).collect(),
+        acknowledged: names.len() as u32,
+        transcript_sha256: transcript,
+        script_sha256: script_sha256_of(&script),
+        script,
+        acknowledged_at_ms: (0..names.len() as u64).collect(),
+        phase_acknowledged: (1..=names.len() as u32).collect(),
     }
 }

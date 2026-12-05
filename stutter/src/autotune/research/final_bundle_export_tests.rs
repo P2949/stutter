@@ -1,12 +1,131 @@
+use std::os::unix::fs::PermissionsExt;
+
 use serde_json::json;
 
 use super::{super::super::tests::typed_report, *};
+
+#[path = "final_bundle_export_integrity_tests.rs"]
+mod integrity;
+
+fn full_bundle() -> Vec<(&'static str, Vec<u8>)> {
+    super::super::super::build(&typed_report(), &super::super::super::tests::response())
+}
 
 fn local() -> Local {
     Local {
         user: "playerone".into(),
         host: "gamingbox".into(),
     }
+}
+
+#[test]
+fn advanced_case_studies_are_bound_to_the_summary_and_detailed_child_report() {
+    let digest = "ab".repeat(32);
+    let capability = json!({
+        "child_studies": [{"study_sha256": digest, "stage": "feature", "result": "qualified"}],
+        "advanced_cases_3_2": {"rows": [{"campaign_studies": [{
+            "build": "ge", "study_sha256": digest, "result": "qualified", "reason": null
+        }]}]}
+    });
+    let comparison = json!({"child_reports": [{
+        "study": &digest[..16], "stage": "feature", "study_result": "qualified",
+        "report": {"control": "ge"}
+    }]});
+    assert!(advanced_cases_match_children(&capability, &comparison));
+
+    let mut changed_result = capability.clone();
+    changed_result["advanced_cases_3_2"]["rows"][0]["campaign_studies"][0]["result"] =
+        "failed".into();
+    assert!(!advanced_cases_match_children(&changed_result, &comparison));
+
+    let mut changed_build = capability.clone();
+    changed_build["advanced_cases_3_2"]["rows"][0]["campaign_studies"][0]["build"] = "em".into();
+    assert!(!advanced_cases_match_children(&changed_build, &comparison));
+
+    let mut changed_digest = capability;
+    changed_digest["advanced_cases_3_2"]["rows"][0]["campaign_studies"][0]["study_sha256"] =
+        "cd".repeat(32).into();
+    assert!(!advanced_cases_match_children(&changed_digest, &comparison));
+
+    let short_prefix = json!({"child_reports": [{
+        "study": &digest[..1], "stage": "feature", "study_result": "qualified",
+        "report": {"control": "ge"}
+    }]});
+    assert!(!advanced_cases_match_children(
+        &json!({
+            "child_studies": [{"study_sha256": digest, "stage": "feature", "result": "qualified"}],
+            "advanced_cases_3_2": {"rows": [{"campaign_studies": [{
+                "build": "ge", "study_sha256": digest, "result": "qualified", "reason": null
+            }]}]}
+        }),
+        &short_prefix
+    ));
+}
+
+#[test]
+fn redacted_export_replay_rejects_a_child_result_substitution() {
+    use crate::autotune::research::{ResearchFactor, child_study::Stage};
+
+    let digest = "ab".repeat(32);
+    let mut report = typed_report();
+    report["control"] = "ge".into();
+    let mut response = super::super::super::tests::response();
+    response["child_studies"] = json!([{
+        "study_sha256": digest,
+        "profile": "cpu",
+        "stage": serde_json::to_value(Stage::Feature(ResearchFactor::NtSync)).unwrap(),
+        "result": "blocked",
+        "reason": "FeatureActivationUnproven"
+    }]);
+    response["child_reports"] = json!({"children": [{
+        "study": &digest[..16], "report": report,
+        "reconstruction": true, "raw_files_verified": true
+    }], "missing": []});
+    let mut files = super::super::super::build(&typed_report(), &response);
+    let (capability_name, capability_bytes) = files
+        .iter_mut()
+        .find(|(name, _)| *name == "capability-matrix.json")
+        .unwrap();
+    let capability: Value = serde_json::from_slice(capability_bytes).unwrap();
+    assert_eq!(
+        capability["advanced_cases_3_2"]["rows"][2]["campaign_studies"][0]["build"],
+        "ge"
+    );
+    *capability_bytes = serde_json::to_vec(&capability).unwrap();
+    assert_eq!(*capability_name, "capability-matrix.json");
+    assert!(!planned(&files, &local()).unwrap().1);
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let dir = File::open(root.path()).unwrap();
+    write(&dir, "bundle-aabbccddeeff0011", &files, &local()).unwrap();
+    let path = root.path().join("export-aabbccddeeff0011");
+    let copy = File::open(&path).unwrap();
+    let uid = crate::syscall::geteuid();
+    verify(&copy, uid, &local()).unwrap();
+
+    let comparison_path = path.join("proton-comparison.json");
+    let original = std::fs::read(&comparison_path).unwrap();
+    let mut comparison: Value = serde_json::from_slice(&original).unwrap();
+    comparison["child_reports"][0]["study_result"] = "qualified".into();
+    let changed = serde_json::to_vec_pretty(&comparison).unwrap();
+    std::fs::write(&comparison_path, &changed).unwrap();
+    let sums = std::fs::read_to_string(path.join(SUMS)).unwrap();
+    let sums: String = sums
+        .lines()
+        .map(|line| {
+            if line.ends_with("  proton-comparison.json") {
+                format!(
+                    "{}  proton-comparison.json\n",
+                    stutter_core::hash::sha256_hex(&changed)
+                )
+            } else {
+                format!("{line}\n")
+            }
+        })
+        .collect();
+    std::fs::write(path.join(SUMS), sums).unwrap();
+    assert!(verify(&copy, uid, &local()).is_err());
 }
 
 #[test]
@@ -58,14 +177,9 @@ fn a_copy_replaces_secrets_and_identities_by_key_and_verifies() {
     assert_eq!(redacted["uid"], "<ID>");
     assert_eq!(redacted["frames"], 4321);
 
-    let files = vec![
-        ("report.json", serde_json::to_vec(&typed_report()).unwrap()),
-        ("campaign-summary.md", b"on gamingbox".to_vec()),
-        ("manifest-and-hashes.txt", b"unredacted".to_vec()),
-    ];
+    let files = full_bundle();
     let copy = build(&files, &local()).unwrap();
-    let names: Vec<&str> = copy.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(names, ["report.json", "campaign-summary.md", INDEX, SUMS]);
+    assert_eq!(copy.len(), super::super::allowlist::FILES.len() + 2);
     // Written beside the bundle it verifies; an altered copy does not.
     use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().unwrap();
@@ -99,12 +213,21 @@ fn a_key_outside_a_files_own_schema_refuses_the_copy() {
     assert!(build(&report, &local()).is_err());
     let known = vec![(
         "restore-proof.json",
-        br#"{"basis": "x", "restoration_verified": true}"#.to_vec(),
+        serde_json::to_vec(&json!({
+            "basis": crate::autotune::research::final_bundle::feature::allowlist::RESTORE_BASIS,
+            "restoration_verified": true
+        }))
+        .unwrap(),
     )];
     assert!(build(&known, &local()).is_ok());
     let extra = vec![(
         "restore-proof.json",
-        br#"{"basis": "x", "restoration_verified": true, "note_to_self": "hi"}"#.to_vec(),
+        serde_json::to_vec(&json!({
+            "basis": crate::autotune::research::final_bundle::feature::allowlist::RESTORE_BASIS,
+            "restoration_verified": true,
+            "note_to_self": "hi"
+        }))
+        .unwrap(),
     )];
     let refused = build(&extra, &local()).unwrap_err();
     assert_eq!(
@@ -117,7 +240,7 @@ fn a_key_outside_a_files_own_schema_refuses_the_copy() {
 fn a_verdict_value_outside_its_closed_set_refuses_the_copy() {
     let good = vec![(
         "verify-result.json",
-        br#"{"disposition": "Qualified", "gates": [{"gate": "G4", "accepted": true}]}"#.to_vec(),
+        br#"{"reconstruction_passed":true,"raw_files_verified":true,"loaded_runtime_qualified":true,"child_studies_qualified":true,"child_reports_verified":true,"restoration_verified":true,"final_gate_qualified":true,"historical_evidence_qualified":true,"qualification_scope":"QualifiedEndToEnd","historical_notes":[],"disposition":"Qualified","gates":[{"gate":"G4","accepted":true,"blockers":[]}]}"#.to_vec(),
     )];
     assert!(build(&good, &local()).is_ok());
     for bad in [
@@ -132,6 +255,59 @@ fn a_verdict_value_outside_its_closed_set_refuses_the_copy() {
         );
     }
 }
+
+#[test]
+fn nested_projection_types_are_checked_before_copying() {
+    let verdict = json!({
+        "reconstruction_passed": true,
+        "raw_files_verified": true,
+        "loaded_runtime_qualified": true,
+        "child_studies_qualified": true,
+        "child_reports_verified": true,
+        "restoration_verified": true,
+        "final_gate_qualified": true,
+        "historical_evidence_qualified": true,
+        "qualification_scope": "QualifiedEndToEnd",
+        "historical_notes": [],
+        "disposition": "Qualified",
+        "gates": [{ "gate": "G4", "accepted": "yes", "blockers": [] }]
+    });
+    assert!(
+        build(
+            &[("verify-result.json", serde_json::to_vec(&verdict).unwrap())],
+            &local()
+        )
+        .is_err()
+    );
+
+    let actions = json!({
+        "benefit_demonstrated": false,
+        "note": "none",
+        "outcome_comparison": [{
+            "status": "unavailable",
+            "pairs": "many",
+            "numeric_verdict": null,
+            "runnable_latency": null,
+            "study_qualified": false
+        }],
+        "receipts": [],
+        "status": "blocked",
+        "studies": []
+    });
+    assert!(
+        build(
+            &[(
+                "action-transactions.json",
+                serde_json::to_vec(&actions).unwrap()
+            )],
+            &local()
+        )
+        .is_err()
+    );
+}
+
+#[path = "final_bundle_export_projection_tests.rs"]
+mod projection_tests;
 
 #[test]
 fn an_unlisted_file_a_numeric_secret_or_a_climbing_path_is_not_copied() {
@@ -149,108 +325,4 @@ fn an_unlisted_file_a_numeric_secret_or_a_climbing_path_is_not_copied() {
     .unwrap();
     let value: serde_json::Value = serde_json::from_slice(&copy).unwrap();
     assert_eq!(value["arms"][0]["api_secret"], "<SECRET>");
-}
-
-#[test]
-fn a_file_that_cannot_be_read_refuses_the_whole_copy_without_its_content() {
-    let files = vec![("report.json", b"{not json /home/playerone".to_vec())];
-    let refused = build(&files, &local()).unwrap_err();
-    assert_eq!(refused["refused"][0]["file"], "report.json");
-    assert!(!refused.to_string().contains("playerone"));
-}
-
-/// Every file of a real bundle, the embedded integration ledger and crosswalk included, can be copied: a copy that is
-/// always refused would be no export at all.
-#[test]
-fn a_whole_bundle_with_its_embedded_ledgers_is_not_refused() {
-    let files = super::super::super::build(&typed_report(), &json!({}));
-    let local = Local {
-        user: "player".into(),
-        host: "desktop".into(),
-    };
-    let copy = build(&files, &local).unwrap_or_else(|why| panic!("{why}"));
-    // Every bundle file but the manifest, with the copy's own index and sums.
-    assert_eq!(copy.len(), files.len() - 1 + 2);
-}
-
-#[test]
-fn a_copy_whose_hashes_agree_but_whose_schema_does_not_is_not_verified() {
-    use std::os::unix::fs::PermissionsExt;
-    let files = vec![(
-        "restore-proof.json",
-        br#"{"basis": "x", "restoration_verified": true}"#.to_vec(),
-    )];
-    let root = tempfile::tempdir().unwrap();
-    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-    let dir = File::open(root.path()).unwrap();
-    write(&dir, "bundle-8899aabbccddeeff", &files, &local()).unwrap();
-    let path = root.path().join("export-8899aabbccddeeff");
-    let copy = File::open(&path).unwrap();
-    let uid = crate::syscall::geteuid();
-    verify(&copy, uid, &local()).unwrap();
-    // A key outside the file's schema, with the sums rewritten to match: the hashes agree and the copy is still refused.
-    let tampered = br#"{"basis": "x", "restoration_verified": true, "extra": 1}"#;
-    std::fs::remove_file(path.join("restore-proof.json")).unwrap();
-    std::fs::write(path.join("restore-proof.json"), tampered).unwrap();
-    std::fs::remove_file(path.join(SUMS)).unwrap();
-    std::fs::write(
-        path.join(SUMS),
-        format!(
-            "{}  restore-proof.json\n",
-            stutter_core::hash::sha256_hex(tampered)
-        ),
-    )
-    .unwrap();
-    assert!(verify(&copy, uid, &local()).is_err());
-}
-
-#[test]
-fn a_refused_copy_is_a_typed_failure_the_caller_must_carry() {
-    use std::os::unix::fs::PermissionsExt;
-    let root = tempfile::tempdir().unwrap();
-    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-    let dir = File::open(root.path()).unwrap();
-    let refused = [("notes.json", b"{}".to_vec())];
-    let error = beside(&dir, &refused, "bundle-0000111122223333".into()).unwrap_err();
-    assert!(format!("{error:#}").contains("RedactedExportNotMade"));
-    let fine = [(
-        "restore-proof.json",
-        br#"{"basis": "x", "restoration_verified": true}"#.to_vec(),
-    )];
-    assert_eq!(
-        beside(&dir, &fine, "bundle-4444555566667777".into()).unwrap(),
-        "bundle-4444555566667777"
-    );
-}
-
-#[test]
-fn a_report_that_is_not_the_typed_report_is_not_copied() {
-    let good = vec![("report.json", serde_json::to_vec(&typed_report()).unwrap())];
-    assert!(build(&good, &local()).is_ok());
-    let mut stray = typed_report();
-    stray["note"] = json!("anything");
-    let refused = build(
-        &[("report.json", serde_json::to_vec(&stray).unwrap())],
-        &local(),
-    )
-    .unwrap_err();
-    assert!(refused.to_string().contains("typed campaign report"));
-    let mut wrong = typed_report();
-    wrong["attempts_sealed"] = json!("many");
-    assert!(
-        build(
-            &[("report.json", serde_json::to_vec(&wrong).unwrap())],
-            &local()
-        )
-        .is_err()
-    );
-    let mut nested = typed_report();
-    nested["arms"] = json!([{ "source": "x", "path": "/home/playerone/x" }]);
-    assert!(
-        build(
-            &[("report.json", serde_json::to_vec(&nested).unwrap())],
-            &local()
-        )
-        .is_err()
-    );
 }

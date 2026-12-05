@@ -4,7 +4,11 @@
 //! finds refuses the copy: only the refusal is written then, naming the files and what kind of thing was found, never
 //! the content.
 
-use std::{collections::BTreeSet, fs::File, os::fd::AsFd};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    os::fd::AsFd,
+};
 
 use serde_json::{Value, json};
 
@@ -173,13 +177,76 @@ pub fn redact_text(text: &str, local: &Local) -> String {
     out
 }
 
-fn redact_value(value: &mut Value, local: &Local) {
+pub(super) fn redact_value(value: &mut Value, local: &Local) {
     match value {
         Value::String(text) => *text = redact_text(text, local),
         Value::Array(items) => items.iter_mut().for_each(|item| redact_value(item, local)),
         Value::Object(map) => {
+            // Action receipts contain private thread-ID maps and process identity tuples. The redacted
+            // projection retains the number of threads and the presence of the identity while removing
+            // raw kernel identifiers. Exited thread IDs are similarly replaced in place.
+            if let Some(count) = map
+                .get("tasks")
+                .and_then(Value::as_object)
+                .map(serde_json::Map::len)
+            {
+                map.insert("tasks".to_owned(), json!({ "count": count }));
+            }
+            if let Some(Value::Array(identity)) = map.get_mut("identity") {
+                for id in identity {
+                    if id.is_number() {
+                        *id = "<ID>".into();
+                    }
+                }
+            }
+            if let Some(Value::Array(exited)) = map.get_mut("exited") {
+                for id in exited {
+                    if id.is_number() {
+                        *id = "<ID>".into();
+                    }
+                }
+            }
             for (key, item) in map.iter_mut() {
                 let lower = key.to_ascii_lowercase();
+                if lower == "controller_reason" && item.is_string() {
+                    *item = "ControllerReported".into();
+                    continue;
+                }
+                if lower == "controller_evidence"
+                    && let Some(evidence) = item.as_object()
+                {
+                    let parsed = serde_json::from_value::<
+                        crate::autotune::objective::ObjectiveEvidence,
+                    >(Value::Object(evidence.clone()));
+                    if let Ok(evidence) = parsed {
+                        let (outcome, magnitude) = match evidence.decision.outcome {
+                            crate::autotune::objective::decision::ObjectiveOutcome::Improved {
+                                improvement_percent,
+                            } => ("improved", Some(improvement_percent)),
+                            crate::autotune::objective::decision::ObjectiveOutcome::Regressed {
+                                regression_percent,
+                            } => ("regressed", Some(regression_percent)),
+                            crate::autotune::objective::decision::ObjectiveOutcome::Inconclusive { .. } => {
+                                ("inconclusive", None)
+                            }
+                            crate::autotune::objective::decision::ObjectiveOutcome::Invalid { .. } => {
+                                ("invalid", None)
+                            }
+                        };
+                        let mut projection = serde_json::Map::new();
+                        projection.insert(
+                            "objective".into(),
+                            serde_json::to_value(evidence.objective).unwrap_or(Value::Null),
+                        );
+                        projection.insert("outcome".into(), outcome.into());
+                        projection.insert("replays".into(), evidence.replays().into());
+                        if let Some(magnitude) = magnitude {
+                            projection.insert("magnitude_percent".into(), json!(magnitude));
+                        }
+                        *item = Value::Object(projection);
+                        continue;
+                    }
+                }
                 if item.is_number() && NUMERIC_IDENTIFIERS.iter().any(|name| lower == *name) {
                     *item = "<ID>".into();
                     continue;
@@ -205,6 +272,70 @@ fn redact_value(value: &mut Value, local: &Local) {
         }
         Value::Null | Value::Bool(_) | Value::Number(_) => {}
     }
+}
+
+/// Bind the advanced-case campaign index to the independently projected study summaries and detailed child reports.
+/// The per-file schemas establish that each field is well-typed; this join establishes that they describe the same
+/// feature study, result, and Proton build.
+fn advanced_cases_match_children(capability: &Value, comparison: &Value) -> bool {
+    let Some(summaries) = capability.get("child_studies").and_then(Value::as_array) else {
+        return false;
+    };
+    let Some(children) = comparison
+        .pointer("/child_reports")
+        .and_then(Value::as_array)
+    else {
+        return false;
+    };
+    let Some(rows) = capability
+        .pointer("/advanced_cases_3_2/rows")
+        .and_then(Value::as_array)
+    else {
+        return false;
+    };
+    rows.iter().all(|row| {
+        row.get("campaign_studies")
+            .and_then(Value::as_array)
+            .is_some_and(|studies| {
+                studies.iter().all(|study| {
+                    let Some(digest) = study.get("study_sha256").and_then(Value::as_str) else {
+                        return false;
+                    };
+                    let matching: Vec<_> = summaries
+                        .iter()
+                        .filter(|summary| summary["study_sha256"] == digest)
+                        .collect();
+                    if matching.len() != 1
+                        || matching[0]["stage"] != "feature"
+                        || matching[0]["result"] != study["result"]
+                    {
+                        return false;
+                    }
+                    let detailed: Vec<_> = children
+                        .iter()
+                        .filter(|child| {
+                            child["study"].as_str().is_some_and(|prefix| {
+                                prefix.len() == 16 && digest.get(..16) == Some(prefix)
+                            })
+                        })
+                        .collect();
+                    if detailed.len() > 1 {
+                        return false;
+                    }
+                    let Some(child) = detailed.first() else {
+                        return study["build"].is_null();
+                    };
+                    if child["stage"] != "feature" || child["study_result"] != study["result"] {
+                        return false;
+                    }
+                    let build = child.pointer("/report/control");
+                    match build.and_then(Value::as_str) {
+                        Some(source) => study["build"] == source,
+                        None => study["build"].is_null(),
+                    }
+                })
+            })
+    })
 }
 
 /// What is still there that must not be.
@@ -287,6 +418,12 @@ pub fn build(
             found.insert("a value outside the file's schema");
         }
         if name.ends_with(".json")
+            && found.is_empty()
+            && !schema_holds_with_local(name, &copy, local)
+        {
+            found.insert("a field with an invalid type or shape");
+        }
+        if name.ends_with(".json")
             && serde_json::from_slice::<Value>(&copy)
                 .is_ok_and(|value| !super::allowlist::keys_are_words(&value))
         {
@@ -333,18 +470,25 @@ fn entries(dir: &File) -> anyhow::Result<BTreeSet<String>> {
         .collect()
 }
 
+fn complete_files<'a>(names: impl IntoIterator<Item = &'a str>) -> bool {
+    let mut remaining = BTreeSet::from(super::allowlist::FILES);
+    names.into_iter().all(|name| remaining.remove(name)) && remaining.is_empty()
+}
+
 /// Whether a written copy is exactly the files its sums and index list, each what the sums say and holding nothing it
 /// must not. A missing, extra or stale file refuses it.
 pub fn verify(copy: &File, uid: u32, local: &Local) -> anyhow::Result<()> {
     let sums = String::from_utf8(read_private(copy, SUMS, uid)?)?;
     anyhow::ensure!(!sums.is_empty(), "the copy lists no files");
     let index: Value = serde_json::from_slice(&read_private(copy, INDEX, uid)?)?;
-    let listed: BTreeSet<String> = index["files"]
+    let listed: Vec<&str> = index["files"]
         .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|name| name.as_str().map(str::to_owned))
-        .collect();
+        .and_then(|names| names.iter().map(Value::as_str).collect())
+        .ok_or_else(|| anyhow::anyhow!("invalid redacted file index"))?;
+    anyhow::ensure!(
+        index["schema"] == 1 && complete_files(listed),
+        "the redacted index does not name each required file exactly once"
+    );
     let summed: BTreeSet<String> = sums
         .lines()
         .filter_map(|line| line.split_once("  ").map(|(_, name)| name.to_owned()))
@@ -352,9 +496,12 @@ pub fn verify(copy: &File, uid: u32, local: &Local) -> anyhow::Result<()> {
     let mut expected = summed.clone();
     expected.extend([INDEX.to_owned(), SUMS.to_owned()]);
     anyhow::ensure!(
-        listed == summed && entries(copy)? == expected,
-        "the copy does not hold exactly the files it lists"
+        sums.lines().count() == super::allowlist::FILES.len()
+            && complete_files(summed.iter().map(String::as_str))
+            && entries(copy)? == expected,
+        "the copy does not hold exactly the required files"
     );
+    let mut files = BTreeMap::new();
     for line in sums.lines() {
         let (digest, name) = line
             .split_once("  ")
@@ -371,15 +518,27 @@ pub fn verify(copy: &File, uid: u32, local: &Local) -> anyhow::Result<()> {
         // The schema is judged again on what is on disk, not only the hashes and the privacy scan: a file the bundle does not
         // define, a key or value outside its schema, or a key that is not a schema word is no redacted copy of this bundle.
         anyhow::ensure!(
-            super::allowlist::listed_file(name) && schema_holds(name, &bytes),
+            super::allowlist::listed_file(name) && schema_holds_with_local(name, &bytes, local),
             "{name} is outside the schema of a redacted copy"
         );
+        files.insert(name.to_owned(), bytes);
     }
+    let capability: Value = serde_json::from_slice(&files["capability-matrix.json"])?;
+    let comparison: Value = serde_json::from_slice(&files["proton-comparison.json"])?;
+    anyhow::ensure!(
+        advanced_cases_match_children(&capability, &comparison),
+        "advanced-case studies do not match their child study summaries and reports"
+    );
     Ok(())
 }
 
 /// Whether the JSON of a copy's file keeps to its own schema; a file that is not JSON has none to keep.
+#[cfg(test)]
 fn schema_holds(name: &str, bytes: &[u8]) -> bool {
+    schema_holds_with_local(name, bytes, &Local::default())
+}
+
+fn schema_holds_with_local(name: &str, bytes: &[u8], local: &Local) -> bool {
     if !name.ends_with(".json") {
         return true;
     }
@@ -387,13 +546,19 @@ fn schema_holds(name: &str, bytes: &[u8]) -> bool {
         return false;
     };
     let keys = match (super::allowlist::schema_keys(name), &value) {
-        (Some(keys), Value::Object(map)) => map.keys().all(|key| keys.contains(&key.as_str())),
-        _ => true,
+        (Some(keys), Value::Object(map)) => {
+            map.keys().all(|key| keys.contains(&key.as_str()))
+                && (name == "report.json" || keys.iter().all(|key| map.contains_key(*key)))
+        }
+        // A file with a fixed shape is an object: a number, a list or a string where it should be is not that file.
+        (Some(_), _) => false,
+        (None, _) => true,
     };
     let typed = name != "report.json" || super::allowlist::report_is_typed(&value);
     typed
         && keys
         && super::allowlist::values_are_listed(name, &value)
+        && super::allowlist::typed_projection_holds_with_local(name, &value, local)
         && super::allowlist::keys_are_words(&value)
 }
 
@@ -402,7 +567,32 @@ type Copy = Vec<(String, Vec<u8>)>;
 
 /// The files the redacted copy will hold, or the one record of why there is none, and whether it is a refusal.
 fn planned(files: &[(&'static str, Vec<u8>)], local: &Local) -> anyhow::Result<(Copy, bool)> {
-    Ok(match build(files, local) {
+    let redacted = build(files, local).and_then(|copy| {
+        let payload = || {
+            copy.iter()
+                .filter(|(name, _)| name != INDEX && name != SUMS)
+        };
+        if !complete_files(payload().map(|(name, _)| name.as_str())) {
+            return Err(json!({ "refused": [{"found": ["missing or repeated required files"]}] }));
+        }
+        if let Some((name, _)) =
+            payload().find(|(name, bytes)| !schema_holds_with_local(name, bytes, local))
+        {
+            return Err(json!({ "refused": [{"file": name, "found": ["invalid file schema"]}] }));
+        }
+        let files: BTreeMap<&str, &[u8]> = payload()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+            .collect();
+        let capability: Value = serde_json::from_slice(files["capability-matrix.json"])
+            .map_err(|_| json!({ "refused": [{"file": "capability-matrix.json", "found": ["invalid file schema"]}] }))?;
+        let comparison: Value = serde_json::from_slice(files["proton-comparison.json"])
+            .map_err(|_| json!({ "refused": [{"file": "proton-comparison.json", "found": ["invalid file schema"]}] }))?;
+        if !advanced_cases_match_children(&capability, &comparison) {
+            return Err(json!({ "refused": [{"file": "capability-matrix.json", "found": ["advanced-case study does not match child evidence"]}] }));
+        }
+        Ok(copy)
+    });
+    Ok(match redacted {
         Ok(written) => (written, false),
         Err(why) => (
             vec![(REFUSED.to_owned(), serde_json::to_vec_pretty(&why)?)],
@@ -478,7 +668,11 @@ fn write(
     }
     anyhow::ensure!(
         !refused,
-        "the redacted copy was refused; see {name}/{REFUSED}"
+        "the redacted copy was refused. See {name}/{REFUSED}. {}",
+        written
+            .first()
+            .map(|(_, bytes)| String::from_utf8_lossy(bytes))
+            .unwrap_or_default()
     );
     Ok(())
 }

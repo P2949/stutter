@@ -3,27 +3,59 @@
 //! process group. After teardown the group must be shown empty. A descendant that leaves its group by its own `setsid`
 //! is outside what this can see.
 
-use std::{os::unix::fs::FileTypeExt, path::Path};
+use std::{io, os::unix::fs::FileTypeExt, path::Path};
 
-/// The process group of `pid` from its `stat`, `None` once it is gone or when unreadable.
-fn group_of(pid: u32) -> Option<u32> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
-    let state = fields.next()?;
-    let group = fields.nth(1)?.parse().ok()?;
+/// A live non-zombie process's group from its `stat`; unreadable or malformed state is an error.
+fn group_from_stat(read: io::Result<String>) -> io::Result<Option<u32>> {
+    let stat = match read {
+        Ok(stat) => stat,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "malformed process stat");
+    let mut fields = stat
+        .rsplit_once(')')
+        .ok_or_else(invalid)?
+        .1
+        .split_whitespace();
+    let state = fields.next().ok_or_else(invalid)?;
+    let _parent = fields.next().ok_or_else(invalid)?;
+    let group = fields
+        .next()
+        .ok_or_else(invalid)?
+        .parse::<u32>()
+        .map_err(|_| invalid())?;
     // A zombie runs nothing.
-    (state != "Z").then_some(group)
+    Ok((state != "Z").then_some(group))
 }
 
-/// The processes of `group` still running.
-pub(super) fn members(group: u32) -> Vec<u32> {
-    std::fs::read_dir("/proc")
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
-        .filter(|pid| group_of(*pid) == Some(group))
-        .collect()
+fn group_of_at(proc_root: &Path, pid: u32) -> io::Result<Option<u32>> {
+    group_from_stat(std::fs::read_to_string(
+        proc_root.join(pid.to_string()).join("stat"),
+    ))
+}
+
+/// The processes of `group` still running; any unreadable or malformed process state leaves emptiness unknown.
+fn members_at(proc_root: &Path, group: u32) -> io::Result<Vec<u32>> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(proc_root)? {
+        let entry = entry?;
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if group_of_at(proc_root, pid)? == Some(group) {
+            found.push(pid);
+        }
+    }
+    Ok(found)
+}
+
+pub(super) fn members(group: u32) -> io::Result<Vec<u32>> {
+    members_at(Path::new("/proc"), group)
 }
 
 /// A member of `group` holds `path` open.
@@ -31,7 +63,10 @@ fn held_by(path: &Path, group: u32) -> bool {
     let Ok(real) = std::fs::canonicalize(path) else {
         return false;
     };
-    members(group).into_iter().any(|pid| {
+    let Ok(members) = members(group) else {
+        return false;
+    };
+    members.into_iter().any(|pid| {
         std::fs::read_dir(format!("/proc/{pid}/fd"))
             .into_iter()
             .flatten()
@@ -43,23 +78,76 @@ fn held_by(path: &Path, group: u32) -> bool {
 /// A process as the kernel names it for one life: its number and its start time, so a number reused later is not it.
 pub(super) type Identity = (u32, u64);
 
-fn stat_of(pid: u32) -> Option<(char, u32, u64)> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+/// State, parent and start time out of one `stat` line. The start time is field 22, read by the repository's own parser
+/// rather than a second count that once landed on the virtual size.
+fn parse_stat(stat: &str) -> Option<(char, u32, u64)> {
     let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
     let state = fields.next()?.chars().next()?;
     let parent = fields.next()?.parse().ok()?;
-    // Field 22 is the start time: nineteen fields after the parent.
-    let start = fields.nth(18)?.parse().ok()?;
+    let start = crate::process::snapshot::parse_proc_stat_starttime(stat)?;
     Some((state, parent, start))
+}
+
+/// What is known of one process life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Life {
+    /// That very life runs.
+    Alive,
+    /// Proven over: the process is gone, a zombie, or its number now names another life.
+    Gone,
+    /// Neither could be read: never taken for gone.
+    Unknown,
+}
+
+fn life_in(read: std::io::Result<String>, identity: Identity) -> Life {
+    match read {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Life::Gone,
+        Err(_) => Life::Unknown,
+        Ok(stat) => match parse_stat(&stat) {
+            None => Life::Unknown,
+            Some((state, _, start)) if state != 'Z' && start == identity.1 => Life::Alive,
+            Some(_) => Life::Gone,
+        },
+    }
+}
+
+/// The proven state of that very process life.
+pub(super) fn life(identity: Identity) -> Life {
+    life_in(
+        std::fs::read_to_string(format!("/proc/{}/stat", identity.0)),
+        identity,
+    )
+}
+
+/// The identity of the live process `pid` now, when it can be read.
+pub(super) fn identity_of(pid: u32) -> Option<Identity> {
+    let (state, _, start) = stat_of(pid)?;
+    (state != 'Z').then_some((pid, start))
+}
+
+fn stat_of(pid: u32) -> Option<(char, u32, u64)> {
+    parse_stat(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
 }
 
 /// Every process now descended from `root` through parent links, whichever group or session it has made for itself, each
 /// with the identity it has now. Read before the leader is stopped: a descendant that left the group by its own `setsid`
 /// is still its descendant until then, and afterwards nothing names it.
-pub(super) fn descendants(root: u32) -> Vec<Identity> {
+fn process_at(proc_root: &Path, pid: u32) -> io::Result<Option<(char, u32, u64)>> {
+    let stat = match std::fs::read_to_string(proc_root.join(pid.to_string()).join("stat")) {
+        Ok(stat) => stat,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    parse_stat(&stat)
+        .map(Some)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "malformed process identity"))
+}
+
+fn descendants_at(proc_root: &Path, root: u32) -> io::Result<Vec<Identity>> {
     let mut parents: std::collections::BTreeMap<u32, (u32, u64)> =
         std::collections::BTreeMap::new();
-    for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+    for entry in std::fs::read_dir(proc_root)? {
+        let entry = entry?;
         let Some(pid) = entry
             .file_name()
             .to_str()
@@ -67,7 +155,7 @@ pub(super) fn descendants(root: u32) -> Vec<Identity> {
         else {
             continue;
         };
-        if let Some((state, parent, start)) = stat_of(pid)
+        if let Some((state, parent, start)) = process_at(proc_root, pid)?
             && state != 'Z'
         {
             parents.insert(pid, (parent, start));
@@ -83,12 +171,16 @@ pub(super) fn descendants(root: u32) -> Vec<Identity> {
             }
         }
     }
-    found
+    Ok(found)
 }
 
-/// Whether that very process, not another that took its number, still runs.
+pub(super) fn descendants(root: u32) -> io::Result<Vec<Identity>> {
+    descendants_at(Path::new("/proc"), root)
+}
+
+/// Whether that very process, not another that took its number, may still run: only a proven end says no.
 pub(super) fn alive(identity: Identity) -> bool {
-    stat_of(identity.0).is_some_and(|(state, _, start)| state != 'Z' && start == identity.1)
+    life(identity) != Life::Gone
 }
 
 /// End that very process: signalled through a descriptor opened on it and then checked to be the life named, so a number that
@@ -98,7 +190,7 @@ pub(super) fn kill(identity: Identity) {
     let Ok(fd) = crate::syscall::pidfd_open(identity.0) else {
         return;
     };
-    if alive(identity) {
+    if life(identity) == Life::Alive {
         let _ = crate::syscall::pidfd_send_signal(fd.as_fd(), libc::SIGKILL);
     }
 }
@@ -112,7 +204,105 @@ pub(super) fn ready(path: &Path, group: u32) -> bool {
         return std::os::unix::net::UnixStream::connect(path)
             .ok()
             .and_then(|stream| crate::syscall::unix_peer_credentials(&stream).ok())
-            .is_some_and(|(pid, ..)| group_of(pid) == Some(group));
+            .is_some_and(|(pid, ..)| {
+                group_of_at(Path::new("/proc"), pid).ok().flatten() == Some(group)
+            });
     }
     meta.is_file() && held_by(path, group)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(vsize: u64, start: u64) -> String {
+        format!(
+            "42 (a b) S 1 42 42 0 -1 4 0 0 0 0 0 0 0 0 20 0 1 0 {start} {vsize} 9 18446744073709551615"
+        )
+    }
+
+    #[test]
+    fn the_start_time_is_field_22_not_the_virtual_size() {
+        let (state, parent, start) = parse_stat(&line(999_999, 1234)).unwrap();
+        assert_eq!((state, parent, start), ('S', 1, 1234));
+        assert_eq!(parse_stat(&line(5, 1234)).unwrap().2, 1234);
+    }
+
+    #[test]
+    fn a_changing_virtual_size_does_not_make_a_life_end() {
+        let me = (42, 1234);
+        assert_eq!(life_in(Ok(line(1, 1234)), me), Life::Alive);
+        assert_eq!(life_in(Ok(line(777, 1234)), me), Life::Alive);
+    }
+
+    #[test]
+    fn a_reused_number_a_zombie_and_a_vanished_process_are_proven_gone() {
+        let me = (42, 1234);
+        assert_eq!(life_in(Ok(line(1, 5678)), me), Life::Gone);
+        assert_eq!(
+            life_in(Ok(line(1, 1234).replace(") S ", ") Z ")), me),
+            Life::Gone
+        );
+        let vanished = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert_eq!(life_in(Err(vanished), me), Life::Gone);
+    }
+
+    #[test]
+    fn an_unreadable_or_unparsable_state_is_never_taken_for_gone() {
+        let me = (42, 1234);
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert_eq!(life_in(Err(denied), me), Life::Unknown);
+        assert_eq!(life_in(Ok("garbage".into()), me), Life::Unknown);
+    }
+
+    #[test]
+    fn this_very_process_is_alive_by_its_own_identity() {
+        let pid = std::process::id();
+        let start = stat_of(pid).unwrap().2;
+        assert_eq!(life((pid, start)), Life::Alive);
+        assert_eq!(life((pid, start + 1)), Life::Gone);
+    }
+
+    #[test]
+    fn unreadable_or_malformed_group_state_never_proves_empty() {
+        let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+        assert!(group_from_stat(Err(denied)).is_err());
+        assert!(group_from_stat(Ok("malformed".into())).is_err());
+        assert_eq!(
+            group_from_stat(Err(io::Error::from(io::ErrorKind::NotFound))).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn group_enumeration_distinguishes_empty_from_unknown_process_state() {
+        let root = tempfile::tempdir().unwrap();
+        let process = root.path().join("42");
+        std::fs::create_dir(&process).unwrap();
+        std::fs::write(process.join("stat"), line(1, 1234)).unwrap();
+        assert_eq!(members_at(root.path(), 42).unwrap(), [42]);
+
+        let unknown = root.path().join("43");
+        std::fs::create_dir(&unknown).unwrap();
+        std::fs::write(unknown.join("stat"), "not a proc stat").unwrap();
+        assert!(members_at(root.path(), 42).is_err());
+        std::fs::remove_dir_all(unknown).unwrap();
+
+        let vanished = root.path().join("44");
+        std::fs::create_dir(&vanished).unwrap();
+        assert_eq!(members_at(root.path(), 42).unwrap(), [42]);
+        std::fs::remove_dir_all(process).unwrap();
+        assert!(members_at(root.path(), 42).unwrap().is_empty());
+    }
+
+    #[test]
+    fn descendant_snapshot_refuses_when_a_numeric_process_identity_is_unknown() {
+        let root = tempfile::tempdir().unwrap();
+        let process = root.path().join("42");
+        std::fs::create_dir(&process).unwrap();
+        std::fs::write(process.join("stat"), "not a proc stat").unwrap();
+        assert!(descendants_at(root.path(), 1).is_err());
+        std::fs::remove_dir_all(process).unwrap();
+        assert!(descendants_at(root.path(), 1).unwrap().is_empty());
+    }
 }
