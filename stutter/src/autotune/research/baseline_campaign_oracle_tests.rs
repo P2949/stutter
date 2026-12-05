@@ -351,7 +351,20 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
             telemetry: verified.telemetry_summary(),
             replication: verified.holdout_replication(&dispositions),
             fault_matrix: Err("NoFaultMatrixReceipt"),
-            pressure_control: Err("NoPressureControl"),
+            pressure_control: {
+                let digest = run_of.parent.digest().unwrap();
+                crate::autotune::research::pressure_control::status(
+                    &run_of.campaign,
+                    &verified.qualified_controls(&dispositions),
+                    (&digest, &run_of.parent.boot_id),
+                    (
+                        run_of.parent.issued_unix_seconds,
+                        run_of.parent.deadline_unix_seconds,
+                    ),
+                    &crate::autotune::research::deploy_receipt::own_binary_sha256().unwrap(),
+                    run_of.parent.deadline_unix_seconds,
+                )
+            },
             resident_observation: verified.resident_summary(),
             protected_state: simulated_protected_state_status(),
             hardware: simulated_hardware_status(),
@@ -368,7 +381,7 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
     );
     let verdict = |gate: &str| verdicts.iter().find(|v| v.gate == gate).expect(gate);
     // What the children's own verified evidence can carry stands: the comparison funnel (G4) and the features (G7).
-    for gate in ["G0", "G1", "G2", "G4", "G7", "G8"] {
+    for gate in ["G0", "G1", "G2", "G4", "G5", "G7", "G8", "G9"] {
         assert!(
             verdict(gate).accepted && verdict(gate).blockers.is_empty(),
             "{gate}: {:?}",
@@ -393,7 +406,7 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
         "G2NotAccepted",
         "G5NotAccepted",
     ];
-    for gate in ["G3", "G5", "G6", "G9"] {
+    for gate in ["G3", "G6"] {
         let found = verdict(gate);
         assert!(!found.accepted && !found.blockers.is_empty(), "{found:?}");
         assert!(
