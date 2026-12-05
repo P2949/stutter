@@ -32,11 +32,27 @@ fn feed(
             _ => None,
         })
         .collect();
+    // The control that runs its own loaded session is fed by that session, not here.
+    let controls: std::collections::BTreeSet<String> = plan(parent)
+        .unwrap()
+        .into_iter()
+        .filter(|study| matches!(study.stage, Stage::PressureControl(_)))
+        .map(|study| study.study_sha256)
+        .collect();
     let polls = Cell::new(0u32);
     move |_, treatment| {
-        let Some(case) = six::child().and_then(|study| cases.get(&study).copied()) else {
+        let Some(study) = six::child() else {
             return false;
         };
+        if controls.contains(&study) {
+            return false;
+        }
+        // Every other child is observed too, with readings that show nothing: G3 needs the resident observer to have watched
+        // every measuring attempt, not only the diagnosis cases.
+        let case = cases
+            .get(&study)
+            .copied()
+            .unwrap_or(DiagnosisCase::Separated);
         let Some(observer) = OBSERVER.with(|slot| slot.borrow().clone()) else {
             return false;
         };
@@ -71,15 +87,18 @@ fn feed(
             psi_read: true,
             ..Default::default()
         };
-        observer.observe_intervals_at(
-            &[record],
-            if treated && case == DiagnosisCase::Contention {
-                lost
-            } else {
-                0
-            },
-            at,
-        );
+        // Every attempt is watched for as many readings as the verifier needs of any measured attempt.
+        for repeat in 0..12 {
+            observer.observe_intervals_at(
+                std::slice::from_ref(&record),
+                if repeat == 0 && treated && case == DiagnosisCase::Contention {
+                    lost
+                } else {
+                    0
+                },
+                at,
+            );
+        }
         let busy = if shows && treated && case == DiagnosisCase::GpuSaturated {
             99
         } else {
@@ -107,7 +126,9 @@ fn feed(
                 _ => {}
             }
         }
-        observer.observe_load_at(at);
+        for _ in 0..12 {
+            observer.observe_load_at(at);
+        }
         drop(observer);
         // Long enough for the load's workers to be charged CPU time.
         std::thread::sleep(std::time::Duration::from_millis(60));
@@ -239,6 +260,10 @@ fn a_source_that_lost_events_in_the_treated_attempt_leaves_its_case_unscored() {
 #[test]
 fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_verifies() {
     use crate::autotune::research::child_study::StudyResult;
+    crate::autotune::research::driver_attempts::tests::baseline_campaign::coherent::COHERENT_ATTEMPTS
+        .with(|flag| flag.set(true));
+    crate::autotune::research::resident_observer::cgroup::TEST_CGROUP
+        .with(|slot| *slot.borrow_mut() = Some("/user.slice/fixture-game.scope".to_owned()));
     PRESSURE_FIXTURE.with(|flag| flag.set(true));
     SIX_BUILDS.with(|flag| flag.set(true));
     DIAGNOSIS_CASES.with(|flag| flag.set(true));
@@ -279,6 +304,21 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
         );
     }
     let verified = verify_all(&run_of);
+    // Every measuring child is observed by the resident runtime and its observation seals, except the action study: its
+    // windows are the acting stand-in controller's to write (the host names it no game process for the observer), so that
+    // child alone lacks the observation and G3 stays unaccepted here.
+    for child in &verified.children {
+        let action = dispositions.iter().any(|study| {
+            study.study_sha256.starts_with(&child.study) && matches!(study.stage, Stage::Action(_))
+        });
+        assert_eq!(
+            child.resident.is_some_and(|status| status.is_ok()),
+            !action,
+            "{}: {:?}",
+            child.study,
+            child.resident
+        );
+    }
     assert_eq!(verified.budget_problem, None);
     assert!(
         verified

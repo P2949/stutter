@@ -170,7 +170,7 @@ impl ResidentObserver {
         }
         self.running = Some(Running {
             target,
-            cgroup: cgroup_of(target.pid.as_u32()),
+            cgroup: cgroup::cgroup_of(target.pid.as_u32()),
             window: RollingWindow::new(std::time::Duration::from_secs(24 * 3_600)),
             attempt,
             started_unix: now_unix,
@@ -584,17 +584,6 @@ impl RenderNodes {
     }
 }
 
-/// The unified-hierarchy cgroup of a process from its own `/proc/<pid>/cgroup`, empty when it cannot be read.
-fn cgroup_of(pid: u32) -> String {
-    std::fs::read_to_string(format!("/proc/{pid}/cgroup"))
-        .ok()
-        .and_then(|text| {
-            text.lines()
-                .find_map(|line| line.strip_prefix("0::").map(str::to_owned))
-        })
-        .unwrap_or_default()
-}
-
 /// The file, beside a study, holding every attempt's raw observed window.
 pub const WINDOWS_FILE: &str = "resident-windows.json";
 
@@ -674,6 +663,8 @@ impl Running {
     }
 }
 
+#[path = "resident_cgroup.rs"]
+pub(crate) mod cgroup;
 #[path = "resident_owner.rs"]
 pub(crate) mod owner;
 

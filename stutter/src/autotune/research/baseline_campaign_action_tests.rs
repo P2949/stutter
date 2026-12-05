@@ -550,6 +550,12 @@ fn build_campaign(
         parent.issued_unix_seconds + 1,
     ));
     let shared = clock.clone();
+    if crate::autotune::research::driver_attempts::tests::baseline_campaign::coherent::COHERENT_ATTEMPTS
+        .with(std::cell::Cell::get)
+    {
+        crate::autotune::research::driver_attempts::tests::baseline_campaign::coherent::ATTEMPT_CLOCK
+            .with(|slot| *slot.borrow_mut() = Some(clock.clone()));
+    }
     let attempt_clock = clock.clone();
     let attempt_origin = parent.issued_unix_seconds + 1;
     let attempts = DriverStudyAttempts::new(

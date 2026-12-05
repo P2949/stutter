@@ -204,8 +204,8 @@ impl NativeHost {
                 build_id: self.intent.build_id,
                 executable_sha256: self.intent.game_executable_sha256.clone(),
             },
-            started_unix_nanos: 1_000_000_000,
-            completed_unix_nanos: 2_000_000_000,
+            started_unix_nanos: coherent::started_nanos().unwrap_or(1_000_000_000),
+            completed_unix_nanos: coherent::completed_nanos().unwrap_or(2_000_000_000),
             result_directory: name.clone(),
             metrics: NativeBenchmarkMetrics {
                 average_fps: fps,
@@ -299,6 +299,7 @@ impl AttemptHost for NativeHost {
     }
     fn launch(&mut self, slot: &AttemptSlot, context: &DispatchContextV1) -> anyhow::Result<()> {
         six::note_child(context.intent.child_study_sha256.as_deref());
+        coherent::launched();
         ACTION_SESSION.with(|now| {
             now.set(matches!(
                 context.intent.treatment,
@@ -693,3 +694,6 @@ pub(crate) mod six;
 
 #[path = "baseline_campaign_diagnosis_tests.rs"]
 mod diagnosis;
+
+#[path = "baseline_campaign_coherent_tests.rs"]
+pub(crate) mod coherent;
