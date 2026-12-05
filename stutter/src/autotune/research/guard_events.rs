@@ -1,7 +1,7 @@
 //! The raw events behind an attempt's guard facts (frame tail, thermal, power), kept with the second the observer saw each
-//! one, so the facts can be recomputed over exactly the stretch an action was held instead of the whole attempt. Sealing
-//! and the replay both derive the facts here, through the production objective-signal builder over a window holding only
-//! those events; the replay refuses a sealed window whose guard values are not what the archived events give.
+//! one, retaining observer arrival time for audit, but placing frame/GPU/CPU samples with their elapsed source time and
+//! the monitor's measured clock map. Sealing and replay derive the facts through the production objective-signal builder
+//! over a window holding only those events; replay refuses a sealed window whose guard values differ from the archive.
 
 use std::collections::BTreeSet;
 
@@ -66,9 +66,12 @@ pub enum GuardEvent {
     /// signal builder sums it, and the events its sources dropped.
     Interval {
         at: u64,
+        source_ms: u64,
         records: u64,
         over_5ms: u64,
         lost: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scheduler_timing: Option<crate::metrics::source_clock::SchedulerTiming>,
     },
 }
 
@@ -77,23 +80,17 @@ impl GuardEvent {
     pub(super) fn interval(at: u64, records: &[IntervalRecord], lost: u64) -> Self {
         Self::Interval {
             at,
+            source_ms: records
+                .iter()
+                .map(|record| record.elapsed_ms)
+                .max()
+                .unwrap_or(0),
             records: records.len() as u64,
             over_5ms: records
                 .iter()
                 .fold(0u64, |total, record| total.saturating_add(record.over_5ms)),
             lost,
-        }
-    }
-
-    fn at(&self) -> u64 {
-        match self {
-            Self::Frame { at, .. }
-            | Self::Gpu { at, .. }
-            | Self::BlockIo { at, .. }
-            | Self::CpuFreq { at, .. }
-            | Self::Load { at, .. }
-            | Self::Diagnosis { at, .. }
-            | Self::Interval { at, .. } => *at,
+            scheduler_timing: crate::metrics::source_clock::SchedulerTiming::for_records(records),
         }
     }
 }
@@ -129,38 +126,80 @@ pub(super) fn facts_of(window: &RollingWindow, pid: u32) -> Option<GuardFacts> {
 /// The foreground over-5-ms count of the stretch: the interval events lying wholly inside it (the previous one's stamp
 /// not before `from`, its own not past `to`, as for the runnable populations). `None` when there is none, when one
 /// carried no record, or when one lost events.
-fn foreground_over(events: &[GuardEvent], from: u64, to: u64) -> Option<u64> {
-    let intervals: Vec<(u64, u64, u64, u64)> = events
+fn foreground_over(
+    events: &[GuardEvent],
+    from: u64,
+    to: u64,
+    boundaries: &[crate::metrics::source_clock::ClockBracket],
+) -> Option<u64> {
+    let raw: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
             GuardEvent::Interval {
-                at,
+                source_ms,
                 records,
                 over_5ms,
                 lost,
-            } => Some((*at, *records, *over_5ms, *lost)),
+                scheduler_timing,
+                ..
+            } => Some((
+                *source_ms,
+                *records,
+                *over_5ms,
+                *lost,
+                scheduler_timing.clone(),
+            )),
             _ => None,
         })
         .collect();
-    let mut counted = None;
+    let intervals: Vec<_> = raw
+        .into_iter()
+        .map(|(source_ms, records, over_5ms, lost, timing)| {
+            Some((source_ms, records, over_5ms, lost, timing?))
+        })
+        .collect::<Option<_>>()?;
+    // The sample times define adjacent histogram intervals. A reordered or duplicated source
+    // timestamp makes those boundaries ambiguous, so do not salvage the apparently interior pairs.
+    if intervals.windows(2).any(|pair| pair[1].0 <= pair[0].0) {
+        return None;
+    }
+    let mapping = super::super::action_epochs::SourceClockMap::from_timings(
+        intervals.iter().map(|interval| &interval.4),
+    )?
+    .with_gate_boundaries(boundaries)?;
+    let mut counted = None::<u64>;
     for pair in intervals.windows(2) {
-        let (previous, (at, records, over_5ms, lost)) = (pair[0].0, pair[1]);
-        if previous < from || at > to {
+        let (source_end, records, over_5ms, lost, _) = &pair[1];
+        if !mapping.interval_inside(pair[0].0, *source_end, from, to) {
             continue;
         }
-        if records == 0 || lost != 0 {
+        if *records == 0 || *lost != 0 {
             return None;
         }
-        counted = Some(counted.unwrap_or(0u64).saturating_add(over_5ms));
+        counted = Some(counted.unwrap_or(0u64).saturating_add(*over_5ms));
     }
     counted
 }
 
-/// The guard facts over the events seen in `[from, to)` seconds. An event is stamped with the whole second the observer
-/// received it, not the second it happened, so one stamped within `UNCERTAINTY_SECONDS` of either edge may belong to the
-/// other side of it: those are boundary events and are left out for objective and guards alike, and a stretch too short
-/// to have an interior has no guard facts.
+/// Guard facts over `[from, to)`. Observer arrival seconds are retained as provenance but do not place samples. Source
+/// timestamps are mapped through scheduler clock brackets, and the existing whole-second boundary allowance is applied
+/// before any guard population is built. Missing timing or a short stretch has no phase-specific guard facts.
 pub fn guards_over(events: &[GuardEvent], pid: u32, from: u64, to: u64) -> Option<GuardFacts> {
+    guards_over_with_gate_boundaries(events, pid, from, to, &[])
+}
+
+/// As `guards_over`, requiring the same measured source clock mapping as the action gate boundaries.
+pub(crate) fn guards_over_with_gate_boundaries(
+    events: &[GuardEvent],
+    pid: u32,
+    from: u64,
+    to: u64,
+    boundaries: &[crate::metrics::source_clock::ClockBracket],
+) -> Option<GuardFacts> {
+    if !source_sequences_ordered(events) {
+        return None;
+    }
+    let interval_range = (from, to);
     let (from, to) = (
         from.checked_add(UNCERTAINTY_SECONDS)?,
         to.checked_sub(UNCERTAINTY_SECONDS)?,
@@ -168,8 +207,28 @@ pub fn guards_over(events: &[GuardEvent], pid: u32, from: u64, to: u64) -> Optio
     if from >= to {
         return None;
     }
+    let timings = events
+        .iter()
+        .filter_map(|event| match event {
+            GuardEvent::Interval {
+                scheduler_timing, ..
+            } => Some(scheduler_timing.as_ref()),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let mapping =
+        super::super::action_epochs::SourceClockMap::from_timings(timings.iter().copied())?
+            .with_gate_boundaries(boundaries)?;
     let mut window = RollingWindow::new(std::time::Duration::from_secs(24 * 3_600));
-    for event in events.iter().filter(|e| (from..to).contains(&e.at())) {
+    for event in events.iter().filter(|event| {
+        let source_ms = match event {
+            GuardEvent::Frame { event, .. } => Some(event.elapsed_ms),
+            GuardEvent::Gpu { sample, .. } => Some(sample.elapsed_ms),
+            GuardEvent::CpuFreq { event, .. } => Some(event.elapsed_ms),
+            _ => None,
+        };
+        source_ms.is_some_and(|source_ms| mapping.timestamp_inside(source_ms, from, to))
+    }) {
         match event {
             GuardEvent::Frame { event, .. } => window.push_frame(event.clone()),
             GuardEvent::Gpu { sample, .. } => window.push_gpu_sample(sample.clone()),
@@ -181,9 +240,33 @@ pub fn guards_over(events: &[GuardEvent], pid: u32, from: u64, to: u64) -> Optio
         }
     }
     Some(GuardFacts {
-        foreground_over_5ms: foreground_over(events, from, to)?,
+        foreground_over_5ms: foreground_over(
+            events,
+            interval_range.0,
+            interval_range.1,
+            boundaries,
+        )?,
         ..facts_of(&window, pid)?
     })
+}
+
+/// Each producer's elapsed clock must move forward within this attempt. Mixed producer events may be interleaved, and
+/// equal millisecond stamps are valid for sampled sources; a backwards step means the mapped subset is incomplete.
+fn source_sequences_ordered(events: &[GuardEvent]) -> bool {
+    let (mut frames, mut gpu, mut cpu_freq) = (None, None, None);
+    for event in events {
+        let (previous, current) = match event {
+            GuardEvent::Frame { event, .. } => (&mut frames, event.elapsed_ms),
+            GuardEvent::Gpu { sample, .. } => (&mut gpu, sample.elapsed_ms),
+            GuardEvent::CpuFreq { event, .. } => (&mut cpu_freq, event.elapsed_ms),
+            _ => continue,
+        };
+        if previous.is_some_and(|prior| current < prior) {
+            return false;
+        }
+        *previous = Some(current);
+    }
+    true
 }
 
 /// The events document of finished windows, one entry per attempt.
@@ -248,15 +331,31 @@ pub fn record_matches_events(
             .and_then(treated_interval)
             .ok_or(WHY)?;
         let (on_range, off_range) = pair_ranges(treated, on.started_unix, off.started_unix);
+        let boundaries = super::super::action_epochs::gate_clock_boundaries(
+            receipts
+                .iter()
+                .find(|r| {
+                    r["pid"].as_u64() == Some(u64::from(on.pid.as_u32()))
+                        && r["start_ticks"].as_u64() == Some(on.start_ticks)
+                })
+                .ok_or(WHY)?,
+        )
+        .ok_or(WHY)?;
         for (process, range, window) in
             [(off, off_range, &pair["off"]), (on, on_range, &pair["on"])]
         {
-            let facts = guards_over(
-                &events_of(doc, process).ok_or(WHY)?,
-                process.pid.as_u32(),
-                range.0,
-                range.1,
-            )
+            let raw = events_of(doc, process).ok_or(WHY)?;
+            let facts = if process.slot == on.slot {
+                guards_over_with_gate_boundaries(
+                    &raw,
+                    process.pid.as_u32(),
+                    range.0,
+                    range.1,
+                    &boundaries,
+                )
+            } else {
+                guards_over(&raw, process.pid.as_u32(), range.0, range.1)
+            }
             .ok_or(WHY)?;
             if window["foreground_p99_ms"].as_f64() != Some(facts.frame_p99_ms)
                 || window["foreground_samples"].as_u64() != Some(facts.frame_samples)

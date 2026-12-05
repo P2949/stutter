@@ -97,6 +97,77 @@ impl ServiceActionService {
             operation: format!("{:?}", plan.operation),
             process,
             success,
+            request: None,
+            response: None,
+            request_sha256: None,
+            response_sha256: None,
+            refusal_code: None,
+        });
+    }
+
+    fn export_refusal(
+        &self,
+        request: &PrivilegedWorkerRequest,
+        response: &PrivilegedWorkerResponse,
+    ) {
+        let (
+            PrivilegedWorkerRequest::ApplyPrepared { plan, .. },
+            PrivilegedWorkerResponse::Error { reason_code, .. },
+        ) = (request, response)
+        else {
+            return;
+        };
+        // These are pre-token validation refusals. Any other error may follow a prepare or mutation and is
+        // not evidence of a denial without a write.
+        if !super::RESEARCH_PREWRITE_REFUSALS.contains(&reason_code.as_str()) {
+            return;
+        }
+        let (Ok(request_value), Ok(response_value)) = (
+            serde_json::to_value(request),
+            serde_json::to_value(response),
+        ) else {
+            return;
+        };
+        let (Ok(request_bytes), Ok(response_bytes)) = (
+            serde_json::to_vec(&request_value),
+            serde_json::to_vec(&response_value),
+        ) else {
+            return;
+        };
+        let request_sha256 = stutter_core::hash::sha256_hex(&request_bytes);
+        let response_sha256 = stutter_core::hash::sha256_hex(&response_bytes);
+        let process =
+            plan.clone()
+                .into_plan_request()
+                .ok()
+                .and_then(|request| match request.candidate {
+                    crate::autotune::planning::candidate::CandidateAction::CpuAffinityProfile {
+                        plan,
+                    } => plan
+                        .tree_starttime_ticks
+                        .map(|ticks| (plan.tree_pid, ticks)),
+                    crate::autotune::planning::candidate::CandidateAction::CgroupPlacement {
+                        plan,
+                    } => plan.target_root_pid.zip(plan.target_root_starttime_ticks),
+                    _ => None,
+                });
+        let Ok(boot_id) = stutter_core::boot::current_boot_id() else {
+            return;
+        };
+        let transaction = request_sha256.clone();
+        self.export.record(super::research_export::Input {
+            event: super::research_export::Event::RequestRefused,
+            transaction: &transaction,
+            boot_id: &boot_id,
+            action_id: plan.descriptor.action_id.as_str(),
+            operation: format!("{:?}", plan.operation),
+            process,
+            success: false,
+            request: Some(request_value),
+            response: Some(response_value),
+            request_sha256: Some(request_sha256),
+            response_sha256: Some(response_sha256),
+            refusal_code: Some(reason_code.clone()),
         });
     }
 
@@ -243,6 +314,14 @@ impl ServiceActionService {
 }
 
 impl PrivilegedActionService for ServiceActionService {
+    fn record_research_refusal(
+        &self,
+        request: &PrivilegedWorkerRequest,
+        response: &PrivilegedWorkerResponse,
+    ) {
+        self.export_refusal(request, response);
+    }
+
     fn fence_status(&self) -> anyhow::Result<FenceReport> {
         let mut report = self.targets.fence_report();
         report.outstanding_tokens = Some(
@@ -467,117 +546,8 @@ impl PrivilegedActionService for ServiceActionService {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    fn request(token: RollbackToken) -> RollbackRequest {
-        RollbackRequest {
-            candidate:
-                crate::autotune::planning::candidate::CandidateAction::cpu_affinity_profile_for(
-                    crate::profiles::Profile {
-                        name: "recovery".into(),
-                        rules: vec![],
-                    },
-                    std::process::id(),
-                    crate::autotune::objective::ObjectiveKind::GameRunnableLatency,
-                ),
-            token,
-            policy: crate::daemon_policy::DaemonPolicy::apply_medium_risk(
-                crate::daemon_policy::ActionSource::Test,
-            ),
-            context: Default::default(),
-        }
-    }
-    #[test]
-    fn settling_takes_no_input_and_counts_only_its_own_outstanding_tokens() {
-        let root = crate::test_support::TestRoot::new("settle-service-token");
-        let service = ServiceActionService::new(&root.join("state"), 1000, None);
-        let policy = crate::daemon_policy::DaemonPolicy::apply_medium_risk(
-            crate::daemon_policy::ActionSource::Test,
-        );
-        assert_eq!(service.settle_issued_tokens(&policy).unwrap(), 0);
-        let token = RollbackToken::CpuAffinityRestoreFile {
-            path: root.join("restored-and-unlinked.json"),
-            affected_tasks: 1,
-        };
-        let candidate = request(token.clone()).candidate;
-        service
-            .record(
-                &token,
-                &CandidatePlanRequest::from_candidate(candidate, crate::audit::unix_nanos_now()),
-            )
-            .unwrap();
-        // The read-only count sees the issued token without settling it.
-        assert_eq!(service.fence_status().unwrap().outstanding_tokens, Some(1));
-        assert_eq!(service.fence_status().unwrap().outstanding_tokens, Some(1));
-        assert_eq!(service.settle_issued_tokens(&policy).unwrap(), 1);
-        assert_eq!(service.fence_status().unwrap().outstanding_tokens, Some(0));
-        assert_eq!(service.settle_issued_tokens(&policy).unwrap(), 0);
-    }
-
-    #[test]
-    fn fabricated_token_is_refused_and_issued_restore_is_idempotent() {
-        let root = crate::test_support::TestRoot::new("issued-service-token");
-        let service = ServiceActionService::new(&root.join("state"), 1000, None);
-        let token = RollbackToken::CpuAffinityRestoreFile {
-            path: root.join("restored-and-unlinked.json"),
-            affected_tasks: 1,
-        };
-        let error = service.rollback(request(token.clone())).unwrap_err();
-        assert!(format!("{error:#}").contains("service_rollback_token_not_issued"));
-        let candidate = request(token.clone()).candidate;
-        service
-            .record(
-                &token,
-                &CandidatePlanRequest::from_candidate(candidate, crate::audit::unix_nanos_now()),
-            )
-            .unwrap();
-        assert_eq!(
-            service
-                .rollback(request(token.clone()))
-                .unwrap()
-                .affected_tasks,
-            0
-        );
-        assert_eq!(service.rollback(request(token)).unwrap().affected_tasks, 0);
-        let forged = RollbackToken::CpuAffinityRestoreFile {
-            path: root.join("forged.json"),
-            affected_tasks: 1,
-        };
-        assert!(service.rollback(request(forged)).is_err());
-    }
-
-    #[test]
-    fn another_accounts_target_is_rejected_before_snapshot_or_commit() {
-        use std::os::unix::fs::MetadataExt;
-        let root = crate::test_support::TestRoot::new("service-target-denied-before-prepare");
-        let actual_uid = fs::metadata("/proc/self").unwrap().uid();
-        let service = ServiceActionService::new(root.path(), actual_uid + 1, None);
-        let candidate = request(RollbackToken::CpuAffinityRestoreFile {
-            path: root.join("never-created.json"),
-            affected_tasks: 0,
-        })
-        .candidate;
-        let error = service
-            .apply_candidate_prepared(
-                CandidateApplyRequest {
-                    plan: CandidatePlanRequest::from_candidate(
-                        candidate,
-                        crate::audit::unix_nanos_now(),
-                    ),
-                    policy: crate::daemon_policy::DaemonPolicy::apply_medium_risk(
-                        crate::daemon_policy::ActionSource::Test,
-                    ),
-                    context: Default::default(),
-                    max_plan_age_nanos: 1_000_000_000,
-                },
-                &mut |_| panic!("a denied target must never reach the commit barrier"),
-            )
-            .unwrap_err();
-        assert!(format!("{error:#}").contains("bounded_service_target_uid_denied"));
-        assert!(!service.ledger.exists());
-        assert!(!root.join("never-created.json").exists());
-    }
-}
+#[path = "service_tokens_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 mod audit_tests;

@@ -12,6 +12,39 @@ use crate::{
     recorder::{CpuFreqRecord, FrameEvent, GpuSample},
 };
 
+/// Deterministic apply and settlement brackets that share the fixture epoch source clock.
+pub(super) fn gate_clocks(
+    applied_source_ms: u64,
+    settled_source_ms: u64,
+    unix_origin: u64,
+) -> [crate::metrics::source_clock::ClockBracket; 2] {
+    [applied_source_ms, settled_source_ms].map(|source_ms| {
+        let mut bracket =
+            crate::autotune::research::action_epochs::fixture_timing_at(source_ms, unix_origin)
+                .capture;
+        // Match the fixture monitor anchor's measured +22 ns boottime offset.
+        bracket.boottime_ns = bracket.monotonic_before_ns + 22;
+        bracket
+    })
+}
+
+/// Deterministic samples immediately before and after a whole-second controller exposure boundary.
+pub(super) fn gate_boundary_clocks(
+    boundary_unix: u64,
+    unix_origin: u64,
+) -> [crate::metrics::source_clock::ClockBracket; 2] {
+    let delta_ms = boundary_unix
+        .saturating_sub(unix_origin)
+        .saturating_mul(1_000);
+    [delta_ms.saturating_sub(100), delta_ms.saturating_add(100)].map(|source_ms| {
+        let mut bracket =
+            crate::autotune::research::action_epochs::fixture_timing_at(source_ms, unix_origin)
+                .capture;
+        bracket.boottime_ns = bracket.monotonic_before_ns + 22;
+        bracket
+    })
+}
+
 thread_local! {
     static TICKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
@@ -58,6 +91,12 @@ pub(super) fn fixture_window(
             &[IntervalRecord {
                 psi_read: true,
                 elapsed_ms: elapsed,
+                scheduler_timing: Some(
+                    crate::autotune::research::action_epochs::fixture_timing_at(
+                        elapsed,
+                        at.saturating_sub(elapsed / 1_000),
+                    ),
+                ),
                 process_pid: Some(target.pid.as_u32()),
                 class: TaskClass::Game,
                 samples: 500,

@@ -15,9 +15,6 @@ use crate::metrics::{LatencyHistogram, LatencyHistogramBucket};
 /// How far an epoch's placement in wall time may be off: the whole-second stamp it was observed at truncates, so its
 /// wall time is known only to a second. Epochs this close to an edge of a measured stretch are boundary intervals.
 pub const UNCERTAINTY_MS: u64 = 1_000;
-/// How many deliveries must agree (to within `UNCERTAINTY_MS`) on the least delayed one for the clock to be calibrated.
-const MIN_CALIBRATION_EPOCHS: usize = 3;
-
 /// The most epochs one attempt keeps (an hour of one-second intervals and more); beyond it the window is marked truncated.
 pub const MAX_EPOCHS: usize = 8_192;
 
@@ -30,56 +27,197 @@ pub struct Epoch {
     /// stated none.
     #[serde(default)]
     pub source_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduler_timing: Option<crate::metrics::source_clock::SchedulerTiming>,
     pub events: u64,
     pub max_ns: u64,
     pub counts: Vec<u64>,
 }
 
+/// A bounded mapping from one monitor generation's elapsed monotonic time into realtime. The mapping exists only while
+/// every origin/capture bracket supports the same clock offset.
+pub(crate) struct SourceClockMap {
+    anchor: crate::metrics::source_clock::MonitorClockAnchor,
+    offset_low: i128,
+    offset_high: i128,
+}
+
+impl SourceClockMap {
+    pub(crate) fn from_timings<'a>(
+        timings: impl IntoIterator<Item = &'a crate::metrics::source_clock::SchedulerTiming>,
+    ) -> Option<Self> {
+        let mut anchor = None;
+        let mut offset = None::<(i128, i128)>;
+        for timing in timings {
+            if !timing.valid() || anchor.as_ref().is_some_and(|known| known != &timing.anchor) {
+                return None;
+            }
+            anchor = Some(timing.anchor.clone());
+            for bracket in [timing.anchor.origin, timing.capture] {
+                let (low, high) = bracket.realtime_offset_range()?;
+                offset = Some(match offset {
+                    None => (low, high),
+                    Some((old_low, old_high)) => (old_low.max(low), old_high.min(high)),
+                });
+                if offset.is_some_and(|(low, high)| low > high) {
+                    return None;
+                }
+            }
+        }
+        let (offset_low, offset_high) = offset?;
+        Some(Self {
+            anchor: anchor?,
+            offset_low,
+            offset_high,
+        })
+    }
+
+    pub(crate) fn with_gate_boundaries(
+        mut self,
+        boundaries: &[crate::metrics::source_clock::ClockBracket],
+    ) -> Option<Self> {
+        for boundary in boundaries {
+            if !self.anchor.same_continuous_domain(*boundary) {
+                return None;
+            }
+            let (low, high) = boundary.realtime_offset_range()?;
+            self.offset_low = self.offset_low.max(low);
+            self.offset_high = self.offset_high.min(high);
+            if self.offset_low > self.offset_high {
+                return None;
+            }
+        }
+        Some(self)
+    }
+
+    fn source_range(&self, source_ms: u64) -> Option<(i128, i128)> {
+        let elapsed = i128::from(source_ms).checked_mul(1_000_000)?;
+        Some((
+            i128::from(self.anchor.origin.monotonic_before_ns).checked_add(elapsed)?,
+            i128::from(self.anchor.origin.monotonic_after_ns).checked_add(elapsed)?,
+        ))
+    }
+
+    /// True only when a millisecond-stamped point is wholly inside the requested wall-clock
+    /// interval after accounting for source timestamp truncation and the measured clock bracket.
+    pub(crate) fn timestamp_inside(&self, source_ms: u64, from: u64, to: u64) -> bool {
+        let Some((low, high)) = self.source_range(source_ms) else {
+            return false;
+        };
+        let precision = 1_000_000i128;
+        low + self.offset_low - precision >= i128::from(from) * 1_000_000_000
+            && high + self.offset_high + precision < i128::from(to) * 1_000_000_000
+    }
+
+    /// True only when the interval is wholly inside the range even at the least favorable clock bracket and receipt-second
+    /// truncation. The first epoch of an attempt has no known start and cannot call this successfully.
+    pub(crate) fn interval_inside(
+        &self,
+        source_start_ms: u64,
+        source_end_ms: u64,
+        from: u64,
+        to: u64,
+    ) -> bool {
+        let (Some((start_low, _)), Some((_, end_high))) = (
+            self.source_range(source_start_ms),
+            self.source_range(source_end_ms),
+        ) else {
+            return false;
+        };
+        start_low + self.offset_low - i128::from(UNCERTAINTY_MS) * 1_000_000
+            >= i128::from(from) * 1_000_000_000
+            && end_high + self.offset_high + i128::from(UNCERTAINTY_MS) * 1_000_000
+                < (i128::from(to) + 1) * 1_000_000_000
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn fixture_timing(source_ms: u64) -> crate::metrics::source_clock::SchedulerTiming {
+    fixture_timing_at(source_ms, 1)
+}
+
+#[cfg(test)]
+pub(crate) fn fixture_timing_at(
+    source_ms: u64,
+    unix_origin: u64,
+) -> crate::metrics::source_clock::SchedulerTiming {
+    use crate::metrics::source_clock::{
+        ClockBracket, MonitorClockAnchor, SchedulerSpan, SchedulerTiming,
+    };
+    let origin = ClockBracket {
+        monotonic_before_ns: 1_000_000_000,
+        boottime_ns: 1_000_000_022,
+        realtime_ns: unix_origin * 1_000_000_000,
+        monotonic_after_ns: 1_000_000_000,
+    };
+    let source = origin.monotonic_before_ns + source_ms * 1_000_000;
+    SchedulerTiming {
+        anchor: MonitorClockAnchor {
+            boot_id: "00000000-0000-0000-0000-000000000001".into(),
+            origin,
+        },
+        capture: ClockBracket {
+            monotonic_before_ns: source + 1_000_000,
+            boottime_ns: source + 1_000_022,
+            realtime_ns: source + 1_000_000 + (unix_origin - 1) * 1_000_000_000,
+            monotonic_after_ns: source + 1_000_000,
+        },
+        span: SchedulerSpan {
+            wakeup_ns: source + 300_000,
+            switch_ns: source + 500_000,
+        },
+    }
+}
+
 /// The sum of the epochs lying wholly inside `[from, to]`, as a canonical population: its buckets, its maximum and its
 /// events. Each epoch is placed by the source's own clock: it holds what happened from the previous interval's source
-/// time to its own, mapped to wall time by the least delayed delivery of the window. One straddling an edge, and the
-/// first (whose start is unknown), is left out. `None` when any epoch states no source time (arrival order alone says
-/// nothing of when its events happened), when either clock goes back, or when a counted epoch is not canonical.
+/// time to its own, mapped to realtime using the monitor origin and the intersection of measured realtime/monotonic
+/// brackets. Delivery timestamps are not used to calibrate the mapping, so a common delay cannot shift the population.
+/// One straddling an edge, and the first (whose start is unknown), is left out. `None` when an epoch lacks a valid source
+/// clock, clock mappings disagree, or a counted epoch is not canonical.
 pub fn population(
     epochs: &[Epoch],
     from: u64,
     to: u64,
 ) -> Option<(Vec<LatencyHistogramBucket>, u64, u64)> {
+    population_with_gate_boundaries(epochs, from, to, &[])
+}
+
+/// As `population`, also requiring every scheduler sample and gate boundary to share one measured clock mapping.
+pub(crate) fn population_with_gate_boundaries(
+    epochs: &[Epoch],
+    from: u64,
+    to: u64,
+    boundaries: &[crate::metrics::source_clock::ClockBracket],
+) -> Option<(Vec<LatencyHistogramBucket>, u64, u64)> {
     let mut buckets = LatencyHistogram::new().snapshot();
     if epochs.iter().any(|epoch| epoch.source_ms == 0)
         || epochs
             .windows(2)
-            .any(|pair| pair[1].unix < pair[0].unix || pair[1].source_ms <= pair[0].source_ms)
+            .any(|pair| pair[1].source_ms <= pair[0].source_ms)
     {
         return None;
     }
-    // Wall time minus source time is smallest for the delivery that waited least.
-    let offsets: Vec<i128> = epochs
+    let timings = epochs
         .iter()
-        .map(|epoch| i128::from(epoch.unix) * 1_000 - i128::from(epoch.source_ms))
-        .collect();
-    let relation = *offsets.iter().min()?;
-    // The least delay is calibrated only if several deliveries agree on it: one lone fast delivery may be a fluke of the
-    // whole-second stamp, and a clock whose deliveries never agree is not one this places events by.
-    if offsets.len() >= MIN_CALIBRATION_EPOCHS
-        && offsets
-            .iter()
-            .filter(|offset| **offset - relation < i128::from(UNCERTAINTY_MS))
-            .count()
-            < MIN_CALIBRATION_EPOCHS
-    {
-        return None;
+        .map(|epoch| epoch.scheduler_timing.as_ref())
+        .collect::<Option<Vec<_>>>();
+    let timings = timings?;
+    for (epoch, timing) in epochs.iter().zip(&timings) {
+        let latest_source_ns = i128::from(timing.anchor.origin.monotonic_after_ns)
+            .checked_add(i128::from(epoch.source_ms).checked_mul(1_000_000)?)?;
+        if latest_source_ns > i128::from(timing.capture.monotonic_before_ns) {
+            return None;
+        }
     }
-    let at = |source_ms: u64| relation + i128::from(source_ms);
+    let mapping = SourceClockMap::from_timings(timings);
+    let mapping = mapping?;
+    let mapping = mapping.with_gate_boundaries(boundaries);
+    let mapping = mapping?;
     let (mut max_ns, mut events) = (0u64, 0u64);
     let inside = epochs
         .windows(2)
-        .filter(|pair| {
-            // Whole seconds are stamped by truncation, so each edge is known only to within `UNCERTAINTY_MS`: an epoch whose
-            // span comes that close to an edge of the stretch is a boundary interval and is left out.
-            at(pair[0].source_ms) - i128::from(UNCERTAINTY_MS) >= i128::from(from) * 1_000
-                && at(pair[1].source_ms) + i128::from(UNCERTAINTY_MS) < (i128::from(to) + 1) * 1_000
-        })
+        .filter(|pair| mapping.interval_inside(pair[0].source_ms, pair[1].source_ms, from, to))
         .map(|pair| &pair[1]);
     for epoch in inside {
         if epoch.counts.len() != buckets.len() {
@@ -92,6 +230,62 @@ pub fn population(
         events = events.saturating_add(epoch.events);
     }
     Some((buckets, max_ns, events))
+}
+
+/// The gate's measured apply and settled samples, both required to place a treated population in its clock generation.
+pub(crate) fn gate_clock_boundaries(
+    receipt: &serde_json::Value,
+) -> Option<Vec<crate::metrics::source_clock::ClockBracket>> {
+    use crate::metrics::source_clock::ClockBracket;
+    let applied: ClockBracket =
+        serde_json::from_value(receipt.get("applied_clock")?.clone()).ok()?;
+    let settled: ClockBracket =
+        serde_json::from_value(receipt.get("settled_clock")?.clone()).ok()?;
+    if receipt["applied_unix"].as_u64()? != applied.realtime_ns / 1_000_000_000
+        || receipt["settled_unix"].as_u64()? != settled.realtime_ns / 1_000_000_000
+        || applied.monotonic_before_ns > applied.monotonic_after_ns
+        || settled.monotonic_before_ns > settled.monotonic_after_ns
+        || applied.monotonic_after_ns > settled.monotonic_before_ns
+    {
+        return None;
+    }
+    let mut boundaries = vec![applied];
+    let ordered = |left: ClockBracket, right: ClockBracket| {
+        left.monotonic_before_ns <= right.monotonic_before_ns
+            && left.monotonic_after_ns <= right.monotonic_after_ns
+    };
+    match (
+        receipt["measure_from_unix"].as_u64(),
+        receipt["measure_until_unix"].as_u64(),
+    ) {
+        (None, None) => {}
+        (Some(from), Some(until)) if from < until => {
+            let crossing = |name: &str, second: u64| -> Option<[ClockBracket; 2]> {
+                let pair: [ClockBracket; 2] =
+                    serde_json::from_value(receipt.get(name)?.clone()).ok()?;
+                let boundary = u128::from(second).checked_mul(1_000_000_000)?;
+                (u128::from(pair[0].realtime_ns) <= boundary
+                    && boundary <= u128::from(pair[1].realtime_ns)
+                    && pair[0].monotonic_before_ns <= pair[0].monotonic_after_ns
+                    && pair[0].monotonic_after_ns <= pair[1].monotonic_before_ns
+                    && pair[1].monotonic_before_ns <= pair[1].monotonic_after_ns)
+                    .then_some(pair)
+            };
+            let start = crossing("measure_from_clock", from)?;
+            let end = crossing("measure_until_clock", until)?;
+            if !ordered(applied, start[0])
+                || !ordered(start[1], end[0])
+                || !ordered(end[1], settled)
+            {
+                return None;
+            }
+            boundaries.extend(start);
+            boundaries.extend(end);
+        }
+        _ => return None,
+    }
+    boundaries.push(settled);
+    Some(boundaries)
 }
 
 /// The seconds the action's effect is measured over: the controller's own scored window (after washout, until its
@@ -155,20 +349,36 @@ pub fn record_matches_epochs(
         else {
             return Err(WHY);
         };
-        let treated = receipts
+        let on_receipt = receipts
             .iter()
             .find(|receipt| {
                 receipt["pid"].as_u64() == Some(u64::from(on.pid.as_u32()))
                     && receipt["start_ticks"].as_u64() == Some(on.start_ticks)
             })
-            .and_then(treated_interval)
             .ok_or(WHY)?;
+        let Some(gate_boundaries) = gate_clock_boundaries(on_receipt) else {
+            #[cfg(test)]
+            eprintln!("action receipt boundaries invalid: {on_receipt}");
+            return Err(WHY);
+        };
+        let Some(treated) = treated_interval(on_receipt) else {
+            #[cfg(test)]
+            eprintln!("action treated interval invalid: {on_receipt}");
+            return Err(WHY);
+        };
         let (on_range, off_range) = pair_ranges(treated, on.started_unix, off.started_unix);
         for (process, range, window) in
             [(off, off_range, &pair["off"]), (on, on_range, &pair["on"])]
         {
             let epochs = epochs_of(process).ok_or(WHY)?;
-            let (buckets, max_ns, _) = population(&epochs, range.0, range.1).ok_or(WHY)?;
+            let population = if process.slot == on.slot {
+                population_with_gate_boundaries(&epochs, range.0, range.1, &gate_boundaries)
+            } else {
+                population(&epochs, range.0, range.1)
+            };
+            let Some((buckets, max_ns, _)) = population else {
+                return Err(WHY);
+            };
             if window["start_unix"].as_u64() != Some(range.0)
                 || window["end_unix"].as_u64() != Some(range.1)
                 || window["max_ns"].as_u64() != Some(max_ns)

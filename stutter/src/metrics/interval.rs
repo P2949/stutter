@@ -7,6 +7,12 @@ use crate::process_tree::TaskClass;
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct IntervalRecord {
     pub elapsed_ms: u64,
+    /// Unanchored in-memory span before the monitor attaches its generation.
+    #[serde(skip)]
+    pub scheduler_span: Option<super::source_clock::SchedulerSpan>,
+    /// Source timestamps and measured clock bounds, absent for unqualified generations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduler_timing: Option<super::source_clock::SchedulerTiming>,
     pub task: u32,
     pub active: bool,
     pub class: TaskClass,
@@ -152,6 +158,8 @@ pub fn interval_record_from_snapshot(input: IntervalRecordFromSnapshotInput) -> 
     } = input;
     IntervalRecord {
         elapsed_ms,
+        scheduler_span: stats.interval_scheduler_span.take(),
+        scheduler_timing: None,
         task,
         active: stats.active,
         class: stats.class,

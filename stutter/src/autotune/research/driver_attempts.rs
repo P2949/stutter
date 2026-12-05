@@ -272,10 +272,10 @@ impl DriverStudyAttempts {
             Err(error) => return Err(error.into()),
         };
         // What the campaign's earlier children already used, read before this one's directory exists.
-        let prior = super::campaign_budget::spent(
+        let prior = super::campaign_budget::spent_for_admission(
             &studies,
-            self.parent.uid,
-            u64::from(self.parent.max_active_seconds),
+            &self.parent,
+            intent.max_attempts,
         )?;
         // A directory that already exists means the study ran before: it is adopted by nobody here
         // (the executor refuses to start such a study), so creating it again fails closed.

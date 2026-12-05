@@ -50,16 +50,29 @@ pub fn produce(
         });
         let bytes = serde_json::to_vec(&record)?;
         let digest = stutter_core::hash::sha256_hex(&bytes);
-        match crate::autotune::research::report_store::write_new(
+        match crate::autotune::research::report_store::write_new_bounded(
             &dir,
             &format!("{digest}.json"),
             &bytes,
+            super::assembly::MAX_RECORD,
         ) {
             Ok(()) => {}
             Err(error)
                 if error
                     .downcast_ref::<std::io::Error>()
-                    .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) => {}
+                    .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) =>
+            {
+                let existing = crate::autotune::research::report_store::read_private_bounded(
+                    &dir,
+                    &format!("{digest}.json"),
+                    crate::syscall::geteuid(),
+                    super::assembly::MAX_RECORD,
+                )?;
+                anyhow::ensure!(
+                    existing == bytes,
+                    "existing fixture evidence differs from its content digest"
+                );
+            }
             Err(error) => return Err(error),
         }
         cases.push(FaultCase {

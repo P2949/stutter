@@ -388,6 +388,10 @@ fn a_feature_study_qualifies_only_on_the_kernels_witness_of_its_backend() {
                     definition_sha256: "a".repeat(64),
                     started_unix: 1,
                     ended_unix: 2,
+                    measurement_started_ms: 1_000,
+                    measurement_ended_ms: 2_000,
+                    settlement_started_ms: Some(2_000),
+                    settled_at_ms: Some(2_000),
                     process: crate::autotune::research::long_receipt::SessionProcess {
                         pid: stutter_core::ids::Pid::new(7_000 + slot),
                         start_ticks: 300 + u64::from(slot),

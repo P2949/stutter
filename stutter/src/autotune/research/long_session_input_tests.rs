@@ -186,6 +186,10 @@ fn unit_for(driver: &RouteDriver<SessionInput>) -> LongWorkUnit {
         id: "save-a-route-1".into(),
         duration_seconds: 3,
         definition_sha256: driver.definition_sha256(),
+        route_sha256: driver.schedule_sha256(),
+        script_sha256: driver.script_sha256(),
+        helper_sha256: driver.helper_sha256().unwrap(),
+        destination_sha256: driver.destination_sha256(),
         scene: None,
     }
 }
@@ -202,59 +206,6 @@ fn keys(bytes: &[u8]) -> Vec<(u16, i32)> {
             )
         })
         .collect()
-}
-
-#[test]
-fn a_session_file_that_is_not_the_users_private_valid_file_is_refused_with_its_typed_reason() {
-    let rig = Rig::new();
-    let refused = |config: std::path::PathBuf, why: &'static str| {
-        assert_eq!(load(&config, uid()).err(), Some(why), "{config:?}");
-    };
-    // Group-writable, a link, absent, another user's, and one that is not JSON.
-    let writable = rig.config(|_| {});
-    std::fs::set_permissions(&writable, std::fs::Permissions::from_mode(0o660)).unwrap();
-    refused(writable.clone(), "LongSessionConfigNotPrivate");
-    std::fs::set_permissions(&writable, std::fs::Permissions::from_mode(0o600)).unwrap();
-    let link = rig.dir.path().join("link.json");
-    std::os::unix::fs::symlink(&writable, &link).unwrap();
-    refused(link, "LongSessionConfigUnreadable");
-    refused(
-        rig.dir.path().join("absent.json"),
-        "LongSessionConfigUnreadable",
-    );
-    assert_eq!(
-        load(&writable, uid() + 1).err(),
-        Some("LongSessionConfigNotPrivate")
-    );
-    std::fs::write(&writable, b"not json").unwrap();
-    refused(writable, "LongSessionConfigInvalid");
-    // A key the route may not press, a phase with no script, a zero-length step, an empty route and relative paths.
-    refused(
-        rig.config(|v| v["script"][0]["steps"][0]["key"] = "delete".into()),
-        "LongSessionConfigInvalid",
-    );
-    refused(
-        rig.config(|v| v["route"][1]["phase"] = "swim".into()),
-        "LongSessionConfigInvalid",
-    );
-    refused(
-        rig.config(|v| v["route"][0]["seconds"] = 0.into()),
-        "LongSessionConfigInvalid",
-    );
-    refused(
-        rig.config(|v| v["route"] = serde_json::json!([])),
-        "LongSessionConfigInvalid",
-    );
-    refused(
-        rig.config(|v| v["save_dir"] = "save".into()),
-        "LongSessionConfigInvalid",
-    );
-    refused(
-        rig.config(|v| v["extra"] = 1.into()),
-        "LongSessionConfigInvalid",
-    );
-    // A valid one loads.
-    assert!(load(&rig.config(|_| {}), uid()).is_ok());
 }
 
 #[test]
@@ -276,6 +227,10 @@ fn the_definition_a_unit_must_carry_binds_the_route_the_script_and_the_save_as_i
         stutter_core::hash::sha256_hex(&std::fs::read(std::env::current_exe().unwrap()).unwrap());
     let bound = stutter_core::hash::sha256_hex(
         format!("stutter-long-helper-v1\nbase:{session}\nhelper:{helper}\n").as_bytes(),
+    );
+    let setup = loaded.input.session_setup_sha256().unwrap().unwrap();
+    let bound = stutter_core::hash::sha256_hex(
+        format!("stutter-long-session-setup-v1\nbase:{bound}\nsetup:{setup}\n").as_bytes(),
     );
     // And where it is delivered: the socket, the helper program and the live session its seat must not be.
     let destination = loaded.input.destination_sha256().unwrap();
@@ -459,6 +414,16 @@ fn the_authorization_the_operator_reads_is_exactly_the_definition_and_duration_a
     let authorization = authorization(&config, uid()).unwrap();
     let unit = unit_for(&driver_on(&config, &clock));
     assert_eq!(authorization["definition_sha256"], unit.definition_sha256);
+    assert_eq!(authorization["route_sha256"], unit.route_sha256);
+    assert_eq!(authorization["script_sha256"], unit.script_sha256);
+    assert_eq!(
+        authorization["helper_sha256"],
+        unit.helper_sha256.as_deref().unwrap()
+    );
+    assert_eq!(
+        authorization["destination_sha256"],
+        unit.destination_sha256.as_deref().unwrap()
+    );
     assert_eq!(authorization["duration_seconds"], 3);
     // The operator is told how focus will be proven, or that it cannot be.
     assert_eq!(authorization["focus_check"], "sway");
@@ -673,3 +638,9 @@ fn a_helper_other_than_the_one_the_definition_carries_gets_no_key() {
     let _ = child.kill();
     let _ = child.wait();
 }
+
+#[path = "long_session_definition_tests.rs"]
+mod definition_tests;
+
+#[path = "long_session_config_tests.rs"]
+mod config_tests;

@@ -9,6 +9,11 @@ fn input(event: Event, transaction: &str) -> Input<'_> {
         operation: "CpuAffinityProfile".into(),
         process: Some((4242, 9)),
         success: true,
+        request: None,
+        response: None,
+        request_sha256: None,
+        response_sha256: None,
+        refusal_code: None,
     }
 }
 
@@ -64,6 +69,38 @@ fn a_transactions_lifecycle_is_exported_as_one_hash_chain_naming_the_exact_trans
         .permissions()
         .mode();
     assert_eq!(mode & 0o077, 0, "private without a reader");
+}
+
+#[test]
+fn a_worker_refusal_keeps_the_exact_request_and_response_inside_its_hash_chain() {
+    let dir = tempfile::tempdir().unwrap();
+    let request = serde_json::json!({ "request": "apply_prepared", "plan": { "descriptor": { "action_id": "cpu-affinity-profile:game" } } });
+    let response = serde_json::json!({ "status": "error", "reason_code": "candidate_plan_descriptor_mismatch" });
+    let request_sha256 = stutter_core::hash::sha256_hex(&serde_json::to_vec(&request).unwrap());
+    let response_sha256 = stutter_core::hash::sha256_hex(&serde_json::to_vec(&response).unwrap());
+    let transaction = request_sha256.clone();
+    ResearchExport::in_dir(dir.path()).record(Input {
+        event: Event::RequestRefused,
+        transaction: &transaction,
+        boot_id: "b",
+        action_id: "cpu-affinity-profile:game",
+        operation: "CpuAffinityProfile".into(),
+        process: Some((4242, 9)),
+        success: false,
+        request: Some(request.clone()),
+        response: Some(response.clone()),
+        request_sha256: Some(request_sha256.clone()),
+        response_sha256: Some(response_sha256.clone()),
+        refusal_code: Some("candidate_plan_descriptor_mismatch".into()),
+    });
+    let records = lines(&dir.path().join(FILE));
+    assert!(chain_is_intact(&records));
+    assert_eq!(records[0]["event"], "request_refused");
+    assert_eq!(records[0]["transaction"], request_sha256);
+    assert_eq!(records[0]["request"], request);
+    assert_eq!(records[0]["response"], response);
+    assert_eq!(records[0]["response_sha256"], response_sha256);
+    assert_eq!(records[0]["success"], false);
 }
 
 #[test]

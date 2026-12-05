@@ -192,6 +192,8 @@ mod tests {
         max_ns: u64,
     ) -> IntervalRecord {
         IntervalRecord {
+            scheduler_span: None,
+            scheduler_timing: None,
             elapsed_ms: 0,
             task: 1,
             active: true,
@@ -236,6 +238,8 @@ mod tests {
     #[test]
     fn weights_threshold_counters() {
         let record = IntervalRecord {
+            scheduler_span: None,
+            scheduler_timing: None,
             elapsed_ms: 0,
             task: 1,
             active: true,
@@ -458,6 +462,8 @@ mod tests {
     #[test]
     fn score_includes_game_helpers() {
         let mut record = IntervalRecord {
+            scheduler_span: None,
+            scheduler_timing: None,
             elapsed_ms: 0,
             task: 1,
             active: true,

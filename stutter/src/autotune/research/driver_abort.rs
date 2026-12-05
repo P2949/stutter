@@ -24,6 +24,40 @@ pub(super) struct PendingAbort {
 }
 
 impl Driver {
+    fn fault_binding(&self, class: &str, slot: &AttemptSlot) -> serde_json::Value {
+        let intent = serde_json::to_vec(&self.intent).ok();
+        let intent_sha256 = intent
+            .as_deref()
+            .map(stutter_core::hash::sha256_hex)
+            .unwrap_or_default();
+        let tool_identity_sha256 = self
+            .intent
+            .tools
+            .iter()
+            .find(|tool| tool.source == slot.arm)
+            .map(|tool| tool.identity_sha256.as_str())
+            .unwrap_or_default();
+        serde_json::json!({
+            "case_id": class,
+            "study_sha256": slot.study_sha256,
+            "funnel_study_sha256": self
+                .intent
+                .child_study_sha256
+                .as_deref()
+                .unwrap_or(&slot.study_sha256),
+            "context_sha256": slot.context_sha256,
+            "slot_index": slot.index,
+            "try": slot.attempt,
+            "arm": slot.arm,
+            "build_id": self.intent.build_id,
+            "tool_identity_sha256": tool_identity_sha256,
+            "intent_sha256": intent_sha256,
+            "boot_id": self.intent.boot_id,
+            "source_sha256": self.intent.source_sha256,
+            "policy_sha256": self.intent.policy_sha256
+        })
+    }
+
     /// The interruptions recorded by every study of this campaign, this one included: journals sit beside each other
     /// under the campaign's studies directory. A journal that cannot be read is an error, never a zero.
     pub(super) fn campaign_interruptions(&self) -> anyhow::Result<usize> {
@@ -176,15 +210,17 @@ impl Driver {
         use crate::autotune::research::fault_matrix::records::{
             CANCEL_BOUND_SECONDS, FOCUS_INTERRUPTION_FILE, LAUNCH_CANCELLATION_FILE, put,
         };
-        let (asked, code, class, file) = match outcome {
+        let (asked, asked_unix, code, class, file) = match outcome {
             AttemptOutcome::Failed { code } if code == "Cancelled" => (
                 self.cancel_asked,
+                self.cancel_asked_unix_ns,
                 code.as_str(),
                 "launch_cancellation_bounded",
                 LAUNCH_CANCELLATION_FILE,
             ),
             AttemptOutcome::ClassifiedFailure { code, .. } if code == "DesktopInterrupted" => (
                 self.interrupt_asked,
+                self.interrupt_asked_unix_ns,
                 code.as_str(),
                 "focus_interruption_cancels_and_restores",
                 FOCUS_INTERRUPTION_FILE,
@@ -194,22 +230,42 @@ impl Driver {
         let Some(asked) = asked else {
             return;
         };
-        let launched = crate::syscall::openat_dir_nofollow(self.root.as_fd(), &slot.dir_name())
+        let attempt_dir = crate::syscall::openat_dir_nofollow(self.root.as_fd(), &slot.dir_name())
             .map(File::from)
-            .and_then(|dir| {
-                crate::autotune::research::dispatch_context::launch_marker_present(
+            .and_then(
+                |dir| match crate::autotune::research::dispatch_context::launch_marker_present(
                     &dir,
                     self.intent.uid,
-                )
-                .map_err(|error| std::io::Error::other(error.to_string()))
-            });
-        if !launched.unwrap_or(false) {
+                ) {
+                    Ok(true) => Ok(dir),
+                    Ok(false) => Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
+                    Err(error) => Err(std::io::Error::other(error.to_string())),
+                },
+            );
+        let Ok(attempt_dir) = attempt_dir else {
             return;
-        }
-        let took = asked.elapsed().as_secs();
-        let settled_unix = std::time::SystemTime::now()
+        };
+        let (Some(asked_unix), Ok(request_marker)) = (
+            asked_unix,
+            crate::autotune::research::report_store::read_private(
+                &attempt_dir,
+                "launch-requested",
+                self.intent.uid,
+            ),
+        ) else {
+            return;
+        };
+        let elapsed_ns = u64::try_from(asked.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        let elapsed_seconds = elapsed_ns / 1_000_000_000;
+        let Some(settled_unix_ns) = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs());
+            .ok()
+            .and_then(|since| u64::try_from(since.as_nanos()).ok())
+        else {
+            return;
+        };
+        let asked_unix_seconds = asked_unix / 1_000_000_000;
+        let settled_unix = settled_unix_ns / 1_000_000_000;
         let Some(study) = self.study_dir() else {
             return;
         };
@@ -217,27 +273,73 @@ impl Driver {
             &study,
             file,
             class,
-            took <= CANCEL_BOUND_SECONDS,
-            serde_json::json!({ "slot": slot.index, "attempt": slot.attempt, "settled": true, "code": code,
-                "asked_unix": settled_unix.saturating_sub(took), "settled_unix": settled_unix,
-                "elapsed_seconds": took }),
+            elapsed_seconds <= CANCEL_BOUND_SECONDS
+                && settled_unix_ns >= asked_unix
+                && settled_unix_ns - asked_unix
+                    <= CANCEL_BOUND_SECONDS.saturating_mul(1_000_000_000),
+            serde_json::json!({
+                "planned": self.fault_binding(class, slot),
+                "launch_request_sha256": stutter_core::hash::sha256_hex(&request_marker),
+                "settled": true,
+                "code": code,
+                "asked_unix": asked_unix_seconds,
+                "settled_unix": settled_unix,
+                "elapsed_seconds": elapsed_seconds,
+                "elapsed_ns": elapsed_ns,
+                "asked_unix_ns": asked_unix,
+                "settled_unix_ns": settled_unix_ns
+            }),
         );
     }
 
     /// The refusal to launch again while a launch is unresolved is itself the fault, as it happened: this driver still
     /// owns the unresolved launch.
     pub(super) fn record_unresolved_refusal(&self) {
+        use std::os::fd::AsFd;
+
         use crate::autotune::research::fault_matrix::records::{UNRESOLVED_OWNERSHIP_FILE, put};
         let (Some(index), Some(study)) = (self.unresolved_launch, self.study_dir()) else {
             return;
         };
+        let Some((slot, ..)) = self.active.as_ref() else {
+            return;
+        };
+        let Ok(attempt) = crate::syscall::openat_dir_nofollow(self.root.as_fd(), &slot.dir_name())
+        else {
+            return;
+        };
+        let attempt = File::from(attempt);
+        let Ok(request_marker) = crate::autotune::research::report_store::read_private(
+            &attempt,
+            "launch-requested",
+            self.intent.uid,
+        ) else {
+            return;
+        };
+        let Some(observed_unix_ns) = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|since| u64::try_from(since.as_nanos()).ok())
+        else {
+            return;
+        };
+        let ownership_state = self.active.as_ref().is_some_and(|(active, ..)| {
+            active.index == index
+                && active.attempt == slot.attempt
+                && active.study_sha256 == slot.study_sha256
+        }) && self.dispatch_may_exist
+            && self.unresolved_launch == Some(index);
         put(
             &study,
             UNRESOLVED_OWNERSHIP_FILE,
             "unresolved_launch_retains_ownership",
-            self.has_owned_attempt(),
-            serde_json::json!({ "slot": index, "ownership_retained": self.has_owned_attempt(),
-                "relaunch_refused": true }),
+            ownership_state,
+            serde_json::json!({ "planned": self.fault_binding("unresolved_launch_retains_ownership", slot),
+                "slot": index,
+                "launch_request_sha256": stutter_core::hash::sha256_hex(&request_marker),
+                "event": "LaunchUnresolvedRelaunchRefused",
+                "refusal_code": "UnsafeToResume",
+                "observed_unix_ns": observed_unix_ns }),
         );
     }
 
@@ -259,6 +361,7 @@ impl Driver {
     ) -> anyhow::Result<Step> {
         self.record_cancelled_launch(&slot, &outcome);
         self.interrupt_asked = None;
+        self.interrupt_asked_unix_ns = None;
         let sealed = self.seal(slot, outcome, now)?;
         if let Some(class) = terminal {
             self.terminal_failure = Some(class);

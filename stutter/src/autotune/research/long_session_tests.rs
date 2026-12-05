@@ -9,6 +9,10 @@ fn unit() -> LongWorkUnit {
         id: "save-12-route-a".into(),
         duration_seconds: 25 * 60,
         definition_sha256: "ab".repeat(32),
+        route_sha256: "cd".repeat(32),
+        script_sha256: "ef".repeat(32),
+        helper_sha256: None,
+        destination_sha256: None,
         scene: None,
     }
 }
@@ -87,6 +91,33 @@ fn a_work_unit_must_fit_the_separately_authorized_long_window() {
         Some("BlockedLongWorkUnitExceedsAuthorizedWindow")
     );
     assert_eq!(long_unit_blocker(&long, Some(&unit()), Some(25 * 60)), None);
+}
+
+#[test]
+fn the_scene_load_deadline_and_measured_route_both_fit_the_authorized_window() {
+    let long = studies()
+        .into_iter()
+        .find(|study| study.profile == Profile::Long)
+        .unwrap();
+    let mut scene_bound = unit();
+    scene_bound.duration_seconds = 20 * 60;
+    scene_bound.scene = Some(crate::autotune::research::scene_witness::SceneContract {
+        provider: "fixture".into(),
+        scene_sha256: "ab".repeat(32),
+        route_markers: vec!["start".into()],
+        load_deadline_seconds: 10 * 60,
+        max_silence_seconds: 5,
+    });
+    assert_eq!(
+        long_unit_blocker(&long, Some(&scene_bound), Some(30 * 60)),
+        None,
+        "the full load deadline plus the measured route fits"
+    );
+    assert_eq!(
+        long_unit_blocker(&long, Some(&scene_bound), Some(30 * 60 - 1)),
+        Some("BlockedLongWorkUnitExceedsAuthorizedWindow"),
+        "one second less cannot authorize a route that may finish after the window"
+    );
 }
 
 #[test]

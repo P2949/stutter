@@ -9,9 +9,10 @@
 //! sent over a stream whose two sides may disagree, and the helper releases what it holds when the stream ends.
 
 use std::{
+    fs::File,
     io::Write,
     os::unix::{
-        fs::{FileTypeExt, MetadataExt},
+        fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
         net::UnixStream,
     },
     path::Path,
@@ -76,6 +77,27 @@ pub fn chain(previous: &str, sequence: u32, key: super::Key, down: bool) -> Stri
     stutter_core::hash::sha256_hex(&bytes)
 }
 
+struct HelperIdentity {
+    pid: u32,
+    start_ticks: u64,
+    executable: (u64, u64),
+    digest: String,
+}
+
+impl HelperIdentity {
+    fn check(&self) -> Result<(), &'static str> {
+        let current = std::fs::metadata(format!("/proc/{}/exe", self.pid))
+            .map_err(|_| "LongInputHelperChanged")?;
+        if (current.dev(), current.ino()) != self.executable
+            || crate::process_tree::process_starttime_at(Path::new("/proc"), self.pid)
+                != Some(self.start_ticks)
+        {
+            return Err("LongInputHelperChanged");
+        }
+        Ok(())
+    }
+}
+
 /// Events carried to the helper in the isolated session.
 pub struct SeatSocketSink {
     stream: UnixStream,
@@ -85,7 +107,7 @@ pub struct SeatSocketSink {
     /// A delivery could not be proven: the connection is over.
     terminated: bool,
     /// The helper at the other end, once verified: its pid, start time and executable digest.
-    helper: Option<(u32, u64, String)>,
+    helper: Option<HelperIdentity>,
     connected: std::time::Instant,
     acknowledged_at_ms: Vec<u64>,
     /// The chain over every transition acknowledged so far.
@@ -137,22 +159,25 @@ impl EventSink for SeatSocketSink {
     fn receipt(
         &self,
     ) -> Result<Option<crate::autotune::research::long_receipt::InputReceipt>, &'static str> {
-        let Some((pid, start_ticks, digest)) = &self.helper else {
+        if self.terminated {
+            return Err("SinkTransactionTerminated");
+        }
+        let Some(helper) = &self.helper else {
             return Ok(None);
         };
-        if crate::process_tree::process_starttime_at(Path::new("/proc"), *pid) != Some(*start_ticks)
-        {
-            return Err("LongInputHelperChanged");
-        }
+        helper.check()?;
         Ok(Some(
             crate::autotune::research::long_receipt::InputReceipt {
-                helper_pid: *pid,
-                helper_start_ticks: *start_ticks,
-                helper_sha256: digest.clone(),
+                helper_pid: helper.pid,
+                helper_start_ticks: helper.start_ticks,
+                helper_sha256: helper.digest.clone(),
+                destination_sha256: None,
                 display: self.display.clone(),
                 acknowledged: self.sent,
                 acknowledged_at_ms: self.acknowledged_at_ms.clone(),
                 transcript_sha256: self.transcript.clone(),
+                script: Vec::new(),
+                script_sha256: String::new(),
                 phase_acknowledged: Vec::new(),
             },
         ))
@@ -178,6 +203,15 @@ impl EventSink for SeatSocketSink {
 
 impl SeatSocketSink {
     fn deliver(&mut self, events: &[u8]) -> Result<(), &'static str> {
+        if let Some(helper) = &self.helper {
+            helper.check()?;
+        }
+        let transitions = decode(events)?;
+        let remaining =
+            super::super::long_receipt::MAX_ACK_TIMES.saturating_sub(self.acknowledged_at_ms.len());
+        if transitions.len() > remaining {
+            return Err("LongInputAckLimitExceeded");
+        }
         self.stream
             .write_all(events)
             .and_then(|()| self.stream.flush())
@@ -185,7 +219,6 @@ impl SeatSocketSink {
         // One acknowledgement per key transition (a key event and its report): the helper says it injected each.
         // One deadline covers them all, so a slow helper cannot hold the route for a timeout per transition.
         let deadline = std::time::Instant::now() + WRITE_TIMEOUT;
-        let transitions = decode(events)?;
         for (key, down) in transitions {
             self.sent = self.sent.checked_add(1).ok_or("SinkWriteFailed")?;
             let mut answer = [0u8; ACK_BYTES];
@@ -204,13 +237,9 @@ impl SeatSocketSink {
                 return Err("SinkDeliveryUnacknowledged");
             }
             self.transcript = chain(&self.transcript, self.sent, key, down);
-            if self.acknowledged_at_ms.len()
-                < crate::autotune::research::long_receipt::MAX_ACK_TIMES
-            {
-                let elapsed = self.connected.elapsed().as_millis();
-                self.acknowledged_at_ms
-                    .push(u64::try_from(elapsed).unwrap_or(u64::MAX));
-            }
+            let elapsed = self.connected.elapsed().as_millis();
+            self.acknowledged_at_ms
+                .push(u64::try_from(elapsed).unwrap_or(u64::MAX));
         }
         Ok(())
     }
@@ -219,12 +248,12 @@ impl SeatSocketSink {
 impl SeatSocketSink {
     /// The verified helper's pid.
     pub fn helper_pid(&self) -> Option<u32> {
-        self.helper.as_ref().map(|helper| helper.0)
+        self.helper.as_ref().map(|helper| helper.pid)
     }
 
     /// The digest of the helper program the peer is running, as read when it was verified.
     pub fn helper_digest(&self) -> Option<&str> {
-        self.helper.as_ref().map(|helper| helper.2.as_str())
+        self.helper.as_ref().map(|helper| helper.digest.as_str())
     }
 
     /// The process at the other end must be running `helper`, the very file: a private regular file of the user or root
@@ -233,19 +262,81 @@ impl SeatSocketSink {
         let named = trusted_helper(helper, expected_uid)?;
         let (pid, _, _) =
             crate::syscall::unix_peer_credentials(&self.stream).map_err(|_| "SinkPeerUnknown")?;
-        let running =
-            std::fs::metadata(format!("/proc/{pid}/exe")).map_err(|_| "SinkPeerUnknown")?;
+        let exe = format!("/proc/{pid}/exe");
+        let executable = File::open(&exe).map_err(|_| "SinkPeerUnknown")?;
+        let running = executable.metadata().map_err(|_| "SinkPeerUnknown")?;
         if (running.dev(), running.ino()) != (named.dev(), named.ino()) {
             return Err("SinkPeerIsNotTheHelper");
         }
         let start_ticks = crate::process_tree::process_starttime_at(Path::new("/proc"), pid)
             .ok_or("SinkPeerUnknown")?;
-        let digest = std::fs::read(helper)
-            .map(|bytes| stutter_core::hash::sha256_hex(&bytes))
-            .map_err(|_| "SinkHelperUnknown")?;
-        self.helper = Some((pid, start_ticks, digest));
+        let digest = hash_executable(&executable)?;
+        let helper = HelperIdentity {
+            pid,
+            start_ticks,
+            executable: (running.dev(), running.ino()),
+            digest,
+        };
+        helper.check()?;
+        self.helper = Some(helper);
         Ok(())
     }
+}
+
+pub(crate) fn helper_path_sha256(path: &Path) -> Result<String, &'static str> {
+    let executable = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|_| "SinkHelperUnknown")?;
+    hash_executable(&executable)
+}
+
+fn hash_executable(executable: &File) -> Result<String, &'static str> {
+    use std::fs::Metadata;
+
+    fn identity(meta: &Metadata) -> (u64, u64, u64, i64, i64, i64, i64) {
+        (
+            meta.dev(),
+            meta.ino(),
+            meta.len(),
+            meta.mtime(),
+            meta.mtime_nsec(),
+            meta.ctime(),
+            meta.ctime_nsec(),
+        )
+    }
+
+    let before = executable.metadata().map_err(|_| "SinkHelperUnknown")?;
+    if !before.is_file() {
+        return Err("SinkHelperNotTrusted");
+    }
+    let read = || {
+        let hash =
+            stutter_core::hash::sha256_reader_hex(executable).map_err(|_| "SinkHelperUnknown")?;
+        let after = executable.metadata().map_err(|_| "SinkHelperUnknown")?;
+        if identity(&before) != identity(&after) {
+            return Err("LongInputHelperChanged");
+        }
+        Ok(hash)
+    };
+    #[cfg(test)]
+    {
+        // Socket fixtures share the same large test executable.
+        use std::{collections::BTreeMap, sync::Mutex};
+        type Identity = (u64, u64, u64, i64, i64, i64, i64);
+        static HASHES: Mutex<BTreeMap<Identity, String>> = Mutex::new(BTreeMap::new());
+        let mut hashes = HASHES.lock().unwrap();
+        let key = identity(&before);
+        if let Some(hash) = hashes.get(&key) {
+            return Ok(hash.clone());
+        }
+        let hash = read()?;
+        hashes.insert(key, hash.clone());
+        Ok(hash)
+    }
+    #[cfg(not(test))]
+    read()
 }
 
 /// The helper executable's metadata, if it is a regular file of the user or root that nobody else can write.

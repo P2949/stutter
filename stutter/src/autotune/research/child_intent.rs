@@ -123,9 +123,12 @@ pub fn child_intent(
         "the study needs more attempts than the campaign allows"
     );
     let mut child = parent.clone();
+    let obligations = super::fault_matrix::ObligationPlanV1::for_intent(parent)?;
     child.tools = tools;
     child.max_attempt_seconds = attempt_seconds(parent, study);
     child.max_attempts = attempts;
+    child.max_active_seconds = obligations.scientific_active_seconds(parent);
+    child.max_evidence_bytes = obligations.scientific_evidence_bytes(parent);
     child.child_study_sha256 = Some(study.study_sha256.clone());
     child.confirmation_rule = rule.cloned();
     child.treatment = study.treatment_spec();

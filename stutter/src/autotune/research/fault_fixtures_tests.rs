@@ -75,6 +75,21 @@ fn passing_fixtures_make_cases_the_matrix_verifier_accepts() {
 }
 
 #[test]
+fn an_existing_fixture_record_must_match_its_content_digest() {
+    let dir = study();
+    let cases = produce(&dir, &"aa".repeat(32), NOW, pass).unwrap();
+    let case = &cases[0];
+    std::fs::write(
+        dir.join(EVIDENCE_DIR)
+            .join(format!("{}.json", case.evidence_sha256)),
+        b"substituted fixture record",
+    )
+    .unwrap();
+
+    assert!(produce(&dir, &"aa".repeat(32), NOW, pass).is_err());
+}
+
+#[test]
 fn a_failing_or_missing_fixture_is_a_failed_case_and_blocks_the_matrix() {
     for runner in [
         (|_: &str| {
@@ -94,6 +109,21 @@ fn a_failing_or_missing_fixture_is_a_failed_case_and_blocks_the_matrix() {
             Err("FaultCaseFailed")
         );
     }
+}
+
+#[test]
+fn bounded_evidence_larger_than_the_generic_sidecar_limit_survives_replay() {
+    let dir = study();
+    let output = "x".repeat(300 * 1024);
+    let cases = produce(&dir, &"aa".repeat(32), NOW, |_| {
+        Some(FixtureRun {
+            passed: true,
+            output: output.clone(),
+        })
+    })
+    .unwrap();
+    let receipt = receipt_with(&dir, cases);
+    assert_eq!(artifacts_verified(&receipt, &dir), Ok(()));
 }
 
 #[test]

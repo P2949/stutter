@@ -39,7 +39,23 @@ fn a_private_socket_in_a_private_directory_held_by_a_live_controller_has_no_bloc
             directory_private: true,
             socket_private: true,
             controller_holds_directory: Some(true)
-        }
+        },
+        "directory dev:ino={:x}:{}; FLOCK rows:\n{}",
+        {
+            use std::os::unix::fs::MetadataExt;
+            let metadata = std::fs::metadata(s.dir.path()).unwrap();
+            metadata.dev()
+        },
+        {
+            use std::os::unix::fs::MetadataExt;
+            std::fs::metadata(s.dir.path()).unwrap().ino()
+        },
+        std::fs::read_to_string("/proc/locks")
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| line.split_whitespace().nth(1) == Some("FLOCK"))
+            .collect::<Vec<_>>()
+            .join("\n")
     );
     assert!(blockers(Some(facts)).is_empty());
 }

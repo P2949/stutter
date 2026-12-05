@@ -368,6 +368,9 @@ impl ResearchCoordinator {
                     "raw_native_files": raw,
                     "child_studies": studies,
                     "child_reports": children,
+                    // This is the exact native value/quality-mode identity frozen in the
+                    // campaign intent; the redacted capability projection validates it again.
+                    "native_setting_values": intent.as_ref().map(|intent| &intent.native_values),
                     "intent_sha256": report.intent_sha256,
                     // Which dossiers the resident runtime recorded as observed, from its own sealed record.
                     "crosswalk_observations": crate::autotune::research::crosswalk_evidence::observed_in(

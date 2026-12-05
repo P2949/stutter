@@ -140,6 +140,98 @@ fn send(stream: &mut UnixStream, request: &PrivilegedWorkerRequest) {
     stream.write_all(format!("{line}\n").as_bytes()).unwrap();
 }
 
+#[derive(Debug, Default)]
+struct RefusingService {
+    recorded: std::sync::Mutex<Option<(serde_json::Value, serde_json::Value)>>,
+}
+
+impl PrivilegedActionService for RefusingService {
+    fn record_research_refusal(
+        &self,
+        request: &PrivilegedWorkerRequest,
+        response: &PrivilegedWorkerResponse,
+    ) {
+        *self.recorded.lock().unwrap() = Some((
+            serde_json::to_value(request).unwrap(),
+            serde_json::to_value(response).unwrap(),
+        ));
+    }
+
+    fn dry_run_candidate(&self, _: CandidateApplyRequest) -> anyhow::Result<CandidateDryRunRecord> {
+        unreachable!("prepared refusal does not dry-run")
+    }
+
+    fn apply_candidate(&self, _: CandidateApplyRequest) -> anyhow::Result<ApplyResult> {
+        unreachable!("prepared refusal does not use single-phase apply")
+    }
+
+    fn apply_candidate_prepared(
+        &self,
+        _: CandidateApplyRequest,
+        _: &mut PreparedHook<'_>,
+    ) -> anyhow::Result<ApplyResult> {
+        Err(PrivilegedWorkerError::CandidatePlanDescriptorMismatch.into())
+    }
+
+    fn rollback(&self, _: RollbackRequest) -> anyhow::Result<RollbackResult> {
+        unreachable!("prepared refusal does not roll back")
+    }
+}
+
+#[test]
+fn the_worker_records_the_exact_ordinary_prepared_refusal_response() {
+    let target = std::process::id();
+    let start_ticks =
+        crate::process_tree::process_starttime_at(std::path::Path::new("/proc"), target)
+            .expect("the test process has a readable birth identity");
+    let mut candidate =
+        crate::autotune::planning::candidate::CandidateAction::cpu_affinity_profile_for(
+            crate::profiles::Profile {
+                name: "refusal-probe".into(),
+                rules: vec![],
+            },
+            target,
+            crate::autotune::objective::ObjectiveKind::GameRunnableLatency,
+        );
+    if let crate::autotune::planning::candidate::CandidateAction::CpuAffinityProfile { plan } =
+        &mut candidate
+    {
+        plan.tree_starttime_ticks = Some(start_ticks);
+    }
+    let plan = CandidatePlanRequest::from_candidate(candidate, crate::audit::unix_nanos_now());
+    let request = PrivilegedWorkerRequest::ApplyPrepared {
+        plan: PrivilegedWorkerCandidatePlan::from_plan_request(&plan),
+        policy: crate::daemon_policy::DaemonPolicy::apply_medium_risk(
+            crate::daemon_policy::ActionSource::Test,
+        ),
+        context: Default::default(),
+        max_plan_age_nanos: 1_000_000_000,
+    };
+    let mut client = serde_json::to_vec(&request).unwrap();
+    client.push(b'\n');
+    let expected_request: PrivilegedWorkerRequest =
+        serde_json::from_slice(&client[..client.len() - 1]).unwrap();
+    let (mut client_stream, worker_stream) = UnixStream::pair().unwrap();
+    client_stream.write_all(&client).unwrap();
+    let service = RefusingService::default();
+
+    assert!(
+        !super::super::worker::handle_privileged_worker_connection(worker_stream, &service, None,)
+            .unwrap()
+    );
+    let mut reader = BufReader::new(client_stream);
+    let response = read_response(&mut reader);
+    assert!(matches!(&response,
+        PrivilegedWorkerResponse::Error { reason_code, .. }
+            if reason_code == "candidate_plan_descriptor_mismatch"));
+    let (recorded_request, recorded_response) = service.recorded.lock().unwrap().clone().unwrap();
+    assert_eq!(
+        recorded_request,
+        serde_json::to_value(expected_request).unwrap()
+    );
+    assert_eq!(recorded_response, serde_json::to_value(response).unwrap());
+}
+
 #[test]
 fn the_controller_journals_between_prepare_and_commit_and_only_then_the_worker_mutates() {
     if !unix_socket_bind_supported() {

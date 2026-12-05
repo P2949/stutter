@@ -5,7 +5,8 @@ fn epoch(unix: u64, events: u64, max_ns: u64, bucket: usize) -> Epoch {
     counts[bucket] = events;
     Epoch {
         unix,
-        source_ms: unix * 1_000,
+        source_ms: unix.saturating_sub(1) * 1_000,
+        scheduler_timing: Some(super::fixture_timing(unix.saturating_sub(1) * 1_000)),
         events,
         max_ns,
         counts,
@@ -37,6 +38,96 @@ fn a_population_is_only_the_epochs_wholly_inside_the_stretch_in_the_canonical_la
     let mut odd = epoch(101, 1, 1, 0);
     odd.counts.pop();
     assert_eq!(population(&[epoch(100, 1, 1, 0), odd], 0, 1_000), None);
+}
+
+#[test]
+fn a_treated_population_must_share_the_gate_boundary_clock_mapping() {
+    let epochs = [
+        epoch(98, 10, 500, 0),
+        epoch(99, 20, 900, 0),
+        epoch(100, 30, 900, 0),
+        epoch(101, 40, 900, 0),
+        epoch(102, 50, 300, 1),
+        epoch(103, 60, 200, 1),
+        epoch(109, 70, 700, 2),
+        epoch(110, 80, 100, 2),
+        epoch(111, 90, 100, 2),
+    ];
+    let bracket = epochs[5].scheduler_timing.as_ref().unwrap().capture;
+    assert!(population_with_gate_boundaries(&epochs, 100, 110, &[bracket, bracket]).is_some());
+
+    let mut shifted = bracket;
+    shifted.realtime_ns += 1_000_000;
+    assert_eq!(
+        population_with_gate_boundaries(&epochs, 100, 110, &[bracket, shifted]),
+        None,
+        "a gate bracket outside the scheduler source's common offset cannot qualify the action population"
+    );
+    assert_eq!(
+        gate_clock_boundaries(&serde_json::json!({"applied_unix": 1_000})),
+        None,
+        "missing apply and restore clocks leave no action boundary proof"
+    );
+    let unix = bracket.realtime_ns / 1_000_000_000;
+    let boundary_receipt = serde_json::json!({
+        "applied_unix": unix,
+        "settled_unix": unix,
+        "applied_clock": bracket,
+        "settled_clock": bracket,
+    });
+    assert!(gate_clock_boundaries(&boundary_receipt).is_some());
+    let mut shifted_unix = boundary_receipt.clone();
+    shifted_unix["applied_unix"] = unix.saturating_add(1).into();
+    assert_eq!(
+        gate_clock_boundaries(&shifted_unix),
+        None,
+        "the whole-second action boundary must come from its bracketed realtime sample"
+    );
+    let reversed = serde_json::json!({
+        "applied_clock": bracket,
+        "settled_clock": epochs[4].scheduler_timing.as_ref().unwrap().capture,
+    });
+    assert_eq!(
+        gate_clock_boundaries(&reversed),
+        None,
+        "a restoration bracket preceding apply cannot establish an exposure"
+    );
+
+    let clock = |before: u64, realtime: u64| crate::metrics::source_clock::ClockBracket {
+        monotonic_before_ns: before,
+        boottime_ns: before,
+        realtime_ns: realtime,
+        monotonic_after_ns: before + 10,
+    };
+    let measurement = serde_json::json!({
+        "applied_unix": 101,
+        "settled_unix": 104,
+        "measure_from_unix": 102,
+        "measure_until_unix": 103,
+        "applied_clock": clock(900_000_000, 101_000_000_000),
+        "measure_from_clock": [
+            clock(1_900_000_000, 101_900_000_000),
+            clock(2_100_000_000, 102_100_000_000),
+        ],
+        "measure_until_clock": [
+            clock(2_900_000_000, 102_900_000_000),
+            clock(3_100_000_000, 103_100_000_000),
+        ],
+        "settled_clock": clock(4_000_000_000, 104_000_000_000),
+    });
+    assert_eq!(gate_clock_boundaries(&measurement).unwrap().len(), 6);
+    let mut missing = measurement.clone();
+    missing
+        .as_object_mut()
+        .unwrap()
+        .remove("measure_until_clock");
+    assert_eq!(gate_clock_boundaries(&missing), None);
+    let mut reversed_boundary = measurement;
+    reversed_boundary["measure_from_clock"] = serde_json::json!([
+        clock(2_100_000_000, 102_100_000_000),
+        clock(1_900_000_000, 101_900_000_000),
+    ]);
+    assert_eq!(gate_clock_boundaries(&reversed_boundary), None);
 }
 
 #[test]
@@ -85,12 +176,13 @@ fn the_measured_stretch_is_the_controllers_window_within_the_held_time() {
 }
 
 #[test]
-fn stamps_that_go_back_give_no_population() {
-    let reversed = [
+fn source_clocks_that_go_back_give_no_population() {
+    let mut reversed = [
         epoch(100, 1, 1, 0),
         epoch(105, 1, 1, 0),
         epoch(104, 1, 1, 0),
     ];
+    reversed[2].source_ms = reversed[1].source_ms - 1;
     assert_eq!(population(&reversed, 0, 1_000), None);
 }
 
@@ -98,6 +190,7 @@ fn stamps_that_go_back_give_no_population() {
 fn a_source_interval_seen_twice_or_a_restarted_source_gives_no_population() {
     let at = |unix: u64, source_ms: u64| Epoch {
         source_ms,
+        scheduler_timing: Some(super::fixture_timing(source_ms)),
         ..epoch(unix, 1, 1, 0)
     };
     assert!(population(&[at(100, 1_000), at(101, 2_000)], 0, 1_000).is_some());
@@ -129,12 +222,20 @@ fn a_late_delivery_does_not_move_an_epochs_events_and_a_missing_source_time_refu
     // Placed by the source's clock and calibrated by the three deliveries that agree: the late one still counts, and the
     // intervals within a second of either edge do not.
     assert_eq!(population(&late, 100, 104).unwrap().2, 30 + 40);
-    // Deliveries that never agree on the least delay calibrate nothing.
+    // Even wildly delayed deliveries leave source-timed intervals in the same population.
     let mut scattered = late.clone();
     for (epoch, unix) in scattered.iter_mut().zip([100, 103, 106, 109, 112]) {
         epoch.unix = unix;
     }
-    assert_eq!(population(&scattered, 100, 104), None);
+    assert_eq!(population(&scattered, 100, 104).unwrap().2, 30 + 40);
+    let mut wall_clock_step = late.clone();
+    wall_clock_step[3]
+        .scheduler_timing
+        .as_mut()
+        .unwrap()
+        .capture
+        .realtime_ns += 1_000_000_000;
+    assert_eq!(population(&wall_clock_step, 100, 104), None);
     let mut unsourced = late.clone();
     unsourced[1].source_ms = 0;
     assert_eq!(population(&unsourced, 100, 104), None);

@@ -21,6 +21,15 @@ pub struct Spent {
     pub evidence_bytes: u64,
 }
 
+fn scientific_limits(parent: &super::ResearchIntentV1) -> anyhow::Result<(u32, u32, u64)> {
+    let plan = super::fault_matrix::ObligationPlanV1::for_intent(parent)?;
+    Ok((
+        plan.scientific_attempt_limit(parent),
+        plan.scientific_active_seconds(parent),
+        plan.scientific_evidence_bytes(parent),
+    ))
+}
+
 impl Spent {
     pub fn plus(self, other: Self) -> Self {
         Self {
@@ -68,13 +77,18 @@ pub fn spent(studies: &File, uid: u32, max_active_seconds: u64) -> anyhow::Resul
     ))? {
         let name = entry?.file_name().to_string_lossy().into_owned();
         let dir = File::from(crate::syscall::openat_dir_nofollow(studies.as_fd(), &name)?);
-        let one = read_private(&dir, FILE, uid)
+        let one = match read_private(&dir, FILE, uid)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Spent>(&bytes).ok())
-            .unwrap_or(Spent {
+        {
+            Some(spent) => spent,
+            None => Spent {
                 active_seconds: max_active_seconds,
-                evidence_bytes: 0,
-            });
+                // A live or crashed child may have written evidence before its final budget record. Count those bytes
+                // directly; an unreadable evidence tree is an unknown cost, never zero.
+                evidence_bytes: evidence_bytes_on_disk(&dir).unwrap_or(u64::MAX),
+            },
+        };
         // The raw archive and receipts beside the records occupy the same cap; admission counts what is on disk now,
         // the same way the final replay does, so a child is never admitted into a cap the archive already used.
         let one = Spent {
@@ -86,6 +100,56 @@ pub fn spent(studies: &File, uid: u32, max_active_seconds: u64) -> anyhow::Resul
     total.evidence_bytes = total
         .evidence_bytes
         .saturating_add(campaign_bytes(studies)?);
+    Ok(total)
+}
+
+fn evidence_bytes_on_disk(study: &File) -> anyhow::Result<u64> {
+    match crate::syscall::openat_dir_nofollow(study.as_fd(), "evidence") {
+        Ok(evidence) => sidecar_bytes(&File::from(evidence), 0),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Reopen finished children before admitting the next one. The cheap byte accounting used
+/// during streaming cannot reopen the running child's exclusively locked journal.
+pub(super) fn spent_for_admission(
+    studies: &File,
+    parent: &super::ResearchIntentV1,
+    next_attempts: u32,
+) -> anyhow::Result<Spent> {
+    let uid = parent.uid;
+    let mut total = spent(studies, uid, u64::from(parent.max_active_seconds))?;
+    let mut tries = u64::from(next_attempts);
+    let mut interruptions = 0usize;
+    let base = format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(studies));
+    for entry in std::fs::read_dir(base)? {
+        let name = entry?
+            .file_name()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("non-UTF8 child directory"))?;
+        let dir = File::from(crate::syscall::openat_dir_nofollow(studies.as_fd(), &name)?);
+        let earlier: Spent = serde_json::from_slice(&read_private(&dir, FILE, uid)?)?;
+        let charge = attempts_charge(&dir, uid, parent, &name)?;
+        tries = tries.saturating_add(charge.tries as u64);
+        interruptions = interruptions.saturating_add(charge.interruptions);
+        total.active_seconds = total
+            .active_seconds
+            .saturating_add(charge.seconds.saturating_sub(earlier.active_seconds));
+    }
+    let (attempt_limit, active_limit, _) = scientific_limits(parent)?;
+    anyhow::ensure!(
+        tries <= u64::from(attempt_limit),
+        "CampaignAttemptsExceeded"
+    );
+    anyhow::ensure!(
+        interruptions <= super::driver_failure::MAX_INTERRUPTIONS,
+        "CampaignInterruptionsExceeded"
+    );
+    anyhow::ensure!(
+        total.active_seconds <= u64::from(active_limit),
+        "CampaignActiveSecondsExceeded"
+    );
     Ok(total)
 }
 
@@ -132,6 +196,8 @@ pub fn replay(
     let outcome = (|| -> anyhow::Result<Option<String>> {
         let mut total = Spent::default();
         let mut sidecars = 0u64;
+        let mut actual_tries = 0usize;
+        let mut interruptions = 0usize;
         for entry in std::fs::read_dir(format!(
             "/proc/self/fd/{}",
             std::os::fd::AsRawFd::as_raw_fd(studies)
@@ -168,7 +234,10 @@ pub fn replay(
             // record charged must cover them all, each as the driver charges it (the longer of the two clocks, and the
             // boundary second); a try whose directory holds no times (sealed by nothing, or lost) is charged the whole attempt
             // window, so a missing record is never a free one.
-            if recorded.active_seconds < attempts_charge(&dir, uid, parent)? {
+            let charge = attempts_charge(&dir, uid, parent, &name)?;
+            actual_tries = actual_tries.saturating_add(charge.tries);
+            interruptions = interruptions.saturating_add(charge.interruptions);
+            if recorded.active_seconds < charge.seconds {
                 return Ok(Some(format!("BudgetActiveSecondsUnderstated:{name}")));
             }
             // What is on disk beside the sealed records (the raw archive, receipts) counts toward the
@@ -176,7 +245,8 @@ pub fn replay(
             sidecars = sidecars.saturating_add(sidecar_bytes(&dir, 0)?);
             total = total.plus(recorded);
         }
-        if total.active_seconds > u64::from(parent.max_active_seconds) {
+        let (attempt_limit, active_limit, evidence_limit) = scientific_limits(parent)?;
+        if total.active_seconds > u64::from(active_limit) {
             return Ok(Some("CampaignActiveSecondsExceeded".into()));
         }
         let outside = campaign_bytes(studies)?;
@@ -184,60 +254,117 @@ pub fn replay(
             .evidence_bytes
             .saturating_add(sidecars)
             .saturating_add(outside)
-            > parent.max_evidence_bytes
+            > evidence_limit
         {
             return Ok(Some("CampaignEvidenceBytesExceeded".into()));
         }
-        if attempts.values().map(|n| u64::from(*n)).sum::<u64>() > u64::from(parent.max_attempts) {
+        let reserved_attempts = u64::from(parent.max_attempts.saturating_sub(attempt_limit));
+        if (actual_tries as u64).saturating_add(reserved_attempts) > u64::from(parent.max_attempts)
+            || attempts
+                .values()
+                .map(|n| u64::from(*n))
+                .sum::<u64>()
+                .saturating_add(reserved_attempts)
+                > u64::from(parent.max_attempts)
+        {
             return Ok(Some("CampaignAttemptsExceeded".into()));
+        }
+        if interruptions > super::driver_failure::MAX_INTERRUPTIONS {
+            return Ok(Some("CampaignInterruptionsExceeded".into()));
         }
         Ok(None)
     })();
     outcome.unwrap_or_else(|error| Some(format!("BudgetReplayFailed:{error:#}")))
 }
 
-/// The active seconds the tries of a study ran for, as its dispatch directories show them, charged as the driver charges
+#[derive(Default)]
+struct AttemptCharge {
+    seconds: u64,
+    tries: usize,
+    interruptions: usize,
+}
+
+/// The active seconds the tries of a study ran for, as its journal and dispatch timing records show them, charged as the driver charges
 /// each: the longer of the wall-clock and the monotonic elapsed time, and one second for the partial boundary one.
 fn attempts_charge(
     study: &File,
     uid: u32,
     parent: &super::ResearchIntentV1,
-) -> anyhow::Result<u64> {
-    let Ok(dispatch) = crate::syscall::openat_dir_nofollow(study.as_fd(), "dispatch") else {
-        return Ok(0);
+    study_dir_name: &str,
+) -> anyhow::Result<AttemptCharge> {
+    let child: super::ResearchIntentV1 =
+        serde_json::from_slice(&read_private(study, "intent.json", uid)?)?;
+    let child_study = child
+        .child_study_sha256
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("budget child has no frozen study identity"))?;
+    anyhow::ensure!(
+        child_study.len() == 64
+            && child_study
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            && study_dir_name.len() == 16
+            && child_study.starts_with(study_dir_name),
+        "budget child directory does not match its frozen study identity"
+    );
+    let maximum =
+        u64::from(parent.max_attempt_seconds.max(child.max_attempt_seconds)).saturating_add(1);
+    let journal = super::journal::ResearchJournal::open(
+        crate::syscall::openat_dir_nofollow(study.as_fd(), "journal")?,
+        uid,
+        super::driver::build_schedule(&child)?,
+    )?;
+    let mut expected: std::collections::BTreeMap<_, _> = journal
+        .sealed_tries()?
+        .into_iter()
+        .map(|slot| (slot.dir_name(), slot))
+        .collect();
+    let dispatch = match crate::syscall::openat_dir_nofollow(study.as_fd(), "dispatch") {
+        Ok(dir) => File::from(dir),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && expected.is_empty() => {
+            return Ok(AttemptCharge::default());
+        }
+        Err(error) => return Err(error.into()),
     };
-    let dispatch = File::from(dispatch);
-    let mut charge = 0u64;
+    let mut charge = AttemptCharge {
+        tries: expected.len(),
+        interruptions: journal.interruptions()?,
+        ..Default::default()
+    };
     for entry in std::fs::read_dir(format!(
         "/proc/self/fd/{}",
         std::os::fd::AsRawFd::as_raw_fd(&dispatch)
     ))? {
-        let name = entry?.file_name().to_string_lossy().into_owned();
-        let Ok(attempt) = crate::syscall::openat_dir_nofollow(dispatch.as_fd(), &name) else {
-            continue;
-        };
-        let attempt = File::from(attempt);
-        let times: Option<serde_json::Value> =
+        let name = entry?
+            .file_name()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("non-UTF8 dispatch entry"))?;
+        let slot = expected
+            .remove(&name)
+            .ok_or_else(|| anyhow::anyhow!("dispatch entry has no sealed try: {name}"))?;
+        let attempt = File::from(crate::syscall::openat_dir_nofollow(
+            dispatch.as_fd(),
+            &name,
+        )?);
+        let times: Option<super::driver::attempt_times::AttemptTiming> =
             read_private(&attempt, super::driver::attempt_times::FILE, uid)
                 .ok()
                 .and_then(|bytes| serde_json::from_slice(&bytes).ok());
         let seconds = times
             .as_ref()
-            .and_then(|times| {
-                let wall = times["sealed_unix"]
-                    .as_u64()?
-                    .checked_sub(times["started_unix"].as_u64()?)?;
-                let monotonic = times["monotonic_elapsed_ms"].as_u64()? / 1_000;
-                Some(wall.max(monotonic).saturating_add(1))
-            })
-            .unwrap_or_else(|| u64::from(parent.max_attempt_seconds).saturating_add(1));
-        charge = charge.saturating_add(seconds);
+            .and_then(|times| times.charge(&slot))
+            .unwrap_or(maximum);
+        charge.seconds = charge.seconds.saturating_add(seconds);
     }
+    let missing = expected.len() as u64;
+    charge.seconds = charge
+        .seconds
+        .saturating_add(missing.saturating_mul(maximum));
     Ok(charge)
 }
 
 /// The bytes every regular file under a study directory occupies besides its sealed evidence records
-/// and journal (which the budget already counts): the raw archive and every sidecar receipt. Entries
+/// (which the budget already counts): the journal, raw archive and every sidecar receipt. Entries
 /// are opened through directory descriptors without following links; a link, a special file or a tree
 /// that is too deep is an error rather than a smaller number.
 fn sidecar_bytes(dir: &File, depth: u32) -> anyhow::Result<u64> {
@@ -246,7 +373,7 @@ fn sidecar_bytes(dir: &File, depth: u32) -> anyhow::Result<u64> {
     let mut total = 0u64;
     for entry in std::fs::read_dir(&base)? {
         let name = entry?.file_name().to_string_lossy().into_owned();
-        if depth == 0 && matches!(name.as_str(), "evidence" | "journal") {
+        if depth == 0 && name == "evidence" {
             continue;
         }
         let kind = std::fs::symlink_metadata(format!("{base}/{name}"))?.file_type();
@@ -279,12 +406,13 @@ pub fn ensure_extra(
     else {
         return Ok(());
     };
+    let (_, _, evidence_limit) = scientific_limits(parent)?;
     let used = spent(&studies, parent.uid, u64::from(parent.max_active_seconds))?;
     let total = used.evidence_bytes.saturating_add(extra);
-    if total > parent.max_evidence_bytes {
+    if total > evidence_limit {
         return Err(super::report_store::EvidenceBudgetExceeded {
             total,
-            limit: parent.max_evidence_bytes,
+            limit: evidence_limit,
         }
         .into());
     }
@@ -304,12 +432,13 @@ pub fn ensure_room(
         .filter(|(name, _)| crate::syscall::openat_nofollow(study.as_fd(), name).is_err())
         .map(|(_, bytes)| bytes.len() as u64)
         .sum();
+    let (_, _, evidence_limit) = scientific_limits(parent)?;
     let used = spent(studies, parent.uid, u64::from(parent.max_active_seconds))?;
     let total = used.evidence_bytes.saturating_add(fresh);
-    if total > parent.max_evidence_bytes {
+    if total > evidence_limit {
         return Err(super::report_store::EvidenceBudgetExceeded {
             total,
-            limit: parent.max_evidence_bytes,
+            limit: evidence_limit,
         }
         .into());
     }

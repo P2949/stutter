@@ -27,15 +27,33 @@ fn a_long_action_study_with_its_sealed_latency_measurement_qualifies_and_replays
         completed_unix: 6_200,
     };
     let processes: Vec<_> = (0..schedule.len() as u32).map(process).collect();
-    // The gate holds the action 300 s in each treated attempt: shown held one second after the controller acts (at
-    // 5_100 plus ten seconds per attempt), restored 300 s later.
+    // The gate holds the action 300 s in each treated attempt, starting at its sampled bracket second.
     let receipts: Vec<serde_json::Value> = processes
         .iter()
         .filter(|p| schedule[p.slot as usize] == Treatment::On)
         .map(|p| {
+            let applied_unix = 5_101 + 10 * u64::from(p.slot);
+            let settled_unix = 5_401 + 10 * u64::from(p.slot);
+            let measure_from_unix = applied_unix + 9;
+            let measure_until_unix = settled_unix - 11;
+            let [applied_clock, settled_clock] = super::super::latency_fixtures::gate_clocks(
+                (101 + 10 * u64::from(p.slot)) * 1_000,
+                (401 + 10 * u64::from(p.slot)) * 1_000,
+                5_000,
+            );
+            let measure_from_clock = super::super::latency_fixtures::gate_boundary_clocks(
+                measure_from_unix,
+                5_000,
+            );
+            let measure_until_clock = super::super::latency_fixtures::gate_boundary_clocks(
+                measure_until_unix,
+                5_000,
+            );
             serde_json::json!({ "pid": p.pid, "start_ticks": p.start_ticks,
-                                "applied_unix": 5_101 + 10 * u64::from(p.slot), "measure_from_unix": 0, "measure_until_unix": u64::MAX,
-                                "settled_unix": 5_401 + 10 * u64::from(p.slot) })
+                                "applied_unix": applied_unix, "measure_from_unix": measure_from_unix,
+                                "measure_until_unix": measure_until_unix, "settled_unix": settled_unix,
+                                "applied_clock": applied_clock, "settled_clock": settled_clock,
+                                "measure_from_clock": measure_from_clock, "measure_until_clock": measure_until_clock })
         })
         .collect();
     // The windows the collectors counted: the tail is the action's effect in an attempt treated On.
@@ -65,7 +83,7 @@ fn a_long_action_study_with_its_sealed_latency_measurement_qualifies_and_replays
             &receipts,
             &windows(off_tail, on_tail),
         )
-        .expect("the collectors' windows make a valid record")
+        .unwrap_or_else(|| panic!("the collectors' windows make a valid record"))
     };
     // The raw windows the record derives from, beside the study, as the resident runtime keeps them.
     super::latency_fixtures::write_guard_events(&path, &windows(20_000_000, 1_500_000));
@@ -84,7 +102,7 @@ fn a_long_action_study_with_its_sealed_latency_measurement_qualifies_and_replays
     let outcome = run_acting(&mut runner, &study, &gate);
     assert!(
         outcome.action_metric_valid,
-        "the sealed measurement is a valid one"
+        "the sealed measurement is a valid one: {outcome:?}"
     );
     let run = judge(&study, &outcome);
     assert_eq!(
@@ -402,14 +420,18 @@ fn the_latency_record_is_derived_from_the_runtimes_own_events_and_decides_throug
             let mut guard = resident.lock().unwrap();
             for _ in 0..4 {
                 elapsed += 1_000;
+                // Both clocks advance together from the synthetic monitor origin at 5,000 s.
                 steps += 1;
-                // The events of one step were seen at the second its interval event was (the test clock walks per call).
                 let at = 5_000 + (steps * 20).min(1_190);
+                let source_ms = (at - 5_000) * 1_000 + elapsed / 1_000;
                 guard.observe_intervals(
                     &[IntervalRecord {
                         psi_read: true,
                         // The source's clock agrees with the second the observer sees it, a millisecond apart each.
-                        elapsed_ms: at * 1_000 + elapsed / 1_000,
+                        elapsed_ms: source_ms,
+                        scheduler_timing: Some(super::clock_fixtures::fixture_scheduler_timing(
+                            source_ms, 5_000,
+                        )),
                         process_pid: Some(process.pid.as_u32()),
                         class: TaskClass::Game,
                         samples: 500,
@@ -422,7 +444,7 @@ fn the_latency_record_is_derived_from_the_runtimes_own_events_and_decides_throug
                 for frame in 0..100 {
                     guard.observe_frame_at(
                         &FrameEvent {
-                            elapsed_ms: elapsed,
+                            elapsed_ms: source_ms,
                             frametime_ms: 12.0 + f64::from(frame % 3),
                         },
                         at,
@@ -431,7 +453,7 @@ fn the_latency_record_is_derived_from_the_runtimes_own_events_and_decides_throug
                 guard.observe_gpu_at(
                     &GpuSample {
                         render_node: Some("renderD128".into()),
-                        elapsed_ms: elapsed,
+                        elapsed_ms: source_ms,
                         gpu_busy_percent: Some(60),
                         gpu_clock_mhz: Some(2_000),
                         temp_millidegrees: Some(60_000),
@@ -442,7 +464,7 @@ fn the_latency_record_is_derived_from_the_runtimes_own_events_and_decides_throug
                 if with_cpu_freq {
                     guard.observe_cpu_freq_at(
                         &CpuFreqRecord {
-                            elapsed_ms: elapsed,
+                            elapsed_ms: source_ms,
                             cpu: 0,
                             freq_khz: 4_000_000,
                             timestamp_ns: 0,
@@ -667,3 +689,6 @@ fn a_justified_abstention_stands_on_the_planner_observation_the_runtime_derived_
         "the planner was never seen evaluating the game"
     );
 }
+
+#[path = "driver_attempts_long_qualified_boundary_tests.rs"]
+mod boundary_tests;

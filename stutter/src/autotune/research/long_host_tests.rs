@@ -15,6 +15,7 @@ struct Calls {
     driver_aborts: u32,
     /// The session's own teardown cannot be proven.
     retire_fails: bool,
+    driver_processes: Vec<Option<SessionProcess>>,
 }
 
 struct Inner {
@@ -87,6 +88,9 @@ impl LongSessionDriver for Scripted {
     fn start(&mut self, _: &LongWorkUnit) -> Result<(), &'static str> {
         Ok(())
     }
+    fn observe_process(&mut self, process: Option<SessionProcess>) {
+        self.calls.lock().unwrap().driver_processes.push(process);
+    }
     fn poll(&mut self) -> LongProgress {
         self.states.pop_front().unwrap_or(LongProgress::Running)
     }
@@ -101,6 +105,15 @@ fn unit() -> LongWorkUnit {
         id: "save-a-route-1".into(),
         duration_seconds: 1200,
         definition_sha256: "a".repeat(64),
+        route_sha256: crate::autotune::research::route_driver::schedule_sha256_of(&[
+            crate::autotune::research::route_driver::RouteStep {
+                phase: "route".into(),
+                seconds: 1200,
+            },
+        ]),
+        script_sha256: crate::autotune::research::long_receipt::fixture_input(1).script_sha256,
+        helper_sha256: Some("e".repeat(64)),
+        destination_sha256: None,
         scene: None,
     }
 }
@@ -111,6 +124,10 @@ fn record(definition: &str) -> LongSessionRecord {
         definition_sha256: definition.into(),
         started_unix: 1000,
         ended_unix: 1000 + 1200,
+        measurement_started_ms: 0,
+        measurement_ended_ms: 1_200_000,
+        settlement_started_ms: Some(1_200_000),
+        settled_at_ms: Some(1_205_000),
         process: SessionProcess {
             pid: stutter_core::ids::Pid::new(4242),
             start_ticks: 9,
@@ -120,7 +137,7 @@ fn record(definition: &str) -> LongSessionRecord {
             name: "route".into(),
             started_unix: 1000,
             ended_unix: 2200,
-            observed_ms: [(1000) * 1_000, (2200) * 1_000],
+            observed_ms: [0, 1_200_000],
         }],
         max_poll_gap_seconds: Some(1),
         input: Some(crate::autotune::research::long_receipt::fixture_input(1)),
@@ -168,27 +185,30 @@ fn host(
     abort_fails: bool,
 ) -> (LongAttemptHost<Inner, Scripted>, Arc<Mutex<Calls>>) {
     let calls = Arc::new(Mutex::new(Calls::default()));
-    (
-        LongAttemptHost::new(
-            Inner {
-                calls: calls.clone(),
-                witness: None,
-                poll: None,
-                abort_fails,
-                steps: VecDeque::new(),
-                target: Some(ChildTarget {
-                    pid: stutter_core::ids::Pid::new(4242),
-                    start_ticks: 9,
-                    uid: 1000,
-                }),
-            },
-            Scripted {
-                calls: calls.clone(),
-                states: states.into(),
-            },
-        ),
-        calls,
+    let mut clock_reads = 0u32;
+    let host = LongAttemptHost::new(
+        Inner {
+            calls: calls.clone(),
+            witness: None,
+            poll: None,
+            abort_fails,
+            steps: VecDeque::new(),
+            target: Some(ChildTarget {
+                pid: stutter_core::ids::Pid::new(4242),
+                start_ticks: 9,
+                uid: 1000,
+            }),
+        },
+        Scripted {
+            calls: calls.clone(),
+            states: states.into(),
+        },
     )
+    .with_monotonic_clock(Box::new(move || {
+        clock_reads += 1;
+        Some(if clock_reads == 1 { 0 } else { 1_205_000 })
+    }));
+    (host, calls)
 }
 
 #[test]
@@ -265,7 +285,6 @@ fn without_a_driver_or_a_unit_a_long_attempt_is_refused_with_its_typed_reason() 
         error.downcast_ref::<LaunchFailure>().unwrap().code,
         "BlockedNoLongSessionDriver"
     );
-    // A driver that cannot play the unit refuses before Steam is asked for anything.
     assert_eq!(calls.lock().unwrap().launched, 0, "nothing was launched");
     assert_eq!(calls.lock().unwrap().inner_aborts, 0);
 
@@ -276,6 +295,35 @@ fn without_a_driver_or_a_unit_a_long_attempt_is_refused_with_its_typed_reason() 
         "BlockedNoComparableLongWorkUnit"
     );
     assert_eq!(calls.lock().unwrap().launched, 0, "nothing was launched");
+}
+
+#[test]
+fn a_long_launch_without_a_monotonic_origin_is_refused_before_launch() {
+    let (mut host, calls) = host(vec![], false);
+    host = host.with_monotonic_clock(Box::new(|| None));
+    let error = host.launch(&slot(), &context(true, true)).unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<LaunchFailure>().unwrap().code,
+        "LongSessionClockUnavailable"
+    );
+    assert_eq!(calls.lock().unwrap().launched, 0);
+}
+
+#[test]
+fn a_discontinuous_monotonic_clock_settles_the_session_as_integrity_failure() {
+    let (mut host, calls) = host(vec![LongProgress::Running], false);
+    let mut values = VecDeque::from([10_000, 9_000]);
+    host = host.with_monotonic_clock(Box::new(move || values.pop_front()));
+    host.launch(&slot(), &context(true, true)).unwrap();
+    assert!(matches!(
+        host.poll(),
+        Progress::Failed {
+            class: FailureClass::Integrity,
+            code
+        } if code == "LongSessionClockUnavailable"
+    ));
+    assert_eq!(calls.lock().unwrap().driver_aborts, 1);
+    assert_eq!(calls.lock().unwrap().inner_aborts, 1);
 }
 
 #[test]
@@ -292,7 +340,6 @@ fn a_game_failure_wins_and_every_other_attempt_is_delegated_untouched() {
     ));
     assert_eq!(calls.lock().unwrap().driver_aborts, 1);
 
-    // A benchmark attempt never touches the driver.
     let (mut plain, calls) = host(vec![LongProgress::Failed("never")], false);
     plain.inner.poll = Some(Progress::Running);
     plain.launch(&slot(), &context(true, false)).unwrap();
@@ -307,13 +354,11 @@ fn a_long_hosts_stop_step_is_the_inner_hosts_and_the_session_is_stopped_either_w
     let (mut settled, calls) = host(Vec::new(), false);
     assert_eq!(settled.abort_step(), StopStep::Settled);
     assert_eq!(calls.lock().unwrap().inner_aborts, 1);
-    // The inner host cannot be proven settled: the step is unsettled, never settled by the session alone.
     let (mut stuck, _) = host(Vec::new(), true);
     assert_eq!(stuck.abort_step(), StopStep::Unsettled);
 }
 
-/// A game proven gone is not a settled attempt while the session it ran in is not proven down: no lease or token is
-/// released on it, and no success is reported.
+/// A game proven gone is not a settled attempt while its session is unproven; no lease or token is released.
 #[test]
 fn a_session_whose_teardown_is_not_proven_is_not_settled_even_with_the_game_gone() {
     use super::super::steam_host::StopStep;
@@ -371,12 +416,17 @@ fn the_loaded_runtime_is_recorded_and_another_builds_files_refuse_the_session() 
                 calls,
                 states: vec![LongProgress::Completed(Box::new(record(&"a".repeat(64))))].into(),
             },
-        );
+        )
+        .with_monotonic_clock(Box::new({
+            let mut reads = VecDeque::from([0, 1_205_000, 1_205_000]);
+            move || reads.pop_front()
+        }));
         host.launch(&slot(), &context(true, true)).unwrap();
         host.poll()
     };
-    let Progress::Finished { evidence } = run(Some(RuntimeWitness::fixture_matched())) else {
-        panic!("a matched runtime finishes");
+    let result = run(Some(RuntimeWitness::fixture_matched()));
+    let Progress::Finished { evidence } = result else {
+        panic!("a matched runtime finishes: {result:?}");
     };
     assert!(evidence.long_session.unwrap().runtime.unwrap().matched());
     let mut other = RuntimeWitness::fixture_matched();
@@ -413,6 +463,7 @@ mod scene {
     /// Reports what it is told to, one event per look, always about the process it is asked about.
     struct Fixture {
         events: VecDeque<SceneEvent>,
+        delay_first: bool,
     }
 
     impl SceneProvider for Fixture {
@@ -420,6 +471,9 @@ mod scene {
             "fixture"
         }
         fn observe(&mut self, process: SessionProcess, now_ms: u64) -> Vec<SceneObservation> {
+            if std::mem::take(&mut self.delay_first) {
+                return Vec::new();
+            }
             self.events
                 .pop_front()
                 .map(|event| SceneObservation {
@@ -452,10 +506,22 @@ mod scene {
     fn witnessed(
         events: Vec<SceneEvent>,
         states: Vec<LongProgress>,
-    ) -> LongAttemptHost<Inner, Scripted> {
-        host(states, false).0.with_scene(Box::new(Fixture {
-            events: events.into(),
-        }))
+    ) -> (
+        LongAttemptHost<Inner, Scripted>,
+        std::sync::Arc<std::sync::atomic::AtomicU64>,
+    ) {
+        let now = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let clock = now.clone();
+        let host = host(states, false)
+            .0
+            .with_monotonic_clock(Box::new(move || {
+                Some(clock.load(std::sync::atomic::Ordering::SeqCst))
+            }))
+            .with_scene(Box::new(Fixture {
+                events: events.into(),
+                delay_first: false,
+            }));
+        (host, now)
     }
 
     #[test]
@@ -470,8 +536,15 @@ mod scene {
     fn a_witnessed_scene_goes_into_the_record_and_the_session_verifies() {
         let mut done = record(&"a".repeat(64));
         done.input = Some(crate::autotune::research::long_receipt::fixture_input(1));
-        let mut host = witnessed(
-            vec![loaded(), marker("district"), marker("dock")],
+        let (mut host, clock) = witnessed(
+            vec![
+                loaded(),
+                marker("district"),
+                marker("dock"),
+                SceneEvent::Present {
+                    scene_sha256: contract().scene_sha256,
+                },
+            ],
             vec![
                 LongProgress::Running,
                 LongProgress::Running,
@@ -480,9 +553,12 @@ mod scene {
             ],
         );
         host.launch(&slot(), &scened_context()).unwrap();
-        for _ in 0..3 {
+        for _ in 0..2 {
             assert!(matches!(host.poll(), Progress::Running));
         }
+        clock.store(1_000_000, std::sync::atomic::Ordering::SeqCst);
+        assert!(matches!(host.poll(), Progress::Running));
+        clock.store(1_200_000, std::sync::atomic::Ordering::SeqCst);
         let Progress::Finished { evidence } = host.poll() else {
             panic!("a witnessed session finishes the attempt");
         };
@@ -493,7 +569,40 @@ mod scene {
             .scene
             .as_ref()
             .unwrap();
-        assert_eq!(scene.observations.len(), 3);
+        assert_eq!(scene.observations.len(), 4);
+    }
+
+    #[test]
+    fn a_scene_bound_route_starts_after_loading_is_confirmed() {
+        let (bare, calls) = host(vec![], false);
+        let mut clock_reads = 0u32;
+        let mut host = bare
+            .with_scene(Box::new(Fixture {
+                events: vec![loaded()].into(),
+                delay_first: true,
+            }))
+            .with_monotonic_clock(Box::new(move || {
+                clock_reads += 1;
+                Some(u64::from(clock_reads.saturating_sub(1)) * 10)
+            }));
+        host.launch(&slot(), &scened_context()).unwrap();
+
+        assert!(matches!(host.poll(), Progress::Running));
+        assert_eq!(calls.lock().unwrap().driver_processes, vec![None]);
+        assert!(matches!(host.poll(), Progress::Running));
+        let observed = calls.lock().unwrap().driver_processes.clone();
+        assert_eq!(observed.len(), 2);
+        assert_eq!(
+            observed[0], None,
+            "loading does not start route timing or input"
+        );
+        assert_eq!(
+            observed[1].map(|process| (process.pid, process.start_ticks)),
+            host.inner
+                .target
+                .map(|target| (target.pid, target.start_ticks)),
+            "the exact attested process enters the route after scene confirmation"
+        );
     }
 
     #[test]
@@ -507,7 +616,7 @@ mod scene {
                 "LongSceneDrifted",
             ),
         ] {
-            let mut host = witnessed(vec![loaded(), event], vec![]);
+            let (mut host, _) = witnessed(vec![loaded(), event], vec![]);
             host.launch(&slot(), &scened_context()).unwrap();
             assert!(matches!(host.poll(), Progress::Running));
             let Progress::Failed { code: got, .. } = host.poll() else {
@@ -535,7 +644,7 @@ mod scene {
                     .collect()
             }
         }
-        let mut host = witnessed(vec![], vec![]);
+        let (mut host, _) = witnessed(vec![], vec![]);
         host.scene = Some(Box::new(Flood));
         host.launch(&slot(), &scened_context()).unwrap();
         let Progress::Failed { code, .. } = host.poll() else {
@@ -546,7 +655,7 @@ mod scene {
 
     #[test]
     fn a_session_whose_record_carries_no_witness_receipt_does_not_verify() {
-        let mut host = witnessed(
+        let (mut host, _) = witnessed(
             vec![],
             vec![LongProgress::Completed(Box::new(record(&"a".repeat(64))))],
         );
@@ -560,7 +669,7 @@ mod scene {
 
     #[test]
     fn nothing_is_admitted_before_the_scene_is_confirmed_and_nothing_after_it_is_lost() {
-        let mut host = witnessed(vec![marker("district"), loaded(), SceneEvent::Lost], vec![]);
+        let (mut host, _) = witnessed(vec![loaded(), marker("district"), SceneEvent::Lost], vec![]);
         assert!(
             host.scene_admits(),
             "no unit in flight: the inner host decides"
@@ -568,10 +677,24 @@ mod scene {
         host.launch(&slot(), &scened_context()).unwrap();
         assert!(!host.scene_admits(), "launched, not yet seen");
         host.poll();
-        assert!(!host.scene_admits(), "a marker is not the scene");
-        host.poll();
         assert!(host.scene_admits(), "loaded");
         host.poll();
+        assert!(host.scene_admits(), "the expected marker retains admission");
+        host.poll();
         assert!(!host.scene_admits(), "lost");
+    }
+    #[test]
+    fn a_bad_first_observation_never_opens_admission() {
+        for event in [
+            marker("district"),
+            SceneEvent::Loaded {
+                scene_sha256: "ee".repeat(32),
+            },
+        ] {
+            let (mut host, _) = witnessed(vec![event, loaded()], vec![]);
+            host.launch(&slot(), &scened_context()).unwrap();
+            assert!(matches!(host.poll(), Progress::Failed { .. }));
+            assert!(!host.scene_admits());
+        }
     }
 }

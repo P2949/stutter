@@ -77,6 +77,25 @@ fn one_lease_persists_only_ordered_transitions_and_recovers_a_boundary() {
 }
 
 #[test]
+fn a_recovered_campaign_refuses_a_changed_frozen_fault_schedule() {
+    let (dir, intent, facts) = setup();
+    drop(CampaignLease::create(fd(&dir), intent, facts.clone(), 11, 123, 456).unwrap());
+    let path = dir.path().join("intent.json");
+    let mut header: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    header["fault_obligations"]["obligations"][0]["execution_point"] =
+        serde_json::json!("changed after admission");
+    std::fs::write(&path, serde_json::to_vec(&header).unwrap()).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(CampaignLease::recover(fd(&dir), &facts, 12).is_err());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).unwrap()).unwrap()["fault_obligations"]
+            ["obligations"][0]["execution_point"],
+        "changed after admission"
+    );
+}
+
+#[test]
 fn changed_source_override_deadline_and_torn_journals_fail_closed() {
     let (dir, intent, facts) = setup();
     let mut override_facts = facts.clone();

@@ -6,7 +6,10 @@ use std::{collections::BTreeMap, fmt::Write};
 
 use serde_json::Value;
 
-use super::super::{child_rows, crosswalk, feature_dispositions, result_of, stage_of, studies};
+use super::super::{
+    child_rows, crosswalk, feature::dispositions as feature_dispositions, result_of, stage_of,
+    studies,
+};
 
 #[path = "final_bundle_blockers.rs"]
 mod blockers;

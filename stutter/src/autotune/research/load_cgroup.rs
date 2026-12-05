@@ -2,16 +2,22 @@
 //! they are accounted and killed as one and a campaign without delegation starts none. No controller is enabled on it
 //! and nothing else is ever moved. The service manager's own kill of the unit's cgroup covers the campaign dying.
 
-use std::path::{Path, PathBuf};
+use std::{
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+};
 
 /// Every owned load's cgroup is named this way, which is what a load record is checked for.
 pub const PREFIX: &str = "stutter-research-load-";
 
 #[derive(Debug)]
-pub(super) enum LoadCgroup {
+pub(crate) enum LoadCgroup {
     Delegated {
         dir: PathBuf,
-        name: String,
+        /// Pins the exact kernel directory generation so a reused pathname cannot authorize cleanup.
+        directory: std::fs::File,
+        device: u64,
+        inode: u64,
         /// Settled once; whether it was shown empty and removed. Never replaced by assigning to `self`, which would
         /// drop the old value and settle it again.
         settled: Option<bool>,
@@ -19,6 +25,15 @@ pub(super) enum LoadCgroup {
     /// Tests do not move processes between cgroups.
     #[cfg(test)]
     Fixture,
+}
+
+/// Durable exact-generation identity used by the session recovery journal.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CgroupIdentity {
+    pub path: PathBuf,
+    pub device: u64,
+    pub inode: u64,
 }
 
 /// This process's cgroup in the unified hierarchy.
@@ -30,7 +45,7 @@ fn own() -> Option<PathBuf> {
 
 impl LoadCgroup {
     /// A new child of this process's cgroup. Refused unless this process may create it, which needs delegation.
-    pub(super) fn create() -> Result<Self, &'static str> {
+    pub(crate) fn create() -> Result<Self, &'static str> {
         #[cfg(test)]
         {
             Ok(Self::Fixture)
@@ -46,7 +61,7 @@ impl LoadCgroup {
         }
     }
 
-    pub(super) fn under(parent: &Path) -> Result<Self, &'static str> {
+    pub(crate) fn under(parent: &Path) -> Result<Self, &'static str> {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let name = format!(
             "{PREFIX}{}-{}",
@@ -55,74 +70,191 @@ impl LoadCgroup {
         );
         let dir = parent.join(&name);
         std::fs::create_dir(&dir).map_err(|_| NOT_DELEGATED)?;
+        let directory = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(&dir)
+            .map_err(|_| NOT_DELEGATED)?;
+        use std::os::unix::fs::MetadataExt;
+        let metadata = directory.metadata().map_err(|_| NOT_DELEGATED)?;
         Ok(Self::Delegated {
             dir,
-            name,
+            directory,
+            device: metadata.dev(),
+            inode: metadata.ino(),
             settled: None,
         })
     }
 
-    /// Move the worker `pid` in, and give the cgroup the kernel then shows for it.
-    pub(super) fn place(&self, pid: u32) -> Result<String, &'static str> {
+    pub(crate) fn confine_before_exec(
+        &self,
+        command: &mut std::process::Command,
+    ) -> Result<(), &'static str> {
+        use std::os::unix::fs::OpenOptionsExt;
         match self {
-            Self::Delegated { dir, name, .. } => {
-                crate::process::cgroup::move_own_child_into(dir, pid).map_err(|_| NOT_DELEGATED)?;
-                std::fs::read_to_string(format!("/proc/{pid}/cgroup"))
-                    .ok()
-                    .and_then(|text| {
-                        text.lines()
-                            .find_map(|line| line.strip_prefix("0::").map(str::to_owned))
-                    })
-                    .filter(|shown| shown.ends_with(name))
-                    .ok_or("OwnedLoadCgroupNotEffective")
+            Self::Delegated { directory, .. } => {
+                let procs = std::fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(libc::O_NOFOLLOW)
+                    .open(format!(
+                        "/proc/self/fd/{}/cgroup.procs",
+                        std::os::fd::AsRawFd::as_raw_fd(directory)
+                    ))
+                    .map_err(|_| NOT_DELEGATED)?;
+                crate::syscall::enter_cgroup_before_exec(command, procs);
+                Ok(())
             }
+            #[cfg(test)]
+            Self::Fixture => Ok(()),
+        }
+    }
+
+    /// Check the exact kernel membership after spawn before admitting the worker.
+    pub(crate) fn verify_member(&self, pid: u32) -> Result<String, &'static str> {
+        match self {
+            Self::Delegated {
+                dir, device, inode, ..
+            } => std::fs::read_to_string(format!("/proc/{pid}/cgroup"))
+                .ok()
+                .and_then(|text| {
+                    text.lines()
+                        .find_map(|line| line.strip_prefix("0::").map(str::to_owned))
+                })
+                .filter(|shown| {
+                    let path = Path::new("/sys/fs/cgroup").join(shown.trim_start_matches('/'));
+                    path == *dir && same_generation(&path, *device, *inode)
+                })
+                .ok_or("OwnedLoadCgroupNotEffective"),
             #[cfg(test)]
             Self::Fixture => Ok(format!("/fixture/{PREFIX}0")),
         }
     }
+
+    pub(crate) fn identity(&self) -> Option<CgroupIdentity> {
+        match self {
+            Self::Delegated {
+                dir, device, inode, ..
+            } => Some(CgroupIdentity {
+                path: dir.clone(),
+                device: *device,
+                inode: *inode,
+            }),
+            #[cfg(test)]
+            Self::Fixture => None,
+        }
+    }
+
+    pub(crate) fn recover(identity: &CgroupIdentity) -> Result<Self, &'static str> {
+        Self::recover_at(identity, &own().ok_or("OwnedLoadCleanupUnresolved")?)
+    }
+
+    pub(crate) fn recover_at(
+        identity: &CgroupIdentity,
+        parent: &Path,
+    ) -> Result<Self, &'static str> {
+        use std::os::unix::fs::OpenOptionsExt;
+        if identity.path.parent() != Some(parent)
+            || !identity
+                .path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(PREFIX))
+        {
+            return Err("OwnedLoadCleanupUnresolved");
+        }
+        let directory = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(&identity.path)
+            .map_err(|_| "OwnedLoadCleanupUnresolved")?;
+        use std::os::unix::fs::MetadataExt;
+        let metadata = directory
+            .metadata()
+            .map_err(|_| "OwnedLoadCleanupUnresolved")?;
+        if (metadata.dev(), metadata.ino()) != (identity.device, identity.inode) {
+            return Err("OwnedLoadCleanupUnresolved");
+        }
+        Ok(Self::Delegated {
+            dir: identity.path.clone(),
+            directory,
+            device: identity.device,
+            inode: identity.inode,
+            settled: None,
+        })
+    }
 }
 
 const NOT_DELEGATED: &str = "OwnedLoadNoDelegatedCgroup";
+
+fn same_generation(dir: &Path, device: u64, inode: u64) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(dir).is_ok_and(|metadata| {
+        metadata.is_dir() && metadata.dev() == device && metadata.ino() == inode
+    })
+}
 
 /// How long the killed members of a load's cgroup may take to leave it.
 const SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Whether a load cgroup under `parent` still has a process in it, or cannot be read to say it has none.
 fn occupied(parent: &Path) -> bool {
-    let Ok(entries) = std::fs::read_dir(parent) else {
-        return true;
-    };
-    entries.flatten().any(|entry| {
-        entry.file_name().to_string_lossy().starts_with(PREFIX)
-            && crate::process::cgroup::members(&entry.path())
-                .map_or(true, |members| !members.trim().is_empty())
+    std::fs::read_dir(parent).map_or(true, |mut entries| {
+        entries.any(|entry| match entry {
+            Ok(entry) => entry.file_name().to_string_lossy().starts_with(PREFIX),
+            Err(_) => true,
+        })
     })
 }
 
 impl LoadCgroup {
     /// Kill whatever is inside, wait until the kernel lists nothing there and remove the cgroup. `true` only when it is
     /// shown empty and is gone: a compiler a worker started is as much the load as the worker.
-    pub(super) fn settle(&mut self) -> bool {
-        let (dir, settled) = match self {
-            Self::Delegated { dir, settled, .. } => (dir.clone(), settled),
+    pub(crate) fn settle(&mut self) -> bool {
+        use std::os::unix::fs::OpenOptionsExt;
+        let (dir, directory, device, inode, settled) = match self {
+            Self::Delegated {
+                dir,
+                directory,
+                device,
+                inode,
+                settled,
+            } => (dir.clone(), directory, *device, *inode, settled),
             #[cfg(test)]
             Self::Fixture => return true,
         };
         if let Some(done) = *settled {
             return done;
         }
-        let _ = std::fs::write(dir.join("cgroup.kill"), "1");
+        if !same_generation(&dir, device, inode) {
+            log::warn!("owned load cgroup generation changed; refusing cleanup by pathname");
+            *settled = Some(false);
+            return false;
+        }
+        let control = format!(
+            "/proc/self/fd/{}/cgroup.kill",
+            std::os::fd::AsRawFd::as_raw_fd(directory)
+        );
+        let killed = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(control)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, b"1"))
+            .is_ok();
+        if !killed {
+            *settled = Some(false);
+            return false;
+        }
         let deadline = std::time::Instant::now() + SETTLE;
         let empty = loop {
             match crate::process::cgroup::members(&dir) {
-                Ok(members) if members.trim().is_empty() => break true,
+                Ok(members) if members.trim().is_empty() && !populated(directory) => break true,
                 _ if std::time::Instant::now() >= deadline => break false,
                 _ => std::thread::sleep(std::time::Duration::from_millis(10)),
             }
         };
         let done = empty && {
             // The kernel's own files go with the directory.
-            std::fs::remove_dir(&dir).is_ok() || !dir.exists()
+            same_generation(&dir, device, inode) && std::fs::remove_dir(&dir).is_ok()
         };
         if !done {
             log::warn!(
@@ -133,6 +265,18 @@ impl LoadCgroup {
         *settled = Some(done);
         done
     }
+}
+
+/// cgroup.procs omits nested groups; cgroup.events reports hierarchical population.
+fn populated(directory: &std::fs::File) -> bool {
+    use std::os::fd::AsRawFd;
+    let path = format!("/proc/self/fd/{}/cgroup.events", directory.as_raw_fd());
+    std::fs::read_to_string(path).ok().and_then(|text| {
+        text.lines().find_map(|line| {
+            line.strip_prefix("populated ")
+                .and_then(|v| v.parse::<u8>().ok())
+        })
+    }) != Some(0)
 }
 
 impl Drop for LoadCgroup {
@@ -146,6 +290,52 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires a caller-owned delegated user scope"]
+    fn owned_child_observes_its_cgroup_in_its_first_command() {
+        let parent = own().expect("unified cgroup hierarchy");
+        let mut group = LoadCgroup::under(&parent).expect("delegated user scope");
+        let LoadCgroup::Delegated { dir, .. } = &group else {
+            unreachable!("under creates a delegated child");
+        };
+        let expected = format!(
+            "0::/{}",
+            dir.strip_prefix("/sys/fs/cgroup").unwrap().display()
+        );
+        let mut child = std::process::Command::new("sh");
+        child.args([
+            "-c",
+            "test \"$(cat /proc/self/cgroup)\" = \"$1\"",
+            "sh",
+            &expected,
+        ]);
+        group.confine_before_exec(&mut child).unwrap();
+        assert!(child.status().unwrap().success());
+        assert!(group.settle());
+    }
+
+    #[test]
+    #[ignore = "requires a caller-owned delegated user scope"]
+    fn an_interrupted_owned_child_is_recovered_by_its_exact_cgroup_generation() {
+        let parent = own().expect("unified cgroup hierarchy");
+        let group = LoadCgroup::under(&parent).expect("delegated user scope");
+        let identity = group.identity().expect("kernel cgroup identity");
+        let mut child = std::process::Command::new("sh");
+        child.args(["-c", "exec sleep 30"]);
+        group.confine_before_exec(&mut child).unwrap();
+        let mut child = child.spawn().unwrap();
+        group.verify_member(child.id()).unwrap();
+        // Simulate the controller disappearing while its durable record survives.
+        std::mem::forget(group);
+        let mut recovered = LoadCgroup::recover(&identity).expect("recorded generation");
+        assert!(
+            recovered.settle(),
+            "the kernel showed the owned group empty and removed"
+        );
+        let _ = child.wait();
+        assert!(!identity.path.exists());
+    }
+
+    #[test]
     fn a_load_cgroup_is_a_new_named_child_and_refused_where_it_cannot_be_made() {
         let parent = tempfile::tempdir().unwrap();
         let first = LoadCgroup::under(parent.path()).unwrap();
@@ -156,12 +346,15 @@ mod tests {
             .arg("5")
             .spawn()
             .unwrap();
-        assert_eq!(first.place(child.id()), Err("OwnedLoadCgroupNotEffective"));
+        assert_eq!(
+            first.verify_member(child.id()),
+            Err("OwnedLoadCgroupNotEffective")
+        );
         let _ = child.kill();
         let _ = child.wait();
         assert_eq!(
-            first.place(std::process::id()),
-            Err("OwnedLoadNoDelegatedCgroup")
+            first.verify_member(std::process::id()),
+            Err("OwnedLoadCgroupNotEffective")
         );
         assert!(own().is_some_and(|dir| dir.starts_with("/sys/fs/cgroup")));
         assert!(matches!(
@@ -187,6 +380,74 @@ mod tests {
         assert!(!load.settle());
         assert!(!load.settle(), "the answer stands");
         std::fs::write(name.join("cgroup.procs"), "").unwrap();
-        assert!(!occupied(parent.path()));
+        assert!(
+            occupied(parent.path()),
+            "an empty unrecorded group still blocks admission"
+        );
+    }
+
+    #[test]
+    fn an_interrupted_unrecorded_cgroup_is_preserved_and_blocks_admission() {
+        let parent = tempfile::tempdir().unwrap();
+        let group = LoadCgroup::under(parent.path()).unwrap();
+        let dir = match &group {
+            LoadCgroup::Delegated { dir, .. } => dir.clone(),
+            #[cfg(test)]
+            LoadCgroup::Fixture => unreachable!(),
+        };
+        // Model termination after mkdir but before the recovery record can persist its inode.
+        std::mem::forget(group);
+        assert!(dir.exists());
+        assert!(occupied(parent.path()));
+        assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_replaced_cgroup_path_cannot_authorize_cleanup() {
+        let parent = tempfile::tempdir().unwrap();
+        let mut load = LoadCgroup::under(parent.path()).unwrap();
+        let dir = match &load {
+            LoadCgroup::Delegated { dir, .. } => dir.clone(),
+            #[cfg(test)]
+            LoadCgroup::Fixture => unreachable!(),
+        };
+        let displaced = parent.path().join("displaced-owned-generation");
+        std::fs::rename(&dir, &displaced).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("marker"), "preserve").unwrap();
+        assert!(!load.settle());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("marker")).unwrap(),
+            "preserve"
+        );
+        assert!(displaced.exists());
+    }
+
+    #[test]
+    fn recovery_refuses_a_replaced_cgroup_generation_without_touching_it() {
+        use std::os::unix::fs::MetadataExt;
+
+        let parent = tempfile::tempdir().unwrap();
+        let path = parent.path().join(format!("{PREFIX}recovery-fixture"));
+        std::fs::create_dir(&path).unwrap();
+        let metadata = std::fs::metadata(&path).unwrap();
+        let identity = CgroupIdentity {
+            path: path.clone(),
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        };
+        let recovered = LoadCgroup::recover_at(&identity, parent.path()).unwrap();
+        std::mem::forget(recovered);
+
+        let displaced = parent.path().join("displaced-recovery-generation");
+        std::fs::rename(&path, &displaced).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("marker"), b"foreign").unwrap();
+        assert_eq!(
+            LoadCgroup::recover_at(&identity, parent.path()).err(),
+            Some("OwnedLoadCleanupUnresolved")
+        );
+        assert_eq!(std::fs::read(path.join("marker")).unwrap(), b"foreign");
+        assert!(displaced.exists());
     }
 }

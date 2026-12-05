@@ -155,6 +155,30 @@ fn a_partial_backlog_makes_a_known_alignment_unknown_and_invalidates() {
 }
 
 #[test]
+fn a_reordered_frame_batch_invalidates_the_old_alignment_and_is_not_salvaged() {
+    let base = Instant::now();
+    let mut clock = FrameClock::default();
+    clock.align(at(base, 0), Some(5_000), 4096, vec![frame(0, 100)]);
+    clock.align(at(base, 50), Some(5_050), 4096, vec![frame(0, 150)]);
+    assert!(clock.uncertainty_ms().is_finite());
+
+    let reordered = clock.align(
+        at(base, 100),
+        Some(5_100),
+        4096,
+        vec![frame(0, 240), frame(0, 220)],
+    );
+    assert!(reordered.frames.is_empty());
+    assert_eq!(reordered.unplaced, 2);
+    assert!(reordered.invalidate_window);
+    assert!(clock.uncertainty_ms().is_nan());
+
+    // The following ordered batch must establish a fresh bound; the old one is not reused.
+    clock.align(at(base, 150), Some(5_150), 4096, vec![frame(0, 270)]);
+    assert!(clock.uncertainty_ms().is_nan());
+}
+
+#[test]
 fn absurd_source_times_are_lost_not_aliased_and_never_overflow() {
     let base = Instant::now();
     let mut clock = FrameClock::default();

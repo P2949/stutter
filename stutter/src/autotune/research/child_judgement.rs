@@ -320,7 +320,10 @@ pub(super) fn feature_proof_valid(
         let bytes = read_private(dir, super::feature_proof::FILE, uid).ok()?;
         let treatments = super::treatment::treatments_of(intent).ok()??;
         let processes = super::child_verify_rules::processes_of(evidence);
-        super::feature_proof::verify(&bytes, factor, &treatments, &processes).ok()
+        let [tool] = intent.tools.as_slice() else {
+            return None;
+        };
+        super::feature_proof::verify(&bytes, tool.source, factor, &treatments, &processes).ok()
     })()
     .is_some()
 }

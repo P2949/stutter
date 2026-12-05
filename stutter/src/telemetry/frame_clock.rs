@@ -168,6 +168,19 @@ impl FrameClock {
                 .filter(|frame| frame.event.elapsed_ms <= MAX_SOURCE_ELAPSED_MS)
                 .collect();
             out.unplaced += (group.len() - sound.len()) as u64;
+            if sound
+                .windows(2)
+                .any(|pair| pair[1].event.elapsed_ms < pair[0].event.elapsed_ms)
+            {
+                // A reordered source batch cannot be placed by an offset calibrated from its last
+                // row. Drop the old alignment and every frame already in the rolling window.
+                self.best = None;
+                self.last_poll = None;
+                out.unplaced = out.unplaced.saturating_add(sound.len() as u64);
+                out.invalidate_window = true;
+                index = end;
+                continue;
+            }
             // Only the final group of the poll is current; an earlier one is a finished epoch and
             // has no later poll to bound it.
             let is_last = end == frames.len();

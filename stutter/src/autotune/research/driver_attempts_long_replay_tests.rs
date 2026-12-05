@@ -47,11 +47,27 @@ fn the_replayed_action_evidence_needs_a_valid_receipt_on_every_treated_attempt_o
     };
     let receipt = |slot: u32| {
         let (pid, ticks) = (5000 + slot, 100 + u64::from(slot));
+        let applied_unix = 5_101 + 10 * u64::from(slot);
+        let settled_unix = applied_unix + 10;
+        let measure_from_unix = applied_unix + 1;
+        let measure_until_unix = settled_unix - 1;
+        let [applied_clock, settled_clock] = super::latency_fixtures::gate_clocks(
+            (101 + 10 * u64::from(slot)) * 1_000,
+            (111 + 10 * u64::from(slot)) * 1_000,
+            5_000,
+        );
+        let measure_from_clock =
+            super::latency_fixtures::gate_boundary_clocks(measure_from_unix, 5_000);
+        let measure_until_clock =
+            super::latency_fixtures::gate_boundary_clocks(measure_until_unix, 5_000);
         serde_json::json!({
             "transaction": format!("exp-{slot}"), "action": "CpuAffinityProfile",
             "pid": pid, "start_ticks": ticks, "uid": uid,
-            "permitted_unix": 5_100 + 10 * u64::from(slot), "applied_unix": 5_101 + 10 * u64::from(slot), "measure_from_unix": 0, "measure_until_unix": u64::MAX,
-            "settled_unix": 5_102 + 10 * u64::from(slot), "peak_tokens": 1,
+            "permitted_unix": 5_100 + 10 * u64::from(slot), "applied_unix": applied_unix,
+            "measure_from_unix": measure_from_unix, "measure_until_unix": measure_until_unix,
+            "settled_unix": settled_unix, "peak_tokens": 1,
+            "applied_clock": applied_clock, "settled_clock": settled_clock,
+            "measure_from_clock": measure_from_clock, "measure_until_clock": measure_until_clock,
             "original": state(pid, ticks), "restored": state(pid, ticks),
             "controller_ended": "reverted",
             "controller_evidence": crate::autotune::research::evidence_producers::controller_evidence((4_000_000, 8_000_000)),
@@ -78,7 +94,7 @@ fn the_replayed_action_evidence_needs_a_valid_receipt_on_every_treated_attempt_o
                         u32::try_from(item["pid"].as_u64().unwrap()).unwrap(),
                         item["start_ticks"].as_u64().unwrap(),
                     ),
-                    (5_101, 5_102),
+                    (5_101, 5_111),
                 )
             })
             .collect()

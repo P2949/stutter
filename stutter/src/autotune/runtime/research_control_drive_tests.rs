@@ -184,7 +184,12 @@ fn finished_schedule_is_blocked_until_verified(report_conflict: bool) {
             "ReportPersistenceFailed"
         } else {
             "BlockedCampaignOrStats"
-        }
+        },
+        "{}",
+        serde_json::from_str::<serde_json::Value>(
+            &coordinator.report_response(true, crate::syscall::geteuid())
+        )
+        .unwrap()["bundle"]
     );
     if report_conflict {
         return;

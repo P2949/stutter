@@ -96,6 +96,12 @@ pub struct CaseSetup {
     /// The treated attempt that had the condition.
     pub attempt: u32,
     pub game_cpus: String,
+    /// Whole-tree identity, affinity and physical topology sampled while the separated D2 case ran.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub d2_exposure: Vec<D2ExposureSample>,
+    /// False when any requested D2 observation could not read the complete process tree or topology.
+    #[serde(default)]
+    pub d2_observations_complete: bool,
     pub load: Option<LoadRecord>,
     /// The compiles a compile case's workers finished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -109,6 +115,19 @@ pub struct CaseSetup {
     /// The raw CPU topology a blocked separated case was ruled out from, so the ruling can be recomputed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topology: Option<CaseTopology>,
+}
+
+/// A bounded controller observation of the full game tree and the host CPU topology during D2.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct D2ExposureSample {
+    pub unix: u64,
+    pub monotonic_ms: u64,
+    pub game_cpus: String,
+    /// SHA-256 of sorted process/thread generations and per-thread allowed CPU lists.
+    pub tree_generation: String,
+    /// SHA-256 of the online CPU set and per-CPU sibling groups; raw topology is stored once on `CaseSetup`.
+    pub topology_generation: String,
 }
 
 /// The online CPUs and the thread groups of their physical cores, as lists, read when a case was ruled out.
@@ -196,6 +215,78 @@ fn load_held(setup: &CaseSetup, window: &CaseWindow<'_>, shared: bool) -> Result
     through_most_of(load, window)
 }
 
+/// A separated control is valid only when full-tree identity/affinity and physical topology were
+/// observed continuously across the measured attempt, and every load CPU stayed off every physical
+/// core the game tree could use.
+fn separated_held(setup: &CaseSetup, window: &CaseWindow<'_>) -> Result<(), &'static str> {
+    load_held(setup, window, false)?;
+    if !setup.d2_observations_complete {
+        return Err("DiagnosisD2ExposureIncomplete");
+    }
+    let samples = &setup.d2_exposure;
+    let (Some(first), Some(last)) = (samples.first(), samples.last()) else {
+        return Err("DiagnosisD2ExposureMissing");
+    };
+    if samples.len() < 3
+        || first.unix > window.started_unix
+        || last.unix < window.ended_unix
+        || samples.windows(2).any(|pair| {
+            pair[0].unix >= pair[1].unix
+                || pair[1].unix - pair[0].unix > 30
+                || pair[0].monotonic_ms >= pair[1].monotonic_ms
+        })
+    {
+        return Err("DiagnosisD2ExposureIncomplete");
+    }
+    let initial_cpus = crate::topology::parse_cpu_list(&first.game_cpus)
+        .map_err(|_| "DiagnosisGameCpusUnknown")?;
+    if initial_cpus.is_empty()
+        || samples.iter().any(|sample| {
+            sample.game_cpus != first.game_cpus
+                || sample.tree_generation != first.tree_generation
+                || sample.topology_generation != first.topology_generation
+        })
+    {
+        return Err("DiagnosisD2ExposureChanged");
+    }
+    let topology = setup
+        .topology
+        .as_ref()
+        .ok_or("DiagnosisD2TopologyUnknown")?;
+    let online = crate::topology::parse_cpu_list(&topology.online)
+        .map_err(|_| "DiagnosisD2TopologyUnknown")?;
+    let cores: Vec<BTreeSet<u32>> = topology
+        .cores
+        .iter()
+        .map(|core| {
+            crate::topology::parse_cpu_list(core)
+                .map(|cpus| cpus.into_iter().collect())
+                .map_err(|_| "DiagnosisD2TopologyUnknown")
+        })
+        .collect::<Result<_, _>>()?;
+    if online.is_empty() || cores.len() != online.len() {
+        return Err("DiagnosisD2TopologyUnknown");
+    }
+    let mut game_cores = BTreeSet::new();
+    for (cpu, core) in online.iter().zip(&cores) {
+        if core.is_empty() || !core.contains(cpu) {
+            return Err("DiagnosisD2TopologyUnknown");
+        }
+        if core.iter().any(|thread| initial_cpus.contains(thread)) {
+            game_cores.extend(core.iter().copied());
+        }
+    }
+    let load = setup.load.as_ref().ok_or("DiagnosisLoadMissing")?;
+    if load.processes.iter().any(|worker| {
+        worker
+            .assigned_cpu
+            .is_none_or(|cpu| game_cores.contains(&cpu))
+    }) {
+        return Err("DiagnosisLoadOnTheWrongCpus");
+    }
+    Ok(())
+}
+
 /// The load ran through at least half of the attempt.
 fn through_most_of(load: &LoadRecord, window: &CaseWindow<'_>) -> Result<(), &'static str> {
     let ran = load.stopped_unix.min(window.ended_unix);
@@ -233,7 +324,7 @@ pub fn condition_held(
             }
             load_held(setup, window, true)
         }
-        DiagnosisCase::Separated => load_held(setup, window, false),
+        DiagnosisCase::Separated => separated_held(setup, window),
         DiagnosisCase::BlockIo => {
             let load = setup.load.as_ref().ok_or("DiagnosisLoadMissing")?;
             if !pressure_evidence::wrote(load) {

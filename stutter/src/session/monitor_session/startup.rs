@@ -22,7 +22,7 @@ impl MonitorSession {
             .collect();
 
         let hwmon_runtime = HwmonRuntime::begin(&config, shared_hwmon);
-        let started = Instant::now();
+        let (started, source_clock) = crate::metrics::source_clock::MonitorClockAnchor::start();
         let workload_progress_reader = config
             .recording
             .workload_progress_log
@@ -130,6 +130,7 @@ impl MonitorSession {
             dmabuf_reader,
             workload_progress_reader,
             started,
+            source_clock,
             had_tree_roots: target_plan.had_tree_roots,
             interval_label,
         })

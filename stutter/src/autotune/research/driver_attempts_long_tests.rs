@@ -23,18 +23,32 @@ fn game() -> ChildTarget {
 }
 
 fn unit() -> LongWorkUnit {
+    let route = [("loading", 120), ("travel", 600), ("combat", 480)].map(|(phase, seconds)| {
+        crate::autotune::research::route_driver::RouteStep {
+            phase: phase.into(),
+            seconds,
+        }
+    });
+    let names = route
+        .iter()
+        .map(|step| step.phase.clone())
+        .collect::<Vec<_>>();
+    let script_sha256 =
+        crate::autotune::research::long_receipt::fixture_input_for(&names).script_sha256;
+    let base_definition =
+        crate::autotune::research::route_driver::definition_sha256_of(&route, &script_sha256);
+    let helper_sha256 = "e".repeat(64);
     LongWorkUnit {
         id: "save-a-route-1".into(),
         duration_seconds: 1200,
-        definition_sha256: crate::autotune::research::route_driver::definition_sha256_of(
-            &[("loading", 120), ("travel", 600), ("combat", 480)].map(|(phase, seconds)| {
-                crate::autotune::research::route_driver::RouteStep {
-                    phase: phase.into(),
-                    seconds,
-                }
-            }),
-            "",
+        definition_sha256: stutter_core::hash::sha256_hex(
+            format!("stutter-long-helper-v1\nbase:{base_definition}\nhelper:{helper_sha256}\n")
+                .as_bytes(),
         ),
+        route_sha256: crate::autotune::research::route_driver::schedule_sha256_of(&route),
+        script_sha256,
+        helper_sha256: Some(helper_sha256),
+        destination_sha256: None,
         scene: None,
     }
 }
@@ -58,6 +72,11 @@ thread_local! {
     /// The unix second the controller is shown applying the action at: inside every session's window (a route
     /// that keeps its own clock advances it).
     static ACTED_AT: std::cell::Cell<u64> = const { std::cell::Cell::new(5_100) };
+}
+
+thread_local! {
+    /// Simulated monotonic elapsed used by composed route fixtures, independent of controller wall-clock fixtures.
+    static ATTEMPT_MONOTONIC_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// The first fixture game PID. Above the kernel's highest possible PID, so that the observer's `/proc` identity check
@@ -98,6 +117,9 @@ impl<D: LongSessionDriver> LongSessionDriver for Observing<D> {
         *self.1.lock().unwrap() = process;
         self.0.observe_process(process);
     }
+    fn observe_attempt_elapsed_ms(&mut self, elapsed_ms: Option<u64>) {
+        self.0.observe_attempt_elapsed_ms(elapsed_ms);
+    }
     fn check(&mut self, unit: &LongWorkUnit) -> Result<(), &'static str> {
         self.0.check(unit)
     }
@@ -118,6 +140,7 @@ struct Route {
     definition: String,
     sighted: Option<SessionProcess>,
     polls: u32,
+    attempt_origin_ms: Option<u64>,
 }
 
 impl LongSessionDriver for Route {
@@ -137,8 +160,13 @@ impl LongSessionDriver for Route {
     fn poll(&mut self) -> LongProgress {
         self.polls += 1;
         if self.polls < 2 {
+            self.attempt_origin_ms = Some(ATTEMPT_MONOTONIC_MS.get());
             return LongProgress::Running;
         }
+        // The synthetic 20-minute route is expressed on the host's attempt clock.
+        ATTEMPT_MONOTONIC_MS.with(|elapsed| {
+            elapsed.set(self.attempt_origin_ms.unwrap_or(elapsed.get()) + 1_200_000)
+        });
         // The record names the process the host sighted on this very attempt.
         let mut record = session(&self.definition);
         if let Some(process) = self.sighted {
@@ -152,28 +180,52 @@ impl LongSessionDriver for Route {
 }
 
 fn session(definition: &str) -> LongSessionRecord {
-    LongSessionRecord {
+    let mut record = LongSessionRecord {
         unit_id: "save-a-route-1".into(),
         definition_sha256: definition.into(),
         started_unix: 5_000,
         ended_unix: 5_000 + 1200,
+        measurement_started_ms: 0,
+        measurement_ended_ms: 1_200_000,
+        settlement_started_ms: Some(1_200_000),
+        settled_at_ms: Some(1_200_000),
         process: SessionProcess {
             pid: game().pid,
             start_ticks: game().start_ticks,
             uid: game().uid,
         },
-        phases: vec![Phase {
-            name: "route".into(),
-            started_unix: 5_000,
-            ended_unix: 6_200,
-            observed_ms: [(5_000) * 1_000, (6_200) * 1_000],
-        }],
+        phases: vec![
+            Phase {
+                name: "loading".into(),
+                started_unix: 5_000,
+                ended_unix: 5_120,
+                observed_ms: [0, 120_000],
+            },
+            Phase {
+                name: "travel".into(),
+                started_unix: 5_120,
+                ended_unix: 5_720,
+                observed_ms: [120_000, 720_000],
+            },
+            Phase {
+                name: "combat".into(),
+                started_unix: 5_720,
+                ended_unix: 6_200,
+                observed_ms: [720_000, 1_200_000],
+            },
+        ],
         max_poll_gap_seconds: Some(1),
-        input: Some(crate::autotune::research::long_receipt::fixture_input(1)),
+        input: Some(crate::autotune::research::long_receipt::fixture_input(3)),
         settled: true,
         runtime: None,
         scene: None,
-    }
+    };
+    record.input.as_mut().unwrap().acknowledged_at_ms = record
+        .phases
+        .iter()
+        .map(|phase| phase.observed_ms[0] + 1_000)
+        .collect();
+    record
 }
 
 type Shared = crate::autotune::research::action_gate::SharedActionGate;
@@ -196,6 +248,7 @@ fn build(
         definition: definition.to_owned(),
         sighted: None,
         polls: 0,
+        attempt_origin_ms: None,
     })
 }
 
@@ -208,6 +261,20 @@ fn build_with<D: LongSessionDriver + Send + 'static>(
     Shared,
     ResearchIntentV1,
 ) {
+    build_with_clock(driver, None)
+}
+
+fn build_with_clock<D: LongSessionDriver + Send + 'static>(
+    driver: D,
+    monotonic_clock: Option<Box<dyn FnMut() -> Option<u64> + Send>>,
+) -> (
+    tempfile::TempDir,
+    DriverStudyAttempts,
+    ChildStudy,
+    Shared,
+    ResearchIntentV1,
+) {
+    ATTEMPT_MONOTONIC_MS.set(0);
     let root = tempfile::tempdir().unwrap();
     std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut parent = parent();
@@ -244,6 +311,9 @@ fn build_with<D: LongSessionDriver + Send + 'static>(
                         n.min(1)
                     })
         }))
+        .with_clock_bracket_sampler(Box::new(|| {
+            Some(clock_fixtures::action_gate_bracket(ACTED_AT.get(), 300))
+        }))
         .with_state_probe(Box::new(|pid| {
             if STAND_INS.with(|stand_ins| !stand_ins.borrow().is_empty()) {
                 return crate::autotune::research::action_gate::procfs_state(pid);
@@ -265,7 +335,9 @@ fn build_with<D: LongSessionDriver + Send + 'static>(
     let mut inner = Host::finishing();
     inner.processes = (0..64).map(attempt_process).collect();
     inner.schedule_out = Some(Default::default());
-    let host = LongAttemptHost::new(inner, driver);
+    let host = LongAttemptHost::new(inner, driver).with_monotonic_clock(
+        monotonic_clock.unwrap_or_else(|| Box::new(|| Some(ATTEMPT_MONOTONIC_MS.get()))),
+    );
     RIG.with(|rig| {
         *rig.borrow_mut() = Some((
             sighted,
@@ -339,9 +411,21 @@ fn run_acting(
                     experiment_id: stutter_core::ids::ExperimentId::new(format!("exp-{pid:?}")),
                     action: Some(ResearchAction::CpuAffinityProfile),
                     pid: Some(pid),
-                    measurement: Some((0, u64::MAX)),
+                    measurement: Some((ACTED_AT.get() + 10, ACTED_AT.get() + 290)),
                 }],
             );
+            for _ in 0..2 {
+                gate.observe_holdings(
+                    true,
+                    0,
+                    vec![Holding {
+                        experiment_id: stutter_core::ids::ExperimentId::new(format!("exp-{pid:?}")),
+                        action: Some(ResearchAction::CpuAffinityProfile),
+                        pid: Some(pid),
+                        measurement: Some((ACTED_AT.get() + 10, ACTED_AT.get() + 290)),
+                    }],
+                );
+            }
             tokens.store(0, std::sync::atomic::Ordering::SeqCst);
             crate::autotune::research::evidence_producers::report_controller_end(
                 &mut gate,
@@ -427,7 +511,14 @@ fn a_long_action_study_qualifies_on_its_session_record_and_the_gates_proven_rest
         }
     }
     // The session record stands in for the native result everywhere the judgement looks.
-    assert!(outcome.raw_verified && outcome.runtime_matched && outcome.context_consistent);
+    assert!(
+        outcome.raw_verified && outcome.runtime_matched && outcome.context_consistent,
+        "raw={}, runtime={}, context={}, failures={:?}",
+        outcome.raw_verified,
+        outcome.runtime_matched,
+        outcome.context_consistent,
+        outcome.failures
+    );
     assert_eq!(outcome.stage_evidence, Some(true));
     assert_eq!(
         outcome.conformance,
@@ -456,169 +547,6 @@ fn a_long_action_study_qualifies_on_its_session_record_and_the_gates_proven_rest
     assert!(raw && runtime, "the sealed session verifies offline");
 }
 
-#[test]
-fn a_session_that_played_another_unit_cannot_qualify_the_study() {
-    let (_root, mut runner, study, gate, _parent) = build(&"b".repeat(64));
-    let outcome = run_acting(&mut runner, &study, &gate);
-    assert_ne!(
-        judge(&study, &outcome).result,
-        StudyResult::Qualified,
-        "a record for another unit fails the attempt"
-    );
-}
-
-/// Sends nothing anywhere: counts the phases the route entered.
-struct CountingInput(std::sync::Arc<std::sync::atomic::AtomicU32>);
-
-impl crate::autotune::research::route_driver::RouteInput for CountingInput {
-    fn receipt(
-        &self,
-    ) -> Result<Option<crate::autotune::research::long_receipt::InputReceipt>, &'static str> {
-        Ok(Some(
-            crate::autotune::research::long_receipt::fixture_input(1),
-        ))
-    }
-    fn available(&self) -> bool {
-        true
-    }
-    fn begin_phase(&mut self, _: &str) -> Result<(), &'static str> {
-        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(())
-    }
-    fn stop(&mut self) {}
-}
-
-#[test]
-fn the_real_route_driver_plays_the_unit_through_the_host_and_the_study_qualifies() {
-    use crate::autotune::research::route_driver::{RouteDriver, RouteStep};
-    FIXED_SESSIONS.set(false);
-    let phases = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
-    // Time moves 2 s per look at the clock, the most the driver allows between polls.
-    let mut now = 5_000u64;
-    let route = [("loading", 120), ("travel", 600), ("combat", 480)]
-        .into_iter()
-        .map(|(phase, seconds)| RouteStep {
-            phase: phase.into(),
-            seconds,
-        })
-        .collect();
-    let driver = RouteDriver::new(
-        CountingInput(phases.clone()),
-        route,
-        Box::new(move || {
-            now += 2;
-            ACTED_AT.set(now);
-            now
-        }),
-    )
-    .with_millis(Box::new(|| ACTED_AT.get() * 1_000));
-    let (root, mut runner, study, gate, parent) = build_with(driver);
-    let outcome = run_acting(&mut runner, &study, &gate);
-    assert!(outcome.raw_verified && outcome.runtime_matched);
-    assert_eq!(outcome.stage_evidence, Some(true));
-    let run = judge(&study, &outcome);
-    assert_eq!(
-        (run.result, run.reason),
-        (StudyResult::Unqualified, "ActionMetricUnavailable")
-    );
-    // Every attempt played all three phases of the route.
-    assert_eq!(
-        phases.load(std::sync::atomic::Ordering::SeqCst),
-        3 * outcome.completed
-    );
-    // The sealed records verify offline against the intent's authorized unit.
-    let dir =
-        std::fs::File::open(root.path().join("studies").join(&study.study_sha256[..16])).unwrap();
-    let (raw, _, runtime) = crate::autotune::research::child_verify::verify_child(
-        &dir,
-        &study.study_sha256[..16],
-        crate::syscall::geteuid(),
-        &parent,
-        &|_| std::path::PathBuf::from("/nonexistent"),
-    )
-    .unwrap();
-    assert!(raw && runtime);
-}
-
-/// An action study during which the controller never applies the action is a justified abstention, not a
-/// qualified action and not a failure: its own record replays, and the gates need the control beside it.
-#[test]
-fn a_study_in_which_the_action_was_never_applied_is_a_replayable_justified_abstention() {
-    use crate::autotune::research::{
-        child_judgement::verify_qualification, child_ledger::Disposition,
-    };
-    let (root, mut runner, study, _gate, parent) = build(&unit().definition_sha256);
-    assert_eq!(runner.poll(&study, 100).unwrap(), None);
-    // The planner's own sealed observation: it watched every attempt and never proposed the action.
-    let study_path = root.path().join("studies").join(&study.study_sha256[..16]);
-    let attempts: Vec<_> = (0..8u32)
-        .map(|slot| {
-            let process = attempt_process(slot);
-            serde_json::json!({
-                "slot": slot,
-                "process": { "pid": process.pid, "start_ticks": process.start_ticks, "uid": process.uid },
-                "start_unix": 5_010, "end_unix": 6_190,
-                "evaluations": 600, "candidates": 0, "lost": 0, "source_quality": "direct",
-            })
-        })
-        .collect();
-    let planner = study_path.join(crate::autotune::research::planner_observation::FILE);
-    std::fs::write(
-        &planner,
-        serde_json::to_vec(&serde_json::json!({
-            "schema": 1, "action": "CpuAffinityProfile", "attempts": attempts,
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    std::fs::set_permissions(&planner, std::fs::Permissions::from_mode(0o600)).unwrap();
-    // The raw windows the observation is checked against.
-    let raw: Vec<_> = (0..8u32)
-        .map(|slot| {
-            let process = attempt_process(slot);
-            super::latency_fixtures::raw_planner_window(
-                (process.pid, process.start_ticks, process.uid),
-                slot,
-                5_010,
-                6_190,
-            )
-        })
-        .collect();
-    crate::autotune::research::resident_observer::archive::rewrite_for_test(
-        &study_path,
-        crate::autotune::research::resident_observer::WINDOWS_FILE,
-        &raw,
-    );
-    // No `act`: the controller saw nothing to do for the whole study.
-    let outcome = run_to_end(&mut runner, &study);
-    assert_eq!(outcome.stage_evidence, Some(false));
-    assert!(outcome.action_not_indicated);
-    let run = judge(&study, &outcome);
-    assert_eq!(
-        (run.result, run.reason),
-        (StudyResult::Unqualified, "ActionNotIndicated")
-    );
-    let path = root.path().join("studies").join(&study.study_sha256[..16]);
-    let dir = std::fs::File::open(&path).unwrap();
-    let report: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(path.join("report.json")).unwrap()).unwrap();
-    let disposition = Disposition {
-        study_sha256: study.study_sha256.clone(),
-        profile: study.profile,
-        stage: study.stage,
-        result: Some(StudyResult::Unqualified),
-        reason: "ActionNotIndicated".into(),
-    };
-    let uid = crate::syscall::geteuid();
-    let check = |disposition: &Disposition| {
-        verify_qualification(&dir, uid, &parent, disposition, &report, true, true)
-    };
-    check(&disposition).unwrap();
-    // Receipts beside a claimed abstention mean an action was applied: the claim is contradicted.
-    std::fs::write(path.join("action-receipts.json"), b"[]").unwrap();
-    assert!(check(&disposition).is_err());
-}
-
 /// A long session's sealed placeholder FPS is never analysed as a measurement.
 #[test]
 fn a_long_action_study_reports_no_numeric_result_from_its_placeholder_fps() {
@@ -635,6 +563,8 @@ fn a_long_action_study_reports_no_numeric_result_from_its_placeholder_fps() {
     assert!(result["numeric_verdict"].is_null() && result["mean_effect_percent"].is_null());
 }
 
+#[path = "driver_attempts_long_clock_fixtures.rs"]
+mod clock_fixtures;
 #[path = "driver_attempts_composed_tests.rs"]
 mod composed;
 #[path = "driver_attempts_long_qualified_tests.rs"]
@@ -642,6 +572,8 @@ mod qualified;
 
 #[path = "driver_attempts_long_replay_tests.rs"]
 mod replay;
+#[path = "driver_attempts_long_route_tests.rs"]
+mod route_tests;
 
 /// The normal controller applying the action once on `process` and restoring it, as the gate observes it: permitted
 /// at the attempt's own second, shown held at the next, restored 300 s after that (the gate's clock steps that far).
@@ -666,9 +598,24 @@ fn act_once(gate: &Shared, process: ChildTarget) {
                 )),
                 action: Some(ResearchAction::CpuAffinityProfile),
                 pid: Some(process.pid),
-                measurement: Some((0, u64::MAX)),
+                measurement: Some((ACTED_AT.get() + 10, ACTED_AT.get() + 290)),
             }],
         );
+        for _ in 0..2 {
+            gate.observe_holdings(
+                true,
+                0,
+                vec![Holding {
+                    experiment_id: stutter_core::ids::ExperimentId::new(format!(
+                        "exp-{:?}",
+                        process.pid
+                    )),
+                    action: Some(ResearchAction::CpuAffinityProfile),
+                    pid: Some(process.pid),
+                    measurement: Some((ACTED_AT.get() + 10, ACTED_AT.get() + 290)),
+                }],
+            );
+        }
         tokens.store(0, std::sync::atomic::Ordering::SeqCst);
         crate::autotune::research::evidence_producers::report_controller_end(
             &mut gate,
@@ -677,3 +624,9 @@ fn act_once(gate: &Shared, process: ChildTarget) {
         gate.observe_runtime(false, 0);
     }
 }
+
+#[path = "driver_attempts_long_session_identity_tests.rs"]
+mod session_identity_tests;
+
+#[path = "driver_attempts_long_abstention_tests.rs"]
+mod abstention_tests;

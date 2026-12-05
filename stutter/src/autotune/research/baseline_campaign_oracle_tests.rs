@@ -289,6 +289,48 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
         verified.children
     );
     assert!(verified.actions_restored(&dispositions));
+    let campaign_dir = std::fs::read_link(format!(
+        "/proc/self/fd/{}",
+        std::os::fd::AsRawFd::as_raw_fd(&run_of.campaign)
+    ))
+    .unwrap();
+    let frozen_obligations: crate::autotune::research::fault_matrix::ObligationPlanV1 =
+        serde_json::from_slice(
+            &std::fs::read(campaign_dir.join("child-studies/fault-obligations.json")).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        frozen_obligations,
+        crate::autotune::research::fault_matrix::ObligationPlanV1::for_intent(&run_of.parent)
+            .unwrap(),
+        "the interrupted composed campaign retains its intent-derived G6 schedule"
+    );
+    assert_eq!(frozen_obligations.obligations.len(), 10);
+    for class in crate::autotune::research::fault_matrix::DESTRUCTIVE_CLASSES {
+        assert_eq!(
+            frozen_obligations
+                .obligations
+                .iter()
+                .find(|obligation| obligation.case_id == class)
+                .unwrap()
+                .disposition,
+            crate::autotune::research::fault_matrix::ObligationDisposition::FixtureOnly
+        );
+    }
+    for class in [
+        "launch_cancellation_bounded",
+        "focus_interruption_cancels_and_restores",
+    ] {
+        assert_eq!(
+            frozen_obligations
+                .obligations
+                .iter()
+                .find(|obligation| obligation.case_id == class)
+                .unwrap()
+                .disposition,
+            crate::autotune::research::fault_matrix::ObligationDisposition::BlockedNoComparableLongWorkUnit
+        );
+    }
     // The campaign's own raw fixture observations go through the real gate evaluator. Nothing physical was supplied, so no
     // gate that stands on physical evidence is accepted, and the gates that stand on the children' own verified evidence are
     // not blocked by them.
@@ -354,11 +396,6 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
     }
     // Negative variants of the same campaign: a forged case row, an understated spend and a missing spend record are each
     // found by the independent replay, none of them accepted as the campaign it was.
-    let campaign_dir = std::fs::read_link(format!(
-        "/proc/self/fd/{}",
-        std::os::fd::AsRawFd::as_raw_fd(&run_of.campaign)
-    ))
-    .unwrap();
     let studies = campaign_dir.join("studies");
     let case_file = std::fs::read_dir(&studies)
         .unwrap()

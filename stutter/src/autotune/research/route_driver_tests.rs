@@ -23,15 +23,29 @@ struct Recording {
 }
 
 impl RouteInput for Recording {
+    fn helper_sha256(&self) -> Result<Option<String>, &'static str> {
+        Ok(Some("e".repeat(64)))
+    }
+
     fn receipt(
         &self,
     ) -> Result<Option<crate::autotune::research::long_receipt::InputReceipt>, &'static str> {
+        let names = self.sent.lock().unwrap().phases.clone();
         Ok(Some(
-            crate::autotune::research::long_receipt::fixture_input(1),
+            crate::autotune::research::long_receipt::fixture_input_for(&names),
         ))
     }
     fn available(&self) -> bool {
         self.available
+    }
+    fn script_sha256(&self) -> String {
+        crate::autotune::research::long_receipt::fixture_input_for(
+            &route()
+                .iter()
+                .map(|step| step.phase.clone())
+                .collect::<Vec<_>>(),
+        )
+        .script_sha256
     }
     fn phase_delivered(&self) -> bool {
         !self.owes
@@ -62,14 +76,42 @@ fn unit() -> LongWorkUnit {
     LongWorkUnit {
         id: "save-a-route-1".into(),
         duration_seconds: 1200,
-        definition_sha256: definition(),
+        definition_sha256: definition_with_helper(),
+        route_sha256: super::super::route_driver::schedule_sha256_of(&route()),
+        script_sha256: crate::autotune::research::long_receipt::fixture_input_for(
+            &route()
+                .iter()
+                .map(|step| step.phase.clone())
+                .collect::<Vec<_>>(),
+        )
+        .script_sha256,
+        helper_sha256: Some("e".repeat(64)),
+        destination_sha256: None,
         scene: None,
     }
 }
 
 /// The definition of `route()` played by a scriptless input.
 fn definition() -> String {
-    definition_sha256_of(&route(), "")
+    let script_sha256 = crate::autotune::research::long_receipt::fixture_input_for(
+        &route()
+            .iter()
+            .map(|step| step.phase.clone())
+            .collect::<Vec<_>>(),
+    )
+    .script_sha256;
+    definition_sha256_of(&route(), &script_sha256)
+}
+
+fn definition_with_helper() -> String {
+    let base = definition();
+    stutter_core::hash::sha256_hex(
+        format!(
+            "stutter-long-helper-v1\nbase:{base}\nhelper:{}\n",
+            "e".repeat(64)
+        )
+        .as_bytes(),
+    )
 }
 
 fn route() -> Vec<RouteStep> {
@@ -119,6 +161,7 @@ fn the_route_is_played_phase_by_phase_on_the_clock_and_the_record_is_what_happen
     // Nothing starts until the host has attested the game process.
     assert_eq!(driver.poll(), LongProgress::Running);
     assert!(sent.lock().unwrap().phases.is_empty());
+    driver.observe_attempt_elapsed_ms(Some(7_000));
     driver.observe_process(Some(process()));
     assert_eq!(driver.poll(), LongProgress::Running);
     assert_eq!(sent.lock().unwrap().phases, ["loading"]);
@@ -127,6 +170,7 @@ fn the_route_is_played_phase_by_phase_on_the_clock_and_the_record_is_what_happen
     while at < 10_130 {
         at += 2;
         clock.store(at, Ordering::SeqCst);
+        driver.observe_attempt_elapsed_ms(Some(7_000 + (at - 10_000) * 1_000));
         assert_eq!(driver.poll(), LongProgress::Running);
     }
     assert_eq!(sent.lock().unwrap().phases, ["loading", "travel"]);
@@ -134,6 +178,7 @@ fn the_route_is_played_phase_by_phase_on_the_clock_and_the_record_is_what_happen
     let record = loop {
         at += 2;
         clock.store(at, Ordering::SeqCst);
+        driver.observe_attempt_elapsed_ms(Some(7_000 + (at - 10_000) * 1_000));
         match driver.poll() {
             LongProgress::Running => {}
             LongProgress::Completed(record) => break record,
@@ -155,10 +200,23 @@ fn the_route_is_played_phase_by_phase_on_the_clock_and_the_record_is_what_happen
         ]
     );
     assert_eq!(record.process, process());
+    assert_eq!(
+        record
+            .phases
+            .iter()
+            .map(|phase| phase.observed_ms)
+            .collect::<Vec<_>>(),
+        [[7_000, 127_000], [127_000, 727_000], [727_000, 1_207_000]],
+        "phase observation windows retain launch-relative loading time"
+    );
     assert!(
         !record.settled,
         "settlement is the host's to attest, never the driver's"
     );
+    assert_eq!(record.measurement_started_ms, 7_000);
+    assert_eq!(record.measurement_ended_ms, 1_207_000);
+    assert_eq!(record.settlement_started_ms, Some(1_207_000));
+    assert_eq!(record.settled_at_ms, None);
     assert_eq!(
         sent.lock().unwrap().stops,
         1,
@@ -167,6 +225,13 @@ fn the_route_is_played_phase_by_phase_on_the_clock_and_the_record_is_what_happen
     // Once the host attests settlement, the record is exactly what the verifier accepts.
     let mut attested = *record;
     attested.settled = true;
+    attested.settlement_started_ms = Some(attested.measurement_ended_ms);
+    attested.settled_at_ms = Some(attested.measurement_ended_ms + 1_000);
+    attested.input.as_mut().unwrap().acknowledged_at_ms = attested
+        .phases
+        .iter()
+        .map(|phase| phase.observed_ms[0] + 1_000)
+        .collect();
     assert_eq!(verify(&attested, &unit(), 1800), Ok(()));
 }
 
@@ -277,6 +342,19 @@ fn a_silence_longer_than_the_poll_bound_fails_the_session_instead_of_crediting_i
 
 struct StuckKey;
 impl RouteInput for StuckKey {
+    fn helper_sha256(&self) -> Result<Option<String>, &'static str> {
+        Ok(Some("e".repeat(64)))
+    }
+
+    fn script_sha256(&self) -> String {
+        crate::autotune::research::long_receipt::fixture_input_for(
+            &route()
+                .iter()
+                .map(|step| step.phase.clone())
+                .collect::<Vec<_>>(),
+        )
+        .script_sha256
+    }
     fn available(&self) -> bool {
         true
     }
@@ -322,8 +400,27 @@ fn a_unit_naming_another_definition_than_the_route_and_its_script_never_starts()
     let mut other = unit();
     other.definition_sha256 = "f".repeat(64);
     assert_eq!(driver.start(&other), Err("BlockedRouteDoesNotMatchTheUnit"));
-    assert_eq!(driver.definition_sha256(), definition());
+    assert_eq!(driver.definition_sha256(), definition_with_helper());
     driver.start(&unit()).unwrap();
+}
+
+#[test]
+fn a_unit_with_a_different_phase_or_script_digest_never_starts() {
+    let (mut schedule_driver, _, _) = driver(true);
+    let mut schedule = unit();
+    schedule.route_sha256 = "f".repeat(64);
+    assert_eq!(
+        schedule_driver.start(&schedule),
+        Err("BlockedRouteDoesNotMatchTheUnit")
+    );
+
+    let (mut script_driver, _, _) = driver(true);
+    let mut script = unit();
+    script.script_sha256 = "f".repeat(64);
+    assert_eq!(
+        script_driver.start(&script),
+        Err("BlockedRouteDoesNotMatchTheUnit")
+    );
 }
 
 /// A phase gets its remaining due steps before the next one begins, and a clock that steps backwards fails the session.

@@ -31,8 +31,10 @@ pub struct LongAttemptHost<H: AttemptHost, D: LongSessionDriver> {
     scene: Option<Box<dyn SceneProvider>>,
     scene_seen: Vec<SceneObservation>,
     /// The scene was lost, drifted, went silent or overflowed in this session: nothing is admitted again until the next launch.
-    scene_gone: bool,
-    began: Option<std::time::Instant>,
+    scene_failure: Option<&'static str>,
+    /// One monotonic clock shared by the scene witness and route driver.
+    monotonic_ms: Box<dyn FnMut() -> Option<u64> + Send>,
+    began: Option<u64>,
 }
 
 /// What the attempt reports once its game is proven gone.
@@ -40,7 +42,7 @@ enum Outcome {
     Fail(FailureClass, String),
     Done {
         record: Box<LongSessionRecord>,
-        unit: LongWorkUnit,
+        unit: Box<LongWorkUnit>,
         window: u32,
         index: u32,
     },
@@ -55,7 +57,12 @@ impl<H: AttemptHost, D: LongSessionDriver> LongAttemptHost<H, D> {
             settling: None,
             scene: None,
             scene_seen: Vec::new(),
-            scene_gone: false,
+            scene_failure: None,
+            monotonic_ms: Box::new(|| {
+                crate::syscall::clock_gettime_ns(libc::CLOCK_MONOTONIC)
+                    .ok()
+                    .map(|ns| ns / 1_000_000)
+            }),
             began: None,
         }
     }
@@ -66,6 +73,20 @@ impl<H: AttemptHost, D: LongSessionDriver> LongAttemptHost<H, D> {
         self
     }
 
+    #[cfg(test)]
+    pub(super) fn with_monotonic_clock(
+        mut self,
+        clock: Box<dyn FnMut() -> Option<u64> + Send>,
+    ) -> Self {
+        self.monotonic_ms = clock;
+        self
+    }
+
+    fn elapsed_ms(&mut self) -> Option<u64> {
+        let origin = self.began?;
+        (self.monotonic_ms)()?.checked_sub(origin)
+    }
+
     /// One look at the scene while the session runs: what the provider sees is kept raw, and a loss, a change of scene or
     /// a scene that never loaded in time stops the session instead of letting it be measured.
     fn watch_scene(
@@ -73,31 +94,27 @@ impl<H: AttemptHost, D: LongSessionDriver> LongAttemptHost<H, D> {
         unit: &LongWorkUnit,
         process: Option<SessionProcess>,
     ) -> Option<&'static str> {
-        let (Some(contract), Some(provider), Some(process), Some(began)) = (
-            unit.scene.as_ref(),
-            self.scene.as_mut(),
-            process,
-            self.began,
-        ) else {
-            return None;
+        let contract = unit.scene.as_ref()?;
+        let Some(now_ms) = self.elapsed_ms() else {
+            return Some("LongSessionClockUnavailable");
         };
-        let now_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let Some(provider) = self.scene.as_mut() else {
+            return Some("LongSceneNeverWitnessed");
+        };
+        let Some(process) = process else {
+            if !self.scene_seen.is_empty() {
+                return Some("LongSceneWrongTarget");
+            }
+            return (now_ms > u64::from(contract.load_deadline_seconds) * 1_000)
+                .then_some("LongSceneLoadTimeout");
+        };
         let room = super::scene_witness::MAX_OBSERVATIONS.saturating_sub(self.scene_seen.len());
         let seen = provider.observe(process, now_ms);
-        // More than the receipt can keep is a failure to witness, never a silent drop of what came after.
         if seen.len() > room {
             return Some("LongSceneObservationsOverflow");
         }
         self.scene_seen.extend(seen);
-        super::scene_witness::departed(contract, &self.scene_seen)
-            .or_else(|| {
-                super::scene_witness::load_overdue(contract, &self.scene_seen, now_ms)
-                    .then_some("LongSceneLoadTimeout")
-            })
-            .or_else(|| {
-                super::scene_witness::silent_overdue(contract, &self.scene_seen, now_ms)
-                    .then_some("LongSceneWitnessSilent")
-            })
+        super::scene_witness::validate_prefix(contract, &self.scene_seen, process, now_ms).err()
     }
 
     /// An attempt of a child study on the long profile: it carries the authorized unit and runs under
@@ -153,6 +170,13 @@ impl<H: AttemptHost, D: LongSessionDriver> LongAttemptHost<H, D> {
                 // Only a proven settlement lets the host attest the record as settled before it is verified.
                 let mut record = record;
                 record.settled = true;
+                let Some(settled_at_ms) = self.elapsed_ms() else {
+                    return Progress::Failed {
+                        class: FailureClass::Integrity,
+                        code: "LongSessionClockUnavailable".into(),
+                    };
+                };
+                record.settled_at_ms = Some(settled_at_ms);
                 if let Err(code) = verify(&record, &unit, window) {
                     return Progress::Failed {
                         class: FailureClass::Integrity,
@@ -214,24 +238,39 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
         self.inner.game_process()
     }
     fn scene_admits(&mut self) -> bool {
-        if self.scene_gone {
+        if self.scene_failure.is_some() || self.settling.is_some() {
             return false;
         }
         let Some(contract) = self
             .session
             .as_ref()
-            .and_then(|(unit, _)| unit.scene.as_ref())
+            .and_then(|(unit, _)| unit.scene.clone())
         else {
             return self.inner.scene_admits();
         };
-        let loaded = self
-            .scene_seen
-            .iter()
-            .any(|seen| matches!(seen.event, super::scene_witness::SceneEvent::Loaded { .. }));
-        loaded
-            && self.settling.is_none()
-            && super::scene_witness::departed(contract, &self.scene_seen).is_none()
-            && self.inner.scene_admits()
+        let Some(now_ms) = self.elapsed_ms() else {
+            self.scene_failure = Some("LongSessionClockUnavailable");
+            return false;
+        };
+        let Some(target) = self.inner.game_process() else {
+            if !self.scene_seen.is_empty() {
+                self.scene_failure = Some("LongSceneWrongTarget");
+            }
+            return false;
+        };
+        let process = SessionProcess {
+            pid: target.pid,
+            start_ticks: target.start_ticks,
+            uid: target.uid,
+        };
+        match super::scene_witness::validate_prefix(&contract, &self.scene_seen, process, now_ms) {
+            Ok(Some(_)) => self.inner.scene_admits(),
+            Ok(None) => false,
+            Err(code) => {
+                self.scene_failure = Some(code);
+                false
+            }
+        }
     }
     fn safe_window(&mut self) -> bool {
         self.inner.safe_window()
@@ -266,13 +305,30 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
                 class: FailureClass::Environment,
                 code,
             })?;
+            self.driver
+                .bind_attempt(slot, unit)
+                .map_err(|code| LaunchFailure {
+                    class: FailureClass::Environment,
+                    code,
+                })?;
             // Whatever the game is launched into must be up before it is.
             self.driver.prepare().map_err(|code| LaunchFailure {
                 class: FailureClass::Environment,
                 code,
             })?;
         }
+        let attempt_origin = if long.is_some() {
+            Some((self.monotonic_ms)().ok_or(LaunchFailure {
+                class: FailureClass::Environment,
+                code: "LongSessionClockUnavailable",
+            })?)
+        } else {
+            None
+        };
         self.inner.launch(slot, context)?;
+        self.scene_seen.clear();
+        self.scene_failure = None;
+        self.began = attempt_origin;
         if let Some((unit, window)) = long {
             if let Err(code) = self.driver.start(&unit) {
                 // The game was launched. The refusal is reported at once and the driver's failure path stops the game
@@ -285,9 +341,6 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
                 .into());
             }
             self.session = Some((unit, window));
-            self.scene_seen.clear();
-            self.scene_gone = false;
-            self.began = Some(std::time::Instant::now());
         }
         Ok(())
     }
@@ -311,11 +364,57 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
             start_ticks: target.start_ticks,
             uid: target.uid,
         });
-        self.driver.observe_process(sighted);
-        if let Some(code) = self.watch_scene(&unit, sighted) {
-            self.scene_gone = true;
-            return self.begin_settling(Outcome::Fail(FailureClass::Incompatible, code.into()));
+        let Some(attempt_elapsed_ms) = self.elapsed_ms() else {
+            return self.begin_settling(Outcome::Fail(
+                FailureClass::Integrity,
+                "LongSessionClockUnavailable".into(),
+            ));
+        };
+        self.driver
+            .observe_attempt_elapsed_ms(Some(attempt_elapsed_ms));
+        if let Some(code) = self
+            .scene_failure
+            .or_else(|| self.watch_scene(&unit, sighted))
+        {
+            self.scene_failure = Some(code);
+            let class = match code {
+                "LongSceneWrongTarget"
+                | "LongSceneObservationsReordered"
+                | "LongSceneObservationOutsideSession"
+                | "LongSceneObservationsOverflow" => FailureClass::Integrity,
+                _ => FailureClass::Incompatible,
+            };
+            return self.begin_settling(Outcome::Fail(class, code.into()));
         }
+        // A scene-bound route is gameplay measurement, not loading/setup. Do not let the route driver
+        // start its duration or send input until the provider has confirmed this exact scene for this
+        // exact process. Both clocks still use the same pre-launch attempt origin, so the receipt can
+        // retain the setup/loading interval without counting it as route exposure.
+        let route_process = if let Some(contract) = unit.scene.as_ref() {
+            let loaded = match (sighted, self.elapsed_ms()) {
+                (Some(process), Some(now_ms)) => super::scene_witness::validate_prefix(
+                    contract,
+                    &self.scene_seen,
+                    process,
+                    now_ms,
+                )
+                .map(|witness| witness.is_some()),
+                (None, _) => Ok(false),
+                (_, None) => Err("LongSessionClockUnavailable"),
+            };
+            match loaded {
+                Ok(true) => sighted,
+                Ok(false) => None,
+                Err(code) => {
+                    self.scene_failure = Some(code);
+                    return self
+                        .begin_settling(Outcome::Fail(FailureClass::Integrity, code.into()));
+                }
+            }
+        } else {
+            sighted
+        };
+        self.driver.observe_process(route_process);
         match self.driver.poll() {
             LongProgress::Running => Progress::Running,
             LongProgress::Failed(code) => {
@@ -348,7 +447,7 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
                 // A driver cannot know the game is gone: the host stops both halves before it attests the record.
                 self.begin_settling(Outcome::Done {
                     record,
-                    unit,
+                    unit: Box::new(unit),
                     window,
                     index,
                 })

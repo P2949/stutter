@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 
 #[path = "final_bundle_feature.rs"]
 mod feature;
+#[path = "final_bundle_redacted_summary.rs"]
+mod redacted_summary;
 #[path = "final_bundle_store.rs"]
 mod store;
 pub use store::write_reporting;
@@ -51,6 +53,23 @@ fn long_action<'a>(all: &[&'a Value]) -> Vec<&'a Value> {
         .collect()
 }
 
+/// A report-safe summary of a planned study. The child report carries the sealed detail; these duplicated indexes keep
+/// only fixed identity, stage/result codes and a generic indication that a reason was recorded.
+fn study_summaries(group: &[&Value]) -> Vec<Value> {
+    group
+        .iter()
+        .map(|study| {
+            json!({
+                "study_sha256": study.get("study_sha256"),
+                "profile": study.get("profile"),
+                "stage": stage_of(study),
+                "result": result_of(study),
+                "reason": study.get("reason").filter(|reason| !reason.is_null()).map(|_| "EvidenceUnavailable"),
+            })
+        })
+        .collect()
+}
+
 fn status_of(group: &[&Value]) -> &'static str {
     if group.is_empty() {
         "NotPlanned"
@@ -66,22 +85,6 @@ fn status_of(group: &[&Value]) -> &'static str {
 /// The recorded integration coverage (every integration, with its own dispositions and evidence
 /// files), embedded from the repository so the matrix cannot drift from the ledger it cites.
 const COVERAGE: &str = include_str!("../../../../docs/integration-coverage.json");
-
-/// Each (source, factor) cell with what can honestly be said of it: not applicable, unavailable, not
-/// observable, or a control that exists but is not functionally proven. Never "proven": no factor has
-/// a functional receipt.
-fn feature_dispositions() -> Vec<Value> {
-    super::features::feature_dispositions()
-        .into_iter()
-        .map(|(source, factor, disposition)| {
-            json!({
-                "source": format!("{source:?}"),
-                "factor": format!("{factor:?}"),
-                "disposition": disposition,
-            })
-        })
-        .collect()
-}
 
 fn integration_matrix() -> Value {
     let Ok(coverage) = serde_json::from_str::<Value>(COVERAGE) else {
@@ -322,6 +325,11 @@ fn child_rows(response: &Value, with_report: bool) -> Vec<Value> {
                 .iter()
                 .map(|child| {
                     let name = child.get("study").and_then(Value::as_str).unwrap_or("");
+                    let problem = child
+                        .get("problem")
+                        .filter(|problem| !problem.is_null())
+                        .map(|_| Value::String("EvidenceUnavailable".into()))
+                        .unwrap_or(Value::Null);
                     let study = planned.iter().find(|study| {
                         study
                             .get("study_sha256")
@@ -335,7 +343,7 @@ fn child_rows(response: &Value, with_report: bool) -> Vec<Value> {
                         "study_result": study.map(|study| result_of(study)),
                         "reconstruction": child.get("reconstruction"),
                         "raw_files_verified": child.get("raw_files_verified"),
-                        "problem": child.get("problem"),
+                        "problem": problem,
                         "action_receipts": child.get("action_receipts"),
                         "action_latency_result": child.get("action_latency_result"),
                         "prefix_cohort": child.get("prefix_cohort"),
@@ -362,19 +370,12 @@ pub fn build(report: &Value, response: &Value) -> Vec<(&'static str, Vec<u8>)> {
     let verdict = response.get("verdict").cloned().unwrap_or(Value::Null);
     let all = studies(response);
     let long = long_action(&all);
-    let blocked: Vec<_> = all
-        .iter()
-        .filter(|study| result_of(study) != "qualified")
-        .map(|study| {
-            json!({
-                "study_sha256": study.get("study_sha256"),
-                "profile": study.get("profile"),
-                "stage": stage_of(study),
-                "result": result_of(study),
-                "reason": study.get("reason"),
-            })
-        })
-        .collect();
+    let blocked: Vec<_> = study_summaries(
+        &all.iter()
+            .filter(|study| result_of(study) != "qualified")
+            .copied()
+            .collect::<Vec<_>>(),
+    );
     // Each applied action's receipt: the frozen process, the kernel state before the apply and the
     // state after the restoration was accepted, recorded by the action child beside its study.
     // A safely applied and restored action is one claim; that it improved the protected objective is
@@ -453,9 +454,11 @@ pub fn build(report: &Value, response: &Value) -> Vec<(&'static str, Vec<u8>)> {
             "capability-matrix.json",
             pretty(&json!({
                 "integration_coverage": integration_matrix(),
-                "feature_dispositions": feature_dispositions(),
+                "feature_dispositions": feature::dispositions(),
+                "feature_controls": feature::controls(),
+                "native_setting_values": response.get("native_setting_values").cloned().unwrap_or_else(|| json!([])),
                 "effective_graphics": super::effective_graphics::summarize(response),
-                "child_studies": response.get("child_studies"),
+                "child_studies": study_summaries(&studies(response)),
                 "advanced_cases_3_2": super::crosswalk::advanced_cases::matrix(&studies(response), response),
             })),
         ),
@@ -471,7 +474,7 @@ pub fn build(report: &Value, response: &Value) -> Vec<(&'static str, Vec<u8>)> {
             "diagnosis-oracle.json",
             pretty(&json!({
                 "status": status_of(&long),
-                "studies": long,
+                "studies": study_summaries(&long),
                 // The oracle's own scoring of frozen ground truth against the controller's captured
                 // diagnosis, or why none exists; it is not inferred from the long study's status.
                 "scored": response.get("diagnosis_oracle").cloned().unwrap_or(Value::Null),
@@ -484,7 +487,7 @@ pub fn build(report: &Value, response: &Value) -> Vec<(&'static str, Vec<u8>)> {
             "action-transactions.json",
             pretty(&json!({
                 "status": action_status(status_of(&long), &receipts),
-                "studies": long,
+                "studies": study_summaries(&long),
                 "receipts": receipts,
                 "outcome_comparison": comparison,
                 "benefit_demonstrated": benefit_demonstrated,
@@ -499,7 +502,7 @@ pub fn build(report: &Value, response: &Value) -> Vec<(&'static str, Vec<u8>)> {
             "source-integrity.json",
             pretty(&json!({
                 "intent_sha256": response.get("intent_sha256"),
-                "raw_native_files": response.get("raw_native_files"),
+                "raw_native_files": redacted_summary::raw_native_files(response.get("raw_native_files")),
                 "raw_files_verified": verdict.get("raw_files_verified"),
                 "loaded_runtime_qualified": verdict.get("loaded_runtime_qualified"),
                 "child_reports": child_rows(response, false),
@@ -510,11 +513,7 @@ pub fn build(report: &Value, response: &Value) -> Vec<(&'static str, Vec<u8>)> {
             "restore-proof.json",
             pretty(&json!({
                 "restoration_verified": verdict.get("restoration_verified"),
-                "basis": "true only when every planned action study qualified with a verified child whose \
-                          kernel-state receipts are each attributable to a completed attempt treated On, \
-                          every treated attempt carries one, and no research prefix still carries an \
-                          unrestored settings edit; unknown is false and it is never inferred from other \
-                          statuses. The receipts are in action-transactions.json.",
+                "basis": feature::allowlist::RESTORE_BASIS,
             })),
         ),
         ("verify-result.json", pretty(&verdict)),

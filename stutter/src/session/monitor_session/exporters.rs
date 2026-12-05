@@ -107,7 +107,7 @@ impl MonitorSession {
 
             let drop_counters_snapshot = self.handles.ebpf.loaded.snapshot_drop_counters();
             let psi_snapshot = self.runtime.probes.psi_reader.read_with_delta().ok();
-            let records = collect_interval_summaries_labeled(
+            let mut records = collect_interval_summaries_labeled(
                 self.interval_label,
                 &mut self.runtime.targeting.tasks.stats_by_task,
                 elapsed_ms,
@@ -116,6 +116,21 @@ impl MonitorSession {
                 psi_snapshot.as_ref(),
                 &mut self.runtime.targeting.tasks.prev_faults_snapshot,
             );
+
+            if let Some(anchor) = &self.source_clock
+                && let Some(capture) = anchor.capture()
+            {
+                for record in &mut records {
+                    record.scheduler_timing = record.scheduler_span.take().and_then(|span| {
+                        let timing = crate::metrics::source_clock::SchedulerTiming {
+                            anchor: anchor.clone(),
+                            capture,
+                            span,
+                        };
+                        timing.valid().then_some(timing)
+                    });
+                }
+            }
 
             self.dispatch_monitor_event(MonitorEvent::Interval {
                 elapsed_ms,

@@ -33,7 +33,7 @@ pub fn unlisted_path(text: &str) -> bool {
 }
 
 /// The files a bundle defines besides its manifest, which the copy replaces with its own; nothing else may be copied.
-const FILES: [&str; 11] = [
+pub(super) const FILES: [&str; 11] = [
     "campaign-summary.md",
     "report.json",
     "crosswalk-34.json",
@@ -47,6 +47,12 @@ const FILES: [&str; 11] = [
     "verify-result.json",
 ];
 
+pub(crate) const RESTORE_BASIS: &str = "true only when every planned action study qualified with a verified child whose \
+    kernel-state receipts are each attributable to a completed attempt treated On, \
+    every treated attempt carries one, and no research prefix still carries an \
+    unrestored settings edit; unknown is false and it is never inferred from other \
+    statuses. The receipts are in action-transactions.json.";
+
 /// The top-level keys each fixed-shape bundle file may hold; `None` for a name with no fixed shape.
 pub fn schema_keys(name: &str) -> Option<&'static [&'static str]> {
     Some(match name {
@@ -55,8 +61,10 @@ pub fn schema_keys(name: &str) -> Option<&'static [&'static str]> {
             "advanced_cases_3_2",
             "child_studies",
             "effective_graphics",
+            "feature_controls",
             "feature_dispositions",
             "integration_coverage",
+            "native_setting_values",
         ],
         "proton-comparison.json" => &["child_reports", "flat_campaign_report", "note"],
         "diagnosis-oracle.json" => &["note", "scored", "status", "studies"],
@@ -143,6 +151,342 @@ pub fn values_are_listed(name: &str, value: &Value) -> bool {
     disposition && gates
 }
 
+fn is_or_null(value: &Value, predicate: impl FnOnce(&Value) -> bool) -> bool {
+    value.is_null() || predicate(value)
+}
+
+#[path = "final_bundle_allowlist_projection.rs"]
+mod projection;
+use projection::{
+    action_comparisons, action_latency, action_receipts, advanced_case_projection,
+    completed_processes, crosswalk, diagnosis_oracle, feature_effect, feature_states, gate_scope,
+    integration_coverage, mapped_difference, object_fields, observation, outside_work, planner,
+    prefix_cohort, secondary, study_summaries, telemetry_receipts,
+};
+fn child_rows(value: &Value, with_report: bool) -> bool {
+    const KEYS: &[&str] = &[
+        "study",
+        "profile",
+        "stage",
+        "study_result",
+        "reconstruction",
+        "raw_files_verified",
+        "problem",
+        "action_receipts",
+        "action_latency_result",
+        "prefix_cohort",
+        "replication",
+        "telemetry_receipts",
+        "completed_attempts",
+        "completed_processes",
+        "report",
+        "frame_population",
+        "feature_evidence",
+        "feature_effect",
+        "mapped_difference",
+        "feature_states",
+        "outside_work",
+        "observation",
+        "planner",
+        "secondary",
+    ];
+    value.as_array().is_some_and(|rows| {
+        rows.iter().all(|row| {
+            let Some(object) = row.as_object() else {
+                return false;
+            };
+            let nullable = |key: &str, predicate: fn(&Value) -> bool| {
+                object
+                    .get(key)
+                    .is_some_and(|value| is_or_null(value, predicate))
+            };
+            let optional = |key: &str, predicate: fn(&Value) -> bool| {
+                object
+                    .get(key)
+                    .is_none_or(|value| is_or_null(value, predicate))
+            };
+            object.keys().all(|key| KEYS.contains(&key.as_str()))
+                && object.get("study").is_some_and(Value::is_string)
+                && nullable("profile", |value| {
+                    ["cpu", "gpu", "long"].contains(&value.as_str().unwrap_or(""))
+                })
+                && nullable("stage", |value| {
+                    [
+                        "screen",
+                        "pilot",
+                        "confirm",
+                        "holdout",
+                        "matched_cachy_os",
+                        "action",
+                        "pressure_control",
+                        "diagnosis",
+                        "feature",
+                        "init",
+                    ]
+                    .contains(&value.as_str().unwrap_or(""))
+                })
+                && nullable("study_result", |value| {
+                    [
+                        "qualified",
+                        "unqualified",
+                        "failed",
+                        "deferred_budget",
+                        "blocked",
+                        "undecided",
+                    ]
+                    .contains(&value.as_str().unwrap_or(""))
+                })
+                && nullable("reconstruction", Value::is_boolean)
+                && nullable("raw_files_verified", Value::is_boolean)
+                && nullable("problem", |value| value == "EvidenceUnavailable")
+                && nullable("action_receipts", action_receipts)
+                && nullable("action_latency_result", action_latency)
+                && nullable("prefix_cohort", prefix_cohort)
+                && nullable("replication", |value| {
+                    [
+                        "reproduced",
+                        "reproduced_null",
+                        "contradicted",
+                        "undetermined",
+                    ]
+                    .contains(&value.as_str().unwrap_or(""))
+                })
+                && nullable("telemetry_receipts", telemetry_receipts)
+                && nullable("completed_attempts", |value| {
+                    value
+                        .as_array()
+                        .is_some_and(|items| items.iter().all(Value::is_u64))
+                })
+                && nullable("completed_processes", completed_processes)
+                && projection::child_receipt_attempts_match(row)
+                && (!with_report
+                    || (nullable("report", Value::is_object)
+                        && object
+                            .get("report")
+                            .is_none_or(|report| report.is_null() || report_is_typed(report))))
+                && optional("frame_population", |value| {
+                    value == "PresentedFramesIncludeGeneratedOnes"
+                })
+                && optional("feature_evidence", |value| {
+                    [
+                        "MonitorRecordedStoppedAndRunningTheEffectIsTheObservationOverhead",
+                        "GameReportedSettingInUseNotAMeasuredEffectAndNotAProtonComparison",
+                        "BackendWitnessedInUseNotAMeasuredEffect",
+                    ]
+                    .contains(&value.as_str().unwrap_or(""))
+                })
+                && optional("feature_effect", feature_effect)
+                && optional("mapped_difference", mapped_difference)
+                && optional("feature_states", feature_states)
+                && optional("outside_work", outside_work)
+                && optional("observation", observation)
+                && optional("planner", planner)
+                && optional("secondary", secondary)
+        })
+    })
+}
+
+fn gate_rows(value: &Value) -> bool {
+    value.as_array().is_some_and(|gates| {
+        gates.iter().all(|gate| {
+            object_fields(gate, &["gate", "accepted", "blockers"], &["notes"])
+                && gate.get("gate").is_some_and(Value::is_string)
+                && ["G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"]
+                    .contains(&gate["gate"].as_str().unwrap_or(""))
+                && gate.get("accepted").is_some_and(Value::is_boolean)
+                && gate.get("blockers").is_some_and(projection::strings)
+                && gate.get("notes").is_none_or(projection::strings)
+        })
+    })
+}
+
+/// Types for the closed redacted projection. This is applied before writing and again to independently reopened files.
+#[cfg(test)]
+pub fn typed_projection_holds(name: &str, value: &Value) -> bool {
+    typed_projection_holds_with_local(name, value, &super::export::Local::default())
+}
+
+pub(super) fn typed_projection_holds_with_local(
+    name: &str,
+    value: &Value,
+    local: &super::export::Local,
+) -> bool {
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    let field = |key: &str| object.get(key);
+    let array_or_null = |key| field(key).is_some_and(|value| is_or_null(value, Value::is_array));
+    match name {
+        "report.json" => report_is_typed(value),
+        "crosswalk-34.json" => {
+            field("crosswalk_34").is_some_and(|value| crosswalk(value, local))
+                && field("gate_scope").is_some_and(gate_scope)
+        }
+        "capability-matrix.json" => {
+            field("advanced_cases_3_2")
+                .is_some_and(|value| advanced_case_projection(value, local))
+                && field("child_studies").is_some_and(study_summaries)
+                && field("effective_graphics").is_some_and(projection::effective_graphics)
+                && field("feature_dispositions").is_some_and(|value| {
+                    value == &Value::Array(super::dispositions())
+                        &&
+                    value.as_array().is_some_and(|rows| {
+                        rows.iter().all(|row| {
+                            row.is_object()
+                                && object_fields(row, &["source", "factor", "disposition"], &[])
+                                && [
+                                    "ValveStable",
+                                    "ValveExperimental",
+                                    "CachyOs",
+                                    "CachyOsV3",
+                                    "Ge",
+                                    "Em",
+                                ]
+                                .contains(&row["source"].as_str().unwrap_or(""))
+                                && [
+                                    "WineWayland",
+                                    "Vkd3dLowLatency",
+                                    "NtSync",
+                                    "Fsr4",
+                                    "FrameGeneration",
+                                    "AntiLag2",
+                                    "Gamescope",
+                                    "AudioBackend",
+                                    "InputBackend",
+                                    "Hdr",
+                                    "NativeUpscaler",
+                                    "NativeFrameGeneration",
+                                    "StutterObservation",
+                                ]
+                                .contains(&row["factor"].as_str().unwrap_or(""))
+                                && [
+                                    "NotApplicable",
+                                    "Unavailable",
+                                    "NotObservable",
+                                    "ControlAvailableNotFunctionallyProven",
+                                    "FunctionallyProven",
+                                ]
+                                .contains(&row["disposition"].as_str().unwrap_or(""))
+                        })
+                    })
+                })
+                && field("feature_controls").is_some_and(|value| {
+                    value == &Value::Array(super::controls())
+                })
+                && field("native_setting_values")
+                    .is_some_and(projection::native_setting_values)
+                && field("integration_coverage")
+                    .is_some_and(|value| integration_coverage(value, local))
+        }
+        "proton-comparison.json" => {
+            field("note").is_some_and(|note| {
+                note == "in funnel mode the comparison is in the verified child reports; the flat campaign report covers only the flat schedule"
+            })
+                && field("flat_campaign_report").is_some_and(|report| {
+                    is_or_null(report, Value::is_object)
+                        && (report.is_null() || report_is_typed(report))
+                })
+                && field("child_reports").is_some_and(|value| child_rows(value, true))
+        }
+        "diagnosis-oracle.json" => {
+            field("note").is_some_and(|note| {
+                note == "the diagnosis is judged only by scored cases whose ground truth was frozen before the output was captured (see `scored`) and by a qualified live CP-LONG study"
+            })
+                && field("scored").is_some_and(diagnosis_oracle)
+                && field("status").is_some_and(|status| {
+                    ["NotPlanned", "Qualified", "NotEvaluated", "NotQualified"]
+                        .contains(&status.as_str().unwrap_or(""))
+                })
+                && field("studies").is_some_and(study_summaries)
+        }
+        "action-transactions.json" => {
+            field("benefit_demonstrated").is_some_and(Value::is_boolean)
+                && field("note").is_some_and(|note| {
+                    note == "status says whether the action was safely applied and restored; benefit_demonstrated says only whether the off/on comparison found an improvement; transactions come from the normal controller and root worker only"
+                })
+                && field("outcome_comparison").is_some_and(action_comparisons)
+                && array_or_null("receipts")
+                && field("status").is_some_and(|status| {
+                    ["NotPlanned", "Qualified", "NotEvaluated", "NotQualified", "ReceiptsMissing"]
+                        .contains(&status.as_str().unwrap_or(""))
+                })
+                && field("studies").is_some_and(study_summaries)
+        }
+        "excluded-and-blocked.json" => field("studies").is_some_and(study_summaries),
+        "source-integrity.json" => {
+            let intent = field("intent_sha256").is_some_and(|value| {
+                is_or_null(value, |sha| {
+                    sha.as_str().is_some_and(|sha| {
+                        sha.len() == 64 && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    })
+                })
+            });
+            let raw = field("raw_native_files").is_some_and(raw_native_summary);
+            let raw_verified = field("raw_files_verified")
+                .is_some_and(|value| is_or_null(value, Value::is_boolean));
+            let runtime = field("loaded_runtime_qualified")
+                .is_some_and(|value| is_or_null(value, Value::is_boolean));
+            let children = field("child_reports").is_some_and(|value| child_rows(value, false));
+            let missing = array_or_null("children_missing");
+            intent && raw && raw_verified && runtime && children && missing
+        }
+        "restore-proof.json" => {
+            field("restoration_verified").is_some_and(Value::is_boolean)
+                && field("basis").is_some_and(|basis| basis == RESTORE_BASIS)
+        }
+        "verify-result.json" => {
+            [
+                "child_reports_verified",
+                "child_studies_qualified",
+                "final_gate_qualified",
+                "historical_evidence_qualified",
+                "loaded_runtime_qualified",
+                "raw_files_verified",
+                "reconstruction_passed",
+                "restoration_verified",
+            ]
+            .iter()
+            .all(|key| field(key).is_some_and(Value::is_boolean))
+                && field("disposition").is_some_and(Value::is_string)
+                && field("qualification_scope").is_some_and(|value| {
+                    [
+                        "QualifiedEndToEnd",
+                        "QualifiedWithExcludedOptionalFeatures",
+                        "QualifiedWithJustifiedAbstention",
+                    ]
+                    .contains(&value.as_str().unwrap_or(""))
+                })
+                && field("historical_notes").is_some_and(projection::strings)
+                && field("gates").is_some_and(gate_rows)
+        }
+        _ => false,
+    }
+}
+
+fn raw_native_summary(value: &Value) -> bool {
+    value.is_null()
+        || (object_fields(value, &["status", "detail"], &[])
+            && ["replayed", "failed"].contains(&value["status"].as_str().unwrap_or(""))
+            && object_fields(
+                &value["detail"],
+                &["completed", "verified", "failed_attempts", "problems"],
+                &[],
+            )
+            && ["completed", "verified", "failed_attempts"]
+                .iter()
+                .all(|key| value["detail"][*key].is_u64())
+            && value["detail"]["problems"].as_array().is_some_and(|rows| {
+                rows.iter().all(|row| {
+                    object_fields(row, &["slot_index", "reason"], &[])
+                        && row["slot_index"].is_u64()
+                        && row["reason"] == "EvidenceUnavailable"
+                })
+            }))
+        || (object_fields(value, &["status", "reason"], &[])
+            && value["status"] == "error"
+            && value["reason"] == "EvidenceUnavailable")
+}
+
 pub fn listed_file(name: &str) -> bool {
     FILES.contains(&name)
 }
@@ -162,10 +506,58 @@ pub fn parent_component(text: &str) -> bool {
 /// document, so a field the type does not name (at any depth), a value of the wrong type or a stray key is not the report
 /// and nothing outside the type is carried into a copy.
 pub fn report_is_typed(value: &Value) -> bool {
-    serde_json::from_value::<super::super::super::report::ResearchReportV1>(value.clone())
-        .ok()
-        .and_then(|report| serde_json::to_value(report).ok())
-        .is_some_and(|again| &again == value)
+    use super::super::super::{analysis::Refused, report::ResearchReportV1};
+
+    let Ok(report) = serde_json::from_value::<ResearchReportV1>(value.clone()) else {
+        return false;
+    };
+    let digest = |text: &str| {
+        text.len() == 64
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    let refusals = [
+        Refused::InvalidRule,
+        Refused::ContextDrift,
+        Refused::TooFewPairs,
+        Refused::TooManyPairs,
+        Refused::NonFinite,
+        Refused::NonPositiveBaseline,
+        Refused::NonPositiveCandidate,
+        Refused::UnequalPairing,
+    ];
+    matches!(report.schema_version, 1 | 2)
+        && digest(&report.intent_sha256)
+        && report.primary_metric.as_deref().is_none_or(|metric| {
+            metric
+                == super::super::super::analysis::NativeMetric::P99FrameMs
+                    .name_and_unit()
+                    .0
+        })
+        && report.arms.iter().all(|arm| {
+            let status = matches!(
+                arm.status.as_str(),
+                "native_context_consistent_unqualified"
+                    | "unqualified_provenance"
+                    | "ActionMetricUnavailable"
+            ) || refusals
+                .iter()
+                .any(|refused| arm.status == format!("refused_{refused:?}"));
+            status
+                && arm.rule_sha256.as_deref().is_none_or(digest)
+                && arm.numeric_verdict.as_deref().is_none_or(|verdict| {
+                    matches!(
+                        verdict,
+                        "improved"
+                            | "regressed"
+                            | "equivalent"
+                            | "no_useful_effect"
+                            | "inconclusive"
+                    )
+                })
+        })
+        && serde_json::to_value(report).is_ok_and(|again| &again == value)
 }
 
 /// Whether every object key in `value` is a plain schema word.
@@ -186,103 +578,5 @@ pub fn keys_are_words(value: &Value) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_system_roots_may_remain_as_absolute_paths() {
-        for kept in [
-            "ran /nix/store/abc-proton/files ok",
-            "\"/proc/self/stat\"",
-            "https://example.org/a/b and/or 3/4 N/A",
-            "<HOME>/summary.json /<HOME>",
-        ] {
-            assert!(!unlisted_path(kept), "{kept}");
-        }
-        for refused in [
-            "\"/mnt/games/steam/steamapps\"",
-            "path=/srv/data/x",
-            "(/opt/private/tool)",
-            "/data",
-        ] {
-            assert!(unlisted_path(refused), "{refused}");
-        }
-    }
-
-    #[test]
-    fn only_the_files_the_bundle_defines_are_copied_and_no_path_climbs() {
-        assert!(listed_file("report.json") && !listed_file("notes.json"));
-        for climbing in ["see ../secret", "<HOME>/a/../b", "\"../x\"", "a/.."] {
-            assert!(parent_component(climbing), "{climbing}");
-        }
-        for fine in ["wait... what", "a..b", "1..10 frames", "https://x.org/a/b"] {
-            assert!(!parent_component(fine), "{fine}");
-        }
-    }
-
-    #[test]
-    fn the_verify_result_schema_is_exactly_the_verdicts_own_fields() {
-        let verdict = crate::autotune::research::verdict::Verdict {
-            reconstruction_passed: true,
-            raw_files_verified: true,
-            loaded_runtime_qualified: true,
-            child_studies_qualified: true,
-            child_reports_verified: true,
-            restoration_verified: true,
-            final_gate_qualified: true,
-            historical_evidence_qualified: true,
-            qualification_scope: "QualifiedEndToEnd",
-            historical_notes: Vec::new(),
-            disposition: "Qualified",
-            gates: Vec::new(),
-        };
-        let value = serde_json::to_value(&verdict).unwrap();
-        let mut written: Vec<&str> = value
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect();
-        written.sort_unstable();
-        let mut listed = schema_keys("verify-result.json").unwrap().to_vec();
-        listed.sort_unstable();
-        assert_eq!(written, listed);
-    }
-
-    #[test]
-    fn the_report_schema_is_the_report_structs_own_keys() {
-        let report = crate::autotune::research::report::ResearchReportV1 {
-            schema_version: 1,
-            intent_sha256: String::new(),
-            attempts_scheduled: 0,
-            attempts_sealed: 0,
-            attempts_completed: 0,
-            control: crate::autotune::research::ProtonSource::ValveStable,
-            arms: Vec::new(),
-            treatment: None,
-            primary_metric: None,
-        };
-        let value = serde_json::to_value(&report).unwrap();
-        let listed = schema_keys("report.json").unwrap();
-        let written: Vec<&str> = value
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect();
-        // Every key written is listed, and the only listed keys not written are the two optional ones.
-        assert!(written.iter().all(|key| listed.contains(key)));
-        let mut absent: Vec<&&str> = listed.iter().filter(|key| !written.contains(key)).collect();
-        absent.sort_unstable();
-        assert_eq!(absent, [&"primary_metric", &"treatment"]);
-    }
-
-    #[test]
-    fn keys_are_schema_words_not_data() {
-        assert!(keys_are_words(&serde_json::json!({"a_b": [{"c-d": 1}]})));
-        assert!(!keys_are_words(&serde_json::json!({"x": {"/home/me": 1}})));
-        assert!(!keys_are_words(
-            &serde_json::json!({"76561198000000001 played": 1})
-        ));
-    }
-}
+#[path = "final_bundle_allowlist_tests.rs"]
+mod tests;

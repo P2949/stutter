@@ -265,6 +265,11 @@ pub(super) const SPECS: [Spec; 34] = [
     ),
 ];
 
+/// Whether `id` is one of the frozen integration dossiers in the 34-row crosswalk.
+pub(crate) fn known_id(id: &str) -> bool {
+    SPECS.iter().any(|spec| spec.0 == id)
+}
+
 #[derive(Debug, Serialize)]
 pub struct Row {
     pub id: String,

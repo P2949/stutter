@@ -4,6 +4,7 @@ use std::{ffi::CStr, io, mem, os::unix::ffi::OsStrExt, path::Path};
 
 #[path = "syscall/ambient/syscall.rs"]
 mod ambient;
+pub(crate) use ambient::enter_cgroup_before_exec;
 pub use ambient::without_ambient_capabilities;
 
 #[path = "syscall/unix_diag/syscall.rs"]
@@ -347,20 +348,6 @@ pub fn send_signal(pid: u32, signal: i32) -> io::Result<()> {
     let pid = libc::pid_t::try_from(pid).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;
     // SAFETY: plain kill(2) to one explicit, positive pid.
     if unsafe { libc::kill(pid, signal) } == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
-}
-
-/// Sends `signal` to every process of the group `leader` leads. For a group this process itself created.
-pub fn signal_process_group(leader: u32, signal: i32) -> io::Result<()> {
-    let leader = libc::pid_t::try_from(leader)
-        .ok()
-        .filter(|&leader| leader > 1)
-        .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
-    // SAFETY: plain kill(2) to one process group, whose number is above 1.
-    if unsafe { libc::kill(-leader, signal) } == 0 {
         Ok(())
     } else {
         Err(io::Error::last_os_error())

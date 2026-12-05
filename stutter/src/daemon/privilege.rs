@@ -77,7 +77,26 @@ pub(crate) use worker_lifecycle::wait_for_privileged_worker_socket_with_timing;
 /// The commit barrier of a two-phase apply.
 pub type PreparedHook<'a> = dyn FnMut(&RollbackToken) -> anyhow::Result<()> + 'a;
 
+/// Typed worker refusals the bounded research archive can prove happened before prepare or mutation.
+pub(crate) const RESEARCH_PREWRITE_REFUSALS: &[&str] = &[
+    "system_wide_operation_not_allowlisted",
+    "privileged_worker_candidate_plan_manual_only",
+    "privileged_worker_candidate_plan_not_executable",
+    "privileged_worker_candidate_plan_metadata_mismatch",
+    "candidate_plan_descriptor_mismatch",
+    "candidate_plan_objective_mismatch",
+    "candidate_plan_operation_mismatch",
+];
+
 pub trait PrivilegedActionService: fmt::Debug + Send + Sync {
+    /// Archive an exact typed worker refusal when this backend has the root-owned research export.
+    /// Implementations without that export deliberately do nothing.
+    fn record_research_refusal(
+        &self,
+        _request: &PrivilegedWorkerRequest,
+        _response: &PrivilegedWorkerResponse,
+    ) {
+    }
     fn dry_run_candidate(
         &self,
         request: CandidateApplyRequest,

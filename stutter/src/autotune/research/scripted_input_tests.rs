@@ -186,6 +186,10 @@ fn the_route_driver_feeds_the_scripted_input_its_time_and_everything_is_released
         id: "u".into(),
         duration_seconds: 1200,
         definition_sha256: driver.definition_sha256(),
+        route_sha256: driver.schedule_sha256(),
+        script_sha256: driver.script_sha256(),
+        helper_sha256: None,
+        destination_sha256: None,
         scene: None,
     };
     driver.start(&unit).unwrap();

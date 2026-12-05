@@ -84,7 +84,7 @@ struct SessionFile {
     owned_processes: Vec<super::session_provider::OwnedProcess>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct FocusProbeFile {
     swaymsg: Option<PathBuf>,
@@ -224,12 +224,21 @@ pub fn load(path: &Path, uid: u32) -> Result<Loaded, &'static str> {
         || route
             .iter()
             .any(|step| !script.iter().any(|s| s.phase == step.phase))
+        || script
+            .iter()
+            .map(|phase| phase.phase.as_str())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            != script.len()
         // A step at or past its phase's end would never be sent.
         || route.iter().any(|step| {
             script.iter().filter(|s| s.phase == step.phase).any(|s| {
                 s.steps
                     .iter()
                     .any(|key| key.at_ms >= u64::from(step.seconds) * 1000)
+                    || s.steps
+                        .windows(2)
+                        .any(|steps| steps[0].at_ms > steps[1].at_ms)
             })
         })
         || !parsed.save_dir.is_absolute()
@@ -238,6 +247,9 @@ pub fn load(path: &Path, uid: u32) -> Result<Loaded, &'static str> {
     {
         return Err("LongSessionConfigInvalid");
     }
+    let session_setup_sha256 = serde_json::to_vec(&(&parsed.owned_processes, &parsed.focus_probe))
+        .map(|bytes| stutter_core::hash::sha256_hex(&bytes))
+        .map_err(|_| "LongSessionConfigInvalid")?;
     let focus_probe = match parsed.focus_probe {
         None => None,
         Some(file) => Some(
@@ -250,7 +262,7 @@ pub fn load(path: &Path, uid: u32) -> Result<Loaded, &'static str> {
     } else {
         Some(Box::new(
             super::session_provider::CommandSession::new(parsed.owned_processes, uid)?
-                .with_record(path.with_extension("cleanup.json"))?,
+                .defer_record(path.with_extension("cleanup.json")),
         )
             as Box<dyn super::session_provider::SessionProvider>)
     };
@@ -261,11 +273,15 @@ pub fn load(path: &Path, uid: u32) -> Result<Loaded, &'static str> {
     };
     Ok(Loaded {
         input: SessionInput {
-            helper_digest: helper_digest_of(&parsed.helper_executable),
+            helper_digest:
+                crate::autotune::research::scripted_input::seat_socket_sink::helper_path_sha256(
+                    &parsed.helper_executable,
+                ),
             script_sha256: script_sha256_of(&script),
             script,
             helper_socket: parsed.helper_socket,
             helper_executable: parsed.helper_executable,
+            session_setup_sha256,
             live,
             logind_dir: PathBuf::from(
                 crate::autotune::research::scripted_input::isolated_seat::LOGIND_SESSIONS,
@@ -309,6 +325,10 @@ pub fn authorization(path: &Path, uid: u32) -> Result<serde_json::Value, &'stati
     let definition = driver.definition().map_err(|_| "BlockedSaveUnreadable")?;
     Ok(serde_json::json!({
         "definition_sha256": definition,
+        "route_sha256": driver.schedule_sha256(),
+        "script_sha256": driver.script_sha256(),
+        "helper_sha256": driver.helper_sha256().ok().flatten(),
+        "destination_sha256": driver.destination_sha256(),
         "duration_seconds": driver.total_seconds(),
         // How focus in the isolated session is proven: 'none' means it cannot be, and the session will send nothing.
         "focus_check": focus,
@@ -320,39 +340,6 @@ pub fn authorization(path: &Path, uid: u32) -> Result<serde_json::Value, &'stati
     }))
 }
 
-/// The digest of the helper program at `path`. A test binary is large and read many times, so tests remember one by its
-/// path, size and modification time; production always reads the file.
-fn helper_digest_of(path: &Path) -> Result<String, &'static str> {
-    let read = || {
-        std::fs::read(path)
-            .map(|bytes| stutter_core::hash::sha256_hex(&bytes))
-            .map_err(|_| "SinkHelperUnknown")
-    };
-    #[cfg(test)]
-    {
-        use std::sync::{Mutex, OnceLock};
-        type Key = (std::path::PathBuf, u64, std::time::SystemTime);
-        static SEEN: OnceLock<Mutex<std::collections::HashMap<Key, String>>> = OnceLock::new();
-        let meta = std::fs::metadata(path).map_err(|_| "SinkHelperUnknown")?;
-        let key = (
-            path.to_owned(),
-            meta.len(),
-            meta.modified().map_err(|_| "SinkHelperUnknown")?,
-        );
-        let seen = SEEN.get_or_init(Default::default);
-        if let Some(digest) = seen.lock().unwrap().get(&key) {
-            return Ok(digest.clone());
-        }
-        let digest = read()?;
-        seen.lock().unwrap().insert(key, digest.clone());
-        Ok(digest)
-    }
-    #[cfg(not(test))]
-    {
-        read()
-    }
-}
-
 /// The route's input: bound to the attested game when the session starts, and refusing everything before then.
 pub struct SessionInput {
     script: Vec<PhaseScript>,
@@ -361,6 +348,8 @@ pub struct SessionInput {
     script_sha256: String,
     helper_socket: PathBuf,
     helper_executable: PathBuf,
+    /// The focus and owned-process declarations as read from the private session file.
+    session_setup_sha256: String,
     live: LiveSession,
     /// Where logind's session records are read from: the system's directory, unless a test supplies its own.
     logind_dir: PathBuf,
@@ -437,6 +426,16 @@ impl SessionInput {
 }
 
 impl RouteInput for SessionInput {
+    fn bind_attempt(
+        &mut self,
+        mut binding: super::session_provider::AttemptBinding,
+    ) -> Result<(), &'static str> {
+        binding.session_id = self.live.session_id.clone();
+        self.session
+            .as_mut()
+            .map_or(Ok(()), |session| session.bind_attempt(binding))
+    }
+
     fn available(&self) -> bool {
         self.ready().is_ok()
     }
@@ -501,6 +500,10 @@ impl RouteInput for SessionInput {
         ))
     }
 
+    fn session_setup_sha256(&self) -> Result<Option<String>, &'static str> {
+        Ok(Some(self.session_setup_sha256.clone()))
+    }
+
     fn prepare(&mut self) -> Result<(), &'static str> {
         self.session
             .as_mut()
@@ -554,7 +557,14 @@ impl RouteInput for SessionInput {
     fn receipt(
         &self,
     ) -> Result<Option<crate::autotune::research::long_receipt::InputReceipt>, &'static str> {
-        self.inner.as_ref().map_or(Ok(None), RouteInput::receipt)
+        let Some(inner) = &self.inner else {
+            return Ok(None);
+        };
+        let mut receipt = inner.receipt()?;
+        if let Some(receipt) = &mut receipt {
+            receipt.destination_sha256 = self.destination_sha256();
+        }
+        Ok(receipt)
     }
 }
 

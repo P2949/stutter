@@ -23,6 +23,8 @@ pub struct LeaseInspection {
     pub transitions_valid: bool,
     /// The header's digest is the digest of the intent it carries.
     pub header_matches_intent: bool,
+    /// The G6 obligations in the admitted header exactly match the deterministic plan for that intent.
+    pub fault_obligations_valid: bool,
     /// The intent digest the lease was created for.
     pub intent_sha256: String,
     pub final_phase: ResearchPhase,
@@ -142,6 +144,10 @@ pub fn inspect(dir: &Path, uid: u32) -> anyhow::Result<LeaseInspection> {
         .to_owned();
     let intent: ResearchIntentV1 = serde_json::from_value(header["intent"].clone())?;
     let header_matches_intent = intent.digest()? == claimed;
+    let expected_obligations =
+        serde_json::to_value(super::fault_matrix::ObligationPlanV1::for_intent(&intent)?)?;
+    let fault_obligations_valid = header["schema_version"] == 2
+        && header.get("fault_obligations") == Some(&expected_obligations);
     let admission = Admission::of(&header, &intent);
 
     let mut previous = stutter_core::hash::sha256_hex(&header_bytes);
@@ -202,6 +208,7 @@ pub fn inspect(dir: &Path, uid: u32) -> anyhow::Result<LeaseInspection> {
         chain_valid,
         transitions_valid,
         header_matches_intent,
+        fault_obligations_valid,
         intent_sha256: claimed,
         final_phase: phase,
         block_reason,

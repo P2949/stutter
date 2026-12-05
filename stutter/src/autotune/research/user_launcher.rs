@@ -329,6 +329,10 @@ mod tests {
             id: "save-a-route-1".into(),
             duration_seconds: 1200,
             definition_sha256: "a".repeat(64),
+            route_sha256: "b".repeat(64),
+            script_sha256: "c".repeat(64),
+            helper_sha256: None,
+            destination_sha256: None,
             scene: None,
         });
         assert_eq!(

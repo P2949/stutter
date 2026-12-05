@@ -107,10 +107,19 @@ pub struct Driver {
     cancel: bool,
     /// When the cancellation was asked, so a cancelled launch can be shown to have settled within its bound.
     cancel_asked: Option<std::time::Instant>,
+    cancel_asked_unix_ns: Option<u64>,
     /// When a desktop interruption was first reported for the attempt in flight, for the focus-interruption record.
     interrupt_asked: Option<std::time::Instant>,
+    interrupt_asked_unix_ns: Option<u64>,
     /// An attempt whose stop is in progress (see `driver_abort`).
     pending_abort: Option<abort::PendingAbort>,
+}
+
+fn unix_time_ns_now() -> Option<u64> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|since| u64::try_from(since.as_nanos()).ok())
 }
 
 #[path = "driver_abort.rs"]
@@ -190,7 +199,9 @@ impl Driver {
             terminal_failure: None,
             cancel: false,
             cancel_asked: None,
+            cancel_asked_unix_ns: None,
             interrupt_asked: None,
+            interrupt_asked_unix_ns: None,
             pending_abort: None,
         }
     }
@@ -287,6 +298,10 @@ impl Driver {
         self.journal.verify()
     }
 
+    pub(super) fn active_slot(&self) -> Option<&AttemptSlot> {
+        self.active.as_ref().map(|(slot, _, _)| slot)
+    }
+
     pub fn intent(&self) -> &ResearchIntentV1 {
         &self.intent
     }
@@ -303,8 +318,10 @@ impl Driver {
 
     pub fn cancel(&mut self) {
         self.cancel = true;
-        self.cancel_asked
-            .get_or_insert_with(std::time::Instant::now);
+        if self.cancel_asked.is_none() {
+            self.cancel_asked = Some(std::time::Instant::now());
+            self.cancel_asked_unix_ns = unix_time_ns_now();
+        }
     }
 
     pub(crate) fn last_tick_seconds(&self) -> Option<u64> {
@@ -365,13 +382,7 @@ impl Driver {
             self.journal.seal(record.clone())?;
         }
         if let Some((slot, started, monotonic_start)) = &self.active {
-            attempt_times::record(
-                &self.root,
-                &slot.dir_name(),
-                *started,
-                *monotonic_start,
-                now,
-            );
+            attempt_times::record(&self.root, slot, *started, *monotonic_start, now);
         }
         drop(guards);
         drop(worker_guard);
@@ -558,9 +569,9 @@ impl Driver {
                     }
                 }
                 Progress::Failed { class, code } => {
-                    if code == "DesktopInterrupted" {
-                        self.interrupt_asked
-                            .get_or_insert_with(std::time::Instant::now);
+                    if code == "DesktopInterrupted" && self.interrupt_asked.is_none() {
+                        self.interrupt_asked = Some(std::time::Instant::now());
+                        self.interrupt_asked_unix_ns = unix_time_ns_now();
                     }
                     if class == FailureClass::OwnershipUnresolved {
                         self.unresolved_launch = Some(slot.index);

@@ -22,6 +22,11 @@ pub struct LiveBatch {
 }
 
 impl ResidentObserver {
+    #[cfg(test)]
+    pub(crate) fn set_render_nodes_for_test(&mut self, nodes: &[&str]) {
+        self.game_render_nodes.fixed = Some(nodes.iter().map(|n| (*n).to_owned()).collect());
+    }
+
     /// Let go of the raw events and epochs of the first `count` ended windows, once they are on disk.
     pub fn release_windows(&mut self, count: usize) {
         let count = count.min(self.finished.len());

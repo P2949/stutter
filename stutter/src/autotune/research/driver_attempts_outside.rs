@@ -21,14 +21,23 @@ pub(crate) const FILE: &str = "outside-work.json";
 const DIR: &str = "outside-compile";
 /// One worker: enough to be real work, the least that disturbs what is being compared.
 const WORKERS: usize = 1;
+/// A campaign attempt cannot run longer than this load bound; allow endpoints as well.
+const MAX_PROGRESS_SAMPLES: usize = MAX_SECONDS as usize + 2;
+
+/// A cumulative completed-work observation in the same whole-second domain as action receipts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ProgressSample {
+    pub at_unix: u64,
+    pub units: u64,
+}
 
 /// One attempt's outside work.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AttemptWork {
     pub slot: u32,
-    /// Which try of the slot this was (0 for the first): a failed try is kept, but only the last one of a slot is the try
-    /// whose result the study used. Absent in a record made before it was kept, which is then its slot's only try.
+    /// Which scheduled try of the slot this was, from the driver's active attempt.
     #[serde(default)]
     pub try_number: u32,
     pub treatment: Treatment,
@@ -48,11 +57,17 @@ pub(crate) struct AttemptWork {
     pub started_unix: Option<u64>,
     #[serde(default)]
     pub target: Option<(u32, u64)>,
+    /// Full bounded progress history; absent or invalid history cannot support an exposure rate.
+    #[serde(default)]
+    pub progress: Vec<ProgressSample>,
+    #[serde(default)]
+    pub progress_valid: bool,
 }
 
 struct Running {
     study: String,
     slot: u32,
+    try_number: u32,
     treatment: Treatment,
     target: Option<(u32, u64)>,
     started: u64,
@@ -60,6 +75,74 @@ struct Running {
     ended: Option<u64>,
     load: OwnedLoad,
     dir: PathBuf,
+    progress: Vec<ProgressSample>,
+    progress_valid: bool,
+}
+
+fn observe_progress(
+    progress: &mut Vec<ProgressSample>,
+    valid: &mut bool,
+    at_unix: u64,
+    units: u64,
+) {
+    if let Some(last) = progress.last_mut() {
+        if at_unix < last.at_unix || units < last.units {
+            *valid = false;
+            return;
+        }
+        if at_unix == last.at_unix {
+            last.units = units;
+            return;
+        }
+    }
+    if progress.len() >= MAX_PROGRESS_SAMPLES {
+        *valid = false;
+        return;
+    }
+    progress.push(ProgressSample { at_unix, units });
+}
+
+/// Completed-work deltas whose full observation interval lies inside the supplied window.
+fn progress_inside(
+    progress: &[ProgressSample],
+    valid: bool,
+    from: u64,
+    until: u64,
+) -> Option<(u64, u64)> {
+    if !valid || from >= until || progress.len() < 2 {
+        return None;
+    }
+    let mut units = 0u64;
+    let mut seconds = 0u64;
+    for pair in progress.windows(2) {
+        let [before, after] = pair else { return None };
+        if after.at_unix <= before.at_unix || after.units < before.units {
+            return None;
+        }
+        if before.at_unix >= from && after.at_unix <= until {
+            units = units.checked_add(after.units - before.units)?;
+            seconds = seconds.checked_add(after.at_unix - before.at_unix)?;
+        }
+    }
+    (seconds > 0).then_some((units, seconds))
+}
+
+fn write_once(dir: &File, uid: u32, bytes: &[u8]) -> anyhow::Result<()> {
+    match write_new(dir, FILE, bytes) {
+        Ok(()) => Ok(()),
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) =>
+        {
+            anyhow::ensure!(
+                read_private(dir, FILE, uid)? == bytes,
+                "outside-work record differs from its existing write"
+            );
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
 }
 
 #[derive(Default)]
@@ -85,19 +168,17 @@ impl OutsideRun {
         // Dropped with its cgroup, so the count is final.
         drop(running.load.stop(now));
         let units = compile_load::finished_units(&running.dir);
+        let mut progress = running.progress;
+        let mut progress_valid = running.progress_valid;
+        observe_progress(&mut progress, &mut progress_valid, now, units);
         let _ = std::fs::remove_dir_all(&running.dir);
         if self.study != running.study {
             self.study = running.study;
             self.rows.clear();
         }
-        let try_number = self
-            .rows
-            .iter()
-            .filter(|row| row.slot == running.slot)
-            .count() as u32;
         self.rows.push(AttemptWork {
             slot: running.slot,
-            try_number,
+            try_number: running.try_number,
             treatment: running.treatment,
             units,
             seconds: now.saturating_sub(running.started),
@@ -105,6 +186,8 @@ impl OutsideRun {
             early_exit: running.ended.is_some(),
             started_unix: Some(running.started),
             target: running.target,
+            progress,
+            progress_valid,
         });
     }
 }
@@ -125,22 +208,40 @@ impl DriverStudyAttempts {
             .game_process()
             .map(|target| (target.pid.as_u32(), target.start_ticks));
         let current = (running && target.is_some() && !self.host.health_blocked())
-            .then(|| self.host.attempt_index().zip(self.host.attempt_treatment()))
+            .then(|| {
+                let slot = self.host.attempt_index()?;
+                let active = self
+                    .running
+                    .as_ref()
+                    .and_then(|(_, driver)| driver.active_slot())
+                    .filter(|active| active.index == slot)
+                    .map(|active| u32::from(active.attempt));
+                #[cfg(test)]
+                let active = active.or_else(|| self.running.is_none().then_some(0));
+                Some((slot, active?, self.host.attempt_treatment()?))
+            })
             .flatten();
         let same = self.pressure.outside.running.as_ref().is_some_and(|run| {
-            current.is_some_and(|(slot, _)| run.slot == slot && run.study == study.study_sha256)
+            current.is_some_and(|(slot, attempt, _)| {
+                run.slot == slot && run.try_number == attempt && run.study == study.study_sha256
+            })
         });
         if same {
-            if let Some(run) = self.pressure.outside.running.as_mut()
-                && run.ended.is_none()
-                && run.load.alive() == 0
-            {
-                run.ended = Some(now.max(run.started));
+            if let Some(run) = self.pressure.outside.running.as_mut() {
+                observe_progress(
+                    &mut run.progress,
+                    &mut run.progress_valid,
+                    now.max(run.started),
+                    compile_load::finished_units(&run.dir),
+                );
+                if run.ended.is_none() && run.load.alive() == 0 {
+                    run.ended = Some(now.max(run.started));
+                }
             }
             return;
         }
         self.pressure.outside.finish(now);
-        let Some((slot, treatment)) = current else {
+        let Some((slot, try_number, treatment)) = current else {
             return;
         };
         let (Some(compile), Some(dir)) = (self.parent.compile_case.clone(), self.work_path(study))
@@ -165,10 +266,16 @@ impl DriverStudyAttempts {
                 self.pressure.outside.running = Some(Running {
                     study: study.study_sha256.clone(),
                     slot,
+                    try_number,
                     treatment,
                     target,
                     started: now,
                     ended: None,
+                    progress: vec![ProgressSample {
+                        at_unix: now,
+                        units: compile_load::finished_units(&dir),
+                    }],
+                    progress_valid: true,
                     load,
                     dir,
                 });
@@ -203,39 +310,74 @@ impl DriverStudyAttempts {
         if run.study != study.study_sha256 || run.rows.is_empty() {
             return Ok(());
         }
-        match write_new(study_dir, FILE, &serde_json::to_vec(&run.rows)?) {
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_none_or(|io| io.kind() != std::io::ErrorKind::AlreadyExists) =>
-            {
-                Err(error)
-            }
-            _ => Ok(()),
-        }
+        let studies = open_dir(&self.campaign, STUDIES_DIR)?;
+        let bytes = serde_json::to_vec(&run.rows)?;
+        crate::autotune::research::campaign_budget::ensure_room(
+            &studies,
+            study_dir,
+            &self.parent,
+            &[(FILE.to_owned(), bytes.clone())],
+        )?;
+        write_once(study_dir, self.parent.uid, &bytes)
     }
 }
 
-/// The record as the final report states it: each side's units per second, and that no threshold judges them.
+/// The record as the final report states it. Only a journalled successful try is eligible for a rate.
 pub(crate) fn described(dir: &File, uid: u32) -> Option<serde_json::Value> {
-    let bytes = read_private(dir, FILE, uid).ok()?;
-    let rows: Vec<AttemptWork> = serde_json::from_slice(&bytes).ok()?;
-    // The try each slot's result stands on is its last; the earlier ones were failed or interrupted tries and are counted, not
-    // rated, so their work is never mixed into the accepted attempt's rate.
-    let accepted: Vec<&AttemptWork> = rows
-        .iter()
-        .filter(|row| {
-            !rows
-                .iter()
-                .any(|other| other.slot == row.slot && other.try_number > row.try_number)
+    use std::os::fd::AsFd;
+
+    use crate::autotune::research::{
+        ResearchIntentV1,
+        driver::build_schedule,
+        journal::{AttemptOutcome, ResearchJournal},
+    };
+
+    let rows =
+        serde_json::from_slice::<Vec<AttemptWork>>(&read_private(dir, FILE, uid).ok()?).ok()?;
+    let intent =
+        serde_json::from_slice::<ResearchIntentV1>(&read_private(dir, "intent.json", uid).ok()?)
+            .ok()?;
+    let journal = ResearchJournal::open(
+        crate::syscall::openat_dir_nofollow(dir.as_fd(), "journal").ok()?,
+        uid,
+        build_schedule(&intent).ok()?,
+    )
+    .ok()?;
+    let completed = journal
+        .verify()
+        .ok()?
+        .into_iter()
+        .filter_map(|record| {
+            matches!(record.outcome, AttemptOutcome::Completed { .. })
+                .then_some((record.slot.index, u32::from(record.slot.attempt)))
         })
         .collect();
-    // Where the action was held, for the attempt's own game process, from the gate's receipts beside the record. A treated row
-    // whose load did not live inside that exposure, or that names no receipt, is not a measure of the action and is not rated.
     let receipts: Vec<serde_json::Value> = read_private(dir, "action-receipts.json", uid)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
+    let latency: Option<crate::autotune::research::action_latency::LatencyRecord> =
+        read_private(dir, crate::autotune::research::action_latency::FILE, uid)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    describe_rows(&rows, &completed, &receipts, latency.as_ref())
+}
+
+fn describe_rows(
+    rows: &[AttemptWork],
+    completed: &std::collections::BTreeSet<(u32, u32)>,
+    receipts: &[serde_json::Value],
+    latency: Option<&crate::autotune::research::action_latency::LatencyRecord>,
+) -> Option<serde_json::Value> {
+    let identities: std::collections::BTreeSet<_> =
+        rows.iter().map(|row| (row.slot, row.try_number)).collect();
+    if identities.len() != rows.len() {
+        return None;
+    }
+    let accepted: Vec<_> = rows
+        .iter()
+        .filter(|row| completed.contains(&(row.slot, row.try_number)))
+        .collect();
     let overlap = |row: &AttemptWork| -> Option<u64> {
         let (pid, ticks) = row.target?;
         let (from, until) = receipts
@@ -256,22 +398,68 @@ pub(crate) fn described(dir: &File, uid: u32) -> Option<serde_json::Value> {
         })
         .count();
     let rate = |side: Treatment| {
-        if side == Treatment::On && unbound > 0 {
-            return None;
-        }
-        // Over the time the load lived, not the attempt's: a load that finished early is not slow for the rest of it. A side
-        // with a row that kept no lifespan states no rate.
         let mut units = 0u64;
         let mut seconds = 0u64;
         for row in accepted.iter().filter(|row| row.treatment == side) {
-            units += row.units;
-            seconds += row.load_seconds?;
+            units = units.checked_add(row.units)?;
+            seconds = seconds.checked_add(row.load_seconds?)?;
         }
         (seconds > 0).then(|| units as f64 / seconds as f64)
+    };
+    let exposure_rate = |side: Treatment| -> Option<f64> {
+        use crate::autotune::research::action_epochs::{pair_ranges, treated_interval};
+        let latency = latency?;
+        if latency.pairs.is_empty() {
+            return None;
+        }
+        let mut total_units = 0u64;
+        let mut total_seconds = 0u64;
+        for pair in &latency.pairs {
+            let on = accepted
+                .iter()
+                .find(|row| row.slot == pair.on_slot && row.treatment == Treatment::On)?;
+            let off = accepted
+                .iter()
+                .find(|row| row.slot == pair.off_slot && row.treatment == Treatment::Off)?;
+            let (pid, ticks) = on.target?;
+            if pair.on_process.pid.as_u32() != pid
+                || pair.on_process.start_ticks != ticks
+                || off.target? != (pair.off_process.pid.as_u32(), pair.off_process.start_ticks)
+            {
+                return None;
+            }
+            let treated = receipts
+                .iter()
+                .find(|receipt| {
+                    receipt["pid"].as_u64() == Some(u64::from(pid))
+                        && receipt["start_ticks"].as_u64() == Some(ticks)
+                })
+                .and_then(treated_interval)?;
+            let on_start = on.started_unix?;
+            let off_start = off.started_unix?;
+            let (on_range, off_range) = pair_ranges(treated, on_start, off_start);
+            let range = match side {
+                Treatment::On => on_range,
+                Treatment::Off => off_range,
+            };
+            // Receipt seconds are truncated. Exclude both uncertain edges before using sample intervals.
+            let uncertainty_seconds =
+                crate::autotune::research::action_epochs::UNCERTAINTY_MS / 1_000;
+            let from = range.0.checked_add(uncertainty_seconds)?;
+            let until = range.1.checked_sub(uncertainty_seconds)?;
+            let row = if side == Treatment::On { on } else { off };
+            let (units, seconds) = progress_inside(&row.progress, row.progress_valid, from, until)?;
+            total_units = total_units.checked_add(units)?;
+            total_seconds = total_seconds.checked_add(seconds)?;
+        }
+        (total_seconds > 0).then(|| total_units as f64 / total_seconds as f64)
     };
     Some(serde_json::json!({
         "units_per_second_off": rate(Treatment::Off),
         "units_per_second_on": rate(Treatment::On),
+        "rate_scope": "WholeLoad",
+        "exposure_units_per_second_off": exposure_rate(Treatment::Off),
+        "exposure_units_per_second_on": exposure_rate(Treatment::On),
         "attempts": accepted.len(),
         "failed_tries": rows.len() - accepted.len(),
         "treated_attempts_without_exposure": unbound,
@@ -279,9 +467,9 @@ pub(crate) fn described(dir: &File, uid: u32) -> Option<serde_json::Value> {
             .iter()
             .filter(|row| row.treatment == Treatment::On)
             .filter_map(|row| overlap(row))
-            .sum::<u64>(),
-        "load_seconds": rows.iter().filter_map(|row| row.load_seconds).sum::<u64>(),
-        "attempt_seconds": rows.iter().map(|row| row.seconds).sum::<u64>(),
+            .fold(0u64, u64::saturating_add),
+        "load_seconds": rows.iter().filter_map(|row| row.load_seconds).fold(0u64, u64::saturating_add),
+        "attempt_seconds": rows.iter().map(|row| row.seconds).fold(0u64, u64::saturating_add),
         "early_exits": rows.iter().filter(|row| row.early_exit).count(),
         "safety_threshold": "Unavailable",
         "verdict": null,
@@ -289,140 +477,5 @@ pub(crate) fn described(dir: &File, uid: u32) -> Option<serde_json::Value> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_report_gives_each_sides_rate_and_never_a_verdict() {
-        use std::os::unix::fs::PermissionsExt;
-        let root = tempfile::tempdir().unwrap();
-        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        let dir = File::open(root.path()).unwrap();
-        let uid = crate::syscall::geteuid();
-        assert_eq!(described(&dir, uid), None);
-        let row = |slot, treatment, units| AttemptWork {
-            slot,
-            try_number: 0,
-            treatment,
-            units,
-            seconds: 100,
-            load_seconds: Some(100),
-            early_exit: false,
-            started_unix: None,
-            target: None,
-        };
-        let rows = [row(0, Treatment::Off, 50), row(1, Treatment::On, 10)];
-        write_new(&dir, FILE, &serde_json::to_vec(&rows).unwrap()).unwrap();
-        let said = described(&dir, uid).unwrap();
-        assert_eq!(said["units_per_second_off"], 0.5);
-        assert!(
-            said["units_per_second_on"].is_null(),
-            "no receipt places the action over its load"
-        );
-        // A load that ended at 40 s of a 100 s attempt is rated over its 40 s, and the early exit is counted.
-        let early = [AttemptWork {
-            load_seconds: Some(40),
-            early_exit: true,
-            ..row(2, Treatment::Off, 20)
-        }];
-        std::fs::remove_file(root.path().join(FILE)).unwrap();
-        write_new(&dir, FILE, &serde_json::to_vec(&early).unwrap()).unwrap();
-        let said = described(&dir, uid).unwrap();
-        assert_eq!(said["units_per_second_off"], 0.5);
-        assert_eq!(
-            (
-                said["early_exits"].as_u64(),
-                said["attempt_seconds"].as_u64()
-            ),
-            (Some(1), Some(100))
-        );
-        // A record from before the lifespan was kept states no rate.
-        let old = r#"[{"slot":0,"treatment":"off","units":5,"seconds":10}]"#;
-        std::fs::remove_file(root.path().join(FILE)).unwrap();
-        write_new(&dir, FILE, old.as_bytes()).unwrap();
-        assert!(described(&dir, uid).unwrap()["units_per_second_off"].is_null());
-        std::fs::remove_file(root.path().join(FILE)).unwrap();
-        write_new(&dir, FILE, &serde_json::to_vec(&rows).unwrap()).unwrap();
-        assert_eq!(said["safety_threshold"], "Unavailable");
-        assert!(said["verdict"].is_null());
-    }
-    #[test]
-    fn a_failed_try_is_counted_but_never_rated_with_the_accepted_one() {
-        use std::os::unix::fs::PermissionsExt;
-        let root = tempfile::tempdir().unwrap();
-        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        let dir = File::open(root.path()).unwrap();
-        let row = |try_number, units| AttemptWork {
-            slot: 0,
-            try_number,
-            treatment: Treatment::Off,
-            units,
-            seconds: 100,
-            load_seconds: Some(100),
-            early_exit: false,
-            started_unix: None,
-            target: None,
-        };
-        write_new(
-            &dir,
-            FILE,
-            &serde_json::to_vec(&[row(0, 900), row(1, 10)]).unwrap(),
-        )
-        .unwrap();
-        let said = described(&dir, crate::syscall::geteuid()).unwrap();
-        assert_eq!(said["units_per_second_off"], 0.1, "the accepted try alone");
-        assert_eq!(
-            (said["attempts"].as_u64(), said["failed_tries"].as_u64()),
-            (Some(1), Some(1))
-        );
-    }
-    #[test]
-    fn a_treated_rate_stands_only_where_the_load_lived_inside_the_actions_exposure() {
-        use std::os::unix::fs::PermissionsExt;
-        let root = tempfile::tempdir().unwrap();
-        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        let dir = File::open(root.path()).unwrap();
-        let uid = crate::syscall::geteuid();
-        let on = |started| AttemptWork {
-            slot: 1,
-            try_number: 0,
-            treatment: Treatment::On,
-            units: 30,
-            seconds: 100,
-            load_seconds: Some(100),
-            early_exit: false,
-            started_unix: Some(started),
-            target: Some((7, 70)),
-        };
-        let receipt = serde_json::json!([{"pid": 7, "start_ticks": 70, "applied_unix": 1_020, "settled_unix": 1_080,
-            "measure_from_unix": 1_020, "measure_until_unix": 1_080}]);
-        write_new(
-            &dir,
-            "action-receipts.json",
-            &serde_json::to_vec(&receipt).unwrap(),
-        )
-        .unwrap();
-        write_new(&dir, FILE, &serde_json::to_vec(&[on(1_000)]).unwrap()).unwrap();
-        let said = described(&dir, uid).unwrap();
-        assert_eq!(said["units_per_second_on"], 0.3);
-        assert_eq!(said["exposure_overlap_seconds"], 60);
-        // A load that ended before the action was applied measured nothing of it.
-        std::fs::remove_file(root.path().join(FILE)).unwrap();
-        let before = AttemptWork {
-            load_seconds: Some(10),
-            ..on(1_000)
-        };
-        write_new(&dir, FILE, &serde_json::to_vec(&[before]).unwrap()).unwrap();
-        let said = described(&dir, uid).unwrap();
-        assert!(said["units_per_second_on"].is_null());
-        assert_eq!(said["treated_attempts_without_exposure"], 1);
-        // Another game process's receipt is not this attempt's.
-        std::fs::remove_file(root.path().join(FILE)).unwrap();
-        let other = AttemptWork {
-            target: Some((8, 80)),
-            ..on(1_000)
-        };
-        write_new(&dir, FILE, &serde_json::to_vec(&[other]).unwrap()).unwrap();
-        assert!(described(&dir, uid).unwrap()["units_per_second_on"].is_null());
-    }
-}
+#[path = "driver_attempts_outside_tests.rs"]
+mod tests;

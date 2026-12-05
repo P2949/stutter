@@ -72,6 +72,18 @@ pub fn intact(records: &[Value]) -> Result<(), &'static str> {
         if body["dropped_before"].as_u64().unwrap_or(0) != 0 {
             return Err("WorkerTransactionExportLossy");
         }
+        if ![
+            "prepared",
+            "applied",
+            "restored",
+            "restore_failed",
+            "voided",
+            "request_refused",
+        ]
+        .contains(&body["event"].as_str().unwrap_or(""))
+        {
+            return Err("WorkerTransactionEventUnknown");
+        }
         if body.get("chain_restarted").is_some() || (prev == GENESIS && seq != 1) {
             return Err("WorkerTransactionExportLossy");
         }
@@ -131,7 +143,8 @@ pub fn unsealed_restored(
     let mut transactions: Vec<&str> = records
         .iter()
         .filter(|record| {
-            record["process"]["pid"].as_u64() == Some(pid)
+            record["event"] != "request_refused"
+                && record["process"]["pid"].as_u64() == Some(pid)
                 && record["process"]["start_ticks"].as_u64() == Some(start_ticks)
         })
         .filter_map(|record| record["transaction"].as_str())

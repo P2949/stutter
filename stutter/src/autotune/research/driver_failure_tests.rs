@@ -372,6 +372,7 @@ fn a_cancelled_launch_and_an_unresolved_one_leave_their_fault_records() {
     };
 
     let (dir, mut driver, intent) = setup(4);
+    driver.intent.boot_id = crate::telemetry::identity::read_boot_id().unwrap();
     let mut host = fake();
     let now = intent.issued_unix_seconds + 1;
     assert_eq!(driver.tick(&mut host, now).unwrap(), Step::Running(0));
@@ -387,7 +388,8 @@ fn a_cancelled_launch_and_an_unresolved_one_leave_their_fault_records() {
     assert_eq!(record["outcome"], "passed");
     assert_eq!(
         semantics::reconstructed("launch_cancellation_bounded", &record),
-        Ok(())
+        Ok(()),
+        "{record}"
     );
     // Nothing but attempt directories may sit in the dispatch root.
     assert!(
@@ -403,6 +405,7 @@ fn a_cancelled_launch_and_an_unresolved_one_leave_their_fault_records() {
     );
 
     let (dir, mut driver, intent) = setup(4);
+    driver.intent.boot_id = crate::telemetry::identity::read_boot_id().unwrap();
     let mut host = fake();
     host.launch_class = Some(FailureClass::OwnershipUnresolved);
     let now = intent.issued_unix_seconds + 1;
@@ -425,6 +428,7 @@ fn a_cancelled_launch_and_an_unresolved_one_leave_their_fault_records() {
 fn a_desktop_interruption_of_a_launched_attempt_leaves_its_focus_record() {
     use crate::autotune::research::fault_matrix::{records, semantics};
     let (dir, mut driver, intent) = setup(4);
+    driver.intent.boot_id = crate::telemetry::identity::read_boot_id().unwrap();
     let mut host = fake();
     let now = intent.issued_unix_seconds + 1;
     assert_eq!(driver.tick(&mut host, now).unwrap(), Step::Running(0));
@@ -454,7 +458,8 @@ fn a_desktop_interruption_of_a_launched_attempt_leaves_its_focus_record() {
         serde_json::json!([entry("prepared"), entry("applied"), entry("restored")]);
     assert_eq!(
         semantics::reconstructed("focus_interruption_cancels_and_restores", &with_history),
-        Ok(())
+        Ok(()),
+        "{with_history}"
     );
 }
 

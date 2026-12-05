@@ -30,6 +30,8 @@ fn a_completed_receipt_requires_its_prepared_decision_report_and_bundle() {
         "loaded_runtime_qualified": true, "child_studies_qualified": true,
         "child_reports_verified": true, "restoration_verified": true,
         "final_gate_qualified": true, "disposition": "Qualified", "gates": gates,
+        "historical_evidence_qualified": true, "historical_notes": [],
+        "qualification_scope": "QualifiedEndToEnd",
     });
     let prepared = serde_json::to_vec(&serde_json::json!({
         "schema": 1, "intent_sha256": report.intent_sha256,

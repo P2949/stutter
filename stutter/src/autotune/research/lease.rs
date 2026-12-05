@@ -124,6 +124,7 @@ struct Header {
     schema_version: u32,
     intent: ResearchIntentV1,
     intent_sha256: String,
+    fault_obligations: super::fault_matrix::ObligationPlanV1,
     facts: CampaignFacts,
     facts_sha256: String,
     peer_pid: u32,
@@ -274,9 +275,11 @@ impl CampaignLease {
         let facts = facts.canonical();
         let deadline_unix_seconds = intent.deadline_unix_seconds;
         let event_limit = event_limit(&intent);
+        let fault_obligations = super::fault_matrix::ObligationPlanV1::for_intent(&intent)?;
         let header = Header {
-            schema_version: 1,
+            schema_version: 2,
             intent_sha256: intent.digest()?,
+            fault_obligations,
             facts_sha256: stutter_core::hash::sha256_hex(&serde_json::to_vec(&facts)?),
             intent,
             facts,
@@ -336,10 +339,12 @@ impl CampaignLease {
         let bytes = read_file(&dir, facts.uid, "intent.json")?;
         let header: Header = serde_json::from_slice(&bytes)?;
         anyhow::ensure!(
-            header.schema_version == 1
+            header.schema_version == 2
                 && header.peer_pid != 0
                 && header.peer_start_ticks != 0
                 && header.intent_sha256 == header.intent.digest()?
+                && header.fault_obligations
+                    == super::fault_matrix::ObligationPlanV1::for_intent(&header.intent)?
                 && header.facts_sha256
                     == stutter_core::hash::sha256_hex(&serde_json::to_vec(&header.facts)?)
                 && header.facts == facts.canonical(),
@@ -488,6 +493,12 @@ impl CampaignLease {
         let header = read_file(&self.dir, self.uid, "intent.json")?;
         let mut previous = stutter_core::hash::sha256_hex(&header);
         let header: Header = serde_json::from_slice(&header)?;
+        anyhow::ensure!(
+            header.schema_version == 2
+                && header.fault_obligations
+                    == super::fault_matrix::ObligationPlanV1::for_intent(&header.intent)?,
+            "campaign fault-obligation plan changed"
+        );
         let mut last_unix_seconds = header.admitted_unix_seconds;
         let mut phase = ResearchPhase::Requested;
         let mut ever_launched = false;

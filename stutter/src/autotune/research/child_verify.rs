@@ -136,13 +136,6 @@ impl ChildrenVerification {
     }
 }
 
-fn hex16(name: &str) -> bool {
-    name.len() == 16
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
 /// The child's intent is exactly what `child_intent` derives for one planned study of the parent:
 /// the study named by the directory (resolved by full digest from the parent's own plan), the
 /// stage's own arm count and attempt budget (arms a subset of the campaign's tools), its frozen
@@ -186,8 +179,17 @@ pub(crate) fn derived_from(
         (_, None) => true,
     };
     let mut rebuilt = child.clone();
+    let Some(obligations) = super::fault_matrix::ObligationPlanV1::for_intent(parent).ok() else {
+        return false;
+    };
+    let active_budget_ok =
+        child.max_active_seconds == obligations.scientific_active_seconds(parent);
+    let evidence_budget_ok =
+        child.max_evidence_bytes == obligations.scientific_evidence_bytes(parent);
     rebuilt.tools = parent.tools.clone();
     rebuilt.max_attempts = parent.max_attempts;
+    rebuilt.max_active_seconds = parent.max_active_seconds;
+    rebuilt.max_evidence_bytes = parent.max_evidence_bytes;
     // The time limit is the study's own: the short limit, or the authorized long window.
     let attempt_seconds_ok =
         super::child_intent::attempt_seconds(parent, &study) == child.max_attempt_seconds;
@@ -204,6 +206,8 @@ pub(crate) fn derived_from(
         && rule_ok
         && treatment_ok
         && attempt_seconds_ok
+        && active_budget_ok
+        && evidence_budget_ok
         && child.max_attempts
             == if matches!(study.stage, Stage::Pilot) {
                 (child.tools.len() as u32).saturating_mul(3)
@@ -330,7 +334,7 @@ pub fn verify_children(
     let counts = super::child_ledger::read_attempt_counts(campaign, uid, parent)?;
     let mut children = Vec::new();
     for name in names {
-        let result = if hex16(&name) {
+        let result = if super::child_verify_rules::valid_study_dir_name(&name) {
             crate::syscall::openat_dir_nofollow(studies.as_fd(), &name)
                 .map(File::from)
                 .map_err(anyhow::Error::from)
@@ -371,7 +375,7 @@ pub fn verify_children(
             Err(anyhow::anyhow!("unexpected entry in the studies directory"))
         };
         let receipts = action_receipts(&studies, &name, uid);
-        let latency_result = hex16(&name)
+        let latency_result = super::child_verify_rules::valid_study_dir_name(&name)
             .then(|| crate::syscall::openat_dir_nofollow(studies.as_fd(), &name).ok())
             .flatten()
             .and_then(|dir| super::child_judgement::action_result_of_child(&File::from(dir), uid));

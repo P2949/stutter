@@ -210,7 +210,16 @@ fn a_funnel_campaign_walks_the_lease_per_attempt_through_the_real_fence_and_ends
     }
     let terminal = s.coordinator.terminal.as_ref().expect("the funnel ends");
     assert_eq!(terminal.phase, ResearchPhase::Blocked);
-    assert_eq!(terminal.code, "BlockedCampaignOrStats");
+    assert_eq!(
+        terminal.code,
+        "BlockedCampaignOrStats",
+        "{}",
+        serde_json::from_str::<serde_json::Value>(
+            &s.coordinator
+                .report_response(true, crate::syscall::geteuid())
+        )
+        .unwrap()["bundle"]
+    );
     assert_eq!(terminal.finalization_verified, Some(true));
     // Only the two screens could run: the fake host seals no native evidence, so nothing qualifies
     // and everything that depends on a screen is blocked. Two attempts each, two tools.

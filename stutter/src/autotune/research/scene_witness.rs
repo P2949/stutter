@@ -13,8 +13,6 @@ use super::long_receipt::SessionProcess;
 /// The most observations one receipt keeps; a provider that reports more is refused, never truncated.
 pub const MAX_OBSERVATIONS: usize = 4_096;
 const MAX_MARKERS: usize = 64;
-/// Share of the session that must lie after the scene was loaded, so the measured exposure is the scene's.
-const MIN_EXPOSURE_PERCENT: u64 = 90;
 /// The shortest measured stretch, after the scene was confirmed, that stands for a long work unit: what came before the load
 /// is setup and navigation, budgeted apart, and never part of the twenty minutes.
 const MIN_MEASURED_MS: u64 = 20 * 60 * 1_000;
@@ -148,82 +146,46 @@ pub fn provider() -> Option<Box<dyn SceneProvider>> {
     tests_support::made()
 }
 
-/// Whether the game is already known to have left the scene: loss or a change to another scene. Used while the session
-/// runs, to stop it instead of measuring something else.
-pub fn departed(contract: &SceneContract, seen: &[SceneObservation]) -> Option<&'static str> {
-    seen.iter()
-        .find_map(|observation| match &observation.event {
-            SceneEvent::Lost => Some("LongSceneLost"),
-            SceneEvent::Changed { scene_sha256 } | SceneEvent::Present { scene_sha256 }
-                if *scene_sha256 != contract.scene_sha256 =>
-            {
-                Some("LongSceneDrifted")
-            }
-            _ => None,
-        })
-}
-
-/// Whether no scene was reported loaded within the contract's deadline by `now_ms`.
-pub fn load_overdue(contract: &SceneContract, seen: &[SceneObservation], now_ms: u64) -> bool {
-    let loaded = seen
-        .iter()
-        .any(|observation| matches!(observation.event, SceneEvent::Loaded { .. }));
-    !loaded && now_ms > u64::from(contract.load_deadline_seconds) * 1_000
-}
-
-/// Whether the provider has been silent for longer than the contract allows by `now_ms`, once the scene has loaded.
-pub fn silent_overdue(contract: &SceneContract, seen: &[SceneObservation], now_ms: u64) -> bool {
-    let loaded = seen
-        .iter()
-        .any(|observation| matches!(observation.event, SceneEvent::Loaded { .. }));
-    let last = seen
-        .iter()
-        .map(|observation| observation.at_ms)
-        .max()
-        .unwrap_or(0);
-    loaded && now_ms.saturating_sub(last) > u64::from(contract.max_silence_seconds) * 1_000
-}
-
-/// Whether a receipt shows the game in `process` loaded the contract's scene, passed its route in order and stayed there
-/// for the session of `session_ms`.
-pub fn verify(
-    receipt: &SceneReceipt,
+/// Validate both the live prefix and the final transcript using the same evidence rules.
+pub(super) fn validate_prefix(
     contract: &SceneContract,
+    seen: &[SceneObservation],
     process: SessionProcess,
-    session_ms: u64,
-) -> Result<(), &'static str> {
+    now_ms: u64,
+) -> Result<Option<(u64, usize)>, &'static str> {
     contract.validate()?;
-    if receipt.provider != contract.provider || receipt.contract_sha256 != contract.sha256() {
-        return Err("LongSceneNotTheFrozenContract");
-    }
-    if receipt.observations.len() > MAX_OBSERVATIONS {
+    if seen.len() > MAX_OBSERVATIONS {
         return Err("LongSceneObservationsOverflow");
     }
-    let mut last = 0u64;
-    for observation in &receipt.observations {
+    let bound = u64::from(contract.max_silence_seconds) * 1_000;
+    let deadline = u64::from(contract.load_deadline_seconds) * 1_000;
+    let mut previous = 0u64;
+    let mut loaded_at = None;
+    let mut markers = 0usize;
+    for observation in seen {
         if observation.pid != process.pid || observation.start_ticks != process.start_ticks {
             return Err("LongSceneWrongTarget");
         }
-        if observation.at_ms < last {
+        let at = observation.at_ms;
+        if at < previous {
             return Err("LongSceneObservationsReordered");
         }
-        if observation.at_ms > session_ms {
+        if at > now_ms {
             return Err("LongSceneObservationOutsideSession");
         }
-        last = observation.at_ms;
-    }
-    if let Some(reason) = departed(contract, &receipt.observations) {
-        return Err(reason);
-    }
-    let mut loaded_at = None;
-    let mut markers = Vec::new();
-    for observation in &receipt.observations {
+        if loaded_at.is_some() && at - previous > bound {
+            return Err("LongSceneWitnessSilent");
+        }
+        previous = at;
         match &observation.event {
             SceneEvent::Loaded { scene_sha256 } => {
                 if scene_sha256 != &contract.scene_sha256 {
                     return Err("LongSceneNotTheFrozenScene");
                 }
-                if loaded_at.replace(observation.at_ms).is_some() {
+                if at > deadline {
+                    return Err("LongSceneLoadedTooLate");
+                }
+                if loaded_at.replace(at).is_some() {
                     return Err("LongSceneLoadedTwice");
                 }
             }
@@ -231,47 +193,68 @@ pub fn verify(
                 if loaded_at.is_none() {
                     return Err("LongSceneMarkerBeforeLoad");
                 }
-                markers.push(name.as_str());
+                if contract.route_markers.get(markers) != Some(name) {
+                    return Err("LongSceneRouteNotProgressed");
+                }
+                markers += 1;
             }
-            SceneEvent::Changed { .. } | SceneEvent::Present { .. } | SceneEvent::Lost => {}
+            SceneEvent::Lost => return Err("LongSceneLost"),
+            SceneEvent::Changed { scene_sha256 } | SceneEvent::Present { scene_sha256 }
+                if scene_sha256 != &contract.scene_sha256 =>
+            {
+                return Err("LongSceneDrifted");
+            }
+            SceneEvent::Changed { .. } | SceneEvent::Present { .. } => {}
         }
     }
-    let Some(loaded_at) = loaded_at else {
-        return Err("LongSceneNeverWitnessed");
-    };
-    if loaded_at > u64::from(contract.load_deadline_seconds) * 1_000 {
-        return Err("LongSceneLoadedTooLate");
-    }
-    if markers
-        != contract
-            .route_markers
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-    {
-        return Err("LongSceneRouteNotProgressed");
-    }
-    // Continuity: from the load to the end of the session no stretch longer than the frozen bound passed unobserved,
-    // and the witness was still reporting at the end.
-    let bound = u64::from(contract.max_silence_seconds) * 1_000;
-    let mut previous = loaded_at;
-    for observation in receipt
-        .observations
-        .iter()
-        .filter(|seen| seen.at_ms >= loaded_at)
-    {
-        if observation.at_ms - previous > bound {
-            return Err("LongSceneWitnessSilent");
-        }
-        previous = observation.at_ms;
-    }
-    if session_ms.saturating_sub(previous) > bound {
+    if loaded_at.is_some() && now_ms - previous > bound {
         return Err("LongSceneWitnessSilent");
     }
-    if session_ms.saturating_sub(loaded_at) * 100 < session_ms * MIN_EXPOSURE_PERCENT {
-        return Err("LongSceneExposureNotComparable");
+    if loaded_at.is_none() && now_ms > deadline {
+        return Err("LongSceneLoadTimeout");
     }
-    if session_ms.saturating_sub(loaded_at) < MIN_MEASURED_MS {
+    Ok(loaded_at.map(|at| (at, markers)))
+}
+
+/// Whether a receipt shows the game in `process` loaded the contract's scene before measurement, passed its route in order
+/// and stayed there through the measurement window. Both boundaries use the attempt-relative monotonic origin.
+pub fn verify(
+    receipt: &SceneReceipt,
+    contract: &SceneContract,
+    process: SessionProcess,
+    measurement_started_ms: u64,
+    measurement_ended_ms: u64,
+) -> Result<(), &'static str> {
+    if measurement_ended_ms < measurement_started_ms {
+        return Err("LongSceneMeasurementBoundaryInconsistent");
+    }
+    if receipt.provider != contract.provider || receipt.contract_sha256 != contract.sha256() {
+        return Err("LongSceneNotTheFrozenContract");
+    }
+    let Some((loaded_at, markers)) = validate_prefix(
+        contract,
+        &receipt.observations,
+        process,
+        measurement_ended_ms,
+    )
+    .map_err(|code| {
+        if code == "LongSceneLoadTimeout" {
+            "LongSceneNeverWitnessed"
+        } else {
+            code
+        }
+    })?
+    else {
+        return Err("LongSceneNeverWitnessed");
+    };
+    if markers != contract.route_markers.len() {
+        return Err("LongSceneRouteNotProgressed");
+    }
+    if loaded_at > measurement_started_ms {
+        return Err("LongSceneLoadedAfterMeasurementStarted");
+    }
+    let measured_ms = measurement_ended_ms - measurement_started_ms;
+    if measured_ms < MIN_MEASURED_MS {
         return Err("LongSceneMeasurementShorterThanQualified");
     }
     Ok(())

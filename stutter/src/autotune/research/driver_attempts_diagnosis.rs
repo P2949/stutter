@@ -10,7 +10,7 @@ use crate::autotune::research::{
     driver_attempts::{DriverStudyAttempts, STUDIES_DIR, dir_name, open_dir},
     oracle_cases::{
         diagnosis_campaign,
-        diagnosis_case::{CaseSetup, CaseTopology, DiagnosisCase, compile_load},
+        diagnosis_case::{CaseSetup, CaseTopology, D2ExposureSample, DiagnosisCase, compile_load},
     },
     pressure_control::owned_load::{MAX_SECONDS, OwnedLoad, placement},
     report::AttemptEvidenceV1,
@@ -25,6 +25,10 @@ pub(super) struct DiagnosisRun {
     owner: Option<(String, u32)>,
     load: Option<OwnedLoad>,
     game_cpus: String,
+    game_pid: Option<u32>,
+    case: Option<DiagnosisCase>,
+    d2_exposure: Vec<D2ExposureSample>,
+    d2_observations_complete: bool,
     io_file: Option<PathBuf>,
     compile_dir: Option<PathBuf>,
     shared_device: Option<bool>,
@@ -54,6 +58,7 @@ impl DiagnosisRun {
 
     /// Stop the load (if any), keep the finished setup and remove the file the writer left.
     fn finish(&mut self, now: u64) {
+        self.sample_d2(now);
         let Some((study, attempt)) = self.owner.take() else {
             return;
         };
@@ -76,6 +81,8 @@ impl DiagnosisRun {
             CaseSetup {
                 attempt,
                 game_cpus: std::mem::take(&mut self.game_cpus),
+                d2_exposure: std::mem::take(&mut self.d2_exposure),
+                d2_observations_complete: self.d2_observations_complete,
                 load,
                 compile_units,
                 shared_device: self.shared_device.take(),
@@ -83,6 +90,44 @@ impl DiagnosisRun {
                 topology: self.topology.take(),
             },
         ));
+        self.game_pid = None;
+        self.case = None;
+        self.d2_observations_complete = false;
+    }
+
+    fn sample_d2(&mut self, now: u64) {
+        if self.case != Some(DiagnosisCase::Separated) {
+            return;
+        }
+        let Some(game) = self.game_pid else { return };
+        let Some((cpus, tree_generation)) =
+            crate::autotune::research::diagnosis_affinity::tree_affinity_generation(
+                std::path::Path::new("/proc"),
+                game,
+            )
+        else {
+            self.d2_observations_complete = false;
+            return;
+        };
+        let topology = topology_snapshot();
+        if crate::topology::parse_cpu_list(&topology.online).is_err()
+            || topology.cores.len() != online_cpus().len()
+            || topology.cores.iter().any(|core| {
+                !matches!(crate::topology::parse_cpu_list(core), Ok(cpus) if !cpus.is_empty())
+            })
+        {
+            self.d2_observations_complete = false;
+            return;
+        }
+        if self.d2_exposure.last().is_none_or(|last| last.unix < now) {
+            self.d2_exposure.push(D2ExposureSample {
+                unix: now,
+                monotonic_ms: self.milliseconds(),
+                game_cpus: cpu_list(&cpus),
+                tree_generation,
+                topology_generation: topology_generation(&topology),
+            });
+        }
     }
 }
 
@@ -98,6 +143,23 @@ fn online_cpus() -> Vec<u32> {
     std::fs::read_to_string("/sys/devices/system/cpu/online")
         .ok()
         .and_then(|list| crate::topology::parse_cpu_list(list.trim()).ok())
+        .unwrap_or_default()
+}
+
+fn topology_snapshot() -> CaseTopology {
+    let online = online_cpus();
+    CaseTopology {
+        online: cpu_list(&online),
+        cores: online
+            .iter()
+            .map(|cpu| cpu_list(&super::smt_siblings(*cpu)))
+            .collect(),
+    }
+}
+
+fn topology_generation(topology: &CaseTopology) -> String {
+    serde_json::to_vec(topology)
+        .map(|bytes| stutter_core::hash::sha256_hex(&bytes))
         .unwrap_or_default()
 }
 
@@ -172,19 +234,28 @@ impl DriverStudyAttempts {
         if let Some(load) = self.pressure.diagnosis.load.as_mut() {
             load.sample(now, monotonic);
         }
+        self.pressure.diagnosis.sample_d2(now);
     }
 
     fn start_case(&mut self, study: &ChildStudy, case: DiagnosisCase, game: u32, now: u64) {
         // Every thread of the game and of its Wine and helper processes, not one status file: a load kept off only the main
         // thread's CPUs could land on a sibling of a thread the game moved elsewhere.
-        let allowed = crate::autotune::research::diagnosis_affinity::tree_allowed_cpus(
+        let observed = crate::autotune::research::diagnosis_affinity::tree_affinity_generation(
             std::path::Path::new("/proc"),
             game,
         )
-        .map(|cpus| cpu_list(&cpus));
+        .map(|(cpus, generation)| (cpu_list(&cpus), generation));
         #[cfg(test)]
-        let allowed = self.pressure.target_cpus.clone().or(allowed);
-        let Some(allowed) = allowed else {
+        let observed = self
+            .pressure
+            .target_cpus
+            .clone()
+            .map(|cpus| {
+                let generation = stutter_core::hash::sha256_hex(cpus.as_bytes());
+                (cpus, generation)
+            })
+            .or(observed);
+        let Some((allowed, generation)) = observed else {
             log::info!(
                 "diagnosis case {} cannot read the game's affinity",
                 case.id()
@@ -195,6 +266,26 @@ impl DriverStudyAttempts {
             u64::from(self.parent.max_owned_pressure_seconds_per_study).clamp(1, MAX_SECONDS);
         self.pressure.diagnosis.origin = Some(std::time::Instant::now());
         self.pressure.diagnosis.game_cpus = allowed.clone();
+        self.pressure.diagnosis.case = Some(case);
+        self.pressure.diagnosis.game_pid = Some(game);
+        self.pressure.diagnosis.d2_exposure.clear();
+        self.pressure.diagnosis.d2_observations_complete = false;
+        if case == DiagnosisCase::Separated {
+            let topology = topology_snapshot();
+            self.pressure.diagnosis.topology = Some(topology.clone());
+            self.pressure.diagnosis.d2_observations_complete = !topology.online.is_empty()
+                && topology.cores.len() == online_cpus().len()
+                && topology.cores.iter().all(|core| {
+                    crate::topology::parse_cpu_list(core).is_ok_and(|cpus| !cpus.is_empty())
+                });
+            self.pressure.diagnosis.d2_exposure.push(D2ExposureSample {
+                unix: now,
+                monotonic_ms: 0,
+                game_cpus: allowed.clone(),
+                tree_generation: generation,
+                topology_generation: topology_generation(&topology),
+            });
+        }
         let load = match case {
             DiagnosisCase::CleanIdle | DiagnosisCase::GpuSaturated => return,
             DiagnosisCase::Contention | DiagnosisCase::Separated => {

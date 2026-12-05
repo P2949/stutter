@@ -86,13 +86,19 @@ fn observed(studies: &[&Value], children: &[Value], factor: ResearchFactor) -> V
                 study["study_sha256"]
                     .as_str()?
                     .starts_with(name)
-                    .then(|| child["report"]["control"].clone())
+                    .then(|| child["report"]["control"].as_str())
+                    .flatten()
+                    .filter(|source| {
+                        ["valve_stable", "valve_experimental", "cachy_os", "cachy_os_v3", "ge", "em"]
+                            .contains(source)
+                    })
+                    .map(|source| json!(source))
             });
             json!({
                 "build": build,
                 "study_sha256": study["study_sha256"],
                 "result": study["result"],
-                "reason": study["reason"],
+                "reason": study.get("reason").filter(|reason| !reason.is_null() && !reason.as_str().is_some_and(str::is_empty)).map(|_| "EvidenceUnavailable"),
             })
         })
         .collect()

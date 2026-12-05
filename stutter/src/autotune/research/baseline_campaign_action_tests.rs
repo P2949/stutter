@@ -26,6 +26,15 @@ fn unit() -> LongWorkUnit {
         id: "save-a-route-1".into(),
         duration_seconds: 1200,
         definition_sha256: "a".repeat(64),
+        route_sha256: crate::autotune::research::route_driver::schedule_sha256_of(&[
+            crate::autotune::research::route_driver::RouteStep {
+                phase: "route".into(),
+                seconds: 1200,
+            },
+        ]),
+        script_sha256: crate::autotune::research::long_receipt::fixture_input(1).script_sha256,
+        helper_sha256: Some("e".repeat(64)),
+        destination_sha256: None,
         scene: None,
     }
 }
@@ -48,6 +57,7 @@ struct Acting {
     gate: crate::autotune::research::action_gate::SharedActionGate,
     tokens: std::sync::Arc<std::sync::atomic::AtomicU32>,
     acted_at: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    bracket_sample: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     campaign: std::path::PathBuf,
     /// Each finished session in order: the process it ran as and its interval.
     history: Vec<(SessionProcess, u64, u64)>,
@@ -68,6 +78,7 @@ impl Acting {
         }
         use std::sync::atomic::Ordering::SeqCst;
         self.acted_at.store(now, SeqCst);
+        self.bracket_sample.store(0, SeqCst);
         GATE_READS.with(|reads| reads.set(0));
         let target = crate::autotune::research::action_child::ChildTarget {
             pid: process.pid,
@@ -87,9 +98,30 @@ impl Acting {
                     )),
                     action: Some(ResearchAction::CpuAffinityProfile),
                     pid: Some(process.pid),
-                    measurement: Some((0, u64::MAX)),
+                    measurement: Some((
+                        now + 10,
+                        now + super::baseline_campaign::hold_seconds() - 10,
+                    )),
                 }],
             );
+            for _ in 0..2 {
+                gate.observe_holdings(
+                    true,
+                    0,
+                    vec![crate::autotune::research::action_gate::Holding {
+                        experiment_id: stutter_core::ids::ExperimentId::new(format!(
+                            "exp-{:?}",
+                            process.pid
+                        )),
+                        action: Some(ResearchAction::CpuAffinityProfile),
+                        pid: Some(process.pid),
+                        measurement: Some((
+                            now + 10,
+                            now + super::baseline_campaign::hold_seconds() - 10,
+                        )),
+                    }],
+                );
+            }
             self.tokens.store(0, SeqCst);
             crate::autotune::research::evidence_producers::report_controller_end(
                 &mut gate,
@@ -233,8 +265,29 @@ impl Acting {
             .iter()
             .filter(|p| schedule[p.slot as usize] == Treatment::On)
             .map(|p| {
+                let applied_unix = p.started_unix + 11;
+                let settled_unix = p.started_unix + 11 + super::baseline_campaign::hold_seconds();
+            let measure_from_unix = applied_unix + 9;
+            let measure_until_unix = settled_unix - 11;
+                let [applied_clock, settled_clock] =
+                    super::latency_fixtures::gate_clocks(
+                        11_000,
+                        (11 + super::baseline_campaign::hold_seconds()) * 1_000,
+                        p.started_unix,
+                    );
+                let measure_from_clock = super::latency_fixtures::gate_boundary_clocks(
+                    measure_from_unix,
+                    p.started_unix,
+                );
+                let measure_until_clock = super::latency_fixtures::gate_boundary_clocks(
+                    measure_until_unix,
+                    p.started_unix,
+                );
                 serde_json::json!({ "pid": p.pid, "start_ticks": p.start_ticks,
-                    "applied_unix": p.started_unix + 11, "measure_from_unix": 0, "measure_until_unix": u64::MAX, "settled_unix": p.started_unix + 311 })
+                    "applied_unix": applied_unix, "measure_from_unix": measure_from_unix,
+                    "measure_until_unix": measure_until_unix, "settled_unix": settled_unix,
+                    "applied_clock": applied_clock, "settled_clock": settled_clock,
+                    "measure_from_clock": measure_from_clock, "measure_until_clock": measure_until_clock })
             })
             .collect();
         let windows: Vec<_> = processes
@@ -335,12 +388,16 @@ impl LongSessionDriver for Route {
             definition_sha256: unit().definition_sha256,
             started_unix: started,
             ended_unix: ended,
+            measurement_started_ms: 0,
+            measurement_ended_ms: u64::from(unit().duration_seconds) * 1_000,
+            settlement_started_ms: Some(u64::from(unit().duration_seconds) * 1_000),
+            settled_at_ms: Some(u64::from(unit().duration_seconds) * 1_000),
             process,
             phases: vec![Phase {
                 name: "route".into(),
                 started_unix: started,
                 ended_unix: ended,
-                observed_ms: [(started) * 1_000, (ended) * 1_000],
+                observed_ms: [0, u64::from(unit().duration_seconds) * 1_000],
             }],
             max_poll_gap_seconds: Some(1),
             input: Some(crate::autotune::research::long_receipt::fixture_input(1)),
@@ -434,8 +491,10 @@ fn build_campaign(
     let treatment_now = host.treatment_now.clone();
     let tokens = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
     let acted_at = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let (held, at) = (tokens.clone(), acted_at.clone());
+    let bracket_sample = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (held, at, samples) = (tokens.clone(), acted_at.clone(), bracket_sample.clone());
     let uid = crate::syscall::geteuid();
+    let bracket_at = at.clone();
     let gate: crate::autotune::research::action_gate::SharedActionGate =
         std::sync::Arc::new(std::sync::Mutex::new(
             ActionGate::unarmed(Box::new(move || {
@@ -452,6 +511,18 @@ fn build_campaign(
                             n.min(1)
                         })
             }))
+            .with_clock_bracket_sampler(Box::new(move || {
+                let attempt_start = bracket_at
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    .saturating_sub(10);
+                let source_ms = match samples.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                    0 => 11_000,
+                    1 => 20_000,
+                    2 => super::baseline_campaign::hold_seconds() * 1_000,
+                    _ => (11 + super::baseline_campaign::hold_seconds()) * 1_000,
+                };
+                Some(super::latency_fixtures::gate_clocks(source_ms, source_ms, attempt_start)[0])
+            }))
             .with_state_probe(Box::new(move |pid| {
                 Some(KernelState {
                     cpus_allowed: "0-15".into(),
@@ -466,6 +537,7 @@ fn build_campaign(
         gate: gate.clone(),
         tokens,
         acted_at,
+        bracket_sample,
         campaign: root.path().to_path_buf(),
         history: Vec::new(),
         on_tail_ns: acting.unwrap_or(0),
@@ -478,19 +550,29 @@ fn build_campaign(
         parent.issued_unix_seconds + 1,
     ));
     let shared = clock.clone();
+    let attempt_clock = clock.clone();
+    let attempt_origin = parent.issued_unix_seconds + 1;
     let attempts = DriverStudyAttempts::new(
         campaign.try_clone().unwrap(),
         parent.clone(),
-        Box::new(LongAttemptHost::new(
-            host,
-            Route {
-                polls: 0,
-                started: 0,
-                clock,
-                sighted: None,
-                acting,
-            },
-        )),
+        Box::new(
+            LongAttemptHost::new(
+                host,
+                Route {
+                    polls: 0,
+                    started: 0,
+                    clock,
+                    sighted: None,
+                    acting,
+                },
+            )
+            .with_monotonic_clock(Box::new(move || {
+                let elapsed = attempt_clock
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    .saturating_sub(attempt_origin);
+                Some(elapsed * 1_000)
+            })),
+        ),
         Box::new(move || shared.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1),
         Box::new(|| Ok(())),
         Box::new(move |source| results_root.join(source.dir_name())),
@@ -565,54 +647,6 @@ fn run(campaign: &mut Campaign) {
     panic!("the campaign never ended");
 }
 
-#[test]
-fn a_budget_record_that_understates_the_witnessed_sessions_is_refused_at_verification() {
-    let mut run_of = campaign_with_an_action();
-    run(&mut run_of);
-    let path = std::fs::read_link(format!(
-        "/proc/self/fd/{}",
-        std::os::fd::AsRawFd::as_raw_fd(&run_of.campaign)
-    ))
-    .unwrap();
-    let study = std::fs::read_dir(path.join("studies"))
-        .unwrap()
-        .flatten()
-        .map(|e| e.path())
-        .find(|p| {
-            p.join(crate::autotune::research::action_coverage::ABSTENTION_RECORD)
-                .is_file()
-        })
-        .expect("the action study");
-    let verify = |run_of: &Campaign| {
-        let results = run_of.results.path().to_path_buf();
-        crate::autotune::research::child_verify::verify_children(
-            &run_of.campaign,
-            crate::syscall::geteuid(),
-            &run_of.parent,
-            &move |source| results.join(source.dir_name()),
-        )
-        .unwrap()
-    };
-    // As the campaign recorded it, the accounting is whole.
-    assert!(verify(&run_of).budget_problem.is_none());
-    // Lowering the active time the long child recorded below what its sealed sessions witnessed is caught.
-    let budget = study.join("budget.json");
-    let mut spent: crate::autotune::research::campaign_budget::Spent =
-        serde_json::from_slice(&std::fs::read(&budget).unwrap()).unwrap();
-    spent.active_seconds = 60;
-    std::fs::set_permissions(&budget, std::fs::Permissions::from_mode(0o600)).unwrap();
-    std::fs::write(&budget, serde_json::to_vec(&spent).unwrap()).unwrap();
-    let verified = verify(&run_of);
-    assert!(
-        verified
-            .budget_problem
-            .as_deref()
-            .is_some_and(|problem| problem.starts_with("BudgetActiveSecondsUnderstated")),
-        "{:?}",
-        verified.budget_problem
-    );
-}
-
 fn study_with(run_of: &Campaign, file: &str) -> std::path::PathBuf {
     let path = std::fs::read_link(format!(
         "/proc/self/fd/{}",
@@ -647,3 +681,6 @@ fn rewrite(path: &std::path::Path, bytes: &[u8]) {
 mod graphics;
 #[path = "baseline_campaign_qualified_tests.rs"]
 mod qualified;
+
+#[path = "baseline_campaign_action_budget_tests.rs"]
+mod budget_tests;

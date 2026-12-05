@@ -2,6 +2,15 @@ use serde_json::{Value, json};
 
 use super::*;
 
+fn verify(
+    bytes: &[u8],
+    factor: ResearchFactor,
+    treatments: &[Treatment],
+    processes: &[AttemptProcess],
+) -> Result<(), &'static str> {
+    super::verify(bytes, ProtonSource::Em, factor, treatments, processes)
+}
+
 fn processes() -> Vec<AttemptProcess> {
     (0..4)
         .map(|slot| AttemptProcess {
@@ -455,4 +464,32 @@ fn a_replacement_is_shown_by_the_tools_own_copy_and_not_by_a_native_file_of_the_
         })),
         Err("FeatureProofToolBuildsUnknown")
     );
+}
+
+#[test]
+fn an_em_replacement_receipt_does_not_prove_a_different_source() {
+    let bytes = replacement_record(|_| {});
+    for (source, expected) in [
+        (ProtonSource::Ge, "FeatureProofDynamicUpgradeUnattested"),
+        (
+            ProtonSource::CachyOs,
+            "FeatureProofGameSpecificReplacementUnattested",
+        ),
+        (
+            ProtonSource::CachyOsV3,
+            "FeatureProofGameSpecificReplacementUnattested",
+        ),
+        (ProtonSource::ValveStable, "FeatureBackendNotModelled"),
+    ] {
+        assert_eq!(
+            super::verify(
+                &bytes,
+                source,
+                ResearchFactor::Fsr4,
+                &schedule(),
+                &processes()
+            ),
+            Err(expected)
+        );
+    }
 }

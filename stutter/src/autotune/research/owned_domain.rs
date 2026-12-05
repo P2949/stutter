@@ -253,11 +253,14 @@ mod attribution_tests {
     #[test]
     fn attributed_members_are_terminated_together_under_one_deadline() {
         let uid = crate::syscall::geteuid();
-        let study = Path::new("/nonexistent/stutter-test-group/compatdata");
+        // A unique marker prevents a concurrent or leftover fixture process from a prior run from
+        // joining this process-level ownership domain.
+        let directory = tempfile::tempdir().unwrap();
+        let study = directory.path().join("compatdata");
         let spawn = || {
             Command::new("sleep")
                 .arg("60")
-                .env("STEAM_COMPAT_DATA_PATH", study)
+                .env("STEAM_COMPAT_DATA_PATH", &study)
                 .spawn()
                 .unwrap()
         };
@@ -268,16 +271,20 @@ mod attribution_tests {
             .unwrap()
             .as_secs();
         let mut members: Vec<_> = (0..6).map(|_| spawn()).collect();
+        // This assertion concerns the six fixture members only. A private /proc view prevents
+        // unrelated test-harness processes that happen to start concurrently from becoming
+        // unattributable members of the real user's domain during the scan.
+        let proc = tempfile::tempdir().unwrap();
+        std::fs::copy("/proc/stat", proc.path().join("stat")).unwrap();
+        for member in &members {
+            std::os::unix::fs::symlink(
+                format!("/proc/{}", member.id()),
+                proc.path().join(member.id().to_string()),
+            )
+            .unwrap();
+        }
         let begun = Instant::now();
-        terminate_domain(
-            Path::new("/proc"),
-            uid,
-            study,
-            0,
-            window,
-            Duration::from_secs(2),
-        )
-        .unwrap();
+        terminate_domain(proc.path(), uid, &study, 0, window, Duration::from_secs(2)).unwrap();
         assert!(begun.elapsed() < Duration::from_secs(5));
         for member in &mut members {
             assert!(member.wait().is_ok());

@@ -7,6 +7,8 @@ use std::{
     path::Path,
 };
 
+use serde::Serialize;
+
 /// The most threads read in one walk; a tree larger than this is not read, never partly read.
 const MAX_TASKS: usize = 16_384;
 
@@ -80,38 +82,119 @@ fn tree(proc_root: &Path, game: u32) -> Option<BTreeSet<u32>> {
 /// The union of the allowed CPUs of every thread of the game and its descendants, as a sorted list, or `None` when anything
 /// of the tree cannot be read whole: the game, a process of the tree, a thread of it that has not exited, or a tree that
 /// changed while it was read. A smaller union from a partial read could pass for a separation that is not there.
-pub fn tree_allowed_cpus(proc_root: &Path, game: u32) -> Option<Vec<u32>> {
-    let first = snapshot(proc_root, game)?;
-    // The same tree read twice: a descendant started, a thread moved or one that exited between the reads is no stable
-    // snapshot.
-    (snapshot(proc_root, game)? == first).then_some(first)
+#[cfg(test)]
+fn tree_allowed_cpus(proc_root: &Path, game: u32) -> Option<Vec<u32>> {
+    tree_affinity_generation(proc_root, game).map(|(cpus, _)| cpus)
 }
 
-fn snapshot(proc_root: &Path, game: u32) -> Option<Vec<u32>> {
+/// A stable tree-generation and per-thread affinity identity for one observation. Keeping this digest
+/// alongside the union lets a later D2 replay reject a thread/process replacement even when the CPU
+/// union happens to stay the same.
+pub fn tree_affinity_generation(proc_root: &Path, game: u32) -> Option<(Vec<u32>, String)> {
+    let first = snapshot(proc_root, game)?;
+    (snapshot(proc_root, game)? == first).then(|| {
+        let cpus = first.cpus();
+        let bytes = serde_json::to_vec(&first).ok()?;
+        Some((cpus, stutter_core::hash::sha256_hex(&bytes)))
+    })?
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct TaskAffinity {
+    pid: u32,
+    process_start_ticks: u64,
+    tid: u32,
+    thread_start_ticks: u64,
+    cpus: Vec<u32>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct AffinitySnapshot(Vec<TaskAffinity>);
+
+impl AffinitySnapshot {
+    fn cpus(&self) -> Vec<u32> {
+        self.0
+            .iter()
+            .flat_map(|task| task.cpus.iter().copied())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+}
+
+fn start_ticks(path: &Path) -> Read<u64> {
+    match read_of(path) {
+        Read::Got(stat) => crate::process::snapshot::parse_proc_stat_starttime(&stat)
+            .filter(|ticks| *ticks > 0)
+            .map_or(Read::Unknown, Read::Got),
+        Read::Gone => Read::Gone,
+        Read::Unknown => Read::Unknown,
+    }
+}
+
+fn snapshot(proc_root: &Path, game: u32) -> Option<AffinitySnapshot> {
     let processes = tree(proc_root, game)?;
-    let mut union = BTreeSet::new();
-    let mut tasks = 0;
+    let mut tasks = Vec::new();
+    let mut scanned = 0;
     for pid in processes {
-        let threads = match std::fs::read_dir(proc_root.join(pid.to_string()).join("task")) {
-            Ok(threads) => threads,
-            // Exited between the walk and the read: it holds no CPU now, unless it is the game itself.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound && pid != game => continue,
-            Err(_) => return None,
+        let process = proc_root.join(pid.to_string());
+        let process_stat = process.join("stat");
+        let process_start_ticks = match start_ticks(&process_stat) {
+            Read::Got(ticks) => ticks,
+            Read::Gone if pid != game => continue,
+            Read::Gone | Read::Unknown => return None,
         };
+        let threads = std::fs::read_dir(process.join("task")).ok()?;
         for thread in threads {
             let thread = thread.ok()?;
-            tasks += 1;
-            if tasks > MAX_TASKS {
+            scanned += 1;
+            if scanned > MAX_TASKS {
                 return None;
             }
-            match read_of(&thread.path().join("status")) {
-                Read::Got(status) => union.extend(allowed_of(&status)?),
-                Read::Gone => {}
-                Read::Unknown => return None,
+            let tid = thread.file_name().to_str()?.parse().ok()?;
+            let thread_stat = thread.path().join("stat");
+            let thread_start_ticks = match start_ticks(&thread_stat) {
+                Read::Got(ticks) => ticks,
+                Read::Gone if tid != pid => continue,
+                Read::Gone | Read::Unknown => return None,
+            };
+            let cpus = match read_of(&thread.path().join("status")) {
+                Read::Got(status) => allowed_of(&status)?,
+                Read::Gone if tid != pid && matches!(start_ticks(&thread_stat), Read::Gone) => {
+                    continue;
+                }
+                Read::Gone | Read::Unknown => return None,
+            };
+            if cpus.is_empty()
+                || !matches!(start_ticks(&thread_stat), Read::Got(ticks) if ticks == thread_start_ticks)
+            {
+                return None;
             }
+            tasks.push(TaskAffinity {
+                pid,
+                process_start_ticks,
+                tid,
+                thread_start_ticks,
+                cpus,
+            });
+        }
+        if !matches!(start_ticks(&process_stat), Read::Got(ticks) if ticks == process_start_ticks) {
+            return None;
         }
     }
-    (!union.is_empty()).then(|| union.into_iter().collect())
+    tasks.sort_unstable_by_key(|task| (task.pid, task.tid));
+    tasks
+        .iter()
+        .any(|task| task.pid == game && task.tid == game)
+        .then_some(AffinitySnapshot(tasks))
+}
+
+#[cfg(test)]
+fn stat(pid: u32, parent: u32, start_ticks: u64) -> String {
+    format!(
+        "{pid} (wine (x) y) S {parent} {}{start_ticks} 0\n",
+        "0 ".repeat(17)
+    )
 }
 
 #[cfg(test)]
@@ -121,14 +204,11 @@ mod tests {
     fn process(root: &Path, pid: u32, parent: u32, threads: &[(u32, &str)]) {
         let dir = root.join(pid.to_string());
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join("stat"),
-            format!("{pid} (wine (x) y) S {parent} 1 1 0\n"),
-        )
-        .unwrap();
+        std::fs::write(dir.join("stat"), stat(pid, parent, u64::from(pid))).unwrap();
         for (tid, cpus) in threads {
             let task = dir.join("task").join(tid.to_string());
             std::fs::create_dir_all(&task).unwrap();
+            std::fs::write(task.join("stat"), stat(*tid, parent, u64::from(*tid))).unwrap();
             std::fs::write(
                 task.join("status"),
                 format!("Name:\tx\nCpus_allowed_list:\t{cpus}\n"),
@@ -155,6 +235,26 @@ mod tests {
     }
 
     #[test]
+    fn unchanged_cpu_union_does_not_hide_thread_affinity_or_generation_drift() {
+        let root = tempfile::tempdir().unwrap();
+        process(root.path(), 100, 1, &[(100, "0"), (101, "1")]);
+        let (first_cpus, first_generation) = tree_affinity_generation(root.path(), 100).unwrap();
+        let first = snapshot(root.path(), 100).unwrap();
+        process(root.path(), 100, 1, &[(100, "1"), (101, "0")]);
+        let (shifted_cpus, shifted_generation) =
+            tree_affinity_generation(root.path(), 100).unwrap();
+        let shifted = snapshot(root.path(), 100).unwrap();
+        assert_ne!(first, shifted);
+        assert_eq!(first_cpus, shifted_cpus);
+        assert_ne!(first_generation, shifted_generation);
+        let stat_file = root.path().join("100/task/101/stat");
+        std::fs::write(stat_file, stat(101, 1, 200)).unwrap();
+        let reused = snapshot(root.path(), 100).unwrap();
+        assert_ne!(shifted, reused);
+        assert_eq!(first.cpus(), reused.cpus());
+    }
+
+    #[test]
     fn an_unreadable_game_or_unreadable_affinity_is_unknown_not_empty() {
         let root = tempfile::tempdir().unwrap();
         assert_eq!(tree_allowed_cpus(root.path(), 100), None);
@@ -178,9 +278,10 @@ mod unreadable_tests {
             std::fs::create_dir_all(&task).unwrap();
             std::fs::write(
                 root.join(pid.to_string()).join("stat"),
-                format!("{pid} (x) S {parent} 1 1 0\n"),
+                stat(pid, parent, u64::from(pid)),
             )
             .unwrap();
+            std::fs::write(task.join("stat"), stat(pid, parent, u64::from(pid))).unwrap();
             std::fs::write(task.join("status"), format!("Cpus_allowed_list:\t{cpus}\n")).unwrap();
         }
     }

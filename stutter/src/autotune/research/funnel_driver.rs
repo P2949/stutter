@@ -225,8 +225,9 @@ impl FunnelDriver {
     ) -> anyhow::Result<Self> {
         super::deploy_receipt::record_campaign_binary(campaign, intent.uid)?;
         let ledger = open_for_campaign(campaign, intent.uid, intent)?;
+        let obligations = super::fault_matrix::ObligationPlanV1::for_intent(intent)?;
         Ok(Self {
-            runner: StageRunner::new(ledger, intent.max_attempts),
+            runner: StageRunner::new(ledger, obligations.scientific_attempt_limit(intent)),
             actions: intent.actions.clone(),
             executor: HostStudyExecutor::new(profiles, attempts),
             blocker,

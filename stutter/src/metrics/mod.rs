@@ -4,6 +4,7 @@ mod format;
 mod interval;
 mod output;
 mod percentile;
+pub(crate) mod source_clock;
 mod task_stats;
 
 pub use cpu_stats::{CpuLine, CpuPerfAccumulator, CpuPerfRecord, CpuSnapshot, CpuStatsSet};

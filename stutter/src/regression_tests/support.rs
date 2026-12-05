@@ -190,6 +190,8 @@ pub(super) fn interval_record(
     comm: &str,
 ) -> metrics::IntervalRecord {
     metrics::IntervalRecord {
+        scheduler_span: None,
+        scheduler_timing: None,
         elapsed_ms: 1_000,
         task,
         active: true,

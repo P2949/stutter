@@ -92,6 +92,8 @@ fn bare() -> CaseSetup {
     CaseSetup {
         attempt: 1,
         game_cpus: "0-7".into(),
+        d2_exposure: Vec::new(),
+        d2_observations_complete: false,
         load: None,
         compile_units: None,
         shared_device: None,
@@ -108,6 +110,33 @@ fn loaded(cpu: u32) -> CaseSetup {
     CaseSetup {
         load: Some(load),
         shared_device: Some(true),
+        ..bare()
+    }
+}
+
+fn d2_setup() -> CaseSetup {
+    use super::{CaseTopology, D2ExposureSample};
+    let topology = CaseTopology {
+        online: "0-15".into(),
+        cores: (0..16)
+            .map(|cpu| format!("{},{}", cpu / 2 * 2, cpu / 2 * 2 + 1))
+            .collect(),
+    };
+    let d2_exposure = (1_000u64..=1_300)
+        .step_by(20)
+        .map(|unix| D2ExposureSample {
+            unix,
+            monotonic_ms: unix * 1_000,
+            game_cpus: "0-7".into(),
+            tree_generation: "stable-tree".into(),
+            topology_generation: "stable-topology".into(),
+        })
+        .collect();
+    CaseSetup {
+        load: loaded(9).load,
+        d2_exposure,
+        d2_observations_complete: true,
+        topology: Some(topology),
         ..bare()
     }
 }
@@ -135,7 +164,7 @@ fn the_cases_score_through_the_oracle_when_the_controller_is_right() {
     let rows = vec![
         judged(DiagnosisCase::CleanIdle, &bare(), &quiet(), &quiet()).unwrap(),
         judged(DiagnosisCase::Contention, &loaded(2), &quiet(), &contended).unwrap(),
-        judged(DiagnosisCase::Separated, &loaded(12), &quiet(), &quiet()).unwrap(),
+        judged(DiagnosisCase::Separated, &d2_setup(), &quiet(), &quiet()).unwrap(),
         judged(DiagnosisCase::GpuSaturated, &bare(), &quiet(), &saturated).unwrap(),
         judged(DiagnosisCase::BlockIo, &loaded(2), &quiet(), &io).unwrap(),
     ];
@@ -269,6 +298,62 @@ fn a_case_whose_condition_did_not_hold_gives_no_row() {
     assert_eq!(
         why(DiagnosisCase::CleanIdle, &bare(), &lossy),
         "DiagnosisWindowIncomplete"
+    );
+}
+
+#[test]
+fn separated_diagnosis_requires_continuous_stable_tree_topology_and_worker_separation() {
+    let held = d2_setup();
+    assert!(condition_held(DiagnosisCase::Separated, &held, &window(&quiet())).is_ok());
+
+    let mut changed_tree = held.clone();
+    changed_tree.d2_exposure[5].tree_generation = "replacement-thread".into();
+    assert_eq!(
+        condition_held(DiagnosisCase::Separated, &changed_tree, &window(&quiet())),
+        Err("DiagnosisD2ExposureChanged")
+    );
+
+    let mut changed_topology = held.clone();
+    changed_topology.d2_exposure[5].topology_generation = "changed-topology".into();
+    assert_eq!(
+        condition_held(
+            DiagnosisCase::Separated,
+            &changed_topology,
+            &window(&quiet())
+        ),
+        Err("DiagnosisD2ExposureChanged")
+    );
+
+    let mut gapped = held.clone();
+    gapped.d2_exposure[5].unix += 31;
+    assert_eq!(
+        condition_held(DiagnosisCase::Separated, &gapped, &window(&quiet())),
+        Err("DiagnosisD2ExposureIncomplete")
+    );
+
+    let mut shortened = held;
+    shortened.d2_exposure.pop();
+    assert_eq!(
+        condition_held(DiagnosisCase::Separated, &shortened, &window(&quiet())),
+        Err("DiagnosisD2ExposureIncomplete")
+    );
+
+    let mut unreadable = d2_setup();
+    unreadable.d2_observations_complete = false;
+    assert_eq!(
+        condition_held(DiagnosisCase::Separated, &unreadable, &window(&quiet())),
+        Err("DiagnosisD2ExposureIncomplete")
+    );
+
+    let mut sibling = d2_setup();
+    sibling.game_cpus = "0,2,4,6".into();
+    for sample in &mut sibling.d2_exposure {
+        sample.game_cpus = sibling.game_cpus.clone();
+    }
+    sibling.load = loaded(1).load;
+    assert_eq!(
+        condition_held(DiagnosisCase::Separated, &sibling, &window(&quiet())),
+        Err("DiagnosisLoadOnTheWrongCpus")
     );
 }
 

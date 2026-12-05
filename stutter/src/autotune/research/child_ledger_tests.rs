@@ -169,6 +169,38 @@ fn unexecuted_studies_are_settled_once_with_their_reason_and_a_missing_ledger_re
 }
 
 #[test]
+fn the_campaign_ledger_persists_and_verifies_its_frozen_fault_obligation_schedule() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let campaign = File::open(root.path()).unwrap();
+    let mut intent = base_intent();
+    intent.tools.push(ResearchTool {
+        source: ProtonSource::ValveStable,
+        identity_sha256: "b".repeat(64),
+    });
+    intent.long_attempt_seconds = Some(1_200);
+    intent.max_attempts = intent.max_attempts.max(2);
+    intent.max_active_seconds = intent.max_active_seconds.max(2_700);
+    intent.max_evidence_bytes = intent.max_evidence_bytes.max(10_485_760);
+    let uid = crate::syscall::geteuid();
+
+    open_for_campaign(&campaign, uid, &intent).unwrap();
+    let ledger_path = root.path().join("child-studies/fault-obligations.json");
+    let initial = std::fs::read(&ledger_path).unwrap();
+    let decoded: super::super::fault_matrix::ObligationPlanV1 =
+        serde_json::from_slice(&initial).unwrap();
+    assert_eq!(
+        decoded,
+        super::super::fault_matrix::ObligationPlanV1::for_intent(&intent).unwrap()
+    );
+
+    let mut changed = decoded;
+    changed.obligations[0].execution_point.push_str(" changed");
+    std::fs::write(&ledger_path, serde_json::to_vec(&changed).unwrap()).unwrap();
+    assert!(open_for_campaign(&campaign, uid, &intent).is_err());
+}
+
+#[test]
 fn a_self_consistent_chain_cannot_reorder_decisions_or_bypass_prerequisites() {
     let plan = studies();
     let uid = crate::syscall::geteuid();

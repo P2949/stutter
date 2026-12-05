@@ -504,7 +504,9 @@ impl DriverStudyAttempts {
         let attempts = u64::from(attempts_spent);
         (attempts > 0).then(|| super::super::child_study::ByteFacts {
             used: spent.evidence_bytes,
-            cap: self.parent.max_evidence_bytes,
+            cap: super::super::fault_matrix::ObligationPlanV1::for_intent(&self.parent)
+                .map(|plan| plan.scientific_evidence_bytes(&self.parent))
+                .unwrap_or(0),
             per_attempt: spent.evidence_bytes.div_ceil(attempts),
         })
     }
@@ -530,7 +532,10 @@ impl DriverStudyAttempts {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
             Err(_) => return Err("BudgetEvidenceUnreadable"),
         };
-        let active_left = u64::from(self.parent.max_active_seconds).saturating_sub(spent);
+        let obligations = super::super::fault_matrix::ObligationPlanV1::for_intent(&self.parent)
+            .map_err(|_| "FaultObligationPlanInvalid")?;
+        let active_left =
+            u64::from(obligations.scientific_active_seconds(&self.parent)).saturating_sub(spent);
         // The wall-clock deadline bounds it as well: time left to the authorization's end is never more than what a study
         // can still use. Without a sampled clock only the active budget applies.
         let wall_left = self.override_now.map_or(u64::MAX, |now| {

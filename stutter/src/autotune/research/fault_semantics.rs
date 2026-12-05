@@ -41,21 +41,31 @@ pub(in crate::autotune::research) fn reconstructed(
                 && detail["before"] == detail["after"]
                 && worker_history_agrees(detail)
         }
-        "launch_cancellation_bounded" => cancellation_bounded(detail),
+        "launch_cancellation_bounded" => cancellation_bounded(class, detail),
         "focus_interruption_cancels_and_restores" => {
             detail["code"] == "DesktopInterrupted"
-                && cancellation_bounded(detail)
+                && cancellation_bounded(class, detail)
                 && history_settled(detail)
         }
         "worker_denial_restores_without_write" => {
-            detail["refusal"]
-                .as_str()
-                .is_some_and(|code| !code.is_empty())
+            planned_binding(class, detail)
+                && detail["refusal_code"].as_str().is_some_and(|code| {
+                    crate::daemon::privilege::RESEARCH_PREWRITE_REFUSALS.contains(&code)
+                })
+                && worker_refusal_observed(detail)
                 && target_untouched(detail)
                 && history_settled(detail)
         }
         "unresolved_launch_retains_ownership" => {
-            yes("ownership_retained") && yes("relaunch_refused")
+            planned_binding(class, detail)
+                && detail["event"] == "LaunchUnresolvedRelaunchRefused"
+                && detail["refusal_code"] == "UnsafeToResume"
+                && detail["observed_unix_ns"]
+                    .as_u64()
+                    .is_some_and(|time| time > 0)
+                && detail["launch_request_sha256"]
+                    .as_str()
+                    .is_some_and(is_sha256)
         }
         _ => true,
     };
@@ -64,31 +74,61 @@ pub(in crate::autotune::research) fn reconstructed(
 
 /// A cancellation stands only for the bound the contract freezes, and for the time between the cancellation the driver
 /// asked for and the settlement it proved, both as unix times; what the record reports about either is not read.
-fn cancellation_bounded(detail: &Value) -> bool {
+fn cancellation_bounded(class: &str, detail: &Value) -> bool {
     let bound = super::records::CANCEL_BOUND_SECONDS;
     // The cancellation of a launched game: an idle process the campaign owns (marked by what it owned) is supporting
     // evidence of another class, and a record naming no attempt shows no launch.
-    if detail.get("owned").is_some()
-        || detail["slot"].as_u64().is_none()
-        || detail["attempt"].as_u64().is_none()
-    {
+    if detail.get("owned").is_some() || !planned_binding(class, detail) {
         return false;
     }
-    let (Some(asked), Some(settled)) = (
-        detail["asked_unix"].as_u64(),
-        detail["settled_unix"].as_u64(),
+    let (Some(asked_ns), Some(settled_ns), Some(elapsed_ns)) = (
+        detail["asked_unix_ns"].as_u64(),
+        detail["settled_unix_ns"].as_u64(),
+        detail["elapsed_ns"].as_u64(),
     ) else {
         return false;
     };
-    // The elapsed time is the campaign's own monotonic reading; the wall-clock stamps must agree with it.
-    let monotonic_agrees = detail["elapsed_seconds"].as_u64() == settled.checked_sub(asked);
-    monotonic_agrees
+    let bound_ns = bound.saturating_mul(1_000_000_000);
+    detail["launch_request_sha256"]
+        .as_str()
+        .is_some_and(is_sha256)
+        && detail["elapsed_seconds"].as_u64() == Some(elapsed_ns / 1_000_000_000)
+        && detail["asked_unix"].as_u64() == Some(asked_ns / 1_000_000_000)
+        && detail["settled_unix"].as_u64() == Some(settled_ns / 1_000_000_000)
         && detail["settled"].as_bool() == Some(true)
-        && detail["bound_seconds"]
-            .as_u64()
-            .is_none_or(|stated| stated == bound)
-        && settled >= asked
-        && settled - asked <= bound
+        && settled_ns >= asked_ns
+        && settled_ns - asked_ns <= bound_ns
+        && elapsed_ns <= bound_ns
+}
+
+fn is_sha256(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn planned_binding(class: &str, detail: &Value) -> bool {
+    let planned = &detail["planned"];
+    planned["case_id"] == class
+        && [
+            "study_sha256",
+            "funnel_study_sha256",
+            "context_sha256",
+            "source_sha256",
+            "policy_sha256",
+            "tool_identity_sha256",
+            "intent_sha256",
+        ]
+        .iter()
+        .all(|key| planned[*key].as_str().is_some_and(is_sha256))
+        && planned["arm"].as_str().is_some_and(|arm| !arm.is_empty())
+        && planned["slot_index"].as_u64().is_some()
+        && planned["try"].as_u64().is_some_and(|attempt| attempt <= 2)
+        && planned["build_id"].as_u64().is_some_and(|build| build > 0)
+        && planned["boot_id"]
+            .as_str()
+            .is_some_and(stutter_core::boot::valid_boot_id)
 }
 
 /// The worker's own history, carried in the record as the campaign read it from the worker's archive, shows the bystander
@@ -120,16 +160,19 @@ fn history_settled(detail: &Value) -> bool {
     let Some(history) = detail["worker_history"].as_array() else {
         return false;
     };
-    let mut transactions: Vec<&str> = history
+    let transactions_iter = history
         .iter()
+        .filter(|entry| entry["event"] != "request_refused");
+    let mut transactions: Vec<&str> = transactions_iter
+        .clone()
         .filter_map(|entry| entry["transaction"].as_str())
         .collect();
     transactions.sort_unstable();
     transactions.dedup();
     // Every entry names its transaction and is a success, and there is at least one transaction.
     if transactions.is_empty()
-        || history
-            .iter()
+        || transactions_iter
+            .clone()
             .any(|entry| entry["transaction"].as_str().is_none() || entry["success"] != true)
     {
         return false;
@@ -150,7 +193,89 @@ fn history_settled(detail: &Value) -> bool {
     })
 }
 
-/// The worker's history shows no change applied to the target the record names.
+/// A denial stands only when the worker archive contains its exact typed request and error response, hashed by the
+/// worker, for the named target and current boot.
+fn worker_refusal_observed(detail: &Value) -> bool {
+    let (Some(history), Some(pid), Some(ticks), Some(code)) = (
+        detail["worker_history"].as_array(),
+        detail["target_pid"].as_u64(),
+        detail["target_start_ticks"].as_u64(),
+        detail["refusal_code"].as_str(),
+    ) else {
+        return false;
+    };
+    let (Some(request_hash), Some(response_hash)) = (
+        detail["request_sha256"].as_str(),
+        detail["response_sha256"].as_str(),
+    ) else {
+        return false;
+    };
+    if !is_sha256(request_hash) || !is_sha256(response_hash) {
+        return false;
+    }
+    let Some(refusal) = history.iter().find(|entry| {
+        let request = &entry["request"];
+        let response = &entry["response"];
+        let (Ok(request_bytes), Ok(response_bytes)) =
+            (serde_json::to_vec(request), serde_json::to_vec(response))
+        else {
+            return false;
+        };
+        entry["event"] == "request_refused"
+            && entry["success"] == false
+            && entry["transaction"].as_str() == Some(request_hash)
+            && entry["request_sha256"].as_str() == Some(request_hash)
+            && entry["response_sha256"].as_str() == Some(response_hash)
+            && entry["refusal_code"].as_str() == Some(code)
+            && stutter_core::hash::sha256_hex(&request_bytes) == request_hash
+            && stutter_core::hash::sha256_hex(&response_bytes) == response_hash
+            && entry["pid"].as_u64() == Some(pid)
+            && entry["start_ticks"].as_u64() == Some(ticks)
+            && entry["boot_id"] == detail["planned"]["boot_id"]
+            && request["request"] == "apply_prepared"
+            && request["plan"]["descriptor"]["action_id"] == entry["action_id"]
+            && response["status"] == "error"
+            && response["reason_code"] == code
+    }) else {
+        return false;
+    };
+    let (Some(refusal_seq), Some(action_id)) =
+        (refusal["seq"].as_u64(), refusal["action_id"].as_str())
+    else {
+        return false;
+    };
+    let mut transactions: Vec<&str> = history
+        .iter()
+        .filter(|entry| entry["event"] != "request_refused")
+        .filter_map(|entry| entry["transaction"].as_str())
+        .collect();
+    transactions.sort_unstable();
+    transactions.dedup();
+    transactions.iter().any(|transaction| {
+        let own: Vec<&Value> = history
+            .iter()
+            .filter(|entry| entry["transaction"].as_str() == Some(*transaction))
+            .collect();
+        let events: Vec<&str> = own
+            .iter()
+            .map(|entry| entry["event"].as_str().unwrap_or(""))
+            .collect();
+        (events == ["prepared", "restored"] || events == ["prepared", "applied", "restored"])
+            && own.iter().all(|entry| {
+                entry["success"] == true
+                    && entry["pid"].as_u64() == Some(pid)
+                    && entry["start_ticks"].as_u64() == Some(ticks)
+                    && entry["boot_id"] == refusal["boot_id"]
+                    && entry["action_id"].as_str() == Some(action_id)
+            })
+            && own
+                .last()
+                .and_then(|entry| entry["seq"].as_u64())
+                .is_some_and(|restored_seq| restored_seq < refusal_seq)
+    })
+}
+
+/// The worker's history shows the denied request itself never reached its apply phase.
 fn target_untouched(detail: &Value) -> bool {
     let (Some(pid), Some(ticks), Some(history)) = (
         detail["target_pid"].as_u64(),
@@ -159,16 +284,47 @@ fn target_untouched(detail: &Value) -> bool {
     ) else {
         return false;
     };
+    let Some(request_hash) = detail["request_sha256"].as_str() else {
+        return false;
+    };
+    let Some(refusal_seq) = history
+        .iter()
+        .find(|entry| {
+            entry["event"] == "request_refused" && entry["request_sha256"] == request_hash
+        })
+        .and_then(|entry| entry["seq"].as_u64())
+    else {
+        return false;
+    };
     !history.iter().any(|entry| {
         entry["event"] == "applied"
             && entry["pid"].as_u64() == Some(pid)
             && entry["start_ticks"].as_u64() == Some(ticks)
+            && entry["transaction"].as_str() == Some(request_hash)
+            && entry["seq"].as_u64().is_some_and(|seq| seq > refusal_seq)
     })
 }
 
 #[cfg(test)]
 pub(crate) fn passing_detail(class: &str) -> Value {
     use serde_json::json;
+    let planned = |class: &str| {
+        json!({
+            "case_id": class,
+            "study_sha256": "a".repeat(64),
+        "funnel_study_sha256": "a".repeat(64),
+            "context_sha256": "b".repeat(64),
+            "slot_index": 0,
+            "try": 0,
+            "arm": "GE",
+            "build_id": 1,
+            "tool_identity_sha256": "e".repeat(64),
+            "intent_sha256": "f".repeat(64),
+            "boot_id": "00000000-0000-0000-0000-000000000001",
+            "source_sha256": "c".repeat(64),
+            "policy_sha256": "d".repeat(64)
+        })
+    };
     match class {
         "single_use_ticket_replay_refused" => {
             json!({ "fence": TICKET_FENCE, "refusal": "AlreadyUsed", "entries_unchanged": true })
@@ -183,25 +339,46 @@ pub(crate) fn passing_detail(class: &str) -> Value {
             "worker_history": [{ "event": "applied", "pid": 5, "start_ticks": 50 }],
         }),
         "launch_cancellation_bounded" => {
-            json!({ "settled": true, "asked_unix": 1_000, "settled_unix": 1_005, "slot": 0, "attempt": 0,
-                "elapsed_seconds": 5 })
+            json!({ "planned": planned(class), "launch_request_sha256": "e".repeat(64),
+                "settled": true, "asked_unix": 1_000, "settled_unix": 1_005,
+                "asked_unix_ns": 1_000_000_000_000u64, "settled_unix_ns": 1_005_000_000_000u64,
+                "elapsed_seconds": 5, "elapsed_ns": 5_000_000_000u64 })
         }
         "focus_interruption_cancels_and_restores" => {
-            json!({ "code": "DesktopInterrupted", "settled": true,
-            "asked_unix": 2_000, "settled_unix": 2_004, "slot": 0, "attempt": 0, "elapsed_seconds": 4,
+            json!({ "planned": planned(class), "launch_request_sha256": "e".repeat(64),
+            "code": "DesktopInterrupted", "settled": true,
+            "asked_unix": 2_000, "settled_unix": 2_004,
+            "asked_unix_ns": 2_000_000_000_000u64, "settled_unix_ns": 2_004_000_000_000u64,
+            "elapsed_seconds": 4, "elapsed_ns": 4_000_000_000u64,
             "worker_history": [
                 { "event": "prepared", "pid": 5, "start_ticks": 50, "transaction": "t2", "success": true, "boot_id": "b", "action_id": "a" },
                 { "event": "applied", "pid": 5, "start_ticks": 50, "transaction": "t2", "success": true, "boot_id": "b", "action_id": "a" },
                 { "event": "restored", "pid": 5, "start_ticks": 50, "transaction": "t2", "success": true, "boot_id": "b", "action_id": "a" }] })
         }
         "worker_denial_restores_without_write" => {
-            json!({ "refusal": "NotAutonomous", "target_pid": 9,
-            "target_start_ticks": 90, "worker_history": [
-                { "event": "prepared", "pid": 5, "start_ticks": 50, "transaction": "t1", "success": true, "boot_id": "b", "action_id": "a" },
-                { "event": "restored", "pid": 5, "start_ticks": 50, "transaction": "t1", "success": true, "boot_id": "b", "action_id": "a" }] })
+            let request = json!({ "request": "apply_prepared", "plan": { "descriptor": { "action_id": "a" } } });
+            let response = json!({ "status": "error", "reason_code": "system_wide_operation_not_allowlisted" });
+            let request_sha256 =
+                stutter_core::hash::sha256_hex(&serde_json::to_vec(&request).unwrap());
+            let response_sha256 =
+                stutter_core::hash::sha256_hex(&serde_json::to_vec(&response).unwrap());
+            json!({ "planned": planned(class),
+            "refusal_code": "system_wide_operation_not_allowlisted", "target_pid": 9,
+            "target_start_ticks": 90, "request_sha256": request_sha256, "response_sha256": response_sha256,
+            "worker_history": [
+                { "event": "prepared", "seq": 1, "pid": 9, "start_ticks": 90, "transaction": "t1", "success": true, "boot_id": "00000000-0000-0000-0000-000000000001", "action_id": "a" },
+                { "event": "restored", "seq": 2, "pid": 9, "start_ticks": 90, "transaction": "t1", "success": true, "boot_id": "00000000-0000-0000-0000-000000000001", "action_id": "a" },
+                { "event": "request_refused", "seq": 3, "pid": 9, "start_ticks": 90, "transaction": request_sha256,
+                  "success": false, "boot_id": "00000000-0000-0000-0000-000000000001", "action_id": "a",
+                  "request": request, "response": response, "request_sha256": request_sha256,
+                  "response_sha256": response_sha256, "refusal_code": "system_wide_operation_not_allowlisted" }] })
         }
         "unresolved_launch_retains_ownership" => {
-            json!({ "ownership_retained": true, "relaunch_refused": true })
+            json!({ "planned": planned(class),
+                "event": "LaunchUnresolvedRelaunchRefused",
+                "refusal_code": "UnsafeToResume",
+                "observed_unix_ns": 1_000u64,
+                "launch_request_sha256": "e".repeat(64) })
         }
         _ => Value::Null,
     }
@@ -234,6 +411,11 @@ mod tests {
                 reconstructed(class, &record(Value::Null)).is_err(),
                 "{class}"
             );
+            if class == "worker_denial_restores_without_write" {
+                let mut unbound = passing_detail(class);
+                unbound.as_object_mut().unwrap().remove("planned");
+                assert!(reconstructed(class, &record(unbound)).is_err());
+            }
         }
         assert_eq!(
             reconstructed(
@@ -279,6 +461,46 @@ mod tests {
         let mut foreign = passing_detail("worker_denial_restores_without_write");
         foreign["worker_history"] = json!([entry("prepared", "t1", 5), entry("restored", "t1", 6)]);
         assert!(reconstructed("worker_denial_restores_without_write", &record(foreign)).is_err());
+        let mut no_prior_restore = passing_detail("worker_denial_restores_without_write");
+        no_prior_restore["worker_history"] = json!([no_prior_restore["worker_history"][2].clone()]);
+        assert!(
+            reconstructed(
+                "worker_denial_restores_without_write",
+                &record(no_prior_restore)
+            )
+            .is_err()
+        );
+        let mut applied_after_refusal = passing_detail("worker_denial_restores_without_write");
+        applied_after_refusal["worker_history"]
+            .as_array_mut()
+            .unwrap()
+            .extend([
+                json!({ "event": "prepared", "seq": 4, "pid": 9, "start_ticks": 90,
+                    "transaction": "later", "success": true,
+                    "boot_id": "00000000-0000-0000-0000-000000000001", "action_id": "a" }),
+                json!({ "event": "applied", "seq": 5, "pid": 9, "start_ticks": 90,
+                    "transaction": "later", "success": true,
+                    "boot_id": "00000000-0000-0000-0000-000000000001", "action_id": "a" }),
+                json!({ "event": "restored", "seq": 6, "pid": 9, "start_ticks": 90,
+                    "transaction": "later", "success": true,
+                    "boot_id": "00000000-0000-0000-0000-000000000001", "action_id": "a" }),
+            ]);
+        assert!(
+            reconstructed(
+                "worker_denial_restores_without_write",
+                &record(applied_after_refusal)
+            )
+            .is_ok()
+        );
+        let mut arbitrary_refusal = passing_detail("worker_denial_restores_without_write");
+        arbitrary_refusal["refusal_code"] = json!("NotAutonomous");
+        assert!(
+            reconstructed(
+                "worker_denial_restores_without_write",
+                &record(arbitrary_refusal)
+            )
+            .is_err()
+        );
         for class in [
             "worker_denial_restores_without_write",
             "focus_interruption_cancels_and_restores",

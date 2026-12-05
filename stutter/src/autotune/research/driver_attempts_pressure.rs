@@ -221,7 +221,7 @@ impl DriverStudyAttempts {
         windows: &[AttemptResident],
         evidence: &BTreeMap<u32, AttemptEvidenceV1>,
     ) -> Option<bool> {
-        self.seal_probe(study, study_dir);
+        self.seal_probe(study, study_dir, evidence);
         if matches!(study.stage, Stage::Diagnosis(_)) {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

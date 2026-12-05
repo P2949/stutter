@@ -86,8 +86,11 @@ fn a_session_file_naming_its_processes_must_name_absolute_programs() {
         load(&relative, uid()).err(),
         Some("LongSessionConfigInvalid")
     );
+    let program = rig.dir.path().join("owned-compositor");
+    std::fs::write(&program, b"#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
     let named = rig.config(|value| {
-        value["owned_processes"] = serde_json::json!([{ "argv": ["/usr/bin/true"] }]);
+        value["owned_processes"] = serde_json::json!([{ "argv": [program] }]);
     });
     assert!(load(&named, uid()).is_ok(), "loading starts nothing");
 }

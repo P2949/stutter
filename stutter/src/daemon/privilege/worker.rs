@@ -115,7 +115,7 @@ pub(super) fn run_worker(
     result.and(cleanup_result)
 }
 
-fn handle_privileged_worker_connection(
+pub(super) fn handle_privileged_worker_connection(
     mut stream: UnixStream,
     service: &dyn PrivilegedActionService,
     service_policy: Option<&crate::daemon_policy::DaemonPolicy>,
@@ -133,7 +133,9 @@ fn handle_privileged_worker_connection(
     if service_policy.is_some()
         && let Err(error) = super::bounded::validate_request(&request)
     {
-        serde_json::to_writer(&mut stream, &PrivilegedWorkerResponse::from_error(error))?;
+        let response = PrivilegedWorkerResponse::from_error(error);
+        service.record_research_refusal(&request, &response);
+        serde_json::to_writer(&mut stream, &response)?;
         stream.write_all(b"\n")?;
         stream.flush()?;
         return Ok(false);
@@ -173,6 +175,7 @@ fn handle_privileged_worker_connection(
         return Ok(false);
     }
     let shutdown = matches!(request, PrivilegedWorkerRequest::Shutdown);
+    let request_for_refusal = request.clone();
     let response = if matches!(request, PrivilegedWorkerRequest::ApplyPrepared { .. }) {
         let audit_sink = PrivilegeAuditSink::default();
         let mut exchange = CommitExchange::new(&stream, commit_timeout());
@@ -185,6 +188,7 @@ fn handle_privileged_worker_connection(
     } else {
         execute_privileged_worker_request(request, service)
     };
+    service.record_research_refusal(&request_for_refusal, &response);
     serde_json::to_writer(&mut stream, &response)?;
     stream.write_all(b"\n")?;
     stream.flush()?;

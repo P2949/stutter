@@ -314,6 +314,8 @@ mod tests {
 
     fn record(elapsed_ms: u64, task: u32, samples: u64, class: TaskClass) -> IntervalRecord {
         IntervalRecord {
+            scheduler_span: None,
+            scheduler_timing: None,
             elapsed_ms,
             task,
             active: true,

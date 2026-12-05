@@ -6,6 +6,13 @@ use super::{
     report_store::read_private,
 };
 
+pub(super) fn valid_study_dir_name(name: &str) -> bool {
+    name.len() == 16
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
 /// Compare the ledger's claimed consumption with the independently rebuilt child report.
 pub(super) fn attempt_count_matches(
     counts: &std::collections::BTreeMap<String, u32>,

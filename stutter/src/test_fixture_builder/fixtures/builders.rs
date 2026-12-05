@@ -93,6 +93,8 @@ pub(in crate::test_fixture_builder) fn interval_record(
     cpu_psi_some: f64,
 ) -> IntervalRecord {
     IntervalRecord {
+        scheduler_span: None,
+        scheduler_timing: None,
         elapsed_ms,
         task,
         active: true,
@@ -143,6 +145,8 @@ pub(in crate::test_fixture_builder) fn interval_record_with_class(
     max_ns: u64,
 ) -> IntervalRecord {
     IntervalRecord {
+        scheduler_span: None,
+        scheduler_timing: None,
         elapsed_ms,
         task,
         active: true,

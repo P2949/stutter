@@ -281,6 +281,14 @@ impl ResearchJournal {
         self.scan(false)
     }
 
+    /// Reconstruct every sealed try, including interrupted tries kept beside a slot.
+    pub(crate) fn sealed_tries(&self) -> anyhow::Result<Vec<AttemptSlot>> {
+        let mut interrupted = Vec::new();
+        let (records, _, _) = self.scan_with_tries(false, |slot| interrupted.push(slot))?;
+        interrupted.extend(records.into_iter().map(|record| record.slot));
+        Ok(interrupted)
+    }
+
     /// How many tries were interrupted, readable while an attempt is still being sealed: those kept beside their slots
     /// and any sealed as a slot's result.
     pub(crate) fn interruptions(&self) -> anyhow::Result<usize> {
@@ -414,6 +422,14 @@ impl ResearchJournal {
 
     /// The sealed results, how many tries were interrupted, and how many tries the next unfinished slot already had.
     fn scan_all(&self, allow_active: bool) -> anyhow::Result<(Vec<AttemptRecord>, usize, u8)> {
+        self.scan_with_tries(allow_active, |_| {})
+    }
+
+    fn scan_with_tries(
+        &self,
+        allow_active: bool,
+        mut on_interrupted: impl FnMut(AttemptSlot),
+    ) -> anyhow::Result<(Vec<AttemptRecord>, usize, u8)> {
         // Listing through procfs names the already opened descriptor; all actual reads use openat.
         let path = format!("/proc/self/fd/{}", self.dir.as_raw_fd());
         let mut entries = BTreeSet::new();
@@ -458,6 +474,7 @@ impl ResearchJournal {
                             == stutter_core::hash::sha256_hex(&serde_json::to_vec(&seal.record)?),
                     "interrupted try seal mismatch"
                 );
+                on_interrupted(expected);
                 tries += 1;
                 interrupted += 1;
                 anyhow::ensure!(

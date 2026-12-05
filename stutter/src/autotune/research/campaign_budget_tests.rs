@@ -36,9 +36,24 @@ fn children_are_charged_what_they_recorded_and_an_unrecorded_one_the_whole_activ
         "the children's use adds up; it does not reset per child"
     );
 
-    // A child that left no record (a crash, or one still running at a restart) has an unknown cost.
-    private_dir(&studies_path, "cccccccccccccccc");
-    assert_eq!(spent(&studies, uid(), 1000).unwrap().active_seconds, 1750);
+    // A live or crashed child without a final budget record has its full active charge and all current evidence bytes.
+    let (crashed_path, _) = private_dir(&studies_path, "cccccccccccccccc");
+    let (evidence_path, _) = private_dir(&crashed_path, "evidence");
+    std::fs::write(evidence_path.join("partial.json"), vec![b'x'; 23]).unwrap();
+    let spent = spent(&studies, uid(), 1000).unwrap();
+    assert_eq!(spent.active_seconds, 1750);
+    let recorded = 23
+        + std::fs::metadata(studies_path.join("aaaaaaaaaaaaaaaa/budget.json"))
+            .unwrap()
+            .len()
+        + std::fs::metadata(studies_path.join("bbbbbbbbbbbbbbbb/budget.json"))
+            .unwrap()
+            .len();
+    assert!(
+        spent.evidence_bytes >= recorded,
+        "{} < {recorded}",
+        spent.evidence_bytes
+    );
 }
 
 #[test]
@@ -113,30 +128,70 @@ fn the_campaigns_own_files_count_toward_the_evidence_cap() {
 /// a record that charged less, or a try with no times, is not a clean replay.
 #[test]
 fn a_study_that_charged_less_than_its_tries_ran_is_an_understated_spend() {
+    use super::super::{
+        AttemptSlot,
+        driver::attempt_times::{AttemptTiming, FILE as TIMES},
+        journal::{AttemptOutcome, AttemptRecord, ResearchJournal},
+    };
+
     let root = tempfile::tempdir().unwrap();
     std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let (_, studies) = private_dir(root.path(), "studies");
-    let (study_path, _) = private_dir(&root.path().join("studies"), "0123456789abcdef");
+
+    let (study_path, study) = private_dir(&root.path().join("studies"), "0123456789abcdef");
     private_dir(&study_path, "evidence");
+    let (_, journal_dir) = private_dir(&study_path, "journal");
     let (dispatch_path, _) = private_dir(&study_path, "dispatch");
-    let times = |dir: &str, body: &str| {
-        let (path, _) = private_dir(&dispatch_path, dir);
-        std::fs::write(path.join("attempt-times.json"), body).unwrap();
-        std::fs::set_permissions(
-            path.join("attempt-times.json"),
-            std::fs::Permissions::from_mode(0o600),
-        )
+    let mut parent = crate::autotune::research::tests::intent();
+    parent.uid = uid();
+    parent.max_evidence_bytes = 64 * 1024;
+    parent.child_study_sha256 = Some("0123456789abcdef".to_owned() + &"a".repeat(48));
+    parent.tools.push(super::super::ResearchTool {
+        source: super::super::ProtonSource::ValveStable,
+        identity_sha256: "b".repeat(64),
+    });
+    write_new(&study, "intent.json", &serde_json::to_vec(&parent).unwrap()).unwrap();
+    let mut journal = ResearchJournal::open(
+        journal_dir.into(),
+        uid(),
+        super::super::driver::build_schedule(&parent).unwrap(),
+    )
+    .unwrap();
+    let first = journal.start().unwrap();
+    journal
+        .seal_try(AttemptRecord {
+            slot: first.clone(),
+            outcome: AttemptOutcome::ClassifiedFailure {
+                class: super::super::driver_failure::FailureClass::Interrupted,
+                code: "EnvironmentInterrupted".into(),
+            },
+        })
         .unwrap();
+    let retry = journal.start().unwrap();
+    journal
+        .seal(AttemptRecord {
+            slot: retry.clone(),
+            outcome: AttemptOutcome::Failed {
+                code: "FixtureFailure".into(),
+            },
+        })
+        .unwrap();
+    drop(journal);
+    let times = |slot: AttemptSlot, started_unix, sealed_unix, monotonic_elapsed_ms| {
+        let (_, dir) = private_dir(&dispatch_path, &slot.dir_name());
+        let timing = AttemptTiming {
+            schema: 2,
+            slot,
+            started_unix,
+            sealed_unix,
+            monotonic_elapsed_ms,
+            sealed_uptime_ms: None,
+        };
+        write_new(&dir, TIMES, &serde_json::to_vec(&timing).unwrap()).unwrap();
     };
-    // A completed try of 60 s and an interrupted retry of 40 s: 61 + 41 charged seconds.
-    times(
-        "0001",
-        r#"{"schema":1,"started_unix":100,"sealed_unix":160,"monotonic_elapsed_ms":60000}"#,
-    );
-    times(
-        "0001r1",
-        r#"{"schema":1,"started_unix":200,"sealed_unix":240,"monotonic_elapsed_ms":39000}"#,
-    );
+    // An interrupted try of 60 s and a failed retry of 40 s: 61 + 41 charged seconds.
+    times(first, 100, 160, 60_000);
+    times(retry, 200, 240, 39_000);
     let record = |seconds: u64| {
         let path = study_path.join("budget.json");
         let _ = std::fs::remove_file(&path);
@@ -147,20 +202,52 @@ fn a_study_that_charged_less_than_its_tries_ran_is_an_understated_spend() {
         .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     };
-    let mut parent = crate::autotune::research::tests::intent();
-    parent.uid = uid();
-    // Only the completed try was charged.
+    // Only the first try was charged.
     record(61);
+    assert_eq!(
+        spent_for_admission(&studies, &parent, 1)
+            .unwrap()
+            .active_seconds,
+        102
+    );
     assert!(
         replay(&studies, uid(), &parent, &Default::default())
             .is_some_and(|why| why.starts_with("BudgetActiveSecondsUnderstated"))
     );
     record(102);
     assert_eq!(replay(&studies, uid(), &parent, &Default::default()), None);
-    // A try that left no times is charged the whole attempt window.
-    private_dir(&dispatch_path, "0002");
+    let child_intent_path = study_path.join("intent.json");
+    let mut rebound: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&child_intent_path).unwrap()).unwrap();
+    rebound["child_study_sha256"] = serde_json::json!("f".repeat(64));
+    std::fs::write(&child_intent_path, serde_json::to_vec(&rebound).unwrap()).unwrap();
+    std::fs::set_permissions(&child_intent_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(spent_for_admission(&studies, &parent, 1).is_err());
+    std::fs::write(&child_intent_path, serde_json::to_vec(&parent).unwrap()).unwrap();
+    std::fs::set_permissions(&child_intent_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::copy(
+        dispatch_path.join("0000").join(TIMES),
+        dispatch_path.join("0000r1").join(TIMES),
+    )
+    .unwrap();
     assert!(
         replay(&studies, uid(), &parent, &Default::default())
             .is_some_and(|why| why.starts_with("BudgetActiveSecondsUnderstated"))
+    );
+    std::fs::remove_dir_all(dispatch_path.join("0000r1")).unwrap();
+    let conservatively_charged = spent_for_admission(&studies, &parent, 1).unwrap();
+    assert!(
+        conservatively_charged.active_seconds > u64::from(parent.max_attempt_seconds),
+        "a sealed try whose directory vanished is charged the whole frozen attempt window"
+    );
+    assert!(
+        replay(&studies, uid(), &parent, &Default::default())
+            .is_some_and(|why| why.starts_with("BudgetActiveSecondsUnderstated"))
+    );
+    std::fs::remove_dir_all(dispatch_path).unwrap();
+    assert!(spent_for_admission(&studies, &parent, 1).is_err());
+    assert!(
+        replay(&studies, uid(), &parent, &Default::default())
+            .is_some_and(|why| why.starts_with("BudgetReplayFailed"))
     );
 }

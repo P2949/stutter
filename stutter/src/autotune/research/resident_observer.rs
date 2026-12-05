@@ -241,6 +241,7 @@ impl ResidentObserver {
         let mut epoch = Epoch {
             unix: at_unix,
             source_ms: 0,
+            scheduler_timing: None,
             events: 0,
             max_ns: 0,
             counts: vec![0; running.buckets.len()],
@@ -291,6 +292,12 @@ impl ResidentObserver {
             running.max_ns = running.max_ns.max(record.max_ns);
         }
         if epoch.events > 0 {
+            epoch.scheduler_timing = crate::metrics::source_clock::SchedulerTiming::for_records(
+                records.iter().filter(|record| {
+                    is_primary_game_class(record.class)
+                        && record.process_pid == Some(running.target.pid.as_u32())
+                }),
+            );
             if running.epochs.len() < MAX_EPOCHS {
                 running.epochs.push(epoch);
             } else {

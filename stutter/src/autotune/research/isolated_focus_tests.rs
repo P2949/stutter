@@ -118,50 +118,47 @@ fn a_hyprland_session_is_asked_through_its_own_instance_and_only_the_games_pid_p
 /// An X11 session is asked for its active window and then that window's own pid, with only its display named.
 #[test]
 fn an_x11_session_passes_only_when_the_active_windows_pid_is_the_games() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let script = |name: &str, body: &str| {
-        let path = dir.path().join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-        path
+    use std::ffi::OsStr;
+    let answering = |active: &str, pid: &str| {
+        let mut calls = Vec::new();
+        let result = super::x11_game_is_focused(100, ":7", None, |args, env| {
+            calls.push(args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>());
+            assert_eq!(env.len(), 1);
+            assert_eq!(env[0].0, "DISPLAY");
+            assert_eq!(env[0].1, OsStr::new(":7"));
+            match args {
+                ["-root", "_NET_ACTIVE_WINDOW"] => {
+                    Ok(format!("_NET_ACTIVE_WINDOW(WINDOW): window id # {active}"))
+                }
+                ["-id", "0x2a", "_NET_WM_PID"] => Ok(pid.to_owned()),
+                _ => Err("IsolatedFocusProbeUnusable"),
+            }
+        });
+        (result, calls)
     };
-    let probe = |xprop: std::path::PathBuf| Probe::X11 {
-        xprop,
-        display: ":7".to_owned(),
-        xauthority: None,
-    };
-    let answering = |name: &str, active: &str, pid: &str| {
-        script(
-            name,
-            &format!(
-                "[ \"$DISPLAY\" = :7 ] && [ -z \"$HOME\" ] || exit 1\n\
-                 case \"$*\" in\n\
-                 '-root _NET_ACTIVE_WINDOW') echo '_NET_ACTIVE_WINDOW(WINDOW): window id # {active}' ;;\n\
-                 '-id 0x2a _NET_WM_PID') echo '{pid}' ;;\n\
-                 *) exit 1 ;;\n\
-                 esac"
-            ),
-        )
-    };
-    let good = answering("good", "0x2a", "_NET_WM_PID(CARDINAL) = 100");
-    assert_eq!(probe(good.clone()).game_is_focused(100), Ok(()));
+    let (good, calls) = answering("0x2a", "_NET_WM_PID(CARDINAL) = 100");
+    assert_eq!(good, Ok(()));
     assert_eq!(
-        probe(good).game_is_focused(200),
+        calls,
+        [
+            vec!["-root".to_owned(), "_NET_ACTIVE_WINDOW".to_owned()],
+            vec![
+                "-id".to_owned(),
+                "0x2a".to_owned(),
+                "_NET_WM_PID".to_owned()
+            ]
+        ]
+    );
+    assert_eq!(
+        answering("0x2a", "_NET_WM_PID(CARDINAL) = 200").0,
         Err("GameNotFocusedInTheIsolatedSession")
     );
-    let anonymous = answering("anonymous", "0x2a", "_NET_WM_PID:  not found.");
-    assert_eq!(
-        probe(anonymous).game_is_focused(100),
-        Err("IsolatedFocusUnattributed")
-    );
+    let anonymous = answering("0x2a", "_NET_WM_PID:  not found.").0;
+    assert_eq!(anonymous, Err("IsolatedFocusUnattributed"));
     // No active window, or an answer that is not a window id, is never passed back to the program.
     for active in ["0x0", "-version"] {
-        let none = answering("none", active, "_NET_WM_PID(CARDINAL) = 100");
-        assert_eq!(
-            probe(none).game_is_focused(100),
-            Err("IsolatedFocusUnreadable"),
-            "{active}"
-        );
+        let none = answering(active, "_NET_WM_PID(CARDINAL) = 100");
+        assert_eq!(none.0, Err("IsolatedFocusUnreadable"), "{active}");
+        assert_eq!(none.1.len(), 1, "invalid id is never sent back to xprop");
     }
 }

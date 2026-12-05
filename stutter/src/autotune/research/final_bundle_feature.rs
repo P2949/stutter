@@ -1,6 +1,75 @@
 //! The measured effect a feature child states in its bundle row.
 use serde_json::{Value, json};
 
+/// Each (source, factor) cell with its catalog control and witness disposition.
+pub(super) fn dispositions() -> Vec<Value> {
+    super::super::features::feature_dispositions()
+        .into_iter()
+        .map(|(source, factor, disposition)| {
+            json!({
+                "source": format!("{source:?}"),
+                "factor": format!("{factor:?}"),
+                "disposition": disposition,
+            })
+        })
+        .collect()
+}
+
+/// Each source/factor cell with exact catalog values and its runtime witness path.
+pub(super) fn controls() -> Vec<Value> {
+    use super::super::{
+        feature_proof::Backend,
+        features::{FactorBlock, MatrixCell},
+    };
+
+    let path = |source, factor| match super::super::feature_proof::backend(factor) {
+        Some(Backend::Replacement { .. }) => match source {
+            super::super::ProtonSource::Em => "EmShippedReplacement",
+            super::super::ProtonSource::Ge => "GeDynamicUpgradeHashUnattested",
+            super::super::ProtonSource::CachyOs | super::super::ProtonSource::CachyOsV3 => {
+                "CachyGameSpecificReplacementUnattested"
+            }
+            _ => "NoApplicableReplacement",
+        },
+        Some(Backend::Content { .. }) => "MappedContentHashComparison",
+        Some(Backend::Module(_)) => "MappedModuleWitness",
+        Some(Backend::Device(_)) => "OpenDeviceWitness",
+        Some(Backend::Ancestor(_)) => "AncestorProcessWitness",
+        Some(Backend::Modules(_)) => "MappedBackendWitness",
+        None => "NoModeledBackendWitness",
+    };
+    let blocked = |reason| match reason {
+        FactorBlock::NotApplicableToSource => "NotApplicableToSource",
+        FactorBlock::NoEnvironmentControl => "NoEnvironmentControl",
+        FactorBlock::NotAProtonEnvironmentFactor => "NotAProtonEnvironmentFactor",
+        FactorBlock::NeedsQualifiedOutput => "NeedsQualifiedOutput",
+        FactorBlock::ConflictingEnvironment => "ConflictingEnvironment",
+    };
+    super::super::features::feature_matrix()
+        .into_iter()
+        .map(|(source, factor, cell)| match cell {
+            MatrixCell::Planned { on_env, off_env } => json!({
+                "source": format!("{source:?}"),
+                "factor": format!("{factor:?}"),
+                "state": "planned",
+                "on_values": on_env,
+                "off_values": off_env,
+                "blocker": null,
+                "backend_path": path(source, factor),
+            }),
+            MatrixCell::Blocked(reason) => json!({
+                "source": format!("{source:?}"),
+                "factor": format!("{factor:?}"),
+                "state": "blocked",
+                "on_values": null,
+                "off_values": null,
+                "blocker": blocked(reason),
+                "backend_path": path(source, factor),
+            }),
+        })
+        .collect()
+}
+
 /// The measured effect of one qualified feature child: its own off/on comparison over native runs, never the backend
 /// witness. A study without a numeric verdict says why (its status) and states no number.
 fn feature_effect(child: &Value) -> Value {

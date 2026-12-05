@@ -216,6 +216,20 @@ fn an_impossible_transition_and_a_header_that_is_not_its_intents_digest_are_repo
 }
 
 #[test]
+fn inspection_reports_a_changed_frozen_fault_obligation_plan() {
+    let (dir, uid) = settled();
+    rewrite(&dir, "intent.json", |text| {
+        let mut header: serde_json::Value = serde_json::from_str(&text).unwrap();
+        header["fault_obligations"]["obligations"][0]["execution_point"] =
+            serde_json::json!("changed after admission");
+        serde_json::to_string(&header).unwrap()
+    });
+    let inspection = inspect(dir.path(), uid).unwrap();
+    assert!(inspection.header_matches_intent);
+    assert!(!inspection.fault_obligations_valid);
+}
+
+#[test]
 fn a_directory_that_is_not_private_is_refused() {
     let (dir, uid) = settled();
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();

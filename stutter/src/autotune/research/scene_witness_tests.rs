@@ -55,16 +55,25 @@ fn receipt() -> SceneReceipt {
     }
 }
 
+fn verify_window(
+    receipt: &SceneReceipt,
+    contract: &SceneContract,
+    end_ms: u64,
+) -> Result<(), &'static str> {
+    let start_ms = receipt
+        .observations
+        .first()
+        .map_or(0, |observation| observation.at_ms);
+    verify(receipt, contract, process(), start_ms, end_ms)
+}
+
 fn refused(receipt: &SceneReceipt) -> &'static str {
-    verify(receipt, &contract(), process(), SESSION_MS).unwrap_err()
+    verify_window(receipt, &contract(), SESSION_MS).unwrap_err()
 }
 
 #[test]
 fn a_scene_the_provider_saw_loaded_and_progressed_in_the_game_process_stands() {
-    assert_eq!(
-        verify(&receipt(), &contract(), process(), SESSION_MS),
-        Ok(())
-    );
+    assert_eq!(verify_window(&receipt(), &contract(), SESSION_MS), Ok(()));
 }
 
 #[test]
@@ -83,7 +92,7 @@ fn every_way_the_witness_can_fail_is_refused_with_its_own_reason() {
         "LongSceneWrongTarget"
     );
     assert_eq!(
-        edit(&|r| r.observations.swap(2, 3)),
+        edit(&|r| r.observations[3].at_ms = 699_999),
         "LongSceneObservationsReordered"
     );
     assert_eq!(
@@ -122,7 +131,9 @@ fn every_way_the_witness_can_fail_is_refused_with_its_own_reason() {
     assert_eq!(edit(&|r| r.observations.clear()), "LongSceneNeverWitnessed");
     assert_eq!(
         edit(&|r| {
-            r.observations.pop();
+            r.observations[3].event = SceneEvent::Present {
+                scene_sha256: contract().scene_sha256,
+            };
         }),
         "LongSceneRouteNotProgressed"
     );
@@ -157,8 +168,8 @@ fn a_receipt_for_another_contract_or_a_short_exposure_is_not_comparable() {
         slow.observations[marker].at_ms = 1_310_000 + marker as u64;
     }
     assert_eq!(
-        verify(&slow, &late, process(), SESSION_MS),
-        Err("LongSceneExposureNotComparable")
+        verify(&slow, &late, process(), 30_000, SESSION_MS),
+        Err("LongSceneLoadedAfterMeasurementStarted")
     );
     let mut huge = receipt();
     let again = huge.observations[1].clone();
@@ -171,12 +182,23 @@ fn a_receipt_for_another_contract_or_a_short_exposure_is_not_comparable() {
 fn departure_and_a_missed_load_are_seen_while_the_session_runs() {
     let contract = contract();
     let mut so_far = receipt().observations[..2].to_vec();
-    assert_eq!(departed(&contract, &so_far), None);
+    assert_eq!(
+        validate_prefix(&contract, &so_far, process(), 300_000),
+        Ok(Some((30_000, 1)))
+    );
     so_far.push(seen(400_000, SceneEvent::Lost));
-    assert_eq!(departed(&contract, &so_far), Some("LongSceneLost"));
-    assert!(load_overdue(&contract, &[], 121_000));
-    assert!(!load_overdue(&contract, &[], 119_000));
-    assert!(!load_overdue(&contract, &receipt().observations, 900_000));
+    assert_eq!(
+        validate_prefix(&contract, &so_far, process(), 400_000),
+        Err("LongSceneLost")
+    );
+    assert_eq!(
+        validate_prefix(&contract, &[], process(), 121_000),
+        Err("LongSceneLoadTimeout")
+    );
+    assert_eq!(
+        validate_prefix(&contract, &[], process(), 119_000),
+        Ok(None)
+    );
 }
 
 #[test]
@@ -197,6 +219,10 @@ fn the_funnel_admits_a_long_study_only_for_a_frozen_contract_and_a_matching_inst
         id: "save-12-route-a".into(),
         duration_seconds: 25 * 60,
         definition_sha256: "ab".repeat(32),
+        route_sha256: "cd".repeat(32),
+        script_sha256: "ef".repeat(32),
+        helper_sha256: None,
+        destination_sha256: None,
         scene,
     };
     let blocked = Some("BlockedNoComparableLongWorkUnit");
@@ -225,7 +251,7 @@ fn the_funnel_admits_a_long_study_only_for_a_frozen_contract_and_a_matching_inst
 fn a_witness_that_falls_silent_or_is_silent_at_the_end_shows_nothing_of_that_time() {
     // The last report is the final marker at 1_200 s; a session of 1_900 s ends 700 s later, past the 600 s bound.
     assert_eq!(
-        verify(&receipt(), &contract(), process(), 1_900_000),
+        verify_window(&receipt(), &contract(), 1_900_000),
         Err("LongSceneWitnessSilent")
     );
     // A heartbeat keeps the witness continuous to the end.
@@ -236,7 +262,7 @@ fn a_witness_that_falls_silent_or_is_silent_at_the_end_shows_nothing_of_that_tim
             scene_sha256: contract().scene_sha256,
         },
     ));
-    assert_eq!(verify(&kept, &contract(), process(), 1_900_000), Ok(()));
+    assert_eq!(verify_window(&kept, &contract(), 1_900_000), Ok(()));
     // A gap inside the session is as bad as one at its end.
     let mut gap = receipt();
     gap.observations[2].at_ms = 1_000_000;
@@ -251,17 +277,14 @@ fn a_witness_that_falls_silent_or_is_silent_at_the_end_shows_nothing_of_that_tim
         },
     ));
     assert_eq!(refused(&drift), "LongSceneDrifted");
-    assert!(silent_overdue(
-        &contract(),
-        &receipt().observations,
-        1_900_000
-    ));
-    assert!(!silent_overdue(
-        &contract(),
-        &receipt().observations,
-        1_500_000
-    ));
-    assert!(!silent_overdue(&contract(), &[], 1_900_000));
+    assert_eq!(
+        validate_prefix(&contract(), &receipt().observations, process(), 1_900_000),
+        Err("LongSceneWitnessSilent")
+    );
+    assert_eq!(
+        validate_prefix(&contract(), &receipt().observations, process(), 1_500_000),
+        Ok(Some((30_000, 3)))
+    );
 }
 
 #[test]
@@ -270,11 +293,8 @@ fn setup_before_the_load_is_not_part_of_the_qualified_measurement() {
     let mut late = receipt();
     late.observations[0].at_ms = 110_000;
     assert_eq!(
-        verify(&late, &contract(), process(), 1_250_000),
+        verify_window(&late, &contract(), 1_250_000),
         Err("LongSceneMeasurementShorterThanQualified")
     );
-    assert_eq!(
-        verify(&receipt(), &contract(), process(), SESSION_MS),
-        Ok(())
-    );
+    assert_eq!(verify_window(&receipt(), &contract(), SESSION_MS), Ok(()));
 }

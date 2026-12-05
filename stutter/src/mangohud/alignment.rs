@@ -10,6 +10,18 @@ use super::{
 };
 use crate::recorder::monotonic_now_ns;
 
+fn alignment_pair(
+    raw_elapsed_ms: Option<u64>,
+    observed_ns: Option<u64>,
+) -> anyhow::Result<Option<(u64, u64)>> {
+    let Some(raw_elapsed_ms) = raw_elapsed_ms else {
+        return Ok(None);
+    };
+    let observed_ns = observed_ns
+        .ok_or_else(|| anyhow::anyhow!("monotonic clock unavailable for MangoHud alignment"))?;
+    Ok(Some((raw_elapsed_ms, observed_ns)))
+}
+
 pub async fn poll_alignment(
     path: &Path,
     start_offset: u64,
@@ -92,8 +104,26 @@ fn read_first_plausible_alignment(
                 continue;
             }
 
-            let observed_ns = monotonic_now_ns().unwrap_or(0);
-            return Ok(Some((raw_elapsed_ms.unwrap_or(0), observed_ns)));
+            // A frame without the source clock cannot anchor the external clock mapping, and
+            // substituting zero would make a failed monotonic read look like a real origin.
+            if let Some(alignment) = alignment_pair(raw_elapsed_ms, monotonic_now_ns())? {
+                return Ok(Some(alignment));
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::alignment_pair;
+
+    #[test]
+    fn missing_frame_clock_cannot_anchor_at_zero() {
+        assert!(matches!(alignment_pair(None, Some(123)), Ok(None)));
+    }
+
+    #[test]
+    fn missing_monotonic_clock_refuses_alignment() {
+        assert!(alignment_pair(Some(456), None).is_err());
     }
 }

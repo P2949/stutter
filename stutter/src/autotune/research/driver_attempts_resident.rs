@@ -12,6 +12,10 @@ use super::{
     DriverStudyAttempts, STUDIES_DIR, dir_name, open_dir,
 };
 
+#[path = "driver_attempts_resident_runtime.rs"]
+mod runtime;
+pub(crate) use runtime::renderer_authenticated_natively;
+
 /// Records of games an action was applied to that left no completed attempt.
 pub const UNSEALED_FILE: &str = "unsealed-action-provenance.json";
 /// A controller history with transactions dropped from it: what is left, and how many are gone.
@@ -93,8 +97,15 @@ impl DriverStudyAttempts {
         if let Some(end) = &end {
             files.push((export_cursor::END_FILE, serde_json::to_vec(end)?));
         }
+        // A prewrite denial is the worker's evidence even when the controller has no matching transaction to journal.
+        // Preserve that archive so G6 can reconstruct the actual refusal rather than accepting a hand-authored probe.
+        let worker_refusal_observed = transactions.as_ref().is_ok_and(|records| {
+            records
+                .iter()
+                .any(|record| record["event"] == "request_refused")
+        });
         for (name, bytes) in files {
-            if records.is_empty() && evicted == 0 {
+            if records.is_empty() && evicted == 0 && !worker_refusal_observed {
                 break;
             }
             let max = controller_provenance::MAX_BYTES;
@@ -322,10 +333,13 @@ impl DriverStudyAttempts {
             return;
         };
         use super::super::feature_proof::{replacement_build, tool_builds};
+        let replacement = self
+            .feature_source
+            .and_then(|source| replacement_build(source, factor));
         let mut sha = |path| self.host.tool_file_sha256(path);
         let builds = tool_builds(factor)
             .map(|(on, off)| (sha(on), sha(off)))
-            .or_else(|| Some((sha(replacement_build(factor)?), None)));
+            .or_else(|| Some((sha(replacement?), None)));
         let first = !self.feature_witness.contains_key(&index);
         let seen =
             self.feature_witness
@@ -346,7 +360,6 @@ impl DriverStudyAttempts {
         seen.3 = now;
     }
 
-    /// Share the resident observer with the runtime: each attempt's observed window is kept beside its study.
     pub fn with_resident(
         mut self,
         resident: super::super::resident_observer::SharedResident,
@@ -355,8 +368,7 @@ impl DriverStudyAttempts {
         self
     }
 
-    /// Observe the attested game process of the running attempt: the runtime's interval and GPU events are counted
-    /// against it from here on.
+    /// Arm measurement for a scene-admitted game process.
     pub(super) fn arm_resident(&mut self, now: u64) {
         let admitted = self.host.scene_admits();
         let Some(target) = self.host.game_process().filter(|_| admitted) else {
@@ -551,9 +563,7 @@ impl DriverStudyAttempts {
     }
 }
 
-/// The paired runnable-latency document an action study's collectors can seal from the attempts' own epochs and the
-/// gate's receipts, or `None` when any pair lacks a treated interval, its epochs (a truncated window has none), the guard
-/// facts or a population the real verifier accepts. Sealing and the tests that need a sealed record both use this.
+/// Build the paired runnable-latency document from attempt epochs and gate receipts; refuse any incomplete pair.
 pub(crate) fn latency_document(
     schedule: &[super::super::treatment::Treatment],
     processes: &[super::super::child_verify::AttemptProcess],
@@ -588,7 +598,10 @@ pub(crate) fn latency_document_with(
         },
         treatment::Treatment,
     };
-    let window_json = |slot: u32, range: (u64, u64)| -> Option<serde_json::Value> {
+    let window_json = |slot: u32,
+                       range: (u64, u64),
+                       gate_boundaries: &[crate::metrics::source_clock::ClockBracket]|
+     -> Option<serde_json::Value> {
         let process = processes.iter().find(|p| p.slot == slot)?;
         let (index, window) = windows.iter().enumerate().find(|(_, w)| {
             w.attempt == Some(slot)
@@ -600,14 +613,23 @@ pub(crate) fn latency_document_with(
         }
         let (events, epochs) = load(index)?;
         // The guard facts are over the same stretch as the population, from the attempt's own raw events.
-        let guards = super::super::resident_observer::guard_events::guards_over(
-            &events,
-            window.target.pid.as_u32(),
+        let guards =
+            super::super::resident_observer::guard_events::guards_over_with_gate_boundaries(
+                &events,
+                window.target.pid.as_u32(),
+                range.0,
+                range.1,
+                gate_boundaries,
+            );
+        // The population is the attempt's own epochs over the stretch the pair compares, not the whole attempt.
+        let population = action_epochs::population_with_gate_boundaries(
+            &epochs,
             range.0,
             range.1,
-        )?;
-        // The population is the attempt's own epochs over the stretch the pair compares, not the whole attempt.
-        let (buckets, max_ns, _) = action_epochs::population(&epochs, range.0, range.1)?;
+            gate_boundaries,
+        );
+        let guards = guards?;
+        let (buckets, max_ns, _) = population?;
         let mut builder = LatencyWindowBuilder::from_population(range.0, buckets, max_ns)?;
         builder.lost(window.lost_events.saturating_add(window.invalid_intervals));
         if window.target_changed {
@@ -641,18 +663,18 @@ pub(crate) fn latency_document_with(
             continue;
         };
         // The interval the action was held in the On attempt, and the same offsets in the Off attempt.
-        let treated = receipts
-            .iter()
-            .find(|receipt| {
-                receipt["pid"].as_u64() == Some(u64::from(on_process.pid.as_u32()))
-                    && receipt["start_ticks"].as_u64() == Some(on_process.start_ticks)
-            })
-            .and_then(action_epochs::treated_interval)?;
+        let on_receipt = receipts.iter().find(|receipt| {
+            receipt["pid"].as_u64() == Some(u64::from(on_process.pid.as_u32()))
+                && receipt["start_ticks"].as_u64() == Some(on_process.start_ticks)
+        })?;
+        let gate_boundaries = action_epochs::gate_clock_boundaries(on_receipt)?;
+        let treated = action_epochs::treated_interval(on_receipt)?;
         let (on_range, off_range) =
             action_epochs::pair_ranges(treated, on_process.started_unix, off_process.started_unix);
-        let (Some(off_window), Some(on_window)) =
-            (window_json(off, off_range), window_json(on, on_range))
-        else {
+        let (Some(off_window), Some(on_window)) = (
+            window_json(off, off_range, &[]),
+            window_json(on, on_range, &gate_boundaries),
+        ) else {
             return None;
         };
         // A pair measured under two different owner policies compares the policies, not the action.
@@ -675,24 +697,4 @@ pub(crate) fn latency_document_with(
     let bytes = action_latency_document(pairs);
     action_latency::verify(&bytes, schedule, processes).ok()?;
     Some(bytes)
-}
-
-/// Whether an attempt's own result authenticates the renderer without the frame provider: for a benchmark, it completed
-/// for the attempt's process with the arm's own installation loaded; for a long session, what the game had mapped when the
-/// route completed was that installation's complete runtime. Which GPU it rendered on is the observed window's to show
-/// (one render node the game held open, with one adapter behind it).
-pub(crate) fn renderer_authenticated_natively(
-    evidence: Option<&super::super::report::AttemptEvidenceV1>,
-) -> bool {
-    evidence.is_some_and(|item| {
-        let native = item.native_completion.as_deref().is_some_and(|native| {
-            native.runtime_binding == Some(super::super::loaded_runtime::RuntimeBinding::Matched)
-        });
-        let long = item
-            .long_session
-            .as_ref()
-            .and_then(|session| session.runtime.as_ref())
-            .is_some_and(super::super::loaded_runtime::RuntimeWitness::matched);
-        native || long
-    })
 }

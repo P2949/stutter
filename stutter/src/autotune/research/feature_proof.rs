@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use super::{ResearchFactor, Treatment, child_verify::AttemptProcess};
+use super::{ProtonSource, ResearchFactor, Treatment, child_verify::AttemptProcess};
 
 /// The file, beside a feature study, holding one witness per completed attempt.
 pub const FILE: &str = "feature-proof.json";
@@ -53,10 +53,10 @@ pub fn tool_builds(factor: ResearchFactor) -> Option<(&'static str, &'static str
     }
 }
 
-/// The tool-relative path of the replacement a `Replacement` backend compares.
-pub fn replacement_build(factor: ResearchFactor) -> Option<&'static str> {
-    match backend(factor) {
-        Some(Backend::Replacement { build, .. }) => Some(build),
+/// The tool-relative path of a replacement supplied by this exact fork family.
+pub fn replacement_build(source: ProtonSource, factor: ResearchFactor) -> Option<&'static str> {
+    match (source, backend(factor)) {
+        (ProtonSource::Em, Some(Backend::Replacement { build, .. })) => Some(build),
         _ => None,
     }
 }
@@ -87,8 +87,8 @@ pub fn unwitnessable(study: &super::child_study::ChildStudy) -> Option<&'static 
 }
 
 /// The modelled backend witness of a factor, or `None` when its backend is not modelled. Checked against the tools installed on
-/// the research host: `winewayland.drv`/`.so` ship in GE-Proton and the CachyOS tool; `amdxcffx64.dll` ships in Proton
-/// Experimental's `contrib`; `/dev/ntsync` is the kernel's device; the CachyOS tool's `proton` script removes the pipewire
+/// the research host: `winewayland.drv`/`.so` ship in GE-Proton and the CachyOS tool; `amdxcffx64.dll` ships in EM's
+/// `contrib`; `/dev/ntsync` is the kernel's device; the CachyOS tool's `proton` script removes the pipewire
 /// configuration for `PROTON_USE_PIPEWIRE=0` and sets `WINE_AUDIO_DRIVER=pulse,alsa` (the tool ships `winepulse` and
 /// `winepipewire`), and it copies `vkd3d-low-latency/d3d12core.dll` (sha256 78e63ad2…) instead of `vkd3d-proton/d3d12core.dll`
 /// (b73d1c10…) into the prefix. Not modelled, each for a reason found in the same tools: `InputBackend` (`PROTON_USE_SDL`
@@ -316,6 +316,7 @@ pub type AttemptWitness = (Treatment, AttemptProcessKey, Witness, u64);
 /// modelled, is a typed reason and not proof.
 pub fn verify(
     bytes: &[u8],
+    source: ProtonSource,
     factor: ResearchFactor,
     treatments: &[Treatment],
     processes: &[AttemptProcess],
@@ -323,6 +324,16 @@ pub fn verify(
     let Some(backend) = backend(factor) else {
         return Err("FeatureBackendNotModelled");
     };
+    if matches!(backend, Backend::Replacement { .. }) && replacement_build(source, factor).is_none()
+    {
+        return Err(match source {
+            ProtonSource::Ge => "FeatureProofDynamicUpgradeUnattested",
+            ProtonSource::CachyOs | ProtonSource::CachyOsV3 => {
+                "FeatureProofGameSpecificReplacementUnattested"
+            }
+            _ => "FeatureBackendNotModelled",
+        });
+    }
     let record: Record = serde_json::from_slice(bytes).map_err(|_| "FeatureProofUnreadable")?;
     if record.schema != 1 || record.factor != factor {
         return Err("FeatureProofForAnotherFactor");

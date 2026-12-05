@@ -79,6 +79,9 @@ pub(in super::super) fn loaded_attempt_continues(route: &mut Route) -> bool {
         max_ns: delay,
         histogram: histogram.snapshot(),
         psi_read: true,
+        scheduler_timing: Some(crate::autotune::research::action_epochs::fixture_timing(
+            now * 1_000,
+        )),
         ..Default::default()
     };
     OBSERVER.with(|slot| {

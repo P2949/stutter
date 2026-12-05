@@ -23,6 +23,7 @@ pub struct MonitorSession {
         Option<(crate::workload_progress::WorkloadProgressReader, u64)>,
 
     pub started: Instant,
+    source_clock: Option<crate::metrics::source_clock::MonitorClockAnchor>,
     pub had_tree_roots: bool,
     pub interval_label: &'static str,
     community_rules: crate::community_rules::CommunityRulesStatus,

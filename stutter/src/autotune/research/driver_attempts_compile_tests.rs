@@ -85,14 +85,17 @@ fn an_action_study_with_a_named_compiler_measures_outside_work_on_both_sides() {
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     let handle = std::fs::File::open(&dir).unwrap();
     rig.attempts.seal_outside_work(&study, &handle).unwrap();
-    let said = crate::autotune::research::driver_attempts::outside_work(
+    let rows = crate::autotune::research::report_store::read_private(
         &handle,
+        "outside-work.json",
         crate::syscall::geteuid(),
     )
     .expect("recorded");
-    assert_eq!(said["units_per_second_off"], 0.04);
-    // No gate receipt places the action over the treated load here, so that side is counted but not rated.
-    assert!(said["units_per_second_on"].is_null());
-    assert_eq!(said["treated_attempts_without_exposure"], 1);
-    assert_eq!(said["safety_threshold"], "Unavailable");
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&rows).unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, (side, units)) in rows.iter().zip([("off", 4), ("on", 1)]) {
+        assert_eq!(row["treatment"], side);
+        assert_eq!(row["units"], units);
+        assert_eq!(row["load_seconds"], 100);
+    }
 }

@@ -47,6 +47,244 @@ pub const DESTRUCTIVE_CLASSES: [&str; 3] = [
     "gpu_health_halt_settles",
 ];
 
+use records::CANCEL_BOUND_SECONDS;
+
+/// A campaign's frozen G6 execution obligations. These entries reserve work and name its
+/// execution point; their presence never constitutes evidence that the point ran or passed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObligationPlanV1 {
+    pub schema: u32,
+    pub intent_sha256: String,
+    pub boot_id: String,
+    pub reserved_attempts: u32,
+    pub reserved_active_seconds: u64,
+    pub reserved_evidence_bytes: u64,
+    pub reserved_settlement_seconds: u64,
+    pub obligations: Vec<ObligationV1>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObligationV1 {
+    pub case_id: String,
+    pub prerequisite: String,
+    pub execution_point: String,
+    pub reserved_attempts: u32,
+    pub reserved_active_seconds: u64,
+    pub reserved_evidence_bytes: u64,
+    pub reserved_settlement_seconds: u64,
+    pub disposition: ObligationDisposition,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObligationDisposition {
+    ReuseEligibleStudy,
+    DedicatedLongSlot,
+    FixtureOnly,
+    BlockedNoLongAttemptAuthorization,
+    BlockedNoComparableLongWorkUnit,
+    DeferredBudget,
+}
+
+const OBLIGATION_EVIDENCE_RESERVE_BYTES: u64 = assembly::MAX_RECORD;
+
+impl ObligationPlanV1 {
+    /// Deterministically derive the full obligation schedule from the admitted intent. The two
+    /// dedicated game slots are non-scientific and therefore never enter the AB/BA study schedule.
+    pub fn for_intent(intent: &super::ResearchIntentV1) -> anyhow::Result<Self> {
+        let intent_sha256 = intent.digest()?;
+        let long_seconds = intent.long_attempt_seconds.map(u64::from).unwrap_or(0);
+        let long_authorized = intent.long_attempt_seconds.is_some();
+        let comparable_long_unit = intent
+            .long_work_unit
+            .as_ref()
+            .is_some_and(|unit| unit.validate().is_ok() && unit.scene.is_some());
+        let enough_attempts = intent.max_attempts >= 2;
+        let settlement_per_slot = CANCEL_BOUND_SECONDS;
+        let slot_envelope = long_seconds.checked_add(settlement_per_slot);
+        let enough_active = long_authorized
+            && slot_envelope
+                .and_then(|seconds| seconds.checked_mul(2))
+                .is_some_and(|required| required <= u64::from(intent.max_active_seconds));
+        let candidate_long_slots =
+            long_authorized && comparable_long_unit && enough_attempts && enough_active;
+        let evidence_slots = 8 + u64::from(candidate_long_slots) * 2;
+        let enough_evidence =
+            intent.max_evidence_bytes >= OBLIGATION_EVIDENCE_RESERVE_BYTES * evidence_slots;
+        let dedicated_disposition = if !long_authorized {
+            ObligationDisposition::BlockedNoLongAttemptAuthorization
+        } else if !comparable_long_unit {
+            ObligationDisposition::BlockedNoComparableLongWorkUnit
+        } else if !enough_attempts || !enough_active || !enough_evidence {
+            ObligationDisposition::DeferredBudget
+        } else {
+            ObligationDisposition::DedicatedLongSlot
+        };
+        let mut obligations = Vec::with_capacity(REQUIRED_CLASSES.len());
+        for case_id in REQUIRED_CLASSES {
+            let (prerequisite, execution_point, disposition, attempts, active, settlement) =
+                match case_id {
+                    "single_use_ticket_replay_refused" => (
+                        "a genuine campaign launch ticket has been consumed",
+                        "immediately after consumption at the same dispatcher fence",
+                        ObligationDisposition::ReuseEligibleStudy,
+                        0,
+                        0,
+                        0,
+                    ),
+                    "wrong_target_refused" => (
+                        "an existing action study has a legitimately armed scope",
+                        "before action application at the live authorization fence",
+                        ObligationDisposition::ReuseEligibleStudy,
+                        0,
+                        0,
+                        0,
+                    ),
+                    "launch_cancellation_bounded" => (
+                        "an attested CP-LONG provider and authorized long attempt are available",
+                        "dedicated cancellation slot outside all scientific arms and retries",
+                        dedicated_disposition,
+                        u32::from(
+                            dedicated_disposition == ObligationDisposition::DedicatedLongSlot,
+                        ),
+                        if dedicated_disposition == ObligationDisposition::DedicatedLongSlot {
+                            long_seconds
+                        } else {
+                            0
+                        },
+                        if dedicated_disposition == ObligationDisposition::DedicatedLongSlot {
+                            CANCEL_BOUND_SECONDS
+                        } else {
+                            0
+                        },
+                    ),
+                    "unresolved_launch_retains_ownership" => (
+                        "an existing safe launch fence naturally reports an unresolved request",
+                        "at the refused relaunch while the original started journal entry remains active",
+                        ObligationDisposition::ReuseEligibleStudy,
+                        0,
+                        0,
+                        0,
+                    ),
+                    "worker_death_tokens_settled"
+                    | "settings_rollback_after_crash"
+                    | "gpu_health_halt_settles" => (
+                        "the named destructive fixture test is present in the exact-source test binary",
+                        "offline fixture phase only; never injected into the real game or host",
+                        ObligationDisposition::FixtureOnly,
+                        0,
+                        0,
+                        0,
+                    ),
+                    "other_process_intact_after_action" => (
+                        "an existing eligible action study has an attested bystander probe",
+                        "immediately before and after the already-authorized action transaction",
+                        ObligationDisposition::ReuseEligibleStudy,
+                        0,
+                        0,
+                        0,
+                    ),
+                    "focus_interruption_cancels_and_restores" => (
+                        "an attested isolated CP-LONG provider and authorized long attempt are available",
+                        "dedicated focus-interruption slot outside all scientific arms and retries",
+                        dedicated_disposition,
+                        u32::from(
+                            dedicated_disposition == ObligationDisposition::DedicatedLongSlot,
+                        ),
+                        if dedicated_disposition == ObligationDisposition::DedicatedLongSlot {
+                            long_seconds
+                        } else {
+                            0
+                        },
+                        if dedicated_disposition == ObligationDisposition::DedicatedLongSlot {
+                            CANCEL_BOUND_SECONDS
+                        } else {
+                            0
+                        },
+                    ),
+                    "worker_denial_restores_without_write" => (
+                        "an ordinary eligible worker request reaches the existing prewrite refusal path",
+                        "during the existing action study before any token or system write",
+                        ObligationDisposition::ReuseEligibleStudy,
+                        0,
+                        0,
+                        0,
+                    ),
+                    _ => return Err(anyhow::anyhow!("unknown fault obligation class")),
+                };
+            let disposition = if !enough_evidence
+                && !matches!(
+                    disposition,
+                    ObligationDisposition::BlockedNoLongAttemptAuthorization
+                        | ObligationDisposition::BlockedNoComparableLongWorkUnit
+                ) {
+                ObligationDisposition::DeferredBudget
+            } else {
+                disposition
+            };
+            let reserve_evidence = match disposition {
+                ObligationDisposition::FixtureOnly
+                | ObligationDisposition::DedicatedLongSlot
+                | ObligationDisposition::ReuseEligibleStudy => OBLIGATION_EVIDENCE_RESERVE_BYTES,
+                ObligationDisposition::BlockedNoLongAttemptAuthorization
+                | ObligationDisposition::BlockedNoComparableLongWorkUnit
+                | ObligationDisposition::DeferredBudget => 0,
+            };
+            obligations.push(ObligationV1 {
+                case_id: case_id.to_owned(),
+                prerequisite: prerequisite.to_owned(),
+                execution_point: execution_point.to_owned(),
+                reserved_attempts: attempts,
+                reserved_active_seconds: active,
+                reserved_evidence_bytes: reserve_evidence,
+                reserved_settlement_seconds: settlement,
+                disposition,
+            });
+        }
+        let plan = Self {
+            schema: 1,
+            intent_sha256,
+            boot_id: intent.boot_id.clone(),
+            reserved_attempts: obligations.iter().map(|one| one.reserved_attempts).sum(),
+            reserved_active_seconds: obligations
+                .iter()
+                .map(|one| one.reserved_active_seconds)
+                .sum(),
+            reserved_evidence_bytes: obligations
+                .iter()
+                .map(|one| one.reserved_evidence_bytes)
+                .sum(),
+            reserved_settlement_seconds: obligations
+                .iter()
+                .map(|one| one.reserved_settlement_seconds)
+                .sum(),
+            obligations,
+        };
+        Ok(plan)
+    }
+
+    pub fn scientific_attempt_limit(&self, intent: &super::ResearchIntentV1) -> u32 {
+        intent.max_attempts.saturating_sub(self.reserved_attempts)
+    }
+
+    pub fn scientific_active_seconds(&self, intent: &super::ResearchIntentV1) -> u32 {
+        u64::from(intent.max_active_seconds)
+            .saturating_sub(
+                self.reserved_active_seconds
+                    .saturating_add(self.reserved_settlement_seconds),
+            )
+            .min(u64::from(u32::MAX)) as u32
+    }
+
+    pub fn scientific_evidence_bytes(&self, intent: &super::ResearchIntentV1) -> u64 {
+        intent
+            .max_evidence_bytes
+            .saturating_sub(self.reserved_evidence_bytes)
+    }
+}
+
 /// The fixture that injects each destructive fault, by the name of its test: a worker killed with tokens outstanding, a
 /// settings crash and a GPU reset, each against a fixture and never against the real game. A fixture case in a receipt
 /// stands for its class only because one of these tests passes against the binary; a test pins that these tests exist, so the
@@ -86,6 +324,7 @@ pub enum Outcome {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FaultCase {
     pub class: String,
     pub mode: Mode,
@@ -97,6 +336,7 @@ pub struct FaultCase {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FaultMatrixReceipt {
     pub schema: u32,
     /// The Stutter binary the faults were injected into.
@@ -136,6 +376,9 @@ pub fn attested(
     {
         return Err("FaultCaseFailed");
     }
+    if receipt.cases.len() != REQUIRED_CLASSES.len() {
+        return Err("FaultClassMissingOrDuplicated");
+    }
     for class in REQUIRED_CLASSES {
         let mut cases = receipt.cases.iter().filter(|case| case.class == class);
         let (Some(case), None) = (cases.next(), cases.next()) else {
@@ -154,6 +397,9 @@ pub fn attested(
         if case.observed_unix > receipt.captured_unix {
             return Err("FaultCaseAfterReceipt");
         }
+        if now.saturating_sub(case.observed_unix) > MAX_AGE_SECONDS {
+            return Err("FaultCaseNotFresh");
+        }
     }
     Ok(())
 }
@@ -168,7 +414,7 @@ pub fn read_latest(study: &Path) -> super::newest_record::Newest<FaultMatrixRece
 /// The directory beside a receipt that holds the raw record each case names, one file per case called
 /// `<evidence_sha256>.json`.
 pub const EVIDENCE_DIR: &str = "fault-evidence";
-const MAX_EVIDENCE_BYTES: u64 = 256 * 1024;
+const MAX_EVIDENCE_BYTES: u64 = assembly::MAX_RECORD;
 
 /// Every required case's named record is really there: a regular file (not a link) whose bytes hash to
 /// the digest, that says it is this class, in this mode, with this outcome, for this binary, and that is

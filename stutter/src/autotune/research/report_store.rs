@@ -52,8 +52,66 @@ pub(crate) fn write_new_bounded(
     bytes: &[u8],
     max: u64,
 ) -> anyhow::Result<()> {
+    publish(dir, name, bytes, max, false)
+}
+
+/// Atomically replace one private recovery record in the caller's pinned directory.
+pub(crate) fn replace_private(dir: &File, name: &str, bytes: &[u8]) -> anyhow::Result<()> {
+    publish(dir, name, bytes, MAX_FILE, true)
+}
+
+trait PublishOps {
+    fn create(&self, dir: &File, tmp: &str) -> std::io::Result<File>;
+    fn write_and_sync(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()>;
+    fn rename(&self, dir: &File, tmp: &str, name: &str, replace: bool) -> std::io::Result<()>;
+    fn sync_dir(&self, dir: &File) -> std::io::Result<()>;
+}
+
+struct SystemPublishOps;
+
+impl PublishOps for SystemPublishOps {
+    fn create(&self, dir: &File, tmp: &str) -> std::io::Result<File> {
+        crate::syscall::create_new_at(dir.as_fd(), tmp)
+    }
+
+    fn write_and_sync(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()
+    }
+
+    fn rename(&self, dir: &File, tmp: &str, name: &str, replace: bool) -> std::io::Result<()> {
+        if replace {
+            std::fs::rename(
+                format!("/proc/self/fd/{}/{tmp}", dir.as_raw_fd()),
+                format!("/proc/self/fd/{}/{name}", dir.as_raw_fd()),
+            )
+        } else {
+            crate::syscall::rename_noreplace_at(dir.as_fd(), tmp, name)
+        }
+    }
+
+    fn sync_dir(&self, dir: &File) -> std::io::Result<()> {
+        dir.sync_all()
+    }
+}
+
+fn publish(dir: &File, name: &str, bytes: &[u8], max: u64, replace: bool) -> anyhow::Result<()> {
+    publish_with(dir, name, bytes, max, replace, &SystemPublishOps)
+}
+
+fn publish_with(
+    dir: &File,
+    name: &str,
+    bytes: &[u8],
+    max: u64,
+    replace: bool,
+    ops: &impl PublishOps,
+) -> anyhow::Result<()> {
     anyhow::ensure!(bytes.len() as u64 <= max, "record too large");
-    anyhow::ensure!(!name.starts_with('.'), "record name is reserved");
+    anyhow::ensure!(
+        !name.is_empty() && !name.starts_with('.') && !name.contains('/'),
+        "invalid record name"
+    );
     let tmp = format!(".{name}.tmp");
     let tmp_path = format!("/proc/self/fd/{}/{tmp}", dir.as_raw_fd());
     // A temporary file left by an interrupted write was never canonical; discard it.
@@ -62,15 +120,15 @@ pub(crate) fn write_new_bounded(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    let mut file = crate::syscall::create_new_at(dir.as_fd(), &tmp)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
+    let mut file = ops.create(dir, &tmp)?;
+    ops.write_and_sync(&mut file, bytes)?;
     drop(file);
-    if let Err(error) = crate::syscall::rename_noreplace_at(dir.as_fd(), &tmp, name) {
+    let renamed = ops.rename(dir, &tmp, name, replace);
+    if let Err(error) = renamed {
         let _ = std::fs::remove_file(&tmp_path);
         return Err(error.into());
     }
-    dir.sync_all()?;
+    ops.sync_dir(dir)?;
     Ok(())
 }
 
@@ -278,6 +336,103 @@ mod budget_tests {
         std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let dir = File::from(crate::syscall::open_dir_no_symlinks(tmp.path()).unwrap());
         (tmp, dir)
+    }
+
+    #[derive(Clone, Copy)]
+    enum FailurePoint {
+        PartialWrite,
+        FileSync,
+        Rename,
+        DirectorySync,
+    }
+
+    struct FailingPublishOps(FailurePoint);
+
+    impl PublishOps for FailingPublishOps {
+        fn create(&self, dir: &File, tmp: &str) -> std::io::Result<File> {
+            SystemPublishOps.create(dir, tmp)
+        }
+
+        fn write_and_sync(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+            match self.0 {
+                FailurePoint::PartialWrite => {
+                    file.write_all(&bytes[..bytes.len().max(1) / 2])?;
+                    Err(std::io::Error::other("injected partial write failure"))
+                }
+                FailurePoint::FileSync => {
+                    file.write_all(bytes)?;
+                    Err(std::io::Error::other("injected file sync failure"))
+                }
+                _ => SystemPublishOps.write_and_sync(file, bytes),
+            }
+        }
+
+        fn rename(&self, dir: &File, tmp: &str, name: &str, replace: bool) -> std::io::Result<()> {
+            if matches!(self.0, FailurePoint::Rename) {
+                Err(std::io::Error::other("injected rename failure"))
+            } else {
+                SystemPublishOps.rename(dir, tmp, name, replace)
+            }
+        }
+
+        fn sync_dir(&self, dir: &File) -> std::io::Result<()> {
+            if matches!(self.0, FailurePoint::DirectorySync) {
+                Err(std::io::Error::other("injected directory sync failure"))
+            } else {
+                SystemPublishOps.sync_dir(dir)
+            }
+        }
+    }
+
+    #[test]
+    fn recovery_record_update_failures_never_publish_partial_bytes() {
+        let (tmp, dir) = private_dir();
+        let uid = crate::syscall::geteuid();
+        let name = "recovery.json";
+        replace_private(&dir, name, b"durable-old").unwrap();
+
+        for failure in [
+            FailurePoint::PartialWrite,
+            FailurePoint::FileSync,
+            FailurePoint::Rename,
+        ] {
+            assert!(
+                publish_with(
+                    &dir,
+                    name,
+                    b"complete-new",
+                    MAX_FILE,
+                    true,
+                    &FailingPublishOps(failure)
+                )
+                .is_err()
+            );
+            assert_eq!(read_private(&dir, name, uid).unwrap(), b"durable-old");
+            replace_private(&dir, name, b"complete-new").unwrap();
+            assert_eq!(read_private(&dir, name, uid).unwrap(), b"complete-new");
+            replace_private(&dir, name, b"durable-old").unwrap();
+        }
+
+        // The rename happened before this error. Reopen sees a whole new record, never a partial one;
+        // callers still treat the failed durability boundary as unproven and do not admit work.
+        assert!(
+            publish_with(
+                &dir,
+                name,
+                b"complete-new",
+                MAX_FILE,
+                true,
+                &FailingPublishOps(FailurePoint::DirectorySync),
+            )
+            .is_err()
+        );
+        assert_eq!(read_private(&dir, name, uid).unwrap(), b"complete-new");
+        assert!(
+            !tmp.path()
+                .join(name)
+                .with_file_name(format!(".{name}.tmp"))
+                .exists()
+        );
     }
 
     #[test]

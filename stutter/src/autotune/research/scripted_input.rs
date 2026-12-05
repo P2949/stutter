@@ -23,7 +23,8 @@ pub(crate) mod seat_socket_sink;
 pub(crate) mod uinput_injector;
 
 /// The keys a route may press (Linux `KEY_*` codes).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Key {
     W,
     A,
@@ -72,14 +73,16 @@ impl Key {
 }
 
 /// One scheduled key transition, relative to the start of its phase.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct KeyStep {
     pub at_ms: u64,
     pub key: Key,
     pub down: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PhaseScript {
     pub phase: String,
     pub steps: Vec<KeyStep>,
@@ -177,13 +180,17 @@ impl<S: EventSink> ScriptedInput<S> {
 
 impl<S: EventSink> RouteInput for ScriptedInput<S> {
     fn receipt(&self) -> Result<Option<super::long_receipt::InputReceipt>, &'static str> {
-        let receipt = self.sink.receipt()?;
+        let mut receipt = self.sink.receipt()?;
         // The helper acknowledged exactly the transitions this input sent, in order and by key and state: a substituted, extra,
         // missing or repeated one chains to another value.
         if let Some(receipt) = &receipt
             && (receipt.acknowledged != self.sent || receipt.transcript_sha256 != self.transcript)
         {
             return Err("LongInputTranscriptDiffers");
+        }
+        if let Some(receipt) = &mut receipt {
+            receipt.script_sha256 = script_sha256_of(&self.scripts);
+            receipt.script = self.scripts.clone();
         }
         Ok(receipt)
     }

@@ -268,7 +268,9 @@ impl OwnedLoad {
         // Any failure drops `load`, which kills and reaps whatever had started.
         for _ in 0..workers {
             let mut worker = command(max_seconds, pid);
-            let child = crate::syscall::without_ambient_capabilities(&mut worker)
+            crate::syscall::without_ambient_capabilities(&mut worker);
+            load.cgroup.confine_before_exec(&mut worker)?;
+            let child = worker
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -276,7 +278,7 @@ impl OwnedLoad {
                 .map_err(|_| "OwnedLoadSpawnFailed")?;
             let id = child.id();
             load.children.push(child);
-            let cgroup = load.cgroup.place(id)?;
+            let cgroup = load.cgroup.verify_member(id)?;
             let started = crate::process_tree::process_starttime_at(Path::new("/proc"), id)
                 .ok_or("OwnedLoadIdentityUnknown")?;
             load.record.processes.push(LoadProcess {

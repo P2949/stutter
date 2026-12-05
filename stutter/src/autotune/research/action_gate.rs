@@ -1,11 +1,5 @@
-//! The per-candidate gate that replaces the blanket "research owns the slot, so no autonomous
-//! action" suppression (PLAN section 7). While a CP-LONG action child runs, the normal controller
-//! still plans and applies through its own journalled, two-phase, token-bearing experiment
-//! lifecycle; this gate only decides whether a given candidate may proceed (an authorized game
-//! action on the frozen game process, one at a time) and observes what the experiment manager
-//! reports back (an experiment started, the action kept, or rolled back, and whether the worker
-//! still holds a token), so the `ActionChildScope` can settle only with a proven restoration. It
-//! applies nothing itself and is no second optimizer.
+//! The CP-LONG action gate admits one authorized action on the frozen game process and observes
+//! the normal controller and worker lifecycle until restoration is proven. It applies nothing itself.
 
 use std::sync::{Arc, Mutex};
 
@@ -15,6 +9,12 @@ use super::{
     ResearchAction,
     action_child::{ActionChildScope, ActionGrant, ActionRequest, ChildTarget, Decision},
 };
+
+#[path = "action_gate_clock.rs"]
+mod clock;
+#[path = "action_gate_process.rs"]
+mod process;
+pub use process::process_identity;
 
 /// One applied or kept action the experiment manager holds: which experiment (the controller's
 /// transaction), which supported action, on which process.
@@ -197,8 +197,16 @@ pub struct ActionReceipt {
     pub permitted_unix: u64,
     pub applied_unix: u64,
     pub settled_unix: u64,
+    /// Bracketed monotonic/realtime evidence captured when the manager first showed the action held and when restoration
+    /// was accepted. These samples let replay compare gate boundaries with the monitor's source-clock generation.
+    pub applied_clock: Option<crate::metrics::source_clock::ClockBracket>,
+    pub settled_clock: Option<crate::metrics::source_clock::ClockBracket>,
     /// The controller's own scored window for this transaction, when it reported one.
     pub measured: Option<(u64, u64)>,
+    /// Samples on either side of the controller's scheduled measurement boundaries, in the same clock domain as
+    /// apply/restoration. Missing either crossing makes the treated population unplaceable during replay.
+    pub measure_from_clock: Option<[crate::metrics::source_clock::ClockBracket; 2]>,
+    pub measure_until_clock: Option<[crate::metrics::source_clock::ClockBracket; 2]>,
     /// How the controller said this experiment ended (`kept`, `reverted`, `faulted`), why, and the baseline and
     /// candidate signals its objective decided on. `None` when it never said: an experiment that merely disappeared is
     /// not a measured decision.
@@ -249,10 +257,16 @@ pub struct ActionGate {
     /// most worker tokens seen outstanding while it was. They become the receipt's worker-transaction evidence.
     permitted_at: Option<u64>,
     applied_at: Option<u64>,
+    applied_clock: Option<crate::metrics::source_clock::ClockBracket>,
     measured: Option<(u64, u64)>,
+    measure_from_clock: Option<[crate::metrics::source_clock::ClockBracket; 2]>,
+    measure_until_clock: Option<[crate::metrics::source_clock::ClockBracket; 2]>,
+    last_observation_clock: Option<crate::metrics::source_clock::ClockBracket>,
     peak_tokens: u32,
     /// The wall clock the timeline is read from (replaceable for tests).
     clock: Box<dyn Fn() -> u64 + Send>,
+    /// Monotonic/realtime samples for the gate boundaries (replaceable by deterministic fixtures).
+    clock_bracket: Box<dyn Fn() -> Option<crate::metrics::source_clock::ClockBracket> + Send>,
 }
 
 fn wall_clock() -> u64 {
@@ -308,15 +322,29 @@ impl ActionGate {
             carried: Vec::new(),
             permitted_at: None,
             applied_at: None,
+            applied_clock: None,
             measured: None,
+            measure_from_clock: None,
+            measure_until_clock: None,
+            last_observation_clock: None,
             peak_tokens: 0,
             clock: Box::new(wall_clock),
+            clock_bracket: Box::new(crate::metrics::source_clock::ClockBracket::sample),
         }
     }
 
     /// Read the timeline from this clock instead of the wall clock.
     pub fn with_clock(mut self, clock: Box<dyn Fn() -> u64 + Send>) -> Self {
         self.clock = clock;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_clock_bracket_sampler(
+        mut self,
+        sample: Box<dyn Fn() -> Option<crate::metrics::source_clock::ClockBracket> + Send>,
+    ) -> Self {
+        self.clock_bracket = sample;
         self
     }
 
@@ -345,9 +373,14 @@ impl ActionGate {
             carried: Vec::new(),
             permitted_at: None,
             applied_at: None,
+            applied_clock: None,
             measured: None,
+            measure_from_clock: None,
+            measure_until_clock: None,
+            last_observation_clock: None,
             peak_tokens: 0,
             clock: Box::new(wall_clock),
+            clock_bracket: Box::new(crate::metrics::source_clock::ClockBracket::sample),
         }
     }
 
@@ -474,7 +507,11 @@ impl ActionGate {
                 self.transaction = None;
                 self.permitted_at = Some(now_unix);
                 self.applied_at = None;
+                self.applied_clock = None;
                 self.measured = None;
+                self.measure_from_clock = None;
+                self.measure_until_clock = None;
+                self.last_observation_clock = None;
                 self.peak_tokens = 0;
                 self.state = State::Requested(grant, action);
                 true
@@ -489,6 +526,8 @@ impl ActionGate {
             self.foreign = true;
             return;
         }
+        let observation_clock = (self.clock_bracket)();
+        self.capture_measurement_boundaries(observation_clock);
         if !matches!(self.state, State::Idle) {
             self.peak_tokens = self.peak_tokens.max(view.outstanding_tokens.unwrap_or(0));
         }
@@ -497,10 +536,18 @@ impl ActionGate {
             State::Idle => State::Idle,
             State::Requested(grant, action) => {
                 if view.experiment_active || view.kept_actions > 0 {
-                    self.applied_at = Some((self.clock)());
+                    self.applied_clock = observation_clock;
+                    self.applied_at = Some(
+                        self.applied_clock
+                            .map(|clock| clock.realtime_ns / 1_000_000_000)
+                            .unwrap_or_else(|| (self.clock)()),
+                    );
                     self.applied_to.extend(self.target.zip(self.applied_at));
                     self.transaction = view.holdings.first().map(|held| held.experiment_id.clone());
                     self.measured = view.holdings.first().and_then(|held| held.measurement);
+                    self.measure_from_clock = None;
+                    self.measure_until_clock = None;
+                    self.last_observation_clock = self.applied_clock;
                     // The normal path verified its own apply before starting the experiment.
                     self.with_scope(|scope| scope.applied(grant, true));
                     State::Running(action)
@@ -591,6 +638,10 @@ impl ActionGate {
             if let Some((target, original, restored)) = restored {
                 let transaction = self.transaction.take();
                 let ended = self.end_of(transaction.as_ref());
+                let settled_clock = (self.clock_bracket)();
+                let settled_unix = settled_clock
+                    .map(|clock| clock.realtime_ns / 1_000_000_000)
+                    .unwrap_or_else(|| (self.clock)());
                 self.receipts.push(ActionReceipt {
                     transaction,
                     ended,
@@ -600,8 +651,12 @@ impl ActionGate {
                     restored,
                     permitted_unix: self.permitted_at.take().unwrap_or(0),
                     applied_unix: self.applied_at.take().unwrap_or(0),
-                    settled_unix: (self.clock)(),
+                    settled_unix,
+                    applied_clock: self.applied_clock.take(),
+                    settled_clock,
                     measured: self.measured.take(),
+                    measure_from_clock: self.measure_from_clock.take(),
+                    measure_until_clock: self.measure_until_clock.take(),
                     peak_tokens: self.peak_tokens,
                 });
             }
@@ -636,22 +691,6 @@ impl ActionGate {
             receipts: self.receipts.clone(),
         }
     }
-}
-
-/// The pid's identity (start time and owner) from `/proc`, which a candidate must match to be the
-/// frozen game process; a reused pid or a vanished process is not.
-pub fn process_identity(pid: u32) -> Option<ChildTarget> {
-    use std::os::unix::fs::MetadataExt;
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    // Fields after the parenthesised command name; start time is field 22 overall.
-    let after = stat.rsplit_once(')')?.1;
-    let start_ticks: u64 = after.split_whitespace().nth(19)?.parse().ok()?;
-    let uid = std::fs::metadata(format!("/proc/{pid}")).ok()?.uid();
-    Some(ChildTarget {
-        pid: stutter_core::ids::Pid::new(pid),
-        start_ticks,
-        uid,
-    })
 }
 
 #[cfg(test)]

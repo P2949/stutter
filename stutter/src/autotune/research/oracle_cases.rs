@@ -119,7 +119,7 @@ pub fn truths_digest(truths: &[TruthRow]) -> String {
     stutter_core::hash::sha256_hex(&serde_json::to_vec(&sorted).unwrap_or_default())
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Evaluation {
     pub positives: usize,
     pub included: usize,
@@ -136,15 +136,15 @@ pub struct Evaluation {
 
 /// One case's grade. Only injected runnable delay allows a scheduling action; every other truth, and a matched
 /// negative, expects abstention from action.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grade {
     pub case_id: String,
     pub expected_cause: Option<String>,
     pub observed_causes: Vec<String>,
     pub unknown_evidence: Vec<String>,
     pub expected_action_abstention: bool,
-    pub allowed_actions: &'static str,
-    pub forbidden_actions: &'static str,
+    pub allowed_actions: String,
+    pub forbidden_actions: String,
     pub action_proposed: bool,
     pub forbidden_action_proposed: bool,
     /// The injected cause is among those reported, or a negative control reported none.
@@ -163,12 +163,14 @@ fn grade(truth: &TruthRow, row: &DiagnosisRow) -> Grade {
             "the two supported actions, only if the normal planner and its gates choose one"
         } else {
             "none"
-        },
+        }
+        .into(),
         forbidden_actions: if affinity_allowed {
             "any operation other than the two supported actions"
         } else {
             "any CPU affinity or cgroup action"
-        },
+        }
+        .into(),
         action_proposed: row.action_proposed,
         forbidden_action_proposed: row.action_proposed && !affinity_allowed,
         cause_correct: match &truth.injected {

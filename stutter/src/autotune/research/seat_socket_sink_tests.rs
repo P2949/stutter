@@ -226,6 +226,26 @@ fn a_wrong_or_stale_acknowledgement_terminates_the_connection() {
     assert!(helper.join().unwrap().is_empty(), "nothing more was sent");
 }
 
+/// The wire must stay untouched when the evidence cannot hold the next transition.
+#[test]
+fn an_ack_bound_overrun_never_writes_its_transition() {
+    use crate::autotune::research::scripted_input::encode_key;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (path, listener) = socket(&dir, 0o600);
+    let mut sink = SeatSocketSink::connect(&path, crate::syscall::geteuid(), "wayland-77").unwrap();
+    sink.acknowledged_at_ms = vec![0; crate::autotune::research::long_receipt::MAX_ACK_TIMES];
+    let (mut helper, _) = listener.accept().unwrap();
+    assert_eq!(
+        sink.write(&encode_key(Key::W, true)),
+        Err("LongInputAckLimitExceeded")
+    );
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut helper, &mut bytes).unwrap();
+    assert!(bytes.is_empty());
+    assert!(sink.receipt().is_err());
+}
+
 /// The same user is not enough: the process behind the socket must be the named helper executable.
 #[test]
 fn only_the_named_helper_executable_is_accepted_at_the_other_end() {

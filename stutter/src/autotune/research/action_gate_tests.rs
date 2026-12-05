@@ -1,6 +1,5 @@
 use super::*;
 use crate::autotune::research::action_child::ActionChildScope;
-
 const CPU: ResearchAction = ResearchAction::CpuAffinityProfile;
 const CGROUP: ResearchAction = ResearchAction::CgroupPlacement;
 const NOW: u64 = 1_000;
@@ -71,6 +70,30 @@ fn a_reverted_action_is_settled_only_when_the_worker_holds_no_token() {
     // The same action is never tried again; the other one may now run.
     assert!(!g.permit(Some(CPU), target(), NOW));
     assert!(g.permit(Some(CGROUP), target(), NOW));
+}
+
+#[test]
+fn controller_exposure_boundaries_are_bracketed_in_realtime_and_monotonic_domains() {
+    use crate::metrics::source_clock::ClockBracket;
+    let mut gate = gate();
+    let sample = |mono: u64, unix: u64| ClockBracket {
+        monotonic_before_ns: mono,
+        boottime_ns: mono,
+        realtime_ns: unix,
+        monotonic_after_ns: mono + 10,
+    };
+    gate.measured = Some((11, 12));
+    gate.last_observation_clock = Some(sample(1_000, 10_000_000_000));
+    gate.capture_measurement_boundaries(Some(sample(2_000, 11_500_000_000)));
+    gate.capture_measurement_boundaries(Some(sample(3_000, 12_500_000_000)));
+    assert_eq!(
+        gate.measure_from_clock,
+        Some([sample(1_000, 10_000_000_000), sample(2_000, 11_500_000_000),])
+    );
+    assert_eq!(
+        gate.measure_until_clock,
+        Some([sample(2_000, 11_500_000_000), sample(3_000, 12_500_000_000),])
+    );
 }
 
 #[test]
@@ -647,11 +670,31 @@ fn a_receipt_carries_the_worker_transaction_timeline_the_gate_saw() {
     let json = g.evidence().receipts_json();
     let receipt = &json[0];
     assert_eq!(receipt["permitted_unix"], NOW + 5);
-    assert_eq!(receipt["applied_unix"], NOW + 10);
+    assert_eq!(
+        receipt["applied_unix"],
+        receipt["applied_clock"]["realtime_ns"].as_u64().unwrap() / 1_000_000_000
+    );
     // The receipt carries the window the manager said it scores.
     assert_eq!(receipt["measure_from_unix"], 0);
     assert_eq!(receipt["measure_until_unix"], u64::MAX);
-    assert_eq!(receipt["settled_unix"], NOW + 70);
+    assert_eq!(
+        receipt["settled_unix"],
+        receipt["settled_clock"]["realtime_ns"].as_u64().unwrap() / 1_000_000_000
+    );
+    assert!(
+        receipt["applied_clock"]["monotonic_before_ns"]
+            .as_u64()
+            .is_some()
+    );
+    assert!(receipt["settled_clock"]["realtime_ns"].as_u64().is_some());
+    assert!(
+        receipt["settled_clock"]["monotonic_after_ns"]
+            .as_u64()
+            .unwrap()
+            >= receipt["applied_clock"]["monotonic_before_ns"]
+                .as_u64()
+                .unwrap()
+    );
     assert_eq!(receipt["peak_tokens"], 2);
     assert!(receipt["exited"].as_array().unwrap().is_empty());
 }

@@ -54,22 +54,60 @@ fn compress(state: &mut [u32; 8], block: &[u8]) {
     }
 }
 
+const INITIAL: [u32; 8] = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+];
+
 /// Lowercase hex SHA-256 of `data`.
 pub fn sha256_hex(data: &[u8]) -> String {
-    let mut state: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
+    let mut state = INITIAL;
     let blocks = data.chunks_exact(64);
-    let mut tail = blocks.remainder().to_vec();
+    let tail = blocks.remainder();
     for block in blocks {
         compress(&mut state, block);
     }
+    finish(state, tail, data.len() as u64)
+}
+
+/// Hash an open reader with bounded memory. Short reads do not end a block.
+pub fn sha256_reader_hex(mut reader: impl std::io::Read) -> std::io::Result<String> {
+    let mut state = INITIAL;
+    let mut buffer = [0; 64 * 1024];
+    let mut length = 0u64;
+    loop {
+        let mut filled = 0;
+        while filled < buffer.len() {
+            match reader.read(&mut buffer[filled..]) {
+                Ok(0) => break,
+                Ok(size) => filled += size,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        length = length
+            .checked_add(filled as u64)
+            .filter(|length| *length <= u64::MAX / 8)
+            .ok_or_else(|| {
+                std::io::Error::other("SHA-256 input exceeds the format's length field")
+            })?;
+        let blocks = buffer[..filled].chunks_exact(64);
+        let tail = blocks.remainder();
+        for block in blocks {
+            compress(&mut state, block);
+        }
+        if filled < buffer.len() {
+            return Ok(finish(state, tail, length));
+        }
+    }
+}
+
+fn finish(mut state: [u32; 8], tail: &[u8], length: u64) -> String {
+    let mut tail = tail.to_vec();
     tail.push(0x80);
     while tail.len() % 64 != 56 {
         tail.push(0);
     }
-    tail.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
+    tail.extend_from_slice(&(length * 8).to_be_bytes());
     for block in tail.chunks_exact(64) {
         compress(&mut state, block);
     }
@@ -79,6 +117,25 @@ pub fn sha256_hex(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streamed_hash_matches_the_slice_hash_through_short_reads() {
+        struct ShortReads<'a>(&'a [u8]);
+        impl std::io::Read for ShortReads<'_> {
+            fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+                let size = out.len().min(13);
+                self.0.read(&mut out[..size])
+            }
+        }
+
+        for size in [0, 55, 56, 64, 65_536, 65_599] {
+            let input = vec![b'x'; size];
+            assert_eq!(
+                sha256_reader_hex(ShortReads(&input)).unwrap(),
+                sha256_hex(&input)
+            );
+        }
+    }
 
     #[test]
     fn matches_published_vectors() {

@@ -61,7 +61,10 @@ fn epochs() -> Vec<Epoch> {
             }
             Epoch {
                 unix,
-                source_ms: unix * 1_000,
+                source_ms: unix.saturating_sub(1) * 1_000,
+                scheduler_timing: Some(super::super::super::action_epochs::fixture_timing(
+                    unix.saturating_sub(1) * 1_000,
+                )),
                 events: 100,
                 max_ns: delay,
                 counts: histogram.snapshot().iter().map(|b| b.count).collect(),

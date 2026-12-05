@@ -25,6 +25,16 @@ pub struct LongWorkUnit {
     /// SHA-256 (hex) over the session's definition: the save, the route and the in-game conditions
     /// that must be identical across runs for them to be comparable.
     pub definition_sha256: String,
+    /// Digest of the exact ordered phase names and durations.
+    pub route_sha256: String,
+    /// Digest of the canonical phase key script.
+    pub script_sha256: String,
+    /// Digest of the exact input helper binary, when the route depends on one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper_sha256: Option<String>,
+    /// Digest of the frozen socket and isolated-seat destination, when the route depends on one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination_sha256: Option<String>,
     /// The scene the game must be witnessed in; without one, no provider can admit the unit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene: Option<super::scene_witness::SceneContract>,
@@ -38,13 +48,38 @@ impl LongWorkUnit {
                 .definition_sha256
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+        let route_hex = self.route_sha256.len() == 64
+            && self
+                .route_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+        let script_hex = self.script_sha256.len() == 64
+            && self
+                .script_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+        let binding_hex = |digest: &Option<String>| {
+            digest.as_ref().is_none_or(|value| {
+                value.len() == 64
+                    && value
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            })
+        };
         let named = !self.id.trim().is_empty() && self.id.len() <= 128;
         if let Some(scene) = &self.scene {
             scene.validate()?;
         }
         let sized =
             (MIN_LONG_SESSION_SECONDS..=MAX_LONG_SESSION_SECONDS).contains(&self.duration_seconds);
-        if named && hex && sized {
+        if named
+            && hex
+            && route_hex
+            && script_hex
+            && binding_hex(&self.helper_sha256)
+            && binding_hex(&self.destination_sha256)
+            && sized
+        {
             Ok(())
         } else {
             Err("BlockedInvalidLongWorkUnit")
@@ -85,8 +120,13 @@ pub fn long_unit_blocker(
     }
     // The session must fit the separately authorized long window, which is not the short benchmark
     // limit: a work unit the driver would terminate before it ends cannot run.
+    let setup_allowance = unit
+        .scene
+        .as_ref()
+        .map_or(0, |scene| scene.load_deadline_seconds);
+    let required = unit.duration_seconds.saturating_add(setup_allowance);
     match authorized_seconds {
-        Some(window) if unit.duration_seconds <= window => None,
+        Some(window) if required <= window => None,
         Some(_) => Some("BlockedLongWorkUnitExceedsAuthorizedWindow"),
         None => Some("BlockedNoLongAttemptAuthorization"),
     }

@@ -77,6 +77,7 @@ pub struct TaskStats {
     pub removed_ms: Option<u64>,
 
     pub interval_latency: LatencyStats,
+    pub(super) interval_scheduler_span: Option<super::source_clock::SchedulerSpan>,
     pub interval_cpu: CpuStatsSet,
     pub interval_cpu_perf: Option<CpuPerfAccumulator>,
 
@@ -123,6 +124,7 @@ impl TaskStats {
             last_seen_ms: elapsed_ms,
             removed_ms: None,
             interval_latency: LatencyStats::new(),
+            interval_scheduler_span: None,
             interval_cpu: CpuStatsSet::new(),
             interval_cpu_perf: None,
             session_latency: LatencyStats::new(),
@@ -190,6 +192,14 @@ impl TaskStats {
     ) -> (u64, u64) {
         self.last_seen_ms = elapsed_ms;
 
+        let source = super::source_clock::SchedulerSpan::from_sample(event);
+        self.interval_scheduler_span = if self.interval_latency.count == 0 {
+            source
+        } else {
+            self.interval_scheduler_span
+                .zip(source)
+                .map(|(first, next)| first.union(next))
+        };
         self.interval_latency.record(event.latency_ns);
         self.interval_cpu
             .record(CpuId::new(event.cpu), event.latency_ns, spike_threshold_ns);

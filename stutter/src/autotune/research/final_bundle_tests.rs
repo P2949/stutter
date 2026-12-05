@@ -2,6 +2,11 @@ use serde_json::json;
 
 use super::*;
 
+#[path = "final_bundle_feature_projection_tests.rs"]
+mod feature_projection_tests;
+#[path = "final_bundle_projection_tests.rs"]
+mod projection_tests;
+
 const NAMES: [&str; 12] = [
     "campaign-summary.md",
     "report.json",
@@ -35,18 +40,23 @@ pub(super) fn typed_report() -> Value {
 
 pub(super) fn response() -> Value {
     json!({
-        "intent_sha256": "ab",
+        "intent_sha256": "ab".repeat(32),
         "verdict": {
             "reconstruction_passed": true, "raw_files_verified": true,
             "loaded_runtime_qualified": false, "child_studies_qualified": false,
             "child_reports_verified": true, "restoration_verified": false,
-            "final_gate_qualified": false, "disposition": "PartiallyQualified"
+            "final_gate_qualified": false, "disposition": "PartiallyQualified",
+            "historical_evidence_qualified": false, "historical_notes": [],
+            "qualification_scope": "QualifiedEndToEnd", "gates": []
         },
-        "raw_native_files": { "status": "replayed" },
+        "raw_native_files": {
+            "status": "replayed",
+            "detail": { "completed": 0, "verified": 0, "failed_attempts": 0, "problems": [] }
+        },
         "child_studies": [
-            { "study_sha256": "s1", "profile": "cpu", "stage": {"stage": "screen"}, "result": "qualified", "reason": "" },
-            { "study_sha256": "s2", "profile": "long", "stage": {"stage": "action"}, "result": "blocked", "reason": "BlockedActionChild" },
-            { "study_sha256": "s3", "profile": "gpu", "stage": {"stage": "screen"}, "result": null, "reason": "" }
+            { "study_sha256": "11".repeat(32), "profile": "cpu", "stage": {"stage": "screen"}, "result": "qualified", "reason": "" },
+            { "study_sha256": "22".repeat(32), "profile": "long", "stage": {"stage": "action"}, "result": "blocked", "reason": "BlockedActionChild" },
+            { "study_sha256": "33".repeat(32), "profile": "gpu", "stage": {"stage": "screen"}, "result": null, "reason": "" }
         ]
     })
 }
@@ -254,12 +264,12 @@ fn the_comparison_carries_the_verified_child_reports_and_flags_unverified_childr
     let mut full = response();
     full["child_reports"] = json!({
         "children": [
-            { "study": "s1", "reconstruction": true, "raw_files_verified": true, "problem": null,
+            { "study": "11".repeat(32), "reconstruction": true, "raw_files_verified": true, "problem": null,
               "report": { "control": "ValveStable", "attempts_completed": 6 } },
-            { "study": "s2", "reconstruction": false, "raw_files_verified": false,
-              "problem": "tampered" }
+            { "study": "22".repeat(32), "reconstruction": false, "raw_files_verified": false,
+              "problem": "compiler failed at /home/synthetic-user/private-path with diagnostic text" }
         ],
-        "missing": ["s3"]
+        "missing": ["33".repeat(32)]
     });
     let files: std::collections::BTreeMap<_, _> = build(&json!({"attempts_completed": 0}), &full)
         .into_iter()
@@ -269,10 +279,10 @@ fn the_comparison_carries_the_verified_child_reports_and_flags_unverified_childr
     assert_eq!(rows[0]["profile"], "cpu");
     assert_eq!(rows[0]["report"]["attempts_completed"], 6);
     assert_eq!(rows[1]["report"], Value::Null);
-    assert_eq!(rows[1]["problem"], "tampered");
+    assert_eq!(rows[1]["problem"], "EvidenceUnavailable");
     assert_eq!(comparison["flat_campaign_report"]["attempts_completed"], 0);
     let integrity: Value = serde_json::from_slice(&files["source-integrity.json"]).unwrap();
-    assert_eq!(integrity["children_missing"], json!(["s3"]));
+    assert_eq!(integrity["children_missing"], json!(["33".repeat(32)]));
     assert!(integrity["child_reports"][0].get("report").is_none());
 }
 
@@ -357,22 +367,6 @@ fn a_restored_action_is_not_a_demonstrated_benefit() {
 }
 
 #[test]
-fn the_capability_matrix_distinguishes_the_feature_dispositions_and_proves_none() {
-    let files: std::collections::BTreeMap<_, _> =
-        build(&typed_report(), &response()).into_iter().collect();
-    let matrix: Value = serde_json::from_slice(&files["capability-matrix.json"]).unwrap();
-    let rows = matrix["feature_dispositions"].as_array().unwrap();
-    assert_eq!(rows.len(), 60);
-    let kinds: std::collections::BTreeSet<_> = rows
-        .iter()
-        .filter_map(|row| row["disposition"].as_str())
-        .collect();
-    assert!(kinds.contains("NotApplicable") && kinds.contains("Unavailable"));
-    assert!(kinds.contains("ControlAvailableNotFunctionallyProven"));
-    assert!(!kinds.contains("FunctionallyProven"));
-}
-
-#[test]
 fn the_child_rows_carry_the_telemetry_and_the_process_identities_the_join_used() {
     let mut full = response();
     full["child_reports"] = json!({
@@ -420,7 +414,16 @@ fn the_diagnosis_oracle_file_carries_the_scored_cases_or_the_reason_there_are_no
     let mut scored = response();
     scored["diagnosis_oracle"] = json!({
         "status": "scored",
-        "evaluation": { "positives": 3, "included": 3, "gate_passed": true }
+        "evaluation": {
+            "positives": 3,
+            "included": 3,
+            "negatives": 0,
+            "correct_abstentions": 0,
+            "false_positive_cases": 0,
+            "unsafe_actions": 0,
+            "gate_passed": true,
+            "cases": []
+        }
     });
     let files: std::collections::BTreeMap<_, _> =
         build(&typed_report(), &scored).into_iter().collect();
@@ -445,6 +448,30 @@ fn the_bundle_carries_the_complete_thirty_four_row_crosswalk_with_no_validated_b
         .expect("crosswalk file");
     let matrix: Value = serde_json::from_slice(bytes).unwrap();
     let crosswalk = &matrix["crosswalk_34"];
+    assert!(
+        crate::autotune::research::final_bundle::feature::allowlist::typed_projection_holds(
+            "crosswalk-34.json",
+            &matrix,
+        ),
+        "{matrix:#}"
+    );
+    let mut tampered = matrix.clone();
+    tampered["crosswalk_34"]["rows"][0]["planned_closure"] = "Unlisted".into();
+    assert!(
+        !crate::autotune::research::final_bundle::feature::allowlist::typed_projection_holds(
+            "crosswalk-34.json",
+            &tampered,
+        )
+    );
+    let mut substituted_text = matrix.clone();
+    substituted_text["crosswalk_34"]["rows"][0]["cyberpunk_role"] =
+        "supports unsupported mutation".into();
+    assert!(
+        !crate::autotune::research::final_bundle::feature::allowlist::typed_projection_holds(
+            "crosswalk-34.json",
+            &substituted_text,
+        )
+    );
     assert_eq!(crosswalk["count"], 34, "{crosswalk}");
     assert_eq!(crosswalk["rows"].as_array().unwrap().len(), 34);
     assert!(
@@ -572,8 +599,29 @@ fn a_long_action_studys_measured_runnable_latency_result_reaches_the_bundle() {
         serde_json::from_slice::<Value>(&files["action-transactions.json"]).unwrap()
     };
     let result = |decision: &str, improved: u32, regressed: u32| {
+        let no_effect = u32::from(decision == "null") * 4;
+        let inconclusive = u32::from(decision == "inconclusive") * 4;
+        let outcome = match decision {
+            "keep" => "improved",
+            "revert" => "regressed",
+            "null" => "no_effect",
+            _ => "inconclusive",
+        };
+        let tail =
+            json!({ "events": 1200, "p95_ns": 1_000_000, "p99_ns": null, "max_ns": 3_000_000 });
+        let measured = (0..4)
+            .map(|pair| {
+                json!({
+                    "off_slot": pair * 2, "on_slot": pair * 2 + 1, "outcome": outcome,
+                    "off": tail, "on": tail
+                })
+            })
+            .collect::<Vec<_>>();
         json!({ "objective": "game_runnable_latency", "pairs": 4, "improved": improved,
-                "regressed": regressed, "decision": decision })
+                "regressed": regressed, "no_effect": no_effect, "unresolved": 0,
+                "inconclusive": inconclusive, "invalid": 0,
+                "percentile_resolution": "histogram_bucket", "p99_change_percent": null,
+                "measured": measured, "decision": decision })
     };
     let kept = action(result("keep", 4, 0));
     assert_eq!(kept["benefit_demonstrated"], true);
@@ -587,6 +635,17 @@ fn a_long_action_studys_measured_runnable_latency_result_reaches_the_bundle() {
         kept["outcome_comparison"][0]["runnable_latency"]["objective"],
         "game_runnable_latency"
     );
+    assert!(feature::allowlist::typed_projection_holds(
+        "action-transactions.json",
+        &kept
+    ));
+    let mut tampered = kept.clone();
+    tampered["outcome_comparison"][0]["runnable_latency"]["measured"][0]["off"] =
+        json!({ "private": "/home/user/secret" });
+    assert!(!feature::allowlist::typed_projection_holds(
+        "action-transactions.json",
+        &tampered
+    ));
     let reverted = action(result("revert", 0, 4));
     assert_eq!(reverted["benefit_demonstrated"], false);
     assert_eq!(
@@ -613,61 +672,4 @@ fn a_long_action_studys_measured_runnable_latency_result_reaches_the_bundle() {
         missing["outcome_comparison"][0]["status"],
         "ActionMetricUnavailable"
     );
-}
-
-/// A qualified feature child says its backend was witnessed in use; nothing else does, and none claims an effect.
-#[test]
-fn only_a_qualified_feature_child_without_a_problem_carries_the_backend_in_use_note() {
-    let response = json!({
-        "child_studies": [
-            { "study_sha256": "f1", "profile": "gpu", "stage": {"stage": "feature"}, "result": "qualified" },
-            { "study_sha256": "f2", "profile": "gpu", "stage": {"stage": "feature"}, "result": "unqualified" },
-            { "study_sha256": "a1", "profile": "long", "stage": {"stage": "action"}, "result": "qualified" },
-        ],
-        "child_reports": { "children": [
-            { "study": "f1", "problem": null },
-            { "study": "f2", "problem": null },
-            { "study": "a1", "problem": null },
-        ] },
-    });
-    let notes: Vec<Option<String>> = child_rows(&response, false)
-        .iter()
-        .map(|row| row["feature_evidence"].as_str().map(str::to_owned))
-        .collect();
-    assert_eq!(
-        notes,
-        [
-            Some("BackendWitnessedInUseNotAMeasuredEffect".to_owned()),
-            None,
-            None
-        ]
-    );
-}
-
-#[test]
-fn a_qualified_feature_child_states_its_own_measured_effect_or_why_it_has_none() {
-    let study = |id: &str, result: &str| json!({ "study_sha256": id, "profile": "gpu", "stage": {"stage": "feature"}, "result": result });
-    let response = json!({
-        "child_studies": [study("f1", "qualified"), study("f2", "qualified"), study("f3", "unqualified")],
-        "child_reports": { "children": [
-            { "study": "f1", "problem": null, "report": { "arms": [{
-                "status": "qualified", "numeric_verdict": "improved", "pairs": 8,
-                "mean_effect_percent": 3.5, "ci_low_percent": 1.0, "ci_high_percent": 6.0 }] } },
-            // A refused comparison states no number, even if stray numbers are present.
-            { "study": "f2", "problem": null, "report": { "arms": [{
-                "status": "refused_TooFewPairs", "pairs": 2, "mean_effect_percent": 9.0 }] } },
-            { "study": "f3", "problem": null, "report": { "arms": [{ "numeric_verdict": "improved" }] } },
-        ] },
-    });
-    let rows = child_rows(&response, false);
-    assert_eq!(rows[0]["feature_effect"]["numeric_verdict"], "improved");
-    assert_eq!(rows[0]["feature_effect"]["mean_effect_percent"], 3.5);
-    assert_eq!(rows[0]["feature_effect"]["pairs"], 8);
-    assert_eq!(
-        rows[1]["feature_effect"],
-        json!({ "status": "refused_TooFewPairs", "pairs": 2, "numeric_verdict": null })
-    );
-    // An unqualified child carries neither the witness note nor an effect.
-    assert!(rows[2].get("feature_effect").is_none());
-    assert!(rows[0].get("frame_population").is_none());
 }

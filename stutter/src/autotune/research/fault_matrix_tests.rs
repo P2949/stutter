@@ -7,6 +7,106 @@ fn me() -> String {
     ME.repeat(32)
 }
 
+#[test]
+fn the_campaign_freezes_dedicated_non_scientific_fault_slots_and_reserves_them() {
+    let mut intent = crate::autotune::research::tests::intent();
+    intent.long_attempt_seconds = Some(1_200);
+    intent.max_attempts = intent.max_attempts.max(2);
+    intent.max_active_seconds = intent.max_active_seconds.max(2_700);
+    intent.long_work_unit = Some(crate::autotune::research::long_session::LongWorkUnit {
+        id: "fixture-route".into(),
+        duration_seconds: 1_200,
+        definition_sha256: "ab".repeat(32),
+        route_sha256: "cd".repeat(32),
+        script_sha256: "ef".repeat(32),
+        helper_sha256: Some("12".repeat(32)),
+        destination_sha256: None,
+        scene: Some(crate::autotune::research::scene_witness::SceneContract {
+            provider: "fixture".into(),
+            scene_sha256: "34".repeat(32),
+            route_markers: vec!["marker".into()],
+            load_deadline_seconds: 120,
+            max_silence_seconds: 600,
+        }),
+    });
+    intent.max_evidence_bytes = intent
+        .max_evidence_bytes
+        .max(OBLIGATION_EVIDENCE_RESERVE_BYTES * 10);
+    let plan = ObligationPlanV1::for_intent(&intent).unwrap();
+    assert_eq!(plan.schema, 1);
+    assert_eq!(plan.intent_sha256, intent.digest().unwrap());
+    assert_eq!(plan.boot_id, intent.boot_id);
+    assert_eq!(plan.obligations.len(), REQUIRED_CLASSES.len());
+    for (index, class) in REQUIRED_CLASSES.iter().enumerate() {
+        assert_eq!(plan.obligations[index].case_id, *class);
+    }
+    for class in [
+        "launch_cancellation_bounded",
+        "focus_interruption_cancels_and_restores",
+    ] {
+        let slot = plan
+            .obligations
+            .iter()
+            .find(|one| one.case_id == class)
+            .unwrap();
+        assert_eq!(slot.disposition, ObligationDisposition::DedicatedLongSlot);
+        assert_eq!(slot.reserved_attempts, 1);
+        assert_eq!(slot.reserved_active_seconds, 1_200);
+        assert!(slot.execution_point.contains("outside all scientific arms"));
+    }
+    assert_eq!(plan.reserved_attempts, 2);
+    assert_eq!(plan.reserved_active_seconds, 2_400);
+    assert_eq!(plan.reserved_settlement_seconds, CANCEL_BOUND_SECONDS * 2);
+    assert_eq!(
+        plan.scientific_active_seconds(&intent),
+        intent.max_active_seconds - 2_700
+    );
+    assert_eq!(
+        plan.scientific_attempt_limit(&intent),
+        intent.max_attempts - 2
+    );
+    assert_eq!(
+        plan.scientific_evidence_bytes(&intent),
+        intent.max_evidence_bytes - OBLIGATION_EVIDENCE_RESERVE_BYTES * 10
+    );
+
+    let mut no_long_unit = intent.clone();
+    no_long_unit.long_work_unit = None;
+    let unavailable = ObligationPlanV1::for_intent(&no_long_unit).unwrap();
+    assert!(unavailable.obligations.iter().any(|one| {
+        one.case_id == "focus_interruption_cancels_and_restores"
+            && one.disposition == ObligationDisposition::BlockedNoComparableLongWorkUnit
+    }));
+
+    let mut no_settlement_room = intent.clone();
+    no_settlement_room.max_active_seconds = 2_600;
+    let deferred = ObligationPlanV1::for_intent(&no_settlement_room).unwrap();
+    assert!(deferred.obligations.iter().any(|one| {
+        one.case_id == "launch_cancellation_bounded"
+            && one.disposition == ObligationDisposition::DeferredBudget
+    }));
+
+    intent.long_attempt_seconds = None;
+    intent.long_work_unit = None;
+    let blocked = ObligationPlanV1::for_intent(&intent).unwrap();
+    for class in [
+        "launch_cancellation_bounded",
+        "focus_interruption_cancels_and_restores",
+    ] {
+        let slot = blocked
+            .obligations
+            .iter()
+            .find(|one| one.case_id == class)
+            .unwrap();
+        assert_eq!(
+            slot.disposition,
+            ObligationDisposition::BlockedNoLongAttemptAuthorization
+        );
+        assert_eq!(slot.reserved_attempts, 0);
+        assert_eq!(slot.reserved_active_seconds, 0);
+    }
+}
+
 fn physical(class: &str) -> FaultCase {
     FaultCase {
         class: class.to_owned(),
@@ -72,6 +172,10 @@ fn fixtures_never_count_and_every_other_gap_has_its_own_refusal() {
         "FaultClassMissingOrDuplicated",
     );
     refused(&|r| r.cases.clear(), "FaultClassMissingOrDuplicated");
+    refused(
+        &|r| r.cases.push(physical("extra_probe")),
+        "FaultClassMissingOrDuplicated",
+    );
     // A failed case blocks even when every required class has a passing one.
     refused(
         &|r| {
@@ -87,6 +191,10 @@ fn fixtures_never_count_and_every_other_gap_has_its_own_refusal() {
     );
     // A case that claims to have been observed after the receipt was taken.
     refused(&|r| r.cases[1].observed_unix = NOW, "FaultCaseAfterReceipt");
+    refused(
+        &|r| r.cases[1].observed_unix = NOW - MAX_AGE_SECONDS - 1,
+        "FaultCaseNotFresh",
+    );
     // Another binary's matrix says nothing about the one verifying.
     assert_eq!(
         attested(&complete(), &"cc".repeat(32), NOW),

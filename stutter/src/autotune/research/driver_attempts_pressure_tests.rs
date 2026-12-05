@@ -148,8 +148,11 @@ fn window() -> Vec<AttemptResident> {
         for _ in 0..100 {
             histogram.record(delay);
         }
+        let source_ms = (at - 1) * 1_000;
+        let timing = fixture_scheduler_timing(source_ms, 1);
         let record = IntervalRecord {
-            elapsed_ms: at * 1_000,
+            elapsed_ms: source_ms,
+            scheduler_timing: Some(timing),
             process_pid: Some(PID),
             class: TaskClass::Game,
             samples: 100,
@@ -160,6 +163,41 @@ fn window() -> Vec<AttemptResident> {
         observer.observe_intervals_at(&[record], 0, at);
     }
     observer.freeze(1_301)
+}
+
+fn fixture_scheduler_timing(
+    source_ms: u64,
+    unix_origin: u64,
+) -> crate::metrics::source_clock::SchedulerTiming {
+    use crate::metrics::source_clock::{
+        ClockBracket, MonitorClockAnchor, SchedulerSpan, SchedulerTiming,
+    };
+    let monotonic = 1_000_000_000_000u64;
+    let realtime = unix_origin * 1_000_000_000;
+    let origin = ClockBracket {
+        monotonic_before_ns: monotonic,
+        boottime_ns: monotonic + 10,
+        realtime_ns: realtime + 10,
+        monotonic_after_ns: monotonic + 20,
+    };
+    let wakeup = origin.monotonic_after_ns + source_ms * 1_000_000;
+    let capture = ClockBracket {
+        monotonic_before_ns: wakeup + 100,
+        boottime_ns: wakeup + 110,
+        realtime_ns: realtime + source_ms * 1_000_000 + 110,
+        monotonic_after_ns: wakeup + 120,
+    };
+    SchedulerTiming {
+        anchor: MonitorClockAnchor {
+            boot_id: "00000000-0000-0000-0000-000000000001".into(),
+            origin,
+        },
+        capture,
+        span: SchedulerSpan {
+            wakeup_ns: wakeup,
+            switch_ns: wakeup + 10,
+        },
+    }
 }
 
 /// What the study holds when it is sealed: the gate's receipt and the worker's export of the action under the load.
@@ -207,6 +245,10 @@ fn sealed_study(rig: &Rig) -> (std::fs::File, BTreeMap<u32, AttemptEvidenceV1>) 
         definition_sha256: "a".repeat(64),
         started_unix: 1_000,
         ended_unix: 1_301,
+        measurement_started_ms: 1_000_000,
+        measurement_ended_ms: 1_301_000,
+        settlement_started_ms: Some(1_301_000),
+        settled_at_ms: Some(1_301_000),
         process: SessionProcess {
             pid: stutter_core::ids::Pid::new(PID),
             start_ticks: TICKS,

@@ -15,6 +15,7 @@ use super::{
 
 const GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 const MAX_RECORDS: usize = 256;
+const FAULT_OBLIGATIONS_FILE: &str = "fault-obligations.json";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -141,6 +142,9 @@ impl ChildLedger {
                 .file_name()
                 .into_string()
                 .map_err(|_| anyhow::anyhow!("non-UTF8 ledger entry"))?;
+            if file == FAULT_OBLIGATIONS_FILE {
+                continue;
+            }
             let seq = file
                 .strip_suffix(".json")
                 .and_then(|stem| stem.parse::<u32>().ok())
@@ -478,11 +482,23 @@ pub(crate) fn open_ledger(
         campaign.as_fd(),
         "child-studies",
     )?);
+    let obligations = super::fault_matrix::ObligationPlanV1::for_intent(intent)?;
+    let expected = serde_json::to_vec(&obligations)?;
+    match crate::syscall::openat_nofollow(dir.as_fd(), FAULT_OBLIGATIONS_FILE) {
+        Ok(_) => anyhow::ensure!(
+            read_private(&dir, FAULT_OBLIGATIONS_FILE, uid)? == expected,
+            "frozen fault obligation ledger differs from admitted campaign"
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && create => {
+            write_new(&dir, FAULT_OBLIGATIONS_FILE, &expected)?;
+        }
+        Err(error) => return Err(error.into()),
+    }
     ChildLedger::open_with_limit(
         dir,
         uid,
         super::child_study::plan(intent)?,
-        Some(intent.max_attempts),
+        Some(obligations.scientific_attempt_limit(intent)),
     )
 }
 

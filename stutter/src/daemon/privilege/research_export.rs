@@ -43,6 +43,8 @@ pub enum Event {
     RestoreFailed,
     /// The prepared transaction was abandoned before its first mutable write.
     Voided,
+    /// An authenticated ApplyPrepared request was refused before issuing a token or mutating a target.
+    RequestRefused,
 }
 
 impl Event {
@@ -53,6 +55,7 @@ impl Event {
             Event::Restored => "restored",
             Event::RestoreFailed => "restore_failed",
             Event::Voided => "voided",
+            Event::RequestRefused => "request_refused",
         }
     }
 }
@@ -142,6 +145,30 @@ impl ResearchExport {
         if state.restarted {
             body["chain_restarted"] = json!(true);
         }
+        if input.event == Event::RequestRefused {
+            let (
+                Some(request),
+                Some(response),
+                Some(request_sha256),
+                Some(response_sha256),
+                Some(refusal_code),
+            ) = (
+                input.request,
+                input.response,
+                input.request_sha256,
+                input.response_sha256,
+                input.refusal_code,
+            )
+            else {
+                state.dropped += 1;
+                return;
+            };
+            body["request"] = request;
+            body["response"] = response;
+            body["request_sha256"] = json!(request_sha256);
+            body["response_sha256"] = json!(response_sha256);
+            body["refusal_code"] = json!(refusal_code);
+        }
         let hash = record_hash(&body);
         body["hash"] = json!(hash);
         let mut line = Vec::new();
@@ -150,6 +177,10 @@ impl ResearchExport {
         }
         line.extend(serde_json::to_vec(&body).unwrap_or_default());
         line.push(b'\n');
+        if line.len() as u64 > ROTATE_BYTES {
+            state.dropped += 1;
+            return;
+        }
         // The chain continues across the rotation: the new file's first record names the last of the previous one.
         if std::fs::metadata(path)
             .is_ok_and(|meta| meta.len().saturating_add(line.len() as u64) > self.rotate_bytes)
@@ -235,6 +266,12 @@ pub(super) struct Input<'a> {
     /// The target process the plan was frozen on: pid and start ticks.
     pub process: Option<(u32, u64)>,
     pub success: bool,
+    /// Canonical typed IPC payloads and their hashes exist only for a refused request.
+    pub request: Option<Value>,
+    pub response: Option<Value>,
+    pub request_sha256: Option<String>,
+    pub response_sha256: Option<String>,
+    pub refusal_code: Option<String>,
 }
 
 #[cfg(test)]

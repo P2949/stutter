@@ -117,28 +117,35 @@ impl Probe {
                 xprop,
                 display,
                 xauthority,
-            } => {
-                let mut env = vec![("DISPLAY", OsStr::new(display))];
-                if let Some(file) = xauthority {
-                    env.push(("XAUTHORITY", file.as_os_str()));
-                }
-                let active = run(xprop, &["-root", "_NET_ACTIVE_WINDOW"], &env)?;
-                // Only a window id is ever passed back to the program.
-                let window = parse_x11_active_window_id(&active)
-                    .filter(|id| {
-                        id.strip_prefix("0x").is_some_and(|hex| {
-                            !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit())
-                        })
-                    })
-                    .ok_or("IsolatedFocusUnreadable")?;
-                let properties = run(xprop, &["-id", &window, "_NET_WM_PID"], &env)?;
-                match parse_x11_window_properties(&properties).pid {
-                    Some(pid) if pid == game_pid => Ok(()),
-                    Some(_) => Err("GameNotFocusedInTheIsolatedSession"),
-                    None => Err("IsolatedFocusUnattributed"),
-                }
-            }
+            } => x11_game_is_focused(game_pid, display, xauthority.as_deref(), |args, env| {
+                run(xprop, args, env)
+            }),
         }
+    }
+}
+
+fn x11_game_is_focused(
+    game_pid: u32,
+    display: &str,
+    xauthority: Option<&Path>,
+    mut query: impl FnMut(&[&str], &[(&str, &OsStr)]) -> Result<String, &'static str>,
+) -> Result<(), &'static str> {
+    let mut env = vec![("DISPLAY", OsStr::new(display))];
+    if let Some(file) = xauthority {
+        env.push(("XAUTHORITY", file.as_os_str()));
+    }
+    let active = query(&["-root", "_NET_ACTIVE_WINDOW"], &env)?;
+    let window = parse_x11_active_window_id(&active)
+        .filter(|id| {
+            id.strip_prefix("0x")
+                .is_some_and(|hex| !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        })
+        .ok_or("IsolatedFocusUnreadable")?;
+    let properties = query(&["-id", &window, "_NET_WM_PID"], &env)?;
+    match parse_x11_window_properties(&properties).pid {
+        Some(pid) if pid == game_pid => Ok(()),
+        Some(_) => Err("GameNotFocusedInTheIsolatedSession"),
+        None => Err("IsolatedFocusUnattributed"),
     }
 }
 

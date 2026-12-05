@@ -22,6 +22,12 @@ pub struct RouteStep {
 
 /// Sends a route's inputs to the game. The physical implementation does not exist in this repository.
 pub trait RouteInput: Send {
+    fn bind_attempt(
+        &mut self,
+        _binding: self::session_provider::AttemptBinding,
+    ) -> Result<(), &'static str> {
+        Ok(())
+    }
     /// Whether this backend can actually drive the game.
     fn available(&self) -> bool;
     /// Whether everything that can be checked before a game exists is in place, or which part is not. What depends on the
@@ -43,6 +49,10 @@ pub trait RouteInput: Send {
     /// another socket, program or seat is not the unit's session. `None` for an input with no destination of its own.
     fn destination_sha256(&self) -> Option<String> {
         None
+    }
+    /// Digest of the isolated session's owned process plan and focus probe, when configured.
+    fn session_setup_sha256(&self) -> Result<Option<String>, &'static str> {
+        Ok(None)
     }
     fn begin_phase(&mut self, phase: &str) -> Result<(), &'static str>;
     /// Time has passed inside the current phase: send whatever that phase scheduled by now.
@@ -112,6 +122,15 @@ pub fn definition_sha256_of(route: &[RouteStep], script_sha256: &str) -> String 
     stutter_core::hash::sha256_hex(text.as_bytes())
 }
 
+/// Digest of the ordered phase names and durations, independent of the key script and private resources.
+pub fn schedule_sha256_of(route: &[RouteStep]) -> String {
+    let mut text = String::from("stutter-long-schedule-v1\n");
+    for step in route {
+        text.push_str(&format!("{}:{}\n", step.phase, step.seconds));
+    }
+    stutter_core::hash::sha256_hex(text.as_bytes())
+}
+
 struct Running {
     unit_id: String,
     definition_sha256: String,
@@ -121,7 +140,7 @@ struct Running {
     phase_started: u64,
     last_poll: u64,
     max_gap: u64,
-    /// When the route started and when the current phase was begun, on the millisecond clock.
+    /// Fallback route-local origin and current phase's launch-attempt elapsed time.
     origin_ms: u64,
     phase_begun_ms: u64,
     phases: Vec<Phase>,
@@ -138,6 +157,8 @@ pub struct RouteDriver<I: RouteInput> {
     /// A monotonic millisecond clock for what is observed of each phase.
     millis: Box<dyn FnMut() -> u64 + Send>,
     observed: Option<SessionProcess>,
+    /// Attempt-relative monotonic elapsed supplied by LongAttemptHost, the same origin scene evidence uses.
+    attempt_elapsed_ms: Option<u64>,
     state: Option<Running>,
 }
 
@@ -173,6 +194,12 @@ impl<I: RouteInput> RouteDriver<I> {
                 format!("stutter-long-helper-v1\nbase:{base}\nhelper:{helper}\n").as_bytes(),
             ),
         };
+        let bound = match self.input.session_setup_sha256()? {
+            None => bound,
+            Some(setup) => stutter_core::hash::sha256_hex(
+                format!("stutter-long-session-setup-v1\nbase:{bound}\nsetup:{setup}\n").as_bytes(),
+            ),
+        };
         Ok(match self.input.destination_sha256() {
             None => bound,
             Some(destination) => stutter_core::hash::sha256_hex(
@@ -199,6 +226,7 @@ impl<I: RouteInput> RouteDriver<I> {
                 Box::new(move || u64::try_from(origin.elapsed().as_millis()).unwrap_or(u64::MAX))
             },
             observed: None,
+            attempt_elapsed_ms: None,
             state: None,
         }
     }
@@ -220,6 +248,22 @@ impl<I: RouteInput> RouteDriver<I> {
         &self.route
     }
 
+    pub(crate) fn schedule_sha256(&self) -> String {
+        schedule_sha256_of(&self.route)
+    }
+
+    pub(crate) fn script_sha256(&self) -> String {
+        self.input.script_sha256()
+    }
+
+    pub(crate) fn helper_sha256(&self) -> Result<Option<String>, &'static str> {
+        self.input.helper_sha256()
+    }
+
+    pub(crate) fn destination_sha256(&self) -> Option<String> {
+        self.input.destination_sha256()
+    }
+
     fn fail(&mut self, code: &'static str) -> LongProgress {
         self.input.stop();
         self.state = None;
@@ -232,6 +276,22 @@ impl<I: RouteInput> RouteDriver<I> {
 }
 
 impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
+    fn bind_attempt(
+        &mut self,
+        slot: &super::journal::AttemptSlot,
+        unit: &super::long_session::LongWorkUnit,
+    ) -> Result<(), &'static str> {
+        let binding = self::session_provider::AttemptBinding {
+            study_sha256: slot.study_sha256.clone(),
+            context_sha256: slot.context_sha256.clone(),
+            slot_index: slot.index,
+            attempt: slot.attempt,
+            work_unit_id: unit.id.clone(),
+            work_unit_definition_sha256: unit.definition_sha256.clone(),
+            session_id: String::new(),
+        };
+        self.input.bind_attempt(binding)
+    }
     fn prepare(&mut self) -> Result<(), &'static str> {
         self.input.prepare()
     }
@@ -244,11 +304,25 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
         self.observed = process;
     }
 
+    fn observe_attempt_elapsed_ms(&mut self, elapsed_ms: Option<u64>) {
+        self.attempt_elapsed_ms = elapsed_ms;
+    }
+
     fn check(&mut self, unit: &LongWorkUnit) -> Result<(), &'static str> {
         self.input.ready()?;
         // The unit names a definition; this is only that session if route and inputs hash to it.
         let definition = self.definition().map_err(|_| "BlockedSaveUnreadable")?;
         if unit.definition_sha256 != definition {
+            return Err("BlockedRouteDoesNotMatchTheUnit");
+        }
+        if unit.helper_sha256 != self.input.helper_sha256()?
+            || unit.destination_sha256 != self.input.destination_sha256()
+        {
+            return Err("BlockedRouteDoesNotMatchTheUnit");
+        }
+        if unit.route_sha256 != schedule_sha256_of(&self.route)
+            || unit.script_sha256 != self.input.script_sha256()
+        {
             return Err("BlockedRouteDoesNotMatchTheUnit");
         }
         // The route must be exactly the unit's authorized length, never a shorter one passed off as it.
@@ -261,6 +335,7 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
     fn start(&mut self, unit: &LongWorkUnit) -> Result<(), &'static str> {
         // Asked again: the save the definition names may have changed since the pre-launch check.
         self.check(unit)?;
+        self.attempt_elapsed_ms = None;
         self.state = Some(Running {
             unit_id: unit.id.clone(),
             definition_sha256: unit.definition_sha256.clone(),
@@ -299,7 +374,7 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
                     return self.fail(code);
                 }
                 state.origin_ms = (self.millis)();
-                state.phase_begun_ms = state.origin_ms;
+                state.phase_begun_ms = self.attempt_elapsed_ms.unwrap_or(0);
                 if let Err(code) = self.input.begin_phase(&first) {
                     return self.fail(code);
                 }
@@ -337,8 +412,11 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
                 name: step.phase.clone(),
                 started_unix: state.phase_started,
                 ended_unix: end,
-                observed_ms: [state.phase_begun_ms, (self.millis)()]
-                    .map(|at| at.saturating_sub(state.origin_ms)),
+                observed_ms: [
+                    state.phase_begun_ms,
+                    self.attempt_elapsed_ms
+                        .unwrap_or_else(|| (self.millis)().saturating_sub(state.origin_ms)),
+                ],
             });
             match self.input.receipt() {
                 Ok(receipt) => state
@@ -352,11 +430,16 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
                 break;
             }
             let next = self.route[state.cursor].phase.clone();
-            state.phase_begun_ms = (self.millis)();
+            state.phase_begun_ms = self
+                .attempt_elapsed_ms
+                .unwrap_or_else(|| (self.millis)().saturating_sub(state.origin_ms));
             if let Err(code) = self.input.begin_phase(&next) {
                 return self.fail(code);
             }
         }
+        let settlement_started_ms = self
+            .attempt_elapsed_ms
+            .unwrap_or_else(|| (self.millis)().saturating_sub(state.origin_ms));
         self.input.stop();
         if !self.input.released() {
             return self.fail("LongInputReleaseUnverified");
@@ -372,13 +455,20 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
             }),
             Err(code) => return self.fail(code),
         };
+        let phases = std::mem::take(&mut state.phases);
+        let measurement_started_ms = phases.first().map_or(0, |phase| phase.observed_ms[0]);
+        let measurement_ended_ms = phases.last().map_or(0, |phase| phase.observed_ms[1]);
         let record = LongSessionRecord {
             unit_id: state.unit_id.clone(),
             definition_sha256: state.definition_sha256.clone(),
             started_unix: started,
             ended_unix: state.phase_started,
+            measurement_started_ms,
+            measurement_ended_ms,
+            settlement_started_ms: Some(settlement_started_ms),
+            settled_at_ms: None,
             process,
-            phases: std::mem::take(&mut state.phases),
+            phases,
             max_poll_gap_seconds: Some(state.max_gap),
             input,
             // Never the driver's claim: the host attests settlement before the record is verified.
