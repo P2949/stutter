@@ -2,9 +2,9 @@ use std::os::unix::fs::PermissionsExt;
 
 use super::*;
 
-struct Fake {
+pub(in crate::autotune::research) struct Fake {
     _root: tempfile::TempDir,
-    roots: Roots,
+    pub(in crate::autotune::research) roots: Roots,
 }
 
 fn write(path: &Path, text: &str) {
@@ -13,7 +13,7 @@ fn write(path: &Path, text: &str) {
 }
 
 /// A twelve-thread CPU (six cores with SMT) and one AMD GPU, shaped like the kernel's views.
-fn fake() -> Fake {
+pub(in crate::autotune::research) fn fake() -> Fake {
     let root = tempfile::tempdir().unwrap();
     let base = std::fs::canonicalize(root.path()).unwrap();
     let (proc, sys) = (base.join("proc"), base.join("sys"));

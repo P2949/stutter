@@ -195,4 +195,4 @@ pub fn status(
 
 #[cfg(test)]
 #[path = "host_hardware_tests.rs"]
-mod tests;
+pub(in crate::autotune::research) mod tests;

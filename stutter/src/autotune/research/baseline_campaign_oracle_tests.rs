@@ -352,7 +352,7 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
             pressure_control: Err("NoPressureControl"),
             resident_observation: Err("ResidentObservationNotCollected"),
             protected_state: Err("ProtectedStateNotRecorded"),
-            hardware: Err("HardwareNotRecorded"),
+            hardware: simulated_hardware_status(),
             control_socket: None,
             deployment_attested: false,
             lease: None,
@@ -427,4 +427,18 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
     assert!(verify_all(&run_of).budget_problem.is_some());
     std::fs::remove_file(&budget).unwrap();
     assert!(verify_all(&run_of).budget_problem.is_some());
+}
+
+/// G0's hardware input from the real producers over a simulated host: the baseline is recorded before the campaign and the
+/// status replays it against the host as read afterwards. Nothing here is physical evidence of the real machine.
+fn simulated_hardware_status() -> Result<(), &'static str> {
+    let host = crate::autotune::research::host_hardware::tests::fake();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let study = std::fs::File::open(dir.path()).unwrap();
+    let uid = crate::syscall::geteuid();
+    let campaign = "a".repeat(64);
+    crate::autotune::research::host_hardware::record_baseline(&host.roots, &study, uid, &campaign)
+        .unwrap();
+    crate::autotune::research::host_hardware::status(&host.roots, &study, uid, &campaign)
 }
