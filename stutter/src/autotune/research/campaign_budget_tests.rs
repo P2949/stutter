@@ -251,3 +251,78 @@ fn a_study_that_charged_less_than_its_tries_ran_is_an_understated_spend() {
             .is_some_and(|why| why.starts_with("BudgetReplayFailed"))
     );
 }
+
+/// A try whose attempt directory proves nothing was launched costs no active seconds; every ambiguous shape still costs the whole window.
+#[test]
+fn a_proved_prelaunch_refusal_is_not_charged_but_every_ambiguous_try_is() {
+    use super::super::journal::{AttemptOutcome, AttemptRecord, ResearchJournal};
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    private_dir(root.path(), "studies");
+    let (study_path, study) = private_dir(&root.path().join("studies"), "0123456789abcdef");
+    let (_, journal_dir) = private_dir(&study_path, "journal");
+    let (dispatch_path, _) = private_dir(&study_path, "dispatch");
+    let mut parent = crate::autotune::research::tests::intent();
+    parent.uid = uid();
+    parent.tools.push(super::super::ResearchTool {
+        source: super::super::ProtonSource::ValveStable,
+        identity_sha256: "b".repeat(64),
+    });
+    parent.child_study_sha256 = Some("0123456789abcdef".to_owned() + &"a".repeat(48));
+    write_new(&study, "intent.json", &serde_json::to_vec(&parent).unwrap()).unwrap();
+    let mut journal = ResearchJournal::open(
+        journal_dir.into(),
+        uid(),
+        super::super::driver::build_schedule(&parent).unwrap(),
+    )
+    .unwrap();
+    let slot = journal.start().unwrap();
+    journal
+        .seal(AttemptRecord {
+            slot: slot.clone(),
+            outcome: AttemptOutcome::Failed {
+                code: "RefusedBeforeLaunch".into(),
+            },
+        })
+        .unwrap();
+    drop(journal);
+    let maximum = u64::from(parent.max_attempt_seconds) + 1;
+    let charged = || {
+        attempts_charge(&study, uid(), &parent, "0123456789abcdef")
+            .unwrap()
+            .seconds
+    };
+    let (attempt_path, _) = private_dir(&dispatch_path, &slot.dir_name());
+    assert_eq!(charged(), 0, "an empty attempt directory proves no launch");
+    std::fs::write(attempt_path.join("launch-requested"), b"{}").unwrap();
+    std::fs::set_permissions(
+        attempt_path.join("launch-requested"),
+        std::fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    assert_eq!(
+        charged(),
+        maximum,
+        "a launch request is not a prelaunch refusal"
+    );
+    std::fs::remove_file(attempt_path.join("launch-requested")).unwrap();
+    std::fs::write(attempt_path.join("attempt-times.json"), b"garbage").unwrap();
+    std::fs::set_permissions(
+        attempt_path.join("attempt-times.json"),
+        std::fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    assert_eq!(
+        charged(),
+        maximum,
+        "unreadable timing is not a clean absence"
+    );
+    std::fs::remove_file(attempt_path.join("attempt-times.json")).unwrap();
+    std::fs::remove_dir_all(&attempt_path).unwrap();
+    assert_eq!(
+        charged(),
+        maximum,
+        "a vanished directory is charged in full"
+    );
+}

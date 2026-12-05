@@ -346,14 +346,21 @@ fn attempts_charge(
             dispatch.as_fd(),
             &name,
         )?);
-        let times: Option<super::driver::attempt_times::AttemptTiming> =
-            read_private(&attempt, super::driver::attempt_times::FILE, uid)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-        let seconds = times
+        let timing = read_private(&attempt, super::driver::attempt_times::FILE, uid);
+        let times: Option<super::driver::attempt_times::AttemptTiming> = timing
             .as_ref()
-            .and_then(|times| times.charge(&slot))
-            .unwrap_or(maximum);
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(bytes).ok());
+        let seconds = match times.as_ref().and_then(|times| times.charge(&slot)) {
+            Some(seconds) => seconds,
+            // Nothing ran: no timing was ever written and the directory proves no launch was requested, sent or claimed.
+            None if timing.as_ref().is_err_and(is_not_found)
+                && proved_prelaunch(&attempt, uid).unwrap_or(false) =>
+            {
+                0
+            }
+            None => maximum,
+        };
         charge.seconds = charge.seconds.saturating_add(seconds);
     }
     let missing = expected.len() as u64;
@@ -361,6 +368,25 @@ fn attempts_charge(
         .seconds
         .saturating_add(missing.saturating_mul(maximum));
     Ok(charge)
+}
+
+/// Whether an attempt directory proves the game was never launched: no launch was requested, no launch record phase was written
+/// and no dispatcher claimed a ticket. Anything unreadable or inconsistent is not a proof, so the caller charges the whole window.
+fn proved_prelaunch(attempt: &File, uid: u32) -> anyhow::Result<bool> {
+    let record = super::launch_record::read_launch_record(attempt, uid)?;
+    Ok(
+        !super::dispatch_context::launch_marker_present(attempt, uid)?
+            && !record.prepared
+            && !record.sent
+            && record.outcome.is_none()
+            && !super::launch_ticket::has_live_claim(attempt, uid)?,
+    )
+}
+
+fn is_not_found(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// The bytes every regular file under a study directory occupies besides its sealed evidence records
