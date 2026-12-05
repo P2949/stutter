@@ -240,3 +240,58 @@ fn a_late_delivery_does_not_move_an_epochs_events_and_a_missing_source_time_refu
     unsourced[1].source_ms = 0;
     assert_eq!(population(&unsourced, 100, 104), None);
 }
+
+fn stretched(index: usize, wakeup_back_ns: u64, switch_forward_ns: u64) -> Vec<Epoch> {
+    let mut epochs = vec![
+        epoch(98, 10, 500, 0),
+        epoch(99, 20, 900, 0),
+        epoch(100, 30, 900, 0),
+        epoch(101, 40, 900, 0),
+        epoch(102, 50, 300, 1),
+        epoch(103, 60, 200, 1),
+        epoch(109, 70, 700, 2),
+        epoch(110, 80, 100, 2),
+        epoch(111, 90, 100, 2),
+    ];
+    let span = &mut epochs[index].scheduler_timing.as_mut().unwrap().span;
+    span.wakeup_ns -= wakeup_back_ns;
+    span.switch_ns += switch_forward_ns;
+    epochs
+}
+
+#[test]
+fn an_interval_whose_samples_reach_outside_the_phase_is_not_in_its_population() {
+    // Epoch 102 (index 4) sits well inside [100, 110] by its source stamps.
+    assert_eq!(population(&stretched(4, 0, 0), 100, 110).unwrap().2, 180);
+    // A sample that woke up three seconds earlier, before the phase began, contaminates the interval.
+    assert_eq!(
+        population(&stretched(4, 3_000_000_000, 0), 100, 110)
+            .unwrap()
+            .2,
+        130
+    );
+    // A switch-in recorded after its own capture is an invalid timing and refuses the whole population.
+    assert_eq!(population(&stretched(5, 0, 9_000_000_000), 100, 110), None);
+    // One switched in after the phase ended is outside it though its stamp is inside.
+    let timings = stretched(5, 0, 0);
+    let timings: Vec<_> = timings
+        .iter()
+        .map(|e| e.scheduler_timing.clone().unwrap())
+        .collect();
+    let map = SourceClockMap::from_timings(&timings).unwrap();
+    let mut late = timings[5].span;
+    assert!(map.span_inside(late, 100, 110));
+    late.switch_ns += 9_000_000_000;
+    assert!(!map.span_inside(late, 100, 110));
+    // A span that runs backward is an invalid timing and refuses the population.
+    let mut inverted = stretched(4, 0, 0);
+    let span = &mut inverted[4].scheduler_timing.as_mut().unwrap().span;
+    std::mem::swap(&mut span.wakeup_ns, &mut span.switch_ns);
+    span.switch_ns -= 1;
+    assert_eq!(population(&inverted, 100, 110), None);
+    // Exactly at the allowed slack the span still counts: a millisecond-level shift changes nothing.
+    assert_eq!(
+        population(&stretched(4, 1_000_000, 0), 100, 110).unwrap().2,
+        180
+    );
+}

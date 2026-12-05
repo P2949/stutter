@@ -169,8 +169,10 @@ fn foreground_over(
     .with_gate_boundaries(boundaries)?;
     let mut counted = None::<u64>;
     for pair in intervals.windows(2) {
-        let (source_end, records, over_5ms, lost, _) = &pair[1];
-        if !mapping.interval_inside(pair[0].0, *source_end, from, to) {
+        let (source_end, records, over_5ms, lost, timing) = &pair[1];
+        if !mapping.interval_inside(pair[0].0, *source_end, from, to)
+            || !mapping.span_inside(timing.span, from, to)
+        {
             continue;
         }
         if *records == 0 || *lost != 0 {

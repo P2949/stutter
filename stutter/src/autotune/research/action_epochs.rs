@@ -129,6 +129,23 @@ impl SourceClockMap {
             && end_high + self.offset_high + i128::from(UNCERTAINTY_MS) * 1_000_000
                 < (i128::from(to) + 1) * 1_000_000_000
     }
+
+    /// True only when the histogram's own earliest wakeup and latest switch-in, both on the monotonic clock, lie wholly
+    /// inside the range at the least favorable clock bracket. An interval whose samples began before the phase or ended
+    /// after it contaminates a phase-specific population even when its adjacent source stamps look inside.
+    pub(crate) fn span_inside(
+        &self,
+        span: crate::metrics::source_clock::SchedulerSpan,
+        from: u64,
+        to: u64,
+    ) -> bool {
+        let slack = i128::from(UNCERTAINTY_MS) * 1_000_000;
+        span.wakeup_ns <= span.switch_ns
+            && i128::from(span.wakeup_ns) + self.offset_low - slack
+                >= i128::from(from) * 1_000_000_000
+            && i128::from(span.switch_ns) + self.offset_high + slack
+                < (i128::from(to) + 1) * 1_000_000_000
+    }
 }
 
 #[cfg(test)]
@@ -210,15 +227,19 @@ pub(crate) fn population_with_gate_boundaries(
             return None;
         }
     }
-    let mapping = SourceClockMap::from_timings(timings);
+    let mapping = SourceClockMap::from_timings(timings.iter().copied());
     let mapping = mapping?;
     let mapping = mapping.with_gate_boundaries(boundaries);
     let mapping = mapping?;
     let (mut max_ns, mut events) = (0u64, 0u64);
     let inside = epochs
         .windows(2)
-        .filter(|pair| mapping.interval_inside(pair[0].source_ms, pair[1].source_ms, from, to))
-        .map(|pair| &pair[1]);
+        .zip(timings.iter().skip(1))
+        .filter(|(pair, timing)| {
+            mapping.interval_inside(pair[0].source_ms, pair[1].source_ms, from, to)
+                && mapping.span_inside(timing.span, from, to)
+        })
+        .map(|(pair, _)| &pair[1]);
     for epoch in inside {
         if epoch.counts.len() != buckets.len() {
             return None;
