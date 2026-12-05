@@ -53,9 +53,15 @@ pub(super) struct PressureRun {
     /// Replaces the worker command.
     #[cfg(test)]
     pub(super) worker: Option<fn() -> std::process::Command>,
+    /// Replaces the I/O worker command: it is given the file the worker must create and write.
+    #[cfg(test)]
+    pub(super) io_worker: Option<fn(&std::path::Path) -> std::process::Command>,
     /// Stands in for the game's allowed CPU list, where there is no game process.
     #[cfg(test)]
     pub(super) target_cpus: Option<String>,
+    /// Stands in for whether the game's device is the writer's, where there is no game process to read it from.
+    #[cfg(test)]
+    pub(super) game_shares_device: Option<bool>,
 }
 
 /// The threads of a CPU's physical core as the kernel lists them (empty when unreadable).

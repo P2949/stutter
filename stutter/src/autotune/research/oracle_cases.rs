@@ -285,6 +285,24 @@ pub fn evaluate_campaign(root: &Path, intent_sha256: &str) -> Result<Evaluation,
     diagnosis_campaign::evaluate_reconstructed(&campaign, &parent)
 }
 
+/// G3 as production derives it: the children's resident observations must verify, and the campaign's own scored diagnosis
+/// cases must pass the oracle gate (two distinct valid causal positives and the clean/GPU negatives). Shared by the report
+/// path and the composed fixture so neither can stand in for the other with a favourable injected status.
+pub fn resident_gate(
+    children: Option<&super::child_verify::ChildrenVerification>,
+    evaluation: impl FnOnce() -> Result<Evaluation, &'static str>,
+) -> Result<(), &'static str> {
+    children
+        .map_or(Err("ResidentObservationNotCollected"), |children| {
+            children.resident_summary()
+        })
+        .and_then(|()| match evaluation() {
+            Ok(evaluation) if evaluation.gate_passed => Ok(()),
+            Ok(_) => Err("OracleGateNotPassed"),
+            Err(reason) => Err(reason),
+        })
+}
+
 #[path = "diagnosis_campaign.rs"]
 pub(crate) mod diagnosis_campaign;
 #[path = "diagnosis_case.rs"]

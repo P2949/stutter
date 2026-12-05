@@ -114,6 +114,20 @@ fn feed(
                 at,
             );
         }
+        // The writer shares the game's device, and the game's own I/O overlaps appear only beside it.
+        if shows && treated && case == DiagnosisCase::BlockIo {
+            observer.observe_block_io(&crate::recorder::BlockIoRecord {
+                elapsed_ms: at * 1_000,
+                tid: stutter_core::ids::Tid::new(target.pid.as_u32()),
+                correlation_basis: std::borrow::Cow::Borrowed("tid"),
+                dev: 0x0801_0000,
+                nr_sector: 128,
+                sector: 4_096 + u64::from(seen) * 128,
+                duration_ns: 4_000_000,
+                timestamp_ns: at * 1_000_000_000,
+                rwbs: "R".to_owned(),
+            });
+        }
         // The controller looks at the game each poll, and says what the case's truth is when the readings show it.
         observer.observe_decision(Some(target.pid.as_u32()), Some(&Default::default()));
         if shows && treated {
@@ -122,6 +136,9 @@ fn feed(
                     .observe_diagnosis(&[crate::diagnosis::StutterCause::GameThreadSchedulerDelay]),
                 DiagnosisCase::GpuSaturated => {
                     observer.observe_diagnosis(&[crate::diagnosis::StutterCause::GpuBoundCandidate])
+                }
+                DiagnosisCase::BlockIo => {
+                    observer.observe_diagnosis(&[crate::diagnosis::StutterCause::BlockIoCandidate])
                 }
                 _ => {}
             }
@@ -177,15 +194,12 @@ fn readings_that_show_the_conditions_score_the_cases_and_the_same_run_without_th
     assert!(row(CleanIdle).abstained);
     assert_eq!(row(Contention).reported, ["runnable_delay"]);
     assert!(!row(GpuSaturated).reported.is_empty() && !row(GpuSaturated).abstained);
-    // What the host cannot show stays unscored, for its own reason: no separate cores here, and no writer competed.
+    // What the host cannot show stays unscored for its own reason (no separate cores here); the writer on the game's device is scored.
     assert_eq!(
         shown[&Separated].refused.as_deref(),
         Some("BlockedNoSeparateCores")
     );
-    assert_eq!(
-        shown[&BlockIo].refused.as_deref(),
-        Some("DiagnosisLoadDidNotCompete")
-    );
+    assert_eq!(row(BlockIo).reported, ["io_pressure"]);
     // Each scored case carries what its two attempts measured, and the independent replay accepts the whole campaign.
     assert!(shown[&Contention].measured.is_some());
     let verified = verify_all(&run_shown);
@@ -234,6 +248,10 @@ fn readings_that_show_the_conditions_score_the_cases_and_the_same_run_without_th
     assert_eq!(
         quiet[&GpuSaturated].refused.as_deref(),
         Some("DiagnosisGpuNotSaturated")
+    );
+    assert_eq!(
+        quiet[&BlockIo].refused.as_deref(),
+        Some("DiagnosisNoIoContrast")
     );
     assert!(quiet[&Contention].row.is_none() && quiet[&GpuSaturated].row.is_none());
 }
@@ -285,6 +303,28 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
     );
     assert_eq!(run_of.parent.tools.len(), 6);
     let dispositions = run_of.driver.dispositions();
+    // Two distinct causal positives are scored from the campaign's own sealed records: runnable delay from the contended game
+    // and, with the writer on the game's device, device-qualified I/O pressure; the clean and GPU controls are scored too,
+    // and only the host's own ruling out of the separated control is left out.
+    let scored = records(&run_of);
+    let reported = |case| {
+        scored[&case]
+            .row
+            .as_ref()
+            .map(|row| row.reported.clone())
+            .unwrap_or_default()
+    };
+    assert_eq!(reported(DiagnosisCase::Contention), ["runnable_delay"]);
+    assert_eq!(reported(DiagnosisCase::BlockIo), ["io_pressure"]);
+    assert!(scored[&DiagnosisCase::BlockIo].setup.shared_device == Some(true));
+    assert!(
+        scored[&DiagnosisCase::CleanIdle]
+            .row
+            .as_ref()
+            .unwrap()
+            .abstained
+    );
+    assert!(!reported(DiagnosisCase::GpuSaturated).is_empty());
     assert!(
         dispositions.iter().all(|d| d.result.is_some()),
         "{dispositions:#?}"
@@ -292,7 +332,7 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
     for study in &dispositions {
         let expected = match study.stage {
             Stage::Action(_) => (StudyResult::Unqualified, "ActionNotIndicated"),
-            Stage::Diagnosis(DiagnosisCase::Separated | DiagnosisCase::BlockIo) => {
+            Stage::Diagnosis(DiagnosisCase::Separated) => {
                 (StudyResult::Unqualified, "DiagnosisConditionUnproven")
             }
             _ => (StudyResult::Qualified, ""),
@@ -406,7 +446,15 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
                     run_of.parent.deadline_unix_seconds,
                 )
             },
-            resident_observation: verified.resident_summary(),
+            resident_observation: crate::autotune::research::oracle_cases::resident_gate(
+                Some(&verified),
+                || {
+                    crate::autotune::research::oracle_cases::diagnosis_campaign::evaluate_reconstructed(
+                        &run_of.campaign,
+                        &run_of.parent,
+                    )
+                },
+            ),
             protected_state: simulated_protected_state_status(),
             hardware: simulated_hardware_status(),
             control_socket: crate::autotune::research::control_socket::inspect(

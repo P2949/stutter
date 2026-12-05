@@ -38,6 +38,17 @@ pub(in super::super) fn wire(mut attempts: DriverStudyAttempts) -> DriverStudyAt
         command.args(["-c", "while :; do :; done"]);
         command
     });
+    // The I/O writer: one process that creates the file it is given and writes it durably until the attempt ends.
+    attempts.pressure.io_worker = Some(|file| {
+        let mut command = Command::new("sh");
+        command.args([
+            "-c",
+            "exec dd if=/dev/zero of=\"$0\" bs=64k count=100000 oflag=dsync status=none",
+        ]);
+        command.arg(file);
+        command
+    });
+    attempts.pressure.game_shares_device = Some(true);
     attempts.pressure.target_cpus = std::fs::read_to_string("/proc/self/status")
         .unwrap()
         .lines()

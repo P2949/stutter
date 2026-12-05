@@ -356,7 +356,21 @@ impl DriverStudyAttempts {
                 };
                 self.pressure.diagnosis.io_file = Some(file.clone());
                 self.pressure.diagnosis.shared_device = same_device(&file, game);
-                OwnedLoad::start_io(&file, seconds, now)
+                #[cfg(test)]
+                if let Some(shared) = self.pressure.game_shares_device {
+                    self.pressure.diagnosis.shared_device = Some(shared);
+                }
+                #[cfg(test)]
+                let started = match self.pressure.io_worker {
+                    Some(worker) => {
+                        let target = file.clone();
+                        OwnedLoad::start_with(1, seconds, now, &move |_, _| worker(&target))
+                    }
+                    None => OwnedLoad::start_io(&file, seconds, now),
+                };
+                #[cfg(not(test))]
+                let started = OwnedLoad::start_io(&file, seconds, now);
+                started
             }
         };
         match load {

@@ -239,21 +239,17 @@ impl ResearchCoordinator {
                             }
                             _ => Err("ProtectedStateNotSealedAtFinalization"),
                         },
-                        child_resident: children
-                            .as_ref()
-                            .map_or(Err("ResidentObservationNotCollected"), |c| c.resident_summary())
-                            .and_then(|()| {
-                                match self.study_dir.as_deref().map_or(Err("NoOracleCases"), |study| {
+                        child_resident: crate::autotune::research::oracle_cases::resident_gate(
+                            children.as_ref(),
+                            || {
+                                self.study_dir.as_deref().map_or(Err("NoOracleCases"), |study| {
                                     crate::autotune::research::oracle_cases::evaluate_campaign(
                                         study,
                                         &report.intent_sha256,
                                     )
-                                }) {
-                                    Ok(evaluation) if evaluation.gate_passed => Ok(()),
-                                    Ok(_) => Err("OracleGateNotPassed"),
-                                    Err(reason) => Err(reason),
-                                }
-                            }),
+                                })
+                            },
+                        ),
                         child_replication: children.as_ref().zip(studies.as_deref())
                             .and_then(|(children, planned)| children.holdout_replication(planned)),
                         control_socket: self.host_sources.2.as_deref().and_then(|dir| {

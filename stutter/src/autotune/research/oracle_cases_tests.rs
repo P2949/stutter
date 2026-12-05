@@ -258,3 +258,12 @@ fn each_case_is_graded_with_what_was_expected_forbidden_and_unknown() {
     assert!(!contention.expected_action_abstention && !contention.forbidden_action_proposed);
     assert!(!grade(&truth(None), &row("c", 2, &["io_pressure"], false, false)).cause_correct);
 }
+
+#[test]
+fn the_resident_gate_needs_the_children_and_then_the_oracle_never_a_favourable_default() {
+    // No children verified: the resident observation was not collected, whatever the oracle would say.
+    assert_eq!(
+        resident_gate(None, || Err("NoOracleCases")),
+        Err("ResidentObservationNotCollected")
+    );
+}
