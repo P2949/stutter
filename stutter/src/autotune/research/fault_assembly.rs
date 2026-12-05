@@ -175,9 +175,27 @@ fn launch_binding_matches(path: &Path, class: &str, detail: &Value) -> bool {
     else {
         return false;
     };
-    journal
-        .sealed_tries()
-        .is_ok_and(|tries| tries.into_iter().any(|recorded| recorded == slot))
+    // The journal's own outcome for that exact try must be the one the fault is: a cancelled attempt, a desktop interruption, a
+    // completed attempt the worker refused a request in. A try that only exists, or ended some other way, proves nothing.
+    use crate::autotune::research::AttemptOutcome;
+    journal.sealed_try_records().is_ok_and(|records| {
+        records.into_iter().any(|record| {
+            record.slot == slot
+                && match (&record.outcome, class) {
+                    (AttemptOutcome::Failed { code }, "launch_cancellation_bounded") => {
+                        code == "Cancelled"
+                    }
+                    (
+                        AttemptOutcome::ClassifiedFailure { code, .. },
+                        "focus_interruption_cancels_and_restores",
+                    ) => code == "DesktopInterrupted",
+                    (AttemptOutcome::Completed { .. }, "worker_denial_restores_without_write") => {
+                        true
+                    }
+                    _ => false,
+                }
+        })
+    })
 }
 
 /// The record with the worker's own history, archived beside it, carried inside it: what the final verifier reads to judge the

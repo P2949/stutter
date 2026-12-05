@@ -139,6 +139,19 @@ mod binding_tests {
             "launch_cancellation_bounded",
             &changed
         ));
+        // The same attempt, request and plan presented as a different fault: the journal sealed it as a cancellation, so the outcome
+        // it holds is not a desktop interruption or a completed attempt a worker refused a request in.
+        for class in [
+            "focus_interruption_cancels_and_restores",
+            "worker_denial_restores_without_write",
+        ] {
+            let mut other = detail.clone();
+            other["planned"]["case_id"] = serde_json::json!(class);
+            assert!(
+                !launch_binding_matches(&probe, class, &other),
+                "{class} must not stand on a cancelled try"
+            );
+        }
         changed = detail;
         changed["launch_request_sha256"] = serde_json::json!("0".repeat(64));
         assert!(!launch_binding_matches(

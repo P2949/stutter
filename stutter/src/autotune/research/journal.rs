@@ -283,10 +283,20 @@ impl ResearchJournal {
 
     /// Reconstruct every sealed try, including interrupted tries kept beside a slot.
     pub(crate) fn sealed_tries(&self) -> anyhow::Result<Vec<AttemptSlot>> {
-        let mut interrupted = Vec::new();
-        let (records, _, _) = self.scan_with_tries(false, |slot| interrupted.push(slot))?;
-        interrupted.extend(records.into_iter().map(|record| record.slot));
-        Ok(interrupted)
+        Ok(self
+            .sealed_try_records()?
+            .into_iter()
+            .map(|record| record.slot)
+            .collect())
+    }
+
+    /// Every sealed try with the outcome it was sealed with: the interrupted tries kept beside their slots, then the slots' own
+    /// final records. A fault record is joined to the outcome the journal holds, never to the mere existence of a try.
+    pub(crate) fn sealed_try_records(&self) -> anyhow::Result<Vec<AttemptRecord>> {
+        let mut all = Vec::new();
+        let (records, _, _) = self.scan_with_tries(false, |record| all.push(record))?;
+        all.extend(records);
+        Ok(all)
     }
 
     /// How many tries were interrupted, readable while an attempt is still being sealed: those kept beside their slots
@@ -428,7 +438,7 @@ impl ResearchJournal {
     fn scan_with_tries(
         &self,
         allow_active: bool,
-        mut on_interrupted: impl FnMut(AttemptSlot),
+        mut on_interrupted: impl FnMut(AttemptRecord),
     ) -> anyhow::Result<(Vec<AttemptRecord>, usize, u8)> {
         // Listing through procfs names the already opened descriptor; all actual reads use openat.
         let path = format!("/proc/self/fd/{}", self.dir.as_raw_fd());
@@ -474,7 +484,7 @@ impl ResearchJournal {
                             == stutter_core::hash::sha256_hex(&serde_json::to_vec(&seal.record)?),
                     "interrupted try seal mismatch"
                 );
-                on_interrupted(expected);
+                on_interrupted(seal.record.clone());
                 tries += 1;
                 interrupted += 1;
                 anyhow::ensure!(
