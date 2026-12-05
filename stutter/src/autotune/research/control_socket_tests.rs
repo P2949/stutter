@@ -8,13 +8,13 @@ fn uid() -> u32 {
 
 /// A private directory holding a real listening socket and held by a live "controller" (a flock on the
 /// directory, as `ResearchServer::bind` takes).
-struct Server {
-    dir: tempfile::TempDir,
+pub(in crate::autotune::research) struct Server {
+    pub(in crate::autotune::research) dir: tempfile::TempDir,
     _listener: std::os::unix::net::UnixListener,
     held: Option<std::fs::File>,
 }
 
-fn server() -> Server {
+pub(in crate::autotune::research) fn server() -> Server {
     let dir = tempfile::tempdir().unwrap();
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let path = dir.path().join(SOCKET_NAME);

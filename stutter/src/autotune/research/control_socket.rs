@@ -62,4 +62,4 @@ pub fn blockers(facts: Option<ControlSocketFacts>) -> Vec<&'static str> {
 
 #[cfg(test)]
 #[path = "control_socket_tests.rs"]
-mod tests;
+pub(in crate::autotune::research) mod tests;

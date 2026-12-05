@@ -338,6 +338,8 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
         .children
         .iter()
         .all(|child| child.problem.is_none());
+    // A simulated controller: a real private socket in a private directory held under the controller's flock.
+    let controller = crate::autotune::research::control_socket::tests::server();
     let verdicts = crate::autotune::research::gate_verdict::gates(
         &crate::autotune::research::gate_verdict::GateInputs {
             raw_files_verified: true,
@@ -353,7 +355,10 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
             resident_observation: Err("ResidentObservationNotCollected"),
             protected_state: simulated_protected_state_status(),
             hardware: simulated_hardware_status(),
-            control_socket: None,
+            control_socket: crate::autotune::research::control_socket::inspect(
+                controller.dir.path(),
+                crate::syscall::geteuid(),
+            ),
             deployment_attested: false,
             lease: None,
             host: None,
