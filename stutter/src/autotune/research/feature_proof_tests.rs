@@ -493,3 +493,38 @@ fn an_em_replacement_receipt_does_not_prove_a_different_source() {
         );
     }
 }
+
+#[test]
+fn a_source_that_could_never_prove_a_replacement_is_blocked_before_any_attempt() {
+    use super::ProtonSource::{CachyOs, CachyOsV3, Em, Ge, ValveStable};
+    // The applicable fork family is not blocked; the others say exactly why.
+    assert_eq!(source_blocker(Em, ResearchFactor::Fsr4), None);
+    assert_eq!(
+        source_blocker(Ge, ResearchFactor::Fsr4),
+        Some("FeatureProofDynamicUpgradeUnattested")
+    );
+    for source in [CachyOs, CachyOsV3] {
+        assert_eq!(
+            source_blocker(source, ResearchFactor::Fsr4),
+            Some("FeatureProofGameSpecificReplacementUnattested")
+        );
+    }
+    assert_eq!(
+        source_blocker(ValveStable, ResearchFactor::Fsr4),
+        Some("FeatureBackendNotModelled")
+    );
+    // A factor with another kind of backend, or none, is not a replacement question at all.
+    for source in [Ge, CachyOs, Em, ValveStable] {
+        assert_eq!(source_blocker(source, ResearchFactor::NtSync), None);
+        assert_eq!(
+            source_blocker(source, ResearchFactor::Vkd3dLowLatency),
+            None
+        );
+        assert_eq!(source_blocker(source, ResearchFactor::AntiLag2), None);
+    }
+    // `verify` reports the same reason, so selection and proof cannot disagree.
+    assert_eq!(
+        super::verify(b"", Ge, ResearchFactor::Fsr4, &[], &[]),
+        Err("FeatureProofDynamicUpgradeUnattested")
+    );
+}

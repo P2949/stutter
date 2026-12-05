@@ -61,6 +61,25 @@ pub fn replacement_build(source: ProtonSource, factor: ResearchFactor) -> Option
     }
 }
 
+/// Why this exact source can never prove this factor's modelled backend, decided before any attempt is spent: a
+/// replacement backend is supplied only by the fork family that ships the file, so a dynamic upgrade (GE) or a
+/// game-specific replacement (CachyOS) has no artifact whose use could be witnessed. `None` means the source is applicable;
+/// whether the artifact is then present and active is for the attempts to show.
+pub fn source_blocker(source: ProtonSource, factor: ResearchFactor) -> Option<&'static str> {
+    if !matches!(backend(factor), Some(Backend::Replacement { .. }))
+        || replacement_build(source, factor).is_some()
+    {
+        return None;
+    }
+    Some(match source {
+        ProtonSource::Ge => "FeatureProofDynamicUpgradeUnattested",
+        ProtonSource::CachyOs | ProtonSource::CachyOsV3 => {
+            "FeatureProofGameSpecificReplacementUnattested"
+        }
+        _ => "FeatureBackendNotModelled",
+    })
+}
+
 /// Base names whose mapped files are hashed (those a `Content` backend compares).
 pub fn watched(factor: ResearchFactor) -> Vec<&'static str> {
     match backend(factor) {
@@ -324,15 +343,8 @@ pub fn verify(
     let Some(backend) = backend(factor) else {
         return Err("FeatureBackendNotModelled");
     };
-    if matches!(backend, Backend::Replacement { .. }) && replacement_build(source, factor).is_none()
-    {
-        return Err(match source {
-            ProtonSource::Ge => "FeatureProofDynamicUpgradeUnattested",
-            ProtonSource::CachyOs | ProtonSource::CachyOsV3 => {
-                "FeatureProofGameSpecificReplacementUnattested"
-            }
-            _ => "FeatureBackendNotModelled",
-        });
+    if let Some(reason) = source_blocker(source, factor) {
+        return Err(reason);
     }
     let record: Record = serde_json::from_slice(bytes).map_err(|_| "FeatureProofUnreadable")?;
     if record.schema != 1 || record.factor != factor {

@@ -376,7 +376,10 @@ mod treatment_source {
             ResearchFactor::NtSync
         ));
         assert!(eligible_for(ProtonSource::Ge, ResearchFactor::NtSync));
-        assert!(eligible_for(ProtonSource::Ge, ResearchFactor::Fsr4));
+        // GE has an environment control for FSR4, but its dynamic upgrade has no artifact whose use could be witnessed: it
+        // is not eligible, so no attempt is spent on a study that cannot qualify.
+        assert!(!eligible_for(ProtonSource::Ge, ResearchFactor::Fsr4));
+        assert!(!eligible_for(ProtonSource::Em, ResearchFactor::Fsr4));
         assert!(!eligible_for(ProtonSource::CachyOs, ResearchFactor::Fsr4));
         assert!(!eligible_for(ProtonSource::Ge, ResearchFactor::Gamescope));
     }
@@ -388,9 +391,9 @@ mod treatment_source {
         let nt =
             select_treatment_source(&intent, &feature(&intent, ResearchFactor::NtSync), &fps());
         assert_eq!(nt, Some(ProtonSource::Ge));
-        // FSR4 only exists on GE.
+        // FSR4 has no source whose replacement can be proven (GE upgrades dynamically; CachyOS has none): no study source.
         let fsr = select_treatment_source(&intent, &feature(&intent, ResearchFactor::Fsr4), &fps());
-        assert_eq!(fsr, Some(ProtonSource::Ge));
+        assert_eq!(fsr, None);
         // An unmeasured eligible build is skipped; ties follow the campaign's tool order.
         let mut partial = fps();
         partial.remove(&ProtonSource::Ge);

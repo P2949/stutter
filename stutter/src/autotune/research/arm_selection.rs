@@ -92,9 +92,11 @@ pub(super) fn select_pair_from_sources(
 
 /// Whether a factor has a documented environment control on this Proton build. A fork-local feature
 /// (an FSR or frame-generation switch only some forks carry) cannot be evaluated on a build that has
-/// none, whatever its performance rank.
+/// none, whatever its performance rank, and one whose modelled backend this exact source could never prove is not eligible
+/// either: its attempts would be spent on a study that cannot qualify.
 pub fn eligible_for(source: ProtonSource, factor: super::ResearchFactor) -> bool {
     super::features::factor_env(source, factor, true).is_ok()
+        && super::feature_proof::source_blocker(source, factor).is_none()
 }
 
 /// The one build a within-source study measures. An action study uses the stable control. A feature
