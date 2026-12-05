@@ -24,6 +24,9 @@ pub fn write_within(
     room: &dyn Fn(u64) -> anyhow::Result<()>,
 ) -> anyhow::Result<String> {
     use std::os::fd::AsFd;
+    super::semantics::verdict(&response["verdict"])
+        .map_err(|reason| anyhow::anyhow!("{reason}"))?;
+    super::semantics::studies(response).map_err(|reason| anyhow::anyhow!("{reason}"))?;
     let files = build(report, response);
     let manifest = files
         .last()

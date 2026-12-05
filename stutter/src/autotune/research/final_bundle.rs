@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 mod feature;
 #[path = "final_bundle_redacted_summary.rs"]
 mod redacted_summary;
+#[path = "final_bundle_semantics.rs"]
+mod semantics;
 #[path = "final_bundle_store.rs"]
 mod store;
 pub use store::write_reporting;
@@ -538,6 +540,8 @@ pub(crate) fn verify_written(
         fd::{AsFd, AsRawFd},
         unix::fs::MetadataExt,
     };
+    semantics::verdict(&response["verdict"]).map_err(|reason| anyhow::anyhow!("{reason}"))?;
+    semantics::studies(response).map_err(|reason| anyhow::anyhow!("{reason}"))?;
     let files = build(report, response);
     let manifest = files
         .last()
@@ -596,6 +600,7 @@ pub(crate) fn verify_manifest(
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
         "invalid bundle name"
     );
+    semantics::verdict(verdict).map_err(|reason| anyhow::anyhow!("{reason}"))?;
     let bundle = File::from(crate::syscall::openat_dir_nofollow(dir.as_fd(), name)?);
     let metadata = bundle.metadata()?;
     anyhow::ensure!(

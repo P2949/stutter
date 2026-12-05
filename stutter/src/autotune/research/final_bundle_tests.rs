@@ -38,6 +38,13 @@ pub(super) fn typed_report() -> Value {
     .unwrap()
 }
 
+/// One verdict per gate, none accepted: each states the blocker that keeps it open.
+pub(super) fn gates() -> Value {
+    (0..10)
+        .map(|n| json!({"gate": format!("G{n}"), "accepted": false, "blockers": ["Unproven"]}))
+        .collect()
+}
+
 pub(super) fn response() -> Value {
     json!({
         "intent_sha256": "ab".repeat(32),
@@ -47,7 +54,7 @@ pub(super) fn response() -> Value {
             "child_reports_verified": true, "restoration_verified": false,
             "final_gate_qualified": false, "disposition": "PartiallyQualified",
             "historical_evidence_qualified": false, "historical_notes": [],
-            "qualification_scope": "QualifiedEndToEnd", "gates": []
+            "qualification_scope": "QualifiedEndToEnd", "gates": gates()
         },
         "raw_native_files": {
             "status": "replayed",
@@ -141,7 +148,7 @@ fn an_identical_verification_replays_and_a_changed_one_is_a_new_bundle_beside_th
     let first = write(&handle, &typed_report(), &response()).unwrap();
     assert_eq!(write(&handle, &typed_report(), &response()).unwrap(), first);
     let mut changed = response();
-    changed["verdict"]["disposition"] = json!("Qualified");
+    changed["verdict"]["historical_notes"] = json!(["ProtectedStateNeverSealed"]);
     let second = write(&handle, &typed_report(), &changed).unwrap();
     assert_ne!(first, second);
     let old = std::fs::read_to_string(dir.path().join(&first).join("verify-result.json")).unwrap();
