@@ -326,3 +326,37 @@ fn a_proved_prelaunch_refusal_is_not_charged_but_every_ambiguous_try_is() {
         "a vanished directory is charged in full"
     );
 }
+
+/// A reservation is not an expenditure: the frozen fault obligations hold part of the operator's limits back from scientific
+/// work, and a campaign that has run nothing has spent nothing, however large the reservation. No fault try is invented,
+/// and the reserved share is never added on top of the limits.
+#[test]
+fn a_reservation_is_held_back_from_the_limits_and_is_never_counted_as_spend() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let (_, studies) = private_dir(root.path(), "studies");
+    let mut parent = crate::autotune::research::tests::intent();
+    parent.uid = uid();
+    let plan = super::super::fault_matrix::ObligationPlanV1::for_intent(&parent).unwrap();
+    let (attempts, active, evidence) = scientific_limits(&parent).unwrap();
+    // Limits plus reservation never exceed what the operator authorized.
+    assert!(
+        u64::from(attempts) + u64::from(plan.reserved_attempts) <= u64::from(parent.max_attempts)
+    );
+    assert!(
+        u64::from(active) + plan.reserved_active_seconds + plan.reserved_settlement_seconds
+            <= u64::from(parent.max_active_seconds)
+    );
+    assert!(evidence + plan.reserved_evidence_bytes <= parent.max_evidence_bytes);
+    // Nothing ran: nothing was spent, and the reservation alone never trips a limit.
+    assert_eq!(
+        replay(&studies, uid(), &parent, &std::collections::BTreeMap::new()),
+        None
+    );
+    // The fault obligations' own outcome record, in the campaign directory, is the only trace of a slot that was not run:
+    // it carries no tries or seconds, so it cannot be double counted as a child's spend.
+    assert_eq!(
+        spent(&studies, uid(), u64::from(parent.max_active_seconds)).unwrap(),
+        Spent::default()
+    );
+}
