@@ -2,14 +2,14 @@ use std::os::unix::fs::PermissionsExt;
 
 use super::*;
 
-struct Steam {
+pub(in crate::autotune::research) struct Steam {
     _root: tempfile::TempDir,
-    steamapps: PathBuf,
+    pub(in crate::autotune::research) steamapps: PathBuf,
     saves: PathBuf,
     cloud: PathBuf,
 }
 
-fn steam() -> Steam {
+pub(in crate::autotune::research) fn steam() -> Steam {
     let root = tempfile::tempdir().unwrap();
     let base = std::fs::canonicalize(root.path()).unwrap().join("Steam");
     let steamapps = base.join("steamapps");

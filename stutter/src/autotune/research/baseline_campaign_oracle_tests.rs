@@ -351,7 +351,7 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
             fault_matrix: Err("NoFaultMatrixReceipt"),
             pressure_control: Err("NoPressureControl"),
             resident_observation: Err("ResidentObservationNotCollected"),
-            protected_state: Err("ProtectedStateNotRecorded"),
+            protected_state: simulated_protected_state_status(),
             hardware: simulated_hardware_status(),
             control_socket: None,
             deployment_attested: false,
@@ -441,4 +441,20 @@ fn simulated_hardware_status() -> Result<(), &'static str> {
     crate::autotune::research::host_hardware::record_baseline(&host.roots, &study, uid, &campaign)
         .unwrap();
     crate::autotune::research::host_hardware::status(&host.roots, &study, uid, &campaign)
+}
+
+/// G2's protected-state input from the real producers over simulated saves: the baseline is fingerprinted before the campaign,
+/// the unchanged state is sealed at finalization and the status replays both. Simulated saves, not the player's.
+fn simulated_protected_state_status() -> Result<(), &'static str> {
+    use crate::autotune::research::protected_state as state;
+    let steam = state::tests::steam();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let study = std::fs::File::open(dir.path()).unwrap();
+    let uid = crate::syscall::geteuid();
+    let campaign = "b".repeat(64);
+    state::record_baseline(&steam.steamapps, &study, uid, &campaign).unwrap();
+    state::seal_unchanged(&steam.steamapps, &study, uid, &campaign, 1_000)?;
+    state::sealed(&study, uid, &campaign)?;
+    state::status(&steam.steamapps, &study, uid, &campaign)
 }

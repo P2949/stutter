@@ -312,4 +312,4 @@ pub fn status(
 
 #[cfg(test)]
 #[path = "protected_state_tests.rs"]
-mod tests;
+pub(in crate::autotune::research) mod tests;
