@@ -414,6 +414,7 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
             "{found:?}"
         );
     }
+    destructive_fixtures_are_kept_and_the_matrix_stays_unattested(&campaign_dir);
     // Negative variants of the same campaign: a forged case row, an understated spend and a missing spend record are each
     // found by the independent replay, none of them accepted as the campaign it was.
     let studies = campaign_dir.join("studies");
@@ -549,5 +550,57 @@ fn simulated_lease_facts(
         for_this_campaign: inspection.intent_sha256 == digest,
         owner_live: inspection.owner_live,
         admission: inspection.admission,
+    }
+}
+
+/// G6 in the composed fixture, by the plan's own terms: the destructive classes are fixture-only and their fixture receipts are
+/// produced and kept, while the benign classes stand on physical probes the fixture never makes. Assembly therefore writes a
+/// note, never a matrix, and G6 stays unattested; a fixture is not a physical PASS.
+fn destructive_fixtures_are_kept_and_the_matrix_stays_unattested(campaign: &std::path::Path) {
+    use crate::autotune::research::fault_matrix::{
+        self, DESTRUCTIVE_CLASSES,
+        fault_fixtures::{self, FixtureRun},
+    };
+    let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let binary = "ab".repeat(32);
+    let cases = fault_fixtures::produce(root.path(), &binary, 1_000, |_| {
+        Some(FixtureRun {
+            passed: true,
+            output: "test ... ok".into(),
+        })
+    })
+    .unwrap();
+    assert_eq!(cases.len(), DESTRUCTIVE_CLASSES.len());
+    assert!(
+        !fault_matrix::assembly::assemble_from_campaign(root.path(), campaign, &binary, 1_001)
+            .unwrap(),
+        "no physical probe was made, so no matrix is assembled"
+    );
+    assert_eq!(
+        fault_matrix::gate_status(root.path(), &binary, 1_002),
+        Err("NoFaultMatrixReceipt")
+    );
+    let note = std::fs::read_dir(root.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("fault-assembly-")
+        })
+        .expect("the assembly note");
+    let note: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(note.path()).unwrap()).unwrap();
+    let have: Vec<&str> = note["have"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    for class in DESTRUCTIVE_CLASSES {
+        assert!(have.contains(&class), "{class} is kept: {have:?}");
+        assert!(!note["missing"].to_string().contains(class));
     }
 }
