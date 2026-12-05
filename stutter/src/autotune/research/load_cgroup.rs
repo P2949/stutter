@@ -21,10 +21,27 @@ pub(crate) enum LoadCgroup {
         /// Settled once; whether it was shown empty and removed. Never replaced by assigning to `self`, which would
         /// drop the old value and settle it again.
         settled: Option<bool>,
+        phase: SettlePhase,
+        /// Owned by a session's durable record: dropping it never removes the directory, because removal before the record
+        /// has shown it empty is the ordering a crash must not be able to leave behind.
+        recorded: bool,
     },
+    /// A cgroup whose emptiness was durably recorded and whose directory is gone: its removal finished before the record
+    /// was cleared.
+    Removed,
     /// Tests do not move processes between cgroups.
     #[cfg(test)]
     Fixture,
+}
+
+/// How far settling a cgroup has durably got. Removal is only ever attempted from `Emptied`, so a restart that finds the
+/// directory gone can tell a removal that finished from a cgroup that was never shown empty.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum SettlePhase {
+    #[default]
+    Active,
+    Requested,
+    Emptied,
 }
 
 /// Durable exact-generation identity used by the session recovery journal.
@@ -34,6 +51,8 @@ pub(crate) struct CgroupIdentity {
     pub path: PathBuf,
     pub device: u64,
     pub inode: u64,
+    #[serde(default)]
+    pub phase: SettlePhase,
 }
 
 /// This process's cgroup in the unified hierarchy.
@@ -83,7 +102,17 @@ impl LoadCgroup {
             device: metadata.dev(),
             inode: metadata.ino(),
             settled: None,
+            phase: SettlePhase::Active,
+            recorded: false,
         })
+    }
+
+    /// Hand this cgroup to a durable record: from now on only the record-ordered settlement removes it.
+    pub(crate) fn recorded(mut self) -> Self {
+        if let Self::Delegated { recorded, .. } = &mut self {
+            *recorded = true;
+        }
+        self
     }
 
     pub(crate) fn confine_before_exec(
@@ -104,6 +133,7 @@ impl LoadCgroup {
                 crate::syscall::enter_cgroup_before_exec(command, procs);
                 Ok(())
             }
+            Self::Removed => Err(NOT_DELEGATED),
             #[cfg(test)]
             Self::Fixture => Ok(()),
         }
@@ -125,6 +155,7 @@ impl LoadCgroup {
                     path == *dir && same_generation(&path, *device, *inode)
                 })
                 .ok_or("OwnedLoadCgroupNotEffective"),
+            Self::Removed => Err("OwnedLoadCgroupNotEffective"),
             #[cfg(test)]
             Self::Fixture => Ok(format!("/fixture/{PREFIX}0")),
         }
@@ -133,12 +164,18 @@ impl LoadCgroup {
     pub(crate) fn identity(&self) -> Option<CgroupIdentity> {
         match self {
             Self::Delegated {
-                dir, device, inode, ..
+                dir,
+                device,
+                inode,
+                phase,
+                ..
             } => Some(CgroupIdentity {
                 path: dir.clone(),
                 device: *device,
                 inode: *inode,
+                phase: *phase,
             }),
+            Self::Removed => None,
             #[cfg(test)]
             Self::Fixture => None,
         }
@@ -162,11 +199,24 @@ impl LoadCgroup {
         {
             return Err("OwnedLoadCleanupUnresolved");
         }
-        let directory = std::fs::OpenOptions::new()
+        let directory = match std::fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
             .open(&identity.path)
-            .map_err(|_| "OwnedLoadCleanupUnresolved")?;
+        {
+            Ok(directory) => directory,
+            // Gone: that is a finished removal only when the record had durably shown the group empty before it was removed,
+            // and the parent it lived in is still there to say the name is free. A group never shown empty, or one that cannot
+            // be told from a vanished parent, is not settled.
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && identity.phase == SettlePhase::Emptied
+                    && parent.is_dir() =>
+            {
+                return Ok(Self::Removed);
+            }
+            Err(_) => return Err("OwnedLoadCleanupUnresolved"),
+        };
         use std::os::unix::fs::MetadataExt;
         let metadata = directory
             .metadata()
@@ -180,6 +230,8 @@ impl LoadCgroup {
             device: identity.device,
             inode: identity.inode,
             settled: None,
+            phase: identity.phase,
+            recorded: true,
         })
     }
 }
@@ -208,27 +260,61 @@ fn occupied(parent: &Path) -> bool {
 
 impl LoadCgroup {
     /// Kill whatever is inside, wait until the kernel lists nothing there and remove the cgroup. `true` only when it is
-    /// shown empty and is gone: a compiler a worker started is as much the load as the worker.
+    /// shown empty and is gone: a compiler a worker started is as much the load as the worker. A session that keeps a durable
+    /// record runs the three steps itself and writes the record between them.
     pub(crate) fn settle(&mut self) -> bool {
-        use std::os::unix::fs::OpenOptionsExt;
-        let (dir, directory, device, inode, settled) = match self {
-            Self::Delegated {
-                dir,
-                directory,
-                device,
-                inode,
-                settled,
-            } => (dir.clone(), directory, *device, *inode, settled),
-            #[cfg(test)]
-            Self::Fixture => return true,
+        if let Self::Delegated {
+            settled: Some(done),
+            ..
+        } = self
+        {
+            return *done;
+        }
+        self.begin_settle() && self.kill_until_empty() && self.remove()
+    }
+
+    /// Step one: the exact generation is still the one that was made, and settlement is requested.
+    pub(crate) fn begin_settle(&mut self) -> bool {
+        let Self::Delegated {
+            dir,
+            device,
+            inode,
+            settled,
+            phase,
+            ..
+        } = self
+        else {
+            return true;
         };
         if let Some(done) = *settled {
             return done;
         }
-        if !same_generation(&dir, device, inode) {
+        if !same_generation(dir, *device, *inode) {
             log::warn!("owned load cgroup generation changed; refusing cleanup by pathname");
             *settled = Some(false);
             return false;
+        }
+        if *phase == SettlePhase::Active {
+            *phase = SettlePhase::Requested;
+        }
+        true
+    }
+
+    /// Step two: everything in the group is killed and the kernel shows it hierarchically empty. Only then is it `Emptied`.
+    pub(crate) fn kill_until_empty(&mut self) -> bool {
+        use std::os::unix::fs::OpenOptionsExt;
+        let Self::Delegated {
+            dir,
+            directory,
+            settled,
+            phase,
+            ..
+        } = self
+        else {
+            return true;
+        };
+        if let Some(done) = *settled {
+            return done;
         }
         let control = format!(
             "/proc/self/fd/{}/cgroup.kill",
@@ -246,21 +332,43 @@ impl LoadCgroup {
         }
         let deadline = std::time::Instant::now() + SETTLE;
         let empty = loop {
-            match crate::process::cgroup::members(&dir) {
+            match crate::process::cgroup::members(dir) {
                 Ok(members) if members.trim().is_empty() && !populated(directory) => break true,
                 _ if std::time::Instant::now() >= deadline => break false,
                 _ => std::thread::sleep(std::time::Duration::from_millis(10)),
             }
         };
-        let done = empty && {
-            // The kernel's own files go with the directory.
-            same_generation(&dir, device, inode) && std::fs::remove_dir(&dir).is_ok()
+        if !empty {
+            log::warn!("owned load cgroup {} was not shown empty", dir.display());
+            *settled = Some(false);
+            return false;
+        }
+        *phase = SettlePhase::Emptied;
+        true
+    }
+
+    /// Step three: remove the directory, which is only attempted from `Emptied`.
+    pub(crate) fn remove(&mut self) -> bool {
+        let Self::Delegated {
+            dir,
+            device,
+            inode,
+            settled,
+            phase,
+            ..
+        } = self
+        else {
+            return true;
         };
+        if let Some(done) = *settled {
+            return done;
+        }
+        // The kernel's own files go with the directory.
+        let done = *phase == SettlePhase::Emptied
+            && same_generation(dir, *device, *inode)
+            && std::fs::remove_dir(&dir).is_ok();
         if !done {
-            log::warn!(
-                "owned load cgroup {} was not shown empty and removed",
-                dir.display()
-            );
+            log::warn!("owned load cgroup {} was not removed", dir.display());
         }
         *settled = Some(done);
         done
@@ -281,6 +389,10 @@ fn populated(directory: &std::fs::File) -> bool {
 
 impl Drop for LoadCgroup {
     fn drop(&mut self) {
+        // A group owned by a durable record is settled in the record's order or left for the record to recover.
+        if matches!(self, Self::Delegated { recorded: true, .. }) {
+            return;
+        }
         self.settle();
     }
 }
@@ -393,7 +505,7 @@ mod tests {
         let dir = match &group {
             LoadCgroup::Delegated { dir, .. } => dir.clone(),
             #[cfg(test)]
-            LoadCgroup::Fixture => unreachable!(),
+            LoadCgroup::Fixture | LoadCgroup::Removed => unreachable!(),
         };
         // Model termination after mkdir but before the recovery record can persist its inode.
         std::mem::forget(group);
@@ -409,7 +521,7 @@ mod tests {
         let dir = match &load {
             LoadCgroup::Delegated { dir, .. } => dir.clone(),
             #[cfg(test)]
-            LoadCgroup::Fixture => unreachable!(),
+            LoadCgroup::Fixture | LoadCgroup::Removed => unreachable!(),
         };
         let displaced = parent.path().join("displaced-owned-generation");
         std::fs::rename(&dir, &displaced).unwrap();
@@ -435,6 +547,7 @@ mod tests {
             path: path.clone(),
             device: metadata.dev(),
             inode: metadata.ino(),
+            phase: SettlePhase::Active,
         };
         let recovered = LoadCgroup::recover_at(&identity, parent.path()).unwrap();
         std::mem::forget(recovered);

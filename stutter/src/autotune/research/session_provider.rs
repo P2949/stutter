@@ -4,11 +4,7 @@
 //! unless the helper it reaches is one of them. The controller unit's own cgroup kill covers the campaign dying.
 
 use std::{
-    fs::File,
-    os::{
-        fd::AsFd,
-        unix::{fs::MetadataExt, process::CommandExt},
-    },
+    os::unix::process::CommandExt,
     path::PathBuf,
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
@@ -26,7 +22,11 @@ const READY_WITHIN: Duration = Duration::from_secs(10);
 mod paths;
 #[path = "session_readiness.rs"]
 mod readiness;
+
+#[path = "session_provider_record.rs"]
+mod record;
 use paths::{identity, process_definition_sha256, recover_ready_paths, remains};
+use record::{RecoveryRecord, boot_id};
 
 /// One process of the session: its executable and arguments, and the path whose appearance means it is ready.
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
@@ -61,6 +61,12 @@ pub trait SessionProvider: Send {
     /// Take the session down and say whether it is proven down: `Err` when a process group is not shown empty or a ready
     /// path is no longer the one this session made. A session not proven down is never reported as retired.
     fn stop(&mut self) -> Result<(), &'static str>;
+    /// The attempt is over: take the session down and, only once that is proven and durably recorded, release the attempt it was
+    /// bound to so the next slot or retry can bind. `stop` alone is also the cleanup before a fresh start, which must keep the
+    /// binding, so the two are separate.
+    fn retire(&mut self) -> Result<(), &'static str> {
+        self.stop()
+    }
 }
 
 /// The record's schema. Anything else, including a record from before this field existed, is ambiguous and refuses.
@@ -88,57 +94,6 @@ struct Left {
     cgroup: Option<CgroupIdentity>,
     #[serde(default)]
     binding: Option<AttemptBinding>,
-}
-
-fn boot_id() -> Option<String> {
-    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
-        .ok()
-        .map(|text| text.trim().to_owned())
-        .filter(|text| !text.is_empty())
-}
-
-/// The record directory is pinned before any access to its entries.
-struct RecoveryRecord {
-    dir: File,
-    name: String,
-}
-
-impl RecoveryRecord {
-    fn open(path: &std::path::Path, uid: u32) -> anyhow::Result<Self> {
-        let parent = path
-            .parent()
-            .ok_or_else(|| anyhow::anyhow!("missing record directory"))?;
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or_else(|| anyhow::anyhow!("invalid record name"))?;
-        let dir = File::from(crate::syscall::open_dir_no_symlinks(parent)?);
-        let meta = dir.metadata()?;
-        anyhow::ensure!(
-            meta.uid() == uid && meta.mode() & 0o022 == 0,
-            "untrusted record directory"
-        );
-        anyhow::ensure!(
-            crate::syscall::flock_exclusive_nonblocking(dir.as_fd()),
-            "session recovery directory already has an owner"
-        );
-        Ok(Self {
-            dir,
-            name: name.into(),
-        })
-    }
-
-    fn write(&self, bytes: &[u8]) -> anyhow::Result<()> {
-        super::super::report_store::replace_private(&self.dir, &self.name, bytes)
-    }
-
-    fn clear(&self) -> std::io::Result<()> {
-        match crate::syscall::remove_file_at(self.dir.as_fd(), &self.name) {
-            Ok(()) => self.dir.sync_all(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error),
-        }
-    }
 }
 
 /// The session's processes as owned children.
@@ -366,6 +321,29 @@ impl CommandSession {
         })
     }
 
+    /// Settle the cgroup in the order the record can survive a crash at any point: requested, then killed and shown hierarchically
+    /// empty and that written down, and only then removed. A record that cannot be written stops before the removal.
+    fn settle_cgroup(&mut self) -> bool {
+        if self
+            .cgroup
+            .as_ref()
+            .and_then(LoadCgroup::identity)
+            .is_none()
+        {
+            return self.cgroup.as_mut().is_none_or(LoadCgroup::settle);
+        }
+        let step = |session: &mut Self, run: fn(&mut LoadCgroup) -> bool| {
+            session.cgroup.as_mut().is_none_or(run)
+        };
+        if !step(self, LoadCgroup::begin_settle) || self.persist().is_err() {
+            return false;
+        }
+        if !step(self, LoadCgroup::kill_until_empty) || self.persist().is_err() {
+            return false;
+        }
+        step(self, LoadCgroup::remove)
+    }
+
     fn all_running(&mut self) -> bool {
         self.children.len() == self.processes.len()
             && self
@@ -396,7 +374,7 @@ impl CommandSession {
                 };
                 #[cfg(not(test))]
                 let group = LoadCgroup::create()?;
-                self.cgroup = Some(group);
+                self.cgroup = Some(group.recorded());
                 self.persist()?;
             }
             for group in &self.leftover {
@@ -500,6 +478,18 @@ impl SessionProvider for CommandSession {
         self.bring_up().inspect_err(|_| {
             let _ = self.stop();
         })
+    }
+
+    fn retire(&mut self) -> Result<(), &'static str> {
+        self.stop()?;
+        // A binding is released only when nothing of the attempt remains and the empty state is durable; on any failure it is kept,
+        // so an unproven or unwritten retirement still refuses the next slot.
+        let kept = self.binding.take();
+        if let Err(code) = self.persist() {
+            self.binding = kept;
+            return Err(code);
+        }
+        Ok(())
     }
 
     fn owns(&mut self, pid: u32) -> bool {
@@ -616,10 +606,10 @@ impl SessionProvider for CommandSession {
                 }
             }
         }
-        if self.cgroup.as_mut().is_some_and(|group| !group.settle()) {
-            proven = Err("LongSessionTeardownUnproven");
-        } else {
+        if self.settle_cgroup() {
             self.cgroup = None;
+        } else {
+            proven = Err("LongSessionTeardownUnproven");
         }
         // What an earlier stop could not settle is reconciled again now, from what is there, not from this call finding nothing
         // to stop: a group still running, a descendant still alive, a ready path still in the way is still unproven.

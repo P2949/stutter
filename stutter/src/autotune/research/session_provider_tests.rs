@@ -105,13 +105,23 @@ fn a_session_process_is_confined_before_exec_and_settled_as_one_cgroup() {
     // Simulate process death after a real confined child started: leave its durable record and group behind.
     drop(session.record.take());
     std::mem::forget(session);
+    // After a real crash init reaps the orphan; here this process is its parent, so reap it once recovery kills it, or the zombie keeps
+    // the group populated.
+    let reaper = std::thread::spawn(move || {
+        let mut status = 0;
+        // SAFETY: waitpid on a child of this process with a valid status pointer.
+        unsafe { libc::waitpid(child as libc::pid_t, &mut status, 0) }
+    });
     let mut restarted = CommandSession::new(
         vec![OwnedProcess {
-            argv: vec![script(
-                dir.path(),
-                "session-child-restarted",
-                "exec sleep 30",
-            )],
+            // The same owned program: a record binds the exact definition it was written for.
+            argv: vec![
+                dir.path()
+                    .join("session-child")
+                    .to_str()
+                    .unwrap()
+                    .to_owned(),
+            ],
             wait_for: None,
         }],
         crate::syscall::geteuid(),
@@ -122,6 +132,7 @@ fn a_session_process_is_confined_before_exec_and_settled_as_one_cgroup() {
     restarted = restarted
         .with_record(dir.path().join("session.json"))
         .unwrap();
+    reaper.join().unwrap();
     assert!(!readiness::alive(child_identity));
     assert!(
         restarted.children.is_empty(),
@@ -347,3 +358,9 @@ mod interrupted_start_tests;
 
 #[path = "session_provider_definition_tests.rs"]
 mod definition_tests;
+
+#[path = "session_provider_retire_tests.rs"]
+mod retire_tests;
+
+#[path = "session_provider_settle_tests.rs"]
+mod settle_tests;
