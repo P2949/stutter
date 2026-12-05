@@ -90,7 +90,15 @@ fn a_work_unit_must_fit_the_separately_authorized_long_window() {
         long_unit_blocker(&long, Some(&unit()), Some(20 * 60)),
         Some("BlockedLongWorkUnitExceedsAuthorizedWindow")
     );
-    assert_eq!(long_unit_blocker(&long, Some(&unit()), Some(25 * 60)), None);
+    // The route alone fits 25 minutes, but its settlement does not: the window must hold both.
+    assert_eq!(
+        long_unit_blocker(&long, Some(&unit()), Some(25 * 60 + 119)),
+        Some("BlockedLongWorkUnitExceedsAuthorizedWindow")
+    );
+    assert_eq!(
+        long_unit_blocker(&long, Some(&unit()), Some(25 * 60 + 120)),
+        None
+    );
 }
 
 #[test]
@@ -109,14 +117,14 @@ fn the_scene_load_deadline_and_measured_route_both_fit_the_authorized_window() {
         max_silence_seconds: 5,
     });
     assert_eq!(
-        long_unit_blocker(&long, Some(&scene_bound), Some(30 * 60)),
+        long_unit_blocker(&long, Some(&scene_bound), Some(32 * 60)),
         None,
-        "the full load deadline plus the measured route fits"
+        "the full load deadline, the measured route and the settlement window fit"
     );
     assert_eq!(
-        long_unit_blocker(&long, Some(&scene_bound), Some(30 * 60 - 1)),
+        long_unit_blocker(&long, Some(&scene_bound), Some(32 * 60 - 1)),
         Some("BlockedLongWorkUnitExceedsAuthorizedWindow"),
-        "one second less cannot authorize a route that may finish after the window"
+        "one second less cannot authorize a route whose settlement may finish after the window"
     );
 }
 

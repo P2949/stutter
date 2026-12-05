@@ -118,13 +118,20 @@ pub fn long_unit_blocker(
     if let Err(reason) = unit.validate() {
         return Some(reason);
     }
-    // The session must fit the separately authorized long window, which is not the short benchmark
-    // limit: a work unit the driver would terminate before it ends cannot run.
+    // The session must fit the separately authorized long window, which is not the short benchmark limit: a work unit the
+    // driver would terminate before it ends cannot run. The window covers the route and its scene load deadline and also the
+    // settlement `long_receipt::verify` requires inside it, at the one settlement allowance the driver reserves (never a
+    // second constant of this module's own).
     let setup_allowance = unit
         .scene
         .as_ref()
         .map_or(0, |scene| scene.load_deadline_seconds);
-    let required = unit.duration_seconds.saturating_add(setup_allowance);
+    let settlement =
+        u32::try_from(super::driver_attempts::SETTLE_WINDOW_SECONDS).unwrap_or(u32::MAX);
+    let required = unit
+        .duration_seconds
+        .saturating_add(setup_allowance)
+        .saturating_add(settlement);
     match authorized_seconds {
         Some(window) if required <= window => None,
         Some(_) => Some("BlockedLongWorkUnitExceedsAuthorizedWindow"),
