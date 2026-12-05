@@ -439,4 +439,4 @@ fn read_own_binary() -> Option<String> {
 
 #[cfg(test)]
 #[path = "deploy_receipt_tests.rs"]
-mod tests;
+pub(in crate::autotune::research) mod tests;

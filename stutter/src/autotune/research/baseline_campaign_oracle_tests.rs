@@ -359,14 +359,14 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
                 controller.dir.path(),
                 crate::syscall::geteuid(),
             ),
-            deployment_attested: false,
+            deployment_attested: simulated_deployment_attested(),
             lease: None,
             host: None,
         },
     );
     let verdict = |gate: &str| verdicts.iter().find(|v| v.gate == gate).expect(gate);
     // What the children's own verified evidence can carry stands: the comparison funnel (G4) and the features (G7).
-    for gate in ["G2", "G4", "G7"] {
+    for gate in ["G2", "G4", "G7", "G8"] {
         assert!(
             verdict(gate).accepted && verdict(gate).blockers.is_empty(),
             "{gate}: {:?}",
@@ -391,7 +391,7 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
         "G2NotAccepted",
         "G5NotAccepted",
     ];
-    for gate in ["G0", "G1", "G3", "G5", "G6", "G8", "G9"] {
+    for gate in ["G0", "G1", "G3", "G5", "G6", "G9"] {
         let found = verdict(gate);
         assert!(!found.accepted && !found.blockers.is_empty(), "{found:?}");
         assert!(
@@ -462,4 +462,17 @@ fn simulated_protected_state_status() -> Result<(), &'static str> {
     state::seal_unchanged(&steam.steamapps, &study, uid, &campaign, 1_000)?;
     state::sealed(&study, uid, &campaign)?;
     state::status(&steam.steamapps, &study, uid, &campaign)
+}
+
+/// G8's input from the real producer over a simulated deployment: a healthy two-unit receipt for the verifying build,
+/// bound to the campaign source that build froze, read from a study directory. Not a deployment of the real machine.
+fn simulated_deployment_attested() -> bool {
+    use crate::autotune::research::deploy_receipt::{deployment_attested, tests};
+    let me = tests::sha(b"verifier");
+    let (receipt, _store, _proc) = tests::healthy(b"verifier");
+    let study = tempfile::tempdir().unwrap();
+    let path = study.path().join("deploy-receipt-1.json");
+    std::fs::write(&path, serde_json::to_vec(&receipt).unwrap()).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    deployment_attested(study.path(), &me, Some("b1"), tests::NOW, tests::bound())
 }

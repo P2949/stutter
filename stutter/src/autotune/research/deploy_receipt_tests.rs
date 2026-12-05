@@ -2,7 +2,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use super::*;
 
-const NOW: u64 = 1_000_000;
+pub(in crate::autotune::research) const NOW: u64 = 1_000_000;
 const CONTROLLER: &str = "stutter-autotune-bounded@user.service";
 const WORKER: &str = "stutter-privileged-worker@user.service";
 
@@ -47,13 +47,15 @@ fn shown(exec: &Path, state: &str, pid: u32) -> String {
     )
 }
 
-fn sha(bytes: &[u8]) -> String {
+pub(in crate::autotune::research) fn sha(bytes: &[u8]) -> String {
     stutter_core::hash::sha256_hex(bytes)
 }
 
 /// A receipt for a healthy deployment of `bytes`: both required units active, configured and running
 /// the same binary, taken in boot `b1` just before `NOW`.
-fn healthy(bytes: &[u8]) -> (DeployReceipt, tempfile::TempDir, tempfile::TempDir) {
+pub(in crate::autotune::research) fn healthy(
+    bytes: &[u8],
+) -> (DeployReceipt, tempfile::TempDir, tempfile::TempDir) {
     let store = store();
     let exe = binary(&store, "pinned-stutter", bytes);
     let proc = proc_with(&[(10, &exe), (11, &exe)]);
@@ -346,7 +348,7 @@ fn campaign() -> &'static str {
     })
 }
 
-fn bound() -> Option<CampaignBinding<'static>> {
+pub(in crate::autotune::research) fn bound() -> Option<CampaignBinding<'static>> {
     Some(CampaignBinding {
         revision: "rev",
         campaign_source_sha256: campaign(),
