@@ -623,6 +623,26 @@ fn destructive_fixtures_are_kept_and_the_matrix_stays_unattested(campaign: &std:
         fault_matrix::gate_status(root.path(), &binary, 1_002, &binding),
         Err("NoFaultMatrixReceipt")
     );
+    // Every frozen obligation has exactly one terminal outcome beside the plan: the destructive classes executed from their fixtures,
+    // and each benign class the typed reason it was not, never a gap.
+    let outcomes_path = campaign.join(fault_matrix::assembly::OUTCOMES_FILE);
+    let first = std::fs::read(&outcomes_path).unwrap();
+    let outcomes: serde_json::Value = serde_json::from_slice(&first).unwrap();
+    let listed = outcomes["obligations"].as_array().unwrap();
+    assert_eq!(listed.len(), fault_matrix::REQUIRED_CLASSES.len());
+    for entry in listed {
+        let class = entry["case_id"].as_str().unwrap();
+        if DESTRUCTIVE_CLASSES.contains(&class) {
+            assert_eq!(entry["outcome"], "executed", "{class}");
+            assert!(entry["evidence_sha256"].is_string());
+        } else {
+            assert_ne!(entry["outcome"], "executed", "{class}");
+            assert!(entry["evidence_sha256"].is_null());
+        }
+    }
+    // A second assembly settles nothing again: the first record stands.
+    fault_matrix::assembly::assemble_from_campaign(root.path(), campaign, &binary, 1_003).unwrap();
+    assert_eq!(std::fs::read(&outcomes_path).unwrap(), first);
     let note = std::fs::read_dir(root.path())
         .unwrap()
         .filter_map(Result::ok)

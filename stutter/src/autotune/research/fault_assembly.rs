@@ -19,6 +19,8 @@ use crate::autotune::research::report_store::write_new;
 
 const PROBE_PREFIX: &str = "fault-probe-";
 const NOTE_PREFIX: &str = "fault-assembly-";
+/// Where each frozen obligation's single terminal outcome is kept, in the campaign directory.
+pub(crate) const OUTCOMES_FILE: &str = "fault-obligation-outcomes.json";
 pub(crate) const MAX_RECORD: u64 = super::super::controller_provenance::MAX_BYTES.saturating_mul(2);
 
 fn probe_file(class: &str) -> Option<&'static str> {
@@ -361,6 +363,68 @@ fn passing(
     latest
 }
 
+/// The terminal outcome of every frozen obligation, written once in the campaign directory: executed with the evidence that shows it, or the
+/// typed reason it was not (blocked, deferred, never recorded). The first record stands: a later assembly cannot rewrite what an
+/// earlier one settled.
+fn record_obligation_outcomes(
+    campaign: &File,
+    intent: &crate::autotune::research::ResearchIntentV1,
+    binding: &super::CampaignBinding,
+    binary: &str,
+    cases: &[FaultCase],
+) -> anyhow::Result<()> {
+    use super::ObligationDisposition as Disposition;
+    let plan = super::ObligationPlanV1::for_intent(intent)?;
+    let obligations: Vec<Value> = plan
+        .obligations
+        .iter()
+        .map(|obligation| {
+            let executed = cases.iter().find(|case| case.class == obligation.case_id);
+            let outcome = match (executed, obligation.disposition) {
+                (Some(_), _) => "executed",
+                (None, Disposition::BlockedNoLongAttemptAuthorization) => {
+                    "blocked_no_long_attempt_authorization"
+                }
+                (None, Disposition::BlockedNoComparableLongWorkUnit) => {
+                    "blocked_no_comparable_long_work_unit"
+                }
+                (None, Disposition::DeferredBudget) => "deferred_budget",
+                (None, Disposition::FixtureOnly) => "fixture_not_recorded",
+                (None, Disposition::ReuseEligibleStudy) => "no_eligible_study_evidence",
+                (None, Disposition::DedicatedLongSlot) => "dedicated_slot_not_executed",
+            };
+            json!({
+                "case_id": obligation.case_id,
+                "disposition": obligation.disposition,
+                "outcome": outcome,
+                "evidence_sha256": executed.map(|case| case.evidence_sha256.clone()),
+            })
+        })
+        .collect();
+    let record = json!({
+        "schema": 1,
+        "binary_sha256": binary,
+        "intent_sha256": binding.intent_sha256,
+        "boot_id": binding.boot_id,
+        "obligation_plan_sha256": binding.obligation_plan_sha256,
+        "obligations": obligations,
+    });
+    match write_new(
+        campaign,
+        OUTCOMES_FILE,
+        &serde_json::to_vec_pretty(&record)?,
+    ) {
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) =>
+        {
+            Ok(())
+        }
+        other => other,
+    }
+}
+
 /// Assemble from the campaign at `campaign` under `study_root`, for the binary `binary`. `Ok(true)` when a matrix was
 /// written.
 pub fn assemble_from_campaign(
@@ -404,6 +468,7 @@ pub fn assemble_from_campaign(
             None => missing.push(class),
         }
     }
+    record_obligation_outcomes(&campaign_dir, &intent, &binding, binary, &cases)?;
     let root = File::from(crate::syscall::open_dir_no_symlinks(study_root)?);
     if !missing.is_empty() {
         let note = json!({
