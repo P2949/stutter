@@ -9,7 +9,7 @@ use serde_json::Value;
 
 const GATES: [&str; 10] = ["G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"];
 
-fn flag<'a>(verdict: &'a Value, field: &str) -> Result<bool, &'static str> {
+fn flag(verdict: &Value, field: &str) -> Result<bool, &'static str> {
     verdict
         .get(field)
         .and_then(Value::as_bool)
