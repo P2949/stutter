@@ -20,6 +20,11 @@ impl crate::autotune::research::route_driver::session_provider::SessionProvider 
         self.calls.lock().unwrap().push("stop");
         Ok(())
     }
+    fn retire(&mut self) -> Result<(), &'static str> {
+        // Retiring the attempt is its own call, so the next slot's binding is released only here and never by a plain stop.
+        self.calls.lock().unwrap().push("retire");
+        Ok(())
+    }
 }
 
 /// With a campaign-run session the input goes only to a helper that session owns, the session is brought up when
@@ -68,7 +73,7 @@ fn a_campaign_run_session_refuses_a_helper_it_does_not_own_and_ends_only_when_re
             "stopping input ends no session"
         );
         assert_eq!(driver.retire(), Ok(()));
-        assert_eq!(*calls.lock().unwrap(), ["start", "stop"]);
+        assert_eq!(*calls.lock().unwrap(), ["start", "retire"]);
         drop(driver);
         let _ = helper.join();
         let _ = child.kill();
