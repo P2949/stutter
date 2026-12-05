@@ -87,4 +87,4 @@ pub fn inspect(
 
 #[cfg(test)]
 #[path = "host_baseline_tests.rs"]
-mod tests;
+pub(in crate::autotune::research) mod tests;

@@ -41,7 +41,7 @@ fn inventory(intent: &ResearchIntentV1) -> ProtonInventory {
     .unwrap()
 }
 
-fn facts(intent: &ResearchIntentV1) -> HostFacts {
+pub(in crate::autotune::research) fn facts(intent: &ResearchIntentV1) -> HostFacts {
     compare(
         intent,
         Some(&intent.boot_id),
