@@ -360,7 +360,7 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
                 crate::syscall::geteuid(),
             ),
             deployment_attested: simulated_deployment_attested(),
-            lease: None,
+            lease: Some(simulated_lease_facts(&run_of.parent)),
             host: Some(crate::autotune::research::host_baseline::tests::facts(
                 &run_of.parent,
             )),
@@ -368,7 +368,7 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
     );
     let verdict = |gate: &str| verdicts.iter().find(|v| v.gate == gate).expect(gate);
     // What the children's own verified evidence can carry stands: the comparison funnel (G4) and the features (G7).
-    for gate in ["G0", "G2", "G4", "G7", "G8"] {
+    for gate in ["G0", "G1", "G2", "G4", "G7", "G8"] {
         assert!(
             verdict(gate).accepted && verdict(gate).blockers.is_empty(),
             "{gate}: {:?}",
@@ -393,7 +393,7 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
         "G2NotAccepted",
         "G5NotAccepted",
     ];
-    for gate in ["G1", "G3", "G5", "G6", "G9"] {
+    for gate in ["G3", "G5", "G6", "G9"] {
         let found = verdict(gate);
         assert!(!found.accepted && !found.blockers.is_empty(), "{found:?}");
         assert!(
@@ -477,4 +477,64 @@ fn simulated_deployment_attested() -> bool {
     std::fs::write(&path, serde_json::to_vec(&receipt).unwrap()).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     deployment_attested(study.path(), &me, Some("b1"), tests::NOW, tests::bound())
+}
+
+/// G1's lease input from the real lease over the campaign's own intent: admitted, walked through the product's own API to
+/// a terminal phase and inspected read-only afterwards. A simulated lease directory, not the resident service's.
+fn simulated_lease_facts(
+    intent: &crate::autotune::research::ResearchIntentV1,
+) -> crate::autotune::research::gate_verdict::LeaseFacts {
+    use crate::autotune::research::{
+        ResearchPhase,
+        lease::{CampaignFacts, CampaignLease},
+        lease_inspect,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let facts = CampaignFacts {
+        uid: intent.uid,
+        boot_id: intent.boot_id.clone(),
+        session_id: intent.session_id.clone(),
+        study_root: intent.study_root,
+        steam_client: intent.steam_client.clone(),
+        source_sha256: intent.source_sha256.clone(),
+        policy_sha256: intent.policy_sha256.clone(),
+        game_executable_sha256: intent.game_executable_sha256.clone(),
+        launcher_executable_sha256: intent.launcher_executable_sha256.clone(),
+        build_id: intent.build_id,
+        tools: intent.tools.clone(),
+        validation_override_present: false,
+        mutable_action_present: false,
+    };
+    let now = intent.issued_unix_seconds + 1;
+    let digest = intent.digest().unwrap();
+    let mut lease = CampaignLease::create(
+        crate::syscall::open_dir_no_symlinks(dir.path()).unwrap(),
+        intent.clone(),
+        facts,
+        now,
+        123,
+        456,
+    )
+    .unwrap();
+    for phase in [
+        ResearchPhase::Preflight,
+        ResearchPhase::Prepared,
+        ResearchPhase::AwaitSafeWindow,
+        ResearchPhase::Restoring,
+        ResearchPhase::Completed,
+    ] {
+        lease.advance(phase, now).unwrap();
+    }
+    drop(lease);
+    let inspection = lease_inspect::inspect(dir.path(), intent.uid).unwrap();
+    crate::autotune::research::gate_verdict::LeaseFacts {
+        chain_valid: inspection.chain_valid,
+        transitions_valid: inspection.transitions_valid,
+        header_matches_intent: inspection.header_matches_intent,
+        terminal: inspection.terminal,
+        for_this_campaign: inspection.intent_sha256 == digest,
+        owner_live: inspection.owner_live,
+        admission: inspection.admission,
+    }
 }
