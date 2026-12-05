@@ -287,10 +287,19 @@ impl ResearchCoordinator {
                         fault_matrix: self.judged_receipts(&report.intent_sha256, uid).and_then(|judged| {
                             let own = crate::autotune::research::deploy_receipt::own_binary_sha256()
                                 .ok_or("NoFaultMatrixReceipt")?;
+                            // Only this campaign's own matrix, bound to its intent, boot and obligation plan: never an older receipt of the
+                            // same binary from another campaign.
+                            let campaign = intent
+                                .as_ref()
+                                .and_then(|intent| {
+                                    crate::autotune::research::fault_matrix::CampaignBinding::of(intent).ok()
+                                })
+                                .ok_or("NoFaultMatrixReceipt")?;
                             crate::autotune::research::fault_matrix::gate_status(
                                 &judged.root,
                                 &own,
                                 judged.now_unix,
+                                &campaign,
                             )
                         }),
                         // Only a planned control that qualified and verified can be the positive control.

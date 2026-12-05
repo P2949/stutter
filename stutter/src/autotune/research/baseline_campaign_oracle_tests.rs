@@ -322,6 +322,19 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
         std::os::fd::AsRawFd::as_raw_fd(&run_of.campaign)
     ))
     .unwrap();
+    // The controller keeps the campaign's frozen intent in its directory; the matrix is bound to it.
+    if !campaign_dir.join("intent.json").exists() {
+        std::fs::write(
+            campaign_dir.join("intent.json"),
+            serde_json::to_vec(&run_of.parent).unwrap(),
+        )
+        .unwrap();
+        std::fs::set_permissions(
+            campaign_dir.join("intent.json"),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+    }
     let frozen_obligations: crate::autotune::research::fault_matrix::ObligationPlanV1 =
         serde_json::from_slice(
             &std::fs::read(campaign_dir.join("child-studies/fault-obligations.json")).unwrap(),
@@ -603,8 +616,11 @@ fn destructive_fixtures_are_kept_and_the_matrix_stays_unattested(campaign: &std:
             .unwrap(),
         "no physical probe was made, so no matrix is assembled"
     );
+    let intent: crate::autotune::research::ResearchIntentV1 =
+        serde_json::from_slice(&std::fs::read(campaign.join("intent.json")).unwrap()).unwrap();
+    let binding = fault_matrix::CampaignBinding::of(&intent).unwrap();
     assert_eq!(
-        fault_matrix::gate_status(root.path(), &binary, 1_002),
+        fault_matrix::gate_status(root.path(), &binary, 1_002, &binding),
         Err("NoFaultMatrixReceipt")
     );
     let note = std::fs::read_dir(root.path())

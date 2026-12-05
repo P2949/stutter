@@ -333,6 +333,52 @@ pub struct FaultCase {
     /// re-checked against it.
     pub evidence_sha256: String,
     pub observed_unix: u64,
+    /// The exact attempt and launch request a benign case was observed in, read from its verified record. Destructive fixture cases
+    /// are not tied to an attempt and carry none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<AttemptRef>,
+}
+
+/// Where a benign case was observed: the child study, the schedule slot and try, and the durable launch request it names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttemptRef {
+    pub funnel_study_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_index: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_request_sha256: Option<String>,
+}
+
+/// The campaign a receipt was assembled for: its frozen intent, its boot and the obligation plan frozen from that intent. A matrix is
+/// read only for the campaign it names, so another campaign's receipt for the same binary can never fill in this one's cases.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CampaignBinding {
+    pub intent_sha256: String,
+    pub boot_id: String,
+    pub obligation_plan_sha256: String,
+}
+
+impl CampaignBinding {
+    pub fn of(intent: &super::ResearchIntentV1) -> anyhow::Result<Self> {
+        let plan = ObligationPlanV1::for_intent(intent)?;
+        Ok(Self {
+            intent_sha256: intent.digest()?,
+            boot_id: intent.boot_id.clone(),
+            obligation_plan_sha256: stutter_core::hash::sha256_hex(&serde_json::to_vec(&plan)?),
+        })
+    }
+
+    /// The name prefix of this campaign's receipts beside the study root, which other campaigns' never share.
+    pub fn file_prefix(&self) -> String {
+        format!(
+            "fault-matrix-{}-",
+            self.intent_sha256.get(..16).unwrap_or("invalid")
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -341,6 +387,9 @@ pub struct FaultMatrixReceipt {
     pub schema: u32,
     /// The Stutter binary the faults were injected into.
     pub binary_sha256: String,
+    /// The campaign the receipt is for. A receipt without one, or of the earlier schema, qualifies nothing.
+    #[serde(default)]
+    pub campaign: Option<CampaignBinding>,
     pub captured_unix: u64,
     pub cases: Vec<FaultCase>,
 }
@@ -357,12 +406,16 @@ pub fn attested(
     receipt: &FaultMatrixReceipt,
     own_binary_sha256: &str,
     now: u64,
+    campaign: &CampaignBinding,
 ) -> Result<(), &'static str> {
-    if receipt.schema != 1 {
+    if receipt.schema != 2 {
         return Err("FaultMatrixSchemaUnsupported");
     }
     if receipt.binary_sha256 != own_binary_sha256 {
         return Err("FaultMatrixForAnotherBinary");
+    }
+    if receipt.campaign.as_ref() != Some(campaign) {
+        return Err("FaultMatrixForAnotherCampaign");
     }
     if receipt.captured_unix > now.saturating_add(60)
         || now.saturating_sub(receipt.captured_unix) > MAX_AGE_SECONDS
@@ -390,6 +443,8 @@ pub fn attested(
             }
         } else if case.mode != Mode::Physical {
             return Err("FaultClassOnlyFixtureTested");
+        } else if case.attempt.is_none() {
+            return Err("FaultCaseWithoutAttemptBinding");
         }
         if !is_digest(&case.evidence_sha256) {
             return Err("FaultCaseWithoutEvidence");
@@ -405,10 +460,18 @@ pub fn attested(
 }
 
 /// The newest `fault-matrix-*.json` in a study directory, if one is there and readable.
-pub fn read_latest(study: &Path) -> super::newest_record::Newest<FaultMatrixReceipt> {
-    super::newest_record::newest(study, "fault-matrix-", |receipt: &FaultMatrixReceipt| {
-        receipt.captured_unix
-    })
+pub fn read_latest(
+    study: &Path,
+    campaign: &CampaignBinding,
+) -> super::newest_record::Newest<FaultMatrixReceipt> {
+    use super::newest_record::Newest;
+    let stamp = |receipt: &FaultMatrixReceipt| receipt.captured_unix;
+    // Only this campaign's own receipts beside the study root; after finalization, the one copy the campaign indexed (which is still
+    // checked against the campaign it names).
+    match super::newest_record::newest(study, &campaign.file_prefix(), stamp) {
+        Newest::None => super::newest_record::newest(study, "fault-matrix-indexed", stamp),
+        found => found,
+    }
 }
 
 /// The directory beside a receipt that holds the raw record each case names, one file per case called
@@ -483,13 +546,18 @@ pub fn artifacts_verified(receipt: &FaultMatrixReceipt, study: &Path) -> Result<
 
 /// G6's status from the study directory: `Ok` when the newest receipt attests, otherwise the typed
 /// reason (`NoFaultMatrixReceipt` when there is none).
-pub fn gate_status(study: &Path, own_binary_sha256: &str, now: u64) -> Result<(), &'static str> {
+pub fn gate_status(
+    study: &Path,
+    own_binary_sha256: &str,
+    now: u64,
+    campaign: &CampaignBinding,
+) -> Result<(), &'static str> {
     use super::newest_record::Newest;
-    match read_latest(study) {
+    match read_latest(study, campaign) {
         Newest::None => Err("NoFaultMatrixReceipt"),
         Newest::Invalid => Err("FaultMatrixInvalid"),
         Newest::Found(receipt) => {
-            attested(&receipt, own_binary_sha256, now)?;
+            attested(&receipt, own_binary_sha256, now, campaign)?;
             artifacts_verified(&receipt, study)
         }
     }

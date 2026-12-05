@@ -289,16 +289,11 @@ fn script_transcript_consistent(phases: &[Phase], input: &InputReceipt) -> Optio
                 }
             }
         }
-        let Some(script) = scripts.get(phase.name.as_str()) else {
-            return None;
-        };
-        let Some(duration_ms) = phase
+        let script = scripts.get(phase.name.as_str())?;
+        let duration_ms = phase
             .ended_unix
             .checked_sub(phase.started_unix)
-            .and_then(|seconds| seconds.checked_mul(1_000))
-        else {
-            return None;
-        };
+            .and_then(|seconds| seconds.checked_mul(1_000))?;
         if script.steps.iter().any(|step| step.at_ms >= duration_ms)
             || script
                 .steps

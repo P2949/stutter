@@ -13,12 +13,23 @@ fn put(path: &Path, bytes: &[u8]) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
 
+fn intent() -> crate::autotune::research::ResearchIntentV1 {
+    let mut intent = crate::autotune::research::tests::intent();
+    intent.uid = crate::syscall::geteuid();
+    intent
+}
+
+fn binding() -> fault_matrix::CampaignBinding {
+    fault_matrix::CampaignBinding::of(&intent()).unwrap()
+}
+
 fn matrix(captured_unix: u64) -> (Vec<u8>, String) {
     let record = b"{\"raw\":true}".to_vec();
     let digest = stutter_core::hash::sha256_hex(&record);
     let receipt = FaultMatrixReceipt {
-        schema: 1,
+        schema: 2,
         binary_sha256: "a".repeat(64),
+        campaign: Some(binding()),
         captured_unix,
         cases: vec![FaultCase {
             class: "wrong_target_refused".into(),
@@ -26,6 +37,12 @@ fn matrix(captured_unix: u64) -> (Vec<u8>, String) {
             outcome: Outcome::Passed,
             evidence_sha256: digest.clone(),
             observed_unix: captured_unix,
+            attempt: Some(fault_matrix::AttemptRef {
+                funnel_study_sha256: "3".repeat(64),
+                slot_index: Some(0),
+                attempt: Some(0),
+                launch_request_sha256: None,
+            }),
         }],
     };
     (serde_json::to_vec(&receipt).unwrap(), digest)
@@ -35,13 +52,22 @@ fn matrix(captured_unix: u64) -> (Vec<u8>, String) {
 fn a_finalized_campaign_reads_the_receipts_it_was_judged_from_not_newer_ones() {
     let root = tempfile::tempdir().unwrap();
     private(root.path());
-    let intent = "c".repeat(64);
+    let intent = intent().digest().unwrap();
     let uid = crate::syscall::geteuid();
     let campaign_path = root.path().join(&intent[..16]);
     private(&campaign_path);
+    put(
+        &campaign_path.join("intent.json"),
+        &serde_json::to_vec(&self::intent()).unwrap(),
+    );
     let campaign = File::open(&campaign_path).unwrap();
     let (first, digest) = matrix(100);
-    put(&root.path().join("fault-matrix-1.json"), &first);
+    put(
+        &root
+            .path()
+            .join(format!("{}1.json", binding().file_prefix())),
+        &first,
+    );
     private(&root.path().join(fault_matrix::EVIDENCE_DIR));
     put(
         &root
@@ -57,7 +83,12 @@ fn a_finalized_campaign_reads_the_receipts_it_was_judged_from_not_newer_ones() {
 
     record(root.path(), &campaign, uid, 600, Some("boot-then".into())).unwrap();
     let (newer, _) = matrix(900);
-    put(&root.path().join("fault-matrix-2.json"), &newer);
+    put(
+        &root
+            .path()
+            .join(format!("{}2.json", binding().file_prefix())),
+        &newer,
+    );
     // A second take changes nothing.
     record(root.path(), &campaign, uid, 950, None).unwrap();
     let view = at(99_999).unwrap();
@@ -65,7 +96,7 @@ fn a_finalized_campaign_reads_the_receipts_it_was_judged_from_not_newer_ones() {
         (view.now_unix, view.boot_id.as_deref()),
         (600, Some("boot-then"))
     );
-    let Newest::Found(read) = read_latest(&view.root) else {
+    let Newest::Found(read) = read_latest(&view.root, &binding()) else {
         panic!("the indexed receipt");
     };
     assert_eq!(read.captured_unix, 100);

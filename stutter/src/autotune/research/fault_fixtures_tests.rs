@@ -5,6 +5,14 @@ use crate::autotune::research::fault_matrix::{
 
 const NOW: u64 = 5_000_000;
 
+fn bound() -> crate::autotune::research::fault_matrix::CampaignBinding {
+    crate::autotune::research::fault_matrix::CampaignBinding {
+        intent_sha256: "1".repeat(64),
+        boot_id: "00000000-0000-0000-0000-000000000001".into(),
+        obligation_plan_sha256: "2".repeat(64),
+    }
+}
+
 fn study() -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("fault-fixtures-{}", rand_suffix()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -52,11 +60,18 @@ fn receipt_with(study: &std::path::Path, fixtures: Vec<FaultCase>) -> FaultMatri
             outcome: Outcome::Passed,
             evidence_sha256: digest,
             observed_unix: NOW,
+            attempt: Some(crate::autotune::research::fault_matrix::AttemptRef {
+                funnel_study_sha256: "3".repeat(64),
+                slot_index: Some(0),
+                attempt: Some(0),
+                launch_request_sha256: None,
+            }),
         });
     }
     FaultMatrixReceipt {
-        schema: 1,
+        schema: 2,
         binary_sha256: me,
+        campaign: Some(bound()),
         captured_unix: NOW,
         cases,
     }
@@ -68,7 +83,7 @@ fn passing_fixtures_make_cases_the_matrix_verifier_accepts() {
     let cases = produce(&dir, &"aa".repeat(32), NOW, pass).unwrap();
     assert_eq!(cases.len(), FIXTURE_TESTS.len());
     let receipt = receipt_with(&dir, cases);
-    assert_eq!(attested(&receipt, &"aa".repeat(32), NOW), Ok(()));
+    assert_eq!(attested(&receipt, &"aa".repeat(32), NOW, &bound()), Ok(()));
     assert_eq!(artifacts_verified(&receipt, &dir), Ok(()));
     // Producing again is idempotent: identical evidence is not an error.
     assert!(produce(&dir, &"aa".repeat(32), NOW, pass).is_ok());
@@ -105,7 +120,7 @@ fn a_failing_or_missing_fixture_is_a_failed_case_and_blocks_the_matrix() {
         assert!(cases.iter().all(|case| case.outcome == Outcome::Failed));
         let receipt = receipt_with(&dir, cases);
         assert_eq!(
-            attested(&receipt, &"aa".repeat(32), NOW),
+            attested(&receipt, &"aa".repeat(32), NOW, &bound()),
             Err("FaultCaseFailed")
         );
     }
@@ -164,10 +179,10 @@ fn the_assembled_receipt_is_checked_then_written_and_gate_g6_reads_it_back() {
     let me = "aa".repeat(32);
     let fixtures = produce(&dir, &me, NOW, pass).unwrap();
     let physical = physical_of(&receipt_with(&dir, Vec::new()));
-    let receipt = assemble(&dir, &me, NOW, fixtures, physical).unwrap();
+    let receipt = assemble(&dir, &me, &bound(), NOW, fixtures, physical).unwrap();
     assert_eq!(receipt.cases.len(), REQUIRED_CLASSES.len());
     assert_eq!(
-        crate::autotune::research::fault_matrix::gate_status(&dir, &me, NOW),
+        crate::autotune::research::fault_matrix::gate_status(&dir, &me, NOW, &bound()),
         Ok(())
     );
 }
@@ -179,11 +194,11 @@ fn a_matrix_that_would_not_attest_writes_nothing() {
     // A failing fixture, or a missing physical case, never becomes a receipt.
     let failed = produce(&dir, &me, NOW, |_| None).unwrap();
     let physical = physical_of(&receipt_with(&dir, Vec::new()));
-    assert!(assemble(&dir, &me, NOW, failed, physical.clone()).is_err());
+    assert!(assemble(&dir, &me, &bound(), NOW, failed, physical.clone()).is_err());
     let fixtures = produce(&dir, &me, NOW, pass).unwrap();
-    assert!(assemble(&dir, &me, NOW, fixtures, physical[1..].to_vec()).is_err());
+    assert!(assemble(&dir, &me, &bound(), NOW, fixtures, physical[1..].to_vec()).is_err());
     assert_eq!(
-        crate::autotune::research::fault_matrix::gate_status(&dir, &me, NOW),
+        crate::autotune::research::fault_matrix::gate_status(&dir, &me, NOW, &bound()),
         Err("NoFaultMatrixReceipt")
     );
 }

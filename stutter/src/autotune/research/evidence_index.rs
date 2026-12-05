@@ -109,10 +109,18 @@ pub fn record(
     }
     let indexed = child_dir(campaign, INDEXED_DIR)?;
     let mut files = Vec::new();
-    if let Newest::Found((receipt, bytes)) =
-        newest_with_bytes::<FaultMatrixReceipt>(root, "fault-matrix-", |receipt| {
-            receipt.captured_unix
+    // Only this campaign's own matrix is kept, named for the intent its directory holds.
+    let binding = read_private(campaign, "intent.json", uid)
+        .ok()
+        .and_then(|bytes| {
+            serde_json::from_slice::<crate::autotune::research::ResearchIntentV1>(&bytes).ok()
         })
+        .and_then(|intent| fault_matrix::CampaignBinding::of(&intent).ok());
+    if let Some(binding) = binding
+        && let Newest::Found((receipt, bytes)) =
+            newest_with_bytes::<FaultMatrixReceipt>(root, &binding.file_prefix(), |receipt| {
+                receipt.captured_unix
+            })
     {
         keep(
             &indexed,

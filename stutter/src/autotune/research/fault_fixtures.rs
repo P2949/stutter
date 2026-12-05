@@ -81,6 +81,7 @@ pub fn produce(
             outcome,
             evidence_sha256: digest,
             observed_unix: now,
+            attempt: None,
         });
     }
     Ok(cases)
@@ -92,22 +93,25 @@ pub fn produce(
 pub fn assemble(
     study: &std::path::Path,
     binary_sha256: &str,
+    campaign: &super::CampaignBinding,
     now: u64,
     fixtures: Vec<FaultCase>,
     physical: Vec<FaultCase>,
 ) -> anyhow::Result<super::FaultMatrixReceipt> {
     let receipt = super::FaultMatrixReceipt {
-        schema: 1,
+        schema: 2,
         binary_sha256: binary_sha256.to_owned(),
+        campaign: Some(campaign.clone()),
         captured_unix: now,
         cases: fixtures.into_iter().chain(physical).collect(),
     };
-    super::attested(&receipt, binary_sha256, now).map_err(|reason| anyhow::anyhow!(reason))?;
+    super::attested(&receipt, binary_sha256, now, campaign)
+        .map_err(|reason| anyhow::anyhow!(reason))?;
     super::artifacts_verified(&receipt, study).map_err(|reason| anyhow::anyhow!(reason))?;
     let dir = File::from(crate::syscall::open_dir_no_symlinks(study)?);
     crate::autotune::research::report_store::write_new(
         &dir,
-        &format!("fault-matrix-{now}.json"),
+        &format!("{}{now}.json", campaign.file_prefix()),
         &serde_json::to_vec_pretty(&receipt)?,
     )?;
     Ok(receipt)

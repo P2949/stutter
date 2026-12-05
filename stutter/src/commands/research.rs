@@ -559,20 +559,14 @@ fn fault_fixtures(
         now,
         crate::autotune::research::fault_matrix::fault_fixtures::runner_from_log(&log),
     )?;
-    let Some(physical) = physical_cases else {
-        println!("{}", serde_json::to_string_pretty(&cases)?);
-        return Ok(());
-    };
-    let physical: Vec<crate::autotune::research::fault_matrix::FaultCase> =
-        serde_json::from_slice(&std::fs::read(physical)?)?;
-    let receipt = crate::autotune::research::fault_matrix::fault_fixtures::assemble(
-        study_root,
-        binary_sha256,
-        now,
-        cases,
-        physical,
-    )?;
-    println!("{}", serde_json::to_string_pretty(&receipt)?);
+    // A matrix is bound to the campaign whose own records it was assembled from (its intent, boot and obligation plan, and the attempt
+    // each benign case was observed in), and the resident campaign assembles it at finalization. A set of cases an operator joined by
+    // hand names no campaign and cannot be one of its receipts, so it is refused rather than written.
+    anyhow::ensure!(
+        physical_cases.is_none(),
+        "an operator-assembled fault matrix cannot be bound to a campaign; the campaign assembles its own from its probe records"
+    );
+    println!("{}", serde_json::to_string_pretty(&cases)?);
     Ok(())
 }
 

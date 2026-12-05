@@ -107,6 +107,14 @@ fn the_campaign_freezes_dedicated_non_scientific_fault_slots_and_reserves_them()
     }
 }
 
+fn bound() -> CampaignBinding {
+    CampaignBinding {
+        intent_sha256: "1".repeat(64),
+        boot_id: "00000000-0000-0000-0000-000000000001".into(),
+        obligation_plan_sha256: "2".repeat(64),
+    }
+}
+
 fn physical(class: &str) -> FaultCase {
     FaultCase {
         class: class.to_owned(),
@@ -114,13 +122,20 @@ fn physical(class: &str) -> FaultCase {
         outcome: Outcome::Passed,
         evidence_sha256: "ab".repeat(32),
         observed_unix: NOW - 200,
+        attempt: Some(AttemptRef {
+            funnel_study_sha256: "3".repeat(64),
+            slot_index: Some(0),
+            attempt: Some(0),
+            launch_request_sha256: None,
+        }),
     }
 }
 
 fn complete() -> FaultMatrixReceipt {
     FaultMatrixReceipt {
-        schema: 1,
+        schema: 2,
         binary_sha256: me(),
+        campaign: Some(bound()),
         captured_unix: NOW - 100,
         cases: REQUIRED_CLASSES
             .iter()
@@ -128,6 +143,7 @@ fn complete() -> FaultMatrixReceipt {
                 let mut case = physical(c);
                 if DESTRUCTIVE_CLASSES.contains(c) {
                     case.mode = Mode::Fixture;
+                    case.attempt = None;
                 }
                 case
             })
@@ -137,7 +153,7 @@ fn complete() -> FaultMatrixReceipt {
 
 #[test]
 fn a_complete_matrix_for_this_binary_attests() {
-    assert_eq!(attested(&complete(), &me(), NOW), Ok(()));
+    assert_eq!(attested(&complete(), &me(), NOW, &bound()), Ok(()));
 }
 
 #[test]
@@ -145,9 +161,28 @@ fn fixtures_never_count_and_every_other_gap_has_its_own_refusal() {
     let refused = |edit: &dyn Fn(&mut FaultMatrixReceipt), expected: &'static str| {
         let mut bad = complete();
         edit(&mut bad);
-        assert_eq!(attested(&bad, &me(), NOW), Err(expected));
+        assert_eq!(attested(&bad, &me(), NOW, &bound()), Err(expected));
     };
-    refused(&|r| r.schema = 2, "FaultMatrixSchemaUnsupported");
+    refused(&|r| r.schema = 1, "FaultMatrixSchemaUnsupported");
+    // A receipt of another campaign (any one of its intent, boot or obligation plan), or of none, is not this campaign's.
+    refused(
+        &|r| r.campaign.as_mut().unwrap().intent_sha256 = "9".repeat(64),
+        "FaultMatrixForAnotherCampaign",
+    );
+    refused(
+        &|r| r.campaign.as_mut().unwrap().boot_id = "00000000-0000-0000-0000-000000000002".into(),
+        "FaultMatrixForAnotherCampaign",
+    );
+    refused(
+        &|r| r.campaign.as_mut().unwrap().obligation_plan_sha256 = "9".repeat(64),
+        "FaultMatrixForAnotherCampaign",
+    );
+    refused(&|r| r.campaign = None, "FaultMatrixForAnotherCampaign");
+    // A benign case that names no attempt was observed in none.
+    refused(
+        &|r| r.cases[0].attempt = None,
+        "FaultCaseWithoutAttemptBinding",
+    );
     refused(
         &|r| r.binary_sha256 = "bb".repeat(32),
         "FaultMatrixForAnotherBinary",
@@ -197,7 +232,7 @@ fn fixtures_never_count_and_every_other_gap_has_its_own_refusal() {
     );
     // Another binary's matrix says nothing about the one verifying.
     assert_eq!(
-        attested(&complete(), &"cc".repeat(32), NOW),
+        attested(&complete(), &"cc".repeat(32), NOW, &bound()),
         Err("FaultMatrixForAnotherBinary")
     );
 }
@@ -213,7 +248,7 @@ fn destructive_faults_are_proven_by_fixtures_and_never_by_injecting_them_into_th
             .filter(|case| DESTRUCTIVE_CLASSES.contains(&case.class.as_str()))
             .all(|case| case.mode == Mode::Fixture)
     );
-    assert_eq!(attested(&matrix, &me(), NOW), Ok(()));
+    assert_eq!(attested(&matrix, &me(), NOW, &bound()), Ok(()));
     // Injecting one for real is refused rather than counted, whatever it showed.
     let mut injected = complete();
     let index = injected
@@ -223,7 +258,7 @@ fn destructive_faults_are_proven_by_fixtures_and_never_by_injecting_them_into_th
         .unwrap();
     injected.cases[index].mode = Mode::Physical;
     assert_eq!(
-        attested(&injected, &me(), NOW),
+        attested(&injected, &me(), NOW, &bound()),
         Err("DestructiveFaultInjectedPhysically")
     );
 }
@@ -233,7 +268,7 @@ fn the_gate_reads_the_newest_receipt_and_without_one_says_so() {
     use std::os::unix::fs::PermissionsExt;
     let study = tempfile::tempdir().unwrap();
     assert_eq!(
-        gate_status(study.path(), &me(), NOW),
+        gate_status(study.path(), &me(), NOW, &bound()),
         Err("NoFaultMatrixReceipt")
     );
     let write = |name: &str, receipt: &FaultMatrixReceipt| {
@@ -244,21 +279,22 @@ fn the_gate_reads_the_newest_receipt_and_without_one_says_so() {
         std::fs::write(&path, serde_json::to_vec(receipt).unwrap()).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     };
-    write("fault-matrix-1.json", &complete());
-    assert_eq!(gate_status(study.path(), &me(), NOW), Ok(()));
+    let own = |n: u32| format!("{}{n}.json", bound().file_prefix());
+    write(&own(1), &complete());
+    assert_eq!(gate_status(study.path(), &me(), NOW, &bound()), Ok(()));
     // A newer receipt withdraws it when it no longer attests.
     let mut newer = complete();
     newer.captured_unix = NOW - 10;
     newer.cases[0].mode = Mode::Fixture;
-    write("fault-matrix-2.json", &newer);
+    write(&own(2), &newer);
     assert_eq!(
-        gate_status(study.path(), &me(), NOW),
+        gate_status(study.path(), &me(), NOW, &bound()),
         Err("FaultClassOnlyFixtureTested")
     );
     // A present file that is not a receipt is corrupt evidence: it is named, never skipped for an older pass.
-    std::fs::write(study.path().join("fault-matrix-3.json"), b"{").unwrap();
+    std::fs::write(study.path().join(own(3)), b"{").unwrap();
     assert_eq!(
-        gate_status(study.path(), &me(), NOW),
+        gate_status(study.path(), &me(), NOW, &bound()),
         Err("FaultMatrixInvalid")
     );
 }
@@ -367,4 +403,47 @@ fn every_destructive_class_names_a_fixture_test_that_exists() {
         let defined = all.matches(&format!("fn {test}(")).count();
         assert_eq!(defined, 1, "{class}: `{test}` must be defined exactly once");
     }
+}
+
+#[test]
+fn another_campaigns_or_an_unbound_receipt_for_the_same_binary_never_fills_this_campaigns_matrix() {
+    use std::os::unix::fs::PermissionsExt;
+    let study = tempfile::tempdir().unwrap();
+    let put = |name: String, receipt: &FaultMatrixReceipt| {
+        let mut receipt = receipt.clone();
+        seal_evidence(study.path(), &mut receipt);
+        let path = study.path().join(name);
+        std::fs::write(&path, serde_json::to_vec(&receipt).unwrap()).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    // A complete, fresh matrix of the same binary belongs to a campaign that is not this one.
+    let other = CampaignBinding {
+        intent_sha256: "7".repeat(64),
+        ..bound()
+    };
+    let mut foreign = complete();
+    foreign.campaign = Some(other.clone());
+    put(format!("{}1.json", other.file_prefix()), &foreign);
+    // So does one an earlier schema left under the old, campaign-less name, and one that lies about whose it is.
+    let mut legacy = complete();
+    legacy.schema = 1;
+    legacy.campaign = None;
+    put("fault-matrix-1.json".into(), &legacy);
+    put(format!("{}2.json", other.file_prefix()), &complete());
+    assert_eq!(
+        gate_status(study.path(), &me(), NOW, &bound()),
+        Err("NoFaultMatrixReceipt"),
+        "no receipt of this campaign exists, whatever else is beside the study"
+    );
+    // A foreign file placed under this campaign's own name still names the other campaign.
+    put(format!("{}3.json", bound().file_prefix()), &foreign);
+    assert_eq!(
+        gate_status(study.path(), &me(), NOW, &bound()),
+        Err("FaultMatrixForAnotherCampaign")
+    );
+    // Its own receipt, once present and newer, is the one that stands.
+    let mut mine = complete();
+    mine.captured_unix = NOW - 10;
+    put(format!("{}4.json", bound().file_prefix()), &mine);
+    assert_eq!(gate_status(study.path(), &me(), NOW, &bound()), Ok(()));
 }

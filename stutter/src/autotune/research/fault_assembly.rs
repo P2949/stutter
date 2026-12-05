@@ -223,12 +223,64 @@ fn with_worker_history(class: &str, mut record: Value, dir: Option<&Path>) -> Va
     record
 }
 
+/// The attempt a benign record was observed in, only when the study it sits in is one of this campaign's own: its intent is a derivation
+/// of the campaign's frozen intent (same user, boot, session, build, source, policy and window), and its study is one the campaign's
+/// plan names. A record from any other campaign's tree, or one whose `planned` names another study, has none.
+fn attempt_ref(
+    path: &Path,
+    detail: &Value,
+    parent: &crate::autotune::research::ResearchIntentV1,
+) -> Option<super::AttemptRef> {
+    let study_path = path.parent()?;
+    let study = File::from(crate::syscall::open_dir_no_symlinks(study_path).ok()?);
+    let child: crate::autotune::research::ResearchIntentV1 = serde_json::from_slice(
+        &crate::autotune::research::report_store::read_private(
+            &study,
+            "intent.json",
+            crate::syscall::geteuid(),
+        )
+        .ok()?,
+    )
+    .ok()?;
+    let funnel = child.child_study_sha256.clone()?;
+    let ours = parent.child_study_sha256.is_none()
+        && child.uid == parent.uid
+        && child.boot_id == parent.boot_id
+        && child.session_id == parent.session_id
+        && child.app_id == parent.app_id
+        && child.build_id == parent.build_id
+        && child.source_sha256 == parent.source_sha256
+        && child.policy_sha256 == parent.policy_sha256
+        && child.game_executable_sha256 == parent.game_executable_sha256
+        && child.issued_unix_seconds == parent.issued_unix_seconds
+        && child.deadline_unix_seconds == parent.deadline_unix_seconds
+        && study_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| funnel.starts_with(name))
+        && crate::autotune::research::child_study::plan(parent)
+            .ok()?
+            .iter()
+            .any(|planned| planned.study_sha256 == funnel);
+    let planned = &detail["planned"];
+    if !ours || (planned.is_object() && planned["funnel_study_sha256"] != funnel.as_str()) {
+        return None;
+    }
+    Some(super::AttemptRef {
+        funnel_study_sha256: funnel,
+        slot_index: planned["slot_index"].as_u64(),
+        attempt: planned["try"].as_u64(),
+        launch_request_sha256: detail["launch_request_sha256"].as_str().map(str::to_owned),
+    })
+}
+
 /// A passing record for `class`, only if the available history for that class is consistent. A later or
 /// contradictory failure cannot be hidden by finding an earlier pass first.
 fn passing(
     files: &[std::path::PathBuf],
     class: &str,
     binary: &str,
+    parent: Option<&crate::autotune::research::ResearchIntentV1>,
 ) -> Option<(Vec<u8>, FaultCase)> {
     let (mode, name) = if DESTRUCTIVE_CLASSES.contains(&class) {
         (Mode::Fixture, "fixture")
@@ -253,12 +305,17 @@ fn passing(
             continue;
         }
         let record = with_worker_history(class, record, path.parent());
+        let attempt = match (mode, parent) {
+            (Mode::Physical, Some(parent)) => attempt_ref(path, &record["detail"], parent),
+            _ => None,
+        };
         let stands = record["class"] == class
             && record["mode"] == name
             && record["outcome"] == "passed"
             && record["binary_sha256"] == binary
             && (mode == Mode::Fixture
-                || (semantics::reconstructed(class, &record).is_ok()
+                || (attempt.is_some()
+                    && semantics::reconstructed(class, &record).is_ok()
                     && launch_binding_matches(path, class, &record["detail"])));
         if mode == Mode::Physical {
             bytes = serde_json::to_vec_pretty(&record).ok()?;
@@ -272,6 +329,7 @@ fn passing(
             outcome: Outcome::Passed,
             evidence_sha256: stutter_core::hash::sha256_hex(&bytes),
             observed_unix,
+            attempt,
         };
         if latest
             .as_ref()
@@ -293,6 +351,15 @@ pub fn assemble_from_campaign(
     binary: &str,
     now: u64,
 ) -> anyhow::Result<bool> {
+    // The campaign this matrix is for: its frozen intent, read from its own directory, the same one its probe records are read from.
+    let campaign_dir = File::from(crate::syscall::open_dir_no_symlinks(campaign)?);
+    let intent: crate::autotune::research::ResearchIntentV1 =
+        serde_json::from_slice(&crate::autotune::research::report_store::read_private(
+            &campaign_dir,
+            "intent.json",
+            crate::syscall::geteuid(),
+        )?)?;
+    let binding = super::CampaignBinding::of(&intent)?;
     let probes: Vec<_> = files_in(&campaign.join("studies"))
         .iter()
         .flat_map(|study| files_in(study))
@@ -311,7 +378,7 @@ pub fn assemble_from_campaign(
         } else {
             &probes
         };
-        match passing(source, class, binary) {
+        match passing(source, class, binary, Some(&intent)) {
             Some((bytes, case)) => {
                 copies.push((case.evidence_sha256.clone(), bytes));
                 cases.push(case);
@@ -349,315 +416,10 @@ pub fn assemble_from_campaign(
     let (fixture_cases, physical): (Vec<_>, Vec<_>) = cases
         .into_iter()
         .partition(|case| case.mode == Mode::Fixture);
-    fault_fixtures::assemble(study_root, binary, now, fixture_cases, physical)?;
+    fault_fixtures::assemble(study_root, binary, &binding, now, fixture_cases, physical)?;
     Ok(true)
 }
 
 #[cfg(test)]
-mod binding_tests {
-    use std::{fs::File, os::unix::fs::PermissionsExt};
-
-    use super::*;
-
-    #[test]
-    fn a_failed_fault_record_cannot_be_hidden_by_an_earlier_pass() {
-        let root = tempfile::tempdir().unwrap();
-        let class = "worker_death_tokens_settled";
-        let binary = "a".repeat(64);
-        for (name, outcome) in [("a-pass.json", "passed"), ("z-failure.json", "failed")] {
-            std::fs::write(
-                root.path().join(name),
-                serde_json::to_vec(&json!({
-                    "class": class,
-                    "mode": "fixture",
-                    "outcome": outcome,
-                    "binary_sha256": binary,
-                }))
-                .unwrap(),
-            )
-            .unwrap();
-        }
-
-        let files = files_in(root.path());
-        assert!(passing(&files, class, &binary).is_none());
-    }
-
-    fn private_file(path: &Path, bytes: &[u8]) {
-        std::fs::write(path, bytes).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
-    }
-
-    #[test]
-    fn a_cancel_record_must_reopen_its_exact_child_intent_schedule_and_launch_request() {
-        use crate::autotune::research::{
-            AttemptOutcome, AttemptRecord, ProtonSource, ResearchJournal,
-        };
-
-        let root = tempfile::tempdir().unwrap();
-        let mut intent = crate::autotune::research::tests::intent();
-        intent.uid = crate::syscall::geteuid();
-        intent.boot_id = crate::telemetry::identity::read_boot_id().unwrap();
-        intent.child_study_sha256 = Some("a".repeat(64));
-        intent.tools.push(crate::autotune::research::ResearchTool {
-            source: ProtonSource::ValveStable,
-            identity_sha256: "9".repeat(64),
-        });
-        let schedule = crate::autotune::research::driver::build_schedule(&intent).unwrap();
-        let study_path = root
-            .path()
-            .join(&intent.child_study_sha256.as_ref().unwrap()[..16]);
-        std::fs::create_dir(&study_path).unwrap();
-        std::fs::set_permissions(&study_path, std::fs::Permissions::from_mode(0o700)).unwrap();
-        for name in ["journal", "dispatch"] {
-            std::fs::create_dir(study_path.join(name)).unwrap();
-            std::fs::set_permissions(
-                study_path.join(name),
-                std::fs::Permissions::from_mode(0o700),
-            )
-            .unwrap();
-        }
-        let intent_bytes = serde_json::to_vec(&intent).unwrap();
-        private_file(&study_path.join("intent.json"), &intent_bytes);
-        let journal_dir =
-            crate::syscall::open_dir_no_symlinks(&study_path.join("journal")).unwrap();
-        let mut journal = ResearchJournal::open(journal_dir, intent.uid, schedule.clone()).unwrap();
-        let slot = journal.start().unwrap();
-        let dispatch =
-            File::from(crate::syscall::open_dir_no_symlinks(&study_path.join("dispatch")).unwrap());
-        let attempt_name = slot.dir_name();
-        crate::syscall::mkdir_private_at(dispatch.as_fd(), &attempt_name).unwrap();
-        let attempt = File::from(
-            crate::syscall::openat_dir_nofollow(dispatch.as_fd(), &attempt_name).unwrap(),
-        );
-        crate::autotune::research::dispatch_context::mark_launch_requested(&attempt).unwrap();
-        let marker = crate::autotune::research::report_store::read_private(
-            &attempt,
-            "launch-requested",
-            intent.uid,
-        )
-        .unwrap();
-        journal
-            .seal(AttemptRecord {
-                slot: slot.clone(),
-                outcome: AttemptOutcome::Failed {
-                    code: "Cancelled".into(),
-                },
-            })
-            .unwrap();
-        drop(journal);
-        let tool = intent
-            .tools
-            .iter()
-            .find(|tool| tool.source == slot.arm)
-            .unwrap();
-        let planned = serde_json::json!({
-            "case_id": "launch_cancellation_bounded",
-            "study_sha256": intent.digest().unwrap(),
-            "funnel_study_sha256": intent.child_study_sha256,
-            "context_sha256": slot.context_sha256,
-            "slot_index": slot.index,
-            "try": slot.attempt,
-            "arm": slot.arm,
-            "build_id": intent.build_id,
-            "tool_identity_sha256": tool.identity_sha256,
-            "intent_sha256": stutter_core::hash::sha256_hex(&intent_bytes),
-            "boot_id": intent.boot_id,
-            "source_sha256": intent.source_sha256,
-            "policy_sha256": intent.policy_sha256
-        });
-        let detail = serde_json::json!({
-            "planned": planned,
-            "launch_request_sha256": stutter_core::hash::sha256_hex(&marker)
-        });
-        let probe = study_path.join("fault-probe-launch-cancellation.json");
-        assert_eq!(detail["planned"]["study_sha256"], intent.digest().unwrap());
-        assert_eq!(
-            detail["planned"]["funnel_study_sha256"],
-            intent.child_study_sha256.as_deref().unwrap()
-        );
-        assert_eq!(detail["planned"]["context_sha256"], slot.context_sha256);
-        assert_eq!(
-            detail["planned"]["tool_identity_sha256"],
-            tool.identity_sha256
-        );
-        assert!(launch_binding_matches(
-            &probe,
-            "launch_cancellation_bounded",
-            &detail
-        ));
-        let mut changed = detail.clone();
-        changed["planned"]["tool_identity_sha256"] = serde_json::json!("0".repeat(64));
-        assert!(!launch_binding_matches(
-            &probe,
-            "launch_cancellation_bounded",
-            &changed
-        ));
-        changed = detail;
-        changed["launch_request_sha256"] = serde_json::json!("0".repeat(64));
-        assert!(!launch_binding_matches(
-            &probe,
-            "launch_cancellation_bounded",
-            &changed
-        ));
-    }
-
-    #[test]
-    fn an_unresolved_record_must_reopen_the_exact_unsealed_started_attempt() {
-        use crate::autotune::research::{ProtonSource, ResearchJournal};
-
-        let root = tempfile::tempdir().unwrap();
-        let mut intent = crate::autotune::research::tests::intent();
-        intent.uid = crate::syscall::geteuid();
-        intent.boot_id = crate::telemetry::identity::read_boot_id().unwrap();
-        intent.child_study_sha256 = Some("b".repeat(64));
-        intent.tools.push(crate::autotune::research::ResearchTool {
-            source: ProtonSource::ValveStable,
-            identity_sha256: "8".repeat(64),
-        });
-        let schedule = crate::autotune::research::driver::build_schedule(&intent).unwrap();
-        let slot = schedule[0].clone();
-        let study_path = root
-            .path()
-            .join(&intent.child_study_sha256.as_ref().unwrap()[..16]);
-        std::fs::create_dir(&study_path).unwrap();
-        std::fs::set_permissions(&study_path, std::fs::Permissions::from_mode(0o700)).unwrap();
-        for name in ["journal", "dispatch"] {
-            std::fs::create_dir(study_path.join(name)).unwrap();
-            std::fs::set_permissions(
-                study_path.join(name),
-                std::fs::Permissions::from_mode(0o700),
-            )
-            .unwrap();
-        }
-        let intent_bytes = serde_json::to_vec(&intent).unwrap();
-        private_file(&study_path.join("intent.json"), &intent_bytes);
-        let journal_dir =
-            crate::syscall::open_dir_no_symlinks(&study_path.join("journal")).unwrap();
-        let mut journal = ResearchJournal::open(journal_dir, intent.uid, schedule).unwrap();
-        assert_eq!(journal.start().unwrap(), slot);
-        drop(journal); // A durable start with no seal is the unresolved ownership evidence.
-
-        let dispatch =
-            File::from(crate::syscall::open_dir_no_symlinks(&study_path.join("dispatch")).unwrap());
-        let attempt_name = slot.dir_name();
-        crate::syscall::mkdir_private_at(dispatch.as_fd(), &attempt_name).unwrap();
-        let attempt = File::from(
-            crate::syscall::openat_dir_nofollow(dispatch.as_fd(), &attempt_name).unwrap(),
-        );
-        crate::autotune::research::dispatch_context::mark_launch_requested(&attempt).unwrap();
-        let marker = crate::autotune::research::report_store::read_private(
-            &attempt,
-            "launch-requested",
-            intent.uid,
-        )
-        .unwrap();
-        let tool = intent
-            .tools
-            .iter()
-            .find(|tool| tool.source == slot.arm)
-            .unwrap();
-        let detail = serde_json::json!({
-            "planned": {
-                "case_id": "unresolved_launch_retains_ownership",
-                "study_sha256": intent.digest().unwrap(),
-                "funnel_study_sha256": intent.child_study_sha256,
-                "context_sha256": slot.context_sha256,
-                "slot_index": slot.index,
-                "try": slot.attempt,
-                "arm": slot.arm,
-                "build_id": intent.build_id,
-                "tool_identity_sha256": tool.identity_sha256,
-                "intent_sha256": stutter_core::hash::sha256_hex(&intent_bytes),
-                "boot_id": intent.boot_id,
-                "source_sha256": intent.source_sha256,
-                "policy_sha256": intent.policy_sha256
-            },
-            "launch_request_sha256": stutter_core::hash::sha256_hex(&marker)
-        });
-        let probe = study_path.join("fault-probe-unresolved-launch.json");
-        assert!(launch_binding_matches(
-            &probe,
-            "unresolved_launch_retains_ownership",
-            &detail
-        ));
-        let mut changed = detail;
-        changed["planned"]["slot_index"] = serde_json::json!(slot.index + 1);
-        assert!(!launch_binding_matches(
-            &probe,
-            "unresolved_launch_retains_ownership",
-            &changed
-        ));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
-    use super::*;
-
-    fn put(dir: &Path, name: &str, record: &Value) {
-        std::fs::create_dir_all(dir).unwrap();
-        std::fs::write(dir.join(name), serde_json::to_vec(record).unwrap()).unwrap();
-    }
-
-    #[test]
-    fn a_matrix_is_written_only_from_a_passing_record_of_every_class() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        let campaign = root.path().join("campaign");
-        let study = campaign.join("studies/one");
-        let binary = "ab".repeat(32);
-        let now = u64::try_from(crate::audit::unix_nanos_now() / 1_000_000_000).unwrap() + 5;
-        for (index, class) in REQUIRED_CLASSES.iter().enumerate() {
-            let fixture = DESTRUCTIVE_CLASSES.contains(class);
-            let record = json!({ "class": class, "mode": if fixture { "fixture" } else { "physical" },
-                "outcome": "passed", "binary_sha256": binary, "detail": semantics::passing_detail(class) });
-            let (dir, name) = if fixture {
-                (root.path().join(EVIDENCE_DIR), format!("f{index}.json"))
-            } else {
-                (study.clone(), format!("{PROBE_PREFIX}{index}.json"))
-            };
-            put(&dir, &name, &record);
-        }
-        // The worker's own history beside the probes: it applied once, on the game, and never touched the bystander.
-        let history = |process: (u32, u64)| {
-            let mut export = crate::autotune::research::evidence_producers::WorkerExport::default();
-            export.transaction(
-                "tx",
-                "cpu-affinity-profile:g",
-                process,
-                (1_100, 1_101, 1_104),
-            );
-            serde_json::to_vec(export.records()).unwrap()
-        };
-        let archive = study.join(crate::autotune::research::worker_provenance::FILE);
-        // Without the history the bystander record cannot be cross-checked, so there is no matrix.
-        let missing = assemble_from_campaign(root.path(), &campaign, &binary, now).unwrap();
-        assert!(!missing);
-        // A history in which the worker issued a transaction for the bystander contradicts the record.
-        std::fs::write(&archive, history((7, 70))).unwrap();
-        assert!(!assemble_from_campaign(root.path(), &campaign, &binary, now + 2).unwrap());
-        std::fs::write(&archive, history((100, 50))).unwrap();
-        // Fabricated physical G6 records without child intent, schedule, journal and launch request
-        // must not complete the matrix even when every JSON field claims PASS.
-        assert!(!assemble_from_campaign(root.path(), &campaign, &binary, now + 4).unwrap());
-        assert!(
-            crate::autotune::research::fault_matrix::gate_status(root.path(), &binary, now + 4)
-                .is_err()
-        );
-        // Another binary's records count for nothing.
-        let other = tempfile::tempdir().unwrap();
-        std::fs::set_permissions(other.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert!(!assemble_from_campaign(other.path(), &campaign, &binary, now).unwrap());
-        assert!(
-            !assemble_from_campaign(root.path(), &campaign, &"cd".repeat(32), now + 1).unwrap()
-        );
-        assert!(
-            other
-                .path()
-                .join(format!("{NOTE_PREFIX}{now}.json"))
-                .is_file()
-        );
-    }
-}
+#[path = "fault_assembly_tests.rs"]
+mod all_tests;
