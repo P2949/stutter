@@ -304,21 +304,9 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
         );
     }
     let verified = verify_all(&run_of);
-    // Every measuring child is observed by the resident runtime and its observation seals, except the action study: its
-    // windows are the acting stand-in controller's to write (the host names it no game process for the observer), so that
-    // child alone lacks the observation and G3 stays unaccepted here.
-    for child in &verified.children {
-        let action = dispositions.iter().any(|study| {
-            study.study_sha256.starts_with(&child.study) && matches!(study.stage, Stage::Action(_))
-        });
-        assert_eq!(
-            child.resident.is_some_and(|status| status.is_ok()),
-            !action,
-            "{}: {:?}",
-            child.study,
-            child.resident
-        );
-    }
+    // Every measuring child is observed by the resident runtime and its observation seals and verifies, the action study
+    // included (its stand-in controller seals the observation it derives from the windows it writes).
+    assert_eq!(verified.resident_summary(), Ok(()));
     assert_eq!(verified.budget_problem, None);
     assert!(
         verified
@@ -421,7 +409,7 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
     );
     let verdict = |gate: &str| verdicts.iter().find(|v| v.gate == gate).expect(gate);
     // What the children's own verified evidence can carry stands: the comparison funnel (G4) and the features (G7).
-    for gate in ["G0", "G1", "G2", "G4", "G5", "G7", "G8", "G9"] {
+    for gate in ["G0", "G1", "G2", "G3", "G4", "G5", "G7", "G8", "G9"] {
         assert!(
             verdict(gate).accepted && verdict(gate).blockers.is_empty(),
             "{gate}: {:?}",
@@ -446,14 +434,12 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
         "G2NotAccepted",
         "G5NotAccepted",
     ];
-    for gate in ["G3", "G6"] {
-        let found = verdict(gate);
-        assert!(!found.accepted && !found.blockers.is_empty(), "{found:?}");
-        assert!(
-            found.blockers.iter().all(|b| physical.contains(b)),
-            "{found:?}"
-        );
-    }
+    let found = verdict("G6");
+    assert!(!found.accepted && !found.blockers.is_empty(), "{found:?}");
+    assert!(
+        found.blockers.iter().all(|b| physical.contains(b)),
+        "{found:?}"
+    );
     destructive_fixtures_are_kept_and_the_matrix_stays_unattested(&campaign_dir);
     // Negative variants of the same campaign: a forged case row, an understated spend and a missing spend record are each
     // found by the independent replay, none of them accepted as the campaign it was.

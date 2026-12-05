@@ -7,6 +7,9 @@
 
 use std::os::unix::fs::PermissionsExt;
 
+#[path = "baseline_campaign_action_resident_tests.rs"]
+mod action_resident;
+
 use super::{
     baseline_campaign::{NativeHost, NoProfiles},
     *,
@@ -213,25 +216,7 @@ impl Acting {
         )
         .unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
-        // The raw windows the observation is checked against: what the runtime counted of each session.
-        let raw: Vec<_> = self
-            .history
-            .iter()
-            .enumerate()
-            .map(|(slot, (process, started, ended))| {
-                super::latency_fixtures::raw_planner_window(
-                    (process.pid, process.start_ticks, process.uid),
-                    slot as u32,
-                    started + 10,
-                    ended - 10,
-                )
-            })
-            .collect();
-        crate::autotune::research::resident_observer::archive::rewrite_for_test(
-            &self.running_study(),
-            crate::autotune::research::resident_observer::WINDOWS_FILE,
-            &raw,
-        );
+        action_resident::seal(&self.running_study(), &self.history);
     }
 
     /// The latency record the collectors counted over the study's eight sessions, sealed beside the running study: each
