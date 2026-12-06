@@ -690,3 +690,21 @@ fn forged_or_changed_claim_evidence_is_refused_and_a_receipt_that_no_longer_matc
     write_private(&attempt_dir(&fx).join("stray-file"), b"x");
     assert!(verify_receipt(&open(&fx.lease_path), &fx.study, fx.uid).is_err());
 }
+
+#[test]
+fn a_try_that_is_neither_the_adopted_one_nor_sealed_is_not_spoken_for() {
+    let fx = historical();
+    let stray = fx.campaign.join("dispatch").join("0009");
+    std::fs::create_dir(&stray).unwrap();
+    private(&stray);
+    let error = format!("{:#}", settle_with(&fx, Now::quiet()).unwrap_err());
+    assert!(
+        error.contains("neither the adopted one nor sealed"),
+        "{error}"
+    );
+    assert!(
+        !tree(&fx.study)
+            .iter()
+            .any(|(name, _)| name.ends_with(RECEIPT))
+    );
+}

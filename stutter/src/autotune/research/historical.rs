@@ -172,6 +172,8 @@ pub struct HistoricalSettlementV1 {
     pub claims: Vec<ClaimEvidence>,
     /// Every file of the attempt directory with its digest: the exact population the settlement was judged on.
     pub population: Vec<(String, String)>,
+    /// Every other try of the campaign, by directory name: each was sealed in the journal and its dispatch context is its own.
+    pub reconciled: Vec<String>,
     pub decision: String,
     pub settled_unix_seconds: u64,
 }
@@ -200,8 +202,19 @@ fn same_binding(a: &HistoricalSettlementV1, b: &HistoricalSettlementV1) -> bool 
         &b.unit_name,
         &b.invocation_id,
         &b.attempt_dir,
-    ) && (a.tickets_claimed, &a.claims, &a.population, &a.decision)
-        == (b.tickets_claimed, &b.claims, &b.population, &b.decision)
+    ) && (
+        a.tickets_claimed,
+        &a.claims,
+        &a.population,
+        &a.decision,
+        &a.reconciled,
+    ) == (
+        b.tickets_claimed,
+        &b.claims,
+        &b.population,
+        &b.decision,
+        &b.reconciled,
+    )
 }
 
 /// Every file of an attempt directory with its digest, sorted: the population a settlement is judged on. Bounded, private, plain
@@ -353,6 +366,7 @@ pub fn settle(
     )?;
     let slot = adopted.ok_or_else(|| anyhow::anyhow!("UnsafeToResume: no unsealed attempt"))?;
     let attempt_name = slot.dir_name();
+    let reconciled = reconcile_other_tries(&_journal, &dispatch, &attempt_name, intent, uid)?;
     let attempt = File::from(crate::syscall::openat_dir_nofollow(
         dispatch.as_fd(),
         &attempt_name,
@@ -432,6 +446,7 @@ pub fn settle(
                 tickets_claimed: ticket_claimed,
                 claims,
                 population,
+                reconciled,
                 decision: code.to_owned(),
                 settled_unix_seconds: now,
             };
@@ -442,6 +457,50 @@ pub fn settle(
         }
         RecoveryDecision::UnsafeToResume(reason) => anyhow::bail!("UnsafeToResume: {reason}"),
     }
+}
+
+/// Every started try of the campaign must be accounted for: the one adopted as unsealed is settled by the witnesses, and every
+/// other directory in the dispatch root must be a try the journal sealed, with a dispatch context that is that try's own. A
+/// stray, unsealed or foreign try is not something this settlement can speak for.
+fn reconcile_other_tries(
+    journal: &crate::autotune::research::ResearchJournal,
+    dispatch: &File,
+    adopted: &str,
+    intent: &ResearchIntentV1,
+    uid: u32,
+) -> anyhow::Result<Vec<String>> {
+    let sealed: std::collections::BTreeMap<String, _> = journal
+        .sealed_tries_of_recovery()?
+        .into_iter()
+        .map(|slot| (slot.dir_name(), slot))
+        .collect();
+    let digest = intent.digest()?;
+    let mut others = Vec::new();
+    for entry in std::fs::read_dir(format!("/proc/self/fd/{}", dispatch.as_raw_fd()))? {
+        let name = entry?
+            .file_name()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("a dispatch entry has an unreadable name"))?;
+        anyhow::ensure!(others.len() < 64, "too many tries to reconcile");
+        if name == adopted {
+            continue;
+        }
+        let slot = sealed.get(&name).ok_or_else(|| {
+            anyhow::anyhow!("UnsafeToResume: try {name} is neither the adopted one nor sealed")
+        })?;
+        let dir = File::from(crate::syscall::openat_dir_nofollow(
+            dispatch.as_fd(),
+            &name,
+        )?);
+        let context = read_context(&dir, uid)?;
+        anyhow::ensure!(
+            context.slot == *slot && context.intent.digest()? == digest,
+            "UnsafeToResume: sealed try {name} has a dispatch context that is not its own"
+        );
+        others.push(name);
+    }
+    others.sort_unstable();
+    Ok(others)
 }
 
 /// Write the receipt once. An existing one must carry the same binding; a different one is a conflict and nothing is replaced.

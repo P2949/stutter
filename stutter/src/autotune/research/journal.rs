@@ -290,6 +290,14 @@ impl ResearchJournal {
             .collect())
     }
 
+    /// Every sealed try of a journal recovery has just opened: the one active, unsealed try is not among them.
+    pub(crate) fn sealed_tries_of_recovery(&self) -> anyhow::Result<Vec<AttemptSlot>> {
+        let mut all = Vec::new();
+        let (records, _, _) = self.scan_with_tries(true, |record| all.push(record))?;
+        all.extend(records);
+        Ok(all.into_iter().map(|record| record.slot).collect())
+    }
+
     /// Every sealed try with the outcome it was sealed with: the interrupted tries kept beside their slots, then the slots' own
     /// final records. A fault record is joined to the outcome the journal holds, never to the mere existence of a try.
     pub(crate) fn sealed_try_records(&self) -> anyhow::Result<Vec<AttemptRecord>> {
