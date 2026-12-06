@@ -29,6 +29,8 @@ mod drive;
 pub(super) mod finalize;
 #[path = "research_funnel.rs"]
 mod funnel;
+#[path = "research_control_historical.rs"]
+mod historical;
 #[cfg(feature = "wayland-probe")]
 #[path = "research_control_idle.rs"]
 mod idle;
@@ -42,7 +44,10 @@ mod retire;
 mod status;
 #[path = "research_control_study.rs"]
 mod study;
-pub(super) use drive::{FunnelBuilder, HostFactory, select_host_factory, select_recovery_factory};
+pub(super) use drive::{
+    FunnelBuilder, HostFactory, select_historical_factory, select_host_factory,
+    select_recovery_factory,
+};
 pub(in crate::autotune::runtime) use funnel::select_funnel_builder;
 
 use crate::autotune::research::{
@@ -96,6 +101,12 @@ pub(super) struct ResearchCoordinator {
     /// Present only when the child-study funnel mode is enabled; absent runs the flat schedule.
     funnel_builder: Option<FunnelBuilder>,
     recovery_factory: Option<super::research_recovery::RecoveryFactory>,
+    historical_factory: Option<super::research_recovery::RecoveryFactory>,
+    /// The sealed receipt of a schema-1 campaign settled from an earlier boot; the campaign itself is never resumed.
+    historical:
+        Option<crate::autotune::research::lease_inspect::historical::HistoricalSettlementV1>,
+    /// The first thing a historical settlement could not prove, and when to ask again. Status shows it.
+    historical_pending: Option<(u64, String)>,
     settlement_socket: Option<PathBuf>,
     driver: Option<drive::DriverState>,
     #[cfg(feature = "wayland-probe")]
@@ -153,6 +164,9 @@ impl ResearchCoordinator {
             host_factory: None,
             funnel_builder: None,
             recovery_factory: None,
+            historical_factory: None,
+            historical: None,
+            historical_pending: None,
             settlement_socket: None,
             driver: None,
             #[cfg(feature = "wayland-probe")]
@@ -191,6 +205,13 @@ impl ResearchCoordinator {
     }
 
     pub(super) fn prepare_recovery(&mut self, now: u64) -> Option<RecoveryJob> {
+        if self
+            .historical_pending
+            .as_ref()
+            .is_some_and(|(not_before, _)| now < *not_before)
+        {
+            return None;
+        }
         if self.storage_blocker != Some("UnsafeToResume")
             || self.recovery_pending
             || self.recovery_attempted
@@ -219,11 +240,19 @@ impl ResearchCoordinator {
         }
         Some(RecoveryJob {
             dir,
+            historical: self.historical_factory.clone(),
             facts,
             now,
             study_dir: self.study_dir.clone(),
             witnesses: self.recovery_factory.clone(),
         })
+    }
+
+    pub(super) fn set_historical_factory(
+        &mut self,
+        factory: Option<super::research_recovery::RecoveryFactory>,
+    ) {
+        self.historical_factory = factory;
     }
 
     pub(super) fn set_recovery_factory(
@@ -243,6 +272,9 @@ impl ResearchCoordinator {
                     self.terminal_probe_attempted = false;
                 }
             }
+            return;
+        }
+        if self.absorb_historical(&result) {
             return;
         }
         let recovered = match result {
@@ -269,7 +301,9 @@ impl ResearchCoordinator {
                 return;
             }
         };
-        let lease = recovered.lease;
+        let Some(lease) = recovered.lease else {
+            return;
+        };
         let digest = lease.intent_sha256().to_owned();
         self.submitted = true;
         self.storage_blocker = None;

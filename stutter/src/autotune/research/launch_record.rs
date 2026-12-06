@@ -107,6 +107,17 @@ pub fn record_outcome_with_invocation(
 /// Read the durable launch state. An unreadable or inconsistent record is an error, never an
 /// absent one; only a clean `NotFound` means "that phase was never written".
 pub fn read_launch_record(dir: &File, uid: u32) -> anyhow::Result<LaunchRecord> {
+    read_launch_record_of_boot(dir, uid, &crate::telemetry::identity::read_boot_id()?)
+}
+
+/// As `read_launch_record`, but the records must come from the named boot. Only the historical settlement route names a boot
+/// other than the present one, and only to validate what an earlier boot wrote; the present observations it is compared with
+/// are always taken now.
+pub(super) fn read_launch_record_of_boot(
+    dir: &File,
+    uid: u32,
+    boot: &str,
+) -> anyhow::Result<LaunchRecord> {
     let phase = |name: &str| -> anyhow::Result<Option<PhaseRecord>> {
         match read_private(dir, name, uid) {
             Ok(bytes) => {
@@ -136,7 +147,6 @@ pub fn read_launch_record(dir: &File, uid: u32) -> anyhow::Result<LaunchRecord> 
     );
     // Every record must come from this boot: a record from another boot cannot be compared with
     // present unit, process or worker observations.
-    let boot = crate::telemetry::identity::read_boot_id()?;
     anyhow::ensure!(
         [
             prepared.as_ref().map(|r| r.boot_id.as_str()),

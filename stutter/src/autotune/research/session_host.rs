@@ -181,6 +181,42 @@ pub fn build_recovery_witnesses(
     sources: &SessionHostSources,
     intent: &ResearchIntentV1,
 ) -> anyhow::Result<RecoveryWitnesses> {
+    recovery_witnesses_for(sources, intent, intent)
+}
+
+/// The witnesses for a campaign an earlier boot left in flight (Audit 30 section 1). What the old boot recorded is read from its
+/// own records; whether anything it started still exists is asked of the user manager of the present boot and session, never of
+/// the old session, which no longer exists. The manager is authenticated by the same inspection as always, against the present
+/// host: this boot, the active graphical session and the Steam client running now. Without those no witness is built.
+pub fn build_historical_witnesses(
+    sources: &SessionHostSources,
+    intent: &ResearchIntentV1,
+) -> anyhow::Result<RecoveryWitnesses> {
+    let uid = crate::syscall::geteuid();
+    let libraries = discover_steam_libraries(&sources.steamapps, uid)?;
+    let inventory = super::inspect_proton_inventory(
+        &sources.proton_manifest,
+        &sources.steamapps,
+        &libraries,
+        uid,
+    )?;
+    let mut present = intent.clone();
+    present.boot_id = crate::telemetry::identity::read_boot_id()?;
+    present.session_id = super::host::active_wayland_session(uid)?;
+    present.steam_client = inventory
+        .steam_client
+        .filter(|client| client.process.is_some())
+        .ok_or_else(|| {
+            anyhow::anyhow!("no Steam client is running to authenticate the user manager")
+        })?;
+    recovery_witnesses_for(sources, intent, &present)
+}
+
+fn recovery_witnesses_for(
+    sources: &SessionHostSources,
+    intent: &ResearchIntentV1,
+    manager: &ResearchIntentV1,
+) -> anyhow::Result<RecoveryWitnesses> {
     use super::settlement::ProductionSettlementVerifier;
     let uid = crate::syscall::geteuid();
     let study_dir = sources.study_dir.clone();
@@ -194,7 +230,7 @@ pub fn build_recovery_witnesses(
     );
     let mut tree_facts = facts();
     let (unit_state, unit_invocation) =
-        unit_witnesses(intent, &sources.steamapps, &sources.proton_manifest);
+        unit_witnesses(manager, &sources.steamapps, &sources.proton_manifest);
     let (token_socket, restored_socket, claim_socket) = (
         sources.worker_socket.clone(),
         sources.worker_socket.clone(),

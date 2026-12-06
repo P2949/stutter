@@ -38,11 +38,21 @@ impl ResearchCoordinator {
         }
         let (Some(dir), Some(uid)) = (
             self.campaign_dir.clone(),
-            self.facts.as_ref().map(|facts| facts.uid),
+            // A historical campaign is settled without host facts; the controller's own user owns its directory.
+            self.facts
+                .as_ref()
+                .map(|facts| facts.uid)
+                .or_else(|| self.historical.is_some().then(crate::syscall::geteuid)),
         ) else {
             return response("blocked", "BlockedResearchStorage");
         };
-        let kept = match campaign_retire::retire_settled(&dir, uid) {
+        // A campaign settled from an earlier boot retires on its sealed receipt; every other one on its own terminal lease.
+        let retired = match (self.historical.is_some(), self.study_dir.clone()) {
+            (true, Some(study)) => campaign_retire::retire_historical(&dir, &study, uid),
+            (true, None) => return response("blocked", "BlockedResearchStorage"),
+            (false, _) => campaign_retire::retire_settled(&dir, uid),
+        };
+        let kept = match retired {
             Ok(kept) => kept,
             Err(error) => {
                 log::warn!("campaign retirement refused: {error:#}");
@@ -52,6 +62,8 @@ impl ResearchCoordinator {
         // Only after the keep and the release are durable does the in-memory submission state reset.
         self.terminal = None;
         self.terminal_recheck_pending = false;
+        self.historical = None;
+        self.historical_pending = None;
         self.submitted = false;
         self.recovery_attempted = false;
         self.terminal_probe_attempted = false;

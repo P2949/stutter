@@ -87,6 +87,12 @@ impl ResearchCoordinator {
             return response("blocked", "CampaignTerminal");
         }
         if let Some(code) = self.storage_blocker {
+            // A historical campaign that is not yet settled says what is missing, so the fence is never a silent one.
+            if let Some(detail) = self.historical_detail() {
+                return serde_json::json!({ "status": "blocked", "code": code, "detail": detail })
+                    .to_string()
+                    + "\n";
+            }
             return response("blocked", code);
         }
         if let Some(facts) = &self.facts {

@@ -81,12 +81,60 @@ fn settled(dir: &Path, uid: u32) -> anyhow::Result<super::LeaseInspection> {
     Ok(inspection)
 }
 
+/// What a retirement re-proves at the same path before and after the lock, and once more on the kept copy.
+#[derive(PartialEq, Eq)]
+struct Proved {
+    intent_sha256: String,
+    events: u32,
+    final_phase: super::super::ResearchPhase,
+    owner_live: Option<bool>,
+}
+
 /// Retire the settled campaign at `campaign_dir`; returns the name it was kept under. Refuses, changing nothing, unless the lease
 /// is an intact terminal chain with no live owner, nothing in the tree is a link or special file, and no archive of the same
 /// intent exists. The caller must already hold the controller's own facts that no token, claim or restoration is outstanding.
 pub fn retire_settled(campaign_dir: &Path, uid: u32) -> anyhow::Result<String> {
+    retire_with(campaign_dir, uid, &|path| {
+        let found = settled(path, uid)?;
+        Ok(Proved {
+            intent_sha256: found.intent_sha256,
+            events: found.events,
+            final_phase: found.final_phase,
+            owner_live: found.owner_live,
+        })
+    })
+}
+
+/// Retire a campaign a schema-1 earlier boot left in flight, on the strength of its sealed settlement receipt: the receipt must
+/// be the one bound to this exact original chain, and nothing may own the directory. The lease is never rewritten, so it still
+/// reads `launching`; the receipt, kept beside the study's own records, says why that is no longer an obligation.
+pub fn retire_historical(
+    campaign_dir: &Path,
+    study_dir: &Path,
+    uid: u32,
+) -> anyhow::Result<String> {
+    use std::os::unix::fs::MetadataExt as _;
+    retire_with(campaign_dir, uid, &|path| {
+        let lease = File::from(crate::syscall::open_dir_no_symlinks(path)?);
+        let (chain, receipt) = super::historical::verify_receipt(&lease, study_dir, uid)?;
+        let meta = std::fs::symlink_metadata(path)?;
+        anyhow::ensure!(meta.uid() == uid, "foreign campaign directory");
+        Ok(Proved {
+            intent_sha256: receipt.intent_sha256,
+            events: chain.events,
+            final_phase: chain.final_phase,
+            owner_live: super::flock_held(&meta),
+        })
+    })
+}
+
+fn retire_with(
+    campaign_dir: &Path,
+    uid: u32,
+    prove: &dyn Fn(&Path) -> anyhow::Result<Proved>,
+) -> anyhow::Result<String> {
     let (parent, name) = parts(campaign_dir)?;
-    let before = settled(campaign_dir, uid)?;
+    let before = prove(campaign_dir)?;
     anyhow::ensure!(
         before.owner_live == Some(false),
         "RetirementNeedsAnUnownedCampaign"
@@ -111,7 +159,7 @@ pub fn retire_settled(campaign_dir: &Path, uid: u32) -> anyhow::Result<String> {
         named.dev() == locked.dev() && named.ino() == locked.ino(),
         "the campaign path is no longer the directory that was locked"
     );
-    let after = settled(campaign_dir, uid)?;
+    let after = prove(campaign_dir)?;
     anyhow::ensure!(
         after.intent_sha256 == before.intent_sha256
             && after.events == before.events
@@ -132,7 +180,7 @@ pub fn retire_settled(campaign_dir: &Path, uid: u32) -> anyhow::Result<String> {
     crate::syscall::mkdir_private_at(parent_dir.as_fd(), name)?;
     sync_dir(&parent_dir)?;
     let kept_path = parent.join(&kept);
-    let reopened = settled(&kept_path, uid).context("the retired campaign no longer inspects")?;
+    let reopened = prove(&kept_path).context("the retired campaign no longer verifies")?;
     anyhow::ensure!(
         reopened.intent_sha256 == before.intent_sha256 && reopened.events == before.events,
         "the retired campaign is not the one that was settled"

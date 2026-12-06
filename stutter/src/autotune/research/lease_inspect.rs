@@ -225,3 +225,6 @@ mod tests;
 
 #[path = "campaign_retire.rs"]
 pub(crate) mod campaign_retire;
+
+#[path = "historical.rs"]
+pub(crate) mod historical;

@@ -490,6 +490,8 @@ fn deadline_seals_a_waiting_or_paused_campaign_without_a_client_request() {
 
 #[path = "research_control_drive_tests.rs"]
 mod drive_tests;
+#[path = "research_control_historical_tests.rs"]
+mod historical_tests;
 #[path = "research_control_recovery_tests.rs"]
 mod recovery_tests;
 #[path = "research_control_retire_tests.rs"]
