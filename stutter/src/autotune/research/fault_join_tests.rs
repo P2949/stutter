@@ -38,7 +38,13 @@ fn campaign() -> Campaign {
     let planned = crate::autotune::research::child_study::plan(&parent).unwrap();
     let mut child_intent = parent.clone();
     child_intent.child_study_sha256 = Some(planned[0].study_sha256.clone());
-    let child = root.path().join(&planned[0].study_sha256[..16]);
+    let studies = root
+        .path()
+        .join(&parent.digest().unwrap()[..16])
+        .join("studies");
+    std::fs::create_dir_all(&studies).unwrap();
+    private(&studies);
+    let child = studies.join(&planned[0].study_sha256[..16]);
     std::fs::create_dir(&child).unwrap();
     private(&child);
     for name in ["journal", "dispatch"] {

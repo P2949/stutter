@@ -563,6 +563,16 @@ fn campaign_join_verified(
         return Ok(());
     };
     let _ = first;
+    // The campaign's own directory, named by the verified parent digest, owns the child studies it planned.
+    let campaign_studies = study_root
+        .join(
+            parent
+                .digest()
+                .map_err(|_| "FaultEvidenceNotFromTheCampaign")?
+                .get(..16)
+                .ok_or("FaultEvidenceNotFromTheCampaign")?,
+        )
+        .join("studies");
     let folder = std::fs::File::from(
         crate::syscall::open_dir_no_symlinks(&study_root.join(EVIDENCE_DIR))
             .map_err(|_| "FaultEvidenceUnusable")?,
@@ -572,7 +582,7 @@ fn campaign_join_verified(
             .attempt
             .as_ref()
             .ok_or("FaultEvidenceNotFromTheCampaign")?;
-        let child = study_root.join(
+        let child = campaign_studies.join(
             claimed
                 .funnel_study_sha256
                 .get(..16)
