@@ -404,17 +404,28 @@ pub(super) fn record_obligation_outcomes(
         .map(|obligation| {
             let executed = cases.iter().find(|case| case.class == obligation.case_id);
             let outcome = match (executed, obligation.disposition) {
-                (Some(_), _) => "executed",
+                (Some(_), _) => "executed".to_owned(),
                 (None, Disposition::BlockedNoLongAttemptAuthorization) => {
-                    "blocked_no_long_attempt_authorization"
+                    "blocked_no_long_attempt_authorization".to_owned()
                 }
                 (None, Disposition::BlockedNoComparableLongWorkUnit) => {
-                    "blocked_no_comparable_long_work_unit"
+                    "blocked_no_comparable_long_work_unit".to_owned()
                 }
-                (None, Disposition::DeferredBudget) => "deferred_budget",
-                (None, Disposition::FixtureOnly) => "fixture_not_recorded",
-                (None, Disposition::ReuseEligibleStudy) => "no_eligible_study_evidence",
-                (None, Disposition::DedicatedLongSlot) => "dedicated_slot_not_executed",
+                (None, Disposition::DeferredBudget) => "deferred_budget".to_owned(),
+                (None, Disposition::FixtureOnly) => "fixture_not_recorded".to_owned(),
+                (None, Disposition::ReuseEligibleStudy) => "no_eligible_study_evidence".to_owned(),
+                (None, Disposition::DedicatedLongSlot) => {
+                    // The slot's own terminal record says what became of it; none means it never ran.
+                    match super::dedicated_slots::read_record(
+                        campaign,
+                        intent.uid,
+                        &obligation.case_id,
+                    ) {
+                        Ok(Some(record)) => format!("dedicated_slot_{}", record.outcome),
+                        Ok(None) => "dedicated_slot_not_executed".to_owned(),
+                        Err(_) => "dedicated_slot_record_unreadable".to_owned(),
+                    }
+                }
             };
             json!({
                 "case_id": obligation.case_id,

@@ -1,0 +1,167 @@
+use std::os::unix::fs::PermissionsExt;
+
+use super::*;
+
+struct Scripted(Vec<SlotRun>, Vec<String>);
+
+impl SlotBackend for Scripted {
+    fn run(&mut self, case_id: &str, _budget: SlotBudget) -> SlotRun {
+        self.1.push(case_id.to_owned());
+        self.0.remove(0)
+    }
+}
+
+fn intent() -> crate::autotune::research::ResearchIntentV1 {
+    let mut intent = crate::autotune::research::tests::intent();
+    intent.max_attempts = 12;
+    intent.max_attempt_seconds = 600;
+    intent.max_active_seconds = 3_500;
+    intent.max_evidence_bytes = 20 * 1024 * 1024 * 1024;
+    intent.obligation_plan = Some(2);
+    intent
+}
+
+fn campaign() -> (tempfile::TempDir, File) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let file = File::open(dir.path()).unwrap();
+    (dir, file)
+}
+
+const NATIVE: &str = "launch_cancellation_bounded";
+
+fn spent(active: u64) -> Spent {
+    Spent {
+        active_seconds: active,
+        settlement_seconds: 10,
+        evidence_bytes: 1,
+    }
+}
+
+#[test]
+fn a_reserved_slot_runs_once_and_ends_in_one_terminal_record_that_a_second_pass_never_reruns() {
+    let (_dir, campaign) = campaign();
+    let intent = intent();
+    let uid = crate::syscall::geteuid();
+    let mut backend = Scripted(
+        vec![SlotRun::Executed {
+            evidence_sha256: "ab".repeat(32),
+            spent: spent(90),
+        }],
+        vec![],
+    );
+    assert_eq!(
+        settle_pending(&campaign, uid, &intent, &mut backend).unwrap(),
+        Settled::Terminal
+    );
+    assert_eq!(backend.1, [NATIVE]);
+    let record = read_record(&campaign, uid, NATIVE).unwrap().unwrap();
+    assert_eq!(record.outcome, "executed");
+    assert_eq!(record.spent, spent(90));
+    // A restart finds the terminal record and runs nothing again.
+    assert_eq!(
+        settle_pending(&campaign, uid, &intent, &mut backend).unwrap(),
+        Settled::Terminal
+    );
+    assert_eq!(backend.1, [NATIVE]);
+    assert_eq!(replay(&campaign, uid, &intent), None);
+}
+
+#[test]
+fn an_unavailable_backend_blocks_only_its_case_and_spends_nothing() {
+    let (_dir, campaign) = campaign();
+    let intent = intent();
+    let uid = crate::syscall::geteuid();
+    settle_pending(&campaign, uid, &intent, &mut UnavailableBackend).unwrap();
+    let record = read_record(&campaign, uid, NATIVE).unwrap().unwrap();
+    assert_eq!(
+        (record.outcome.as_str(), record.spent),
+        ("blocked", Spent::default())
+    );
+    assert_eq!(record.code, "BlockedNoDedicatedSlotBackend");
+    assert!(
+        read_record(&campaign, uid, "wrong_target_refused")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(replay(&campaign, uid, &intent), None);
+}
+
+#[test]
+fn a_slot_that_spends_beyond_its_reservation_is_recorded_as_failed_with_the_real_spend_and_replay_names_it()
+ {
+    let (_dir, campaign) = campaign();
+    let intent = intent();
+    let uid = crate::syscall::geteuid();
+    let mut backend = Scripted(
+        vec![SlotRun::Executed {
+            evidence_sha256: "ab".repeat(32),
+            spent: spent(601),
+        }],
+        vec![],
+    );
+    settle_pending(&campaign, uid, &intent, &mut backend).unwrap();
+    let record = read_record(&campaign, uid, NATIVE).unwrap().unwrap();
+    assert_eq!(record.outcome, "failed");
+    assert_eq!(record.code, "DedicatedSlotExceededItsReservation");
+    assert_eq!(record.spent.active_seconds, 601);
+    assert_eq!(
+        replay(&campaign, uid, &intent),
+        Some(format!("DedicatedSlotExceeded:{NATIVE}"))
+    );
+}
+
+#[test]
+fn unresolved_ownership_writes_no_terminal_record_and_keeps_the_campaign() {
+    let (_dir, campaign) = campaign();
+    let intent = intent();
+    let uid = crate::syscall::geteuid();
+    let mut backend = Scripted(vec![SlotRun::OwnershipUnresolved { code: "Owned" }], vec![]);
+    assert_eq!(
+        settle_pending(&campaign, uid, &intent, &mut backend).unwrap(),
+        Settled::OwnershipUnresolved("Owned")
+    );
+    assert!(read_record(&campaign, uid, NATIVE).unwrap().is_none());
+}
+
+#[test]
+fn a_plan_without_dedicated_slots_runs_nothing_and_a_foreign_record_fails_replay() {
+    let (_dir, campaign) = campaign();
+    let uid = crate::syscall::geteuid();
+    let mut original = intent();
+    original.obligation_plan = None;
+    let mut backend = Scripted(vec![], vec![]);
+    settle_pending(&campaign, uid, &original, &mut backend).unwrap();
+    assert!(backend.1.is_empty());
+    // A record written for another intent is foreign to this campaign.
+    let intent = intent();
+    settle_pending(&campaign, uid, &intent, &mut UnavailableBackend).unwrap();
+    let mut other = intent.clone();
+    other.build_id += 1;
+    assert_eq!(
+        replay(&campaign, uid, &other),
+        Some(format!("DedicatedSlotRecordForeign:{NATIVE}"))
+    );
+}
+
+#[test]
+fn a_slot_that_ran_and_did_not_hold_is_a_terminal_failure_with_its_spend() {
+    let (_dir, campaign) = campaign();
+    let intent = intent();
+    let uid = crate::syscall::geteuid();
+    let mut backend = Scripted(
+        vec![SlotRun::Failed {
+            code: "LaunchNotCancelledInTime",
+            spent: spent(120),
+        }],
+        vec![],
+    );
+    settle_pending(&campaign, uid, &intent, &mut backend).unwrap();
+    let record = read_record(&campaign, uid, NATIVE).unwrap().unwrap();
+    assert_eq!(
+        (record.outcome.as_str(), record.code.as_str()),
+        ("failed", "LaunchNotCancelledInTime")
+    );
+    assert_eq!(record.spent, spent(120));
+    assert_eq!(replay(&campaign, uid, &intent), None);
+}

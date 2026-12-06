@@ -212,6 +212,14 @@ pub struct FunnelDriver {
     monitor: Option<super::monitor_switch::SharedMonitorSwitch>,
     /// The resident runtime's observed windows of each attempt, shared with it (absent: none kept).
     resident: Option<super::resident_observer::SharedResident>,
+    /// The dedicated obligation slots a version 2 plan reserved, run once after the scientific studies are decided.
+    slots: DedicatedSlots,
+}
+
+struct DedicatedSlots {
+    campaign: std::fs::File,
+    intent: ResearchIntentV1,
+    backend: Box<dyn super::fault_matrix::dedicated_slots::SlotBackend + Send>,
 }
 
 impl FunnelDriver {
@@ -238,6 +246,11 @@ impl FunnelDriver {
             telemetry: None,
             monitor: None,
             resident: None,
+            slots: DedicatedSlots {
+                campaign: campaign.try_clone()?,
+                intent: intent.clone(),
+                backend: Box::new(super::fault_matrix::dedicated_slots::UnavailableBackend),
+            },
         })
     }
 
@@ -288,6 +301,34 @@ impl FunnelDriver {
         &self,
     ) -> Option<super::evidence_archive::SharedJournalArchive> {
         self.executor.attempts.provenance_archive()
+    }
+
+    /// Every scientific study is decided: run the reserved dedicated slots (none for the original plan), each once. A slot whose
+    /// ownership is unresolved keeps the campaign; otherwise every slot is terminal and the campaign is done.
+    fn settle_dedicated_slots(&mut self) -> anyhow::Result<Step> {
+        use super::fault_matrix::dedicated_slots::{Settled, settle_pending};
+        let slots = &mut self.slots;
+        Ok(
+            match settle_pending(
+                &slots.campaign,
+                slots.intent.uid,
+                &slots.intent,
+                slots.backend.as_mut(),
+            )? {
+                Settled::Terminal => Step::Done,
+                Settled::OwnershipUnresolved(code) => Step::OwnershipUnresolved(code),
+            },
+        )
+    }
+
+    #[expect(dead_code, reason = "installed by a qualified dedicated-slot backend")]
+    /// Replace the backend that runs the dedicated slots (tests and a later qualified physical backend).
+    pub fn with_slot_backend(
+        mut self,
+        backend: Box<dyn super::fault_matrix::dedicated_slots::SlotBackend + Send>,
+    ) -> Self {
+        self.slots.backend = backend;
+        self
     }
 
     pub fn telemetry(&self) -> Option<SharedTelemetry> {
@@ -439,7 +480,7 @@ impl FunnelDriver {
                 _ => Step::Halted(code),
             },
             RunnerStep::OwnershipUnresolved(code) => Step::OwnershipUnresolved(code),
-            RunnerStep::Done => Step::Done,
+            RunnerStep::Done => self.settle_dedicated_slots()?,
             // While a study runs, and on the tick that finishes one, the inner driver's step moves
             // the lease. A campaign-level ending from inside a study ends the campaign; the
             // study's own completion (`Done`) is not the campaign's.

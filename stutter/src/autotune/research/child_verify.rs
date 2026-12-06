@@ -451,7 +451,8 @@ pub fn verify_children(
     let present: Vec<String> = children.iter().map(|child| child.study.clone()).collect();
     Ok(ChildrenVerification {
         missing: missing_children(campaign, uid, parent, &present)?,
-        budget_problem: super::campaign_budget::replay(&studies, uid, parent, &counts),
+        budget_problem: super::campaign_budget::replay(&studies, uid, parent, &counts)
+            .or_else(|| super::fault_matrix::dedicated_slots::replay(campaign, uid, parent)),
         children,
     })
 }
