@@ -41,6 +41,7 @@ fn a_restarted_coordinator_retires_only_a_settled_interrupted_attempt_and_blocks
                     outstanding_worker_tokens: Box::new(|| Ok(0)),
                     transactions_restored: Box::new(|| Ok(true)),
                     claim_verifier: Box::new(NoClaims),
+                    worker_history: None,
                 })
             })
         };
@@ -229,6 +230,7 @@ mod funnel_campaign {
                 outstanding_worker_tokens: Box::new(|| Ok(0)),
                 transactions_restored: Box::new(|| Ok(true)),
                 claim_verifier: Box::new(NoClaims),
+                worker_history: None,
             })
         })
     }
@@ -624,6 +626,7 @@ fn a_sealed_integrity_failure_reconstructs_its_abort_after_restart() {
             outstanding_worker_tokens: Box::new(|| Ok(0)),
             transactions_restored: Box::new(|| Ok(true)),
             claim_verifier: Box::new(NoClaims),
+            worker_history: None,
         })
     });
     let mut restarted =

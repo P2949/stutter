@@ -168,3 +168,42 @@ fn a_historical_retirement_stays_bound_to_the_receipt_beside_its_study() {
     write_private(&record, &serde_json::to_vec(&value).unwrap());
     assert!(verify_historical_bindings(&fx.lease_path, &fx.study, fx.uid).is_err());
 }
+
+#[test]
+fn a_weaker_historical_retirement_record_is_refused_until_requalified_never_read_as_less_proof() {
+    use crate::autotune::research::lease_inspect::campaign_retire::{
+        finish_interrupted, retire_historical, verify_historical_bindings,
+    };
+    for strip in ["binding_sha256", "archive_head_sha256", "schema_version"] {
+        let fx = historical();
+        settle_with(&fx, Now::quiet()).unwrap();
+        retire_historical(&fx.lease_path, &fx.study, fx.uid).unwrap();
+        let parent = fx.lease_path.parent().unwrap().to_owned();
+        let record = std::fs::read_dir(&parent)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.to_string_lossy().contains(".retiring-"))
+            .unwrap();
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+        assert_eq!(
+            value["schema_version"], 2,
+            "a new record carries its full proof"
+        );
+        if strip == "schema_version" {
+            value["schema_version"] = 1.into();
+        } else {
+            value.as_object_mut().unwrap().remove(strip);
+        }
+        write_private(&record, &serde_json::to_vec(&value).unwrap());
+        let error = verify_historical_bindings(&fx.lease_path, &fx.study, fx.uid).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("HistoricalRetirementRecordIncomplete"),
+            "{strip}: {error:#}"
+        );
+        assert!(
+            finish_interrupted(&fx.lease_path, fx.uid).is_err(),
+            "{strip}"
+        );
+    }
+}

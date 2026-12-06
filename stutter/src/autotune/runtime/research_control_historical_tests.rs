@@ -86,7 +86,7 @@ fn an_unproved_obligation_keeps_the_fence_names_what_is_missing_and_asks_again_l
 
     // Once the witness answers (the pause has passed), the same campaign settles.
     coordinator.historical_pending = None;
-    coordinator.historical_streak = None;
+    coordinator.historical_transient_looks = 0;
     coordinator.set_historical_factory(Some(Arc::new(|_| Ok(Now::quiet().witnesses()))));
     settle(&mut coordinator, 300);
     assert!(fx.campaign.join(RECEIPT).exists());
@@ -120,63 +120,100 @@ fn a_receipt_that_no_longer_matches_the_chain_refuses_retirement_and_changes_not
 }
 
 #[test]
-fn an_identical_failure_backs_off_finitely_and_is_reported_persistent_and_a_changed_one_starts_over()
- {
+fn transient_failures_share_one_finite_allowance_that_a_changing_failure_cannot_reset() {
     use crate::autotune::runtime::research_recovery::{HistoricalPending, RecoveredCampaign};
     let fx = historical();
     let mut coordinator = coordinator(&fx, Now::quiet());
-    let fail = |text: &str| -> anyhow::Result<RecoveredCampaign> {
-        Err(anyhow::Error::new(HistoricalPending(text.into())))
+    let fail = |text: String| -> anyhow::Result<RecoveredCampaign> {
+        Err(anyhow::Error::new(HistoricalPending {
+            reason: text,
+            persistent: false,
+        }))
     };
-    let mut pauses = Vec::new();
-    for _ in 0..8 {
-        assert!(coordinator.absorb_historical(&fail("the worker is silent")));
-        let (not_before, _) = coordinator.historical_pending.clone().unwrap();
-        pauses.push(not_before);
-    }
-    assert!(
-        coordinator
-            .historical_detail()
-            .unwrap()
-            .contains("persistent after 8")
-    );
-    // The pause never exceeds the ceiling.
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs();
-    assert!(pauses.iter().all(|until| *until <= now + 6 * 3600 + 5));
-    assert!(coordinator.absorb_historical(&fail("another witness is missing")));
+    for look in 1..8 {
+        // A different failure every time still spends the same allowance.
+        assert!(coordinator.absorb_historical(&fail(format!("witness {look} is silent"))));
+        let (not_before, detail) = coordinator.historical_pending.clone().unwrap();
+        assert!(!detail.contains("persistent"), "{detail}");
+        assert!(not_before > now && not_before <= now + 6 * 3600 + 5);
+    }
+    assert!(coordinator.absorb_historical(&fail("yet another witness is silent".into())));
+    let (not_before, detail) = coordinator.historical_pending.clone().unwrap();
+    assert_eq!(not_before, u64::MAX, "no further periodic look");
     assert!(
-        !coordinator
-            .historical_detail()
-            .unwrap()
-            .contains("persistent")
+        detail.contains("persistent after 8 transient attempts"),
+        "{detail}"
     );
+    assert!(coordinator.prepare_recovery(now + 365 * 86_400).is_none());
 }
 
 #[test]
-fn a_contradiction_in_the_records_is_persistent_at_once_and_a_silent_witness_is_not() {
+fn a_typed_contradiction_is_persistent_at_once_and_a_silent_witness_is_not() {
     use crate::autotune::runtime::research_recovery::{HistoricalPending, RecoveredCampaign};
     let fx = historical();
     let mut coordinator = coordinator(&fx, Now::quiet());
-    let fail = |text: &str| -> anyhow::Result<RecoveredCampaign> {
-        Err(anyhow::Error::new(HistoricalPending(text.into())))
+    let fail = |text: &str, persistent: bool| -> anyhow::Result<RecoveredCampaign> {
+        Err(anyhow::Error::new(HistoricalPending {
+            reason: text.into(),
+            persistent,
+        }))
     };
-    assert!(coordinator.absorb_historical(&fail("the worker is silent")));
+    assert!(coordinator.absorb_historical(&fail("the worker is silent", false)));
     assert!(
         !coordinator
             .historical_detail()
             .unwrap()
             .contains("persistent")
     );
-    assert!(coordinator.absorb_historical(&fail(
-        "UnsafeToResume: try 0009 is neither the adopted one nor sealed"
-    )));
+    // The verdict is the settlement's type, not its wording: the same text without it is transient.
+    assert!(coordinator.absorb_historical(&fail("neither the adopted one nor sealed", false)));
     assert!(
-        coordinator
+        !coordinator
             .historical_detail()
             .unwrap()
             .contains("persistent")
     );
+    assert!(coordinator.absorb_historical(&fail("the records disagree", true)));
+    let (not_before, detail) = coordinator.historical_pending.clone().unwrap();
+    assert_eq!(not_before, u64::MAX);
+    assert!(detail.contains("persistent"), "{detail}");
+}
+
+#[test]
+fn after_a_historical_retirement_a_restart_without_its_study_root_or_receipt_admits_nothing() {
+    let fx = historical();
+    let mut coordinator = coordinator(&fx, Now::quiet());
+    settle(&mut coordinator, 200);
+    let retired = send(&mut coordinator, ResearchRequest::Retire {}, 202);
+    assert!(retired.contains("Retired"), "{retired}");
+    drop(coordinator);
+    let submit = |coordinator: &mut ResearchCoordinator| {
+        let (fresh, _) = super::fixture();
+        send(
+            coordinator,
+            ResearchRequest::Submit {
+                intent: Box::new(fresh),
+            },
+            300,
+        )
+    };
+    // The tmpfiles-recreated empty location and an unconfigured study root: the historical record cannot be checked.
+    let mut restarted = ResearchCoordinator::new(Some(fx.lease_path.clone()), None, "Ready");
+    restarted.set_study_dir(None);
+    assert!(submit(&mut restarted).contains("BlockedRetirementUnverified"));
+    // The receipt beside the study is gone: the record no longer verifies, and nothing later clears the refusal.
+    std::fs::rename(fx.campaign.join(RECEIPT), fx.campaign.join("moved-receipt")).unwrap();
+    let mut restarted = ResearchCoordinator::new(Some(fx.lease_path.clone()), None, "Ready");
+    restarted.set_study_dir(Some(fx.study.clone()));
+    restarted.storage_blocker = None;
+    assert!(submit(&mut restarted).contains("BlockedRetirementUnverified"));
+    // With the receipt back, the same restart is admitted past the retirement check.
+    std::fs::rename(fx.campaign.join("moved-receipt"), fx.campaign.join(RECEIPT)).unwrap();
+    let mut restarted = ResearchCoordinator::new(Some(fx.lease_path.clone()), None, "Ready");
+    restarted.set_study_dir(Some(fx.study.clone()));
+    assert!(!submit(&mut restarted).contains("BlockedRetirementUnverified"));
 }

@@ -165,11 +165,72 @@ pub fn unsealed_restored(
     Ok(())
 }
 
-/// Whether the worker's own account shows every transaction an earlier boot caused (those stamped with `boot_id`) ended settled:
-/// the last of its records is `restored` or `voided` and none says a restoration failed. This reads the worker's history by
-/// transaction, not the count of tokens outstanding now; a boot that caused none passes, and the export must be intact.
-pub fn boot_settled(records: &[Value], boot_id: &str) -> Result<(), &'static str> {
+/// The worker-history failures no later look can change: the history the worker wrote is broken, lossy, or shows a transaction
+/// that did not settle. An unavailable, rotating or uncovering export may still change and is not among them.
+pub fn is_irrecoverable(code: &str) -> bool {
+    [
+        "WorkerTransactionChainBroken",
+        "WorkerTransactionExportLossy",
+        "WorkerTransactionEventUnknown",
+        "WorkerTransactionNotRestored",
+        "WorkerTransactionsDoNotMatchReceipts",
+        "WorkerTransactionFromAnotherBoot",
+    ]
+    .contains(&code)
+}
+
+/// What a historical settlement's worker obligation rests on (Audit 32 section 2): an exported history that covers the campaign,
+/// or a frozen intent that never granted the campaign any mutation authority. A missing, rotated-away or partial history proves
+/// neither and is never read as "nothing happened".
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum WorkerHistoryBasis {
+    CompleteHistory,
+    IntentExcludesMutation,
+}
+
+/// The worker evidence a historical settlement actually used, kept in its receipt rather than reduced to a yes.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerHistoryProof {
+    pub basis: WorkerHistoryBasis,
+    /// The first and last record of the export read, and the head it ended at; `None` when there was no export to read.
+    pub first_seq: Option<u64>,
+    pub last_seq: Option<u64>,
+    pub head_hash: Option<String>,
+    /// Every transaction of the original boot, each with an exact settled lifecycle.
+    pub transactions: Vec<String>,
+}
+
+/// Whether the worker's history settles everything the original boot (`boot_id`) could have had it do for a campaign issued at
+/// `issued`. With an export, it must be intact, cover the campaign (it starts at the chain's genesis, or its first retained
+/// record predates the campaign), and every transaction of that boot must be exactly prepared→applied→restored or
+/// prepared→voided, each successful. Without one, only an observation-only intent (no actions) settles the obligation.
+pub fn historical_history(
+    records: &[Value],
+    boot_id: &str,
+    issued: u64,
+    observation_only: bool,
+) -> Result<WorkerHistoryProof, &'static str> {
+    if records.is_empty() {
+        return if observation_only {
+            Ok(WorkerHistoryProof {
+                basis: WorkerHistoryBasis::IntentExcludesMutation,
+                first_seq: None,
+                last_seq: None,
+                head_hash: None,
+                transactions: Vec::new(),
+            })
+        } else {
+            Err("WorkerHistoryUnavailable")
+        };
+    }
     intact(records)?;
+    let first = &records[0];
+    let anchored = first["prev"].as_str() == Some(GENESIS) || seconds(first) < issued;
+    if !anchored && !observation_only {
+        return Err("WorkerHistoryDoesNotCoverTheCampaign");
+    }
     let mut transactions: Vec<&str> = records
         .iter()
         .filter(|record| {
@@ -179,19 +240,39 @@ pub fn boot_settled(records: &[Value], boot_id: &str) -> Result<(), &'static str
         .collect();
     transactions.sort_unstable();
     transactions.dedup();
-    for transaction in transactions {
-        let events: Vec<&str> = records
+    for transaction in &transactions {
+        let own: Vec<&Value> = records
             .iter()
-            .filter(|record| record["transaction"].as_str() == Some(transaction))
+            .filter(|record| record["transaction"].as_str() == Some(*transaction))
+            .collect();
+        let events: Vec<&str> = own
+            .iter()
             .map(|record| record["event"].as_str().unwrap_or(""))
             .collect();
-        if events.contains(&"restore_failed")
-            || !matches!(events.last(), Some(&"restored" | &"voided"))
-        {
-            return Err("WorkerTransactionNotRestored");
+        if events == ["prepared", "voided"] {
+            if own.iter().any(|record| record["success"] != true)
+                || own
+                    .iter()
+                    .any(|record| record["boot_id"] != own[0]["boot_id"])
+            {
+                return Err("WorkerTransactionNotRestored");
+            }
+            continue;
         }
+        lifecycle_is_exact(records, transaction, boot_id, (0, u64::MAX))?;
     }
-    Ok(())
+    let last = records.last().unwrap_or(first);
+    Ok(WorkerHistoryProof {
+        basis: if anchored {
+            WorkerHistoryBasis::CompleteHistory
+        } else {
+            WorkerHistoryBasis::IntentExcludesMutation
+        },
+        first_seq: first["seq"].as_u64(),
+        last_seq: last["seq"].as_u64(),
+        head_hash: last["hash"].as_str().map(str::to_owned),
+        transactions: transactions.into_iter().map(str::to_owned).collect(),
+    })
 }
 
 /// Why the archived worker transactions do not corroborate these receipts, or `Ok`.

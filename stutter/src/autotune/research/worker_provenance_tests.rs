@@ -361,32 +361,62 @@ fn an_attempt_that_never_completed_is_shown_restored_by_the_workers_own_records(
     assert!(unsealed_restored(&tampered, 100, 50).is_err());
 }
 
-/// An earlier boot's transactions are shown settled by the worker's history of them, by boot and transaction, not by a token count.
+/// An earlier boot's worker obligation rests on a history that covers the campaign, or on an intent that never granted mutation
+/// authority (Audit 32 section 2): a missing, partial or unsettled history is never "nothing happened".
 #[test]
-fn an_earlier_boots_transactions_are_settled_only_when_the_workers_history_says_so() {
+fn a_historical_worker_obligation_needs_a_covering_history_or_an_observation_only_intent() {
     let restored = export(|_| {});
-    assert_eq!(boot_settled(restored.records(), "boot-1"), Ok(()));
-    // Another boot's, or none at all, is nothing to settle.
-    assert_eq!(boot_settled(restored.records(), "boot-9"), Ok(()));
-    assert_eq!(boot_settled(&[], "boot-1"), Ok(()));
+    let proof = historical_history(restored.records(), "boot-1", 1_000, false).unwrap();
+    assert_eq!(proof.basis, WorkerHistoryBasis::CompleteHistory);
+    assert_eq!(proof.transactions, ["tx-0", "tx-1"]);
+    assert_eq!((proof.first_seq, proof.last_seq), (Some(1), Some(6)));
+    // A boot that caused nothing is settled by a covering history, with no transaction claimed.
+    let none = historical_history(restored.records(), "boot-9", 1_000, false).unwrap();
+    assert!(none.transactions.is_empty());
+    // A missing export is unknown for a campaign that held mutation authority; only an observation-only intent settles it.
+    assert_eq!(
+        historical_history(&[], "boot-1", 1_000, false),
+        Err("WorkerHistoryUnavailable")
+    );
+    assert_eq!(
+        historical_history(&[], "boot-1", 1_000, true)
+            .unwrap()
+            .basis,
+        WorkerHistoryBasis::IntentExcludesMutation
+    );
+    // A retained suffix that starts after the campaign was issued does not cover it.
+    let suffix = restored.records()[1..].to_vec();
+    assert_eq!(
+        historical_history(&suffix, "boot-1", 1_000, false),
+        Err("WorkerHistoryDoesNotCoverTheCampaign")
+    );
+    // A lifecycle that never restored, failed or was repeated is unsettled whatever the basis.
     let mut applied_only = WorkerExport::default();
     applied_only.push("prepared", "tx-0", ACTION, (100, 50), 1_100);
     applied_only.push("applied", "tx-0", ACTION, (100, 50), 1_101);
-    assert_eq!(
-        boot_settled(applied_only.records(), "boot-1"),
-        Err("WorkerTransactionNotRestored")
-    );
+    for observation_only in [false, true] {
+        assert_eq!(
+            historical_history(applied_only.records(), "boot-1", 1_000, observation_only),
+            Err("WorkerTransactionNotRestored")
+        );
+    }
     let mut failed = WorkerExport::default();
     failed.push("prepared", "tx-0", ACTION, (100, 50), 1_100);
     failed.push("applied", "tx-0", ACTION, (100, 50), 1_101);
     failed.push("restore_failed", "tx-0", ACTION, (100, 50), 1_102);
     failed.push("restored", "tx-0", ACTION, (100, 50), 1_103);
+    assert!(historical_history(failed.records(), "boot-1", 1_000, false).is_err());
+    // Prepared then voided is a settled transaction that never wrote.
+    let mut voided = WorkerExport::default();
+    voided.push("prepared", "tx-0", ACTION, (100, 50), 1_100);
+    voided.push("voided", "tx-0", ACTION, (100, 50), 1_101);
     assert_eq!(
-        boot_settled(failed.records(), "boot-1"),
-        Err("WorkerTransactionNotRestored")
+        historical_history(voided.records(), "boot-1", 1_000, false)
+            .unwrap()
+            .transactions,
+        ["tx-0"]
     );
     let mut tampered = restored.records().to_vec();
     tampered[1]["success"] = json!(false);
-    tampered[1]["event"] = json!("unknown");
-    assert!(boot_settled(&tampered, "boot-1").is_err());
+    assert!(historical_history(&tampered, "boot-1", 1_000, true).is_err());
 }

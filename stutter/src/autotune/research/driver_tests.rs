@@ -635,6 +635,7 @@ fn a_restarted_driver_seals_only_a_provably_settled_interrupted_attempt() {
                     outstanding_worker_tokens: Box::new(|| Ok(0)),
                     transactions_restored: Box::new(|| Ok(true)),
                     claim_verifier: Box::new(NoClaims),
+                    worker_history: None,
                 },
                 now,
             )

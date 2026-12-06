@@ -41,6 +41,8 @@ pub(crate) struct Now {
     pub(crate) process_tree: Option<bool>,
     pub(crate) tokens: Option<usize>,
     restored: Option<bool>,
+    /// The worker history: `None` is an unavailable export, `Some(code)` an unsettled one; the default is a covering history.
+    pub(crate) worker: Result<(), Option<&'static str>>,
 }
 
 impl Now {
@@ -51,6 +53,7 @@ impl Now {
             process_tree: Some(true),
             tokens: Some(0),
             restored: Some(true),
+            worker: Ok(()),
         }
     }
 
@@ -63,6 +66,19 @@ impl Now {
             outstanding_worker_tokens: Box::new(move || self.tokens.ok_or_else(unavailable)),
             transactions_restored: Box::new(move || self.restored.ok_or_else(unavailable)),
             claim_verifier: Box::new(NoClaims),
+            worker_history: Some(Box::new(move || {
+                match self.worker {
+                Ok(()) => Ok(crate::autotune::research::worker_provenance::WorkerHistoryProof {
+                    basis: crate::autotune::research::worker_provenance::WorkerHistoryBasis::CompleteHistory,
+                    first_seq: Some(1),
+                    last_seq: Some(6),
+                    head_hash: Some("ab".repeat(32)),
+                    transactions: Vec::new(),
+                }),
+                Err(None) => Err(anyhow::anyhow!("WorkerHistoryUnavailable")),
+                Err(Some(code)) => Err(anyhow::anyhow!("{code}")),
+            }
+            })),
         }
     }
 }
@@ -143,6 +159,11 @@ fn facts_of(intent: &ResearchIntentV1) -> CampaignFacts {
 const LAUNCHED: [&str; 4] = ["preflight", "prepared", "await_safe_window", "launching"];
 
 fn fixture(boot: &str, record_boot: &str) -> Fixture {
+    fixture_with(boot, record_boot, false)
+}
+
+/// `earlier` first runs and seals one try of the schedule's first slot, with all its own records, before the interrupted one.
+pub(crate) fn fixture_with(boot: &str, record_boot: &str, earlier: bool) -> Fixture {
     let (lease_tmp, study_tmp) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     private(lease_tmp.path());
     private(study_tmp.path());
@@ -182,8 +203,41 @@ fn fixture(boot: &str, record_boot: &str) -> Fixture {
     let schedule = crate::autotune::research::driver::build_schedule(&intent).unwrap();
     let journal_fd = crate::syscall::open_dir_no_symlinks(&campaign.join("journal")).unwrap();
     let mut journal = ResearchJournal::open(journal_fd, uid, schedule).unwrap();
+    if earlier {
+        let first = journal.start().unwrap();
+        arm_try(&campaign, &study, &intent, &first, record_boot);
+        journal
+            .seal(crate::autotune::research::AttemptRecord {
+                slot: first,
+                outcome: crate::autotune::research::AttemptOutcome::Failed {
+                    code: "FixtureFailure".into(),
+                },
+            })
+            .unwrap();
+    }
     let slot = journal.start().unwrap();
     drop(journal);
+    arm_try(&campaign, &study, &intent, &slot, record_boot);
+    Fixture {
+        _lease_tmp: lease_tmp,
+        _study_tmp: study_tmp,
+        lease_path,
+        study,
+        campaign,
+        uid,
+        intent,
+    }
+}
+
+/// One try's complete dispatch records, as the original boot wrote them: context, tickets and claims, launch records.
+fn arm_try(
+    campaign: &Path,
+    study: &Path,
+    intent: &ResearchIntentV1,
+    slot: &crate::autotune::research::AttemptSlot,
+    record_boot: &str,
+) {
+    let (slot, digest) = (slot.clone(), intent.digest().unwrap());
     let dispatch =
         File::from(crate::syscall::open_dir_no_symlinks(&campaign.join("dispatch")).unwrap());
     let spec = ArmSpec {
@@ -193,7 +247,7 @@ fn fixture(boot: &str, record_boot: &str) -> Fixture {
         steamapps: "/steamapps".into(),
         proton_manifest: "/nix/store/x-proton-lab.json".into(),
     };
-    let context = arm_attempt_in_root(&dispatch, &intent, &slot, spec, (100, 120)).unwrap();
+    let context = arm_attempt_in_root(&dispatch, intent, &slot, spec, (100, 120)).unwrap();
     let attempt = campaign.join("dispatch").join(slot.dir_name());
     let unit = launch_unit_name(&digest, slot.index, slot.attempt).unwrap();
     let phase = |boot: &str| {
@@ -228,15 +282,6 @@ fn fixture(boot: &str, record_boot: &str) -> Fixture {
             &attempt.join(format!("used-{ticket}")),
             stutter_core::hash::sha256_hex(&bytes).as_bytes(),
         );
-    }
-    Fixture {
-        _lease_tmp: lease_tmp,
-        _study_tmp: study_tmp,
-        lease_path,
-        study,
-        campaign,
-        uid,
-        intent,
     }
 }
 
@@ -598,3 +643,5 @@ fn a_dispatcher_record_that_is_not_the_frozen_attempts_is_an_error_not_a_settled
 
 #[path = "historical_evidence_tests.rs"]
 mod evidence;
+#[path = "historical_population_tests.rs"]
+mod population;

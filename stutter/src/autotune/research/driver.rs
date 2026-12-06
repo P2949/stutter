@@ -260,6 +260,7 @@ impl Driver {
             mut outstanding_worker_tokens,
             mut transactions_restored,
             claim_verifier,
+            worker_history: _,
         } = witnesses;
         let observations = super::recovery_gather::gather(
             &attempt_dir,

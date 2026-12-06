@@ -239,6 +239,17 @@ fn recovery_witnesses_for(
         intent.boot_id.clone(),
         super::evidence_archive::worker_export_path(sources.worker_socket.as_deref()),
     );
+    // An earlier boot's restoration is read from the worker's own history of its transactions: a history that covers the campaign,
+    // or an intent that never granted it mutation authority. A missing or partial export is unknown, never "nothing happened".
+    let (issued, observation_only) = (intent.issued_unix_seconds, intent.actions.is_empty());
+    let history = move || -> anyhow::Result<super::worker_provenance::WorkerHistoryProof> {
+        let records = super::evidence_archive::export_records(&export_path)
+            .map_err(|code| anyhow::anyhow!("{code}"))?;
+        super::worker_provenance::historical_history(&records, &old_boot, issued, observation_only)
+            .map_err(|code| anyhow::anyhow!("{code}"))
+    };
+    let worker_history: Option<super::recovery_gather::WorkerHistoryWitness> =
+        historical.then(|| Box::new(history.clone()) as _);
     let (token_socket, restored_socket, claim_socket) = (
         sources.worker_socket.clone(),
         sources.worker_socket.clone(),
@@ -267,13 +278,9 @@ fn recovery_witnesses_for(
             if !historical {
                 return Ok(true);
             }
-            // An earlier boot's restoration is read from the worker's own history of its transactions, not inferred from a token count.
-            let records = super::evidence_archive::export_records(&export_path)
-                .map_err(|code| anyhow::anyhow!("{code}"))?;
-            super::worker_provenance::boot_settled(&records, &old_boot)
-                .map(|()| true)
-                .map_err(|code| anyhow::anyhow!("{code}"))
+            history().map(|_| true)
         }),
+        worker_history,
         claim_verifier: Box::new(ProductionSettlementVerifier::new(
             PathBuf::from("/proc"),
             Some(Box::new(move || worker_tokens(&claim_socket))),

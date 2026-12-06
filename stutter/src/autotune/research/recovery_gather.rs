@@ -78,6 +78,9 @@ type UnitInvocationWitness = Box<dyn FnMut(&str) -> anyhow::Result<Option<String
 type TreeWitness = Box<dyn FnMut(&File, &DispatchContextV1) -> anyhow::Result<bool> + Send>;
 type TokenWitness = Box<dyn FnMut() -> anyhow::Result<usize> + Send>;
 type RestoredWitness = Box<dyn FnMut() -> anyhow::Result<bool> + Send>;
+/// The worker history a historical settlement rests on (Audit 32 section 2), with the exact evidence it used.
+pub type WorkerHistoryWitness =
+    Box<dyn FnMut() -> anyhow::Result<super::worker_provenance::WorkerHistoryProof> + Send>;
 
 /// The witnesses a restarted controller needs to retire an interrupted attempt. The process-tree
 /// check sees the reconstructed dispatch context, and the claim verifier settles any consumed
@@ -89,6 +92,8 @@ pub struct RecoveryWitnesses {
     pub outstanding_worker_tokens: TokenWitness,
     pub transactions_restored: RestoredWitness,
     pub claim_verifier: Box<dyn super::driver::ClaimSettlementVerifier>,
+    /// Only the historical route asks it; the normal route settles its own boot from the live worker.
+    pub worker_history: Option<WorkerHistoryWitness>,
 }
 
 /// The completion witness the Steam port consults: the same durable records and independent

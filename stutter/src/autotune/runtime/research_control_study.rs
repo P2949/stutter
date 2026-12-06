@@ -6,18 +6,29 @@ use crate::autotune::research::CampaignFacts;
 
 impl ResearchCoordinator {
     pub(in crate::autotune::runtime) fn set_study_dir(&mut self, path: Option<PathBuf>) {
+        use crate::autotune::research::lease_inspect::campaign_retire;
         self.study_dir = path;
-        // Retirement records can be checked against the receipt beside the study only once the study root is known.
-        if let (Some(study), Some(campaign)) =
-            (self.study_dir.as_deref(), self.campaign_dir.as_deref())
-            && crate::autotune::research::lease_inspect::campaign_retire::verify_historical_bindings(
-                campaign,
-                study,
-                crate::syscall::geteuid(),
-            )
-            .inspect_err(|error| log::warn!("historical retirement is not bound to its receipt: {error:#}"))
-            .is_err()
-        {
+        let uid = crate::syscall::geteuid();
+        // Retirement records are checked against the receipt beside the study once its root is known. Without a root, a historical
+        // record cannot be checked at all, and unchecked is not verified (Audit 32 section 3).
+        let verdict = match (self.study_dir.as_deref(), self.campaign_dir.as_deref()) {
+            (_, None) => Ok(()),
+            (Some(study), Some(campaign)) => {
+                campaign_retire::verify_historical_bindings(campaign, study, uid)
+            }
+            (None, Some(campaign)) => campaign_retire::has_historical_records(campaign, uid)
+                .and_then(|found| {
+                    anyhow::ensure!(
+                        !found,
+                        "no study root to verify the historical retirement against"
+                    );
+                    Ok(())
+                }),
+        };
+        if let Err(error) = verdict {
+            log::warn!("historical retirement is not bound to its receipt: {error:#}");
+            // Sticky: admission stays refused for this controller's life, whatever later clears the storage blocker.
+            self.retirement_blocked = true;
             self.storage_blocker = Some("BlockedRetirementUnverified");
         }
     }

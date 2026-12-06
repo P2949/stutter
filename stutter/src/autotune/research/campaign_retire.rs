@@ -145,11 +145,14 @@ pub fn verify_historical_bindings(
     let (parent, name) = parts(campaign_dir)?;
     let parent_dir = File::from(crate::syscall::open_dir_no_symlinks(parent)?);
     for record in txn::read_all(&parent_dir, parent, name, uid)? {
-        let (txn::Kind::HistoricalReceipt, Some(bound)) =
-            (record.kind, record.binding_sha256.as_ref())
-        else {
+        if record.kind != txn::Kind::HistoricalReceipt {
             continue;
-        };
+        }
+        // `read_all` refuses a historical record without its binding, so none is skipped for lacking one.
+        let bound = record
+            .binding_sha256
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("HistoricalRetirementRecordIncomplete"))?;
         if record.state == txn::State::Abandoned {
             continue;
         }
@@ -163,6 +166,15 @@ pub fn verify_historical_bindings(
         );
     }
     Ok(())
+}
+
+/// Whether any historical retirement record exists for this campaign location; a malformed or incomplete one is an error.
+pub fn has_historical_records(campaign_dir: &Path, uid: u32) -> anyhow::Result<bool> {
+    let (parent, name) = parts(campaign_dir)?;
+    let parent_dir = File::from(crate::syscall::open_dir_no_symlinks(parent)?);
+    Ok(txn::read_all(&parent_dir, parent, name, uid)?
+        .iter()
+        .any(|record| record.kind == txn::Kind::HistoricalReceipt))
 }
 
 pub fn retire_historical(
@@ -322,10 +334,7 @@ fn verify_archive(archive: &Path, uid: u32, record: &txn::Txn) -> anyhow::Result
             let dir = File::from(crate::syscall::open_dir_no_symlinks(archive)?);
             let chain = super::historical::verify_legacy_chain(&dir, uid)?;
             anyhow::ensure!(
-                record
-                    .archive_head_sha256
-                    .as_deref()
-                    .is_none_or(|head| head == chain.chain_head_sha256),
+                record.archive_head_sha256.as_deref() == Some(chain.chain_head_sha256.as_str()),
                 "the retirement archive is not the chain generation that was recorded"
             );
             (chain.intent.digest()?, chain.events)

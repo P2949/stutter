@@ -61,7 +61,7 @@ impl Txn {
         destination: &str,
     ) -> Self {
         Self {
-            schema_version: 1,
+            schema_version: 2,
             kind,
             intent_sha256: proved.0.to_owned(),
             events: proved.1,
@@ -116,8 +116,17 @@ pub(super) fn read_all(
             continue;
         }
         let txn: Txn = serde_json::from_slice(&read_private(parent, file, uid)?)?;
+        // A historical retirement stands on its receipt binding and the archived chain head; a record without both (an earlier,
+        // weaker version) proves neither and is refused until it is requalified, never read as a lesser proof.
         anyhow::ensure!(
-            txn.schema_version == 1
+            txn.kind != Kind::HistoricalReceipt
+                || (txn.schema_version == 2
+                    && txn.binding_sha256.is_some()
+                    && txn.archive_head_sha256.is_some()),
+            "HistoricalRetirementRecordIncomplete: a historical retirement record lacks its full proof"
+        );
+        anyhow::ensure!(
+            matches!(txn.schema_version, 1 | 2)
                 && file == file_name(name, &txn.intent_sha256)
                 && txn.destination == format!("{name}.retired-{}", txn.intent_sha256),
             "a retirement record is malformed or not its own"

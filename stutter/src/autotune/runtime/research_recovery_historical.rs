@@ -5,35 +5,30 @@ use std::{fs::File, os::fd::AsFd};
 use super::{RecoveredCampaign, RecoveryJob};
 use crate::autotune::research::lease_inspect::historical;
 
-/// A historical settlement that could not yet be proved. The campaign stays fenced and the reason names the first thing missing;
-/// the coordinator asks again later, because every witness it needs can become available without anyone touching the campaign.
+/// A historical settlement that could not yet be proved. The campaign stays fenced and the reason names the first thing missing.
+/// `persistent` is the settlement's own typed verdict (Audit 32 section 2): the records contradict themselves or have a shape the
+/// route does not settle, so no later look can change it. Anything else (a locked directory, a silent witness, an unavailable
+/// export) may change without anyone touching the campaign.
 #[derive(Debug)]
-pub(in crate::autotune::runtime) struct HistoricalPending(pub(in crate::autotune::runtime) String);
+pub(in crate::autotune::runtime) struct HistoricalPending {
+    pub(in crate::autotune::runtime) reason: String,
+    pub(in crate::autotune::runtime) persistent: bool,
+}
 
 impl std::fmt::Display for HistoricalPending {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "historical settlement pending: {}", self.0)
+        write!(f, "historical settlement pending: {}", self.reason)
     }
 }
 
 impl std::error::Error for HistoricalPending {}
 
-/// The failures that are the records contradicting themselves, not a witness that has not answered yet: asking again can only give the
-/// same answer, so these are persistent from the first time. Everything else (a locked directory, a missing or silent witness, an
-/// unreadable file) may change without anyone touching the campaign and is retried on the usual schedule.
-const CONTRADICTIONS: [&str; 7] = [
-    "UnknownCampaignHeaderVersion",
-    "neither the adopted one nor sealed",
-    "not its own",
-    "differs from the frozen attempt",
-    "child studies",
-    "neither this ticket",
-    "ticket set is not the frozen one",
-];
-
 impl HistoricalPending {
-    pub(in crate::autotune::runtime) fn is_contradiction(&self) -> bool {
-        CONTRADICTIONS.iter().any(|text| self.0.contains(text))
+    fn of(error: anyhow::Error) -> anyhow::Error {
+        anyhow::Error::new(Self {
+            persistent: historical::is_contradiction(&error),
+            reason: format!("{error:#}"),
+        })
     }
 }
 
@@ -44,8 +39,7 @@ impl RecoveryJob {
         self,
         dir: std::os::fd::OwnedFd,
     ) -> anyhow::Result<RecoveredCampaign> {
-        let pending =
-            |error: anyhow::Error| anyhow::Error::new(HistoricalPending(format!("{error:#}")));
+        let pending = HistoricalPending::of;
         let uid = crate::syscall::geteuid();
         let lease = File::from(dir);
         // Held for the whole settlement: a live owner of this directory would make every observation below stale.

@@ -109,8 +109,11 @@ pub(super) struct ResearchCoordinator {
         Option<crate::autotune::research::lease_inspect::historical::HistoricalSettlementV1>,
     /// The first thing a historical settlement could not prove, and when to ask again. Status shows it.
     historical_pending: Option<(u64, String)>,
-    /// The last historical failure and how many times in a row it repeated unchanged (finite backoff, then reported persistent).
-    historical_streak: Option<(String, u32)>,
+    /// How many transient historical failures this process has already looked past (a finite total, never reset by a change).
+    historical_transient_looks: u32,
+    /// A retirement record that could not be verified at startup or against the study root (Audit 32 section 3). Admission stays
+    /// refused for the life of this controller: no recovery, settlement or other transition clears it.
+    retirement_blocked: bool,
     settlement_socket: Option<PathBuf>,
     /// Replaces the worker socket as the source of the reading a retirement takes afresh (tests only set it).
     retire_tokens: Option<Box<dyn Fn() -> anyhow::Result<usize> + Send>>,
@@ -181,7 +184,8 @@ impl ResearchCoordinator {
             historical_factory: None,
             historical: None,
             historical_pending: None,
-            historical_streak: None,
+            historical_transient_looks: 0,
+            retirement_blocked: retirement_unverified,
             settlement_socket: None,
             retire_tokens: None,
             driver: None,
@@ -398,6 +402,9 @@ impl ResearchCoordinator {
     ) -> String {
         if self.submitted {
             return self.retry_submission_status(intent, peer_uid);
+        }
+        if self.retirement_blocked {
+            return response("blocked", "BlockedRetirementUnverified");
         }
         if let Some(code) = self.storage_blocker {
             return response("blocked", code);

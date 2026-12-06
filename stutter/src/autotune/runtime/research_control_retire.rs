@@ -68,7 +68,7 @@ impl ResearchCoordinator {
         self.terminal_recheck_pending = false;
         self.historical = None;
         self.historical_pending = None;
-        self.historical_streak = None;
+        self.historical_transient_looks = 0;
         self.submitted = false;
         self.recovery_attempted = false;
         self.terminal_probe_attempted = false;
