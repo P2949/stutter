@@ -154,3 +154,29 @@ fn an_identical_failure_backs_off_finitely_and_is_reported_persistent_and_a_chan
             .contains("persistent")
     );
 }
+
+#[test]
+fn a_contradiction_in_the_records_is_persistent_at_once_and_a_silent_witness_is_not() {
+    use crate::autotune::runtime::research_recovery::{HistoricalPending, RecoveredCampaign};
+    let fx = historical();
+    let mut coordinator = coordinator(&fx, Now::quiet());
+    let fail = |text: &str| -> anyhow::Result<RecoveredCampaign> {
+        Err(anyhow::Error::new(HistoricalPending(text.into())))
+    };
+    assert!(coordinator.absorb_historical(&fail("the worker is silent")));
+    assert!(
+        !coordinator
+            .historical_detail()
+            .unwrap()
+            .contains("persistent")
+    );
+    assert!(coordinator.absorb_historical(&fail(
+        "UnsafeToResume: try 0009 is neither the adopted one nor sealed"
+    )));
+    assert!(
+        coordinator
+            .historical_detail()
+            .unwrap()
+            .contains("persistent")
+    );
+}

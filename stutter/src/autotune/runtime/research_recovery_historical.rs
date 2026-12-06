@@ -18,6 +18,25 @@ impl std::fmt::Display for HistoricalPending {
 
 impl std::error::Error for HistoricalPending {}
 
+/// The failures that are the records contradicting themselves, not a witness that has not answered yet: asking again can only give the
+/// same answer, so these are persistent from the first time. Everything else (a locked directory, a missing or silent witness, an
+/// unreadable file) may change without anyone touching the campaign and is retried on the usual schedule.
+const CONTRADICTIONS: [&str; 7] = [
+    "UnknownCampaignHeaderVersion",
+    "neither the adopted one nor sealed",
+    "not its own",
+    "differs from the frozen attempt",
+    "child studies",
+    "neither this ticket",
+    "ticket set is not the frozen one",
+];
+
+impl HistoricalPending {
+    pub(in crate::autotune::runtime) fn is_contradiction(&self) -> bool {
+        CONTRADICTIONS.iter().any(|text| self.0.contains(text))
+    }
+}
+
 impl RecoveryJob {
     /// Settle a schema-1 campaign an earlier boot left in flight, from the records it wrote and the witnesses of now. Nothing is
     /// resumed, replayed, rewritten or deleted; the only write is the sealed receipt beside the study's own records.

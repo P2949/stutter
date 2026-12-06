@@ -20,6 +20,9 @@ impl ResearchCoordinator {
     pub(super) fn absorb_historical(&mut self, result: &anyhow::Result<RecoveredCampaign>) -> bool {
         match result {
             Err(error) if error.downcast_ref::<HistoricalPending>().is_some() => {
+                let contradiction = error
+                    .downcast_ref::<HistoricalPending>()
+                    .is_some_and(HistoricalPending::is_contradiction);
                 let detail = error.to_string();
                 log::warn!("{detail}");
                 self.recovery_attempted = false;
@@ -32,6 +35,12 @@ impl ResearchCoordinator {
                 let streak = match &self.historical_streak {
                     Some((last, count)) if *last == detail => count.saturating_add(1),
                     _ => 1,
+                };
+                // The records contradicting themselves cannot be cured by waiting: persistent now, not after five looks.
+                let streak = if contradiction {
+                    streak.max(PERSISTENT_AFTER)
+                } else {
+                    streak
                 };
                 self.historical_streak = Some((detail.clone(), streak));
                 let pause = (RETRY_AFTER_SECONDS << (streak - 1).min(6)).min(MAX_RETRY_SECONDS);
