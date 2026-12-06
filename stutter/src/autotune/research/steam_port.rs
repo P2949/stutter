@@ -79,7 +79,7 @@ const MAX_GAME_EVIDENCE_BYTES: u64 = 65_536;
 /// Independent evidence that a process of this user is a game: a Windows-style command-line argument
 /// (`*.exe` or a drive path), or a non-zero `SteamGameId`/`SteamAppId` in its environment. A process
 /// that vanished is no evidence; a command line that cannot be read for another reason refuses.
-fn looks_like_foreign_game(process_dir: &Path, uid: u32) -> bool {
+pub(super) fn looks_like_foreign_game(process_dir: &Path, uid: u32) -> bool {
     use std::os::unix::fs::MetadataExt;
     let owned = match std::fs::metadata(process_dir) {
         Ok(metadata) => metadata.uid() == uid,
@@ -124,7 +124,7 @@ fn looks_like_foreign_game(process_dir: &Path, uid: u32) -> bool {
 }
 
 /// Process names (`/proc/<pid>/comm`, at most 15 bytes) whose presence makes the host not free.
-const BUSY_COMMS: [&str; 9] = [
+pub(super) const BUSY_COMMS: [&str; 9] = [
     "steam",
     "steamwebhelper",
     "reaper",

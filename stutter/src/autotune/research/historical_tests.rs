@@ -478,3 +478,119 @@ fn a_receipt_for_another_chain_conflicts_and_is_never_replaced_or_trusted() {
     write_private(&fx.campaign.join(RECEIPT), &forged);
     assert!(verify_receipt(&open(&fx.lease_path), &fx.study, fx.uid).is_err());
 }
+
+struct Seen(crate::autotune::research::native_source::Sighting);
+impl crate::autotune::research::native_source::GameFacts for Seen {
+    fn sight(&mut self) -> anyhow::Result<crate::autotune::research::native_source::Sighting> {
+        Ok(self.0.clone())
+    }
+    fn settings_sha256(&mut self) -> anyhow::Result<String> {
+        Ok("c".repeat(64))
+    }
+    fn now_unix_nanos(&mut self) -> anyhow::Result<u128> {
+        Ok(0)
+    }
+}
+
+/// A `/proc` of the present host holding exactly these processes, each as `(comm)`.
+fn fake_proc(comms: &[&str]) -> tempfile::TempDir {
+    let proc = tempfile::tempdir().unwrap();
+    std::fs::write(proc.path().join("stat"), "cpu 0\nbtime 1000\n").unwrap();
+    for (index, comm) in comms.iter().enumerate() {
+        let dir = proc.path().join((100 + index).to_string());
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("comm"), format!("{comm}\n")).unwrap();
+    }
+    proc
+}
+
+fn settled_tree(
+    fx: &Fixture,
+    proc: &Path,
+    seen: crate::autotune::research::native_source::Sighting,
+) -> anyhow::Result<bool> {
+    let dispatch = open(&fx.campaign.join("dispatch/0000"));
+    let context = read_context(&dispatch, fx.uid)?;
+    historical_process_tree_settled(&dispatch, &context, proc, &mut Seen(seen))
+}
+
+fn dispatcher_record(fx: &Fixture, verb: &str, argument: &str, boot: &str) {
+    let dispatch = open(&fx.campaign.join("dispatch/0000"));
+    let context = read_context(&dispatch, fx.uid).unwrap();
+    write_private(
+        &fx.campaign
+            .join(format!("dispatch/0000/dispatcher-{argument}.json")),
+        &serde_json::to_vec(&serde_json::json!({
+            "schema_version": 1,
+            "ticket_id": context.tickets[argument],
+            "intent_sha256": fx.intent.digest().unwrap(),
+            "attempt_sha256": "a".repeat(64),
+            "verb": verb,
+            "uid": fx.uid,
+            "boot_id": boot,
+            "observed_unix_seconds": 120,
+            "pid": 4242,
+            "start_ticks": 77,
+            "pid_namespace_device": 4,
+            "pid_namespace_inode": 4026531836u64,
+        }))
+        .unwrap(),
+    );
+}
+
+#[test]
+fn the_cross_boot_tree_witness_asks_the_present_host_and_never_the_old_boots_identities() {
+    use crate::autotune::research::native_source::Sighting;
+    let fx = historical();
+    let quiet = fake_proc(&[
+        "systemd",
+        "steam",
+        "steamwebhelper",
+        "a-kernel-worker-thread-name",
+    ]);
+    // The old boot's dispatchers are read for what they were (this campaign's tickets, that boot), not looked up as processes:
+    // their pid and start time are boot-relative and cannot be compared with this boot.
+    dispatcher_record(&fx, "run", "run", OLD_BOOT);
+    dispatcher_record(&fx, "wait_for_exit_and_run", "waitforexitandrun", OLD_BOOT);
+    assert!(settled_tree(&fx, quiet.path(), Sighting::None).unwrap());
+    // A running Steam client, logged in or not, is not a game.
+    // Anything that is a game, Wine or Proton now keeps the tree unsettled, and so does a sighted or ambiguous game.
+    for busy in [
+        "wineserver",
+        "reaper",
+        "pressure-vessel",
+        "Cyberpunk2077.e",
+        "proton",
+        "gamescope",
+    ] {
+        let proc = fake_proc(&["steam", busy]);
+        assert!(
+            !settled_tree(&fx, proc.path(), Sighting::None).unwrap(),
+            "{busy}"
+        );
+    }
+    assert!(!settled_tree(&fx, quiet.path(), Sighting::Multiple).unwrap());
+    // An unlistable host is unknown, never clear.
+    assert!(settled_tree(&fx, Path::new("/definitely/not/proc"), Sighting::None).is_err());
+}
+
+#[test]
+fn a_dispatcher_record_that_is_not_the_frozen_attempts_is_an_error_not_a_settled_tree() {
+    use crate::autotune::research::native_source::Sighting;
+    let quiet = fake_proc(&["systemd"]);
+    // Written by some other boot than the campaign's own.
+    let fx = historical();
+    dispatcher_record(&fx, "run", "run", "some-other-boot");
+    assert!(settled_tree(&fx, quiet.path(), Sighting::None).is_err());
+    // Naming the wrong verb for its ticket.
+    let fx = historical();
+    dispatcher_record(&fx, "wait_for_exit_and_run", "run", OLD_BOOT);
+    assert!(settled_tree(&fx, quiet.path(), Sighting::None).is_err());
+    // Unreadable as a record at all.
+    let fx = historical();
+    write_private(
+        &fx.campaign.join("dispatch/0000/dispatcher-run.json"),
+        b"not json",
+    );
+    assert!(settled_tree(&fx, quiet.path(), Sighting::None).is_err());
+}

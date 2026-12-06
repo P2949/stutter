@@ -100,11 +100,17 @@ fn unit_witnesses(
     steamapps: &Path,
     manifest: &Path,
 ) -> (UnitStateFn, UnitInvocationFn) {
+    unit_witnesses_with(manager_authenticator(intent, steamapps, manifest))
+}
+
+fn unit_witnesses_with(
+    authenticate: impl FnMut() -> anyhow::Result<VerifiedUserManager> + Send + 'static,
+) -> (UnitStateFn, UnitInvocationFn) {
     use std::sync::{Arc, Mutex};
 
     use super::launch_txn::UserManagerPort;
     let port = Arc::new(Mutex::new(DbusUserManagerPort::new(
-        ReauthenticatingBus::new(manager_authenticator(intent, steamapps, manifest)),
+        ReauthenticatingBus::new(authenticate),
     )));
     let state_port = Arc::clone(&port);
     (
@@ -181,41 +187,30 @@ pub fn build_recovery_witnesses(
     sources: &SessionHostSources,
     intent: &ResearchIntentV1,
 ) -> anyhow::Result<RecoveryWitnesses> {
-    recovery_witnesses_for(sources, intent, intent)
+    recovery_witnesses_for(sources, intent, None)
 }
 
 /// The witnesses for a campaign an earlier boot left in flight (Audit 30 section 1). What the old boot recorded is read from its
-/// own records; whether anything it started still exists is asked of the user manager of the present boot and session, never of
-/// the old session, which no longer exists. The manager is authenticated by the same inspection as always, against the present
-/// host: this boot, the active graphical session and the Steam client running now. Without those no witness is built.
+/// own records; whether anything it started still exists is asked only of the present host: the user manager of this boot and
+/// the active graphical session (never the old session, which no longer exists), the study-prefix process domain, the game
+/// observer and the worker. No Steam client has to be logged in, because nothing is launched and nothing is asked of Steam.
 pub fn build_historical_witnesses(
     sources: &SessionHostSources,
     intent: &ResearchIntentV1,
 ) -> anyhow::Result<RecoveryWitnesses> {
     let uid = crate::syscall::geteuid();
-    let libraries = discover_steam_libraries(&sources.steamapps, uid)?;
-    let inventory = super::inspect_proton_inventory(
-        &sources.proton_manifest,
-        &sources.steamapps,
-        &libraries,
-        uid,
-    )?;
     let mut present = intent.clone();
     present.boot_id = crate::telemetry::identity::read_boot_id()?;
     present.session_id = super::host::active_wayland_session(uid)?;
-    present.steam_client = inventory
-        .steam_client
-        .filter(|client| client.process.is_some())
-        .ok_or_else(|| {
-            anyhow::anyhow!("no Steam client is running to authenticate the user manager")
-        })?;
-    recovery_witnesses_for(sources, intent, &present)
+    recovery_witnesses_for(sources, intent, Some(&present))
 }
 
+/// `present` selects the historical variant: the user manager is authenticated against the present boot and session and the
+/// process-tree check compares nothing with the old boot's identities.
 fn recovery_witnesses_for(
     sources: &SessionHostSources,
     intent: &ResearchIntentV1,
-    manager: &ResearchIntentV1,
+    present: Option<&ResearchIntentV1>,
 ) -> anyhow::Result<RecoveryWitnesses> {
     use super::settlement::ProductionSettlementVerifier;
     let uid = crate::syscall::geteuid();
@@ -229,8 +224,17 @@ fn recovery_witnesses_for(
         move |arm| arm_prefix_paths(&study_dir, arm).2,
     );
     let mut tree_facts = facts();
-    let (unit_state, unit_invocation) =
-        unit_witnesses(manager, &sources.steamapps, &sources.proton_manifest);
+    let (unit_state, unit_invocation) = match present {
+        None => unit_witnesses(intent, &sources.steamapps, &sources.proton_manifest),
+        Some(present) => {
+            let present = present.clone();
+            unit_witnesses_with(move || {
+                let session = VerifiedSessionEnvironment::inspect_present(&present)?;
+                VerifiedUserManager::inspect(&session, &present)
+            })
+        }
+    };
+    let historical = present.is_some();
     let (token_socket, restored_socket, claim_socket) = (
         sources.worker_socket.clone(),
         sources.worker_socket.clone(),
@@ -240,7 +244,16 @@ fn recovery_witnesses_for(
         unit_state,
         unit_invocation,
         process_tree_settled: Box::new(move |dir, context| {
-            owned_process_tree_settled(dir, context, Path::new("/proc"), &mut *tree_facts)
+            if historical {
+                super::lease_inspect::historical::historical_process_tree_settled(
+                    dir,
+                    context,
+                    Path::new("/proc"),
+                    &mut *tree_facts,
+                )
+            } else {
+                owned_process_tree_settled(dir, context, Path::new("/proc"), &mut *tree_facts)
+            }
         }),
         outstanding_worker_tokens: Box::new(move || worker_tokens(&token_socket)),
         transactions_restored: Box::new(move || Ok(worker_tokens(&restored_socket)? == 0)),

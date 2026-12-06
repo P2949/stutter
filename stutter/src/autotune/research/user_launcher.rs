@@ -95,6 +95,35 @@ impl VerifiedSessionEnvironment {
         })
     }
 
+    /// The present host's own session, for read-only questions asked of the user manager (a historical settlement's unit lookup).
+    /// Unlike `inspect` it needs no running, logged-in Steam client: the runtime directory is the invoking user's own, verified
+    /// directly, and the manager behind it is still authenticated by its own process identity afterwards. It is never used to launch.
+    pub fn inspect_present(intent: &ResearchIntentV1) -> anyhow::Result<Self> {
+        use std::os::unix::fs::MetadataExt as _;
+        let uid = crate::syscall::geteuid();
+        anyhow::ensure!(uid != 0 && uid == intent.uid, "wrong session owner");
+        anyhow::ensure!(
+            crate::telemetry::identity::read_boot_id()? == intent.boot_id
+                && super::host::active_wayland_session(uid)? == intent.session_id,
+            "graphical session changed"
+        );
+        let runtime = PathBuf::from(format!("/run/user/{uid}"));
+        let dir = std::fs::File::from(crate::syscall::open_dir_no_symlinks(&runtime)?);
+        let meta = dir.metadata()?;
+        anyhow::ensure!(
+            meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0,
+            "the user runtime directory is not private to this user"
+        );
+        Ok(Self {
+            uid,
+            home: PathBuf::new(),
+            runtime,
+            runtime_device: meta.dev(),
+            runtime_inode: meta.ino(),
+            verified_at: std::time::Instant::now(),
+        })
+    }
+
     pub(super) fn runtime_identity(&self) -> (u32, &Path, u64, u64, std::time::Instant) {
         (
             self.uid,

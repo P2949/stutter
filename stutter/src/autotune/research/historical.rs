@@ -465,6 +465,93 @@ pub fn verify_receipt(
     Ok((chain, receipt))
 }
 
+/// Whether any process of the user's that looks like a game, Wine or Proton is running now, by the same names and tests the live
+/// admission uses, except that a Steam client (logged in or not) is not a game. An unreadable `/proc` is unknown, never clear.
+fn host_has_game_now(proc_root: &Path, uid: u32) -> anyhow::Result<bool> {
+    use crate::autotune::research::steam_port::{BUSY_COMMS, looks_like_foreign_game};
+    let mut scanned = 0usize;
+    for entry in std::fs::read_dir(proc_root)? {
+        let name = entry?.file_name();
+        let Some(name) = name
+            .to_str()
+            .filter(|name| name.bytes().all(|byte| byte.is_ascii_digit()))
+        else {
+            continue;
+        };
+        scanned += 1;
+        anyhow::ensure!(scanned <= 65_536, "too many processes to scan");
+        let path = proc_root.join(name);
+        let comm = match std::fs::read(path.join("comm")) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        let comm = String::from_utf8_lossy(&comm);
+        let comm = comm.trim();
+        // A name longer than a user process can set is a kernel thread.
+        if comm.len() > 15 || matches!(comm, "steam" | "steamwebhelper") {
+            continue;
+        }
+        if BUSY_COMMS.contains(&comm) || looks_like_foreign_game(&path, uid) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The process-tree witness for an attempt an earlier boot started. The old boot's dispatcher records are checked for what they
+/// are (this boot's records, bound to the frozen tickets) but their process identities are not compared with anything: they
+/// are boot-relative, so no process of this boot can be them. What can still exist is asked of the present host: no game is
+/// sighted, nothing carries the study prefix, and nothing looks like a game, Wine or Proton. Anything unreadable is an error.
+pub(crate) fn historical_process_tree_settled(
+    dir: &File,
+    context: &crate::autotune::research::dispatch_context::DispatchContextV1,
+    proc_root: &Path,
+    facts: &mut dyn crate::autotune::research::native_source::GameFacts,
+) -> anyhow::Result<bool> {
+    use crate::autotune::research::{
+        dispatch_context::DispatcherStartV1, launch_ticket::SteamVerb, native_source::Sighting,
+    };
+    let uid = context.intent.uid;
+    for verb in [SteamVerb::WaitForExitAndRun, SteamVerb::Run] {
+        let name = format!("dispatcher-{}.json", verb.as_steam_argument());
+        match read_private(dir, &name, uid) {
+            Ok(bytes) => {
+                let record: DispatcherStartV1 = serde_json::from_slice(&bytes)?;
+                anyhow::ensure!(
+                    record.schema_version == 1
+                        && record.verb == verb
+                        && record.uid == uid
+                        && record.boot_id == context.intent.boot_id
+                        && context.tickets.get(verb.as_steam_argument()) == Some(&record.ticket_id),
+                    "a dispatcher record is not the frozen attempt's"
+                );
+            }
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    if facts.sight()? != Sighting::None {
+        return Ok(false);
+    }
+    let window = crate::autotune::research::owned_domain::window_start_unix(dir)?;
+    if !crate::autotune::research::owned_domain::observe_domain(
+        proc_root,
+        uid,
+        &context.spec.study_compat_data,
+        std::process::id(),
+        window,
+    )?
+    .is_clear()
+    {
+        return Ok(false);
+    }
+    Ok(!host_has_game_now(proc_root, uid)?)
+}
+
 #[cfg(test)]
 #[path = "historical_tests.rs"]
 pub(crate) mod tests;
