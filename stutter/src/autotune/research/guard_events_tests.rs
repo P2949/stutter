@@ -108,6 +108,7 @@ fn facts_replayed_from_the_archive_carry_the_foreground_count() {
         event: CpuFreqRecord {
             elapsed_ms: 101_000,
             freq_khz: 4_000_000,
+            timestamp_ns: 101_000_000_000,
             ..Default::default()
         },
     });
@@ -138,10 +139,46 @@ fn facts_replayed_from_the_archive_carry_the_foreground_count() {
         event: CpuFreqRecord {
             elapsed_ms: 100_000,
             freq_khz: 4_000_000,
+            timestamp_ns: 100_000_000_000,
             ..Default::default()
         },
     });
     assert!(guards_over(&reordered_cpu, 1, 100, 110).is_none());
+    // A CPU-frequency event is placed by the kernel's own stamp, not by when userspace handled it: handled late (elapsed far
+    // outside the stretch) it still counts; an event with no kernel stamp has no source time and the signal is lost; a stamp
+    // that steps back is a different clock generation.
+    let mut handled_late = events.clone();
+    for event in &mut handled_late {
+        if let GuardEvent::CpuFreq { event, .. } = event {
+            event.elapsed_ms = 160_000;
+        }
+    }
+    assert_eq!(guards_over(&handled_late, 1, 100, 110), Some(facts.clone()));
+    let mut unstamped = events.clone();
+    for event in &mut unstamped {
+        if let GuardEvent::CpuFreq { event, .. } = event {
+            event.timestamp_ns = 0;
+        }
+    }
+    assert!(guards_over(&unstamped, 1, 100, 110).is_none());
+    let mut outside = events.clone();
+    for event in &mut outside {
+        if let GuardEvent::CpuFreq { event, .. } = event {
+            event.timestamp_ns = 500_000_000_000;
+        }
+    }
+    assert!(guards_over(&outside, 1, 100, 110).is_none());
+    let mut stamp_back = events.clone();
+    stamp_back.push(GuardEvent::CpuFreq {
+        at: 102,
+        event: CpuFreqRecord {
+            elapsed_ms: 102_000,
+            freq_khz: 4_000_000,
+            timestamp_ns: 50_000_000_000,
+            ..Default::default()
+        },
+    });
+    assert!(guards_over(&stamp_back, 1, 100, 110).is_none());
     let mut shifted = super::super::super::action_epochs::fixture_timing(105_000).capture;
     shifted.realtime_ns += 1_000_000_000;
     assert!(guards_over_with_gate_boundaries(&events, 1, 100, 110, &[shifted]).is_none());

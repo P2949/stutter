@@ -132,7 +132,7 @@ pub(super) fn fixture_window(
                 elapsed_ms: elapsed,
                 cpu: 0,
                 freq_khz: 4_000_000,
-                timestamp_ns: 0,
+                timestamp_ns: 1_000_000_000 + elapsed * 1_000_000,
             },
             at,
         );

@@ -146,6 +146,16 @@ impl SourceClockMap {
             && i128::from(span.switch_ns) + self.offset_high + slack
                 < (i128::from(to) + 1) * 1_000_000_000
     }
+
+    /// True only when a kernel-stamped point (`bpf_ktime_get_ns`, the monotonic clock the scheduler spans are on) lies wholly
+    /// inside the range at the least favorable clock bracket. A zero stamp is no source time at all and is never inside.
+    pub(crate) fn monotonic_inside(&self, timestamp_ns: u64, from: u64, to: u64) -> bool {
+        // A kernel stamp has nanosecond precision, so only the measured clock bracket bounds where it falls in wall time;
+        // the caller's own whole-second edge allowance already applies to `from` and `to`.
+        timestamp_ns != 0
+            && i128::from(timestamp_ns) + self.offset_low >= i128::from(from) * 1_000_000_000
+            && i128::from(timestamp_ns) + self.offset_high < i128::from(to) * 1_000_000_000
+    }
 }
 
 #[cfg(test)]

@@ -101,6 +101,7 @@ fn a_twenty_minute_admitted_rate_window_streams_seals_and_replays_without_loss()
             &crate::recorder::CpuFreqRecord {
                 elapsed_ms: interval.elapsed_ms,
                 freq_khz: 3_800_000,
+                timestamp_ns: 1_000_000_000 + interval.elapsed_ms * 1_000_000,
                 ..Default::default()
             },
             at,

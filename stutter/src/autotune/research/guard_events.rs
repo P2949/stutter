@@ -222,14 +222,13 @@ pub(crate) fn guards_over_with_gate_boundaries(
         super::super::action_epochs::SourceClockMap::from_timings(timings.iter().copied())?
             .with_gate_boundaries(boundaries)?;
     let mut window = RollingWindow::new(std::time::Duration::from_secs(24 * 3_600));
-    for event in events.iter().filter(|event| {
-        let source_ms = match event {
-            GuardEvent::Frame { event, .. } => Some(event.elapsed_ms),
-            GuardEvent::Gpu { sample, .. } => Some(sample.elapsed_ms),
-            GuardEvent::CpuFreq { event, .. } => Some(event.elapsed_ms),
-            _ => None,
-        };
-        source_ms.is_some_and(|source_ms| mapping.timestamp_inside(source_ms, from, to))
+    for event in events.iter().filter(|event| match event {
+        GuardEvent::Frame { event, .. } => mapping.timestamp_inside(event.elapsed_ms, from, to),
+        GuardEvent::Gpu { sample, .. } => mapping.timestamp_inside(sample.elapsed_ms, from, to),
+        // The kernel stamped this event when it happened: its own source time, on the clock the scheduler spans are on, never
+        // the userspace handling time `elapsed_ms`, which a delayed read would move into another phase.
+        GuardEvent::CpuFreq { event, .. } => mapping.monotonic_inside(event.timestamp_ns, from, to),
+        _ => false,
     }) {
         match event {
             GuardEvent::Frame { event, .. } => window.push_frame(event.clone()),
@@ -255,11 +254,18 @@ pub(crate) fn guards_over_with_gate_boundaries(
 /// Each producer's elapsed clock must move forward within this attempt. Mixed producer events may be interleaved, and
 /// equal millisecond stamps are valid for sampled sources; a backwards step means the mapped subset is incomplete.
 fn source_sequences_ordered(events: &[GuardEvent]) -> bool {
-    let (mut frames, mut gpu, mut cpu_freq) = (None, None, None);
+    let (mut frames, mut gpu, mut cpu_freq, mut cpu_stamp) = (None, None, None, None);
     for event in events {
         let (previous, current) = match event {
             GuardEvent::Frame { event, .. } => (&mut frames, event.elapsed_ms),
             GuardEvent::Gpu { sample, .. } => (&mut gpu, sample.elapsed_ms),
+            // The kernel stamps of the same events must also move forward: a step back is a different clock generation.
+            GuardEvent::CpuFreq { event, .. }
+                if cpu_stamp
+                    .is_some_and(|prior| event.timestamp_ns != 0 && event.timestamp_ns < prior) =>
+            {
+                return false;
+            }
             GuardEvent::CpuFreq { event, .. } => (&mut cpu_freq, event.elapsed_ms),
             _ => continue,
         };
@@ -267,6 +273,11 @@ fn source_sequences_ordered(events: &[GuardEvent]) -> bool {
             return false;
         }
         *previous = Some(current);
+        if let GuardEvent::CpuFreq { event, .. } = event
+            && event.timestamp_ns != 0
+        {
+            cpu_stamp = Some(event.timestamp_ns);
+        }
     }
     true
 }
