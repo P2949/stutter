@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 
 #[path = "fault_assembly.rs"]
 pub(crate) mod assembly;
+#[path = "fault_plan_v2.rs"]
+mod fault_plan_v2;
 #[path = "fault_records.rs"]
 pub(crate) mod records;
 #[path = "fault_semantics.rs"]
@@ -95,6 +97,7 @@ impl ObligationPlanV1 {
     /// dedicated game slots are non-scientific and therefore never enter the AB/BA study schedule.
     pub fn for_intent(intent: &super::ResearchIntentV1) -> anyhow::Result<Self> {
         let intent_sha256 = intent.digest()?;
+        let v2 = fault_plan_v2::is_v2(intent)?;
         let long_seconds = intent.long_attempt_seconds.map(u64::from).unwrap_or(0);
         let long_authorized = intent.long_attempt_seconds.is_some();
         let comparable_long_unit = intent
@@ -106,11 +109,12 @@ impl ObligationPlanV1 {
         let slot_envelope = long_seconds.checked_add(settlement_per_slot);
         let enough_active = long_authorized
             && slot_envelope
-                .and_then(|seconds| seconds.checked_mul(2))
+                .and_then(|seconds| seconds.checked_mul(2 - u64::from(v2)))
                 .is_some_and(|required| required <= u64::from(intent.max_active_seconds));
         let candidate_long_slots =
             long_authorized && comparable_long_unit && enough_attempts && enough_active;
-        let evidence_slots = 8 + u64::from(candidate_long_slots) * 2;
+        let evidence_slots =
+            8 + u64::from(candidate_long_slots) * (2 - u64::from(v2)) + u64::from(v2);
         let enough_evidence =
             intent.max_evidence_bytes >= OBLIGATION_EVIDENCE_RESERVE_BYTES * evidence_slots;
         let dedicated_disposition = if !long_authorized {
@@ -121,6 +125,11 @@ impl ObligationPlanV1 {
             ObligationDisposition::DeferredBudget
         } else {
             ObligationDisposition::DedicatedLongSlot
+        };
+        let (native_disposition, native_active) = if v2 {
+            fault_plan_v2::native_slot(intent, enough_evidence)
+        } else {
+            (dedicated_disposition, long_seconds)
         };
         let mut obligations = Vec::with_capacity(REQUIRED_CLASSES.len());
         for case_id in REQUIRED_CLASSES {
@@ -143,18 +152,16 @@ impl ObligationPlanV1 {
                         0,
                     ),
                     "launch_cancellation_bounded" => (
-                        "an attested CP-LONG provider and authorized long attempt are available",
-                        "dedicated cancellation slot outside all scientific arms and retries",
-                        dedicated_disposition,
-                        u32::from(
-                            dedicated_disposition == ObligationDisposition::DedicatedLongSlot,
-                        ),
-                        if dedicated_disposition == ObligationDisposition::DedicatedLongSlot {
-                            long_seconds
+                        if v2 {
+                            "an attested authorized native game launch is available"
                         } else {
-                            0
+                            "an attested CP-LONG provider and authorized long attempt are available"
                         },
-                        if dedicated_disposition == ObligationDisposition::DedicatedLongSlot {
+                        "dedicated cancellation slot outside all scientific arms and retries",
+                        native_disposition,
+                        u32::from(native_disposition == ObligationDisposition::DedicatedLongSlot),
+                        native_active,
+                        if native_disposition == ObligationDisposition::DedicatedLongSlot {
                             CANCEL_BOUND_SECONDS
                         } else {
                             0
@@ -244,7 +251,7 @@ impl ObligationPlanV1 {
             });
         }
         let plan = Self {
-            schema: 1,
+            schema: 1 + u32::from(v2),
             intent_sha256,
             boot_id: intent.boot_id.clone(),
             reserved_attempts: obligations.iter().map(|one| one.reserved_attempts).sum(),

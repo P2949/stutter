@@ -519,12 +519,21 @@ pub struct ResearchIntentV1 {
     /// that what a long session must have played can be checked offline. Requires `long_attempt_seconds`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub long_work_unit: Option<long_session::LongWorkUnit>,
+    /// The version of the G6 obligation plan a new admission froze. Absent means the original plan (`ObligationPlanV1::for_intent`),
+    /// whose serialization and digests are unchanged; `Some(2)` separates the dedicated native launch cancellation (which needs an
+    /// authorized native launch but no scene) from the isolated focus interruption. Any other value refuses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub obligation_plan: Option<u32>,
 }
 
 impl ResearchIntentV1 {
     /// Validate the closed contract. This alone never grants execution authority.
     pub fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(self.schema_version == 1, "unsupported intent schema");
+        anyhow::ensure!(
+            self.obligation_plan.is_none_or(|version| version == 2),
+            "unknown fault obligation plan version"
+        );
         // The arms to initialize are distinct authorized tools; an initialization child runs exactly them.
         anyhow::ensure!(
             self.prefix_init_arms

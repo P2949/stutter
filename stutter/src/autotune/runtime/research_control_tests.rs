@@ -170,6 +170,7 @@ fn fixture() -> (crate::autotune::research::ResearchIntentV1, CampaignFacts) {
         compile_case: None,
         native_values: Vec::new(),
         long_work_unit: None,
+        obligation_plan: None,
         treatment: None,
     };
     let facts = CampaignFacts {
