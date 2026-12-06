@@ -86,7 +86,8 @@ pub(super) fn load_window(
         )
         .ok()
     };
-    let events = serde_json::from_value(read(guard_events::FILE)?["events"].clone()).ok()?;
+    // Through the one decoder: a chunk's source references resolve against its own table, never around it.
+    let events = guard_events::decode_events(&read(guard_events::FILE)?)?;
     let epochs = serde_json::from_value(read(WINDOWS_FILE)?["epochs"].clone()).ok()?;
     Some((events, epochs))
 }
@@ -169,12 +170,15 @@ impl DriverStudyAttempts {
 
     fn stream_batch(&self, studies: &File, dir: &File, batch: &LiveBatch) -> anyhow::Result<()> {
         let name = live_name(batch.window, batch.sequence);
+        // The same encoding as the sealed chunk: a batch carries the descriptors its events name, under the same stable ids.
+        let (events, sources) = guard_events::encode_events(&batch.events);
         let bytes = serde_json::to_vec(&serde_json::json!({
             "attempt": batch.attempt,
             "pid": batch.target.pid,
             "start_ticks": batch.target.start_ticks,
             "from": batch.from,
-            "events": batch.events,
+            "events": events,
+            "sources": sources,
         }))?;
         let files = vec![(name, bytes)];
         super::super::campaign_budget::ensure_room(studies, dir, &self.parent, &files)?;

@@ -49,7 +49,7 @@ fn observed_competing(
         .into_iter()
         .flatten()
         .filter(|entry| entry["attempt"].as_u64() == Some(u64::from(attempt)))
-        .filter_map(|entry| serde_json::from_value::<Vec<GuardEvent>>(entry["events"].clone()).ok())
+        .filter_map(guard_events::decode_events)
         .flatten()
         .collect();
     let (from, to) = (evidence.loaded.start_unix, evidence.loaded.end_unix);

@@ -35,6 +35,51 @@ pub struct SourceOrigin {
     pub lost_before: u64,
 }
 
+/// What a source states once per boot, clock domain, epoch, generation and calibration (Audit 32 section 5): an attempt's evidence
+/// keeps one table of these and each event names its entry by a stable id, instead of repeating the whole origin per event.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceDescriptor {
+    pub boot_id: String,
+    pub clock: OriginClock,
+    pub epoch: u64,
+    pub generation: u64,
+    pub uncertainty_ns: u64,
+    pub acquired: bool,
+}
+
+impl SourceDescriptor {
+    pub fn of(origin: &SourceOrigin) -> Self {
+        Self {
+            boot_id: origin.boot_id.clone(),
+            clock: origin.clock,
+            epoch: origin.epoch,
+            generation: origin.generation,
+            uncertainty_ns: origin.uncertainty_ns,
+            acquired: origin.acquired,
+        }
+    }
+
+    /// The stable id: a digest of the descriptor itself, so the same source is named the same in every batch and chunk, and an
+    /// edited descriptor no longer answers to its id.
+    pub fn id(&self) -> String {
+        let digest = stutter_core::hash::sha256_hex(&serde_json::to_vec(self).unwrap_or_default());
+        digest[..16].to_owned()
+    }
+
+    pub fn origin(&self, lost_before: u64) -> SourceOrigin {
+        SourceOrigin {
+            boot_id: self.boot_id.clone(),
+            clock: self.clock,
+            epoch: self.epoch,
+            generation: self.generation,
+            uncertainty_ns: self.uncertainty_ns,
+            acquired: self.acquired,
+            lost_before,
+        }
+    }
+}
+
 fn sound(origin: &SourceOrigin) -> bool {
     !origin.boot_id.is_empty()
         && origin.clock != OriginClock::Unknown

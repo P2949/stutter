@@ -1393,3 +1393,16 @@ The persistent/transient split is typed: `historical::Contradiction`, assigned a
 - a foreign started record.
 
 Still not implemented: a physical backend (a real native launch through `StudyExecutor` with launch fence, fault and independent settlement). It needs an eligible commissioning, and production keeps `UnavailableBackend`, so every dedicated case is truthfully blocked. Spend is still each backend's own account, bounded by its reservation; a slot's actual timing is not yet joined from its own journal.
+
+§5 compact source origin: `guard_events::{encode_events,decode_events}` is now the single codec for guard events, used by:
+- the study record (`record`/`events_of`);
+- sealed chunks (`load_window` no longer bypasses it);
+- live batches (`stream_batch`);
+- `pressure_binding`;
+- `diagnosis_campaign`.
+
+An event's origin is written as `src` (a stable id: the first 16 hex characters of the sha256 of its `SourceDescriptor`), plus `src_lost` when the source dropped events. The descriptor (boot, clock, epoch, generation, calibration bound, acquired) is stated once in the document's `sources` table, so a batch and a chunk name the same source by the same id. Decoding refuses a dangling reference, a descriptor that does not answer to its id, an unused descriptor, and a loss count without a source. The earlier format (no table) decodes unchanged. Measured with 20 minutes at 144 frames per second: at most 30 bytes per event over the origin-less encoding, against roughly twice the size inline.
+
+Not done, deliberately: the live producers still attach no origin, and origin-less events still place guard facts. Making them descriptive-only now would void every physical attempt's guard facts, because no frame or GPU source in the monitor→observer path measures an acquisition bracket yet. That needs `ClockBracket`/`MonitorClockAnchor` carried with each monitor batch into `resident_observer`, which is the next §5 step. No calibration is claimed.
+
+NixosConf integration `42b00d3` (local `git+file` pin of `2db546f0`, executable `7b6d6058…`): `./scripts/validate fast` and `affected` pass (receipt `affected.json`).

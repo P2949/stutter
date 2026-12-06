@@ -113,7 +113,7 @@ impl Archived {
         let events = find(guard_events::FILE)?;
         Ok(Self {
             truncated: events["truncated"] != false,
-            events: serde_json::from_value(events["events"].clone()).map_err(|_| UNOBSERVED)?,
+            events: guard_events::decode_events(&events).ok_or(UNOBSERVED)?,
             histogram: serde_json::from_value(window["histogram"].clone())
                 .map_err(|_| UNOBSERVED)?,
             window,

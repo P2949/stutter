@@ -287,17 +287,96 @@ fn source_sequences_ordered(events: &[GuardEvent]) -> bool {
 }
 
 /// The events document of finished windows, one entry per attempt.
+/// The authoritative encoding of a run of events (Audit 32 section 5): an event's origin becomes a reference (`src`, plus `lost`
+/// when the source dropped events before it) into one `sources` table of descriptors, each stated once. Events with no origin
+/// are written exactly as before. Every writer of events (sealed chunks, live batches, the study record) uses this.
+pub fn encode_events(events: &[GuardEvent]) -> (Value, Value) {
+    let mut sources = serde_json::Map::new();
+    let encoded = events
+        .iter()
+        .map(|event| {
+            let mut value = serde_json::to_value(event).unwrap_or(Value::Null);
+            if let Some(object) = value.as_object_mut()
+                && let Some(origin) = object
+                    .remove("origin")
+                    .and_then(|raw| serde_json::from_value::<origin::SourceOrigin>(raw).ok())
+            {
+                let descriptor = origin::SourceDescriptor::of(&origin);
+                let id = descriptor.id();
+                object.insert("src".into(), Value::String(id.clone()));
+                if origin.lost_before != 0 {
+                    object.insert("src_lost".into(), origin.lost_before.into());
+                }
+                sources
+                    .entry(id)
+                    .or_insert_with(|| serde_json::to_value(&descriptor).unwrap_or(Value::Null));
+            }
+            value
+        })
+        .collect();
+    (Value::Array(encoded), Value::Object(sources))
+}
+
+/// Decode what `encode_events` wrote, from a document holding `events` and, when any event names a source, `sources`. A reference
+/// with no descriptor, a descriptor that does not answer to its id, or a descriptor no event uses is not this encoding: `None`.
+/// A document of the earlier format (no table, no references) decodes as before.
+pub fn decode_events(doc: &Value) -> Option<Vec<GuardEvent>> {
+    let empty = serde_json::Map::new();
+    let sources = match doc.get("sources") {
+        None => &empty,
+        Some(table) => table.as_object()?,
+    };
+    let mut descriptors = std::collections::BTreeMap::new();
+    for (id, raw) in sources {
+        let descriptor: origin::SourceDescriptor = serde_json::from_value(raw.clone()).ok()?;
+        if descriptor.id() != *id {
+            return None;
+        }
+        descriptors.insert(id.clone(), descriptor);
+    }
+    let mut used = BTreeSet::new();
+    let mut out = Vec::new();
+    for raw in doc.get("events")?.as_array()? {
+        let mut value = raw.clone();
+        let object = value.as_object_mut()?;
+        let lost = match object.remove("src_lost") {
+            None => 0,
+            Some(lost) => lost.as_u64().filter(|lost| *lost != 0)?,
+        };
+        match object.remove("src") {
+            Some(id) => {
+                let id = id.as_str()?;
+                let descriptor = descriptors.get(id)?;
+                used.insert(id.to_owned());
+                object.insert(
+                    "origin".into(),
+                    serde_json::to_value(descriptor.origin(lost)).ok()?,
+                );
+            }
+            None if lost != 0 => return None,
+            None => {}
+        }
+        out.push(serde_json::from_value(value).ok()?);
+    }
+    (used.len() == descriptors.len()).then_some(out)
+}
+
 pub fn record(windows: &[super::AttemptResident]) -> Value {
     Value::Array(
         windows
             .iter()
             .map(|window| {
-                serde_json::json!({
+                let (events, sources) = encode_events(&window.guard_events);
+                let mut entry = serde_json::json!({
                     "attempt": window.attempt,
                     "pid": window.target.pid, "start_ticks": window.target.start_ticks,
                     "truncated": window.guard_events_truncated,
-                    "events": window.guard_events,
-                })
+                    "events": events,
+                });
+                if sources.as_object().is_some_and(|table| !table.is_empty()) {
+                    entry["sources"] = sources;
+                }
+                entry
             })
             .collect(),
     )
@@ -312,7 +391,7 @@ fn events_of(doc: &[Value], process: &AttemptProcess) -> Option<Vec<GuardEvent>>
     if entry["truncated"] == true {
         return None;
     }
-    serde_json::from_value(entry["events"].clone()).ok()
+    decode_events(entry)
 }
 
 /// Whether every window of the sealed latency `record` carries exactly the guard facts its attempt's archived events give
