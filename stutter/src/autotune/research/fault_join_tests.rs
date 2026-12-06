@@ -294,3 +294,67 @@ fn the_receipt_root_and_the_original_campaign_root_are_distinct_and_neither_stan
         Err("FaultEvidenceUnusable")
     );
 }
+
+/// The production path from the receipt to the join, live and then indexed: the receipt and its raw evidence are copied by
+/// `evidence_index::record`, read back through `judged`, and joined again to the child study that stayed at the original root.
+#[test]
+fn the_join_holds_live_and_through_the_evidence_index_and_the_indexed_root_is_not_the_original() {
+    use super::super::newest_record::Newest;
+    let mut real = campaign();
+    let binding = CampaignBinding::of(&real.parent).unwrap();
+    real.receipt.campaign = Some(binding.clone());
+    let uid = crate::syscall::geteuid();
+    let digest = real.parent.digest().unwrap();
+    let campaign_path = real.root.path().join(&digest[..16]);
+    let write = |path: &Path, bytes: &[u8]| {
+        std::fs::write(path, bytes).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    write(
+        &campaign_path.join("intent.json"),
+        &serde_json::to_vec(&real.parent).unwrap(),
+    );
+    write(
+        &real
+            .root
+            .path()
+            .join(format!("{}1.json", binding.file_prefix())),
+        &serde_json::to_vec(&real.receipt).unwrap(),
+    );
+    let read = |root: &Path| match read_latest(root, &binding) {
+        Newest::Found(receipt) => receipt,
+        _ => panic!("no receipt at {root:?}"),
+    };
+    let join = |receipt: &FaultMatrixReceipt, at: &Path| {
+        campaign_join_verified(
+            receipt,
+            Roots {
+                receipt: at,
+                original: real.root.path(),
+            },
+            &real.parent,
+        )
+    };
+    // Live: the receipt and the planned child studies are under the same root.
+    let live = evidence_index::judged(real.root.path(), &digest, uid, 10, None).unwrap();
+    assert_eq!(live.root, real.root.path());
+    assert_eq!(join(&read(&live.root), &live.root), Ok(()));
+    // Indexed: the copies live under the campaign; the child studies stay where the campaign made them.
+    let campaign = File::open(&campaign_path).unwrap();
+    evidence_index::record(real.root.path(), &campaign, uid, 20, None).unwrap();
+    let indexed = evidence_index::judged(real.root.path(), &digest, uid, 99, None).unwrap();
+    assert_ne!(indexed.root, real.root.path());
+    assert_eq!(join(&read(&indexed.root), &indexed.root), Ok(()));
+    // The indexed root alone, standing in for the original, joins nothing.
+    assert_eq!(
+        campaign_join_verified(
+            &read(&indexed.root),
+            Roots {
+                receipt: &indexed.root,
+                original: &indexed.root
+            },
+            &real.parent
+        ),
+        Err("FaultEvidenceNotFromTheCampaign")
+    );
+}
