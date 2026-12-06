@@ -135,7 +135,15 @@ pub(super) fn destructive_fixtures_are_kept_and_the_matrix_stays_unattested(
     let intent: crate::autotune::research::ResearchIntentV1 =
         serde_json::from_slice(&std::fs::read(campaign.join("intent.json")).unwrap()).unwrap();
     assert_eq!(
-        fault_matrix::gate_status(root.path(), &binary, 1_002, &intent),
+        fault_matrix::gate_status(
+            crate::autotune::research::fault_matrix::Roots {
+                receipt: root.path(),
+                original: root.path()
+            },
+            &binary,
+            1_002,
+            &intent
+        ),
         Err("NoFaultMatrixReceipt")
     );
     // Every frozen obligation has exactly one terminal outcome beside the plan: the destructive classes executed from their fixtures,

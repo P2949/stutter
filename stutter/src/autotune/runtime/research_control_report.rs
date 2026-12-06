@@ -287,8 +287,14 @@ impl ResearchCoordinator {
                             // same binary from another campaign, and every physical launch-bound case is joined again to this campaign's own
                             // planned child study.
                             let campaign = intent.as_ref().ok_or("NoFaultMatrixReceipt")?;
+                            // The receipt is read where it lives now (live or indexed); the planned child studies are read from the
+                            // configured study root, never from the receipt's own root.
+                            let original = self.study_dir.as_deref().ok_or("NoFaultMatrixReceipt")?;
                             crate::autotune::research::fault_matrix::gate_status(
-                                &judged.root,
+                                crate::autotune::research::fault_matrix::Roots {
+                                    receipt: &judged.root,
+                                    original,
+                                },
                                 &own,
                                 judged.now_unix,
                                 campaign,

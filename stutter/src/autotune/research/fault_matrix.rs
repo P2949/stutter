@@ -553,6 +553,15 @@ pub fn artifacts_verified(receipt: &FaultMatrixReceipt, study: &Path) -> Result<
     Ok(())
 }
 
+/// The two directories a G6 verification reads. The receipt and its evidence live under `receipt` (the global study root while the
+/// campaign runs, its `indexed` copy afterwards); the campaign's planned child studies stay where the campaign created them, under
+/// `original`, the configured study root. They are different places after indexing and must never be assumed equal.
+#[derive(Clone, Copy)]
+pub struct Roots<'a> {
+    pub receipt: &'a Path,
+    pub original: &'a Path,
+}
+
 /// The final verifier's own repetition of the original join. For every physical, passing, launch-bound case the raw record is read
 /// back (its bytes were already hashed by `artifacts_verified`) and its account of the attempt it came from is joined again, from
 /// the campaign's own frozen intent, to the child study that campaign planned: that study's private intent, immutable schedule,
@@ -560,7 +569,7 @@ pub fn artifacts_verified(receipt: &FaultMatrixReceipt, study: &Path) -> Result<
 /// plausibly are not their own provenance.
 fn campaign_join_verified(
     receipt: &FaultMatrixReceipt,
-    study_root: &Path,
+    roots: Roots<'_>,
     parent: &super::ResearchIntentV1,
 ) -> Result<(), &'static str> {
     let launch_bound = |case: &&FaultCase| {
@@ -573,7 +582,8 @@ fn campaign_join_verified(
     };
     let _ = first;
     // The campaign's own directory, named by the verified parent digest, owns the child studies it planned.
-    let campaign_studies = study_root
+    let campaign_studies = roots
+        .original
         .join(
             parent
                 .digest()
@@ -583,7 +593,7 @@ fn campaign_join_verified(
         )
         .join("studies");
     let folder = std::fs::File::from(
-        crate::syscall::open_dir_no_symlinks(&study_root.join(EVIDENCE_DIR))
+        crate::syscall::open_dir_no_symlinks(&roots.receipt.join(EVIDENCE_DIR))
             .map_err(|_| "FaultEvidenceUnusable")?,
     );
     for case in receipt.cases.iter().filter(launch_bound) {
@@ -623,13 +633,19 @@ fn campaign_join_verified(
 /// G6's status from the study directory: `Ok` when the newest receipt attests, otherwise the typed
 /// reason (`NoFaultMatrixReceipt` when there is none).
 pub fn gate_status(
-    study: &Path,
+    roots: Roots<'_>,
     own_binary_sha256: &str,
     now: u64,
     parent: &super::ResearchIntentV1,
 ) -> Result<(), &'static str> {
     let campaign = CampaignBinding::of(parent).map_err(|_| "NoFaultMatrixReceipt")?;
-    status_of(study, own_binary_sha256, now, &campaign, Some(parent))
+    status_of(
+        roots.receipt,
+        own_binary_sha256,
+        now,
+        &campaign,
+        Some((roots.original, parent)),
+    )
 }
 
 /// The selection and structural checks without the campaign join, for tests whose records are not from a real campaign.
@@ -648,7 +664,7 @@ fn status_of(
     own_binary_sha256: &str,
     now: u64,
     campaign: &CampaignBinding,
-    join: Option<&super::ResearchIntentV1>,
+    join: Option<(&Path, &super::ResearchIntentV1)>,
 ) -> Result<(), &'static str> {
     use super::newest_record::Newest;
     match read_latest(study, campaign) {
@@ -657,8 +673,15 @@ fn status_of(
         Newest::Found(receipt) => {
             attested(&receipt, own_binary_sha256, now, campaign)?;
             artifacts_verified(&receipt, study)?;
-            if let Some(parent) = join {
-                campaign_join_verified(&receipt, study, parent)?;
+            if let Some((original, parent)) = join {
+                campaign_join_verified(
+                    &receipt,
+                    Roots {
+                        receipt: study,
+                        original,
+                    },
+                    parent,
+                )?;
             }
             Ok(())
         }

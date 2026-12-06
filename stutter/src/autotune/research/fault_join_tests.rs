@@ -149,7 +149,14 @@ impl Campaign {
     }
 
     fn join(&self) -> Result<(), &'static str> {
-        campaign_join_verified(&self.receipt, self.root.path(), &self.parent)
+        campaign_join_verified(
+            &self.receipt,
+            Roots {
+                receipt: self.root.path(),
+                original: self.root.path(),
+            },
+            &self.parent,
+        )
     }
 }
 
@@ -196,7 +203,14 @@ fn a_prior_campaigns_or_incomplete_study_never_joins_this_campaign() {
     let mut prior = real.parent.clone();
     prior.boot_id = "00000000-0000-0000-0000-0000000000ff".into();
     assert_eq!(
-        campaign_join_verified(&real.receipt, real.root.path(), &prior),
+        campaign_join_verified(
+            &real.receipt,
+            Roots {
+                receipt: real.root.path(),
+                original: real.root.path(),
+            },
+            &prior,
+        ),
         Err("FaultEvidenceNotFromTheCampaign")
     );
     // A missing source: the child study's launch request, or the whole child study, is gone.
@@ -243,5 +257,40 @@ fn a_restarted_assembly_must_agree_exactly_with_the_first_settled_obligation_out
     assert_eq!(
         std::fs::read(dir.path().join(assembly::OUTCOMES_FILE)).unwrap(),
         before
+    );
+}
+
+#[test]
+fn the_receipt_root_and_the_original_campaign_root_are_distinct_and_neither_stands_in_for_the_other()
+ {
+    let real = campaign();
+    // The indexed copy: the evidence folder lives under another root, the planned child studies stay where the campaign made them.
+    let indexed = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(
+        indexed.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    let from = real.root.path().join(EVIDENCE_DIR);
+    let to = indexed.path().join(EVIDENCE_DIR);
+    std::fs::create_dir(&to).unwrap();
+    for entry in std::fs::read_dir(&from).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+    }
+    let join = |receipt: &std::path::Path, original: &std::path::Path| {
+        campaign_join_verified(&real.receipt, Roots { receipt, original }, &real.parent)
+    };
+    assert_eq!(join(indexed.path(), real.root.path()), Ok(()));
+    // The indexed root holds no child studies, so using it as the original root cannot join.
+    assert_eq!(
+        join(indexed.path(), indexed.path()),
+        Err("FaultEvidenceNotFromTheCampaign")
+    );
+    // And a root that holds the studies but not the evidence is no receipt root.
+    let empty = tempfile::tempdir().unwrap();
+    assert_eq!(
+        join(empty.path(), real.root.path()),
+        Err("FaultEvidenceUnusable")
     );
 }

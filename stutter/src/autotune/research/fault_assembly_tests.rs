@@ -345,7 +345,10 @@ mod tests {
         assert!(!assemble_from_campaign(root.path(), &campaign, &binary, now + 4).unwrap());
         assert!(
             crate::autotune::research::fault_matrix::gate_status(
-                root.path(),
+                crate::autotune::research::fault_matrix::Roots {
+                    receipt: root.path(),
+                    original: root.path()
+                },
                 &binary,
                 now + 4,
                 &intent
