@@ -182,7 +182,7 @@ fn the_assembled_receipt_is_checked_then_written_and_gate_g6_reads_it_back() {
     let receipt = assemble(&dir, &me, &bound(), NOW, fixtures, physical).unwrap();
     assert_eq!(receipt.cases.len(), REQUIRED_CLASSES.len());
     assert_eq!(
-        crate::autotune::research::fault_matrix::gate_status(&dir, &me, NOW, &bound()),
+        crate::autotune::research::fault_matrix::gate_status_structure(&dir, &me, NOW, &bound()),
         Ok(())
     );
 }
@@ -198,7 +198,7 @@ fn a_matrix_that_would_not_attest_writes_nothing() {
     let fixtures = produce(&dir, &me, NOW, pass).unwrap();
     assert!(assemble(&dir, &me, &bound(), NOW, fixtures, physical[1..].to_vec()).is_err());
     assert_eq!(
-        crate::autotune::research::fault_matrix::gate_status(&dir, &me, NOW, &bound()),
+        crate::autotune::research::fault_matrix::gate_status_structure(&dir, &me, NOW, &bound()),
         Err("NoFaultMatrixReceipt")
     );
 }

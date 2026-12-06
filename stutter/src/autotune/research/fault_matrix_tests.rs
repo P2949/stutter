@@ -268,7 +268,7 @@ fn the_gate_reads_the_newest_receipt_and_without_one_says_so() {
     use std::os::unix::fs::PermissionsExt;
     let study = tempfile::tempdir().unwrap();
     assert_eq!(
-        gate_status(study.path(), &me(), NOW, &bound()),
+        gate_status_structure(study.path(), &me(), NOW, &bound()),
         Err("NoFaultMatrixReceipt")
     );
     let write = |name: &str, receipt: &FaultMatrixReceipt| {
@@ -281,20 +281,23 @@ fn the_gate_reads_the_newest_receipt_and_without_one_says_so() {
     };
     let own = |n: u32| format!("{}{n}.json", bound().file_prefix());
     write(&own(1), &complete());
-    assert_eq!(gate_status(study.path(), &me(), NOW, &bound()), Ok(()));
+    assert_eq!(
+        gate_status_structure(study.path(), &me(), NOW, &bound()),
+        Ok(())
+    );
     // A newer receipt withdraws it when it no longer attests.
     let mut newer = complete();
     newer.captured_unix = NOW - 10;
     newer.cases[0].mode = Mode::Fixture;
     write(&own(2), &newer);
     assert_eq!(
-        gate_status(study.path(), &me(), NOW, &bound()),
+        gate_status_structure(study.path(), &me(), NOW, &bound()),
         Err("FaultClassOnlyFixtureTested")
     );
     // A present file that is not a receipt is corrupt evidence: it is named, never skipped for an older pass.
     std::fs::write(study.path().join(own(3)), b"{").unwrap();
     assert_eq!(
-        gate_status(study.path(), &me(), NOW, &bound()),
+        gate_status_structure(study.path(), &me(), NOW, &bound()),
         Err("FaultMatrixInvalid")
     );
 }
@@ -431,19 +434,22 @@ fn another_campaigns_or_an_unbound_receipt_for_the_same_binary_never_fills_this_
     put("fault-matrix-1.json".into(), &legacy);
     put(format!("{}2.json", other.file_prefix()), &complete());
     assert_eq!(
-        gate_status(study.path(), &me(), NOW, &bound()),
+        gate_status_structure(study.path(), &me(), NOW, &bound()),
         Err("NoFaultMatrixReceipt"),
         "no receipt of this campaign exists, whatever else is beside the study"
     );
     // A foreign file placed under this campaign's own name still names the other campaign.
     put(format!("{}3.json", bound().file_prefix()), &foreign);
     assert_eq!(
-        gate_status(study.path(), &me(), NOW, &bound()),
+        gate_status_structure(study.path(), &me(), NOW, &bound()),
         Err("FaultMatrixForAnotherCampaign")
     );
     // Its own receipt, once present and newer, is the one that stands.
     let mut mine = complete();
     mine.captured_unix = NOW - 10;
     put(format!("{}4.json", bound().file_prefix()), &mine);
-    assert_eq!(gate_status(study.path(), &me(), NOW, &bound()), Ok(()));
+    assert_eq!(
+        gate_status_structure(study.path(), &me(), NOW, &bound()),
+        Ok(())
+    );
 }

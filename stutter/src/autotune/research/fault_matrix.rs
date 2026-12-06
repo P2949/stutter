@@ -544,13 +544,92 @@ pub fn artifacts_verified(receipt: &FaultMatrixReceipt, study: &Path) -> Result<
     Ok(())
 }
 
+/// The final verifier's own repetition of the original join. For every physical, passing, launch-bound case the raw record is read
+/// back (its bytes were already hashed by `artifacts_verified`) and its account of the attempt it came from is joined again, from
+/// the campaign's own frozen intent, to the child study that campaign planned: that study's private intent, immutable schedule,
+/// durable launch request and journal outcome, and the exact `AttemptRef` the receipt claims. Bytes that hash correctly and read
+/// plausibly are not their own provenance.
+fn campaign_join_verified(
+    receipt: &FaultMatrixReceipt,
+    study_root: &Path,
+    parent: &super::ResearchIntentV1,
+) -> Result<(), &'static str> {
+    let launch_bound = |case: &&FaultCase| {
+        case.mode == Mode::Physical
+            && case.outcome == Outcome::Passed
+            && assembly::is_launch_bound(&case.class)
+    };
+    let Some(first) = receipt.cases.iter().find(launch_bound) else {
+        return Ok(());
+    };
+    let _ = first;
+    let folder = std::fs::File::from(
+        crate::syscall::open_dir_no_symlinks(&study_root.join(EVIDENCE_DIR))
+            .map_err(|_| "FaultEvidenceUnusable")?,
+    );
+    for case in receipt.cases.iter().filter(launch_bound) {
+        let claimed = case
+            .attempt
+            .as_ref()
+            .ok_or("FaultEvidenceNotFromTheCampaign")?;
+        let child = study_root.join(
+            claimed
+                .funnel_study_sha256
+                .get(..16)
+                .ok_or("FaultEvidenceNotFromTheCampaign")?,
+        );
+        let file = crate::syscall::openat_nofollow(
+            std::os::fd::AsFd::as_fd(&folder),
+            &format!("{}.json", case.evidence_sha256),
+        )
+        .map_err(|_| "FaultEvidenceUnusable")?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(
+            &mut std::io::Read::take(file, MAX_EVIDENCE_BYTES + 1),
+            &mut bytes,
+        )
+        .map_err(|_| "FaultEvidenceUnusable")?;
+        let record: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(|_| "FaultEvidenceUnusable")?;
+        let probe = child.join("probe");
+        if assembly::attempt_ref(&probe, &record["detail"], parent).as_ref() != Some(claimed)
+            || !assembly::launch_binding_in(&child, &case.class, &record["detail"])
+        {
+            return Err("FaultEvidenceNotFromTheCampaign");
+        }
+    }
+    Ok(())
+}
+
 /// G6's status from the study directory: `Ok` when the newest receipt attests, otherwise the typed
 /// reason (`NoFaultMatrixReceipt` when there is none).
 pub fn gate_status(
     study: &Path,
     own_binary_sha256: &str,
     now: u64,
+    parent: &super::ResearchIntentV1,
+) -> Result<(), &'static str> {
+    let campaign = CampaignBinding::of(parent).map_err(|_| "NoFaultMatrixReceipt")?;
+    status_of(study, own_binary_sha256, now, &campaign, Some(parent))
+}
+
+/// The selection and structural checks without the campaign join, for tests whose records are not from a real campaign.
+#[cfg(test)]
+pub(super) fn gate_status_structure(
+    study: &Path,
+    own_binary_sha256: &str,
+    now: u64,
     campaign: &CampaignBinding,
+) -> Result<(), &'static str> {
+    status_of(study, own_binary_sha256, now, campaign, None)
+}
+
+fn status_of(
+    study: &Path,
+    own_binary_sha256: &str,
+    now: u64,
+    campaign: &CampaignBinding,
+    join: Option<&super::ResearchIntentV1>,
 ) -> Result<(), &'static str> {
     use super::newest_record::Newest;
     match read_latest(study, campaign) {
@@ -558,7 +637,11 @@ pub fn gate_status(
         Newest::Invalid => Err("FaultMatrixInvalid"),
         Newest::Found(receipt) => {
             attested(&receipt, own_binary_sha256, now, campaign)?;
-            artifacts_verified(&receipt, study)
+            artifacts_verified(&receipt, study)?;
+            if let Some(parent) = join {
+                campaign_join_verified(&receipt, study, parent)?;
+            }
+            Ok(())
         }
     }
 }
@@ -572,3 +655,7 @@ pub(crate) mod evidence_index;
 #[cfg(test)]
 #[path = "fault_matrix_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "fault_join_tests.rs"]
+mod join_tests;

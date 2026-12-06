@@ -276,8 +276,6 @@ mod tests {
         let campaign = root.path().join(&intent.digest().unwrap()[..16]);
         let study = campaign.join("studies/one");
         let binary = "ab".repeat(32);
-        let binding =
-            crate::autotune::research::fault_matrix::CampaignBinding::of(&intent).unwrap();
         std::fs::create_dir_all(&study).unwrap();
         std::fs::set_permissions(&campaign, std::fs::Permissions::from_mode(0o700)).unwrap();
         private_intent(&campaign, &intent);
@@ -320,22 +318,32 @@ mod tests {
                 root.path(),
                 &binary,
                 now + 4,
-                &binding
+                &intent
             )
             .is_err()
         );
         // Another binary's records count for nothing.
         let other = tempfile::tempdir().unwrap();
         std::fs::set_permissions(other.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert!(!assemble_from_campaign(other.path(), &campaign, &binary, now).unwrap());
+        // Assembling the same campaign again from a root that holds different evidence, or for another binary, disagrees with the
+        // obligation outcomes the first assembly settled: that is a refusal, never a rewrite and never a matrix.
+        for (target, other_binary, at) in [
+            (other.path(), binary.clone(), now),
+            (root.path(), "cd".repeat(32), now + 1),
+        ] {
+            let error = assemble_from_campaign(target, &campaign, &other_binary, at)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("ObligationOutcomesConflictWithTheFirstSettlement"),
+                "{error}"
+            );
+        }
         assert!(
-            !assemble_from_campaign(root.path(), &campaign, &"cd".repeat(32), now + 1).unwrap()
-        );
-        assert!(
-            other
+            !other
                 .path()
                 .join(format!("{NOTE_PREFIX}{now}.json"))
-                .is_file()
+                .exists()
         );
     }
 }

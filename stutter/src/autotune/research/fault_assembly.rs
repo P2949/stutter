@@ -57,22 +57,30 @@ fn files_in(dir: &Path) -> Vec<std::path::PathBuf> {
     files
 }
 
+const LAUNCH_BOUND: [&str; 4] = [
+    "launch_cancellation_bounded",
+    "focus_interruption_cancels_and_restores",
+    "unresolved_launch_retains_ownership",
+    "worker_denial_restores_without_write",
+];
+
+pub(super) fn is_launch_bound(class: &str) -> bool {
+    LAUNCH_BOUND.contains(&class)
+}
+
 /// A cancellation or unresolved-launch record is tied back to the private intent, immutable schedule, and durable launch
 /// request that actually exist in its study directory. Its fields alone are not accepted as their own provenance.
 fn launch_binding_matches(path: &Path, class: &str, detail: &Value) -> bool {
-    if ![
-        "launch_cancellation_bounded",
-        "focus_interruption_cancels_and_restores",
-        "unresolved_launch_retains_ownership",
-        "worker_denial_restores_without_write",
-    ]
-    .contains(&class)
-    {
+    path.parent()
+        .is_some_and(|study| launch_binding_in(study, class, detail))
+}
+
+/// The same join from the study directory itself, so the final verification can repeat it from the evidence it reads back rather
+/// than trust that assembly did.
+pub(super) fn launch_binding_in(study_path: &Path, class: &str, detail: &Value) -> bool {
+    if !is_launch_bound(class) {
         return true;
     }
-    let Some(study_path) = path.parent() else {
-        return false;
-    };
     let Ok(study) = crate::syscall::open_dir_no_symlinks(study_path) else {
         return false;
     };
@@ -246,7 +254,7 @@ fn with_worker_history(class: &str, mut record: Value, dir: Option<&Path>) -> Va
 /// The attempt a benign record was observed in, only when the study it sits in is one of this campaign's own: its intent is a derivation
 /// of the campaign's frozen intent (same user, boot, session, build, source, policy and window), and its study is one the campaign's
 /// plan names. A record from any other campaign's tree, or one whose `planned` names another study, has none.
-fn attempt_ref(
+pub(super) fn attempt_ref(
     path: &Path,
     detail: &Value,
     parent: &crate::autotune::research::ResearchIntentV1,
@@ -366,7 +374,7 @@ fn passing(
 /// The terminal outcome of every frozen obligation, written once in the campaign directory: executed with the evidence that shows it, or the
 /// typed reason it was not (blocked, deferred, never recorded). The first record stands: a later assembly cannot rewrite what an
 /// earlier one settled.
-fn record_obligation_outcomes(
+pub(super) fn record_obligation_outcomes(
     campaign: &File,
     intent: &crate::autotune::research::ResearchIntentV1,
     binding: &super::CampaignBinding,
@@ -409,16 +417,24 @@ fn record_obligation_outcomes(
         "obligation_plan_sha256": binding.obligation_plan_sha256,
         "obligations": obligations,
     });
-    match write_new(
-        campaign,
-        OUTCOMES_FILE,
-        &serde_json::to_vec_pretty(&record)?,
-    ) {
+    let bytes = serde_json::to_vec_pretty(&record)?;
+    match write_new(campaign, OUTCOMES_FILE, &bytes) {
         Err(error)
             if error
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) =>
         {
+            // The first record stands, and only an exact agreement with it is accepted: an earlier settlement that differs in
+            // any obligation, evidence digest, binary or binding is a conflict, never silently kept as if it were this one.
+            let existing = crate::autotune::research::report_store::read_private(
+                campaign,
+                OUTCOMES_FILE,
+                crate::syscall::geteuid(),
+            )?;
+            anyhow::ensure!(
+                existing == bytes,
+                "ObligationOutcomesConflictWithTheFirstSettlement"
+            );
             Ok(())
         }
         other => other,
