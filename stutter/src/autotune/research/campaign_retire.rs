@@ -97,6 +97,8 @@ struct Proved {
     owner_live: Option<bool>,
     /// The receipt digest a historical retirement stands on.
     binding: Option<String>,
+    /// The head of the historical chain that was retired.
+    head: Option<String>,
 }
 
 /// Retire the settled campaign at `campaign_dir`; returns the name it was kept under. Refuses, changing nothing, unless the lease
@@ -112,6 +114,7 @@ pub fn retire_settled(campaign_dir: &Path, uid: u32) -> anyhow::Result<String> {
             final_phase: found.final_phase,
             owner_live: found.owner_live,
             binding: None,
+            head: None,
         })
     })
 }
@@ -143,6 +146,7 @@ pub fn retire_historical(
             final_phase: chain.final_phase,
             owner_live: super::flock_held(&meta),
             binding: Some(binding),
+            head: Some(chain.chain_head_sha256.clone()),
         })
     })
 }
@@ -196,6 +200,7 @@ fn retire_with(
         &kept,
     );
     record.binding_sha256 = before.binding.clone();
+    record.archive_head_sha256 = before.head.clone();
     begin_or_retry(&parent_dir, parent, name, uid, &record)?;
     crate::syscall::rename_noreplace_at(parent_dir.as_fd(), name, &kept).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
@@ -244,7 +249,8 @@ fn begin_or_retry(
                     && old.dir_device == record.dir_device
                     && old.dir_inode == record.dir_inode
                     && old.destination == record.destination
-                    && old.binding_sha256 == record.binding_sha256,
+                    && old.binding_sha256 == record.binding_sha256
+                    && old.archive_head_sha256 == record.archive_head_sha256,
                 "RetirementRecordNotRetryable"
             );
             record.clone().mark(parent_dir, name, txn::State::Prepared)
@@ -277,6 +283,13 @@ fn verify_archive(archive: &Path, uid: u32, record: &txn::Txn) -> anyhow::Result
         txn::Kind::HistoricalReceipt => {
             let dir = File::from(crate::syscall::open_dir_no_symlinks(archive)?);
             let chain = super::historical::verify_legacy_chain(&dir, uid)?;
+            anyhow::ensure!(
+                record
+                    .archive_head_sha256
+                    .as_deref()
+                    .is_none_or(|head| head == chain.chain_head_sha256),
+                "the retirement archive is not the chain generation that was recorded"
+            );
             (chain.intent.digest()?, chain.events)
         }
     };

@@ -113,3 +113,31 @@ fn a_try_that_is_neither_the_adopted_one_nor_sealed_is_not_spoken_for() {
             .any(|(name, _)| name.ends_with(RECEIPT))
     );
 }
+
+#[test]
+fn an_interrupted_historical_retirement_finishes_only_for_the_chain_generation_it_recorded() {
+    use crate::autotune::research::lease_inspect::campaign_retire::{
+        finish_interrupted, retire_historical,
+    };
+    let fx = historical();
+    settle_with(&fx, Now::quiet()).unwrap();
+    retire_historical(&fx.lease_path, &fx.study, fx.uid).unwrap();
+    let parent = fx.lease_path.parent().unwrap().to_owned();
+    let record = std::fs::read_dir(&parent)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.to_string_lossy().contains(".retiring-"))
+        .unwrap();
+    let original = std::fs::read(&record).unwrap();
+    let mut value: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    assert!(value["archive_head_sha256"].is_string());
+    // A crash left it prepared: the same record finishes, a record for another chain generation does not.
+    value["state"] = "prepared".into();
+    write_private(&record, &serde_json::to_vec(&value).unwrap());
+    // (The record is replaced atomically by the module; here the test rewrites its bytes in place.)
+    assert!(finish_interrupted(&fx.lease_path, fx.uid).unwrap());
+    value["state"] = "prepared".into();
+    value["archive_head_sha256"] = "0".repeat(64).into();
+    write_private(&record, &serde_json::to_vec(&value).unwrap());
+    assert!(finish_interrupted(&fx.lease_path, fx.uid).is_err());
+}

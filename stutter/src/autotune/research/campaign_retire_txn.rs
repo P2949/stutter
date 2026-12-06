@@ -44,6 +44,9 @@ pub(super) struct Txn {
     /// The stronger evidence this retirement stands on (a historical receipt's digest), when there is one; a retry must match it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binding_sha256: Option<String>,
+    /// The exact lease chain (its head digest) of a historical campaign that left; the archive must still be that chain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_head_sha256: Option<String>,
 }
 
 pub(super) fn file_name(name: &str, digest: &str) -> String {
@@ -67,6 +70,7 @@ impl Txn {
             destination: destination.to_owned(),
             state: State::Prepared,
             binding_sha256: None,
+            archive_head_sha256: None,
         }
     }
 
