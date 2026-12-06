@@ -165,3 +165,63 @@ fn a_slot_that_ran_and_did_not_hold_is_a_terminal_failure_with_its_spend() {
     assert_eq!(record.spent, spent(120));
     assert_eq!(replay(&campaign, uid, &intent), None);
 }
+
+fn forged(dir: &tempfile::TempDir, record: &SlotRecordV1) {
+    let slots = dir.path().join(DIR);
+    std::fs::create_dir_all(&slots).unwrap();
+    let path = slots.join(format!("{}.json", record.case_id));
+    std::fs::write(&path, serde_json::to_vec(record).unwrap()).unwrap();
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+}
+
+#[test]
+fn replay_refuses_a_record_whose_outcome_contradicts_what_it_claims_and_any_unknown_file() {
+    let uid = crate::syscall::geteuid();
+    let intent = intent();
+    let base = SlotRecordV1 {
+        record: RECORD.into(),
+        case_id: NATIVE.into(),
+        intent_sha256: intent.digest().unwrap(),
+        outcome: "executed".into(),
+        code: String::new(),
+        evidence_sha256: Some("ab".repeat(32)),
+        spent: spent(90),
+    };
+    type Edit = fn(&mut SlotRecordV1);
+    let edits: [(&str, Edit); 6] = [
+        ("blocked but spent", |r| {
+            r.outcome = "blocked".into();
+            r.code = "X".into();
+            r.evidence_sha256 = None;
+        }),
+        ("executed without evidence", |r| r.evidence_sha256 = None),
+        ("executed with a failure code", |r| r.code = "Failed".into()),
+        ("executed with a malformed digest", |r| {
+            r.evidence_sha256 = Some("zz".into())
+        }),
+        ("failed with evidence", |r| {
+            r.outcome = "failed".into();
+            r.code = "X".into();
+        }),
+        ("an unknown outcome", |r| r.outcome = "passed".into()),
+    ];
+    for (what, edit) in edits {
+        let (dir, campaign) = campaign();
+        let mut record = base.clone();
+        edit(&mut record);
+        forged(&dir, &record);
+        assert_eq!(
+            replay(&campaign, uid, &intent),
+            Some(format!("DedicatedSlotOutcomeInconsistent:{NATIVE}")),
+            "{what}"
+        );
+    }
+    // A file that is no reserved slot's record is neither ignored nor tolerated.
+    let (dir, campaign) = campaign();
+    settle_pending(&campaign, uid, &intent, &mut UnavailableBackend).unwrap();
+    std::fs::write(dir.path().join(DIR).join("extra.json"), b"{}").unwrap();
+    assert_eq!(
+        replay(&campaign, uid, &intent),
+        Some("DedicatedSlotRecordUnexpected:extra.json".to_owned())
+    );
+}

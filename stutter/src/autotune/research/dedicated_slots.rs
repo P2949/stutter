@@ -190,6 +190,51 @@ pub fn settle_pending(
     Ok(Settled::Terminal)
 }
 
+/// A terminal record says only what its outcome allows: a blocked slot started nothing (no spend, no evidence), an executed one
+/// left exactly its evidence and no failure code, a failed one left a code and no evidence. Anything else is a forged account.
+fn outcome_consistent(record: &SlotRecordV1) -> bool {
+    let digest = |text: &str| text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit());
+    match record.outcome.as_str() {
+        "blocked" => {
+            record.spent == Spent::default()
+                && record.evidence_sha256.is_none()
+                && !record.code.is_empty()
+        }
+        "executed" => {
+            record.code.is_empty() && record.evidence_sha256.as_deref().is_some_and(digest)
+        }
+        "failed" => record.evidence_sha256.is_none() && !record.code.is_empty(),
+        _ => false,
+    }
+}
+
+/// Nothing but the reserved slots' own records may be in the directory: an unknown file is neither ignored nor a record.
+fn unexpected_entries(campaign: &File, plan: &ObligationPlanV1) -> anyhow::Result<Option<String>> {
+    let dir = match crate::syscall::openat_dir_nofollow(campaign.as_fd(), DIR) {
+        Ok(dir) => File::from(dir),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let allowed: std::collections::BTreeSet<String> = plan
+        .obligations
+        .iter()
+        .filter(|slot| slot.disposition == ObligationDisposition::DedicatedLongSlot)
+        .map(|slot| format!("{}.json", slot.case_id))
+        .collect();
+    for (seen, entry) in std::fs::read_dir(format!(
+        "/proc/self/fd/{}",
+        std::os::fd::AsRawFd::as_raw_fd(&dir)
+    ))?
+    .enumerate()
+    {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if seen >= 64 || !allowed.contains(&name) {
+            return Ok(Some(format!("DedicatedSlotRecordUnexpected:{name}")));
+        }
+    }
+    Ok(None)
+}
+
 /// Replay of what the dedicated slots spent against what the plan reserved for them: every record belongs to this intent and a
 /// reserved slot, and none spent beyond its own reservation. A reserved slot with no record is not a problem here (it is simply not
 /// yet run); reservation is never counted as expenditure.
@@ -215,8 +260,14 @@ pub fn replay(
             if !fits(&record.spent, &budget_of(slot)) {
                 return Ok(Some(format!("DedicatedSlotExceeded:{}", slot.case_id)));
             }
+            if !outcome_consistent(&record) {
+                return Ok(Some(format!(
+                    "DedicatedSlotOutcomeInconsistent:{}",
+                    slot.case_id
+                )));
+            }
         }
-        Ok(None)
+        unexpected_entries(campaign, &plan)
     })();
     outcome.unwrap_or_else(|error| Some(format!("DedicatedSlotReplayFailed:{error:#}")))
 }
