@@ -519,9 +519,7 @@ pub struct ResearchIntentV1 {
     /// that what a long session must have played can be checked offline. Requires `long_attempt_seconds`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub long_work_unit: Option<long_session::LongWorkUnit>,
-    /// The version of the G6 obligation plan a new admission froze. Absent means the original plan (`ObligationPlanV1::for_intent`),
-    /// whose serialization and digests are unchanged; `Some(2)` separates the dedicated native launch cancellation (which needs an
-    /// authorized native launch but no scene) from the isolated focus interruption. Any other value refuses.
+    /// The G6 obligation plan version a new admission froze: absent is the original plan (digests unchanged), `Some(2)` the split one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub obligation_plan: Option<u32>,
 }

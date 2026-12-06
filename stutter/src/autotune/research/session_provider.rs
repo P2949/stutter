@@ -27,6 +27,8 @@ mod readiness;
 
 #[path = "session_provider_record.rs"]
 mod record;
+#[path = "session_provider_removed.rs"]
+mod removed;
 use paths::{identity, process_definition_sha256, recover_ready_paths, remains};
 use record::{RecoveryRecord, boot_id};
 
@@ -184,64 +186,9 @@ impl CommandSession {
                 if left.boot_id != here {
                     return Err(UNPROVEN);
                 }
-                // A group already shown empty and removed is accepted only as that exact generation, gone from its own parent.
-                let removed_before = match &left.removed {
-                    Some(identity) => {
-                        #[cfg(test)]
-                        let found = match &self.test_cgroup_parent {
-                            Some(parent) => LoadCgroup::recover_at(identity, parent),
-                            None => LoadCgroup::recover(identity),
-                        };
-                        #[cfg(not(test))]
-                        let found = LoadCgroup::recover(identity);
-                        if !matches!(found, Ok(LoadCgroup::Removed)) {
-                            return Err(UNPROVEN);
-                        }
-                        self.removed = left.removed.clone();
-                        true
-                    }
-                    None => false,
-                };
+                let removed_before = self.accept_removed(&left)?;
                 let cgroup_settled = if let Some(identity) = &left.cgroup {
-                    #[cfg(test)]
-                    let mut group = match &self.test_cgroup_parent {
-                        Some(parent) => LoadCgroup::recover_at(identity, parent),
-                        None => LoadCgroup::recover(identity),
-                    }
-                    .map_err(|_| UNPROVEN)?;
-                    #[cfg(not(test))]
-                    let mut group = LoadCgroup::recover(identity).map_err(|_| UNPROVEN)?;
-                    // The one durable sequence a live teardown uses, with the complete original obligations kept in every write:
-                    // Requested before anything is killed, hierarchically Emptied before the group is removed, and nothing is
-                    // cleared until the removal is shown. A write that fails stops before the next step.
-                    let interim = |group: &LoadCgroup| -> Result<(), &'static str> {
-                        let Some(identity) = group.identity() else {
-                            return Ok(());
-                        };
-                        let bytes = serde_json::to_vec(&Left {
-                            cgroup: Some(identity),
-                            ..left.clone()
-                        })
-                        .map_err(|_| UNPROVEN)?;
-                        record.write(&bytes).map_err(|_| UNPROVEN)
-                    };
-                    if !group.begin_settle() {
-                        return Err(UNPROVEN);
-                    }
-                    interim(&group)?;
-                    if !group.kill_until_empty() {
-                        return Err(UNPROVEN);
-                    }
-                    interim(&group)?;
-                    if !group.remove() {
-                        return Err(UNPROVEN);
-                    }
-                    self.removed = group.identity().or_else(|| {
-                        Some(CgroupIdentity {
-                            phase: SettlePhase::Emptied,
-                            ..identity.clone()
-                        })
-                    });
+                    self.settle_recorded_group(&left, identity, &record)?;
                     true
                 } else if removed_before {
                     true
