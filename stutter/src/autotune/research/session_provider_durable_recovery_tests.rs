@@ -51,6 +51,7 @@ fn record_for(
             inode: meta.ino(),
             phase: SettlePhase::Active,
         }),
+        removed: None,
         binding: None,
     };
     let record = dir.join("session.json");
@@ -149,4 +150,50 @@ fn a_record_that_cannot_be_written_stops_recovery_before_anything_is_killed() {
     }
     assert_eq!(std::fs::read(group.join("cgroup.kill")).unwrap(), b"");
     assert_eq!(on_disk(&record).cgroup.unwrap().phase, SettlePhase::Active);
+}
+
+#[test]
+fn a_removed_group_stays_named_by_its_exact_generation_until_every_other_obligation_settles() {
+    let (dir, parent) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let group = fixture_group(parent.path(), true, 0);
+    let (record, process) = record_for(dir.path(), &group);
+    assert!(recover(record.clone(), process, parent.path()).is_err());
+    std::fs::remove_dir_all(&group).unwrap();
+    let process = || OwnedProcess {
+        argv: vec![test_program(dir.path())],
+        wait_for: None,
+    };
+    // The removal finished with obligations still outstanding: the record no longer lists a live group but keeps the removed
+    // generation, Emptied, beside what is still owed.
+    let first = recover(record.clone(), process(), parent.path()).unwrap();
+    let left = on_disk(&record);
+    // The process dies here: what the record held at this instant is all that a restart will have.
+    let crashed = std::fs::read(&record).unwrap();
+    drop(first);
+    let restart = |bytes: &[u8]| {
+        std::fs::write(&record, bytes).unwrap();
+        std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    assert!(left.cgroup.is_none());
+    let removed = left
+        .removed
+        .clone()
+        .expect("the removed generation is kept");
+    assert_eq!(removed.phase, SettlePhase::Emptied);
+    assert_eq!(left.leftover, [4_000_000]);
+    // A restart after that crash point accepts the same removed generation and carries it forward unchanged.
+    restart(&crashed);
+    let second = recover(record.clone(), process(), parent.path()).unwrap();
+    assert_eq!(on_disk(&record).removed, Some(removed.clone()));
+    drop(second);
+    // A different group standing at that name, or a parent that is gone, is not the proven removal.
+    restart(&crashed);
+    std::fs::create_dir(&removed.path).unwrap();
+    assert!(recover(record.clone(), process(), parent.path()).is_err());
+    assert_eq!(on_disk(&record).removed, Some(removed.clone()));
+    std::fs::remove_dir(&removed.path).unwrap();
+    restart(&crashed);
+    let elsewhere = tempfile::tempdir().unwrap();
+    assert!(recover(record.clone(), process(), elsewhere.path()).is_err());
+    assert_eq!(on_disk(&record).removed, Some(removed));
 }

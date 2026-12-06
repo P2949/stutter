@@ -83,6 +83,7 @@ pub(super) fn write_record(
         leftover: vec![],
         process_definition_sha256,
         cgroup: None,
+        removed: None,
         binding: None,
     };
     std::fs::write(path, serde_json::to_vec(&left).unwrap()).unwrap();
@@ -112,6 +113,7 @@ fn recovery_of_an_unsettled_ready_path_refuses_to_start_a_new_session() {
         leftover: vec![],
         process_definition_sha256: process_definition_sha256(&processes, uid).unwrap(),
         cgroup: None,
+        removed: None,
         binding: None,
     };
     std::fs::write(&record, serde_json::to_vec(&left).unwrap()).unwrap();
@@ -262,6 +264,7 @@ fn recovery_refuses_a_replaced_cgroup_generation_without_touching_the_replacemen
             )
             .unwrap(),
             cgroup: None,
+            removed: None,
             binding: None,
         };
         serde_json::to_vec(&value).unwrap()

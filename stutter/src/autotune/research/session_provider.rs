@@ -10,7 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::super::pressure_control::owned_load::load_cgroup::{CgroupIdentity, LoadCgroup};
+use super::super::pressure_control::owned_load::load_cgroup::{
+    CgroupIdentity, LoadCgroup, SettlePhase,
+};
 use crate::autotune::research::scripted_input::seat_socket_sink::trusted_helper;
 
 /// The most processes one session names.
@@ -92,6 +94,10 @@ struct Left {
     process_definition_sha256: String,
     #[serde(default)]
     cgroup: Option<CgroupIdentity>,
+    /// The exact generation of a load cgroup shown empty and removed, kept while any other obligation of the same teardown is
+    /// outstanding, so a later start can tell a finished removal from a missing or replaced group.
+    #[serde(default)]
+    removed: Option<CgroupIdentity>,
     #[serde(default)]
     binding: Option<AttemptBinding>,
 }
@@ -122,6 +128,7 @@ pub struct CommandSession {
     ownership_unknown: bool,
     cgroup: Option<LoadCgroup>,
     binding: Option<AttemptBinding>,
+    removed: Option<CgroupIdentity>,
     #[cfg(test)]
     test_cgroup_parent: Option<PathBuf>,
 }
@@ -177,6 +184,24 @@ impl CommandSession {
                 if left.boot_id != here {
                     return Err(UNPROVEN);
                 }
+                // A group already shown empty and removed is accepted only as that exact generation, gone from its own parent.
+                let removed_before = match &left.removed {
+                    Some(identity) => {
+                        #[cfg(test)]
+                        let found = match &self.test_cgroup_parent {
+                            Some(parent) => LoadCgroup::recover_at(identity, parent),
+                            None => LoadCgroup::recover(identity),
+                        };
+                        #[cfg(not(test))]
+                        let found = LoadCgroup::recover(identity);
+                        if !matches!(found, Ok(LoadCgroup::Removed)) {
+                            return Err(UNPROVEN);
+                        }
+                        self.removed = left.removed.clone();
+                        true
+                    }
+                    None => false,
+                };
                 let cgroup_settled = if let Some(identity) = &left.cgroup {
                     #[cfg(test)]
                     let mut group = match &self.test_cgroup_parent {
@@ -211,6 +236,14 @@ impl CommandSession {
                     if !group.remove() {
                         return Err(UNPROVEN);
                     }
+                    self.removed = group.identity().or_else(|| {
+                        Some(CgroupIdentity {
+                            phase: SettlePhase::Emptied,
+                            ..identity.clone()
+                        })
+                    });
+                    true
+                } else if removed_before {
                     true
                 } else if left.planned {
                     return Err(UNPROVEN);
@@ -219,6 +252,7 @@ impl CommandSession {
                 };
                 #[cfg(not(test))]
                 if left.cgroup.is_none()
+                    && left.removed.is_none()
                     && (!left.active.is_empty()
                         || !left.escaped.is_empty()
                         || !left.leftover.is_empty()
@@ -277,6 +311,7 @@ impl CommandSession {
             && self.leftover.is_empty()
             && self.cgroup.is_none()
         {
+            self.removed = None;
             return record.clear().map_err(|_| UNPROVEN);
         }
         let left = Left {
@@ -299,6 +334,7 @@ impl CommandSession {
             leftover: self.leftover.clone(),
             process_definition_sha256: self.process_definition_sha256.clone(),
             cgroup: self.cgroup.as_ref().and_then(LoadCgroup::identity),
+            removed: self.removed.clone(),
             binding: self.binding.clone(),
         };
         let bytes = serde_json::to_vec(&left).map_err(|_| UNPROVEN)?;
@@ -339,6 +375,7 @@ impl CommandSession {
             ready_ids: Vec::new(),
             ownership_unknown: false,
             cgroup: None,
+            removed: None,
             binding: None,
             #[cfg(test)]
             test_cgroup_parent: None,
@@ -630,7 +667,11 @@ impl SessionProvider for CommandSession {
                 }
             }
         }
+        let group = self.cgroup.as_ref().and_then(LoadCgroup::identity);
         if self.settle_cgroup() {
+            if group.is_some() {
+                self.removed = group;
+            }
             self.cgroup = None;
         } else {
             proven = Err("LongSessionTeardownUnproven");

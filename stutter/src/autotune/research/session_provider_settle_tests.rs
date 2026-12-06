@@ -28,6 +28,7 @@ fn crashed_record(
         process_definition_sha256: process_definition_sha256(std::slice::from_ref(&process), uid)
             .unwrap(),
         cgroup: None,
+        removed: None,
         binding: None,
     };
     let mut left: serde_json::Value = serde_json::to_value(&value).unwrap();
