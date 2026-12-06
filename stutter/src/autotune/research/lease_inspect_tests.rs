@@ -63,6 +63,10 @@ fn a_real_settled_lease_is_consistent_and_terminal() {
     assert!(inspection.chain_valid && inspection.transitions_valid);
     assert!(inspection.header_matches_intent && inspection.terminal);
     assert_eq!(inspection.events, 5);
+    assert!(
+        !inspection.ever_launched,
+        "a prelaunch campaign never begun a launch"
+    );
 }
 
 #[test]
@@ -164,6 +168,10 @@ fn an_interrupted_lease_is_consistent_but_not_settled() {
     let inspection = inspect(dir.path(), uid).unwrap();
     assert!(inspection.chain_valid && inspection.transitions_valid);
     assert_eq!(inspection.final_phase, ResearchPhase::Launching);
+    assert!(
+        inspection.ever_launched,
+        "attempt records may exist, so their absence proves nothing"
+    );
     assert!(
         !inspection.terminal,
         "a launch in flight is not a settled campaign"

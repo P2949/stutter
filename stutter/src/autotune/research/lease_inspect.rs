@@ -36,6 +36,8 @@ pub struct LeaseInspection {
     /// Whether a live process holds the lease's own exclusive lock on its directory (the single-owner
     /// property), read from `/proc/locks` without taking any lock. `None` when that cannot be read.
     pub owner_live: Option<bool>,
+    /// The lease ever recorded the launching phase: attempt records may exist, so their absence proves nothing.
+    pub ever_launched: bool,
 }
 
 /// What a lease header records of how the campaign was admitted. The control socket identifies the
@@ -160,7 +162,7 @@ pub fn inspect(dir: &Path, uid: u32) -> anyhow::Result<LeaseInspection> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs();
-    let mut block_reason = None;
+    let (mut block_reason, mut ever_launched) = (None, false);
     // Every event record present, by sequence, read from the directory itself rather than probed one
     // name at a time: a gap, a record past the end or an `event-` entry that is not a well-formed
     // record cannot hide behind a read that happened to fail.
@@ -199,6 +201,7 @@ pub fn inspect(dir: &Path, uid: u32) -> anyhow::Result<LeaseInspection> {
         phase = event.to;
         last = event.at_unix_seconds;
         block_reason = event.block_reason;
+        ever_launched |= event.to == ResearchPhase::Launching;
         count += 1;
     }
     Ok(LeaseInspection {
@@ -209,6 +212,7 @@ pub fn inspect(dir: &Path, uid: u32) -> anyhow::Result<LeaseInspection> {
         transitions_valid,
         header_matches_intent,
         fault_obligations_valid,
+        ever_launched,
         intent_sha256: claimed,
         final_phase: phase,
         block_reason,

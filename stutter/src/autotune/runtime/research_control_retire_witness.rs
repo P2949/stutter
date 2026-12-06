@@ -100,6 +100,20 @@ impl ResearchCoordinator {
 
     fn verify_attempts_settled(&self) -> anyhow::Result<()> {
         let Some(campaign) = self.open_campaign_study_dir() else {
+            // No study directory is only "nothing to settle" if the lease proves no launch was ever begun; otherwise the attempts
+            // the campaign owes are unknown, and unknown is not settled.
+            let lease = self
+                .campaign_dir
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("no lease directory to derive the attempts from"))?;
+            let found = crate::autotune::research::lease_inspect::inspect(
+                lease,
+                crate::syscall::geteuid(),
+            )?;
+            anyhow::ensure!(
+                found.chain_valid && !found.ever_launched,
+                "the campaign launched but its attempt records cannot be found"
+            );
             return Ok(());
         };
         let attempts = attempt_dirs(&campaign)?;
