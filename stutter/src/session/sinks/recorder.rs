@@ -124,7 +124,7 @@ impl MonitorEventSink for RecorderSink {
                     |c| c.cpu_freq_sample_count += 1,
                 );
             }
-            MonitorEvent::GpuSample { sample } => {
+            MonitorEvent::GpuSample { sample, .. } => {
                 push_artifact_event(
                     ctx.recorder,
                     ArtifactKind::GpuSamples,

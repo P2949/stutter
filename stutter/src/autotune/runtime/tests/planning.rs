@@ -217,6 +217,7 @@ mod research_action_gate {
                         render_node: Some("renderD128".into()),
                         ..Default::default()
                     }),
+                    acquisition: None,
                 })
                 .unwrap();
         }
@@ -283,6 +284,7 @@ mod research_action_gate {
                         render_node: Some("renderD128".into()),
                         ..Default::default()
                     }),
+                    acquisition: None,
                 })
                 .unwrap();
             runtime

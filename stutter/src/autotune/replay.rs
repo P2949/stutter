@@ -386,6 +386,7 @@ fn events_from_artifacts(artifacts: &session_io::RunArtifacts) -> Vec<MonitorEve
     for sample in &artifacts.gpu_samples {
         events.push(MonitorEvent::GpuSample {
             sample: Box::new(sample.clone()),
+            acquisition: None,
         });
     }
 

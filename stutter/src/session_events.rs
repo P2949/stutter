@@ -47,6 +47,8 @@ pub enum MonitorEvent {
     },
     GpuSample {
         sample: Box<GpuSample>,
+        /// The monotonic interval the sample was read in, when the sampler measured it; never a delivery time.
+        acquisition: Option<crate::metrics::source_clock::AcquisitionRange>,
     },
     GpuEngineSample {
         sample: Box<GpuEngineSample>,
@@ -204,7 +206,7 @@ impl MonitorEvent {
             Self::Spike { event } => event.elapsed_ms,
             Self::Alert { payload } => Some(payload.elapsed_ms),
             Self::Frame { event } => Some(event.elapsed_ms),
-            Self::GpuSample { sample } => Some(sample.elapsed_ms),
+            Self::GpuSample { sample, .. } => Some(sample.elapsed_ms),
             Self::GpuEngineSample { sample } => Some(sample.elapsed_ms),
             Self::IrqEvent { event } => event.elapsed_ms,
             Self::IoEvent { event } => Some(event.elapsed_ms),

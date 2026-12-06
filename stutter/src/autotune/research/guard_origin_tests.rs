@@ -169,3 +169,56 @@ fn a_twenty_minute_rate_of_sourced_events_costs_a_reference_per_event_not_a_whol
         "compact {compact} against inline {inline}"
     );
 }
+
+fn gpu(at: u64, origin: Option<SourceOrigin>) -> GuardEvent {
+    GuardEvent::Gpu {
+        at,
+        origin,
+        sample: crate::recorder::GpuSample {
+            elapsed_ms: at * 1000,
+            ..Default::default()
+        },
+    }
+}
+
+/// A GPU sample's bracket need not meet the 2 ms direct-frame rule, only the phase-boundary allowance; frames keep the 2 ms rule.
+#[test]
+fn a_gpu_origin_is_held_to_the_phase_allowance_and_a_frame_origin_to_the_direct_frame_rule() {
+    let wide = SourceOrigin {
+        uncertainty_ns: 8_000_000,
+        ..origin()
+    };
+    assert!(origins_sound(&[
+        gpu(1, Some(wide.clone())),
+        gpu(2, Some(wide.clone()))
+    ]));
+    assert!(!origins_sound(&[
+        frame(1, Some(wide.clone())),
+        frame(2, Some(wide))
+    ]));
+    let beyond = SourceOrigin {
+        uncertainty_ns: MAX_GPU_UNCERTAINTY_NS + 1,
+        ..origin()
+    };
+    assert!(!origins_sound(&[gpu(1, Some(beyond))]));
+    // A source that states an origin for some samples and not others is not one steady source.
+    assert!(!origins_sound(&[gpu(1, Some(origin())), gpu(2, None)]));
+}
+
+/// A measured bound is stated by its class, never below the measurement, so a steady source is a handful of descriptors.
+#[test]
+fn a_measured_bound_is_stated_by_its_class_and_never_below_the_measurement() {
+    assert_eq!(stated_bound(1_400_000, true), 1_500_000);
+    assert_eq!(stated_bound(1_500_000, true), 1_500_000);
+    assert_eq!(stated_bound(3_000_001, false), 4_194_304);
+    assert_eq!(stated_bound(0, false), 1);
+    let classes: std::collections::BTreeSet<u64> = (0..2_000_000_u64)
+        .step_by(997)
+        .map(|ns| stated_bound(ns, true))
+        .collect();
+    assert!(classes.len() <= 9);
+    for measured in [1, 999_999, 1_000_001, 999_999_999] {
+        assert!(stated_bound(measured, false) >= measured);
+        assert!(stated_bound(measured, true) >= measured);
+    }
+}

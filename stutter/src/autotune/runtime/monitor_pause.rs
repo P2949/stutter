@@ -326,6 +326,7 @@ impl AutotuneRuntime {
         // Frames are stated against a monitor clock only once the restarted monitor states it again.
         self.monitor_anchor = None;
         self.frame_generation = self.frame_generation.wrapping_add(1);
+        self.clock_generation = self.clock_generation.wrapping_add(1);
     }
 }
 

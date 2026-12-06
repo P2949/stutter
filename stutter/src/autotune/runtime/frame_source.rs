@@ -196,6 +196,11 @@ impl AutotuneRuntime {
     /// The clock the interval times are on, as the monitor itself bracketed it in its newest valid record; a change of clock is a
     /// new frame generation.
     pub(super) fn adopt_monitor_clock(&mut self, records: &[crate::metrics::IntervalRecord]) {
+        // The newest interval's time on the monitor clock is the controller's "now", the reference the game's frame clock is
+        // mapped onto.
+        if let Some(latest) = records.iter().map(|record| record.elapsed_ms).max() {
+            self.interval_anchor = Some((latest, std::time::Instant::now()));
+        }
         let anchor = records
             .iter()
             .rev()
@@ -204,6 +209,7 @@ impl AutotuneRuntime {
             .map(|timing| timing.anchor.clone());
         if anchor.is_some() && anchor != self.monitor_anchor {
             self.frame_generation = self.frame_generation.wrapping_add(1);
+            self.clock_generation = self.clock_generation.wrapping_add(1);
             self.monitor_anchor = anchor;
         }
     }
@@ -259,7 +265,7 @@ pub(super) fn frame_origin(
     unplaced: u64,
 ) -> Option<crate::autotune::research::resident_observer::guard_events::origin::SourceOrigin> {
     use crate::autotune::research::resident_observer::guard_events::origin::{
-        OriginClock, SourceOrigin,
+        OriginClock, SourceOrigin, stated_bound,
     };
     let anchor = anchor?;
     if !uncertainty_ms.is_finite() || uncertainty_ms < 0.0 {
@@ -270,9 +276,36 @@ pub(super) fn frame_origin(
         clock: OriginClock::Monotonic,
         epoch: 0,
         generation,
-        uncertainty_ns: ((uncertainty_ms * 1_000_000.0).ceil() as u64)
-            .saturating_add(FRAME_QUANTIZATION_NS),
+        uncertainty_ns: stated_bound(
+            ((uncertainty_ms * 1_000_000.0).ceil() as u64).saturating_add(FRAME_QUANTIZATION_NS),
+            true,
+        ),
         acquired: true,
         lost_before: unplaced,
+    })
+}
+
+/// The origin a GPU sample carries into the research record, or `None` when its collection was not measured on the stated monitor
+/// clock: no monitor clock, no acquisition range, or a range off that boot or continuous clock. The bound covers the whole read,
+/// the monitor origin's own bracket and the stamp's truncation, stated by its class.
+pub(super) fn gpu_origin(
+    anchor: Option<&crate::metrics::source_clock::MonitorClockAnchor>,
+    acquisition: Option<&crate::metrics::source_clock::AcquisitionRange>,
+    elapsed_ms: u64,
+    generation: u64,
+) -> Option<crate::autotune::research::resident_observer::guard_events::origin::SourceOrigin> {
+    use crate::autotune::research::resident_observer::guard_events::origin::{
+        OriginClock, SourceOrigin, stated_bound,
+    };
+    let anchor = anchor?;
+    let measured = acquisition?.placement_bound_ns(anchor, elapsed_ms)?;
+    Some(SourceOrigin {
+        boot_id: anchor.boot_id.clone(),
+        clock: OriginClock::Monotonic,
+        epoch: 0,
+        generation,
+        uncertainty_ns: stated_bound(measured, false),
+        acquired: true,
+        lost_before: 0,
     })
 }

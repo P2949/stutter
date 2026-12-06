@@ -9,6 +9,21 @@ use super::model::{HwmonReader, NvidiaWorker};
 use crate::recorder::GpuSample;
 
 impl HwmonReader {
+    /// A sample with the monotonic interval its reads were made in. Values a background NVIDIA worker cached were not read in
+    /// that interval, so a reader with one states no range.
+    pub fn sample_bracketed(
+        &mut self,
+        elapsed_ms: u64,
+    ) -> (
+        GpuSample,
+        Option<crate::metrics::source_clock::AcquisitionRange>,
+    ) {
+        let cached = self.nvidia_state.is_some();
+        let (sample, range) =
+            crate::metrics::source_clock::AcquisitionRange::around(|| self.sample(elapsed_ms));
+        (sample, range.filter(|_| !cached))
+    }
+
     pub fn sample(&mut self, elapsed_ms: u64) -> GpuSample {
         let mut gpu_busy_percent = read_u32_cached(&mut self.gpu_busy, &mut self.buf);
         let mut vram_used_bytes = read_u64_cached(&mut self.vram_used, &mut self.buf);

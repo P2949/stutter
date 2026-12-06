@@ -183,6 +183,50 @@ impl SchedulerTiming {
     }
 }
 
+/// The whole monotonic interval a sampled source was read in (Audit 32 section 5): the read itself, not when it was delivered,
+/// each end bracketed against boottime so a suspend between the monitor's origin and the read is seen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AcquisitionRange {
+    pub start: ClockBracket,
+    pub end: ClockBracket,
+}
+
+impl AcquisitionRange {
+    /// Run `read` between two brackets; no range when either end cannot be read.
+    pub(crate) fn around<T>(read: impl FnOnce() -> T) -> (T, Option<Self>) {
+        let start = ClockBracket::sample();
+        let value = read();
+        let range = start
+            .zip(ClockBracket::sample())
+            .map(|(start, end)| Self { start, end });
+        (value, range)
+    }
+
+    /// How far, in nanoseconds, the stamp `elapsed_ms` (whole milliseconds since the monitor's origin) can be from any instant
+    /// of this acquisition, or `None` when the range is not on this anchor's boot and continuous clock. It covers the whole read,
+    /// the origin's own bracket and the stamp's truncation to the millisecond.
+    pub(crate) fn placement_bound_ns(
+        &self,
+        anchor: &MonitorClockAnchor,
+        elapsed_ms: u64,
+    ) -> Option<u64> {
+        if !anchor.same_continuous_domain(self.start)
+            || !anchor.same_continuous_domain(self.end)
+            || self.start.monotonic_before_ns > self.end.monotonic_after_ns
+        {
+            return None;
+        }
+        let earliest = i128::from(self.start.monotonic_before_ns)
+            - i128::from(anchor.origin.monotonic_after_ns);
+        let latest =
+            i128::from(self.end.monotonic_after_ns) - i128::from(anchor.origin.monotonic_before_ns);
+        let stamp = i128::from(elapsed_ms) * 1_000_000;
+        // The stamp is truncated: the instant it names lies anywhere in [stamp, stamp + 1 ms).
+        let bound = (stamp + 1_000_000 - earliest).max(latest - stamp);
+        u64::try_from(bound.max(0)).ok()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -318,5 +362,59 @@ mod tests {
         second.anchor.origin.monotonic_before_ns = 101;
         assert!(SchedulerTiming::for_records([&first, &row(Some(second))]).is_none());
         assert!(SchedulerTiming::for_records([&first, &row(None)]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod acquisition_tests {
+    use super::*;
+
+    fn bracket(before: u64, offset: u64, after: u64) -> ClockBracket {
+        ClockBracket {
+            monotonic_before_ns: before,
+            boottime_ns: before + offset,
+            realtime_ns: 0,
+            monotonic_after_ns: after,
+        }
+    }
+
+    /// A GPU read's bound covers the whole read, the monitor origin's own bracket and the stamp's truncation; a read across a
+    /// suspend (boottime ran ahead of monotonic) or before the origin is not on the monitor clock at all.
+    #[test]
+    fn a_read_is_placed_within_its_whole_interval_and_only_on_the_monitors_continuous_clock() {
+        let anchor = MonitorClockAnchor {
+            boot_id: "00000000-0000-0000-0000-000000000001".into(),
+            origin: bracket(1_000, 22, 1_100),
+        };
+        // Read from 5 000 000 000 to 5 003 000 000 ns, stamped 4 999 ms after the origin.
+        let range = AcquisitionRange {
+            start: bracket(5_000_001_000, 22, 5_000_001_040),
+            end: bracket(5_003_001_000, 22, 5_003_001_040),
+        };
+        let earliest = 5_000_001_000 - 1_100;
+        let latest = 5_003_001_040 - 1_000;
+        let stamp = 4_999_000_000_i64;
+        let expected = (stamp + 1_000_000 - earliest).max(latest - stamp);
+        assert_eq!(
+            range.placement_bound_ns(&anchor, 4_999),
+            Some(expected as u64)
+        );
+        assert!(
+            expected >= 4_000_000,
+            "the whole read is covered, not only its start"
+        );
+        let mut suspended = range;
+        suspended.end.boottime_ns += 1_000_000_000;
+        assert_eq!(suspended.placement_bound_ns(&anchor, 4_999), None);
+        let early = AcquisitionRange {
+            start: bracket(900, 22, 950),
+            end: range.end,
+        };
+        assert_eq!(early.placement_bound_ns(&anchor, 0), None);
+        let backwards = AcquisitionRange {
+            start: range.end,
+            end: range.start,
+        };
+        assert_eq!(backwards.placement_bound_ns(&anchor, 4_999), None);
     }
 }

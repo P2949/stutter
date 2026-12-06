@@ -1414,3 +1414,15 @@ NixosConf integration `42b00d3` (local `git+file` pin of `2db546f0`, executable 
 - `ResidentObserver::observe_sourced_frame` keeps those frames with their origin. While a managed source runs, the monitor's origin-less frames stay out of the research record, so one attempt never mixes the two.
 
 Tests are in `runtime/tests/frame_attestation.rs`. Not done: GPU samples (no acquisition bracket in their path yet) and source-less frames are still origin-less, and they still place guard facts as before. No calibration is claimed.
+
+§5 GPU collection bracket: the GPU sampler now records the whole monotonic interval of its reads.
+- `HwmonReader::sample_bracketed` takes an `AcquisitionRange::around` the sysfs reads. A reader with a background NVIDIA worker states no range, because its cached values were not read inside the interval.
+- `MonitorEvent::GpuSample` carries the range (in memory only; the recorder's artifact is unchanged).
+- The runtime states a GPU origin only on the stated monitor clock. `AcquisitionRange::placement_bound_ns` requires both ends on the anchor's boot and continuous clock (a suspend inside the read voids it) and a forward range. Its bound covers the whole read, the anchor origin's own bracket and the stamp's millisecond truncation.
+- GPU origins use `clock_generation`, which only a new monitor clock or a monitor restart changes. A new frame source does not unsettle them.
+
+Each source states its bound by calibration class (`guard_origin::stated_bound`): frames round up to 0.25 ms, GPU to the next power of two in nanoseconds. A steady source is therefore a handful of descriptors in the attempt table, never one per event, and the stated bound is never below the measurement.
+
+Tolerances are now per source. Frames keep the 2 ms direct-frame rule. A GPU origin is held to the existing phase-boundary allowance (`MAX_GPU_UNCERTAINTY_NS`, 1 s), as the plan permits. Mixing origin-bearing and origin-less samples from one source in an attempt still makes that source unplaceable.
+
+Still not done: origin-less events from the monitor-only frame path and NVIDIA GPU readers keep the legacy placement. Making them descriptive-only is the remaining §5 contract change.

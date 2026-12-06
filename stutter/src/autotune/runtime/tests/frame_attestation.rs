@@ -129,7 +129,10 @@ fn a_managed_frame_states_its_origin_only_from_a_stated_monitor_clock_and_a_boun
         "an alignment not yet bounded"
     );
     let tight = origin(Some(&anchor), 0.4).unwrap();
-    assert_eq!(tight.uncertainty_ns, 1_400_000);
+    assert_eq!(
+        tight.uncertainty_ns, 1_500_000,
+        "1.4 ms measured, stated by its 0.25 ms class"
+    );
     assert!(tight.uncertainty_ns <= MAX_UNCERTAINTY_NS && tight.acquired);
     assert_eq!((tight.generation, tight.lost_before), (7, 2));
     assert_eq!(tight.boot_id, anchor.boot_id);
@@ -221,4 +224,92 @@ fn the_monitor_clock_comes_from_its_interval_records_and_a_new_one_is_a_new_gene
     assert_ne!(other.anchor, timing.anchor);
     runtime.on_event(interval(Some(other))).unwrap();
     assert_ne!(runtime.frame_generation, first);
+}
+
+/// A GPU sample whose read the sampler bracketed reaches the research record with its origin on the stated monitor clock, in the
+/// monitor clock's own generation (a new frame source does not unsettle it); one read off that clock, or not bracketed, carries
+/// none.
+#[test]
+fn a_bracketed_gpu_read_carries_its_origin_on_the_monitor_clock_and_an_unbracketed_one_none() {
+    use crate::{
+        autotune::research::{
+            action_child::ChildTarget,
+            action_epochs::fixture_timing,
+            resident_observer::{ResidentObserver, SharedResident, guard_events::GuardEvent},
+        },
+        ebpf_loader::DropCountersSnapshot,
+        metrics::source_clock::{AcquisitionRange, ClockBracket},
+        recorder::{GpuSample, IntervalRecord},
+        session_events::MonitorEvent,
+    };
+    let (mut runtime, pid, ticks) = runtime_with_source();
+    let resident: SharedResident =
+        std::sync::Arc::new(std::sync::Mutex::new(ResidentObserver::default()));
+    runtime.set_research_resident(Some(resident.clone()));
+    let timing = fixture_timing(5_000);
+    runtime
+        .on_event(MonitorEvent::Interval {
+            elapsed_ms: 5_000,
+            records: vec![IntervalRecord {
+                elapsed_ms: 5_000,
+                samples: 1,
+                scheduler_timing: Some(timing.clone()),
+                ..Default::default()
+            }],
+            drop_counters: DropCountersSnapshot::default(),
+        })
+        .unwrap();
+    let clock_generation = runtime.clock_generation;
+    // A new frame source starts a new frame generation, never a new clock generation.
+    runtime.frame_generation = runtime.frame_generation.wrapping_add(5);
+    let target = ChildTarget {
+        pid: pid.into(),
+        start_ticks: ticks,
+        uid: crate::syscall::geteuid(),
+    };
+    resident.lock().unwrap().arm(target, Some(0), 100);
+    let origin_ns = timing.anchor.origin.monotonic_before_ns;
+    let at = |offset_ns: u64, suspended: u64| ClockBracket {
+        monotonic_before_ns: origin_ns + offset_ns,
+        boottime_ns: origin_ns + offset_ns + 22 + suspended,
+        realtime_ns: 0,
+        monotonic_after_ns: origin_ns + offset_ns,
+    };
+    let gpu = |acquisition| MonitorEvent::GpuSample {
+        sample: Box::new(GpuSample {
+            elapsed_ms: 6_000,
+            render_node: Some("renderD128".into()),
+            ..Default::default()
+        }),
+        acquisition,
+    };
+    let read = AcquisitionRange {
+        start: at(6_000_200_000, 0),
+        end: at(6_003_000_000, 0),
+    };
+    runtime.on_event(gpu(Some(read))).unwrap();
+    runtime.on_event(gpu(None)).unwrap();
+    let across_suspend = AcquisitionRange {
+        start: at(6_000_200_000, 0),
+        end: at(6_003_000_000, 2_000_000_000),
+    };
+    runtime.on_event(gpu(Some(across_suspend))).unwrap();
+    let windows = resident.lock().unwrap().freeze(200);
+    let origins: Vec<_> = windows[0]
+        .guard_events
+        .iter()
+        .filter_map(|event| match event {
+            GuardEvent::Gpu { origin, .. } => Some(origin.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(origins.len(), 3);
+    let stated = origins[0]
+        .as_ref()
+        .expect("a bracketed read on the monitor clock");
+    assert_eq!(stated.generation, clock_generation);
+    assert_eq!(stated.boot_id, timing.anchor.boot_id);
+    // The read ended 3 ms after its stamp: the whole read is covered, stated by its power-of-two class.
+    assert!(stated.uncertainty_ns >= 3_000_000 && stated.uncertainty_ns <= 4_194_304);
+    assert!(origins[1].is_none() && origins[2].is_none());
 }

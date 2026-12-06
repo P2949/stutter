@@ -134,6 +134,8 @@ pub struct AutotuneRuntime {
     /// Bumped whenever the frame mapping stops being the one earlier frames were placed under (new source, epoch, revised or
     /// newly known alignment, another monitor clock): frames of different generations never pass as one steady source.
     frame_generation: u64,
+    /// Bumped only when the monitor clock itself changes or the monitor restarts: the GPU samples' generation.
+    clock_generation: u64,
     last_frame_discovery: Option<std::time::Instant>,
     /// Always-on cheap sensors, sampled once per evaluation.
     sensor_hub: sensor_hub::SensorHub,

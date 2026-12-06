@@ -397,12 +397,19 @@ impl ResidentObserver {
 
     /// A GPU sample event: counted, and held for the thermal and power guards.
     pub fn observe_gpu(&mut self, sample: &GpuSample) {
-        let at = self.now();
-        self.observe_gpu_at(sample, at);
+        self.keep_gpu(sample, self.now(), None);
     }
 
-    /// As `observe_gpu`, for a sample seen at `at` (unix seconds).
+    /// A GPU sample whose collection was bracketed on the monitor clock (Audit 32 section 5), kept with that origin.
+    pub fn observe_sourced_gpu(&mut self, sample: &GpuSample, origin: OriginOf) {
+        self.keep_gpu(sample, self.now(), Some(origin));
+    }
+
+    /// As `observe_gpu`, for an origin-less sample seen at `at` (unix seconds).
     pub fn observe_gpu_at(&mut self, sample: &GpuSample, at: u64) {
+        self.keep_gpu(sample, at, None);
+    }
+    fn keep_gpu(&mut self, sample: &GpuSample, at: u64, origin: Option<OriginOf>) {
         if let Some(running) = self.running.as_mut() {
             running.gpu = running.gpu.saturating_add(1);
             match sample.render_node.as_ref().or(sample.drm_card.as_ref()) {
@@ -412,22 +419,17 @@ impl ResidentObserver {
                 None => running.gpu_unidentified = running.gpu_unidentified.saturating_add(1),
             }
             running.window.push_gpu_sample(sample.clone());
-            running.keep(GuardEvent::Gpu {
-                at,
-                origin: None,
-                sample: sample.clone(),
-            });
+            let sample = sample.clone();
+            running.keep(GuardEvent::Gpu { at, origin, sample });
         }
     }
 
     /// A frame event while the attempt runs, held for the foreground frame-tail guard.
     pub fn observe_frame(&mut self, frame: &FrameEvent) {
-        let at = self.now();
-        self.observe_frame_at(frame, at);
+        self.keep_frame(frame, self.now(), None);
     }
 
-    /// A frame whose placement on the monitor clock was measured (Audit 32 section 5): kept with that origin, so the guards
-    /// place it only while the origin is sound and steady.
+    /// A frame whose placement on the monitor clock was measured (Audit 32 section 5), kept with that origin.
     pub fn observe_sourced_frame(&mut self, frame: &FrameEvent, origin: OriginOf) {
         self.keep_frame(frame, self.now(), Some(origin));
     }

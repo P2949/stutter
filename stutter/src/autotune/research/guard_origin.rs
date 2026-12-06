@@ -9,6 +9,27 @@ use super::GuardEvent;
 /// The most a source clock's relation to the scheduler clock may be uncertain by and still place an event in a phase (the 2 ms bound
 /// of the direct-frame criterion).
 pub const MAX_UNCERTAINTY_NS: u64 = 2_000_000;
+/// The most a GPU sample's collection may be from its stamp and still be placed (Audit 32 section 5): the GPU bracket need not meet
+/// the frame rule, only the phase-boundary allowance every sampled event is already placed with.
+pub const MAX_GPU_UNCERTAINTY_NS: u64 =
+    crate::autotune::research::action_epochs::UNCERTAINTY_MS * 1_000_000;
+/// The step a frame source's measured bound is stated in.
+pub const FRAME_BOUND_STEP_NS: u64 = 250_000;
+
+/// A measured bound as its source states it: rounded up to the source's calibration class, so a steady source is one descriptor in
+/// an attempt's table rather than one per event. Frames step by `FRAME_BOUND_STEP_NS`; GPU samples by powers of two.
+pub fn stated_bound(measured_ns: u64, frame: bool) -> u64 {
+    if frame {
+        measured_ns
+            .div_ceil(FRAME_BOUND_STEP_NS)
+            .saturating_mul(FRAME_BOUND_STEP_NS)
+    } else {
+        measured_ns
+            .max(1)
+            .checked_next_power_of_two()
+            .unwrap_or(u64::MAX)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -80,16 +101,16 @@ impl SourceDescriptor {
     }
 }
 
-fn sound(origin: &SourceOrigin) -> bool {
+fn sound(origin: &SourceOrigin, max_ns: u64) -> bool {
     !origin.boot_id.is_empty()
         && origin.clock != OriginClock::Unknown
         && origin.acquired
         && origin.lost_before == 0
-        && origin.uncertainty_ns <= MAX_UNCERTAINTY_NS
+        && origin.uncertainty_ns <= max_ns
 }
 
 /// Whether the events' origins allow them to be placed: for each of the two sources, either none carries an origin (legacy), or
-/// every event does, each is sound, and they are one boot, epoch and generation throughout the attempt.
+/// every event does, each is sound within its source's tolerance, and they are one boot, epoch and generation throughout the attempt.
 pub(super) fn origins_sound(events: &[GuardEvent]) -> bool {
     let frames: Vec<Option<&SourceOrigin>> = events
         .iter()
@@ -105,10 +126,10 @@ pub(super) fn origins_sound(events: &[GuardEvent]) -> bool {
             _ => None,
         })
         .collect();
-    [frames, gpu].iter().all(|source| steady(source))
+    steady(&frames, MAX_UNCERTAINTY_NS) && steady(&gpu, MAX_GPU_UNCERTAINTY_NS)
 }
 
-fn steady(origins: &[Option<&SourceOrigin>]) -> bool {
+fn steady(origins: &[Option<&SourceOrigin>], max_ns: u64) -> bool {
     if origins.iter().all(Option::is_none) {
         return true;
     }
@@ -117,7 +138,7 @@ fn steady(origins: &[Option<&SourceOrigin>]) -> bool {
     };
     origins.iter().all(|origin| {
         origin.is_some_and(|origin| {
-            sound(origin)
+            sound(origin, max_ns)
                 && origin.boot_id == first.boot_id
                 && origin.clock == first.clock
                 && (origin.epoch, origin.generation) == (first.epoch, first.generation)

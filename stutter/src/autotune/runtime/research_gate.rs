@@ -106,12 +106,25 @@ impl AutotuneRuntime {
         }
     }
 
-    /// Report a GPU sample event the runtime just handled.
-    pub(super) fn observe_research_gpu_sample(&self, sample: &crate::recorder::GpuSample) {
+    /// Report a GPU sample event the runtime just handled, with the origin its measured collection range states on the monitor
+    /// clock (Audit 32 section 5), or none when the sampler measured none.
+    pub(super) fn observe_research_gpu_sample(
+        &self,
+        sample: &crate::recorder::GpuSample,
+        acquisition: Option<&crate::metrics::source_clock::AcquisitionRange>,
+    ) {
         if let Some(resident) = self.research_resident.as_ref()
             && let Ok(mut observer) = resident.lock()
         {
-            observer.observe_gpu(sample);
+            match super::frame_source::gpu_origin(
+                self.monitor_anchor.as_ref(),
+                acquisition,
+                sample.elapsed_ms,
+                self.clock_generation,
+            ) {
+                Some(origin) => observer.observe_sourced_gpu(sample, origin),
+                None => observer.observe_gpu(sample),
+            }
         }
     }
 

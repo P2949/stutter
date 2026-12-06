@@ -128,7 +128,7 @@ impl MonitorSession {
 
             let sample_opt = task::spawn_blocking(move || {
                 if let Ok(mut reader) = reader_arc_clone.lock() {
-                    Some(reader.sample(elapsed))
+                    Some(reader.sample_bracketed(elapsed))
                 } else {
                     None
                 }
@@ -136,10 +136,11 @@ impl MonitorSession {
             .await
             .map_err(|err| anyhow::anyhow!("hwmon worker failed: {err}"))?;
 
-            if let Some(sample) = sample_opt {
+            if let Some((sample, acquisition)) = sample_opt {
                 self.runtime.telemetry.push_gpu(sample.clone());
                 self.dispatch_monitor_event(MonitorEvent::GpuSample {
                     sample: Box::new(sample),
+                    acquisition,
                 })
                 .await?;
             }
