@@ -130,7 +130,12 @@ pub fn retire_historical(
         let (chain, receipt) = super::historical::verify_receipt(&lease, study_dir, uid)?;
         let meta = std::fs::symlink_metadata(path)?;
         anyhow::ensure!(meta.uid() == uid, "foreign campaign directory");
-        let binding = stutter_core::hash::sha256_hex(&serde_json::to_vec(&receipt)?);
+        // The receipt's own bytes and the identity of the study root it was sealed under: a copy of the same receipt under another
+        // study root is not the same evidence.
+        let study = std::fs::metadata(study_dir)?;
+        let mut bound = serde_json::to_vec(&receipt)?;
+        bound.extend_from_slice(format!("\n{}:{}", study.dev(), study.ino()).as_bytes());
+        let binding = stutter_core::hash::sha256_hex(&bound);
         Ok(Proved {
             kind: txn::Kind::HistoricalReceipt,
             intent_sha256: receipt.intent_sha256,
