@@ -46,6 +46,31 @@ fn a_focused_window_with_no_process_id_is_unattributed() {
     );
 }
 
+/// Wait until a freshly written script can be executed. Another test's `fork` can inherit this script's write descriptor
+/// before its own `exec`, and until that child execs the kernel refuses to run the file (`ETXTBSY`). The race ends by
+/// itself, so the fixture waits for it rather than letting the code under test see a spurious failure.
+fn wait_until_executable(path: &std::path::Path) {
+    use std::process::{Command, Stdio};
+    for _ in 0..500 {
+        match Command::new(path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(mut child) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+            Err(error) if error.raw_os_error() == Some(26) => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(_) => return,
+        }
+    }
+}
+
 /// The query runs the named program with only the isolated socket in its environment, and a slow or failing one is refused.
 #[test]
 fn the_query_passes_only_the_isolated_socket_and_refuses_a_slow_or_failing_compositor() {
@@ -55,6 +80,7 @@ fn the_query_passes_only_the_isolated_socket_and_refuses_a_slow_or_failing_compo
         let path = dir.path().join(name);
         std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        wait_until_executable(&path);
         path
     };
     let socket = dir.path().join("sway.sock");
@@ -85,6 +111,7 @@ fn a_hyprland_session_is_asked_through_its_own_instance_and_only_the_games_pid_p
         let path = dir.path().join(name);
         std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        wait_until_executable(&path);
         path
     };
     let probe = |hyprctl: std::path::PathBuf| Probe::Hyprland {
