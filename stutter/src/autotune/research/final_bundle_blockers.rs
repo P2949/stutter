@@ -2,7 +2,7 @@
 //! exact condition that would unblock it (PLAN 10). A reason not listed is stated as such, never given a guess.
 
 /// `(this build's code, the plan's name, what must be true before trying again)`.
-const CODES: [(&str, Option<&str>, &str); 65] = [
+const CODES: [(&str, Option<&str>, &str); 66] = [
     (
         "ActionNotIndicated",
         None,
@@ -174,6 +174,11 @@ const CODES: [(&str, Option<&str>, &str); 65] = [
         "BlockedResearchStorage",
         None,
         "a private study directory on a filesystem with room",
+    ),
+    (
+        "BlockedRetirementUnverified",
+        None,
+        "a retirement transaction that can be read and completed or abandoned",
     ),
     (
         "BlockedRouteDoesNotMatchTheUnit",

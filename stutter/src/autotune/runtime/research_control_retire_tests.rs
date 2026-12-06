@@ -17,6 +17,7 @@ fn a_settled_partial_campaign_retires_once_and_a_distinct_intent_is_then_admitte
     let (parent, dir) = campaign_dir();
     let (intent, facts) = fixture();
     let mut coordinator = ResearchCoordinator::new(Some(dir.clone()), Some(facts.clone()), "Ready");
+    coordinator.set_retire_token_witness(Some(Box::new(|| Ok(0))));
     assert!(send(&mut coordinator, ResearchRequest::Retire {}, 100).contains("NoCampaign"));
     let submit = |intent: &crate::autotune::research::ResearchIntentV1| ResearchRequest::Submit {
         intent: Box::new(intent.clone()),
@@ -59,6 +60,7 @@ fn retirement_is_refused_while_the_controller_still_owes_the_campaign_anything()
     let (_parent, dir) = campaign_dir();
     let (intent, facts) = fixture();
     let mut coordinator = ResearchCoordinator::new(Some(dir.clone()), Some(facts), "Ready");
+    coordinator.set_retire_token_witness(Some(Box::new(|| Ok(0))));
     let submit = ResearchRequest::Submit {
         intent: Box::new(intent),
     };

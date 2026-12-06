@@ -40,6 +40,8 @@ mod lifecycle;
 mod report;
 #[path = "research_control_retire.rs"]
 mod retire;
+#[path = "research_control_retire_witness.rs"]
+mod retire_witness;
 #[path = "research_control_status.rs"]
 mod status;
 #[path = "research_control_study.rs"]
@@ -108,6 +110,8 @@ pub(super) struct ResearchCoordinator {
     /// The first thing a historical settlement could not prove, and when to ask again. Status shows it.
     historical_pending: Option<(u64, String)>,
     settlement_socket: Option<PathBuf>,
+    /// Replaces the worker socket as the source of the reading a retirement takes afresh (tests only set it).
+    retire_tokens: Option<Box<dyn Fn() -> anyhow::Result<usize> + Send>>,
     driver: Option<drive::DriverState>,
     #[cfg(feature = "wayland-probe")]
     desktop_idle: (
@@ -132,13 +136,21 @@ impl ResearchCoordinator {
         facts: Option<CampaignFacts>,
         context_blocker: &'static str,
     ) -> Self {
-        if let Some(dir) = campaign_dir.as_deref()
-            && let Err(error) =
-                crate::autotune::research::lease_inspect::campaign_retire::finish_interrupted(dir)
-        {
-            log::warn!("interrupted campaign retirement not finished: {error:#}");
-        }
+        // An interrupted retirement is finished only against its own durable record. One that cannot be verified keeps admission
+        // blocked even when the active directory looks empty: a reboot's tmpfiles can recreate it, and an empty directory alone
+        // proves nothing about what was retired from it.
+        let retirement_unverified = campaign_dir.as_deref().is_some_and(|dir| {
+            crate::autotune::research::lease_inspect::campaign_retire::finish_interrupted(
+                dir,
+                crate::syscall::geteuid(),
+            )
+            .inspect_err(|error| {
+                log::warn!("interrupted campaign retirement is unverified: {error:#}")
+            })
+            .is_err()
+        });
         let storage_blocker = match campaign_dir.as_deref() {
+            _ if retirement_unverified => Some("BlockedRetirementUnverified"),
             Some(dir) => campaign_storage_blocker(dir),
             None => Some("BlockedResearchStorage"),
         };
@@ -168,6 +180,7 @@ impl ResearchCoordinator {
             historical: None,
             historical_pending: None,
             settlement_socket: None,
+            retire_tokens: None,
             driver: None,
             #[cfg(feature = "wayland-probe")]
             desktop_idle: (
@@ -389,10 +402,18 @@ impl ResearchCoordinator {
         let Some(dir) = self.campaign_dir.as_deref() else {
             return response("blocked", "BlockedResearchStorage");
         };
-        if let Ok(digest) = intent.digest()
-            && crate::autotune::research::lease_inspect::campaign_retire::is_retired(dir, &digest)
-        {
-            return response("denied", "IntentAlreadyRetired");
+        if let Ok(digest) = intent.digest() {
+            match crate::autotune::research::lease_inspect::campaign_retire::is_retired(
+                dir, &digest,
+            ) {
+                Ok(false) => {}
+                Ok(true) => return response("denied", "IntentAlreadyRetired"),
+                // An archive that cannot be looked up is not an absent one.
+                Err(error) => {
+                    log::warn!("retirement archive lookup failed: {error:#}");
+                    return response("blocked", "BlockedRetirementUnverified");
+                }
+            }
         }
         let Some(facts) = self.facts.as_ref() else {
             return response("blocked", self.context_blocker);

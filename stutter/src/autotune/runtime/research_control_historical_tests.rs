@@ -11,6 +11,7 @@ fn coordinator(
     now: Now,
 ) -> ResearchCoordinator {
     let mut coordinator = ResearchCoordinator::new(Some(fx.lease_path.clone()), None, "Ready");
+    coordinator.set_retire_token_witness(Some(Box::new(|| Ok(0))));
     coordinator.set_study_dir(Some(fx.study.clone()));
     coordinator.set_historical_factory(Some(Arc::new(move |_| Ok(now.witnesses()))));
     coordinator
@@ -61,6 +62,7 @@ fn a_schema_1_campaign_from_an_earlier_boot_settles_then_retires_on_its_receipt(
             &fx.lease_path,
             &fx.intent.digest().unwrap()
         )
+        .unwrap()
     );
 }
 

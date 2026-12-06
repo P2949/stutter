@@ -36,6 +36,10 @@ impl ResearchCoordinator {
         {
             return response("blocked", "CampaignHoldsResources");
         }
+        // The flags above are what the controller remembers; the worker and the attempts are asked again now.
+        if let Err(code) = self.retirement_witnesses() {
+            return response("blocked", code);
+        }
         let (Some(dir), Some(uid)) = (
             self.campaign_dir.clone(),
             // A historical campaign is settled without host facts; the controller's own user owns its directory.

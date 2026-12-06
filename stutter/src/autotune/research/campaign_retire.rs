@@ -16,6 +16,9 @@ use std::{
 
 use anyhow::Context;
 
+#[path = "campaign_retire_txn.rs"]
+mod txn;
+
 const RETIRED: &str = ".retired-";
 const MAX_ENTRIES: usize = 100_000;
 const MAX_DEPTH: usize = 16;
@@ -41,12 +44,15 @@ fn sync_dir(dir: &File) -> anyhow::Result<()> {
 }
 
 /// Whether a campaign with this intent digest has already been retired next to `campaign_dir`. A retired intent is never admitted
-/// again: re-admission needs a distinct, separately authorized intent.
-pub fn is_retired(campaign_dir: &Path, digest: &str) -> bool {
-    let Ok((parent, name)) = parts(campaign_dir) else {
-        return false;
-    };
-    std::fs::symlink_metadata(parent.join(retired_name(name, digest))).is_ok()
+/// again: re-admission needs a distinct, separately authorized intent. Only a clean "not found" means it was not retired; any
+/// other answer is an error, because an archive that cannot be looked up must not be mistaken for none.
+pub fn is_retired(campaign_dir: &Path, digest: &str) -> anyhow::Result<bool> {
+    let (parent, name) = parts(campaign_dir)?;
+    match std::fs::symlink_metadata(parent.join(retired_name(name, digest))) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error).context("looking up the retirement archive"),
+    }
 }
 
 /// Every entry below `dir` is a private-enough regular file or directory of `uid`: no link, no special file, no foreign owner.
@@ -84,6 +90,7 @@ fn settled(dir: &Path, uid: u32) -> anyhow::Result<super::LeaseInspection> {
 /// What a retirement re-proves at the same path before and after the lock, and once more on the kept copy.
 #[derive(PartialEq, Eq)]
 struct Proved {
+    kind: txn::Kind,
     intent_sha256: String,
     events: u32,
     final_phase: super::super::ResearchPhase,
@@ -97,6 +104,7 @@ pub fn retire_settled(campaign_dir: &Path, uid: u32) -> anyhow::Result<String> {
     retire_with(campaign_dir, uid, &|path| {
         let found = settled(path, uid)?;
         Ok(Proved {
+            kind: txn::Kind::TerminalLease,
             intent_sha256: found.intent_sha256,
             events: found.events,
             final_phase: found.final_phase,
@@ -120,6 +128,7 @@ pub fn retire_historical(
         let meta = std::fs::symlink_metadata(path)?;
         anyhow::ensure!(meta.uid() == uid, "foreign campaign directory");
         Ok(Proved {
+            kind: txn::Kind::HistoricalReceipt,
             intent_sha256: receipt.intent_sha256,
             events: chain.events,
             final_phase: chain.final_phase,
@@ -168,6 +177,15 @@ fn retire_with(
     );
     tree_is_plain(campaign_dir, uid, 0, &mut 0)?;
     let kept = retired_name(name, &before.intent_sha256);
+    // The intention is durable before anything moves, so a crash anywhere below leaves a record that says exactly what was
+    // happening to which directory.
+    let mut record = txn::Txn::new(
+        before.kind,
+        (&before.intent_sha256, before.events),
+        &locked,
+        &kept,
+    );
+    record.prepare(&parent_dir, name)?;
     crate::syscall::rename_noreplace_at(parent_dir.as_fd(), name, &kept).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             anyhow::anyhow!("ArchiveAlreadyExists: {kept}")
@@ -182,30 +200,94 @@ fn retire_with(
     let kept_path = parent.join(&kept);
     let reopened = prove(&kept_path).context("the retired campaign no longer verifies")?;
     anyhow::ensure!(
-        reopened.intent_sha256 == before.intent_sha256 && reopened.events == before.events,
+        reopened.intent_sha256 == before.intent_sha256
+            && reopened.events == before.events
+            && record.is_dir(&std::fs::symlink_metadata(&kept_path)?),
         "the retired campaign is not the one that was settled"
     );
+    ensure_empty_release(campaign_dir, uid)?;
+    record.mark(&parent_dir, name, txn::State::Completed)?;
     Ok(kept)
 }
 
-/// Finish a retirement a crash interrupted between keeping the directory and recreating the empty one. It only ever creates the
-/// missing private directory, and only when a retired sibling proves that is what happened.
-pub fn finish_interrupted(campaign_dir: &Path) -> anyhow::Result<bool> {
+/// The active location is the empty, private directory of this user and nothing else.
+fn ensure_empty_release(campaign_dir: &Path, uid: u32) -> anyhow::Result<()> {
+    let released = File::from(crate::syscall::open_dir_no_symlinks(campaign_dir)?);
+    let meta = released.metadata()?;
+    anyhow::ensure!(
+        meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0,
+        "the released campaign location is not private to this user"
+    );
+    anyhow::ensure!(
+        std::fs::read_dir(campaign_dir)?.next().is_none(),
+        "the released campaign location is not empty"
+    );
+    Ok(())
+}
+
+/// The archive is still the intact campaign the record names.
+fn verify_archive(archive: &Path, uid: u32, record: &txn::Txn) -> anyhow::Result<()> {
+    let (intent_sha256, events) = match record.kind {
+        txn::Kind::TerminalLease => {
+            let found = settled(archive, uid)?;
+            (found.intent_sha256, found.events)
+        }
+        txn::Kind::HistoricalReceipt => {
+            let dir = File::from(crate::syscall::open_dir_no_symlinks(archive)?);
+            let chain = super::historical::verify_legacy_chain(&dir, uid)?;
+            (chain.intent.digest()?, chain.events)
+        }
+    };
+    anyhow::ensure!(
+        intent_sha256 == record.intent_sha256 && events == record.events,
+        "the retirement archive is not the campaign that was recorded"
+    );
+    Ok(())
+}
+
+/// Finish a retirement a crash interrupted, but only one this module recorded and only against the exact directory it recorded.
+/// A sibling that merely has the right name proves nothing, and neither does an empty active location a reboot's tmpfiles
+/// recreated. An error means a record exists that matches neither "nothing moved" nor "moved and archived intact": the caller
+/// must keep admission blocked. Returns whether a retirement was completed.
+pub fn finish_interrupted(campaign_dir: &Path, uid: u32) -> anyhow::Result<bool> {
     let (parent, name) = parts(campaign_dir)?;
-    if std::fs::symlink_metadata(campaign_dir).is_ok() {
-        return Ok(false);
-    }
-    let prefix = format!("{name}{RETIRED}");
-    let interrupted = std::fs::read_dir(parent)?.any(|entry| {
-        entry.is_ok_and(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
-    });
-    if !interrupted {
-        return Ok(false);
-    }
     let parent_dir = File::from(crate::syscall::open_dir_no_symlinks(parent)?);
-    crate::syscall::mkdir_private_at(parent_dir.as_fd(), name)?;
-    sync_dir(&parent_dir)?;
-    Ok(true)
+    let mut finished = false;
+    for mut record in txn::read_all(&parent_dir, parent, name, uid)? {
+        if record.state != txn::State::Prepared {
+            continue;
+        }
+        let active = std::fs::symlink_metadata(campaign_dir);
+        match std::fs::symlink_metadata(parent.join(&record.destination)) {
+            Ok(meta) if record.is_dir(&meta) => {
+                verify_archive(&parent.join(&record.destination), uid, &record)?;
+                match active {
+                    Ok(meta) if meta.is_dir() => ensure_empty_release(campaign_dir, uid)?,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        crate::syscall::mkdir_private_at(parent_dir.as_fd(), name)?;
+                        sync_dir(&parent_dir)?;
+                        ensure_empty_release(campaign_dir, uid)?;
+                    }
+                    _ => anyhow::bail!(
+                        "the active campaign location is neither released nor missing"
+                    ),
+                }
+                record.mark(&parent_dir, name, txn::State::Completed)?;
+                finished = true;
+            }
+            // Nothing moved: the recorded campaign must still stand exactly where it was.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => match active {
+                Ok(meta) if record.is_dir(&meta) => {
+                    record.mark(&parent_dir, name, txn::State::Abandoned)?;
+                }
+                _ => anyhow::bail!(
+                    "a retirement record has neither its campaign in place nor its archive"
+                ),
+            },
+            _ => anyhow::bail!("the retirement archive is not the directory that was recorded"),
+        }
+    }
+    Ok(finished)
 }
 
 #[cfg(test)]

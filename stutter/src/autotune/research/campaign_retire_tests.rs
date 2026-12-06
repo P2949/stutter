@@ -68,10 +68,10 @@ fn a_settled_completed_or_partial_campaign_is_kept_whole_and_the_active_location
     ] {
         let (parent, dir, uid, digest) = campaign(Some(last));
         let before = super::super::inspect(&dir, uid).unwrap();
-        assert!(!is_retired(&dir, &digest));
+        assert!(!is_retired(&dir, &digest).unwrap());
         let name = retire_settled(&dir, uid).unwrap();
         assert_eq!(name, retired_name(NAME, &digest));
-        assert!(is_retired(&dir, &digest));
+        assert!(is_retired(&dir, &digest).unwrap());
         // The active location is an empty private directory again.
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         assert_eq!(std::fs::metadata(&dir).unwrap().mode() & 0o777, 0o700);
@@ -133,28 +133,174 @@ fn a_link_in_the_tree_or_an_existing_archive_of_the_same_intent_refuses_and_chan
     );
 }
 
+fn parent_dir(parent: &Path) -> File {
+    File::from(crate::syscall::open_dir_no_symlinks(parent).unwrap())
+}
+
+fn records(parent: &Path, uid: u32) -> Vec<txn::Txn> {
+    txn::read_all(&parent_dir(parent), parent, NAME, uid).unwrap()
+}
+
+/// Put a completed retirement back into the state a crash would have left it in: the record says "prepared".
+fn as_prepared(parent: &Path, uid: u32) {
+    let mut record = records(parent, uid).remove(0);
+    record
+        .mark(&parent_dir(parent), NAME, txn::State::Prepared)
+        .unwrap();
+}
+
 #[test]
-fn a_crash_between_keeping_and_recreating_is_finished_once_and_only_then() {
+fn a_retirement_records_its_intention_first_and_its_completion_last() {
     let (parent, dir, uid, digest) = campaign(Some(ResearchPhase::Completed));
-    assert!(
-        !finish_interrupted(&dir).unwrap(),
-        "an existing directory is left alone"
-    );
+    let original = std::fs::metadata(&dir).unwrap();
     retire_settled(&dir, uid).unwrap();
-    // The crash window: kept, but the empty directory was never made.
+    let record = records(parent.path(), uid).remove(0);
+    assert_eq!(record.state, txn::State::Completed);
+    assert_eq!(record.kind, txn::Kind::TerminalLease);
+    assert_eq!(record.intent_sha256, digest);
+    assert_eq!(record.destination, retired_name(NAME, &digest));
+    // It names the very directory that left, and that directory is what the archive now is.
+    assert!(record.is_dir(&std::fs::metadata(kept(parent.path(), &digest)).unwrap()));
+    assert_eq!(
+        (record.dir_device, record.dir_inode),
+        (original.dev(), original.ino())
+    );
+    // The active location is a different, empty directory.
+    assert!(!record.is_dir(&std::fs::metadata(&dir).unwrap()));
+}
+
+#[test]
+fn a_crash_before_anything_moved_leaves_the_campaign_and_abandons_the_record() {
+    let (parent, dir, uid, digest) = campaign(Some(ResearchPhase::Completed));
+    let meta = std::fs::metadata(&dir).unwrap();
+    let record = txn::Txn::new(
+        txn::Kind::TerminalLease,
+        (&digest, 5),
+        &meta,
+        &retired_name(NAME, &digest),
+    );
+    record.prepare(&parent_dir(parent.path()), NAME).unwrap();
+    assert!(!finish_interrupted(&dir, uid).unwrap());
+    assert!(
+        dir.join("event-0005.json").exists(),
+        "the campaign is untouched"
+    );
+    assert_eq!(records(parent.path(), uid)[0].state, txn::State::Abandoned);
+    // And it can still be retired in full afterwards? A finished record is never reused, so the second attempt is refused
+    // rather than silently overwriting the first record.
+    assert!(retire_settled(&dir, uid).is_err());
+    assert!(dir.join("event-0005.json").exists());
+}
+
+#[test]
+fn a_crash_after_keeping_is_finished_from_the_record_whether_the_location_is_missing_or_recreated_empty()
+ {
+    // The empty active location was never made.
+    let (parent, dir, uid, digest) = campaign(Some(ResearchPhase::Completed));
+    retire_settled(&dir, uid).unwrap();
+    as_prepared(parent.path(), uid);
     std::fs::remove_dir(&dir).unwrap();
-    assert!(finish_interrupted(&dir).unwrap());
+    assert!(finish_interrupted(&dir, uid).unwrap());
     assert_eq!(std::fs::metadata(&dir).unwrap().mode() & 0o777, 0o700);
-    assert!(!finish_interrupted(&dir).unwrap());
+    assert_eq!(records(parent.path(), uid)[0].state, txn::State::Completed);
+    assert!(
+        !finish_interrupted(&dir, uid).unwrap(),
+        "finished once and only once"
+    );
     assert!(
         kept(parent.path(), &digest)
             .join("event-0005.json")
             .exists()
     );
-    // A missing directory with no retired sibling is not something this may paper over.
-    let (other, missing, _, _) = campaign(Some(ResearchPhase::Completed));
-    std::fs::remove_dir_all(&missing).unwrap();
-    assert!(!finish_interrupted(&missing).unwrap());
-    assert!(!missing.exists());
-    drop(other);
+
+    // A reboot's tmpfiles recreated it empty before the controller looked: the record, not the empty directory, settles it.
+    let (parent, dir, uid, _) = campaign(Some(ResearchPhase::Blocked));
+    retire_settled(&dir, uid).unwrap();
+    as_prepared(parent.path(), uid);
+    assert!(finish_interrupted(&dir, uid).unwrap());
+    assert_eq!(records(parent.path(), uid)[0].state, txn::State::Completed);
+}
+
+#[test]
+fn a_sibling_that_merely_has_the_right_name_proves_nothing() {
+    let (parent, dir, uid, digest) = campaign(Some(ResearchPhase::Completed));
+    // Nobody recorded a retirement, yet a directory with the retired name exists and the active location is gone.
+    std::fs::create_dir(kept(parent.path(), &digest)).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(!finish_interrupted(&dir, uid).unwrap());
+    assert!(
+        !dir.exists(),
+        "no location is made on the strength of a name"
+    );
+}
+
+#[test]
+fn a_record_that_matches_neither_the_campaign_nor_its_archive_is_an_error() {
+    // The active location holds something after the archive was kept.
+    let (parent, dir, uid, _) = campaign(Some(ResearchPhase::Completed));
+    retire_settled(&dir, uid).unwrap();
+    as_prepared(parent.path(), uid);
+    std::fs::write(dir.join("stray"), b"x").unwrap();
+    assert!(finish_interrupted(&dir, uid).is_err());
+    assert_eq!(records(parent.path(), uid)[0].state, txn::State::Prepared);
+
+    // The archive was replaced by another directory.
+    let (parent, dir, uid, digest) = campaign(Some(ResearchPhase::Completed));
+    retire_settled(&dir, uid).unwrap();
+    as_prepared(parent.path(), uid);
+    let archive = kept(parent.path(), &digest);
+    std::fs::remove_dir_all(&archive).unwrap();
+    std::fs::create_dir(&archive).unwrap();
+    assert!(finish_interrupted(&dir, uid).is_err());
+
+    // The archive is the right directory but no longer the intact chain.
+    let (parent, dir, uid, digest) = campaign(Some(ResearchPhase::Completed));
+    retire_settled(&dir, uid).unwrap();
+    as_prepared(parent.path(), uid);
+    let event = kept(parent.path(), &digest).join("event-0003.json");
+    let text = std::fs::read_to_string(&event).unwrap();
+    std::fs::write(&event, text.replace("prepared", "preflight")).unwrap();
+    assert!(finish_interrupted(&dir, uid).is_err());
+
+    // Neither the campaign nor the archive exists.
+    let (parent, dir, uid, digest) = campaign(Some(ResearchPhase::Completed));
+    let record = txn::Txn::new(
+        txn::Kind::TerminalLease,
+        (&digest, 5),
+        &std::fs::metadata(&dir).unwrap(),
+        &retired_name(NAME, &digest),
+    );
+    record.prepare(&parent_dir(parent.path()), NAME).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(finish_interrupted(&dir, uid).is_err());
+}
+
+#[test]
+fn a_malformed_or_foreign_record_is_refused_not_trusted() {
+    let (parent, dir, uid, digest) = campaign(Some(ResearchPhase::Completed));
+    let path = parent.path().join(txn::file_name(NAME, &digest));
+    std::fs::write(&path, b"not json").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(finish_interrupted(&dir, uid).is_err());
+    // A well-formed record under another intent's file name.
+    let record = txn::Txn::new(
+        txn::Kind::TerminalLease,
+        (&"f".repeat(64), 5),
+        &std::fs::metadata(&dir).unwrap(),
+        &retired_name(NAME, &"f".repeat(64)),
+    );
+    std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+    assert!(finish_interrupted(&dir, uid).is_err());
+    // A record readable by others is not private.
+    std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(finish_interrupted(&dir, uid).is_err());
+}
+
+#[test]
+fn an_archive_that_cannot_be_looked_up_is_an_error_and_never_read_as_absent() {
+    let (_parent, dir, _, digest) = campaign(Some(ResearchPhase::Completed));
+    assert!(!is_retired(&dir, &digest).unwrap());
+    // `/proc/version` is a file, so nothing can be looked up beneath it: not "not found", but unknown.
+    assert!(is_retired(Path::new("/proc/version/x/research-campaign"), &digest).is_err());
 }
