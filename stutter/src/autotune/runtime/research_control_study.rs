@@ -7,6 +7,19 @@ use crate::autotune::research::CampaignFacts;
 impl ResearchCoordinator {
     pub(in crate::autotune::runtime) fn set_study_dir(&mut self, path: Option<PathBuf>) {
         self.study_dir = path;
+        // Retirement records can be checked against the receipt beside the study only once the study root is known.
+        if let (Some(study), Some(campaign)) =
+            (self.study_dir.as_deref(), self.campaign_dir.as_deref())
+            && crate::autotune::research::lease_inspect::campaign_retire::verify_historical_bindings(
+                campaign,
+                study,
+                crate::syscall::geteuid(),
+            )
+            .inspect_err(|error| log::warn!("historical retirement is not bound to its receipt: {error:#}"))
+            .is_err()
+        {
+            self.storage_blocker = Some("BlockedRetirementUnverified");
+        }
     }
 
     /// The Steam library directory used to re-read the host (read-only) when a campaign is verified.

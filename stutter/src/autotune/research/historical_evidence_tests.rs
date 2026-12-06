@@ -141,3 +141,30 @@ fn an_interrupted_historical_retirement_finishes_only_for_the_chain_generation_i
     write_private(&record, &serde_json::to_vec(&value).unwrap());
     assert!(finish_interrupted(&fx.lease_path, fx.uid).is_err());
 }
+
+#[test]
+fn a_historical_retirement_stays_bound_to_the_receipt_beside_its_study() {
+    use crate::autotune::research::lease_inspect::campaign_retire::{
+        retire_historical, verify_historical_bindings,
+    };
+    let fx = historical();
+    settle_with(&fx, Now::quiet()).unwrap();
+    retire_historical(&fx.lease_path, &fx.study, fx.uid).unwrap();
+    assert!(verify_historical_bindings(&fx.lease_path, &fx.study, fx.uid).is_ok());
+    // Another study root's receipt is not this retirement's evidence.
+    let other = tempfile::tempdir().unwrap();
+    private(other.path());
+    assert!(verify_historical_bindings(&fx.lease_path, other.path(), fx.uid).is_err());
+    // A record bound to different evidence no longer verifies.
+    let parent = fx.lease_path.parent().unwrap().to_owned();
+    let record = std::fs::read_dir(&parent)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.to_string_lossy().contains(".retiring-"))
+        .unwrap();
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+    value["binding_sha256"] = "0".repeat(64).into();
+    write_private(&record, &serde_json::to_vec(&value).unwrap());
+    assert!(verify_historical_bindings(&fx.lease_path, &fx.study, fx.uid).is_err());
+}

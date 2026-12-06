@@ -122,6 +122,49 @@ pub fn retire_settled(campaign_dir: &Path, uid: u32) -> anyhow::Result<String> {
 /// Retire a campaign a schema-1 earlier boot left in flight, on the strength of its sealed settlement receipt: the receipt must
 /// be the one bound to this exact original chain, and nothing may own the directory. The lease is never rewritten, so it still
 /// reads `launching`; the receipt, kept beside the study's own records, says why that is no longer an obligation.
+/// The receipt's own bytes and the identity of the study root it was sealed under: a copy of the same receipt under another study
+/// root is not the same evidence.
+fn historical_binding(
+    receipt: &super::historical::HistoricalSettlementV1,
+    study_dir: &Path,
+) -> anyhow::Result<String> {
+    use std::os::unix::fs::MetadataExt as _;
+    let study = std::fs::metadata(study_dir)?;
+    let mut bound = serde_json::to_vec(receipt)?;
+    bound.extend_from_slice(format!("\n{}:{}", study.dev(), study.ino()).as_bytes());
+    Ok(stutter_core::hash::sha256_hex(&bound))
+}
+
+/// Once the study root is known: every historical retirement record that names a binding must still be the one the receipt beside
+/// that study yields for the archive it kept. An error keeps admission blocked.
+pub fn verify_historical_bindings(
+    campaign_dir: &Path,
+    study_dir: &Path,
+    uid: u32,
+) -> anyhow::Result<()> {
+    let (parent, name) = parts(campaign_dir)?;
+    let parent_dir = File::from(crate::syscall::open_dir_no_symlinks(parent)?);
+    for record in txn::read_all(&parent_dir, parent, name, uid)? {
+        let (txn::Kind::HistoricalReceipt, Some(bound)) =
+            (record.kind, record.binding_sha256.as_ref())
+        else {
+            continue;
+        };
+        if record.state == txn::State::Abandoned {
+            continue;
+        }
+        let archive = File::from(crate::syscall::open_dir_no_symlinks(
+            &parent.join(&record.destination),
+        )?);
+        let (_, receipt) = super::historical::verify_receipt(&archive, study_dir, uid)?;
+        anyhow::ensure!(
+            historical_binding(&receipt, study_dir)? == *bound,
+            "the historical retirement is not bound to the receipt beside this study"
+        );
+    }
+    Ok(())
+}
+
 pub fn retire_historical(
     campaign_dir: &Path,
     study_dir: &Path,
@@ -133,12 +176,7 @@ pub fn retire_historical(
         let (chain, receipt) = super::historical::verify_receipt(&lease, study_dir, uid)?;
         let meta = std::fs::symlink_metadata(path)?;
         anyhow::ensure!(meta.uid() == uid, "foreign campaign directory");
-        // The receipt's own bytes and the identity of the study root it was sealed under: a copy of the same receipt under another
-        // study root is not the same evidence.
-        let study = std::fs::metadata(study_dir)?;
-        let mut bound = serde_json::to_vec(&receipt)?;
-        bound.extend_from_slice(format!("\n{}:{}", study.dev(), study.ino()).as_bytes());
-        let binding = stutter_core::hash::sha256_hex(&bound);
+        let binding = historical_binding(&receipt, study_dir)?;
         Ok(Proved {
             kind: txn::Kind::HistoricalReceipt,
             intent_sha256: receipt.intent_sha256,
