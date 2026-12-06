@@ -168,14 +168,29 @@ pub(super) fn launch_binding_in(study_path: &Path, class: &str, detail: &Value) 
         let Ok(journal) = crate::syscall::openat_dir_nofollow(study.as_fd(), "journal") else {
             return false;
         };
-        let Ok((_journal, active)) = crate::autotune::research::ResearchJournal::open_for_recovery(
-            File::from(journal).into(),
+        let journal = File::from(journal);
+        let Ok(duplicate) = journal.try_clone() else {
+            return false;
+        };
+        let Ok((recovered, active)) = crate::autotune::research::ResearchJournal::open_for_recovery(
+            journal.into(),
             uid,
-            schedule,
+            schedule.clone(),
         ) else {
             return false;
         };
-        return active.is_some_and(|recorded| recorded == slot);
+        drop(recovered);
+        // Either the exact try is still the one unsealed attempt (the record was read before settlement), or it has since been
+        // independently settled and sealed: the refusal happened while it was unresolved, and the journal now holds that same try
+        // sealed. A different unsealed attempt, or a try that was never sealed at all, proves nothing.
+        return match active {
+            Some(recorded) => recorded == slot,
+            None => {
+                crate::autotune::research::ResearchJournal::open(duplicate.into(), uid, schedule)
+                    .and_then(|journal| journal.sealed_try_records())
+                    .is_ok_and(|records| records.into_iter().any(|record| record.slot == slot))
+            }
+        };
     }
     let Ok(journal) = crate::syscall::openat_dir_nofollow(study.as_fd(), "journal") else {
         return false;

@@ -240,8 +240,38 @@ mod binding_tests {
             "unresolved_launch_retains_ownership",
             &detail
         ));
+        let detail_again = detail.clone();
         let mut changed = detail;
         changed["planned"]["slot_index"] = serde_json::json!(slot.index + 1);
+        assert!(!launch_binding_matches(
+            &probe,
+            "unresolved_launch_retains_ownership",
+            &changed
+        ));
+        // The same refusal, read after the try was independently settled and sealed, is still that try's own evidence; a record for
+        // a try that never existed is not.
+        let schedule = crate::autotune::research::driver::build_schedule(&intent).unwrap();
+        let (mut journal, active) = ResearchJournal::open_for_recovery(
+            crate::syscall::open_dir_no_symlinks(&study_path.join("journal")).unwrap(),
+            intent.uid,
+            schedule,
+        )
+        .unwrap();
+        assert_eq!(active, Some(slot.clone()));
+        journal
+            .seal(crate::autotune::research::AttemptRecord {
+                slot: slot.clone(),
+                outcome: crate::autotune::research::AttemptOutcome::Failed {
+                    code: "Cancelled".into(),
+                },
+            })
+            .unwrap();
+        drop(journal);
+        assert!(launch_binding_matches(
+            &probe,
+            "unresolved_launch_retains_ownership",
+            &detail_again
+        ));
         assert!(!launch_binding_matches(
             &probe,
             "unresolved_launch_retains_ownership",
