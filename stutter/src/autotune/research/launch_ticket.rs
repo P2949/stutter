@@ -383,6 +383,97 @@ pub(crate) fn has_live_claim(dir: &File, uid: u32) -> anyhow::Result<bool> {
     Ok(live)
 }
 
+/// A ticket of a historical attempt as it stands: the exact ticket, whether it was claimed, and the claim marker it carries.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ClaimEvidence {
+    pub ticket_id: String,
+    pub ticket_sha256: String,
+    /// `None` for a ticket nobody claimed; otherwise the claim marker, which is the digest of exactly this ticket.
+    pub claim_marker: Option<String>,
+}
+
+/// Read-only verification of every ticket an attempt directory holds, for historical evidence that must stay byte-identical (it
+/// never revokes, claims or rewrites anything). The set must be exactly the tickets the verified context names for both verbs; each
+/// ticket must bind to the frozen attempt; each claim must be the digest of its own ticket. An empty, foreign, ambiguous or
+/// unexpected entry is an error, never a settled ticket. A claim that was already revoked is accepted only as the exact revocation.
+pub(crate) fn verify_claims_readonly(
+    dir: &File,
+    uid: u32,
+    context: &super::dispatch_context::DispatchContextV1,
+) -> anyhow::Result<Vec<ClaimEvidence>> {
+    use std::os::fd::AsRawFd;
+    let mut expected: Vec<String> = context.tickets.values().cloned().collect();
+    expected.sort_unstable();
+    anyhow::ensure!(
+        context.tickets.len() == 2
+            && expected.iter().all(|id| digest_ok(id))
+            && expected.windows(2).all(|pair| pair[0] != pair[1]),
+        "the frozen context does not name both ticket identities"
+    );
+    let (mut tickets, mut claims, mut entries) = (Vec::new(), Vec::new(), 0usize);
+    for entry in std::fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))? {
+        entries += 1;
+        anyhow::ensure!(entries <= 64, "too many attempt entries");
+        let name = entry?.file_name();
+        let name = name
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("invalid attempt entry name"))?
+            .to_owned();
+        if let Some(id) = name.strip_prefix("used-") {
+            anyhow::ensure!(
+                digest_ok(id) && expected.iter().any(|item| item == id),
+                "unexpected ticket claim"
+            );
+            claims.push(id.to_owned());
+        } else if let Some(id) = name
+            .strip_prefix("ticket-")
+            .and_then(|name| name.strip_suffix(".json"))
+        {
+            anyhow::ensure!(digest_ok(id), "invalid ticket entry");
+            tickets.push(id.to_owned());
+        }
+    }
+    tickets.sort_unstable();
+    anyhow::ensure!(
+        tickets == expected,
+        "the attempt's ticket set is not the frozen one"
+    );
+    let mut evidence = Vec::new();
+    for id in &expected {
+        let ticket_bytes =
+            super::report_store::read_private(dir, &format!("ticket-{id}.json"), uid)?;
+        anyhow::ensure!(
+            ticket_bytes.len() as u64 <= MAX_TICKET_BYTES,
+            "oversized ticket"
+        );
+        let ticket: ResearchLaunchTicketV1 = serde_json::from_slice(&ticket_bytes)?;
+        anyhow::ensure!(ticket.ticket_id == *id, "ticket identity mismatch");
+        verify_consumed_binding(&ticket, context)?;
+        let ticket_sha256 = stutter_core::hash::sha256_hex(&ticket_bytes);
+        let claim_marker = if claims.contains(id) {
+            let marker = super::report_store::read_private(dir, &format!("used-{id}"), uid)?;
+            anyhow::ensure!(!marker.is_empty(), "ambiguous empty ticket claim marker");
+            let text = String::from_utf8(marker)
+                .map_err(|_| anyhow::anyhow!("a ticket claim marker is not text"))?;
+            // Either the exact digest of this ticket (a real claim) or the exact revocation text: nothing else is a claim.
+            anyhow::ensure!(
+                text == ticket_sha256 || text.as_bytes() == REVOKED_MARKER,
+                "a ticket claim marker is neither this ticket's digest nor its revocation"
+            );
+            Some(text)
+        } else {
+            None
+        };
+        evidence.push(ClaimEvidence {
+            ticket_id: id.clone(),
+            ticket_sha256,
+            claim_marker,
+        });
+    }
+    Ok(evidence)
+}
+
 /// Retire every ticket issued in an attempt, including tickets from a partially written arm.
 /// A claim that won the atomic race is ambiguous: its process must be independently settled
 /// before this attempt can be sealed, so this conservative path refuses it.

@@ -128,6 +128,37 @@ pub fn decide(f: &RecoveryFacts) -> RecoveryDecision {
     RetireAndSealFailed("InterruptedBeforeDispatch")
 }
 
+/// The decision for an attempt an earlier boot started and left unsealed, settled without ever resuming it (Audit 31 section 1).
+/// `same_boot` is not consulted and is not forged: what the old boot recorded is validated by the caller against that boot, and
+/// what can still exist is asked of the present host, so the facts here are the present host's. The only outcomes are an abort
+/// with a named code or `UnsafeToResume`; there is no resumable boundary.
+pub fn decide_historical(f: &RecoveryFacts) -> RecoveryDecision {
+    use RecoveryDecision::{RetireAndSealFailed, UnsafeToResume};
+    if f.attempt != AttemptState::StartedUnsealed {
+        return UnsafeToResume("only an unsealed started attempt is settled from an earlier boot");
+    }
+    if f.ticket_claimed && !f.launch_requested {
+        return UnsafeToResume("a ticket was claimed without a recorded launch request");
+    }
+    if !f.worker_tokens_zero || !f.transactions_restored {
+        return UnsafeToResume("privileged state is not provably settled");
+    }
+    if f.ticket_claimed {
+        return if f.process_tree_settled && f.launch_request_settled {
+            RetireAndSealFailed("InterruptedAfterDispatch")
+        } else {
+            UnsafeToResume("a claimed launch has no settlement proof")
+        };
+    }
+    if f.launch_requested && !f.process_tree_settled {
+        return UnsafeToResume("a requested launch has no process settlement proof");
+    }
+    if f.launch_requested && !f.launch_request_settled {
+        return UnsafeToResume("a requested launch is not settled");
+    }
+    RetireAndSealFailed("InterruptedBeforeDispatch")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

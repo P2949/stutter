@@ -24,16 +24,16 @@ use crate::autotune::research::{
     dispatch_context::{launch_marker_present, read_context},
     driver::build_schedule,
     launch_record::{read_launch_record_of_boot, request_settled},
-    launch_ticket::has_live_claim,
+    launch_ticket::{ClaimEvidence, verify_claims_readonly},
     lease::Event,
     recovery_gather::RecoveryWitnesses,
-    recovery_plan::{AttemptState, Observations, RecoveryDecision, decide, facts_from},
+    recovery_plan::{AttemptState, Observations, RecoveryDecision, decide_historical, facts_from},
     report_store::{read_private, write_new},
     user_launcher::launch_unit_name,
 };
 
 /// The sealed receipt, beside the study's own campaign records.
-pub const RECEIPT: &str = "historical-settlement-v1.json";
+pub const RECEIPT: &str = "historical-settlement-v2.json";
 const MAX_EVENTS: usize = 4_096;
 
 /// The header an earlier build wrote: no `fault_obligations`. A version this reader does not know is refused, never decoded as
@@ -167,6 +167,11 @@ pub struct HistoricalSettlementV1 {
     pub invocation_id: Option<String>,
     pub attempt_dir: String,
     pub tickets_claimed: bool,
+    /// Every ticket of the attempt exactly as read, with the claim marker it carries: re-derived from the original bytes on every
+    /// verification, so a changed, deleted or substituted ticket or claim is caught.
+    pub claims: Vec<ClaimEvidence>,
+    /// Every file of the attempt directory with its digest: the exact population the settlement was judged on.
+    pub population: Vec<(String, String)>,
     pub decision: String,
     pub settled_unix_seconds: u64,
 }
@@ -195,7 +200,25 @@ fn same_binding(a: &HistoricalSettlementV1, b: &HistoricalSettlementV1) -> bool 
         &b.unit_name,
         &b.invocation_id,
         &b.attempt_dir,
-    )
+    ) && (a.tickets_claimed, &a.claims, &a.population, &a.decision)
+        == (b.tickets_claimed, &b.claims, &b.population, &b.decision)
+}
+
+/// Every file of an attempt directory with its digest, sorted: the population a settlement is judged on. Bounded, private, plain
+/// files only; anything else in it is an error.
+fn attempt_population(attempt: &File, uid: u32) -> anyhow::Result<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(format!("/proc/self/fd/{}", attempt.as_raw_fd()))? {
+        anyhow::ensure!(out.len() < 64, "too many attempt entries");
+        let name = entry?
+            .file_name()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("an attempt entry has an unreadable name"))?;
+        let bytes = read_private(attempt, &name, uid)?;
+        out.push((name, stutter_core::hash::sha256_hex(&bytes)));
+    }
+    out.sort();
+    Ok(out)
 }
 
 /// The study's campaign directory for this intent, with the study root re-identified exactly as the lease names it.
@@ -244,7 +267,7 @@ pub fn read_receipt(campaign: &File, uid: u32) -> anyhow::Result<Option<Historic
         Ok(bytes) => {
             let receipt: HistoricalSettlementV1 = serde_json::from_slice(&bytes)?;
             anyhow::ensure!(
-                receipt.schema_version == 1 && receipt.kind == "historical_abort",
+                receipt.schema_version == 2 && receipt.kind == "historical_abort",
                 "an unknown settlement receipt"
             );
             Ok(Some(receipt))
@@ -348,7 +371,11 @@ pub fn settle(
         "UnsafeToResume: the launch record names a different unit"
     );
     let marker = launch_marker_present(&attempt, uid)?;
-    let ticket_claimed = has_live_claim(&attempt, uid)?;
+    let claims = verify_claims_readonly(&attempt, uid, &context)?;
+    let population = attempt_population(&attempt, uid)?;
+    let ticket_claimed = claims
+        .iter()
+        .any(|claim| claim.claim_marker.as_deref() == Some(claim.ticket_sha256.as_str()));
     let launch_requested = record.sent || marker || ticket_claimed;
     let RecoveryWitnesses {
         mut unit_state,
@@ -375,7 +402,7 @@ pub fn settle(
         attempt: AttemptState::StartedUnsealed,
         // The boot differs, proven above; what an earlier boot started cannot be running in this one, and the facts that remain
         // (unit, process tree, worker, restoration) are asked of the present host below.
-        same_boot: true,
+        same_boot: false,
         launch_requested,
         ticket_claimed,
         launch_request_settled,
@@ -383,14 +410,14 @@ pub fn settle(
         outstanding_worker_tokens: outstanding_worker_tokens().ok(),
         transactions_restored: transactions_restored().ok(),
     };
-    match decide(&facts_from(&observations)) {
+    match decide_historical(&facts_from(&observations)) {
         RecoveryDecision::RetireAndSealFailed(code) => {
             anyhow::ensure!(
                 !profile_edits_pending(study_dir, intent),
                 "UnsafeToResume: a profile edit was never put back"
             );
             let receipt = HistoricalSettlementV1 {
-                schema_version: 1,
+                schema_version: 2,
                 kind: "historical_abort".into(),
                 intent_sha256: digest,
                 header_sha256: chain.header_sha256.clone(),
@@ -403,6 +430,8 @@ pub fn settle(
                 invocation_id: record.invocation_id,
                 attempt_dir: attempt_name,
                 tickets_claimed: ticket_claimed,
+                claims,
+                population,
                 decision: code.to_owned(),
                 settled_unix_seconds: now,
             };
@@ -461,6 +490,22 @@ pub fn verify_receipt(
             && receipt.original_boot_id == chain.intent.boot_id
             && receipt.settled_boot_id != receipt.original_boot_id,
         "the settlement receipt is not for this campaign chain"
+    );
+    // The evidence the settlement was judged on must still be exactly what it was: nothing changed, deleted or substituted.
+    let dispatch = File::from(crate::syscall::openat_dir_nofollow(
+        campaign.as_fd(),
+        "dispatch",
+    )?);
+    let attempt = File::from(crate::syscall::openat_dir_nofollow(
+        dispatch.as_fd(),
+        &receipt.attempt_dir,
+    )?);
+    let context = read_context(&attempt, uid)?;
+    anyhow::ensure!(
+        context.intent.digest()? == receipt.intent_sha256
+            && verify_claims_readonly(&attempt, uid, &context)? == receipt.claims
+            && attempt_population(&attempt, uid)? == receipt.population,
+        "the evidence the settlement was judged on has changed"
     );
     Ok((chain, receipt))
 }
