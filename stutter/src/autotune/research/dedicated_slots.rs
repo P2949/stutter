@@ -53,19 +53,99 @@ pub struct Spent {
     pub evidence_bytes: u64,
 }
 
+/// One bounded tick of a running slot (Audit 32 section 4): the controller's tick is never held while a case runs.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "returned by a qualified dedicated-slot backend")
+)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SlotPoll {
+    Pending,
+    Finished(SlotRun),
+}
+
 pub trait SlotBackend {
-    fn run(&mut self, case_id: &str, budget: SlotBudget) -> SlotRun;
+    /// Whether the case can run at all on this host: `Some(code)` blocks it before anything is started or recorded as started.
+    fn blocked(&mut self, case_id: &str) -> Option<&'static str>;
+    /// Advance the case by one bounded tick. Called only once the slot's started record is durable, and only in the process
+    /// that wrote it.
+    fn poll(&mut self, case_id: &str, budget: SlotBudget) -> SlotPoll;
+    /// A slot an earlier process started and did not finish: settle it from its own records, never run it again. Without a
+    /// backend that can prove the settlement, the ownership stays unresolved.
+    fn settle_interrupted(&mut self, _case_id: &str) -> SlotRun {
+        SlotRun::OwnershipUnresolved {
+            code: "DedicatedSlotInterrupted",
+        }
+    }
 }
 
 /// The production backend until a physical one is qualified: every dedicated case is blocked, truthfully, and nothing starts.
 pub struct UnavailableBackend;
 
 impl SlotBackend for UnavailableBackend {
-    fn run(&mut self, _case_id: &str, _budget: SlotBudget) -> SlotRun {
-        SlotRun::Blocked {
-            code: "BlockedNoDedicatedSlotBackend",
-        }
+    fn blocked(&mut self, _case_id: &str) -> Option<&'static str> {
+        Some("BlockedNoDedicatedSlotBackend")
     }
+
+    fn poll(&mut self, _case_id: &str, _budget: SlotBudget) -> SlotPoll {
+        SlotPoll::Finished(SlotRun::Blocked {
+            code: "BlockedNoDedicatedSlotBackend",
+        })
+    }
+}
+
+const STARTED: &str = "dedicated-slot-started/v1";
+
+/// Written, durably and never replaced, before a slot's backend is first polled: what was started, for which intent, plan and
+/// boot. A restart that finds it without a terminal record knows the slot may own something and never starts it again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlotStartedV1 {
+    pub record: String,
+    pub case_id: String,
+    pub intent_sha256: String,
+    pub plan_sha256: String,
+    pub boot_id: String,
+    pub started_unix: u64,
+}
+
+fn started_name(case_id: &str) -> String {
+    format!("{case_id}.started.json")
+}
+
+/// The slot's started record, if it has one; an unreadable one is an error, never absent.
+pub fn read_started(
+    campaign: &File,
+    uid: u32,
+    case_id: &str,
+) -> anyhow::Result<Option<SlotStartedV1>> {
+    let dir = match crate::syscall::openat_dir_nofollow(campaign.as_fd(), DIR) {
+        Ok(dir) => File::from(dir),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    match read_private(&dir, &started_name(case_id), uid) {
+        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn plan_sha256(plan: &ObligationPlanV1) -> anyhow::Result<String> {
+    Ok(stutter_core::hash::sha256_hex(&serde_json::to_vec(plan)?))
+}
+
+fn started_is_own(started: &SlotStartedV1, case_id: &str, intent_sha256: &str, plan: &str) -> bool {
+    started.record == STARTED
+        && started.case_id == case_id
+        && started.intent_sha256 == intent_sha256
+        && started.plan_sha256 == plan
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,10 +161,12 @@ pub struct SlotRecordV1 {
     pub spent: Spent,
 }
 
-/// What `settle_pending` leaves: every reserved slot terminal, or ownership that must be kept.
+/// What `settle_pending` leaves: every reserved slot terminal, a slot still running (ask again next tick), or ownership that
+/// must be kept.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Settled {
     Terminal,
+    Pending,
     OwnershipUnresolved(&'static str),
 }
 
@@ -141,16 +223,25 @@ fn fits(spent: &Spent, budget: &SlotBudget) -> bool {
         && spent.evidence_bytes <= budget.evidence_bytes
 }
 
-/// Run every reserved dedicated slot that has no terminal record yet, once each, in plan order. A slot that spends beyond its own
-/// reservation is recorded as failed with what it really spent (a reservation is a bound, not an allowance), never trimmed.
+/// What the controller running the slots holds between ticks: the slot this process started, if one is running.
+#[derive(Debug, Default)]
+pub struct SlotProgress {
+    running: Option<String>,
+}
+
+/// Advance the reserved dedicated slots by one bounded tick, in plan order, each run at most once. A slot is recorded started,
+/// durably, before its backend is first polled; one this process did not start (a restart) is only ever settled from its own
+/// records, never run again, and an unknown spend is charged its whole reservation. A slot that spends beyond its reservation
+/// is recorded as failed with what it really spent (a reservation is a bound, not an allowance), never trimmed.
 pub fn settle_pending(
     campaign: &File,
     uid: u32,
     intent: &crate::autotune::research::ResearchIntentV1,
     backend: &mut dyn SlotBackend,
+    progress: &mut SlotProgress,
 ) -> anyhow::Result<Settled> {
     let plan = ObligationPlanV1::for_intent(intent)?;
-    let intent_sha256 = intent.digest()?;
+    let (intent_sha256, plan_digest) = (intent.digest()?, plan_sha256(&plan)?);
     for slot in plan
         .obligations
         .iter()
@@ -160,8 +251,79 @@ pub fn settle_pending(
             continue;
         }
         let budget = budget_of(slot);
-        let (outcome, code, evidence_sha256, spent) = match backend.run(&slot.case_id, budget) {
+        let run = match read_started(campaign, uid, &slot.case_id)? {
+            Some(started) => {
+                anyhow::ensure!(
+                    started_is_own(&started, &slot.case_id, &intent_sha256, &plan_digest),
+                    "DedicatedSlotStartedRecordForeign:{}",
+                    slot.case_id
+                );
+                if progress.running.as_deref() == Some(slot.case_id.as_str()) {
+                    match backend.poll(&slot.case_id, budget) {
+                        SlotPoll::Pending => return Ok(Settled::Pending),
+                        SlotPoll::Finished(run) => run,
+                    }
+                } else {
+                    match backend.settle_interrupted(&slot.case_id) {
+                        // What an interrupted slot spent is not known from its own account: the whole reservation is charged.
+                        SlotRun::Failed { code, spent } => SlotRun::Failed {
+                            code,
+                            spent: Spent {
+                                active_seconds: spent.active_seconds.max(budget.active_seconds),
+                                settlement_seconds: spent
+                                    .settlement_seconds
+                                    .max(budget.settlement_seconds),
+                                evidence_bytes: spent.evidence_bytes,
+                            },
+                        },
+                        SlotRun::Executed { spent, .. } => SlotRun::Failed {
+                            code: "DedicatedSlotInterrupted",
+                            spent,
+                        },
+                        other => other,
+                    }
+                }
+            }
+            None => match backend.blocked(&slot.case_id) {
+                Some(code) => SlotRun::Blocked { code },
+                None => {
+                    let started = SlotStartedV1 {
+                        record: STARTED.into(),
+                        case_id: slot.case_id.clone(),
+                        intent_sha256: intent_sha256.clone(),
+                        plan_sha256: plan_digest.clone(),
+                        boot_id: crate::telemetry::identity::read_boot_id()?,
+                        started_unix: std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)?
+                            .as_secs(),
+                    };
+                    write_new(
+                        &dir_of(campaign, uid)?,
+                        &started_name(&slot.case_id),
+                        &serde_json::to_vec(&started)?,
+                    )?;
+                    progress.running = Some(slot.case_id.clone());
+                    match backend.poll(&slot.case_id, budget) {
+                        SlotPoll::Pending => return Ok(Settled::Pending),
+                        SlotPoll::Finished(run) => run,
+                    }
+                }
+            },
+        };
+        let was_started = read_started(campaign, uid, &slot.case_id)?.is_some();
+        let (outcome, code, evidence_sha256, spent) = match run {
             SlotRun::OwnershipUnresolved { code } => return Ok(Settled::OwnershipUnresolved(code)),
+            // A slot that started and then reports blocked may have run something: it is a failure charged its reservation.
+            SlotRun::Blocked { code } if was_started => (
+                "failed",
+                code,
+                None,
+                Spent {
+                    active_seconds: budget.active_seconds,
+                    settlement_seconds: budget.settlement_seconds,
+                    evidence_bytes: 0,
+                },
+            ),
             SlotRun::Blocked { code } => ("blocked", code, None, Spent::default()),
             SlotRun::Failed { code, spent } => ("failed", code, None, spent),
             SlotRun::Executed {
@@ -186,6 +348,7 @@ pub fn settle_pending(
             &format!("{}.json", slot.case_id),
             &serde_json::to_vec(&record)?,
         )?;
+        progress.running = None;
     }
     Ok(Settled::Terminal)
 }
@@ -219,7 +382,12 @@ fn unexpected_entries(campaign: &File, plan: &ObligationPlanV1) -> anyhow::Resul
         .obligations
         .iter()
         .filter(|slot| slot.disposition == ObligationDisposition::DedicatedLongSlot)
-        .map(|slot| format!("{}.json", slot.case_id))
+        .flat_map(|slot| {
+            [
+                format!("{}.json", slot.case_id),
+                started_name(&slot.case_id),
+            ]
+        })
         .collect();
     for (seen, entry) in std::fs::read_dir(format!(
         "/proc/self/fd/{}",
@@ -245,9 +413,20 @@ pub fn replay(
 ) -> Option<String> {
     let outcome = (|| -> anyhow::Result<Option<String>> {
         let plan = ObligationPlanV1::for_intent(parent)?;
-        let intent_sha256 = parent.digest()?;
+        let (intent_sha256, plan_digest) = (parent.digest()?, plan_sha256(&plan)?);
         for slot in &plan.obligations {
+            let started = read_started(campaign, uid, &slot.case_id)?;
+            if started.as_ref().is_some_and(|started| {
+                slot.disposition != ObligationDisposition::DedicatedLongSlot
+                    || !started_is_own(started, &slot.case_id, &intent_sha256, &plan_digest)
+            }) {
+                return Ok(Some(format!("DedicatedSlotRecordForeign:{}", slot.case_id)));
+            }
             let Some(record) = read_record(campaign, uid, &slot.case_id)? else {
+                // A slot started and never settled still owns whatever it started: the campaign is not terminal.
+                if started.is_some() {
+                    return Ok(Some(format!("DedicatedSlotUnsettled:{}", slot.case_id)));
+                }
                 continue;
             };
             if slot.disposition != ObligationDisposition::DedicatedLongSlot
@@ -265,6 +444,10 @@ pub fn replay(
                     "DedicatedSlotOutcomeInconsistent:{}",
                     slot.case_id
                 )));
+            }
+            // What ran was recorded started before it ran, and what was blocked never started.
+            if (record.outcome == "blocked") == started.is_some() {
+                return Ok(Some(format!("DedicatedSlotStartUnbound:{}", slot.case_id)));
             }
         }
         unexpected_entries(campaign, &plan)

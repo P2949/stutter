@@ -220,6 +220,8 @@ struct DedicatedSlots {
     campaign: std::fs::File,
     intent: ResearchIntentV1,
     backend: Box<dyn super::fault_matrix::dedicated_slots::SlotBackend + Send>,
+    /// The slot this controller started, if one is running: a restarted one never resumes it.
+    progress: super::fault_matrix::dedicated_slots::SlotProgress,
 }
 
 impl FunnelDriver {
@@ -250,6 +252,7 @@ impl FunnelDriver {
                 campaign: campaign.try_clone()?,
                 intent: intent.clone(),
                 backend: Box::new(super::fault_matrix::dedicated_slots::UnavailableBackend),
+                progress: Default::default(),
             },
         })
     }
@@ -314,8 +317,11 @@ impl FunnelDriver {
                 slots.intent.uid,
                 &slots.intent,
                 slots.backend.as_mut(),
+                &mut slots.progress,
             )? {
                 Settled::Terminal => Step::Done,
+                // A slot is running: the tick returns and the next one advances it.
+                Settled::Pending => Step::Waiting,
                 Settled::OwnershipUnresolved(code) => Step::OwnershipUnresolved(code),
             },
         )
