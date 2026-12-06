@@ -153,7 +153,7 @@ fn facts_replayed_from_the_archive_carry_the_foreground_count() {
             event.elapsed_ms = 160_000;
         }
     }
-    assert_eq!(guards_over(&handled_late, 1, 100, 110), Some(facts.clone()));
+    assert_eq!(guards_over(&handled_late, 1, 100, 110), Some(facts));
     let mut unstamped = events.clone();
     for event in &mut unstamped {
         if let GuardEvent::CpuFreq { event, .. } = event {
