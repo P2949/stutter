@@ -232,7 +232,7 @@ fn a_study_that_charged_less_than_its_tries_ran_is_an_understated_spend() {
     .unwrap();
     assert!(
         replay(&studies, uid(), &parent, &Default::default())
-            .is_some_and(|why| why.starts_with("BudgetActiveSecondsUnderstated"))
+            .is_some_and(|why| why.starts_with("BudgetReplayFailed"))
     );
     std::fs::remove_dir_all(dispatch_path.join("0000r1")).unwrap();
     let conservatively_charged = spent_for_admission(&studies, &parent, 1).unwrap();
@@ -252,9 +252,10 @@ fn a_study_that_charged_less_than_its_tries_ran_is_an_understated_spend() {
     );
 }
 
-/// A try whose attempt directory proves nothing was launched costs no active seconds; every ambiguous shape still costs the whole window.
+/// A try with no readable timing costs the whole conservative window whether or not any launch can be shown; a valid timing costs
+/// what it measured, and a contradictory one is an integrity refusal.
 #[test]
-fn a_proved_prelaunch_refusal_is_not_charged_but_every_ambiguous_try_is() {
+fn a_try_without_a_valid_timing_is_charged_in_full_and_never_zero() {
     use super::super::journal::{AttemptOutcome, AttemptRecord, ResearchJournal};
 
     let root = tempfile::tempdir().unwrap();
@@ -294,31 +295,43 @@ fn a_proved_prelaunch_refusal_is_not_charged_but_every_ambiguous_try_is() {
             .seconds
     };
     let (attempt_path, _) = private_dir(&dispatch_path, &slot.dir_name());
-    assert_eq!(charged(), 0, "an empty attempt directory proves no launch");
-    std::fs::write(attempt_path.join("launch-requested"), b"{}").unwrap();
-    std::fs::set_permissions(
-        attempt_path.join("launch-requested"),
-        std::fs::Permissions::from_mode(0o600),
-    )
-    .unwrap();
+    let timing_path = attempt_path.join("attempt-times.json");
+    let write_timing = |bytes: &[u8]| {
+        let _ = std::fs::remove_file(&timing_path);
+        std::fs::write(&timing_path, bytes).unwrap();
+        std::fs::set_permissions(&timing_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
     assert_eq!(
         charged(),
         maximum,
-        "a launch request is not a prelaunch refusal"
+        "an empty attempt directory without timing is charged in full, never zero"
     );
-    std::fs::remove_file(attempt_path.join("launch-requested")).unwrap();
-    std::fs::write(attempt_path.join("attempt-times.json"), b"garbage").unwrap();
-    std::fs::set_permissions(
-        attempt_path.join("attempt-times.json"),
-        std::fs::Permissions::from_mode(0o600),
-    )
-    .unwrap();
-    assert_eq!(
-        charged(),
-        maximum,
-        "unreadable timing is not a clean absence"
+    write_timing(b"garbage");
+    assert_eq!(charged(), maximum, "unreadable timing is charged in full");
+    let timing = |slot: &super::super::AttemptSlot, started: u64, sealed: u64| {
+        serde_json::to_vec(&serde_json::json!({
+            "schema": 2, "slot": slot, "started_unix": started,
+            "sealed_unix": sealed, "monotonic_elapsed_ms": 2_000,
+            "sealed_uptime_ms": null,
+        }))
+        .unwrap()
+    };
+    write_timing(&timing(&slot, 100, 101));
+    assert_eq!(charged(), 3, "a timed refusal costs what it measured");
+    let mut other = slot.clone();
+    other.index += 1;
+    write_timing(&timing(&other, 100, 101));
+    assert!(
+        attempts_charge(&study, uid(), &parent, "0123456789abcdef")
+            .err()
+            .unwrap()
+            .to_string()
+            .starts_with("AttemptTimingContradictsItsTry"),
+        "a timing that is another try's is an integrity refusal"
     );
-    std::fs::remove_file(attempt_path.join("attempt-times.json")).unwrap();
+    write_timing(&timing(&slot, 200, 100));
+    assert!(attempts_charge(&study, uid(), &parent, "0123456789abcdef").is_err());
+    std::fs::remove_file(&timing_path).unwrap();
     std::fs::remove_dir_all(&attempt_path).unwrap();
     assert_eq!(
         charged(),
