@@ -67,7 +67,7 @@ fn a_settled_completed_or_partial_campaign_is_kept_whole_and_the_active_location
         ResearchPhase::Aborted,
     ] {
         let (parent, dir, uid, digest) = campaign(Some(last));
-        let before = super::super::lease_inspect::inspect(&dir, uid).unwrap();
+        let before = super::super::inspect(&dir, uid).unwrap();
         assert!(!is_retired(&dir, &digest));
         let name = retire_settled(&dir, uid).unwrap();
         assert_eq!(name, retired_name(NAME, &digest));
@@ -76,8 +76,7 @@ fn a_settled_completed_or_partial_campaign_is_kept_whole_and_the_active_location
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         assert_eq!(std::fs::metadata(&dir).unwrap().mode() & 0o777, 0o700);
         // The original lease is exactly what was settled, and is re-openable where it was kept.
-        let after =
-            super::super::lease_inspect::inspect(&kept(parent.path(), &digest), uid).unwrap();
+        let after = super::super::inspect(&kept(parent.path(), &digest), uid).unwrap();
         assert_eq!(after.final_phase, last);
         assert_eq!(after.events, before.events);
         assert_eq!(after.intent_sha256, before.intent_sha256);

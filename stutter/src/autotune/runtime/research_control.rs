@@ -122,7 +122,8 @@ impl ResearchCoordinator {
         context_blocker: &'static str,
     ) -> Self {
         if let Some(dir) = campaign_dir.as_deref()
-            && let Err(error) = crate::autotune::research::campaign_retire::finish_interrupted(dir)
+            && let Err(error) =
+                crate::autotune::research::lease_inspect::campaign_retire::finish_interrupted(dir)
         {
             log::warn!("interrupted campaign retirement not finished: {error:#}");
         }
@@ -355,7 +356,7 @@ impl ResearchCoordinator {
             return response("blocked", "BlockedResearchStorage");
         };
         if let Ok(digest) = intent.digest()
-            && crate::autotune::research::campaign_retire::is_retired(dir, &digest)
+            && crate::autotune::research::lease_inspect::campaign_retire::is_retired(dir, &digest)
         {
             return response("denied", "IntentAlreadyRetired");
         }

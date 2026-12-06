@@ -68,8 +68,8 @@ fn tree_is_plain(dir: &Path, uid: u32, depth: usize, seen: &mut usize) -> anyhow
     Ok(())
 }
 
-fn settled(dir: &Path, uid: u32) -> anyhow::Result<super::lease_inspect::LeaseInspection> {
-    let inspection = super::lease_inspect::inspect(dir, uid)?;
+fn settled(dir: &Path, uid: u32) -> anyhow::Result<super::LeaseInspection> {
+    let inspection = super::inspect(dir, uid)?;
     anyhow::ensure!(
         inspection.terminal
             && inspection.chain_valid

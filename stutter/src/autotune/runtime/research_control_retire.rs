@@ -1,6 +1,6 @@
 //! Explicit retirement of a settled terminal campaign (Audit 29 section 2).
 use super::{ResearchCoordinator, TerminalCampaign, campaign_storage_blocker, response};
-use crate::autotune::research::{ResearchPhase, campaign_retire};
+use crate::autotune::research::{ResearchPhase, lease_inspect::campaign_retire};
 
 impl ResearchCoordinator {
     /// Keep the settled terminal campaign aside so the single active location is free again. It never starts, resumes or

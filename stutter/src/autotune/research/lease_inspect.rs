@@ -222,3 +222,6 @@ pub fn inspect(dir: &Path, uid: u32) -> anyhow::Result<LeaseInspection> {
 #[cfg(test)]
 #[path = "lease_inspect_tests.rs"]
 mod tests;
+
+#[path = "campaign_retire.rs"]
+pub(crate) mod campaign_retire;
