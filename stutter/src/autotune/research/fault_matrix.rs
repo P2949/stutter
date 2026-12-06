@@ -553,9 +553,7 @@ pub fn artifacts_verified(receipt: &FaultMatrixReceipt, study: &Path) -> Result<
     Ok(())
 }
 
-/// The two directories a G6 verification reads. The receipt and its evidence live under `receipt` (the global study root while the
-/// campaign runs, its `indexed` copy afterwards); the campaign's planned child studies stay where the campaign created them, under
-/// `original`, the configured study root. They are different places after indexing and must never be assumed equal.
+/// Receipt root (live or `indexed`) and the campaign's own study root: distinct after indexing, never assumed equal.
 #[derive(Clone, Copy)]
 pub struct Roots<'a> {
     pub receipt: &'a Path,
@@ -577,10 +575,9 @@ fn campaign_join_verified(
             && case.outcome == Outcome::Passed
             && assembly::is_launch_bound(&case.class)
     };
-    let Some(first) = receipt.cases.iter().find(launch_bound) else {
+    if !receipt.cases.iter().any(|case| launch_bound(&case)) {
         return Ok(());
-    };
-    let _ = first;
+    }
     // The campaign's own directory, named by the verified parent digest, owns the child studies it planned.
     let campaign_studies = roots
         .original
