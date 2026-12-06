@@ -78,6 +78,7 @@ pub enum ResearchClientAction {
     Cancel,
     Report,
     Verify,
+    Retire,
 }
 
 #[derive(Debug)]
@@ -267,6 +268,7 @@ fn request(action: ResearchClientAction, uid: u32) -> anyhow::Result<ResearchReq
         ResearchClientAction::Cancel => ResearchRequest::Cancel {},
         ResearchClientAction::Report => ResearchRequest::Report {},
         ResearchClientAction::Verify => ResearchRequest::Verify {},
+        ResearchClientAction::Retire => ResearchRequest::Retire {},
     })
 }
 

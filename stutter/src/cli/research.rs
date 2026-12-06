@@ -127,6 +127,8 @@ enum ResearchCommand {
     Cancel,
     Report,
     Verify,
+    /// Keep a settled terminal campaign aside so a distinct, separately authorized intent can be admitted.
+    Retire,
 }
 
 impl From<ResearchArgs> for ResearchClientInput {
@@ -208,6 +210,7 @@ impl From<ResearchArgs> for ResearchClientInput {
             ResearchCommand::Cancel => ResearchClientAction::Cancel,
             ResearchCommand::Report => ResearchClientAction::Report,
             ResearchCommand::Verify => ResearchClientAction::Verify,
+            ResearchCommand::Retire => ResearchClientAction::Retire,
         };
         Self {
             socket_dir: args.socket_dir,

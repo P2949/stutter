@@ -1,0 +1,161 @@
+use std::os::unix::fs::PermissionsExt;
+
+use super::*;
+use crate::autotune::research::{
+    ResearchPhase,
+    lease::{CampaignFacts, CampaignLease},
+};
+
+const NAME: &str = "research-campaign";
+
+fn private(path: &Path) {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+/// A real lease walked to `last` through the product's own API inside `<parent>/research-campaign`.
+fn campaign(last: Option<ResearchPhase>) -> (tempfile::TempDir, std::path::PathBuf, u32, String) {
+    let parent = tempfile::tempdir().unwrap();
+    private(parent.path());
+    let dir = parent.path().join(NAME);
+    std::fs::create_dir(&dir).unwrap();
+    private(&dir);
+    let mut intent = crate::autotune::research::tests::intent();
+    intent.uid = crate::syscall::geteuid();
+    let facts = CampaignFacts {
+        uid: intent.uid,
+        boot_id: intent.boot_id.clone(),
+        session_id: intent.session_id.clone(),
+        study_root: intent.study_root,
+        steam_client: intent.steam_client.clone(),
+        source_sha256: intent.source_sha256.clone(),
+        policy_sha256: intent.policy_sha256.clone(),
+        game_executable_sha256: intent.game_executable_sha256.clone(),
+        launcher_executable_sha256: intent.launcher_executable_sha256.clone(),
+        build_id: intent.build_id,
+        tools: intent.tools.clone(),
+        validation_override_present: false,
+        mutable_action_present: false,
+    };
+    let (uid, digest) = (intent.uid, intent.digest().unwrap());
+    let now = intent.issued_unix_seconds + 1;
+    let opened = crate::syscall::open_dir_no_symlinks(&dir).unwrap();
+    let mut lease = CampaignLease::create(opened, intent, facts, now, 123, 456).unwrap();
+    for phase in [
+        ResearchPhase::Preflight,
+        ResearchPhase::Prepared,
+        ResearchPhase::AwaitSafeWindow,
+    ] {
+        lease.advance(phase, now).unwrap();
+    }
+    if let Some(last) = last {
+        lease.advance(ResearchPhase::Restoring, now).unwrap();
+        lease.advance(last, now).unwrap();
+    }
+    drop(lease);
+    (parent, dir, uid, digest)
+}
+
+fn kept(parent: &Path, digest: &str) -> std::path::PathBuf {
+    parent.join(retired_name(NAME, digest))
+}
+
+#[test]
+fn a_settled_completed_or_partial_campaign_is_kept_whole_and_the_active_location_is_released() {
+    for last in [
+        ResearchPhase::Completed,
+        ResearchPhase::Blocked,
+        ResearchPhase::Aborted,
+    ] {
+        let (parent, dir, uid, digest) = campaign(Some(last));
+        let before = super::super::lease_inspect::inspect(&dir, uid).unwrap();
+        assert!(!is_retired(&dir, &digest));
+        let name = retire_settled(&dir, uid).unwrap();
+        assert_eq!(name, retired_name(NAME, &digest));
+        assert!(is_retired(&dir, &digest));
+        // The active location is an empty private directory again.
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        assert_eq!(std::fs::metadata(&dir).unwrap().mode() & 0o777, 0o700);
+        // The original lease is exactly what was settled, and is re-openable where it was kept.
+        let after =
+            super::super::lease_inspect::inspect(&kept(parent.path(), &digest), uid).unwrap();
+        assert_eq!(after.final_phase, last);
+        assert_eq!(after.events, before.events);
+        assert_eq!(after.intent_sha256, before.intent_sha256);
+        // A second retirement has nothing settled to retire, and re-admitting the same intent is recognizable.
+        assert!(retire_settled(&dir, uid).is_err());
+    }
+}
+
+#[test]
+fn an_unsettled_or_owned_or_tampered_campaign_is_refused_and_left_untouched() {
+    let (parent, dir, uid, digest) = campaign(None);
+    assert!(
+        retire_settled(&dir, uid)
+            .unwrap_err()
+            .to_string()
+            .contains("RetirementNeedsAnIntactTerminalLease")
+    );
+    assert!(!kept(parent.path(), &digest).exists());
+    assert!(dir.join("event-0003.json").exists());
+
+    let (parent, dir, uid, digest) = campaign(Some(ResearchPhase::Completed));
+    let lock = File::open(&dir).unwrap();
+    assert!(crate::syscall::flock_exclusive_nonblocking(lock.as_fd()));
+    assert!(
+        retire_settled(&dir, uid).is_err(),
+        "a held lock is a live owner"
+    );
+    drop(lock);
+    assert!(!kept(parent.path(), &digest).exists());
+
+    let event = dir.join("event-0003.json");
+    let text = std::fs::read_to_string(&event).unwrap();
+    std::fs::write(&event, text.replace("prepared", "preflight")).unwrap();
+    assert!(
+        retire_settled(&dir, uid).is_err(),
+        "a broken chain is not settled"
+    );
+    assert!(!kept(parent.path(), &digest).exists());
+}
+
+#[test]
+fn a_link_in_the_tree_or_an_existing_archive_of_the_same_intent_refuses_and_changes_nothing() {
+    let (parent, dir, uid, digest) = campaign(Some(ResearchPhase::Completed));
+    std::os::unix::fs::symlink("/etc/passwd", dir.join("evidence-link")).unwrap();
+    assert!(retire_settled(&dir, uid).is_err());
+    std::fs::remove_file(dir.join("evidence-link")).unwrap();
+
+    std::fs::create_dir(kept(parent.path(), &digest)).unwrap();
+    let error = retire_settled(&dir, uid).unwrap_err().to_string();
+    assert!(error.contains("ArchiveAlreadyExists"), "{error}");
+    assert!(
+        dir.join("event-0005.json").exists(),
+        "the active campaign is untouched"
+    );
+}
+
+#[test]
+fn a_crash_between_keeping_and_recreating_is_finished_once_and_only_then() {
+    let (parent, dir, uid, digest) = campaign(Some(ResearchPhase::Completed));
+    assert!(
+        !finish_interrupted(&dir).unwrap(),
+        "an existing directory is left alone"
+    );
+    retire_settled(&dir, uid).unwrap();
+    // The crash window: kept, but the empty directory was never made.
+    std::fs::remove_dir(&dir).unwrap();
+    assert!(finish_interrupted(&dir).unwrap());
+    assert_eq!(std::fs::metadata(&dir).unwrap().mode() & 0o777, 0o700);
+    assert!(!finish_interrupted(&dir).unwrap());
+    assert!(
+        kept(parent.path(), &digest)
+            .join("event-0005.json")
+            .exists()
+    );
+    // A missing directory with no retired sibling is not something this may paper over.
+    let (other, missing, _, _) = campaign(Some(ResearchPhase::Completed));
+    std::fs::remove_dir_all(&missing).unwrap();
+    assert!(!finish_interrupted(&missing).unwrap());
+    assert!(!missing.exists());
+    drop(other);
+}

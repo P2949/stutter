@@ -36,6 +36,8 @@ mod idle;
 mod lifecycle;
 #[path = "research_control_report.rs"]
 mod report;
+#[path = "research_control_retire.rs"]
+mod retire;
 #[path = "research_control_status.rs"]
 mod status;
 #[path = "research_control_study.rs"]
@@ -119,6 +121,11 @@ impl ResearchCoordinator {
         facts: Option<CampaignFacts>,
         context_blocker: &'static str,
     ) -> Self {
+        if let Some(dir) = campaign_dir.as_deref()
+            && let Err(error) = crate::autotune::research::campaign_retire::finish_interrupted(dir)
+        {
+            log::warn!("interrupted campaign retirement not finished: {error:#}");
+        }
         let storage_blocker = match campaign_dir.as_deref() {
             Some(dir) => campaign_storage_blocker(dir),
             None => Some("BlockedResearchStorage"),
@@ -324,6 +331,7 @@ impl ResearchCoordinator {
                 ResearchRequest::Cancel {} => self.cancel(now),
                 ResearchRequest::Report {} => self.report_response(false, envelope.request.uid()),
                 ResearchRequest::Verify {} => self.report_response(true, envelope.request.uid()),
+                ResearchRequest::Retire {} => self.retire(),
             }
         };
         let _ = envelope.reply.send(response);
@@ -346,6 +354,11 @@ impl ResearchCoordinator {
         let Some(dir) = self.campaign_dir.as_deref() else {
             return response("blocked", "BlockedResearchStorage");
         };
+        if let Ok(digest) = intent.digest()
+            && crate::autotune::research::campaign_retire::is_retired(dir, &digest)
+        {
+            return response("denied", "IntentAlreadyRetired");
+        }
         let Some(facts) = self.facts.as_ref() else {
             return response("blocked", self.context_blocker);
         };

@@ -62,6 +62,7 @@ pub enum ResearchRequest {
     Cancel {},
     Report {},
     Verify {},
+    Retire {},
 }
 
 /// Identity comes only from SO_PEERCRED and procfs, never from the message.

@@ -492,6 +492,8 @@ fn deadline_seals_a_waiting_or_paused_campaign_without_a_client_request() {
 mod drive_tests;
 #[path = "research_control_recovery_tests.rs"]
 mod recovery_tests;
+#[path = "research_control_retire_tests.rs"]
+mod retire_tests;
 
 #[test]
 fn intent_without_verified_facts_never_creates_campaign_records() {
