@@ -124,6 +124,7 @@ impl AutotuneRuntime {
                 if let Some(latest) = records.iter().map(|record| record.elapsed_ms).max() {
                     self.interval_anchor = Some((latest, std::time::Instant::now()));
                 }
+                self.adopt_monitor_clock(&records);
                 let scored_samples = records
                     .iter()
                     .map(|record| record.samples)

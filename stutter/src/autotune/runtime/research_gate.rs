@@ -115,9 +115,12 @@ impl AutotuneRuntime {
         }
     }
 
-    /// Report a frame event the runtime just handled (held for the foreground frame-tail guard).
+    /// Report a monitor frame event the runtime just handled (held for the foreground frame-tail guard). While a managed source
+    /// runs, its frames reach the observer with their measured origin instead; these carry none, and one attempt must not mix
+    /// the two.
     pub(super) fn observe_research_frame(&self, frame: &crate::recorder::FrameEvent) {
-        if let Some(resident) = self.research_resident.as_ref()
+        if self.managed_source.is_none()
+            && let Some(resident) = self.research_resident.as_ref()
             && let Ok(mut observer) = resident.lock()
         {
             observer.observe_frame(frame);

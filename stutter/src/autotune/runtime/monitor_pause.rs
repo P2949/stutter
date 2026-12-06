@@ -323,6 +323,9 @@ impl AutotuneRuntime {
         self.clear_measurement_window();
         self.previous_drop_counters = Default::default();
         self.interval_anchor = None;
+        // Frames are stated against a monitor clock only once the restarted monitor states it again.
+        self.monitor_anchor = None;
+        self.frame_generation = self.frame_generation.wrapping_add(1);
     }
 }
 

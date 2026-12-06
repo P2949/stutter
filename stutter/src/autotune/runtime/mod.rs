@@ -128,6 +128,12 @@ pub struct AutotuneRuntime {
     frame_clock: crate::telemetry::frame_clock::FrameClock,
     /// The newest interval's monitor-clock time and when it arrived: the controller's "now".
     interval_anchor: Option<(u64, std::time::Instant)>,
+    /// The monitor clock the intervals were stamped in (boot and monotonic origin bracket), from their own scheduler timing:
+    /// a frame is mapped onto this clock, so its origin is stated only while the monitor states which clock that is.
+    monitor_anchor: Option<crate::metrics::source_clock::MonitorClockAnchor>,
+    /// Bumped whenever the frame mapping stops being the one earlier frames were placed under (new source, epoch, revised or
+    /// newly known alignment, another monitor clock): frames of different generations never pass as one steady source.
+    frame_generation: u64,
     last_frame_discovery: Option<std::time::Instant>,
     /// Always-on cheap sensors, sampled once per evaluation.
     sensor_hub: sensor_hub::SensorHub,

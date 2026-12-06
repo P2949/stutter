@@ -20,6 +20,7 @@ use crate::{
 
 /// Shared between the runtime (which reports its events) and the funnel (which opens and closes attempts).
 pub type SharedResident = Arc<Mutex<ResidentObserver>>;
+type OriginOf = guard_events::origin::SourceOrigin;
 
 /// The guard facts of one window, read from the production objective-signal builder over the same events the
 /// controller's own window holds: nothing here is a second definition of a frame tail or a throttle.
@@ -425,15 +426,22 @@ impl ResidentObserver {
         self.observe_frame_at(frame, at);
     }
 
+    /// A frame whose placement on the monitor clock was measured (Audit 32 section 5): kept with that origin, so the guards
+    /// place it only while the origin is sound and steady.
+    pub fn observe_sourced_frame(&mut self, frame: &FrameEvent, origin: OriginOf) {
+        self.keep_frame(frame, self.now(), Some(origin));
+    }
+
     /// As `observe_frame`, for a frame seen at `at` (unix seconds).
     pub fn observe_frame_at(&mut self, frame: &FrameEvent, at: u64) {
+        self.keep_frame(frame, at, None);
+    }
+
+    fn keep_frame(&mut self, frame: &FrameEvent, at: u64, origin: Option<OriginOf>) {
         if let Some(running) = self.running.as_mut() {
             running.window.push_frame(frame.clone());
-            running.keep(GuardEvent::Frame {
-                at,
-                origin: None,
-                event: frame.clone(),
-            });
+            let event = frame.clone();
+            running.keep(GuardEvent::Frame { at, origin, event });
         }
     }
 

@@ -21,6 +21,8 @@ use crate::{
 };
 
 /// How often a runtime without a source looks for one.
+/// Both the game's frame rows and the monitor's interval times are whole milliseconds.
+const FRAME_QUANTIZATION_NS: u64 = 1_000_000;
 const DISCOVERY_INTERVAL: Duration = Duration::from_secs(5);
 /// Most frames moved into the window by one poll.
 const FRAMES_PER_POLL: usize = 2048;
@@ -107,14 +109,39 @@ impl AutotuneRuntime {
             // withdraws the attestation, which is re-derived from the source on this tick.
             self.controller.window.clear_frames();
         }
+        if aligned.epoch_changed || aligned.invalidate_window {
+            self.frame_generation = self.frame_generation.wrapping_add(1);
+        }
+        // What the research record may say of these frames: their placement is a measured mapping onto the monitor clock the
+        // monitor itself bracketed, bounded by the alignment plus the millisecond quantization of both clocks. Frames whose
+        // mapping is not bounded (or with no stated monitor clock) are not part of the research record at all.
+        let origin = frame_origin(
+            self.monitor_anchor.as_ref(),
+            uncertainty,
+            self.frame_generation,
+            aligned.unplaced,
+        );
+        let resident = origin.as_ref().and(self.research_resident.clone());
         let current = aligned.frames.last().map(|(epoch, _)| *epoch);
         let mut newest_mapped = None;
+        let mut first = true;
         for (epoch, event) in aligned.frames {
             if Some(epoch) != current {
                 continue;
             }
             self.frame_epoch = epoch;
             newest_mapped = Some(event.elapsed_ms);
+            if let Some(origin) = &origin {
+                let mut origin = origin.clone();
+                origin.epoch = epoch;
+                // The rows the source could not place are lost before the first frame of this poll, not every frame.
+                if !std::mem::take(&mut first) {
+                    origin.lost_before = 0;
+                }
+                if let Some(Ok(mut observer)) = resident.as_ref().map(|resident| resident.lock()) {
+                    observer.observe_sourced_frame(&event, origin);
+                }
+            }
             self.controller.window.push_frame(event);
         }
         // Frame age is measured on the controller's clock from the frame's mapped time, never
@@ -156,6 +183,8 @@ impl AutotuneRuntime {
             return;
         };
         let source = ManagedFrameSource::new(launch, uid);
+        // Another source: frames of the earlier one never pass as the same generation.
+        self.frame_generation = self.frame_generation.wrapping_add(1);
         self.frame_source = Some(source.shared_status());
         self.frame_epoch = 0;
         self.frame_clock = crate::telemetry::frame_clock::FrameClock::default();
@@ -164,6 +193,21 @@ impl AutotuneRuntime {
 }
 
 impl AutotuneRuntime {
+    /// The clock the interval times are on, as the monitor itself bracketed it in its newest valid record; a change of clock is a
+    /// new frame generation.
+    pub(super) fn adopt_monitor_clock(&mut self, records: &[crate::metrics::IntervalRecord]) {
+        let anchor = records
+            .iter()
+            .rev()
+            .find_map(|record| record.scheduler_timing.as_ref())
+            .filter(|timing| timing.valid())
+            .map(|timing| timing.anchor.clone());
+        if anchor.is_some() && anchor != self.monitor_anchor {
+            self.frame_generation = self.frame_generation.wrapping_add(1);
+            self.monitor_anchor = anchor;
+        }
+    }
+
     /// Ends a measurement phase: clears the window and discards the frames already waiting in the
     /// source, so nothing produced before the boundary is scored in the next phase.
     pub(super) fn clear_measurement_window(&mut self) {
@@ -203,4 +247,32 @@ impl AutotuneRuntime {
         self.frame_epoch = 0;
         self.controller.window.clear_frames();
     }
+}
+
+/// The origin a managed source's frames carry into the research record, or `None` when their placement is not measured: no
+/// monitor clock stated, or an alignment that is not bounded. The bound is the alignment's own plus the millisecond
+/// quantization of both clocks; the epoch is filled in per frame.
+pub(super) fn frame_origin(
+    anchor: Option<&crate::metrics::source_clock::MonitorClockAnchor>,
+    uncertainty_ms: f64,
+    generation: u64,
+    unplaced: u64,
+) -> Option<crate::autotune::research::resident_observer::guard_events::origin::SourceOrigin> {
+    use crate::autotune::research::resident_observer::guard_events::origin::{
+        OriginClock, SourceOrigin,
+    };
+    let anchor = anchor?;
+    if !uncertainty_ms.is_finite() || uncertainty_ms < 0.0 {
+        return None;
+    }
+    Some(SourceOrigin {
+        boot_id: anchor.boot_id.clone(),
+        clock: OriginClock::Monotonic,
+        epoch: 0,
+        generation,
+        uncertainty_ns: ((uncertainty_ms * 1_000_000.0).ceil() as u64)
+            .saturating_add(FRAME_QUANTIZATION_NS),
+        acquired: true,
+        lost_before: unplaced,
+    })
 }

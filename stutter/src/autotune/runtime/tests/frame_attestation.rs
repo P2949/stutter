@@ -103,3 +103,122 @@ fn a_replaced_process_or_a_lost_identity_also_retires_the_source() {
     unverified.reconcile_frame_source(Some(&identity(pid, None)));
     assert!(unverified.managed_source.is_none());
 }
+
+/// A managed source's frames carry a measured origin into the research record only while the monitor states its clock and the
+/// alignment is bounded (Audit 32 section 5); the bound includes both clocks' millisecond quantization.
+#[test]
+fn a_managed_frame_states_its_origin_only_from_a_stated_monitor_clock_and_a_bounded_alignment() {
+    use crate::{
+        autotune::research::resident_observer::guard_events::origin::MAX_UNCERTAINTY_NS,
+        metrics::source_clock::{ClockBracket, MonitorClockAnchor},
+    };
+    let anchor = MonitorClockAnchor {
+        boot_id: stutter_core::boot::current_boot_id().unwrap(),
+        origin: ClockBracket {
+            monotonic_before_ns: 10,
+            boottime_ns: 15,
+            realtime_ns: 20,
+            monotonic_after_ns: 12,
+        },
+    };
+    let origin =
+        |anchor, uncertainty| super::super::frame_source::frame_origin(anchor, uncertainty, 7, 2);
+    assert!(origin(None, 0.5).is_none(), "no monitor clock stated");
+    assert!(
+        origin(Some(&anchor), f64::NAN).is_none(),
+        "an alignment not yet bounded"
+    );
+    let tight = origin(Some(&anchor), 0.4).unwrap();
+    assert_eq!(tight.uncertainty_ns, 1_400_000);
+    assert!(tight.uncertainty_ns <= MAX_UNCERTAINTY_NS && tight.acquired);
+    assert_eq!((tight.generation, tight.lost_before), (7, 2));
+    assert_eq!(tight.boot_id, anchor.boot_id);
+    // A bound past the direct-frame rule is stated as it is; the guards, not the producer, refuse to place it.
+    assert!(origin(Some(&anchor), 1.5).unwrap().uncertainty_ns > MAX_UNCERTAINTY_NS);
+}
+
+/// While a managed source supplies frames with their origin, the monitor's origin-less frames do not reach the research
+/// observer: one attempt never mixes the two.
+#[test]
+fn monitor_frames_without_an_origin_stay_out_of_the_research_record_while_a_managed_source_runs() {
+    use crate::{
+        autotune::research::{
+            action_child::ChildTarget,
+            resident_observer::{ResidentObserver, SharedResident},
+        },
+        session_events::MonitorEvent,
+    };
+    let (mut runtime, pid, ticks) = runtime_with_source();
+    let resident: SharedResident =
+        std::sync::Arc::new(std::sync::Mutex::new(ResidentObserver::default()));
+    runtime.set_research_resident(Some(resident.clone()));
+    let target = ChildTarget {
+        pid: pid.into(),
+        start_ticks: ticks,
+        uid: crate::syscall::geteuid(),
+    };
+    resident.lock().unwrap().arm(target, Some(0), 100);
+    let frame = || MonitorEvent::Frame {
+        event: Box::new(FrameEvent {
+            elapsed_ms: 2_000,
+            frametime_ms: 8.0,
+        }),
+    };
+    runtime.on_event(frame()).unwrap();
+    let windows = resident.lock().unwrap().freeze(200);
+    assert!(
+        windows[0].guard_events.is_empty(),
+        "no origin-less frame was kept"
+    );
+    // Without a managed source the monitor's frames are the record, as before.
+    runtime.managed_source = None;
+    resident.lock().unwrap().arm(target, Some(1), 300);
+    runtime.on_event(frame()).unwrap();
+    let windows = resident.lock().unwrap().freeze(400);
+    assert_eq!(windows.last().unwrap().guard_events.len(), 1);
+}
+
+/// The monitor's interval records state the clock their times are on; the runtime takes it from them, and a changed clock (or a
+/// monitor restart) starts a new frame generation so frames placed against the old one are never read as the same source.
+#[test]
+fn the_monitor_clock_comes_from_its_interval_records_and_a_new_one_is_a_new_generation() {
+    use crate::{
+        autotune::research::action_epochs::{fixture_timing, fixture_timing_at},
+        ebpf_loader::DropCountersSnapshot,
+        recorder::IntervalRecord,
+        session_events::MonitorEvent,
+    };
+    let (mut runtime, _, _) = runtime_with_source();
+    let interval = |timing| MonitorEvent::Interval {
+        elapsed_ms: 1_000,
+        records: vec![IntervalRecord {
+            elapsed_ms: 1_000,
+            samples: 1,
+            scheduler_timing: timing,
+            ..Default::default()
+        }],
+        drop_counters: DropCountersSnapshot::default(),
+    };
+    let start = runtime.frame_generation;
+    runtime.on_event(interval(None)).unwrap();
+    assert!(
+        runtime.monitor_anchor.is_none(),
+        "no clock stated, none assumed"
+    );
+    let timing = fixture_timing(1_000);
+    runtime.on_event(interval(Some(timing.clone()))).unwrap();
+    assert_eq!(runtime.monitor_anchor.as_ref(), Some(&timing.anchor));
+    let first = runtime.frame_generation;
+    assert_ne!(first, start);
+    runtime
+        .on_event(interval(Some(fixture_timing(1_000))))
+        .unwrap();
+    assert_eq!(
+        runtime.frame_generation, first,
+        "the same clock is the same generation"
+    );
+    let other = fixture_timing_at(1_000, 7);
+    assert_ne!(other.anchor, timing.anchor);
+    runtime.on_event(interval(Some(other))).unwrap();
+    assert_ne!(runtime.frame_generation, first);
+}

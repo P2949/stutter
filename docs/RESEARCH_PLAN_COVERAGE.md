@@ -1406,3 +1406,11 @@ An event's origin is written as `src` (a stable id: the first 16 hex characters 
 Not done, deliberately: the live producers still attach no origin, and origin-less events still place guard facts. Making them descriptive-only now would void every physical attempt's guard facts, because no frame or GPU source in the monitor→observer path measures an acquisition bracket yet. That needs `ClockBracket`/`MonitorClockAnchor` carried with each monitor batch into `resident_observer`, which is the next §5 step. No calibration is claimed.
 
 NixosConf integration `42b00d3` (local `git+file` pin of `2db546f0`, executable `7b6d6058…`): `./scripts/validate fast` and `affected` pass (receipt `affected.json`).
+
+§5 frame producer wiring: managed-source frames now carry a measured origin into the research record.
+- The runtime takes the monitor clock (`MonitorClockAnchor`) from the newest valid `SchedulerTiming` in each interval batch (`adopt_monitor_clock`). No clock is assumed when none is stated.
+- A `frame_generation` counter marks every placement change: a new monitor clock, a monitor restart (which also drops the anchor), a new managed source, a frame-epoch change, and an alignment invalidation.
+- `frame_source::frame_origin` states each aligned frame as `Monotonic` on the monitor's boot. Its bound is the `FrameClock` alignment uncertainty plus 1 ms quantization, rounded up, and only the first frame of a poll carries the unplaced-row count. There is no origin, and no research frame, without a stated monitor clock or with an alignment that is not yet bounded. A bound past `MAX_UNCERTAINTY_NS` is still stated, and the guards refuse to place it.
+- `ResidentObserver::observe_sourced_frame` keeps those frames with their origin. While a managed source runs, the monitor's origin-less frames stay out of the research record, so one attempt never mixes the two.
+
+Tests are in `runtime/tests/frame_attestation.rs`. Not done: GPU samples (no acquisition bracket in their path yet) and source-less frames are still origin-less, and they still place guard facts as before. No calibration is claimed.
