@@ -76,7 +76,7 @@ const MAX_RECORD_BYTES: u64 = 64 * 1024;
 
 /// What the session owes, as it is written down: the leaders it has running now, so a crash after a start is still found,
 /// and whatever an unsettled teardown left. Bound to this boot and user, so no identity from another is ever signalled.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Left {
     version: u32,
@@ -186,7 +186,29 @@ impl CommandSession {
                     .map_err(|_| UNPROVEN)?;
                     #[cfg(not(test))]
                     let mut group = LoadCgroup::recover(identity).map_err(|_| UNPROVEN)?;
-                    if !group.settle() {
+                    // The one durable sequence a live teardown uses, with the complete original obligations kept in every write:
+                    // Requested before anything is killed, hierarchically Emptied before the group is removed, and nothing is
+                    // cleared until the removal is shown. A write that fails stops before the next step.
+                    let interim = |group: &LoadCgroup| -> Result<(), &'static str> {
+                        let Some(identity) = group.identity() else {
+                            return Ok(());
+                        };
+                        let bytes = serde_json::to_vec(&Left {
+                            cgroup: Some(identity),
+                            ..left.clone()
+                        })
+                        .map_err(|_| UNPROVEN)?;
+                        record.write(&bytes).map_err(|_| UNPROVEN)
+                    };
+                    if !group.begin_settle() {
+                        return Err(UNPROVEN);
+                    }
+                    interim(&group)?;
+                    if !group.kill_until_empty() {
+                        return Err(UNPROVEN);
+                    }
+                    interim(&group)?;
+                    if !group.remove() {
                         return Err(UNPROVEN);
                     }
                     true
@@ -227,7 +249,9 @@ impl CommandSession {
             Err(_) => return Err(UNPROVEN),
         }
         self.record = Some(record);
-        Ok(())
+        // What is still owed after the group is gone (or nothing, which takes the record away) is written before the session may be
+        // used; a record that cannot be made durable keeps admission blocked.
+        self.persist()
     }
 
     /// Write what is owed, durably and atomically, or take the record away once nothing is. A record that cannot be made

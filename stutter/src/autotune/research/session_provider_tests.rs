@@ -364,3 +364,6 @@ mod retire_tests;
 
 #[path = "session_provider_settle_tests.rs"]
 mod settle_tests;
+
+#[path = "session_provider_durable_recovery_tests.rs"]
+mod durable_recovery_tests;
