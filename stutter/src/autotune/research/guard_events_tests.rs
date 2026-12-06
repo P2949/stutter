@@ -3,6 +3,7 @@ use super::*;
 fn frame(at: u64, ms: f64) -> GuardEvent {
     GuardEvent::Frame {
         at,
+        origin: None,
         event: FrameEvent {
             elapsed_ms: at * 1000,
             frametime_ms: ms,
@@ -96,6 +97,7 @@ fn facts_replayed_from_the_archive_carry_the_foreground_count() {
     assert!(guards_over(&events, 1, 100, 110).is_none());
     events.push(GuardEvent::Gpu {
         at: 101,
+        origin: None,
         sample: GpuSample {
             elapsed_ms: 101_000,
             render_node: Some("renderD128".into()),
@@ -125,6 +127,7 @@ fn facts_replayed_from_the_archive_carry_the_foreground_count() {
     let mut reordered_gpu = events.clone();
     reordered_gpu.push(GuardEvent::Gpu {
         at: 102,
+        origin: None,
         sample: GpuSample {
             elapsed_ms: 100_000,
             render_node: Some("renderD128".into()),

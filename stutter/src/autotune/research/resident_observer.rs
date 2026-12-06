@@ -413,6 +413,7 @@ impl ResidentObserver {
             running.window.push_gpu_sample(sample.clone());
             running.keep(GuardEvent::Gpu {
                 at,
+                origin: None,
                 sample: sample.clone(),
             });
         }
@@ -430,6 +431,7 @@ impl ResidentObserver {
             running.window.push_frame(frame.clone());
             running.keep(GuardEvent::Frame {
                 at,
+                origin: None,
                 event: frame.clone(),
             });
         }

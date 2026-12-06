@@ -101,6 +101,7 @@ fn the_largest_frame_event_attempt_fits_one_chunk() {
     let events: Vec<GuardEvent> = (0..MAX_EVENTS as u64)
         .map(|_| GuardEvent::Frame {
             at: u64::MAX,
+            origin: None,
             event: FrameEvent {
                 elapsed_ms: u64::MAX,
                 frametime_ms: 16.666_666_666_666_668,

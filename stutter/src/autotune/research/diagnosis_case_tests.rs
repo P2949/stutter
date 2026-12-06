@@ -10,6 +10,7 @@ fn gpu(busy: u32) -> Vec<GuardEvent> {
     (0..40)
         .map(|n| GuardEvent::Gpu {
             at: 1_000 + n,
+            origin: None,
             sample: GpuSample {
                 gpu_busy_percent: Some(busy),
                 ..Default::default()

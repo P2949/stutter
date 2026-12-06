@@ -35,10 +35,14 @@ pub enum GuardEvent {
     Frame {
         at: u64,
         event: FrameEvent,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<origin::SourceOrigin>,
     },
     Gpu {
         at: u64,
         sample: GpuSample,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<origin::SourceOrigin>,
     },
     CpuFreq {
         at: u64,
@@ -198,7 +202,7 @@ pub(crate) fn guards_over_with_gate_boundaries(
     to: u64,
     boundaries: &[crate::metrics::source_clock::ClockBracket],
 ) -> Option<GuardFacts> {
-    if !source_sequences_ordered(events) {
+    if !source_sequences_ordered(events) || !origin::origins_sound(events) {
         return None;
     }
     let interval_range = (from, to);
@@ -384,6 +388,9 @@ pub fn record_matches_events(
     }
     Ok(())
 }
+
+#[path = "guard_origin.rs"]
+pub(crate) mod origin;
 
 #[cfg(test)]
 #[path = "guard_events_tests.rs"]
