@@ -186,10 +186,33 @@ fn a_crash_before_anything_moved_leaves_the_campaign_and_abandons_the_record() {
         "the campaign is untouched"
     );
     assert_eq!(records(parent.path(), uid)[0].state, txn::State::Abandoned);
-    // And it can still be retired in full afterwards? A finished record is never reused, so the second attempt is refused
-    // rather than silently overwriting the first record.
-    assert!(retire_settled(&dir, uid).is_err());
-    assert!(dir.join("event-0005.json").exists());
+    // The explicit retry transition lets the very same retirement run again: Abandoned -> Prepared -> Completed.
+    retire_settled(&dir, uid).unwrap();
+    assert_eq!(records(parent.path(), uid)[0].state, txn::State::Completed);
+    assert!(
+        kept(parent.path(), &digest)
+            .join("event-0005.json")
+            .exists()
+    );
+}
+
+#[test]
+fn an_abandoned_record_for_other_evidence_is_never_retried() {
+    let (parent, dir, uid, digest) = campaign(Some(ResearchPhase::Completed));
+    let meta = std::fs::metadata(&dir).unwrap();
+    let mut record = txn::Txn::new(
+        txn::Kind::TerminalLease,
+        (&digest, 5),
+        &meta,
+        &retired_name(NAME, &digest),
+    );
+    record.binding_sha256 = Some("a".repeat(64));
+    record.prepare(&parent_dir(parent.path()), NAME).unwrap();
+    assert!(!finish_interrupted(&dir, uid).unwrap());
+    let error = retire_settled(&dir, uid).unwrap_err().to_string();
+    assert!(error.contains("RetirementRecordNotRetryable"), "{error}");
+    assert!(dir.join("event-0005.json").exists(), "nothing moved");
+    assert_eq!(records(parent.path(), uid)[0].state, txn::State::Abandoned);
 }
 
 #[test]

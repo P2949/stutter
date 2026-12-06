@@ -95,6 +95,8 @@ struct Proved {
     events: u32,
     final_phase: super::super::ResearchPhase,
     owner_live: Option<bool>,
+    /// The receipt digest a historical retirement stands on.
+    binding: Option<String>,
 }
 
 /// Retire the settled campaign at `campaign_dir`; returns the name it was kept under. Refuses, changing nothing, unless the lease
@@ -109,6 +111,7 @@ pub fn retire_settled(campaign_dir: &Path, uid: u32) -> anyhow::Result<String> {
             events: found.events,
             final_phase: found.final_phase,
             owner_live: found.owner_live,
+            binding: None,
         })
     })
 }
@@ -127,12 +130,14 @@ pub fn retire_historical(
         let (chain, receipt) = super::historical::verify_receipt(&lease, study_dir, uid)?;
         let meta = std::fs::symlink_metadata(path)?;
         anyhow::ensure!(meta.uid() == uid, "foreign campaign directory");
+        let binding = stutter_core::hash::sha256_hex(&serde_json::to_vec(&receipt)?);
         Ok(Proved {
             kind: txn::Kind::HistoricalReceipt,
             intent_sha256: receipt.intent_sha256,
             events: chain.events,
             final_phase: chain.final_phase,
             owner_live: super::flock_held(&meta),
+            binding: Some(binding),
         })
     })
 }
@@ -185,7 +190,8 @@ fn retire_with(
         &locked,
         &kept,
     );
-    record.prepare(&parent_dir, name)?;
+    record.binding_sha256 = before.binding.clone();
+    begin_or_retry(&parent_dir, parent, name, uid, &record)?;
     crate::syscall::rename_noreplace_at(parent_dir.as_fd(), name, &kept).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             anyhow::anyhow!("ArchiveAlreadyExists: {kept}")
@@ -208,6 +214,37 @@ fn retire_with(
     ensure_empty_release(campaign_dir, uid)?;
     record.mark(&parent_dir, name, txn::State::Completed)?;
     Ok(kept)
+}
+
+/// Record the intention, or take the one explicit retry transition: an earlier attempt of this very retirement that crashed before
+/// anything moved (`Abandoned`) may be made `Prepared` again, but only for the same directory, destination and evidence. A record
+/// still `Prepared` or `Completed`, or one for different evidence, is never reused: the caller must finish or refuse it first.
+fn begin_or_retry(
+    parent_dir: &File,
+    parent: &Path,
+    name: &str,
+    uid: u32,
+    record: &txn::Txn,
+) -> anyhow::Result<()> {
+    let earlier = txn::read_all(parent_dir, parent, name, uid)?
+        .into_iter()
+        .find(|old| old.intent_sha256 == record.intent_sha256);
+    match earlier {
+        None => record.prepare(parent_dir, name),
+        Some(old) => {
+            anyhow::ensure!(
+                old.state == txn::State::Abandoned
+                    && old.kind == record.kind
+                    && old.events == record.events
+                    && old.dir_device == record.dir_device
+                    && old.dir_inode == record.dir_inode
+                    && old.destination == record.destination
+                    && old.binding_sha256 == record.binding_sha256,
+                "RetirementRecordNotRetryable"
+            );
+            record.clone().mark(parent_dir, name, txn::State::Prepared)
+        }
+    }
 }
 
 /// The active location is the empty, private directory of this user and nothing else.

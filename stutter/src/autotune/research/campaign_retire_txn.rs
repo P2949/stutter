@@ -41,6 +41,9 @@ pub(super) struct Txn {
     pub dir_inode: u64,
     pub destination: String,
     pub state: State,
+    /// The stronger evidence this retirement stands on (a historical receipt's digest), when there is one; a retry must match it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding_sha256: Option<String>,
 }
 
 pub(super) fn file_name(name: &str, digest: &str) -> String {
@@ -63,6 +66,7 @@ impl Txn {
             dir_inode: dir.ino(),
             destination: destination.to_owned(),
             state: State::Prepared,
+            binding_sha256: None,
         }
     }
 
