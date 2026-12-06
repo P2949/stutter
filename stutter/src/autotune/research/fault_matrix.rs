@@ -100,6 +100,7 @@ impl ObligationPlanV1 {
     pub fn for_intent(intent: &super::ResearchIntentV1) -> anyhow::Result<Self> {
         let intent_sha256 = intent.digest()?;
         let v2 = fault_plan_v2::is_v2(intent)?;
+        let v3 = fault_plan_v2::is_v3(intent);
         let long_seconds = intent.long_attempt_seconds.map(u64::from).unwrap_or(0);
         let long_authorized = intent.long_attempt_seconds.is_some();
         let comparable_long_unit = intent
@@ -252,8 +253,11 @@ impl ObligationPlanV1 {
                 disposition,
             });
         }
+        if v3 {
+            fault_plan_v2::fit_cumulative(intent, &mut obligations);
+        }
         let plan = Self {
-            schema: 1 + u32::from(v2),
+            schema: 1 + u32::from(v2) + u32::from(v3),
             intent_sha256,
             boot_id: intent.boot_id.clone(),
             reserved_attempts: obligations.iter().map(|one| one.reserved_attempts).sum(),
@@ -272,25 +276,6 @@ impl ObligationPlanV1 {
             obligations,
         };
         Ok(plan)
-    }
-
-    pub fn scientific_attempt_limit(&self, intent: &super::ResearchIntentV1) -> u32 {
-        intent.max_attempts.saturating_sub(self.reserved_attempts)
-    }
-
-    pub fn scientific_active_seconds(&self, intent: &super::ResearchIntentV1) -> u32 {
-        u64::from(intent.max_active_seconds)
-            .saturating_sub(
-                self.reserved_active_seconds
-                    .saturating_add(self.reserved_settlement_seconds),
-            )
-            .min(u64::from(u32::MAX)) as u32
-    }
-
-    pub fn scientific_evidence_bytes(&self, intent: &super::ResearchIntentV1) -> u64 {
-        intent
-            .max_evidence_bytes
-            .saturating_sub(self.reserved_evidence_bytes)
     }
 }
 

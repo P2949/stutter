@@ -529,7 +529,7 @@ impl ResearchIntentV1 {
     pub fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(self.schema_version == 1, "unsupported intent schema");
         anyhow::ensure!(
-            self.obligation_plan.is_none_or(|version| version == 2),
+            self.obligation_plan.is_none_or(|v| (2..=3).contains(&v)),
             "unknown fault obligation plan version"
         );
         // The arms to initialize are distinct authorized tools; an initialization child runs exactly them.
