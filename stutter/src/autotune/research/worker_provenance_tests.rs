@@ -360,3 +360,33 @@ fn an_attempt_that_never_completed_is_shown_restored_by_the_workers_own_records(
     tampered[1]["success"] = json!(false);
     assert!(unsealed_restored(&tampered, 100, 50).is_err());
 }
+
+/// An earlier boot's transactions are shown settled by the worker's history of them, by boot and transaction, not by a token count.
+#[test]
+fn an_earlier_boots_transactions_are_settled_only_when_the_workers_history_says_so() {
+    let restored = export(|_| {});
+    assert_eq!(boot_settled(restored.records(), "boot-1"), Ok(()));
+    // Another boot's, or none at all, is nothing to settle.
+    assert_eq!(boot_settled(restored.records(), "boot-9"), Ok(()));
+    assert_eq!(boot_settled(&[], "boot-1"), Ok(()));
+    let mut applied_only = WorkerExport::default();
+    applied_only.push("prepared", "tx-0", ACTION, (100, 50), 1_100);
+    applied_only.push("applied", "tx-0", ACTION, (100, 50), 1_101);
+    assert_eq!(
+        boot_settled(applied_only.records(), "boot-1"),
+        Err("WorkerTransactionNotRestored")
+    );
+    let mut failed = WorkerExport::default();
+    failed.push("prepared", "tx-0", ACTION, (100, 50), 1_100);
+    failed.push("applied", "tx-0", ACTION, (100, 50), 1_101);
+    failed.push("restore_failed", "tx-0", ACTION, (100, 50), 1_102);
+    failed.push("restored", "tx-0", ACTION, (100, 50), 1_103);
+    assert_eq!(
+        boot_settled(failed.records(), "boot-1"),
+        Err("WorkerTransactionNotRestored")
+    );
+    let mut tampered = restored.records().to_vec();
+    tampered[1]["success"] = json!(false);
+    tampered[1]["event"] = json!("unknown");
+    assert!(boot_settled(&tampered, "boot-1").is_err());
+}

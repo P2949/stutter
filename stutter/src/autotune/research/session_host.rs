@@ -235,6 +235,10 @@ fn recovery_witnesses_for(
         }
     };
     let historical = present.is_some();
+    let (old_boot, export_path) = (
+        intent.boot_id.clone(),
+        super::evidence_archive::worker_export_path(sources.worker_socket.as_deref()),
+    );
     let (token_socket, restored_socket, claim_socket) = (
         sources.worker_socket.clone(),
         sources.worker_socket.clone(),
@@ -256,7 +260,20 @@ fn recovery_witnesses_for(
             }
         }),
         outstanding_worker_tokens: Box::new(move || worker_tokens(&token_socket)),
-        transactions_restored: Box::new(move || Ok(worker_tokens(&restored_socket)? == 0)),
+        transactions_restored: Box::new(move || {
+            if worker_tokens(&restored_socket)? != 0 {
+                return Ok(false);
+            }
+            if !historical {
+                return Ok(true);
+            }
+            // An earlier boot's restoration is read from the worker's own history of its transactions, not inferred from a token count.
+            let records = super::evidence_archive::export_records(&export_path)
+                .map_err(|code| anyhow::anyhow!("{code}"))?;
+            super::worker_provenance::boot_settled(&records, &old_boot)
+                .map(|()| true)
+                .map_err(|code| anyhow::anyhow!("{code}"))
+        }),
         claim_verifier: Box::new(ProductionSettlementVerifier::new(
             PathBuf::from("/proc"),
             Some(Box::new(move || worker_tokens(&claim_socket))),

@@ -165,6 +165,35 @@ pub fn unsealed_restored(
     Ok(())
 }
 
+/// Whether the worker's own account shows every transaction an earlier boot caused (those stamped with `boot_id`) ended settled:
+/// the last of its records is `restored` or `voided` and none says a restoration failed. This reads the worker's history by
+/// transaction, not the count of tokens outstanding now; a boot that caused none passes, and the export must be intact.
+pub fn boot_settled(records: &[Value], boot_id: &str) -> Result<(), &'static str> {
+    intact(records)?;
+    let mut transactions: Vec<&str> = records
+        .iter()
+        .filter(|record| {
+            record["boot_id"].as_str() == Some(boot_id) && record["event"] != "request_refused"
+        })
+        .filter_map(|record| record["transaction"].as_str())
+        .collect();
+    transactions.sort_unstable();
+    transactions.dedup();
+    for transaction in transactions {
+        let events: Vec<&str> = records
+            .iter()
+            .filter(|record| record["transaction"].as_str() == Some(transaction))
+            .map(|record| record["event"].as_str().unwrap_or(""))
+            .collect();
+        if events.contains(&"restore_failed")
+            || !matches!(events.last(), Some(&"restored" | &"voided"))
+        {
+            return Err("WorkerTransactionNotRestored");
+        }
+    }
+    Ok(())
+}
+
 /// Why the archived worker transactions do not corroborate these receipts, or `Ok`.
 pub fn verify(
     bytes: &[u8],
