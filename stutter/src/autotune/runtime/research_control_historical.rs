@@ -9,6 +9,9 @@ use crate::autotune::{
 /// How long to wait before asking the witnesses again. Every one of them can become available without anyone touching the
 /// campaign (a Steam client starting, the worker answering), so the question is repeated, slowly, rather than never.
 const RETRY_AFTER_SECONDS: u64 = 300;
+/// The longest pause between looks, and how many identical failures in a row make one persistent.
+const MAX_RETRY_SECONDS: u64 = 6 * 3600;
+const PERSISTENT_AFTER: u32 = 5;
 
 impl ResearchCoordinator {
     /// Take a historical outcome out of a recovery result. A sealed receipt makes the campaign a terminal, retirable record; an
@@ -24,7 +27,20 @@ impl ResearchCoordinator {
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |elapsed| elapsed.as_secs());
-                self.historical_pending = Some((now + RETRY_AFTER_SECONDS, detail));
+                // The same failure again and again is a persistent one: the pause doubles up to a ceiling and status says so,
+                // while a failure that changes (a witness came back, the next one is missing) starts the schedule over.
+                let streak = match &self.historical_streak {
+                    Some((last, count)) if *last == detail => count.saturating_add(1),
+                    _ => 1,
+                };
+                self.historical_streak = Some((detail.clone(), streak));
+                let pause = (RETRY_AFTER_SECONDS << (streak - 1).min(6)).min(MAX_RETRY_SECONDS);
+                let detail = if streak >= PERSISTENT_AFTER {
+                    format!("persistent after {streak} identical attempts: {detail}")
+                } else {
+                    detail
+                };
+                self.historical_pending = Some((now + pause, detail));
                 true
             }
             Ok(RecoveredCampaign {
@@ -35,6 +51,7 @@ impl ResearchCoordinator {
                 let receipt = receipt.clone();
                 self.submitted = true;
                 self.storage_blocker = None;
+                self.historical_streak = None;
                 self.historical_pending = None;
                 self.terminal = Some(TerminalCampaign {
                     // The lease still reads `launching`: it is never rewritten. The campaign ended without a result.

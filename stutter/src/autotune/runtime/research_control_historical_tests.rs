@@ -86,6 +86,7 @@ fn an_unproved_obligation_keeps_the_fence_names_what_is_missing_and_asks_again_l
 
     // Once the witness answers (the pause has passed), the same campaign settles.
     coordinator.historical_pending = None;
+    coordinator.historical_streak = None;
     coordinator.set_historical_factory(Some(Arc::new(|_| Ok(Now::quiet().witnesses()))));
     settle(&mut coordinator, 300);
     assert!(fx.campaign.join(RECEIPT).exists());
@@ -115,5 +116,41 @@ fn a_receipt_that_no_longer_matches_the_chain_refuses_retirement_and_changes_not
                 .file_name()
                 .to_string_lossy()
                 .contains(".retired-"))
+    );
+}
+
+#[test]
+fn an_identical_failure_backs_off_finitely_and_is_reported_persistent_and_a_changed_one_starts_over()
+ {
+    use crate::autotune::runtime::research_recovery::{HistoricalPending, RecoveredCampaign};
+    let fx = historical();
+    let mut coordinator = coordinator(&fx, Now::quiet());
+    let fail = |text: &str| -> anyhow::Result<RecoveredCampaign> {
+        Err(anyhow::Error::new(HistoricalPending(text.into())))
+    };
+    let mut pauses = Vec::new();
+    for _ in 0..8 {
+        assert!(coordinator.absorb_historical(&fail("the worker is silent")));
+        let (not_before, _) = coordinator.historical_pending.clone().unwrap();
+        pauses.push(not_before);
+    }
+    assert!(
+        coordinator
+            .historical_detail()
+            .unwrap()
+            .contains("persistent after 8")
+    );
+    // The pause never exceeds the ceiling.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    assert!(pauses.iter().all(|until| *until <= now + 6 * 3600 + 5));
+    assert!(coordinator.absorb_historical(&fail("another witness is missing")));
+    assert!(
+        !coordinator
+            .historical_detail()
+            .unwrap()
+            .contains("persistent")
     );
 }

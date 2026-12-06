@@ -109,6 +109,8 @@ pub(super) struct ResearchCoordinator {
         Option<crate::autotune::research::lease_inspect::historical::HistoricalSettlementV1>,
     /// The first thing a historical settlement could not prove, and when to ask again. Status shows it.
     historical_pending: Option<(u64, String)>,
+    /// The last historical failure and how many times in a row it repeated unchanged (finite backoff, then reported persistent).
+    historical_streak: Option<(String, u32)>,
     settlement_socket: Option<PathBuf>,
     /// Replaces the worker socket as the source of the reading a retirement takes afresh (tests only set it).
     retire_tokens: Option<Box<dyn Fn() -> anyhow::Result<usize> + Send>>,
@@ -179,6 +181,7 @@ impl ResearchCoordinator {
             historical_factory: None,
             historical: None,
             historical_pending: None,
+            historical_streak: None,
             settlement_socket: None,
             retire_tokens: None,
             driver: None,
