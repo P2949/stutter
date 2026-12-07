@@ -23,13 +23,6 @@ pub struct SlotBudget {
 }
 
 /// What a backend reports for the one slot it ran.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "constructed by a qualified dedicated-slot backend"
-    )
-)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SlotRun {
     /// The case ran and left evidence, identified by its digest.
@@ -54,10 +47,6 @@ pub struct Spent {
 }
 
 /// One bounded tick of a running slot (Audit 32 section 4): the controller's tick is never held while a case runs.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "returned by a qualified dedicated-slot backend")
-)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SlotPoll {
     Pending,
@@ -79,9 +68,11 @@ pub trait SlotBackend {
     }
 }
 
-/// The production backend until a physical one is qualified: every dedicated case is blocked, truthfully, and nothing starts.
+/// A backend with no host: every dedicated case is blocked, truthfully, and nothing starts (tests of the orchestration).
+#[cfg(test)]
 pub struct UnavailableBackend;
 
+#[cfg(test)]
 impl SlotBackend for UnavailableBackend {
     fn blocked(&mut self, _case_id: &str) -> Option<&'static str> {
         Some("BlockedNoDedicatedSlotBackend")

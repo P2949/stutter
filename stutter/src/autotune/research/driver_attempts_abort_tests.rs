@@ -85,3 +85,6 @@ fn an_abort_with_no_running_attempt_still_asks_the_host_and_never_reports_an_unp
     let (_root, mut stuck, study, _) = attempts(host);
     assert_eq!(stuck.abort_outcome(&study), Err("SettlementUnproven"));
 }
+
+#[path = "driver_attempts_slot_tests.rs"]
+mod slot;

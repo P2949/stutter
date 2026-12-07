@@ -90,6 +90,7 @@ pub struct DriverStudyAttempts {
     feature_witness: BTreeMap<u32, super::feature_proof::AttemptWitness>,
     /// Reads the kernel's witness of a process (replaceable in tests).
     witness_of: super::feature_proof::WitnessReader,
+    slot: Option<slot::SlotLaunch>,
 }
 
 fn dir_name(study: &ChildStudy) -> &str {
@@ -149,6 +150,7 @@ impl DriverStudyAttempts {
             feature_observed: BTreeMap::new(),
             feature_witness: BTreeMap::new(),
             witness_of: Box::new(super::feature_proof::observe),
+            slot: None,
         }
     }
 
@@ -686,6 +688,8 @@ mod pressure;
 mod resident;
 pub(crate) use pressure::outside::described as outside_work;
 pub(crate) use resident::UNSEALED_FILE;
+#[path = "driver_attempts_slot.rs"]
+mod slot;
 #[path = "driver_attempts_stream.rs"]
 mod stream;
 #[path = "driver_attempts_switch.rs"]

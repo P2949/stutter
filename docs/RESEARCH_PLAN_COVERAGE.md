@@ -1438,3 +1438,21 @@ Compact references: an event now names its descriptor by its index among the doc
 The admitted-rate fixtures (latency, long-qualified, streaming, baseline hook/oracle/pressure, stress) now carry descriptor-bearing origins (`origin::fixture_origin`; no physical calibration claimed from it). The 20-minute admitted-rate window streams, seals and replays within the unchanged 1 MiB evidence budget; no limit was raised.
 
 Operational consequence, checked against the host: neither `/etc/stutter/autotune-bounded-p2949.toml` nor the NixosConf integration worktree `42b00d3` sets `frame_capture_root`. Under the origin contract, a new attempt on this host therefore places no frame guard facts. Its action latency windows fail closed until a managed frame source is configured, which is a host configuration decision this queue does not make. Observation-only screens (M3) are unaffected, since they take no actions.
+
+§4 dedicated-slot backend over the campaign's own host. `FunnelDriver` now runs the reserved slots through `DriverStudyAttempts` (`driver_attempts_slot.rs`), which implements `SlotBackend` with the same host, clock, launch fence and claim settlement verifier as the scientific studies. `UnavailableBackend` remains for orchestration tests only.
+- `launch_cancellation_bounded` gets its own child intent under `dedicated-slots/<case>.launch/`: the campaign's first authorized arm, launched once supervised and non-measuring (the initialization schedule), with no action, factor, native value or owned pressure, bounded by the slot's reservation and bound to the case.
+- It ticks the ordinary journalled `Driver` through `tick_with_launch_fence`, one bounded tick per controller tick. It asks the driver to cancel on the first tick after `AttemptHost::game_process` attests the native game, and at the latest when the reservation's active time runs out.
+- It keeps ticking until the driver seals the cancellation with its own settlement. It then writes `report.json` and `cancellation.json` (attested pid and start ticks, asked and settled times, the `CANCEL_BOUND_SECONDS` bound, report digest).
+- Results:
+  - `Executed` when settled within the bound;
+  - `Failed` as `CancellationExceededBound`, `NativeGameNotAttested`, `CancellationNotExercised` or `HealthHaltDuringCancellation`;
+  - `OwnershipUnresolved` when the driver's settlement is unproven or the launch is unresolved;
+  - `Failed` as `DedicatedSlotRefused` when nothing was launched, for example when the slot's directory already exists, so it is never run again.
+- Blocked before anything starts:
+  - `focus_interruption_cancels_and_restores` (`BlockedNoIsolatedLongSessionProvider`);
+  - a still-owned scientific study (`BlockedScientificStudyStillOwned`);
+  - a recorded health halt (`BlockedHealthHalt`);
+  - no authorized arm (`BlockedNoNativeArm`).
+  Each code has its unblock condition registered.
+
+Tests use the fixture host and prove the orchestration only, never a physical pass. A physical run needs an eligible commissioning, which the unacknowledged GPU incident currently prevents.

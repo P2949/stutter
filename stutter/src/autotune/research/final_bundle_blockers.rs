@@ -2,7 +2,7 @@
 //! exact condition that would unblock it (PLAN 10). A reason not listed is stated as such, never given a guess.
 
 /// `(this build's code, the plan's name, what must be true before trying again)`.
-const CODES: [(&str, Option<&str>, &str); 67] = [
+const CODES: [(&str, Option<&str>, &str); 71] = [
     (
         "ActionNotIndicated",
         None,
@@ -169,6 +169,26 @@ const CODES: [(&str, Option<&str>, &str); 67] = [
         "BlockedNoDedicatedSlotBackend",
         None,
         "a qualified backend for the dedicated obligation slots",
+    ),
+    (
+        "BlockedNoIsolatedLongSessionProvider",
+        None,
+        "an attested isolated long-session provider for the dedicated focus-interruption slot",
+    ),
+    (
+        "BlockedScientificStudyStillOwned",
+        None,
+        "every scientific study settled before a dedicated slot launches",
+    ),
+    (
+        "BlockedHealthHalt",
+        None,
+        "a legitimately cleared GPU health incident (never self-acknowledged)",
+    ),
+    (
+        "BlockedNoNativeArm",
+        None,
+        "an authorized native arm in the campaign's intent",
     ),
     (
         "BlockedResearchConfiguration",

@@ -219,7 +219,6 @@ pub struct FunnelDriver {
 struct DedicatedSlots {
     campaign: std::fs::File,
     intent: ResearchIntentV1,
-    backend: Box<dyn super::fault_matrix::dedicated_slots::SlotBackend + Send>,
     /// The slot this controller started, if one is running: a restarted one never resumes it.
     progress: super::fault_matrix::dedicated_slots::SlotProgress,
 }
@@ -251,7 +250,6 @@ impl FunnelDriver {
             slots: DedicatedSlots {
                 campaign: campaign.try_clone()?,
                 intent: intent.clone(),
-                backend: Box::new(super::fault_matrix::dedicated_slots::UnavailableBackend),
                 progress: Default::default(),
             },
         })
@@ -311,12 +309,14 @@ impl FunnelDriver {
     fn settle_dedicated_slots(&mut self) -> anyhow::Result<Step> {
         use super::fault_matrix::dedicated_slots::{Settled, settle_pending};
         let slots = &mut self.slots;
+        // The slots run over the campaign's own host, after its scientific studies (Audit 32 section 4).
+        let backend = &mut self.executor.attempts;
         Ok(
             match settle_pending(
                 &slots.campaign,
                 slots.intent.uid,
                 &slots.intent,
-                slots.backend.as_mut(),
+                backend,
                 &mut slots.progress,
             )? {
                 Settled::Terminal => Step::Done,
@@ -325,16 +325,6 @@ impl FunnelDriver {
                 Settled::OwnershipUnresolved(code) => Step::OwnershipUnresolved(code),
             },
         )
-    }
-
-    #[expect(dead_code, reason = "installed by a qualified dedicated-slot backend")]
-    /// Replace the backend that runs the dedicated slots (tests and a later qualified physical backend).
-    pub fn with_slot_backend(
-        mut self,
-        backend: Box<dyn super::fault_matrix::dedicated_slots::SlotBackend + Send>,
-    ) -> Self {
-        self.slots.backend = backend;
-        self
     }
 
     pub fn telemetry(&self) -> Option<SharedTelemetry> {
