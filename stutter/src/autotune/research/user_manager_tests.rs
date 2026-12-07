@@ -228,3 +228,124 @@ fn manager_witness_expires_and_retains_its_identity() {
         &ResearchIntentV1,
     ) -> anyhow::Result<VerifiedUserManager> = VerifiedUserManager::inspect;
 }
+
+/// Audit 34: when the kernel hides the manager's exe link, PID 1's own account attests it, and only an exact one.
+#[test]
+fn the_system_manager_attests_only_its_own_user_manager_running_the_trusted_executable() {
+    let dir = tempfile::tempdir().unwrap();
+    let systemd = dir.path().join("systemd");
+    std::fs::write(&systemd, b"").unwrap();
+    let other = dir.path().join("other");
+    std::fs::write(&other, b"").unwrap();
+    let expected = std::fs::canonicalize(&systemd).unwrap();
+    let command = |path: &std::path::Path, argv: &[&str]| {
+        Value::Struct(vec![
+            Value::Str(path.to_string_lossy().into_owned()),
+            Value::Array(argv.iter().map(|arg| Value::Str((*arg).into())).collect()),
+            Value::Bool(false),
+        ])
+    };
+    let exec = |commands: Vec<Value>| Value::Array(commands);
+    let good = exec(vec![command(&systemd, &["systemd", "--user"])]);
+    let pid1 = Value::U32(1);
+    assert!(system_manager_attests(
+        Some(&pid1),
+        &Value::U32(2463),
+        &good,
+        2463,
+        &expected
+    ));
+    // The bus name's owner is not PID 1, or no owner pid was stated.
+    assert!(!system_manager_attests(
+        Some(&Value::U32(4242)),
+        &Value::U32(2463),
+        &good,
+        2463,
+        &expected
+    ));
+    assert!(!system_manager_attests(
+        None,
+        &Value::U32(2463),
+        &good,
+        2463,
+        &expected
+    ));
+    // The unit's main process is another one, or none.
+    assert!(!system_manager_attests(
+        Some(&pid1),
+        &Value::U32(2464),
+        &good,
+        2463,
+        &expected
+    ));
+    assert!(!system_manager_attests(
+        Some(&pid1),
+        &Value::U32(0),
+        &good,
+        0,
+        &expected
+    ));
+    // Another executable, a missing or repeated --user, or more than one command.
+    let foreign = exec(vec![command(&other, &["systemd", "--user"])]);
+    assert!(!system_manager_attests(
+        Some(&pid1),
+        &Value::U32(2463),
+        &foreign,
+        2463,
+        &expected
+    ));
+    let system = exec(vec![command(&systemd, &["systemd"])]);
+    assert!(!system_manager_attests(
+        Some(&pid1),
+        &Value::U32(2463),
+        &system,
+        2463,
+        &expected
+    ));
+    let twice = exec(vec![command(&systemd, &["systemd", "--user", "--user"])]);
+    assert!(!system_manager_attests(
+        Some(&pid1),
+        &Value::U32(2463),
+        &twice,
+        2463,
+        &expected
+    ));
+    let two = exec(vec![
+        command(&systemd, &["systemd", "--user"]),
+        command(&systemd, &["systemd", "--user"]),
+    ]);
+    assert!(!system_manager_attests(
+        Some(&pid1),
+        &Value::U32(2463),
+        &two,
+        2463,
+        &expected
+    ));
+    assert!(!system_manager_attests(
+        Some(&pid1),
+        &Value::U32(2463),
+        &Value::Array(vec![]),
+        2463,
+        &expected
+    ));
+}
+
+/// Live host only (`--ignored`): this user's real manager passes the whole process inspection, through PID 1 when the kernel hides
+/// its exe link.
+#[test]
+#[ignore = "reads the live host's user manager and system bus"]
+fn the_live_user_manager_is_attested_on_this_host() {
+    let uid = crate::syscall::geteuid();
+    let pid: u32 = std::process::Command::new("systemctl")
+        .args([
+            "show",
+            "-p",
+            "MainPID",
+            "--value",
+            &format!("user@{uid}.service"),
+        ])
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().parse().unwrap())
+        .unwrap();
+    inspect_manager_process(Pid::new(pid), uid).expect("the live user manager is attested");
+}
