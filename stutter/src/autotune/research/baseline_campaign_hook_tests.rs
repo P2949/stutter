@@ -365,6 +365,7 @@ fn six_arms_at_a_long_attempts_evidence_volume_stay_whole_and_inside_the_budget(
                     ..Default::default()
                 },
                 started + second,
+                Some(crate::autotune::research::resident_observer::guard_events::origin::fixture_origin()),
             );
         }
         for frame in 0..VOLUME_FRAMES {
@@ -374,6 +375,7 @@ fn six_arms_at_a_long_attempts_evidence_volume_stay_whole_and_inside_the_budget(
                     frametime_ms: 6.9,
                 },
                 started + frame / 144,
+                Some(crate::autotune::research::resident_observer::guard_events::origin::fixture_origin()),
             );
         }
     }

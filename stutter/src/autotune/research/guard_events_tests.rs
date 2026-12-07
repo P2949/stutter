@@ -204,3 +204,63 @@ fn facts_replayed_from_the_archive_carry_the_foreground_count() {
     assert!(guards_over(&events, 1, 100, 102).is_none());
     assert!(guards_over(&events, 1, 0, 0).is_none());
 }
+
+/// Under the origin contract (Audit 32 section 5) an origin-less Frame or GPU event stays in the record as description and is
+/// never placed; a record written before the contract keeps its legacy placement and is not upgraded; an unknown contract is
+/// not this record at all.
+#[test]
+fn origin_less_frames_and_gpu_samples_are_descriptive_only_under_the_contract_and_legacy_records_keep_their_placement()
+ {
+    let process = AttemptProcess {
+        slot: 0,
+        pid: stutter_core::ids::Pid::from(5),
+        start_ticks: 9,
+        uid: 0,
+        started_unix: 0,
+        completed_unix: 1,
+    };
+    let sourced = GuardEvent::Frame {
+        at: 2,
+        origin: Some(origin::fixture_origin()),
+        event: FrameEvent {
+            elapsed_ms: 2_000,
+            frametime_ms: 8.0,
+        },
+    };
+    let gpu = GuardEvent::Gpu {
+        at: 3,
+        origin: None,
+        sample: crate::recorder::GpuSample::default(),
+    };
+    let events = vec![frame(1, 8.0), sourced, gpu];
+    let (encoded, sources) = encode_events(&events);
+    let entry = |contract: Option<serde_json::Value>| {
+        let mut entry = serde_json::json!({
+            "attempt": 0, "pid": 5, "start_ticks": 9, "truncated": false,
+            "events": encoded.clone(), "sources": sources.clone(),
+        });
+        if let Some(contract) = contract {
+            entry["origin_contract"] = contract;
+        }
+        vec![entry]
+    };
+    let legacy = events_of(&entry(None), &process).unwrap();
+    assert_eq!(
+        legacy.len(),
+        3,
+        "a record before the contract is read as it was written"
+    );
+    let placed = events_of(&entry(Some(ORIGIN_CONTRACT.into())), &process).unwrap();
+    assert_eq!(placed.len(), 1);
+    assert!(matches!(
+        &placed[0],
+        GuardEvent::Frame {
+            origin: Some(_),
+            ..
+        }
+    ));
+    assert!(events_of(&entry(Some(3.into())), &process).is_none());
+    assert!(events_of(&entry(Some("2".into())), &process).is_none());
+    // Nothing placeable leaves the phase without guard facts: fail closed, never a pass.
+    assert!(guards_over(&placeable(&[frame(1, 8.0)]), 5, 0, 10).is_none());
+}

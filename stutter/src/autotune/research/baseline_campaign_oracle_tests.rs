@@ -112,6 +112,7 @@ fn feed(
                     ..Default::default()
                 },
                 at,
+                Some(crate::autotune::research::resident_observer::guard_events::origin::fixture_origin()),
             );
         }
         // The writer shares the game's device, and the game's own I/O overlaps appear only beside it.

@@ -1425,4 +1425,14 @@ Each source states its bound by calibration class (`guard_origin::stated_bound`)
 
 Tolerances are now per source. Frames keep the 2 ms direct-frame rule. A GPU origin is held to the existing phase-boundary allowance (`MAX_GPU_UNCERTAINTY_NS`, 1 s), as the plan permits. Mixing origin-bearing and origin-less samples from one source in an attempt still makes that source unplaceable.
 
-Still not done: origin-less events from the monitor-only frame path and NVIDIA GPU readers keep the legacy placement. Making them descriptive-only is the remaining §5 contract change.
+
+§5 origin contract: in new records, a frame or GPU event without an origin is descriptive only.
+- Every study-record entry is written with `origin_contract: 2`.
+- Under the contract, `guard_events::placeable` leaves origin-less frame and GPU events out of placement. They stay in the record as description. This applies on both the live latency-pair path and the sealed-record verification (`events_of` → `record_matches_events`).
+- A phase with nothing placeable has no guard facts, so the required frame and thermal guards fail closed, never pass.
+- An entry without the marker was written before the contract. It keeps its legacy placement, so historical attribution replays unchanged and is not upgraded. An entry with any other contract value is refused.
+- What this means in operation: frames from the monitor-only path and samples from NVIDIA-worker GPU readers no longer place guard facts for new attempts. Only managed-source frames (a configured `frame_capture_root`) and bracketed sysfs GPU reads do.
+
+Compact references: an event now names its descriptor by its index among the document's stable ids in sorted order (`"src":0`), about 8 bytes, where the 16-character id cost about 25. The stable id stays the table key, identical across batches and chunks. Decoding refuses a reference that is not an index into the table, a forged or unused descriptor, and a stray loss count.
+
+The admitted-rate fixtures (latency, long-qualified, streaming, baseline hook/oracle/pressure, stress) now carry descriptor-bearing origins (`origin::fixture_origin`; no physical calibration claimed from it). The 20-minute admitted-rate window streams, seals and replays within the unchanged 1 MiB evidence budget; no limit was raised.

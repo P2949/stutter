@@ -20,7 +20,7 @@ use crate::{
 
 /// Shared between the runtime (which reports its events) and the funnel (which opens and closes attempts).
 pub type SharedResident = Arc<Mutex<ResidentObserver>>;
-type OriginOf = guard_events::origin::SourceOrigin;
+pub type OriginOf = guard_events::origin::SourceOrigin;
 
 /// The guard facts of one window, read from the production objective-signal builder over the same events the
 /// controller's own window holds: nothing here is a second definition of a frame tail or a throttle.
@@ -405,9 +405,9 @@ impl ResidentObserver {
         self.keep_gpu(sample, self.now(), Some(origin));
     }
 
-    /// As `observe_gpu`, for an origin-less sample seen at `at` (unix seconds).
-    pub fn observe_gpu_at(&mut self, sample: &GpuSample, at: u64) {
-        self.keep_gpu(sample, at, None);
+    /// As `observe_gpu`, for a sample seen at `at` (unix seconds) with the origin a test states.
+    pub fn observe_gpu_at(&mut self, sample: &GpuSample, at: u64, origin: Option<OriginOf>) {
+        self.keep_gpu(sample, at, origin);
     }
     fn keep_gpu(&mut self, sample: &GpuSample, at: u64, origin: Option<OriginOf>) {
         if let Some(running) = self.running.as_mut() {
@@ -435,8 +435,8 @@ impl ResidentObserver {
     }
 
     /// As `observe_frame`, for a frame seen at `at` (unix seconds).
-    pub fn observe_frame_at(&mut self, frame: &FrameEvent, at: u64) {
-        self.keep_frame(frame, at, None);
+    pub fn observe_frame_at(&mut self, frame: &FrameEvent, at: u64, origin: Option<OriginOf>) {
+        self.keep_frame(frame, at, origin);
     }
 
     fn keep_frame(&mut self, frame: &FrameEvent, at: u64, origin: Option<OriginOf>) {

@@ -111,6 +111,7 @@ pub(in super::super) fn loaded_attempt_continues(route: &mut Route) -> bool {
                         ..Default::default()
                     },
                     now,
+                    Some(crate::autotune::research::resident_observer::guard_events::origin::fixture_origin()),
                 );
             }
         }

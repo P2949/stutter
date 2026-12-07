@@ -101,11 +101,18 @@ fn origins_are_encoded_once_per_descriptor_with_stable_ids_and_decode_exactly() 
         "one descriptor per generation"
     );
     let id = SourceDescriptor::of(&origin()).id();
-    assert_eq!(encoded[0]["src"], id.as_str());
-    assert_eq!(
-        encoded[1]["src"],
-        id.as_str(),
-        "the same source keeps its id"
+    // Events name their descriptor by its index among the table's stable ids in sorted order.
+    let at = sources
+        .as_object()
+        .unwrap()
+        .keys()
+        .position(|key| *key == id)
+        .unwrap();
+    assert_eq!(encoded[0]["src"], at);
+    assert_eq!(encoded[1]["src"], at, "the same source keeps its reference");
+    assert!(
+        encoded[0]["src"].is_u64(),
+        "a compact index, not the id repeated per event"
     );
     assert_eq!(encoded[1]["src_lost"], 3);
     assert!(encoded[0].get("origin").is_none() && encoded[3].get("src").is_none());
@@ -126,6 +133,10 @@ fn a_dangling_forged_or_unused_descriptor_and_a_stray_loss_count_are_not_the_enc
     let id = SourceDescriptor::of(&origin()).id();
     // A reference with no descriptor.
     assert!(decode(&doc(encoded.clone(), serde_json::json!({}))).is_none());
+    // A reference that is not an index into the table.
+    let mut named = encoded.clone();
+    named[0]["src"] = id.clone().into();
+    assert!(decode(&doc(named, sources.clone())).is_none());
     // A descriptor edited under its old id.
     let mut forged = sources.clone();
     forged[&id]["uncertainty_ns"] = 1.into();
@@ -161,7 +172,7 @@ fn a_twenty_minute_rate_of_sourced_events_costs_a_reference_per_event_not_a_whol
     let legacy = serde_json::to_vec(&bare).unwrap().len();
     let per_event = (compact - legacy) / events.len();
     assert!(
-        per_event <= 30,
+        per_event <= 10,
         "{per_event} bytes per event over the legacy encoding"
     );
     assert!(

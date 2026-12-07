@@ -448,6 +448,7 @@ fn the_latency_record_is_derived_from_the_runtimes_own_events_and_decides_throug
                             frametime_ms: 12.0 + f64::from(frame % 3),
                         },
                         at,
+                        Some(crate::autotune::research::resident_observer::guard_events::origin::fixture_origin()),
                     );
                 }
                 guard.observe_gpu_at(
@@ -460,6 +461,7 @@ fn the_latency_record_is_derived_from_the_runtimes_own_events_and_decides_throug
                         ..Default::default()
                     },
                     at,
+                    Some(crate::autotune::research::resident_observer::guard_events::origin::fixture_origin()),
                 );
                 if with_cpu_freq {
                     guard.observe_cpu_freq_at(

@@ -29,6 +29,7 @@ fn a_twenty_minute_high_rate_window_is_bounded_recorded_as_lossy_and_still_archi
                     frametime_ms: 1_000.0 / fps as f64,
                 },
                 1_000 + second,
+                Some(crate::autotune::research::resident_observer::guard_events::origin::fixture_origin()),
             );
         }
         if second % 60 == 0 {

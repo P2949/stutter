@@ -149,3 +149,18 @@ fn steady(origins: &[Option<&SourceOrigin>], max_ns: u64) -> bool {
 #[cfg(test)]
 #[path = "guard_origin_tests.rs"]
 mod tests;
+
+/// A sound, steady origin for admitted-rate fixtures: one boot, the monotonic clock, one epoch and generation, a bound inside the
+/// direct-frame rule. No physical calibration is claimed from it.
+#[cfg(test)]
+pub(crate) fn fixture_origin() -> SourceOrigin {
+    SourceOrigin {
+        boot_id: "00000000-0000-0000-0000-000000000001".into(),
+        clock: OriginClock::Monotonic,
+        epoch: 1,
+        generation: 1,
+        uncertainty_ns: 1_000_000,
+        acquired: true,
+        lost_before: 0,
+    }
+}

@@ -96,6 +96,10 @@ fn a_twenty_minute_admitted_rate_window_streams_seals_and_replays_without_loss()
                 ..Default::default()
             },
             at,
+            Some(
+                crate::autotune::research::resident_observer::guard_events::origin::fixture_origin(
+                ),
+            ),
         );
         observer.observe_cpu_freq_at(
             &crate::recorder::CpuFreqRecord {
@@ -113,6 +117,7 @@ fn a_twenty_minute_admitted_rate_window_streams_seals_and_replays_without_loss()
                     frametime_ms: 1_000.0 / fps as f64,
                 },
                 at,
+                Some(crate::autotune::research::resident_observer::guard_events::origin::fixture_origin()),
             );
         }
         drop(observer);

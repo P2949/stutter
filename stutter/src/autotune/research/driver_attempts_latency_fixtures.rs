@@ -114,6 +114,7 @@ pub(super) fn fixture_window(
                     frametime_ms: 12.0 + f64::from(frame % 3),
                 },
                 at,
+                Some(crate::autotune::research::resident_observer::guard_events::origin::fixture_origin()),
             );
         }
         observer.observe_gpu_at(
@@ -126,6 +127,10 @@ pub(super) fn fixture_window(
                 ..Default::default()
             },
             at,
+            Some(
+                crate::autotune::research::resident_observer::guard_events::origin::fixture_origin(
+                ),
+            ),
         );
         observer.observe_cpu_freq_at(
             &CpuFreqRecord {

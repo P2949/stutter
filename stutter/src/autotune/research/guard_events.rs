@@ -28,6 +28,24 @@ pub const UNCERTAINTY_SECONDS: u64 =
     crate::autotune::research::action_epochs::UNCERTAINTY_MS / 1_000;
 /// Events kept for one attempt; past it the attempt has no cut guard facts (never a sampled subset).
 pub const MAX_EVENTS: usize = 200_000;
+/// The origin contract new records are written under (Audit 32 section 5): a Frame or GPU event with no origin is descriptive
+/// only, never placed in a phase. A record without the marker was written before it and keeps its legacy placement.
+pub const ORIGIN_CONTRACT: u64 = 2;
+
+/// The events the guards may place under the origin contract: an origin-less Frame or GPU event stays in the record as
+/// description and is left out of placement, so a phase with none placed has no guard facts (fail closed).
+pub(crate) fn placeable(events: &[GuardEvent]) -> Vec<GuardEvent> {
+    events
+        .iter()
+        .filter(|event| {
+            !matches!(
+                event,
+                GuardEvent::Frame { origin: None, .. } | GuardEvent::Gpu { origin: None, .. }
+            )
+        })
+        .cloned()
+        .collect()
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -286,39 +304,61 @@ fn source_sequences_ordered(events: &[GuardEvent]) -> bool {
     true
 }
 
-/// The events document of finished windows, one entry per attempt.
-/// The authoritative encoding of a run of events (Audit 32 section 5): an event's origin becomes a reference (`src`, plus `lost`
-/// when the source dropped events before it) into one `sources` table of descriptors, each stated once. Events with no origin
-/// are written exactly as before. Every writer of events (sealed chunks, live batches, the study record) uses this.
+/// The authoritative encoding of a run of events (Audit 32 section 5). Each distinct origin becomes one descriptor in the `sources`
+/// table under its stable id; an event names it by `src`, its index in the table's ids in sorted order, plus `src_lost` when the
+/// source dropped events before it. The id is stable across batches and chunks; the index is the compact reference within one
+/// document. Events with no origin are written exactly as before. Every writer of events (sealed chunks, live batches, the study
+/// record) uses this.
 pub fn encode_events(events: &[GuardEvent]) -> (Value, Value) {
-    let mut sources = serde_json::Map::new();
-    let encoded = events
+    let ids: Vec<Option<(String, origin::SourceDescriptor, u64)>> = events
         .iter()
         .map(|event| {
-            let mut value = serde_json::to_value(event).unwrap_or(Value::Null);
-            if let Some(object) = value.as_object_mut()
-                && let Some(origin) = object
-                    .remove("origin")
-                    .and_then(|raw| serde_json::from_value::<origin::SourceOrigin>(raw).ok())
-            {
-                let descriptor = origin::SourceDescriptor::of(&origin);
-                let id = descriptor.id();
-                object.insert("src".into(), Value::String(id.clone()));
-                if origin.lost_before != 0 {
-                    object.insert("src_lost".into(), origin.lost_before.into());
+            let origin = match event {
+                GuardEvent::Frame { origin, .. } | GuardEvent::Gpu { origin, .. } => {
+                    origin.as_ref()
                 }
-                sources
-                    .entry(id)
-                    .or_insert_with(|| serde_json::to_value(&descriptor).unwrap_or(Value::Null));
+                _ => None,
+            }?;
+            let descriptor = origin::SourceDescriptor::of(origin);
+            Some((descriptor.id(), descriptor, origin.lost_before))
+        })
+        .collect();
+    let table: std::collections::BTreeMap<&str, &origin::SourceDescriptor> = ids
+        .iter()
+        .flatten()
+        .map(|(id, descriptor, _)| (id.as_str(), descriptor))
+        .collect();
+    let index: std::collections::BTreeMap<&str, usize> =
+        table.keys().enumerate().map(|(at, id)| (*id, at)).collect();
+    let encoded = events
+        .iter()
+        .zip(&ids)
+        .map(|(event, id)| {
+            let mut value = serde_json::to_value(event).unwrap_or(Value::Null);
+            if let (Some(object), Some((id, _, lost))) = (value.as_object_mut(), id) {
+                object.remove("origin");
+                object.insert("src".into(), index[id.as_str()].into());
+                if *lost != 0 {
+                    object.insert("src_lost".into(), (*lost).into());
+                }
             }
             value
+        })
+        .collect();
+    let sources = table
+        .into_iter()
+        .map(|(id, descriptor)| {
+            (
+                id.to_owned(),
+                serde_json::to_value(descriptor).unwrap_or(Value::Null),
+            )
         })
         .collect();
     (Value::Array(encoded), Value::Object(sources))
 }
 
 /// Decode what `encode_events` wrote, from a document holding `events` and, when any event names a source, `sources`. A reference
-/// with no descriptor, a descriptor that does not answer to its id, or a descriptor no event uses is not this encoding: `None`.
+/// past the table, a descriptor that does not answer to its id, or a descriptor no event uses is not this encoding: `None`.
 /// A document of the earlier format (no table, no references) decodes as before.
 pub fn decode_events(doc: &Value) -> Option<Vec<GuardEvent>> {
     let empty = serde_json::Map::new();
@@ -334,6 +374,7 @@ pub fn decode_events(doc: &Value) -> Option<Vec<GuardEvent>> {
         }
         descriptors.insert(id.clone(), descriptor);
     }
+    let ordered: Vec<&origin::SourceDescriptor> = descriptors.values().collect();
     let mut used = BTreeSet::new();
     let mut out = Vec::new();
     for raw in doc.get("events")?.as_array()? {
@@ -344,10 +385,10 @@ pub fn decode_events(doc: &Value) -> Option<Vec<GuardEvent>> {
             Some(lost) => lost.as_u64().filter(|lost| *lost != 0)?,
         };
         match object.remove("src") {
-            Some(id) => {
-                let id = id.as_str()?;
-                let descriptor = descriptors.get(id)?;
-                used.insert(id.to_owned());
+            Some(reference) => {
+                let at = usize::try_from(reference.as_u64()?).ok()?;
+                let descriptor = ordered.get(at)?;
+                used.insert(at);
                 object.insert(
                     "origin".into(),
                     serde_json::to_value(descriptor.origin(lost)).ok()?,
@@ -358,9 +399,10 @@ pub fn decode_events(doc: &Value) -> Option<Vec<GuardEvent>> {
         }
         out.push(serde_json::from_value(value).ok()?);
     }
-    (used.len() == descriptors.len()).then_some(out)
+    (used.len() == ordered.len()).then_some(out)
 }
 
+/// The events document of finished windows, one entry per attempt, written under the origin contract.
 pub fn record(windows: &[super::AttemptResident]) -> Value {
     Value::Array(
         windows
@@ -371,6 +413,7 @@ pub fn record(windows: &[super::AttemptResident]) -> Value {
                     "attempt": window.attempt,
                     "pid": window.target.pid, "start_ticks": window.target.start_ticks,
                     "truncated": window.guard_events_truncated,
+                    "origin_contract": ORIGIN_CONTRACT,
                     "events": events,
                 });
                 if sources.as_object().is_some_and(|table| !table.is_empty()) {
@@ -382,6 +425,7 @@ pub fn record(windows: &[super::AttemptResident]) -> Value {
     )
 }
 
+/// The attempt's events as the guards may place them: under the origin contract when its entry was written under it.
 fn events_of(doc: &[Value], process: &AttemptProcess) -> Option<Vec<GuardEvent>> {
     let entry = doc.iter().find(|w| {
         w["attempt"].as_u64() == Some(u64::from(process.slot))
@@ -391,7 +435,12 @@ fn events_of(doc: &[Value], process: &AttemptProcess) -> Option<Vec<GuardEvent>>
     if entry["truncated"] == true {
         return None;
     }
-    decode_events(entry)
+    let events = decode_events(entry)?;
+    match entry.get("origin_contract") {
+        None => Some(events),
+        Some(contract) if contract.as_u64() == Some(ORIGIN_CONTRACT) => Some(placeable(&events)),
+        Some(_) => None,
+    }
 }
 
 /// Whether every window of the sealed latency `record` carries exactly the guard facts its attempt's archived events give

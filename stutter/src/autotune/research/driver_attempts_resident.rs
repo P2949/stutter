@@ -612,10 +612,10 @@ pub(crate) fn latency_document_with(
             return None;
         }
         let (events, epochs) = load(index)?;
-        // The guard facts are over the same stretch as the population, from the attempt's own raw events.
+        // Guard facts over the population's stretch, from the attempt's own raw events under its record's origin contract.
         let guards =
             super::super::resident_observer::guard_events::guards_over_with_gate_boundaries(
-                &events,
+                &super::super::resident_observer::guard_events::placeable(&events),
                 window.target.pid.as_u32(),
                 range.0,
                 range.1,
