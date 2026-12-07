@@ -13,6 +13,7 @@ use std::{
 };
 
 use super::{
+    ResearchIntentV1,
     dispatch_context::{DispatchContextV1, latest_attempt_dir},
     launch_ticket::{ResearchLaunchTicketV1, SteamVerb},
     report_store::read_private,
@@ -31,8 +32,14 @@ fn private_dir(dir: &File, uid: u32) -> bool {
 }
 
 /// The latest attempt directory of one dispatch directory if it holds an unused, unexpired ticket
-/// for `verb`.
-fn armed_in_dispatch(dispatch: &File, uid: u32, verb: SteamVerb, now: u64) -> Option<File> {
+/// for `verb`. With `expected`, the armed context must carry exactly that intent.
+fn armed_in_dispatch(
+    dispatch: &File,
+    uid: u32,
+    verb: SteamVerb,
+    now: u64,
+    expected: Option<&ResearchIntentV1>,
+) -> Option<File> {
     if !private_dir(dispatch, uid) {
         return None;
     }
@@ -42,6 +49,9 @@ fn armed_in_dispatch(dispatch: &File, uid: u32, verb: SteamVerb, now: u64) -> Op
     }
     let context: DispatchContextV1 =
         serde_json::from_slice(&read_private(&attempt, "context.json", uid).ok()?).ok()?;
+    if expected.is_some_and(|intent| *intent != context.intent) {
+        return None;
+    }
     let ticket_id = context.tickets.get(verb.as_steam_argument())?;
     if ticket_id.len() != 64
         || !ticket_id
@@ -64,16 +74,63 @@ fn armed_in_dispatch(dispatch: &File, uid: u32, verb: SteamVerb, now: u64) -> Op
     }
 }
 
-/// Every armed attempt of one campaign: its own flat schedule and each child study's own dispatch
-/// directory (`studies/<digest>/dispatch`), which hold the attempts of the child-study funnel.
-fn armed_attempts(study_root: &File, name: &str, uid: u32, verb: SteamVerb, now: u64) -> Vec<File> {
+/// The armed attempts of a campaign's dedicated slots (`dedicated-slots/<case>.launch/dispatch`).
+/// Only a launch tree of a slot reserved by the campaign's own frozen obligation plan, whose stored
+/// intent and armed context are exactly the slot intent derived from the campaign's, is a candidate.
+/// A launch tree for an unknown obligation or with a foreign intent refuses the whole selection
+/// rather than being skipped, so it can never leave some other attempt as the only candidate.
+fn armed_dedicated(
+    campaign: &File,
+    uid: u32,
+    verb: SteamVerb,
+    now: u64,
+) -> anyhow::Result<Vec<File>> {
+    match crate::syscall::openat_dir_nofollow(
+        campaign.as_fd(),
+        super::fault_matrix::dedicated_slots::DIR,
+    ) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    }
+    let parent: ResearchIntentV1 =
+        serde_json::from_slice(&read_private(campaign, "intent.json", uid)?)?;
+    anyhow::ensure!(
+        parent.uid == uid,
+        "a campaign intent belongs to another user"
+    );
+    let mut found = Vec::new();
+    for (_, launch, intent) in
+        super::fault_matrix::dedicated_slots::proof::launched(campaign, uid, &parent)?
+    {
+        if let Some(attempt) = crate::syscall::openat_dir_nofollow(launch.as_fd(), "dispatch")
+            .ok()
+            .map(File::from)
+            .and_then(|dispatch| armed_in_dispatch(&dispatch, uid, verb, now, Some(&intent)))
+        {
+            found.push(attempt);
+        }
+    }
+    Ok(found)
+}
+
+/// Every armed attempt of one campaign: its own flat schedule, each child study's own dispatch
+/// directory (`studies/<digest>/dispatch`), which hold the attempts of the child-study funnel, and
+/// each reserved dedicated slot's launch tree.
+fn armed_attempts(
+    study_root: &File,
+    name: &str,
+    uid: u32,
+    verb: SteamVerb,
+    now: u64,
+) -> anyhow::Result<Vec<File>> {
     let mut found = Vec::new();
     let Some(campaign) = crate::syscall::openat_dir_nofollow(study_root.as_fd(), name)
         .ok()
         .map(File::from)
         .filter(|campaign| private_dir(campaign, uid))
     else {
-        return found;
+        return Ok(found);
     };
     let open = |parent: &File, child: &str| {
         crate::syscall::openat_dir_nofollow(parent.as_fd(), child)
@@ -81,15 +138,16 @@ fn armed_attempts(study_root: &File, name: &str, uid: u32, verb: SteamVerb, now:
             .map(File::from)
     };
     if let Some(attempt) = open(&campaign, "dispatch")
-        .and_then(|dispatch| armed_in_dispatch(&dispatch, uid, verb, now))
+        .and_then(|dispatch| armed_in_dispatch(&dispatch, uid, verb, now, None))
     {
         found.push(attempt);
     }
+    found.extend(armed_dedicated(&campaign, uid, verb, now)?);
     let Some(studies) = open(&campaign, "studies").filter(|dir| private_dir(dir, uid)) else {
-        return found;
+        return Ok(found);
     };
     let Ok(entries) = std::fs::read_dir(format!("/proc/self/fd/{}", studies.as_raw_fd())) else {
-        return found;
+        return Ok(found);
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
@@ -99,12 +157,12 @@ fn armed_attempts(study_root: &File, name: &str, uid: u32, verb: SteamVerb, now:
         if let Some(attempt) = open(&studies, name)
             .filter(|study| private_dir(study, uid))
             .and_then(|study| open(&study, "dispatch"))
-            .and_then(|dispatch| armed_in_dispatch(&dispatch, uid, verb, now))
+            .and_then(|dispatch| armed_in_dispatch(&dispatch, uid, verb, now, None))
         {
             found.push(attempt);
         }
     }
-    found
+    Ok(found)
 }
 
 /// Exactly one armed attempt for `verb` across all campaigns under `study_root`, or an error.
@@ -121,7 +179,7 @@ pub fn select_armed_attempt(
         let Some(name) = name.to_str().filter(|name| campaign_name(name)) else {
             continue;
         };
-        found.extend(armed_attempts(study_root, name, uid, verb, now));
+        found.extend(armed_attempts(study_root, name, uid, verb, now)?);
     }
     match found.len() {
         1 => found

@@ -9,9 +9,14 @@ impl SlotBackend for Scripted {
         None
     }
 
-    fn poll(&mut self, case_id: &str, _budget: SlotBudget) -> SlotPoll {
+    fn poll(
+        &mut self,
+        case_id: &str,
+        _budget: SlotBudget,
+        _fence: &mut dyn FnMut() -> anyhow::Result<()>,
+    ) -> anyhow::Result<SlotPoll> {
         self.1.push(case_id.to_owned());
-        SlotPoll::Finished(self.0.remove(0))
+        Ok(SlotPoll::Finished(self.0.remove(0)))
     }
 }
 
@@ -26,6 +31,7 @@ fn settle(
         intent,
         backend,
         &mut SlotProgress::default(),
+        &mut || Ok(()),
     )
     .unwrap()
 }
@@ -255,12 +261,17 @@ impl SlotBackend for Ticking {
         None
     }
 
-    fn poll(&mut self, _case_id: &str, _budget: SlotBudget) -> SlotPoll {
+    fn poll(
+        &mut self,
+        _case_id: &str,
+        _budget: SlotBudget,
+        _fence: &mut dyn FnMut() -> anyhow::Result<()>,
+    ) -> anyhow::Result<SlotPoll> {
         self.polls += 1;
         if self.polls < self.ticks {
-            SlotPoll::Pending
+            Ok(SlotPoll::Pending)
         } else {
-            SlotPoll::Finished(self.finish.clone())
+            Ok(SlotPoll::Finished(self.finish.clone()))
         }
     }
 }
@@ -281,7 +292,15 @@ fn a_running_slot_is_advanced_by_bounded_ticks_after_its_started_record_is_durab
     let mut progress = SlotProgress::default();
     for tick in 1..3 {
         assert_eq!(
-            settle_pending(&campaign, uid, &intent, &mut backend, &mut progress).unwrap(),
+            settle_pending(
+                &campaign,
+                uid,
+                &intent,
+                &mut backend,
+                &mut progress,
+                &mut || Ok(())
+            )
+            .unwrap(),
             Settled::Pending,
             "tick {tick} returns without holding the controller"
         );
@@ -295,7 +314,15 @@ fn a_running_slot_is_advanced_by_bounded_ticks_after_its_started_record_is_durab
         );
     }
     assert_eq!(
-        settle_pending(&campaign, uid, &intent, &mut backend, &mut progress).unwrap(),
+        settle_pending(
+            &campaign,
+            uid,
+            &intent,
+            &mut backend,
+            &mut progress,
+            &mut || Ok(())
+        )
+        .unwrap(),
         Settled::Terminal
     );
     assert_eq!(backend.polls, 3);
@@ -325,7 +352,15 @@ fn a_restart_never_reruns_a_started_slot_and_charges_an_unknown_spend_its_whole_
     };
     let mut progress = SlotProgress::default();
     assert_eq!(
-        settle_pending(&campaign, uid, &intent, &mut first, &mut progress).unwrap(),
+        settle_pending(
+            &campaign,
+            uid,
+            &intent,
+            &mut first,
+            &mut progress,
+            &mut || Ok(())
+        )
+        .unwrap(),
         Settled::Pending
     );
     // The controller restarts: fresh progress and a fresh backend.
@@ -350,7 +385,12 @@ fn a_restart_never_reruns_a_started_slot_and_charges_an_unknown_spend_its_whole_
         fn blocked(&mut self, _: &str) -> Option<&'static str> {
             None
         }
-        fn poll(&mut self, _: &str, _: SlotBudget) -> SlotPoll {
+        fn poll(
+            &mut self,
+            _: &str,
+            _: SlotBudget,
+            _: &mut dyn FnMut() -> anyhow::Result<()>,
+        ) -> anyhow::Result<SlotPoll> {
             unreachable!("an interrupted slot is never polled")
         }
         fn settle_interrupted(&mut self, _: &str) -> SlotRun {

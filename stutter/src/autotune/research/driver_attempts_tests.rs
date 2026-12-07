@@ -18,6 +18,8 @@ struct Host {
     unsafe_until_tick: u32,
     ticks: u32,
     health: bool,
+    /// The health monitor halts once the game has been launched (a halt arriving mid-attempt).
+    halt_after_launch: bool,
     process: Option<crate::autotune::research::action_child::ChildTarget>,
     abort_fails: bool,
     launch_unresolved: bool,
@@ -51,6 +53,7 @@ impl Host {
             seen_factors: Default::default(),
             launched_context: Default::default(),
             health: false,
+            halt_after_launch: false,
             process: None,
             abort_fails: false,
             launch_unresolved: false,
@@ -84,7 +87,7 @@ impl AttemptHost for Host {
         }
     }
     fn health_blocked(&mut self) -> bool {
-        self.health
+        self.health || (self.halt_after_launch && self.launches > 0)
     }
     fn attempt_index(&mut self) -> Option<u32> {
         Some(self.current)

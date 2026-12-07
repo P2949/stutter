@@ -34,7 +34,9 @@ fn target() -> ChildTarget {
 fn run(root: &tempfile::TempDir, runner: &mut DriverStudyAttempts, case: &str) -> SlotRun {
     let _ = std::fs::create_dir(root.path().join("dedicated-slots"));
     for _ in 0..500 {
-        if let SlotPoll::Finished(run) = SlotBackend::poll(runner, case, BUDGET) {
+        if let SlotPoll::Finished(run) =
+            SlotBackend::poll(runner, case, BUDGET, &mut || Ok(())).unwrap()
+        {
             return run;
         }
     }
@@ -145,7 +147,8 @@ fn runner_in(dir: &std::path::Path, parent: &ResearchIntentV1, host: Host) -> Dr
         parent.clone(),
         Box::new(host),
         Box::new(move || {
-            now += 1;
+            // Production's clock is wall time, never behind it; a slow test must not let it fall behind.
+            now = (now + 1).max(unix_now());
             now
         }),
         Box::new(|| Ok(())),
@@ -188,7 +191,15 @@ fn an_executed_slot_is_g6_evidence_that_assembly_and_the_final_join_accept_and_a
     let mut progress = SlotProgress::default();
     let settled = (0..500)
         .map(|_| {
-            settle_pending(&campaign, parent.uid, &parent, &mut runner, &mut progress).unwrap()
+            settle_pending(
+                &campaign,
+                parent.uid,
+                &parent,
+                &mut runner,
+                &mut progress,
+                &mut || Ok(()),
+            )
+            .unwrap()
         })
         .find(|settled| *settled != Settled::Pending);
     assert_eq!(settled, Some(Settled::Terminal));
@@ -277,7 +288,17 @@ fn the_funnels_composition_runs_the_cancellation_slot_and_replay_joins_its_own_l
     let uid = parent.uid;
     let mut progress = SlotProgress::default();
     let settled = (0..500)
-        .map(|_| settle_pending(&campaign, uid, &parent, &mut runner, &mut progress).unwrap())
+        .map(|_| {
+            settle_pending(
+                &campaign,
+                uid,
+                &parent,
+                &mut runner,
+                &mut progress,
+                &mut || Ok(()),
+            )
+            .unwrap()
+        })
         .find(|settled| *settled != Settled::Pending);
     assert_eq!(settled, Some(Settled::Terminal));
     let record = read_record(&campaign, uid, CANCELLATION).unwrap().unwrap();
@@ -361,7 +382,15 @@ fn a_campaign_cancelled_mid_slot_settles_it_through_its_driver_records_it_and_st
     let mut progress = SlotProgress::default();
     for _ in 0..5 {
         assert_eq!(
-            settle_pending(&campaign, uid, &parent, &mut runner, &mut progress).unwrap(),
+            settle_pending(
+                &campaign,
+                uid,
+                &parent,
+                &mut runner,
+                &mut progress,
+                &mut || Ok(())
+            )
+            .unwrap(),
             Settled::Pending
         );
     }
@@ -370,7 +399,15 @@ fn a_campaign_cancelled_mid_slot_settles_it_through_its_driver_records_it_and_st
     assert!(!runner.slot_running());
     // The settled slot's own record, then nothing else may start in the closed phase.
     assert_eq!(
-        settle_pending(&campaign, uid, &parent, &mut runner, &mut progress).unwrap(),
+        settle_pending(
+            &campaign,
+            uid,
+            &parent,
+            &mut runner,
+            &mut progress,
+            &mut || Ok(())
+        )
+        .unwrap(),
         Settled::Terminal
     );
     let record = read_record(&campaign, uid, CANCELLATION).unwrap().unwrap();
@@ -388,7 +425,15 @@ fn a_campaign_cancelled_mid_slot_settles_it_through_its_driver_records_it_and_st
     let campaign = File::open(root.path()).unwrap();
     let mut progress = SlotProgress::default();
     for _ in 0..5 {
-        settle_pending(&campaign, uid, &parent, &mut runner, &mut progress).unwrap();
+        settle_pending(
+            &campaign,
+            uid,
+            &parent,
+            &mut runner,
+            &mut progress,
+            &mut || Ok(()),
+        )
+        .unwrap();
     }
     assert_eq!(runner.abort_slot(), Err("SettlementUnproven"));
     assert!(runner.slot_running());
@@ -414,4 +459,256 @@ fn a_slot_whose_records_already_exist_is_never_run_again() {
         ),
         "{run:?}"
     );
+}
+
+/// Audit 34 §3A: the production Steam dispatcher (`research dispatch --study-root`) selects the attempt the slot's own
+/// ordinary driver armed under `<campaign>/dedicated-slots/<case>.launch/dispatch`, and a launch tree for an unreserved
+/// obligation or with a foreign intent refuses the selection instead of being guessed around.
+#[test]
+fn the_steam_dispatcher_selects_the_armed_dedicated_slot_and_refuses_unreserved_or_foreign_trees() {
+    use crate::autotune::research::{
+        dispatch_context::DispatchContextV1,
+        dispatch_select::select_armed_attempt,
+        fault_matrix::dedicated_slots::{SlotProgress, proof::slot_study, settle_pending},
+        launch_ticket::SteamVerb,
+        report_store::read_private,
+    };
+    let private = |path: &std::path::Path| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    let study_root = tempfile::tempdir().unwrap();
+    private(study_root.path());
+    let campaign_path = study_root.path().join("aaaaaaaaaaaaaaaa");
+    std::fs::create_dir(&campaign_path).unwrap();
+    private(&campaign_path);
+    let parent = slot_parent();
+    let uid = parent.uid;
+    // The lease's frozen intent, as production's campaign directory holds it.
+    let intent_path = campaign_path.join("intent.json");
+    std::fs::write(&intent_path, serde_json::to_vec(&parent).unwrap()).unwrap();
+    std::fs::set_permissions(&intent_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    // Never attested: the slot stays armed and running while the dispatcher is consulted.
+    let mut runner = runner_in(&campaign_path, &parent, running_host(None));
+    let campaign = File::open(&campaign_path).unwrap();
+    let root = File::open(study_root.path()).unwrap();
+    let verb = SteamVerb::WaitForExitAndRun;
+    assert!(select_armed_attempt(&root, uid, verb, unix_now()).is_err());
+    let mut progress = SlotProgress::default();
+    let attempt = (0..50)
+        .find_map(|_| {
+            settle_pending(
+                &campaign,
+                uid,
+                &parent,
+                &mut runner,
+                &mut progress,
+                &mut || Ok(()),
+            )
+            .unwrap();
+            select_armed_attempt(&root, uid, verb, unix_now()).ok()
+        })
+        .expect("the dispatcher never found the slot's armed attempt");
+    let context: DispatchContextV1 =
+        serde_json::from_slice(&read_private(&attempt, "context.json", uid).unwrap()).unwrap();
+    assert_eq!(Some(context.intent), slot_study(&parent, CANCELLATION));
+
+    let launch = campaign_path
+        .join("dedicated-slots")
+        .join(format!("{CANCELLATION}.launch"));
+    // A foreign intent in the slot's launch tree refuses the selection.
+    let stored = std::fs::read(launch.join("intent.json")).unwrap();
+    let mut foreign = parent.clone();
+    foreign.build_id += 1;
+    std::fs::write(
+        launch.join("intent.json"),
+        serde_json::to_vec(&foreign).unwrap(),
+    )
+    .unwrap();
+    assert!(select_armed_attempt(&root, uid, verb, unix_now()).is_err());
+    std::fs::write(launch.join("intent.json"), &stored).unwrap();
+    assert!(select_armed_attempt(&root, uid, verb, unix_now()).is_ok());
+    // A launch tree for no reserved obligation refuses it too, rather than leaving the real slot as "the only one".
+    let bogus = campaign_path.join("dedicated-slots").join("bogus.launch");
+    std::fs::create_dir(&bogus).unwrap();
+    private(&bogus);
+    assert!(select_armed_attempt(&root, uid, verb, unix_now()).is_err());
+    std::fs::remove_dir(&bogus).unwrap();
+    assert!(select_armed_attempt(&root, uid, verb, unix_now()).is_ok());
+    // An armed context that carries another intent than the derived slot study is never a candidate.
+    let context_path = std::path::Path::new(&format!(
+        "/proc/self/fd/{}",
+        std::os::fd::AsRawFd::as_raw_fd(&attempt)
+    ))
+    .join("context.json");
+    let original = std::fs::read(&context_path).unwrap();
+    let mut changed: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    changed["intent"]["build_id"] = (parent.build_id + 7).into();
+    std::fs::write(&context_path, serde_json::to_vec(&changed).unwrap()).unwrap();
+    assert!(select_armed_attempt(&root, uid, verb, unix_now()).is_err());
+    std::fs::write(&context_path, original).unwrap();
+    assert!(select_armed_attempt(&root, uid, verb, unix_now()).is_ok());
+}
+
+/// Audit 34 §3B/§3C: the slot driven through the funnel's real `tick` with the controller's fence, as
+/// `research_control_drive` drives it. Every scientific study is decided at once so the funnel reaches its slot phase.
+mod through_the_funnel {
+    use super::*;
+    use crate::autotune::research::{
+        child_study::Profile,
+        driver::FailureClass,
+        driver_attempts::slot::LaunchFenceRefused,
+        fault_matrix::dedicated_slots::{read_record, replay},
+        funnel_driver::FunnelDriver,
+        study_executor::{ProfileFailure, ProfileHook},
+    };
+
+    struct KeepProfiles;
+    impl ProfileHook for KeepProfiles {
+        fn apply(&mut self, _: Profile) -> Result<bool, ProfileFailure> {
+            Ok(false)
+        }
+        fn recover(&mut self) -> Result<(), &'static str> {
+            Ok(())
+        }
+        fn restore(&mut self) -> Result<(), &'static str> {
+            Ok(())
+        }
+    }
+
+    fn every_study_decided(_: &ChildStudy) -> Option<&'static str> {
+        Some("BlockedToReachTheSlotPhase")
+    }
+
+    fn slot_funnel(host: Host) -> (tempfile::TempDir, FunnelDriver, ResearchIntentV1) {
+        let (root, attempts, parent) = production(host);
+        let campaign = File::open(root.path()).unwrap();
+        let funnel = FunnelDriver::new(
+            &campaign,
+            &parent,
+            Box::new(KeepProfiles),
+            attempts,
+            every_study_decided,
+            Default::default(),
+        )
+        .unwrap();
+        (root, funnel, parent)
+    }
+
+    fn launch_dir(root: &tempfile::TempDir) -> std::path::PathBuf {
+        root.path()
+            .join("dedicated-slots")
+            .join(format!("{CANCELLATION}.launch"))
+    }
+
+    #[test]
+    fn a_refusing_controller_fence_arms_and_launches_nothing_and_never_records_the_slot_as_ended() {
+        let (root, mut funnel, parent) = slot_funnel(running_host(Some(target())));
+        let mut asked = 0;
+        let error = (0..50)
+            .find_map(|_| {
+                funnel
+                    .tick(&mut || {
+                        asked += 1;
+                        anyhow::bail!("campaign is not ready to launch")
+                    })
+                    .err()
+            })
+            .expect("the refusal never reached the controller");
+        assert!(
+            error.downcast_ref::<LaunchFenceRefused>().is_some(),
+            "{error:#}"
+        );
+        assert_eq!(
+            asked, 1,
+            "the slot asked the controller's fence before arming"
+        );
+        // Nothing armed: no attempt directory, so no ticket, under the slot's dispatch directory.
+        let dispatch = launch_dir(&root).join("dispatch");
+        assert_eq!(std::fs::read_dir(&dispatch).unwrap().count(), 0);
+        // A refusal is the controller's to handle, never the slot's terminal record.
+        let campaign = File::open(root.path()).unwrap();
+        assert!(
+            read_record(&campaign, parent.uid, CANCELLATION)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_slot_launches_once_behind_the_real_fence_moves_the_lease_and_survives_a_failed_record_write()
+     {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, mut funnel, parent) = slot_funnel(running_host(Some(target())));
+        let slots = root.path().join("dedicated-slots");
+        let mut asked = 0;
+        let mut steps = Vec::new();
+        let mut write_failed = false;
+        for _ in 0..500 {
+            // Once the slot runs, its records directory refuses the terminal record once.
+            if funnel.is_quiescent() == false && !write_failed {
+                std::fs::set_permissions(&slots, std::fs::Permissions::from_mode(0o500)).unwrap();
+            }
+            match funnel.tick(&mut || {
+                asked += 1;
+                Ok(())
+            }) {
+                Ok(Step::Done) => {
+                    steps.push("done");
+                    break;
+                }
+                Ok(Step::Running(_)) => steps.push("running"),
+                Ok(Step::Sealed(_)) => steps.push("sealed"),
+                Ok(_) => {}
+                Err(_) => {
+                    assert!(!write_failed, "only the record write fails");
+                    write_failed = true;
+                    std::fs::set_permissions(&slots, std::fs::Permissions::from_mode(0o700))
+                        .unwrap();
+                }
+            }
+        }
+        assert!(write_failed, "the record write never failed");
+        assert_eq!(asked, 1, "one launch, behind the controller's fence");
+        assert!(
+            steps.contains(&"running") && steps.contains(&"sealed"),
+            "{steps:?}"
+        );
+        assert_eq!(steps.last(), Some(&"done"));
+        let campaign = File::open(root.path()).unwrap();
+        let record = read_record(&campaign, parent.uid, CANCELLATION)
+            .unwrap()
+            .unwrap();
+        // The held outcome was recorded after the failure: executed, never "refused" or run again.
+        assert_eq!(record.outcome, "executed", "{record:?}");
+        assert_eq!(replay(&campaign, parent.uid, &parent), None);
+    }
+
+    #[test]
+    fn a_health_halt_mid_slot_settles_it_through_its_own_driver_before_the_campaign_stops() {
+        let mut host = running_host(None);
+        host.halt_after_launch = true;
+        let (root, mut funnel, parent) = slot_funnel(host);
+        let mut last = None;
+        for _ in 0..100 {
+            let step = funnel.tick(&mut || Ok(())).unwrap();
+            if !matches!(step, Step::Waiting | Step::Running(_) | Step::Sealed(_)) {
+                last = Some(step);
+                break;
+            }
+        }
+        assert!(
+            matches!(last, Some(Step::Stopped(FailureClass::Health))),
+            "{last:?}"
+        );
+        assert!(
+            funnel.is_quiescent(),
+            "nothing is owned once the campaign stops"
+        );
+        let campaign = File::open(root.path()).unwrap();
+        let record = read_record(&campaign, parent.uid, CANCELLATION)
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.outcome, "failed", "{record:?}");
+        assert_eq!(replay(&campaign, parent.uid, &parent), None);
+    }
 }

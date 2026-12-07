@@ -109,7 +109,15 @@ fn a_dedicated_slot_interrupted_by_a_crash_is_settled_by_recovery_and_then_accou
     let mut progress = SlotProgress::default();
     for _ in 0..20 {
         assert_eq!(
-            settle_pending(&campaign, uid, &parent, &mut runner, &mut progress).unwrap(),
+            settle_pending(
+                &campaign,
+                uid,
+                &parent,
+                &mut runner,
+                &mut progress,
+                &mut || Ok(())
+            )
+            .unwrap(),
             Settled::Pending
         );
         if script.lock().unwrap().launches == 1 {

@@ -30,6 +30,8 @@ pub(crate) const CANCELLATION: &str = "launch_cancellation_bounded";
 pub(super) enum SlotLaunch {
     Running(Box<Running>),
     Closed(Option<SlotRun>),
+    /// A slot that ended, its outcome held until its terminal record is durable.
+    Finished(String, SlotRun),
 }
 
 /// The slot running after the scientific studies: its driver and what was observed.
@@ -113,28 +115,49 @@ impl DriverStudyAttempts {
         Ok(true)
     }
 
-    fn tick_slot(&mut self, case: &str, budget: SlotBudget) -> anyhow::Result<SlotPoll> {
+    fn tick_slot(
+        &mut self,
+        case: &str,
+        budget: SlotBudget,
+        fence: &mut dyn FnMut() -> anyhow::Result<()>,
+    ) -> anyhow::Result<SlotPoll> {
         match self.slot.as_mut() {
             None => self.begin_slot(case, budget)?,
             // The slot a cancellation settled: its outcome, once, for its record; the closed phase runs nothing else.
             Some(SlotLaunch::Closed(ended)) => {
                 return Ok(SlotPoll::Finished(
                     ended
-                        .take()
+                        .clone()
                         .unwrap_or(SlotRun::Blocked { code: "Cancelled" }),
                 ));
             }
+            // Its record was not yet durable: the same outcome again, never a second run.
+            Some(SlotLaunch::Finished(held, run)) => {
+                anyhow::ensure!(held == case, "another dedicated slot's outcome is held");
+                return Ok(SlotPoll::Finished(run.clone()));
+            }
             Some(SlotLaunch::Running(_)) => {}
         }
-        let now = (self.clock)();
-        let fence = &mut self.launch_fence;
+        // The controller's own time for this tick, as a scientific attempt is ticked at.
+        let now = self.override_now.take().unwrap_or_else(|| (self.clock)());
+        let own_fence = &mut self.launch_fence;
         let Some(SlotLaunch::Running(slot)) = self.slot.as_mut() else {
             anyhow::bail!("no dedicated slot is running");
         };
         anyhow::ensure!(slot.case == case, "another dedicated slot is running");
+        // The same fence a scientific attempt is armed behind: the runner's own, then the controller's lease transition.
         let step = slot
             .driver
-            .tick_with_launch_fence(self.host.as_mut(), now, fence)?;
+            .tick_with_launch_fence(self.host.as_mut(), now, || {
+                own_fence()
+                    .and_then(|()| fence())
+                    .map_err(|error| error.context(LaunchFenceRefused))
+            })?;
+        // The controller moves the lease through the slot attempt's phases as it does a scientific one's.
+        self.last_step = matches!(step, Step::Running(_) | Step::Sealed(_)).then(|| step.clone());
+        let Some(SlotLaunch::Running(slot)) = self.slot.as_mut() else {
+            anyhow::bail!("no dedicated slot is running");
+        };
         if slot.cancelled.is_none() {
             // Cancel the moment the native game is attested; past the reservation, cancel without it.
             let attested = self.host.game_process();
@@ -169,13 +192,15 @@ impl DriverStudyAttempts {
         let (started, cancelled) = (slot.started, slot.cancelled);
         self.slot = None;
         let spent = self.charged(case, budget, started, cancelled, now);
-        Ok(SlotPoll::Finished(match executed {
+        let run = match executed {
             Ok(evidence_sha256) => SlotRun::Executed {
                 evidence_sha256,
                 spent,
             },
             Err(code) => SlotRun::Failed { code, spent },
-        }))
+        };
+        self.slot = Some(SlotLaunch::Finished(case.to_owned(), run.clone()));
+        Ok(SlotPoll::Finished(run))
     }
 
     /// What the finished slot spent, from its own launch tree: the active time up to the cancellation, the settlement after it
@@ -272,9 +297,19 @@ impl SlotBackend for DriverStudyAttempts {
         self.parent.tools.is_empty().then_some("BlockedNoNativeArm")
     }
 
-    fn poll(&mut self, case_id: &str, budget: SlotBudget) -> SlotPoll {
-        match self.tick_slot(case_id, budget) {
+    fn poll(
+        &mut self,
+        case_id: &str,
+        budget: SlotBudget,
+        fence: &mut dyn FnMut() -> anyhow::Result<()>,
+    ) -> anyhow::Result<SlotPoll> {
+        Ok(match self.tick_slot(case_id, budget, fence) {
             Ok(poll) => poll,
+            // The controller refused the launch: its own error, handled as a refused scientific launch is (the started try
+            // is settled by the controller's recovery), never the slot's terminal outcome.
+            Err(error) if error.downcast_ref::<LaunchFenceRefused>().is_some() => {
+                return Err(error);
+            }
             Err(error) => {
                 log::warn!("dedicated slot {case_id}: {error:#}");
                 // An error once a launch may exist leaves the ownership to independent recovery; before that, nothing started.
@@ -288,12 +323,68 @@ impl SlotBackend for DriverStudyAttempts {
                         code: "DedicatedSlotUnsettled",
                     }
                 } else {
-                    SlotRun::Failed {
+                    // Nothing is owned: release the driver (and its journal lock) and charge what preparation left.
+                    self.slot = None;
+                    let run = SlotRun::Failed {
                         code: "DedicatedSlotRefused",
-                        spent: Spent::default(),
-                    }
+                        spent: refused_spend(&self.campaign, case_id, budget),
+                    };
+                    self.slot = Some(SlotLaunch::Finished(case_id.to_owned(), run.clone()));
+                    run
                 })
             }
+        })
+    }
+
+    fn recorded(&mut self, case_id: &str) {
+        match &self.slot {
+            Some(SlotLaunch::Finished(held, _)) if held == case_id => self.slot = None,
+            Some(SlotLaunch::Closed(Some(_))) => self.slot = Some(SlotLaunch::Closed(None)),
+            _ => {}
         }
+    }
+}
+
+/// The controller refused the slot's launch at its fence.
+#[derive(Debug)]
+pub(crate) struct LaunchFenceRefused;
+
+impl std::fmt::Display for LaunchFenceRefused {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("the controller's launch fence refused the dedicated slot")
+    }
+}
+
+/// The bytes of a slot's launch tree now; `Ok(None)` when no tree was created.
+fn launch_bytes(campaign: &File, case: &str) -> anyhow::Result<Option<u64>> {
+    let not_found = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
+    let slots = match crate::syscall::openat_dir_nofollow(campaign.as_fd(), SLOTS_DIR) {
+        Ok(dir) => File::from(dir),
+        Err(error) if not_found(&error) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    match crate::syscall::openat_dir_nofollow(slots.as_fd(), &launch_dir_name(case)) {
+        Ok(dir) => Ok(Some(tree_bytes(&File::from(dir))?)),
+        Err(error) if not_found(&error) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// What a slot refused before owning anything spent: nothing if it created nothing; otherwise every byte its tree holds and,
+/// since its time is not measured, the whole reserved time; an unreadable tree is charged the whole reservation. Never less
+/// than replay will find on disk.
+fn refused_spend(campaign: &File, case: &str, budget: SlotBudget) -> Spent {
+    match launch_bytes(campaign, case) {
+        Ok(None) => Spent::default(),
+        Ok(Some(evidence_bytes)) => Spent {
+            active_seconds: budget.active_seconds,
+            settlement_seconds: budget.settlement_seconds,
+            evidence_bytes,
+        },
+        Err(_) => Spent {
+            active_seconds: budget.active_seconds,
+            settlement_seconds: budget.settlement_seconds,
+            evidence_bytes: budget.evidence_bytes,
+        },
     }
 }

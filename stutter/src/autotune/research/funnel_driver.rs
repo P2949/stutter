@@ -306,10 +306,17 @@ impl FunnelDriver {
 
     /// Every scientific study is decided: run the reserved dedicated slots (none for the original plan), each once. A slot whose
     /// ownership is unresolved keeps the campaign; otherwise every slot is terminal and the campaign is done.
-    fn settle_dedicated_slots(&mut self) -> anyhow::Result<Step> {
-        use super::fault_matrix::dedicated_slots::{Settled, settle_pending};
+    fn settle_dedicated_slots(
+        &mut self,
+        fence: &mut dyn FnMut() -> anyhow::Result<()>,
+    ) -> anyhow::Result<Step> {
+        use super::{
+            child_runner::StudyExecutor,
+            fault_matrix::dedicated_slots::{Settled, settle_pending},
+        };
         let slots = &mut self.slots;
-        // The slots run over the campaign's own host, after its scientific studies (Audit 32 section 4).
+        // The slots run over the campaign's own host, after its scientific studies (Audit 32 section 4), behind the
+        // controller's own launch fence (Audit 34 section 3B).
         let backend = &mut self.executor.attempts;
         Ok(
             match settle_pending(
@@ -318,13 +325,42 @@ impl FunnelDriver {
                 &slots.intent,
                 backend,
                 &mut slots.progress,
+                fence,
             )? {
                 Settled::Terminal => Step::Done,
-                // A slot is running: the tick returns and the next one advances it.
-                Settled::Pending => Step::Waiting,
+                // A slot is running: the tick returns and the next one advances it. Its attempt's launch and seal move the
+                // lease as a scientific attempt's do.
+                Settled::Pending => match self.executor.take_step() {
+                    Some(step @ (Step::Running(_) | Step::Sealed(_))) => step,
+                    _ => Step::Waiting,
+                },
                 Settled::OwnershipUnresolved(code) => Step::OwnershipUnresolved(code),
             },
         )
+    }
+
+    /// A tick while a dedicated slot owns the campaign's driver (Audit 34 section 3C). Every scientific study is decided, so
+    /// the scientific runner is not consulted: its health abort would be a bare host abort of a driver it does not own. A
+    /// health halt settles the slot through its own driver and records it before the campaign stops; anything else is the
+    /// slot's own bounded tick (its driver acts on the deadline and its reservation itself).
+    fn tick_slot_phase(
+        &mut self,
+        fence: &mut dyn FnMut() -> anyhow::Result<()>,
+    ) -> anyhow::Result<Step> {
+        if self.executor.attempts.host_mut().health_blocked() {
+            return Ok(match self.stop_slots() {
+                Ok(()) => Step::Stopped(super::driver::FailureClass::Health),
+                Err(reason) => Step::OwnershipUnresolved(reason),
+            });
+        }
+        Ok(match self.settle_dedicated_slots(fence)? {
+            // The slot's own driver ended it on a halt that arrived during this tick: the campaign stops for health all the
+            // same, as it would from a scientific study.
+            Step::Done if self.executor.attempts.host_mut().health_blocked() => {
+                Step::Stopped(super::driver::FailureClass::Health)
+            }
+            step => step,
+        })
     }
 
     pub fn telemetry(&self) -> Option<SharedTelemetry> {
@@ -360,7 +396,9 @@ impl FunnelDriver {
     /// slots not started are recorded cancelled) before anything else is released. `Err` keeps the ownership.
     fn stop_slots(&mut self) -> Result<(), &'static str> {
         if self.executor.attempts.abort_slot()? {
-            match self.settle_dedicated_slots() {
+            match self.settle_dedicated_slots(&mut || {
+                anyhow::bail!("a stopping campaign must not launch a dedicated slot")
+            }) {
                 Ok(Step::Done) => {}
                 _ => return Err("DedicatedSlotRecordFailed"),
             }
@@ -410,6 +448,10 @@ impl FunnelDriver {
                 },
                 Err(reason) => Step::OwnershipUnresolved(reason),
             });
+        }
+        // A running dedicated slot's own terminal handling comes first, before any scientific health or accounting stop.
+        if self.executor.attempts.slot_running() {
+            return self.tick_slot_phase(fence);
         }
         // Publish every rule the ledger holds, so a confirmation's inputs can find its pilot's.
         if let Ok(mut registry) = self.rules.lock() {
@@ -493,7 +535,7 @@ impl FunnelDriver {
                 _ => Step::Halted(code),
             },
             RunnerStep::OwnershipUnresolved(code) => Step::OwnershipUnresolved(code),
-            RunnerStep::Done => self.settle_dedicated_slots()?,
+            RunnerStep::Done => self.settle_dedicated_slots(fence)?,
             // While a study runs, and on the tick that finishes one, the inner driver's step moves
             // the lease. A campaign-level ending from inside a study ends the campaign; the
             // study's own completion (`Done`) is not the campaign's.

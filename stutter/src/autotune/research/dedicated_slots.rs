@@ -57,8 +57,18 @@ pub trait SlotBackend {
     /// Whether the case can run at all on this host: `Some(code)` blocks it before anything is started or recorded as started.
     fn blocked(&mut self, case_id: &str) -> Option<&'static str>;
     /// Advance the case by one bounded tick. Called only once the slot's started record is durable, and only in the process
-    /// that wrote it.
-    fn poll(&mut self, case_id: &str, budget: SlotBudget) -> SlotPoll;
+    /// that wrote it. `fence` is the controller's own launch fence for this tick (the lease's durable launching transition):
+    /// nothing may be armed or launched without it. `Err` is a refusal or failure the controller handles as it does a
+    /// scientific tick's, never a terminal outcome of the slot.
+    fn poll(
+        &mut self,
+        case_id: &str,
+        budget: SlotBudget,
+        fence: &mut dyn FnMut() -> anyhow::Result<()>,
+    ) -> anyhow::Result<SlotPoll>;
+    /// The case's terminal record is durable. Until this is called, polling a finished case again returns the same outcome,
+    /// so a failed record write neither loses a finished slot's outcome nor runs it again.
+    fn recorded(&mut self, _case_id: &str) {}
     /// A slot an earlier process started and did not finish: settle it from its own records, never run it again. Without a
     /// backend that can prove the settlement, the ownership stays unresolved.
     fn settle_interrupted(&mut self, _case_id: &str) -> SlotRun {
@@ -78,10 +88,15 @@ impl SlotBackend for UnavailableBackend {
         Some("BlockedNoDedicatedSlotBackend")
     }
 
-    fn poll(&mut self, _case_id: &str, _budget: SlotBudget) -> SlotPoll {
-        SlotPoll::Finished(SlotRun::Blocked {
+    fn poll(
+        &mut self,
+        _case_id: &str,
+        _budget: SlotBudget,
+        _fence: &mut dyn FnMut() -> anyhow::Result<()>,
+    ) -> anyhow::Result<SlotPoll> {
+        Ok(SlotPoll::Finished(SlotRun::Blocked {
             code: "BlockedNoDedicatedSlotBackend",
-        })
+        }))
     }
 }
 
@@ -230,6 +245,7 @@ pub fn settle_pending(
     intent: &crate::autotune::research::ResearchIntentV1,
     backend: &mut dyn SlotBackend,
     progress: &mut SlotProgress,
+    fence: &mut dyn FnMut() -> anyhow::Result<()>,
 ) -> anyhow::Result<Settled> {
     let plan = ObligationPlanV1::for_intent(intent)?;
     let (intent_sha256, plan_digest) = (intent.digest()?, plan_sha256(&plan)?);
@@ -250,7 +266,7 @@ pub fn settle_pending(
                     slot.case_id
                 );
                 if progress.running.as_deref() == Some(slot.case_id.as_str()) {
-                    match backend.poll(&slot.case_id, budget) {
+                    match backend.poll(&slot.case_id, budget, fence)? {
                         SlotPoll::Pending => return Ok(Settled::Pending),
                         SlotPoll::Finished(run) => run,
                     }
@@ -294,7 +310,7 @@ pub fn settle_pending(
                         &serde_json::to_vec(&started)?,
                     )?;
                     progress.running = Some(slot.case_id.clone());
-                    match backend.poll(&slot.case_id, budget) {
+                    match backend.poll(&slot.case_id, budget, fence)? {
                         SlotPoll::Pending => return Ok(Settled::Pending),
                         SlotPoll::Finished(run) => run,
                     }
@@ -339,6 +355,7 @@ pub fn settle_pending(
             &format!("{}.json", slot.case_id),
             &serde_json::to_vec(&record)?,
         )?;
+        backend.recorded(&slot.case_id);
         progress.running = None;
     }
     Ok(Settled::Terminal)
