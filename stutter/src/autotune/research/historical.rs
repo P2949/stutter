@@ -439,6 +439,12 @@ pub fn settle(
                 worker,
                 decision: code.to_owned(),
                 settled_unix_seconds: now,
+                present: Some(receipt::PresentWitnesses {
+                    launch_request_settled: observations.launch_request_settled,
+                    process_tree_settled: observations.process_tree_settled,
+                    outstanding_worker_tokens: observations.outstanding_worker_tokens,
+                    transactions_restored: observations.transactions_restored,
+                }),
             };
             receipt::seal(&campaign, uid, receipt)
         }

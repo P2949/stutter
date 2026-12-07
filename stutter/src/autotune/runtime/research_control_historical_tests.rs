@@ -92,6 +92,59 @@ fn an_unproved_obligation_keeps_the_fence_names_what_is_missing_and_asks_again_l
     assert!(fx.campaign.join(RECEIPT).exists());
 }
 
+/// Audit 34 section 2: a receipt whose populations still match but whose own claims do not (the decision, the claim status,
+/// the unit, the worker basis or the kept witness answers) is refused: each is re-derived from the original records.
+#[test]
+fn a_receipt_whose_semantic_claims_contradict_its_records_refuses_retirement() {
+    use crate::autotune::research::lease_inspect::historical::verify_receipt;
+    let fx = historical();
+    let mut coordinator = coordinator(&fx, Now::quiet());
+    settle(&mut coordinator, 200);
+    let path = fx.campaign.join(RECEIPT);
+    let original = std::fs::read(&path).unwrap();
+    let lease = File::from(crate::syscall::open_dir_no_symlinks(&fx.lease_path).unwrap());
+    let uid = crate::syscall::geteuid();
+    assert!(verify_receipt(&lease, &fx.study, uid).is_ok());
+    let mut first: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    let decision = first["decision"].as_str().unwrap().to_owned();
+    let claimed = first["tickets_claimed"].as_bool().unwrap();
+    let forgeries: Vec<(&str, serde_json::Value)> = vec![
+        (
+            "decision",
+            if decision == "InterruptedAfterDispatch" {
+                "InterruptedBeforeDispatch"
+            } else {
+                "InterruptedAfterDispatch"
+            }
+            .into(),
+        ),
+        ("tickets_claimed", (!claimed).into()),
+        (
+            "unit_name",
+            "stutter-research-0000000000000000-0-0.service".into(),
+        ),
+        ("settled_boot_id", "not-a-boot".into()),
+        ("present", serde_json::Value::Null),
+        (
+            "worker",
+            serde_json::json!({ "basis": "intent_excludes_mutation", "first_seq": null, "last_seq": null,
+                "head_hash": null, "transactions": ["a-transaction"] }),
+        ),
+    ];
+    for (key, value) in forgeries {
+        let mut forged = first.clone();
+        forged[key] = value;
+        std::fs::write(&path, serde_json::to_vec(&forged).unwrap()).unwrap();
+        assert!(verify_receipt(&lease, &fx.study, uid).is_err(), "{key}");
+    }
+    // A witness answer that would not have settled the campaign contradicts the decision.
+    first["present"]["outstanding_worker_tokens"] = 1.into();
+    std::fs::write(&path, serde_json::to_vec(&first).unwrap()).unwrap();
+    assert!(verify_receipt(&lease, &fx.study, uid).is_err());
+    std::fs::write(&path, &original).unwrap();
+    assert!(verify_receipt(&lease, &fx.study, uid).is_ok());
+}
+
 #[test]
 fn a_receipt_that_no_longer_matches_the_chain_refuses_retirement_and_changes_nothing() {
     let fx = historical();
