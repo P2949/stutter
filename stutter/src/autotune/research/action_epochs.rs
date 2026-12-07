@@ -100,13 +100,25 @@ impl SourceClockMap {
 
     /// True only when a millisecond-stamped point is wholly inside the requested wall-clock
     /// interval after accounting for source timestamp truncation and the measured clock bracket.
-    pub(crate) fn timestamp_inside(&self, source_ms: u64, from: u64, to: u64) -> bool {
+    /// It is further widened by the source's own stated bound on its mapping (Audit 34 section 4): a point is
+    /// placed in a phase only if it lies there wherever in that bound it truly happened.
+    pub(crate) fn timestamp_inside_within(
+        &self,
+        source_ms: u64,
+        source_bound_ns: u64,
+        from: u64,
+        to: u64,
+    ) -> bool {
         let Some((low, high)) = self.source_range(source_ms) else {
             return false;
         };
-        let precision = 1_000_000i128;
+        let precision = 1_000_000i128 + i128::from(source_bound_ns);
         low + self.offset_low - precision >= i128::from(from) * 1_000_000_000
             && high + self.offset_high + precision < i128::from(to) * 1_000_000_000
+    }
+
+    pub(crate) fn anchor(&self) -> &crate::metrics::source_clock::MonitorClockAnchor {
+        &self.anchor
     }
 
     /// True only when the interval is wholly inside the range even at the least favorable clock bracket and receipt-second

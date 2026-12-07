@@ -424,14 +424,16 @@ fn the_latency_record_is_derived_from_the_runtimes_own_events_and_decides_throug
                 steps += 1;
                 let at = 5_000 + (steps * 20).min(1_190);
                 let source_ms = (at - 5_000) * 1_000 + elapsed / 1_000;
+                let timing = super::clock_fixtures::fixture_scheduler_timing(source_ms, 5_000);
+                let origin = crate::autotune::research::resident_observer::guard_events::origin::fixture_origin_on(
+                    &timing.anchor,
+                );
                 guard.observe_intervals(
                     &[IntervalRecord {
                         psi_read: true,
                         // The source's clock agrees with the second the observer sees it, a millisecond apart each.
                         elapsed_ms: source_ms,
-                        scheduler_timing: Some(super::clock_fixtures::fixture_scheduler_timing(
-                            source_ms, 5_000,
-                        )),
+                        scheduler_timing: Some(timing),
                         process_pid: Some(process.pid.as_u32()),
                         class: TaskClass::Game,
                         samples: 500,
@@ -448,7 +450,7 @@ fn the_latency_record_is_derived_from_the_runtimes_own_events_and_decides_throug
                             frametime_ms: 12.0 + f64::from(frame % 3),
                         },
                         at,
-                        Some(crate::autotune::research::resident_observer::guard_events::origin::fixture_origin()),
+                        Some(origin.clone()),
                     );
                 }
                 guard.observe_gpu_at(
@@ -461,7 +463,7 @@ fn the_latency_record_is_derived_from_the_runtimes_own_events_and_decides_throug
                         ..Default::default()
                     },
                     at,
-                    Some(crate::autotune::research::resident_observer::guard_events::origin::fixture_origin()),
+                    Some(origin.clone()),
                 );
                 if with_cpu_freq {
                     guard.observe_cpu_freq_at(

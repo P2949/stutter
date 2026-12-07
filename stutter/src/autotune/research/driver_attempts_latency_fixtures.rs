@@ -87,16 +87,19 @@ pub(super) fn fixture_window(
     let (mut elapsed, mut at) = (0, started + 20);
     while at < ended {
         elapsed += 20_000;
+        let timing = crate::autotune::research::action_epochs::fixture_timing_at(
+            elapsed,
+            at.saturating_sub(elapsed / 1_000),
+        );
+        let origin =
+            crate::autotune::research::resident_observer::guard_events::origin::fixture_origin_on(
+                &timing.anchor,
+            );
         observer.observe_intervals_at(
             &[IntervalRecord {
                 psi_read: true,
                 elapsed_ms: elapsed,
-                scheduler_timing: Some(
-                    crate::autotune::research::action_epochs::fixture_timing_at(
-                        elapsed,
-                        at.saturating_sub(elapsed / 1_000),
-                    ),
-                ),
+                scheduler_timing: Some(timing),
                 process_pid: Some(target.pid.as_u32()),
                 class: TaskClass::Game,
                 samples: 500,
@@ -114,7 +117,7 @@ pub(super) fn fixture_window(
                     frametime_ms: 12.0 + f64::from(frame % 3),
                 },
                 at,
-                Some(crate::autotune::research::resident_observer::guard_events::origin::fixture_origin()),
+                Some(origin.clone()),
             );
         }
         observer.observe_gpu_at(
@@ -127,10 +130,7 @@ pub(super) fn fixture_window(
                 ..Default::default()
             },
             at,
-            Some(
-                crate::autotune::research::resident_observer::guard_events::origin::fixture_origin(
-                ),
-            ),
+            Some(origin.clone()),
         );
         observer.observe_cpu_freq_at(
             &CpuFreqRecord {

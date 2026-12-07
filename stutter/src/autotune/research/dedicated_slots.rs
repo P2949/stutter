@@ -180,7 +180,7 @@ pub(crate) enum SlotState {
 enum Tree {
     Absent,
     Partial(u64),
-    Complete(File, crate::autotune::research::ResearchIntentV1),
+    Complete(Box<(File, crate::autotune::research::ResearchIntentV1)>),
 }
 
 fn tree_of(
@@ -205,7 +205,7 @@ fn tree_of(
             read_private(&launch, "intent.json", uid)? == serde_json::to_vec(&intent)?,
             "UnsafeToResume: a dedicated slot intent is not derived from the campaign's"
         );
-        return Ok(Tree::Complete(launch, intent));
+        return Ok(Tree::Complete(Box::new((launch, intent))));
     }
     // The launch tree is created, then its three directories, then its intent: before the intent nothing could be armed.
     for name in &names {
@@ -266,14 +266,15 @@ pub(crate) fn population(
             }
             (Some(record), Some(_), tree) if record.outcome != "blocked" => SlotState::Recorded {
                 launch: match tree {
-                    Tree::Complete(launch, intent) => Some((launch, intent)),
+                    Tree::Complete(complete) => Some(*complete),
                     Tree::Absent | Tree::Partial(_) => None,
                 },
             },
             (None, None, Tree::Absent) => SlotState::NotStarted,
             (None, Some(_), Tree::Absent) => SlotState::Prelaunch { tree_bytes: 0 },
             (None, Some(_), Tree::Partial(tree_bytes)) => SlotState::Prelaunch { tree_bytes },
-            (None, Some(_), Tree::Complete(launch, intent)) => {
+            (None, Some(_), Tree::Complete(complete)) => {
+                let (launch, intent) = *complete;
                 SlotState::Interrupted { launch, intent }
             }
             _ => anyhow::bail!(

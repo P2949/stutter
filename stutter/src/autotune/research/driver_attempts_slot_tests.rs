@@ -671,7 +671,7 @@ mod through_the_funnel {
         let mut write_failed = false;
         for _ in 0..500 {
             // Once the slot runs, its records directory refuses the terminal record once.
-            if funnel.is_quiescent() == false && !write_failed {
+            if !funnel.is_quiescent() && !write_failed {
                 std::fs::set_permissions(&slots, std::fs::Permissions::from_mode(0o500)).unwrap();
             }
             match funnel.tick(&mut || {

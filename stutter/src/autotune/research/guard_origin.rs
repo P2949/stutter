@@ -52,6 +52,10 @@ pub struct SourceOrigin {
     pub uncertainty_ns: u64,
     /// The stamp was taken when the event was acquired, not when it was read or delivered.
     pub acquired: bool,
+    /// The key of the monitor clock anchor the source mapped its stamps onto (Audit 34 section 4): `MonitorClockAnchor::key`, a
+    /// digest of its boot and origin bracket, checked against the scheduler timings' own anchor before any event is placed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_key: Option<std::num::NonZeroU64>,
     /// Events the source dropped before this one (a loss makes its sequence incomplete).
     pub lost_before: u64,
 }
@@ -67,6 +71,8 @@ pub struct SourceDescriptor {
     pub generation: u64,
     pub uncertainty_ns: u64,
     pub acquired: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_key: Option<std::num::NonZeroU64>,
 }
 
 impl SourceDescriptor {
@@ -78,6 +84,7 @@ impl SourceDescriptor {
             generation: origin.generation,
             uncertainty_ns: origin.uncertainty_ns,
             acquired: origin.acquired,
+            anchor_key: origin.anchor_key,
         }
     }
 
@@ -96,6 +103,7 @@ impl SourceDescriptor {
             generation: self.generation,
             uncertainty_ns: self.uncertainty_ns,
             acquired: self.acquired,
+            anchor_key: self.anchor_key,
             lost_before,
         }
     }
@@ -127,6 +135,37 @@ pub(super) fn origins_sound(events: &[GuardEvent]) -> bool {
         })
         .collect();
     steady(&frames, MAX_UNCERTAINTY_NS) && steady(&gpu, MAX_GPU_UNCERTAINTY_NS)
+}
+
+/// Whether every Frame and GPU origin names exactly the monitor anchor the scheduler timings are on (Audit 34 section 4): the same
+/// boot and the same origin bracket. An origin with no stated anchor, or another one (a restarted monitor on the same boot, another
+/// boot), is not placed against these timings. Events with no origin at all stay legacy.
+pub(super) fn origins_bound(
+    events: &[GuardEvent],
+    anchor: &crate::metrics::source_clock::MonitorClockAnchor,
+) -> bool {
+    let key = Some(anchor.key());
+    events
+        .iter()
+        .filter_map(|event| match event {
+            GuardEvent::Frame { origin, .. } | GuardEvent::Gpu { origin, .. } => origin.as_ref(),
+            _ => None,
+        })
+        .all(|origin| origin.boot_id == anchor.boot_id && origin.anchor_key == key)
+}
+
+/// The widest bound any placed source states: containment is widened by it (Audit 34 section 4).
+pub(super) fn widest_bound_ns(events: &[GuardEvent], frame: bool) -> u64 {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            GuardEvent::Frame { origin, .. } if frame => origin.as_ref(),
+            GuardEvent::Gpu { origin, .. } if !frame => origin.as_ref(),
+            _ => None,
+        })
+        .map(|origin| origin.uncertainty_ns)
+        .max()
+        .unwrap_or(0)
 }
 
 fn steady(origins: &[Option<&SourceOrigin>], max_ns: u64) -> bool {
@@ -161,6 +200,19 @@ pub(crate) fn fixture_origin() -> SourceOrigin {
         generation: 1,
         uncertainty_ns: 1_000_000,
         acquired: true,
+        anchor_key: None,
         lost_before: 0,
+    }
+}
+
+/// `fixture_origin` bound to the anchor of the scheduler timing its events are placed against.
+#[cfg(test)]
+pub(crate) fn fixture_origin_on(
+    anchor: &crate::metrics::source_clock::MonitorClockAnchor,
+) -> SourceOrigin {
+    SourceOrigin {
+        boot_id: anchor.boot_id.clone(),
+        anchor_key: Some(anchor.key()),
+        ..fixture_origin()
     }
 }

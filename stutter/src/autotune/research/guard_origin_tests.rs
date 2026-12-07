@@ -5,6 +5,7 @@ use crate::{
 
 fn origin() -> SourceOrigin {
     SourceOrigin {
+        anchor_key: None,
         boot_id: "boot".into(),
         clock: OriginClock::Monotonic,
         epoch: 1,
@@ -232,4 +233,43 @@ fn a_measured_bound_is_stated_by_its_class_and_never_below_the_measurement() {
         assert!(stated_bound(measured, false) >= measured);
         assert!(stated_bound(measured, true) >= measured);
     }
+}
+
+/// Audit 34 section 4: a descriptor is placed only against the exact monitor anchor it names: the same boot and origin bracket.
+/// An unbound descriptor, another boot's, or a restarted monitor's on the same boot is not.
+#[test]
+fn an_origin_is_placed_only_against_the_exact_anchor_it_names() {
+    use crate::metrics::source_clock::{ClockBracket, MonitorClockAnchor};
+    let anchor = MonitorClockAnchor {
+        boot_id: "00000000-0000-0000-0000-000000000001".into(),
+        origin: ClockBracket {
+            monotonic_before_ns: 100,
+            boottime_ns: 122,
+            realtime_ns: 1_000_000_102,
+            monotonic_after_ns: 104,
+        },
+    };
+    let bound = fixture_origin_on(&anchor);
+    assert!(origins_bound(
+        &[frame(1, Some(bound.clone())), frame(2, None)],
+        &anchor
+    ));
+    assert!(!origins_bound(&[frame(1, Some(fixture_origin()))], &anchor));
+    let mut restarted = anchor.clone();
+    restarted.origin.monotonic_before_ns = 101;
+    assert!(!origins_bound(&[gpu(1, Some(bound.clone()))], &restarted));
+    let mut other_boot = anchor.clone();
+    other_boot.boot_id = "00000000-0000-0000-0000-000000000002".into();
+    assert!(!origins_bound(&[gpu(1, Some(bound.clone()))], &other_boot));
+    // The binding is part of the descriptor's stable id, and an unbound legacy descriptor keeps its former encoding.
+    assert_ne!(
+        SourceDescriptor::of(&bound).id(),
+        SourceDescriptor::of(&fixture_origin()).id()
+    );
+    assert!(
+        !serde_json::to_string(&SourceDescriptor::of(&fixture_origin()))
+            .unwrap()
+            .contains("anchor_key")
+    );
+    assert_eq!(SourceDescriptor::of(&bound).origin(0), bound);
 }

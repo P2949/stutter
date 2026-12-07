@@ -88,16 +88,29 @@ impl AutotuneRuntime {
         // The game's clock is not the monitor's: every frame is mapped through a measured offset,
         // and the source's alignment uncertainty is whatever that measurement can bound (unknown
         // until it can bound it), never an assumed zero.
-        let monitor_now = self.interval_anchor.map(|(elapsed_ms, arrived)| {
-            elapsed_ms.saturating_add(
-                u64::try_from(now.saturating_duration_since(arrived).as_millis())
-                    .unwrap_or(u64::MAX),
-            )
-        });
+        // With a monitor clock anchor, "now" on that clock is read from CLOCK_MONOTONIC against the anchor's own origin bracket
+        // (Audit 34 section 4), never from when the newest interval arrived; the bracket's width is part of the uncertainty. An
+        // anchor that cannot be read now (another boot, a suspend) places nothing. Without one, the reception estimate only
+        // serves the controller: no research origin is stated for it.
+        let (monitor_now, bracket_ms) = match self.monitor_anchor.as_ref() {
+            Some(anchor) => match anchor.elapsed_now() {
+                Some((elapsed_ms, width_ns)) => (Some(elapsed_ms), width_ns as f64 / 1_000_000.0),
+                None => (None, f64::INFINITY),
+            },
+            None => (
+                self.interval_anchor.map(|(elapsed_ms, arrived)| {
+                    elapsed_ms.saturating_add(
+                        u64::try_from(now.saturating_duration_since(arrived).as_millis())
+                            .unwrap_or(u64::MAX),
+                    )
+                }),
+                0.0,
+            ),
+        };
         let aligned = self
             .frame_clock
             .align(now, monitor_now, FRAMES_PER_POLL, outcome.frames);
-        let uncertainty = self.frame_clock.uncertainty_ms();
+        let uncertainty = self.frame_clock.uncertainty_ms() + bracket_ms;
         source.record_alignment(uncertainty, aligned.unplaced);
         if aligned.epoch_changed {
             // A new epoch (rotation, truncation, replacement) never mixes with the old frames,
@@ -281,6 +294,7 @@ pub(super) fn frame_origin(
             true,
         ),
         acquired: true,
+        anchor_key: Some(anchor.key()),
         lost_before: unplaced,
     })
 }
@@ -306,6 +320,7 @@ pub(super) fn gpu_origin(
         generation,
         uncertainty_ns: stated_bound(measured, false),
         acquired: true,
+        anchor_key: Some(anchor.key()),
         lost_before: 0,
     })
 }

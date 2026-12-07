@@ -243,10 +243,22 @@ pub(crate) fn guards_over_with_gate_boundaries(
     let mapping =
         super::super::action_epochs::SourceClockMap::from_timings(timings.iter().copied())?
             .with_gate_boundaries(boundaries)?;
+    // Every stated source origin is bound to this exact anchor, and each placement is widened by its source's stated bound.
+    if !origin::origins_bound(events, mapping.anchor()) {
+        return None;
+    }
+    let (frame_bound, gpu_bound) = (
+        origin::widest_bound_ns(events, true),
+        origin::widest_bound_ns(events, false),
+    );
     let mut window = RollingWindow::new(std::time::Duration::from_secs(24 * 3_600));
     for event in events.iter().filter(|event| match event {
-        GuardEvent::Frame { event, .. } => mapping.timestamp_inside(event.elapsed_ms, from, to),
-        GuardEvent::Gpu { sample, .. } => mapping.timestamp_inside(sample.elapsed_ms, from, to),
+        GuardEvent::Frame { event, .. } => {
+            mapping.timestamp_inside_within(event.elapsed_ms, frame_bound, from, to)
+        }
+        GuardEvent::Gpu { sample, .. } => {
+            mapping.timestamp_inside_within(sample.elapsed_ms, gpu_bound, from, to)
+        }
         // The kernel stamped this event when it happened: its own source time, on the clock the scheduler spans are on, never
         // the userspace handling time `elapsed_ms`, which a delayed read would move into another phase.
         GuardEvent::CpuFreq { event, .. } => mapping.monotonic_inside(event.timestamp_ns, from, to),

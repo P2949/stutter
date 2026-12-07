@@ -129,6 +129,38 @@ impl MonitorClockAnchor {
         self.same_continuous_domain(capture).then_some(capture)
     }
 
+    /// A compact, stable key for exactly this anchor (its boot and its whole origin bracket): the first 64 bits of the SHA-256 of
+    /// its canonical encoding. A source descriptor names its anchor by it (Audit 34 section 4); another boot or a restarted
+    /// monitor has another key.
+    pub(crate) fn key(&self) -> std::num::NonZeroU64 {
+        let digest = stutter_core::hash::sha256_hex(&serde_json::to_vec(self).unwrap_or_default());
+        let value = u64::from_str_radix(&digest[..16], 16).unwrap_or(1);
+        std::num::NonZeroU64::new(value).unwrap_or(std::num::NonZeroU64::MIN)
+    }
+
+    /// The monitor clock's time now, read from `CLOCK_MONOTONIC` against this anchor's own origin bracket rather than from when
+    /// a record arrived (Audit 34 section 4): whole milliseconds since the origin (the earliest it can be) and the width, in
+    /// nanoseconds, of the bracket the true value lies in. `None` off this boot or across a suspend.
+    pub(crate) fn elapsed_now(&self) -> Option<(u64, u64)> {
+        self.elapsed_at(self.capture()?)
+    }
+
+    pub(crate) fn elapsed_at(&self, capture: ClockBracket) -> Option<(u64, u64)> {
+        if !self.same_continuous_domain(capture)
+            || capture.monotonic_before_ns > capture.monotonic_after_ns
+            || self.origin.monotonic_before_ns > self.origin.monotonic_after_ns
+        {
+            return None;
+        }
+        let earliest = capture
+            .monotonic_before_ns
+            .checked_sub(self.origin.monotonic_after_ns)?;
+        let latest = capture
+            .monotonic_after_ns
+            .checked_sub(self.origin.monotonic_before_ns)?;
+        Some((earliest / 1_000_000, latest - earliest))
+    }
+
     pub(crate) fn same_continuous_domain(&self, capture: ClockBracket) -> bool {
         if !stutter_core::boot::valid_boot_id(&self.boot_id)
             || capture.monotonic_before_ns < self.origin.monotonic_after_ns
@@ -259,6 +291,35 @@ mod tests {
         witness.span.switch_ns = 400;
         witness.span.wakeup_ns = 103;
         assert!(!witness.valid());
+    }
+
+    /// Audit 34 section 4: "now" on the monitor clock comes from the anchor's own origin bracket and a fresh monotonic read, with
+    /// both brackets' widths as its uncertainty; a suspend or an earlier read has no value at all.
+    #[test]
+    fn monitor_time_now_is_read_against_the_origin_bracket_with_its_width() {
+        let bracket = |before, boot, realtime, after| ClockBracket {
+            monotonic_before_ns: before,
+            boottime_ns: boot,
+            realtime_ns: realtime,
+            monotonic_after_ns: after,
+        };
+        let anchor = MonitorClockAnchor {
+            boot_id: "00000000-0000-0000-0000-000000000001".into(),
+            origin: bracket(1_000_000, 1_000_022, 2_000_000_002, 1_000_004),
+        };
+        let capture = bracket(9_500_000, 9_500_022, 2_008_500_002, 9_500_010);
+        // earliest 9_500_000 - 1_000_004 = 8_499_996 ns (8 ms); width = 10 + 4 ns.
+        assert_eq!(anchor.elapsed_at(capture), Some((8, 14)));
+        let mut suspended = capture;
+        suspended.boottime_ns += 5_000_000;
+        assert_eq!(anchor.elapsed_at(suspended), None);
+        let earlier = bracket(500_000, 500_022, 1_999_500_002, 500_004);
+        assert_eq!(anchor.elapsed_at(earlier), None);
+        let real = MonitorClockAnchor::start().1;
+        if let Some(real) = real {
+            let (_, width) = real.elapsed_now().expect("a fresh anchor is readable now");
+            assert!(width < 1_000_000_000);
+        }
     }
     #[test]
     fn interval_records_keep_kernel_sample_bounds_instead_of_delivery_time() {
