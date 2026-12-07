@@ -652,3 +652,6 @@ fn an_integrity_failure_settles_then_aborts_without_another_launch() {
     assert_eq!(terminal.code, "AbortedIntegrity");
     assert_eq!(script.lock().unwrap().launches, 1);
 }
+
+#[path = "research_recovery_slots_tests.rs"]
+mod slot_recovery;

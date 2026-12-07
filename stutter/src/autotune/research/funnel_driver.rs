@@ -345,8 +345,9 @@ impl FunnelDriver {
         self.runner.ledger().dispositions()
     }
 
+    /// No study and no dedicated slot owns a driver: a running slot's launch is as owned as a study's.
     pub(crate) fn is_quiescent(&self) -> bool {
-        self.executor.is_quiescent()
+        self.executor.is_quiescent() && !self.executor.attempts.slot_running()
     }
 
     /// Request cancellation: the next tick settles the running attempt, restores the profile and
@@ -355,8 +356,21 @@ impl FunnelDriver {
         self.cancelled = true;
     }
 
+    /// A dedicated slot running when the campaign stops is settled through its own driver and its terminal record written (the
+    /// slots not started are recorded cancelled) before anything else is released. `Err` keeps the ownership.
+    fn stop_slots(&mut self) -> Result<(), &'static str> {
+        if self.executor.attempts.abort_slot()? {
+            match self.settle_dedicated_slots() {
+                Ok(Step::Done) => {}
+                _ => return Err("DedicatedSlotRecordFailed"),
+            }
+        }
+        Ok(())
+    }
+
     /// Stop now (controller shutdown): settle, restore and prove it. `Err` is unproven.
     pub fn shutdown(&mut self) -> Result<(), &'static str> {
+        self.stop_slots()?;
         self.runner
             .abort(&mut self.executor)
             .map_err(|_| "InterruptedDecisionPersistenceFailed")?
@@ -386,6 +400,9 @@ impl FunnelDriver {
     pub fn tick(&mut self, fence: &mut dyn FnMut() -> anyhow::Result<()>) -> anyhow::Result<Step> {
         use super::child_runner::StudyExecutor;
         if self.cancelled {
+            if let Err(reason) = self.stop_slots() {
+                return Ok(Step::OwnershipUnresolved(reason));
+            }
             return Ok(match self.runner.abort(&mut self.executor)? {
                 Ok(()) => match self.executor.take_step() {
                     Some(step @ (Step::Stopped(_) | Step::Halted(_))) => step,

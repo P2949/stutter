@@ -8,11 +8,15 @@ use std::{fs::File, os::fd::AsFd};
 
 use super::{DriverStudyAttempts, create_dir};
 use crate::autotune::research::{
-    ResearchIntentV1, ResearchJournal,
+    ResearchJournal,
     action_child::ChildTarget,
+    campaign_budget::{launch_charge, tree_bytes},
     driver::{Driver, LaunchUnresolved, Step, build_schedule},
     fault_matrix::{
-        dedicated_slots::{SlotBackend, SlotBudget, SlotPoll, SlotRun, Spent},
+        dedicated_slots::{
+            DIR as SLOTS_DIR, SlotBackend, SlotBudget, SlotPoll, SlotRun, Spent,
+            proof::{CANCELLATION_RECORD as RECORD, launch_dir_name, slot_intent},
+        },
         records::CANCEL_BOUND_SECONDS,
     },
     report_store::write_new,
@@ -20,56 +24,22 @@ use crate::autotune::research::{
 
 /// The one dedicated case this backend can run; every other one needs a provider this host does not have.
 pub(crate) const CANCELLATION: &str = "launch_cancellation_bounded";
-const SLOTS_DIR: &str = "dedicated-slots";
-const RECORD: &str = "dedicated-cancellation/v1";
 
-/// The dedicated slot running after the scientific studies (`DriverStudyAttempts::slot`): its driver and what was observed.
-pub(super) struct SlotLaunch {
+/// The dedicated slot phase of the campaign (`DriverStudyAttempts::slot`): a slot running, or the phase closed by a campaign
+/// cancellation or shutdown, holding the settled slot's outcome until its record is written. A closed phase starts nothing.
+pub(super) enum SlotLaunch {
+    Running(Box<Running>),
+    Closed(Option<SlotRun>),
+}
+
+/// The slot running after the scientific studies: its driver and what was observed.
+pub(super) struct Running {
     case: String,
+    budget: SlotBudget,
     driver: Driver,
     started: u64,
     /// When the cancellation was asked, and the process attested then (`None`: the budget ran out first).
     cancelled: Option<(u64, Option<ChildTarget>)>,
-}
-
-/// The slot's own child intent: the campaign's first authorized arm launched once, supervised and non-measuring, with no
-/// action or factor, bounded by the slot's reservation and bound to the case.
-fn slot_intent(
-    parent: &ResearchIntentV1,
-    case: &str,
-    budget: SlotBudget,
-) -> anyhow::Result<ResearchIntentV1> {
-    let tool = parent
-        .tools
-        .first()
-        .cloned()
-        .ok_or_else(|| anyhow::anyhow!("no authorized native arm"))?;
-    let active = u32::try_from(budget.active_seconds)?;
-    anyhow::ensure!(active > 0, "the slot reserved no active time");
-    let mut intent = parent.clone();
-    // One supervised, non-measuring native launch of that arm: the initialization schedule, not a comparison.
-    intent.prefix_init_arms = vec![tool.source];
-    intent.tools = vec![tool];
-    intent.factors.clear();
-    intent.actions.clear();
-    intent.native_values.clear();
-    intent.max_attempts = 1;
-    intent.max_owned_pressure_seconds_per_study = 0;
-    intent.max_active_seconds = active;
-    intent.max_attempt_seconds = parent.max_attempt_seconds.min(active);
-    intent.max_evidence_bytes = budget.evidence_bytes;
-    intent.long_attempt_seconds = None;
-    intent.long_work_unit = None;
-    intent.confirmation_rule = None;
-    intent.treatment = None;
-    intent.initialization = true;
-    intent.diagnosis_cases = false;
-    intent.compile_case = None;
-    intent.child_study_sha256 = Some(stutter_core::hash::sha256_hex(
-        format!("{}:{case}", parent.digest()?).as_bytes(),
-    ));
-    intent.validate()?;
-    Ok(intent)
 }
 
 impl DriverStudyAttempts {
@@ -80,7 +50,7 @@ impl DriverStudyAttempts {
             SLOTS_DIR,
         )?);
         // Never adopted: a directory that already exists means an earlier process ran this slot, and creating it fails.
-        let dir = create_dir(&slots, &format!("{case}.launch"))?;
+        let dir = create_dir(&slots, &launch_dir_name(case))?;
         let (journal, dispatch, evidence) = (
             create_dir(&dir, "journal")?,
             create_dir(&dir, "dispatch")?,
@@ -96,24 +66,72 @@ impl DriverStudyAttempts {
         if let Some(factory) = &self.claim_verifier {
             driver.set_claim_verifier(factory());
         }
-        self.slot = Some(SlotLaunch {
+        self.slot = Some(SlotLaunch::Running(Box::new(Running {
             case: case.to_owned(),
+            budget,
             driver,
             started: (self.clock)(),
             cancelled: None,
-        });
+        })));
         Ok(())
     }
 
+    /// Whether a dedicated slot owns a driver now: the campaign is not quiescent and may not pause.
+    pub(crate) fn slot_running(&self) -> bool {
+        matches!(self.slot, Some(SlotLaunch::Running(_)))
+    }
+
+    /// The campaign is cancelled or shut down while a slot runs: settle it through its own driver, as an interrupted study is
+    /// (never a bare host abort, never a new launch), charge what its tree shows, and close the slot phase. `Ok(false)`: no slot
+    /// was running. An unproven settlement keeps the slot and its ownership.
+    pub(crate) fn abort_slot(&mut self) -> Result<bool, &'static str> {
+        let Some(SlotLaunch::Running(slot)) = self.slot.as_mut() else {
+            return Ok(false);
+        };
+        slot.driver.cancel();
+        let now = self
+            .override_now
+            .take()
+            .unwrap_or_else(|| (self.clock)())
+            .max(slot.driver.last_tick_seconds().unwrap_or(0));
+        match slot
+            .driver
+            .tick_cancelled_to_settlement(self.host.as_mut(), now)
+        {
+            Ok(Step::Sealed(_) | Step::Cancelled | Step::Stopped(_) | Step::Halted(_)) => {}
+            _ => return Err("SettlementUnproven"),
+        }
+        let (case, budget, started) = (slot.case.clone(), slot.budget, slot.started);
+        let cancelled = slot.cancelled.or(Some((now, None)));
+        // The driver and its journal lock are released before the tree is measured.
+        self.slot = Some(SlotLaunch::Closed(None));
+        let spent = self.charged(&case, budget, started, cancelled, now);
+        self.slot = Some(SlotLaunch::Closed(Some(SlotRun::Failed {
+            code: "DedicatedSlotCancelled",
+            spent,
+        })));
+        Ok(true)
+    }
+
     fn tick_slot(&mut self, case: &str, budget: SlotBudget) -> anyhow::Result<SlotPoll> {
-        if self.slot.is_none() {
-            self.begin_slot(case, budget)?;
+        match self.slot.as_mut() {
+            None => self.begin_slot(case, budget)?,
+            // The slot a cancellation settled: its outcome, once, for its record; the closed phase runs nothing else.
+            Some(SlotLaunch::Closed(ended)) => {
+                return Ok(SlotPoll::Finished(
+                    ended
+                        .take()
+                        .unwrap_or(SlotRun::Blocked { code: "Cancelled" }),
+                ));
+            }
+            Some(SlotLaunch::Running(_)) => {}
         }
         let now = (self.clock)();
         let fence = &mut self.launch_fence;
-        let Some(slot) = self.slot.as_mut().filter(|slot| slot.case == case) else {
-            anyhow::bail!("another dedicated slot is running");
+        let Some(SlotLaunch::Running(slot)) = self.slot.as_mut() else {
+            anyhow::bail!("no dedicated slot is running");
         };
+        anyhow::ensure!(slot.case == case, "another dedicated slot is running");
         let step = slot
             .driver
             .tick_with_launch_fence(self.host.as_mut(), now, fence)?;
@@ -125,55 +143,90 @@ impl DriverStudyAttempts {
                 slot.cancelled = Some((now, attested));
             }
         }
-        let run = match step {
+        let executed = match step {
             Step::Waiting | Step::Running(_) | Step::Sealed(_) => return Ok(SlotPoll::Pending),
-            Step::OwnershipUnresolved(code) => SlotRun::OwnershipUnresolved { code },
-            Step::Halted(_) => SlotRun::Failed {
-                code: "HealthHaltDuringCancellation",
-                spent: spent_of(slot, now, 0),
-            },
+            // The driver keeps ticking toward a settlement next time; the slot keeps its ownership meanwhile.
+            Step::OwnershipUnresolved(code) => {
+                return Ok(SlotPoll::Finished(SlotRun::OwnershipUnresolved { code }));
+            }
+            Step::Halted(_) => Err("HealthHaltDuringCancellation"),
             Step::Cancelled => match slot.cancelled {
                 Some((asked, Some(target))) => {
-                    let (sha256, bytes) =
-                        seal_cancellation(&self.campaign, slot, now, asked, target)?;
-                    let spent = spent_of(slot, now, bytes);
+                    let sha256 = seal_cancellation(&self.campaign, slot, now, asked, target)?;
                     if now.saturating_sub(asked) <= CANCEL_BOUND_SECONDS {
-                        SlotRun::Executed {
-                            evidence_sha256: sha256,
-                            spent,
-                        }
+                        Ok(sha256)
                     } else {
-                        SlotRun::Failed {
-                            code: "CancellationExceededBound",
-                            spent,
-                        }
+                        Err("CancellationExceededBound")
                     }
                 }
-                _ => SlotRun::Failed {
-                    code: "NativeGameNotAttested",
-                    spent: spent_of(slot, now, 0),
-                },
+                _ => Err("NativeGameNotAttested"),
             },
             Step::Done | Step::Expired | Step::ActiveBudgetExhausted | Step::Stopped(_) => {
-                SlotRun::Failed {
-                    code: "CancellationNotExercised",
-                    spent: spent_of(slot, now, 0),
-                }
+                Err("CancellationNotExercised")
             }
         };
-        Ok(SlotPoll::Finished(run))
+        // Terminal: release the slot's driver (and its journal lock) before charging what its own files show.
+        let (started, cancelled) = (slot.started, slot.cancelled);
+        self.slot = None;
+        let spent = self.charged(case, budget, started, cancelled, now);
+        Ok(SlotPoll::Finished(match executed {
+            Ok(evidence_sha256) => SlotRun::Executed {
+                evidence_sha256,
+                spent,
+            },
+            Err(code) => SlotRun::Failed { code, spent },
+        }))
+    }
+
+    /// What the finished slot spent, from its own launch tree: the active time up to the cancellation, the settlement after it
+    /// (never less than its journal's measured try timing shows, charged as a study's tries are), and every byte on disk. A tree
+    /// that cannot be read is charged the whole reservation.
+    fn charged(
+        &self,
+        case: &str,
+        budget: SlotBudget,
+        started: u64,
+        cancelled: Option<(u64, Option<ChildTarget>)>,
+        now: u64,
+    ) -> Spent {
+        let asked = cancelled.map_or(now, |(asked, _)| asked);
+        let active = asked.saturating_sub(started);
+        let measured = || -> anyhow::Result<Spent> {
+            let slots = File::from(crate::syscall::openat_dir_nofollow(
+                self.campaign.as_fd(),
+                SLOTS_DIR,
+            )?);
+            let launch = File::from(crate::syscall::openat_dir_nofollow(
+                slots.as_fd(),
+                &launch_dir_name(case),
+            )?);
+            let intent = slot_intent(&self.parent, case, budget)?;
+            let (seconds, _) = launch_charge(&launch, self.parent.uid, &self.parent, &intent)?;
+            Ok(Spent {
+                active_seconds: active,
+                settlement_seconds: now
+                    .saturating_sub(asked)
+                    .max(seconds.saturating_sub(active)),
+                evidence_bytes: tree_bytes(&launch)?,
+            })
+        };
+        measured().unwrap_or(Spent {
+            active_seconds: budget.active_seconds.max(active),
+            settlement_seconds: budget.settlement_seconds,
+            evidence_bytes: budget.evidence_bytes,
+        })
     }
 }
 
 /// The cancellation's own record beside the slot's journal: what was attested, when the stop was asked and when the driver
-/// sealed it settled, bound to the sealed report. Returns its digest and size.
+/// sealed it settled, bound to the sealed report. Returns its digest.
 fn seal_cancellation(
     campaign: &File,
-    slot: &SlotLaunch,
+    slot: &Running,
     now: u64,
     asked: u64,
     target: ChildTarget,
-) -> anyhow::Result<(String, u64)> {
+) -> anyhow::Result<String> {
     let report = serde_json::to_vec(&slot.driver.finalize()?)?;
     let record = serde_json::to_vec(&serde_json::json!({
         "record": RECORD,
@@ -194,25 +247,19 @@ fn seal_cancellation(
     )?);
     let dir = File::from(crate::syscall::openat_dir_nofollow(
         slots.as_fd(),
-        &format!("{}.launch", slot.case),
+        &launch_dir_name(&slot.case),
     )?);
     write_new(&dir, "report.json", &report)?;
     write_new(&dir, "cancellation.json", &record)?;
-    let bytes = u64::try_from(report.len() + record.len())?;
-    Ok((stutter_core::hash::sha256_hex(&record), bytes))
-}
-
-fn spent_of(slot: &SlotLaunch, now: u64, evidence_bytes: u64) -> Spent {
-    let asked = slot.cancelled.map_or(now, |(asked, _)| asked);
-    Spent {
-        active_seconds: asked.saturating_sub(slot.started),
-        settlement_seconds: now.saturating_sub(asked),
-        evidence_bytes,
-    }
+    Ok(stutter_core::hash::sha256_hex(&record))
 }
 
 impl SlotBackend for DriverStudyAttempts {
     fn blocked(&mut self, case_id: &str) -> Option<&'static str> {
+        // A cancellation or shutdown closed the slot phase: nothing further starts.
+        if matches!(self.slot, Some(SlotLaunch::Closed(_))) {
+            return Some("Cancelled");
+        }
         if case_id != CANCELLATION {
             return Some("BlockedNoIsolatedLongSessionProvider");
         }
@@ -232,10 +279,10 @@ impl SlotBackend for DriverStudyAttempts {
                 log::warn!("dedicated slot {case_id}: {error:#}");
                 // An error once a launch may exist leaves the ownership to independent recovery; before that, nothing started.
                 let owned = error.downcast_ref::<LaunchUnresolved>().is_some()
-                    || self
-                        .slot
-                        .as_ref()
-                        .is_some_and(|slot| slot.driver.has_owned_attempt());
+                    || matches!(
+                        &self.slot,
+                        Some(SlotLaunch::Running(slot)) if slot.driver.has_owned_attempt()
+                    );
                 SlotPoll::Finished(if owned {
                     SlotRun::OwnershipUnresolved {
                         code: "DedicatedSlotUnsettled",

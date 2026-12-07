@@ -165,6 +165,11 @@ fn campaign_bytes(studies: &File) -> anyhow::Result<u64> {
     let mut total = 0u64;
     for entry in std::fs::read_dir(&base)? {
         let name = entry?.file_name().to_string_lossy().into_owned();
+        // The dedicated slots spend their own reservation, replayed against it (`dedicated_slots::replay`), never the
+        // scientific cap: counting them here too would charge the same bytes twice.
+        if name == super::fault_matrix::dedicated_slots::DIR {
+            continue;
+        }
         let meta = std::fs::symlink_metadata(format!("{base}/{name}"))?;
         if meta.is_file() {
             total = total.saturating_add(meta.len());
@@ -307,12 +312,38 @@ fn attempts_charge(
             && child_study.starts_with(study_dir_name),
         "budget child directory does not match its frozen study identity"
     );
+    charge_of(study, uid, parent, &child)
+}
+
+/// The seconds and tries a dedicated slot's own launch tree (its intent, journal and dispatch: a study's layout) shows, charged
+/// exactly as a study's tries are: measured timing where the try recorded it, the whole window where it did not.
+pub(crate) fn launch_charge(
+    launch: &File,
+    uid: u32,
+    parent: &super::ResearchIntentV1,
+    intent: &super::ResearchIntentV1,
+) -> anyhow::Result<(u64, usize)> {
+    let charge = charge_of(launch, uid, parent, intent)?;
+    Ok((charge.seconds, charge.tries))
+}
+
+/// Every regular file under `dir`, its `evidence` included, without following links (a dedicated slot's launch tree).
+pub(crate) fn tree_bytes(dir: &File) -> anyhow::Result<u64> {
+    sidecar_bytes(dir, 1)
+}
+
+fn charge_of(
+    study: &File,
+    uid: u32,
+    parent: &super::ResearchIntentV1,
+    child: &super::ResearchIntentV1,
+) -> anyhow::Result<AttemptCharge> {
     let maximum =
         u64::from(parent.max_attempt_seconds.max(child.max_attempt_seconds)).saturating_add(1);
     let journal = super::journal::ResearchJournal::open(
         crate::syscall::openat_dir_nofollow(study.as_fd(), "journal")?,
         uid,
-        super::driver::build_schedule(&child)?,
+        super::driver::build_schedule(child)?,
     )?;
     let mut expected: std::collections::BTreeMap<_, _> = journal
         .sealed_tries()?

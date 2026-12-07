@@ -232,13 +232,32 @@ mod binding_tests {
                 "source_sha256": intent.source_sha256,
                 "policy_sha256": intent.policy_sha256
             },
-            "launch_request_sha256": stutter_core::hash::sha256_hex(&marker)
+            "launch_request_sha256": stutter_core::hash::sha256_hex(&marker),
+            "journal_sealed_before": 0
         });
         let probe = study_path.join("fault-probe-unresolved-launch.json");
         assert!(launch_binding_matches(
             &probe,
             "unresolved_launch_retains_ownership",
             &detail
+        ));
+        // A refusal that claims another journal boundary, or none, was not observed while this try was the open one.
+        let mut moved = detail.clone();
+        moved["journal_sealed_before"] = serde_json::json!(1);
+        assert!(!launch_binding_matches(
+            &probe,
+            "unresolved_launch_retains_ownership",
+            &moved
+        ));
+        let mut unbounded = detail.clone();
+        unbounded
+            .as_object_mut()
+            .unwrap()
+            .remove("journal_sealed_before");
+        assert!(!launch_binding_matches(
+            &probe,
+            "unresolved_launch_retains_ownership",
+            &unbounded
         ));
         let detail_again = detail.clone();
         let mut changed = detail;
@@ -276,6 +295,12 @@ mod binding_tests {
             &probe,
             "unresolved_launch_retains_ownership",
             &changed
+        ));
+        // Its settlement must be the one seal added after the boundary: a refusal claiming a later boundary is not this try's.
+        assert!(!launch_binding_matches(
+            &probe,
+            "unresolved_launch_retains_ownership",
+            &moved
         ));
     }
 }

@@ -550,7 +550,7 @@ pub struct Roots<'a> {
 /// the campaign's own frozen intent, to the child study that campaign planned: that study's private intent, immutable schedule,
 /// durable launch request and journal outcome, and the exact `AttemptRef` the receipt claims. Bytes that hash correctly and read
 /// plausibly are not their own provenance.
-fn campaign_join_verified(
+pub(crate) fn campaign_join_verified(
     receipt: &FaultMatrixReceipt,
     roots: Roots<'_>,
     parent: &super::ResearchIntentV1,
@@ -564,16 +564,14 @@ fn campaign_join_verified(
         return Ok(());
     }
     // The campaign's own directory, named by the verified parent digest, owns the child studies it planned.
-    let campaign_studies = roots
-        .original
-        .join(
-            parent
-                .digest()
-                .map_err(|_| "FaultEvidenceNotFromTheCampaign")?
-                .get(..16)
-                .ok_or("FaultEvidenceNotFromTheCampaign")?,
-        )
-        .join("studies");
+    let campaign_dir = roots.original.join(
+        parent
+            .digest()
+            .map_err(|_| "FaultEvidenceNotFromTheCampaign")?
+            .get(..16)
+            .ok_or("FaultEvidenceNotFromTheCampaign")?,
+    );
+    let campaign_studies = campaign_dir.join("studies");
     let folder = std::fs::File::from(
         crate::syscall::open_dir_no_symlinks(&roots.receipt.join(EVIDENCE_DIR))
             .map_err(|_| "FaultEvidenceUnusable")?,
@@ -583,12 +581,22 @@ fn campaign_join_verified(
             .attempt
             .as_ref()
             .ok_or("FaultEvidenceNotFromTheCampaign")?;
-        let child = campaign_studies.join(
-            claimed
-                .funnel_study_sha256
-                .get(..16)
-                .ok_or("FaultEvidenceNotFromTheCampaign")?,
-        );
+        // The attempt's own directory: the reserved dedicated slot's launch tree when the claim names that slot's derived study,
+        // otherwise the planned child study the digest names.
+        let slot = dedicated_slots::proof::slot_study(parent, &case.class)
+            .and_then(|slot| slot.child_study_sha256)
+            .filter(|study| *study == claimed.funnel_study_sha256);
+        let child = match slot {
+            Some(_) => campaign_dir
+                .join(dedicated_slots::DIR)
+                .join(dedicated_slots::proof::launch_dir_name(&case.class)),
+            None => campaign_studies.join(
+                claimed
+                    .funnel_study_sha256
+                    .get(..16)
+                    .ok_or("FaultEvidenceNotFromTheCampaign")?,
+            ),
+        };
         let file = crate::syscall::openat_nofollow(
             std::os::fd::AsFd::as_fd(&folder),
             &format!("{}.json", case.evidence_sha256),

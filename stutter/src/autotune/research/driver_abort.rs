@@ -323,6 +323,11 @@ impl Driver {
         else {
             return;
         };
+        // The journal's boundary at the refusal: how many tries were sealed while this one stayed the open, owned try. Its later
+        // independent settlement must be the one seal added after it (`fault_assembly::launch_binding_in`).
+        let Ok(sealed_before) = self.journal.sealed_try_count() else {
+            return;
+        };
         let ownership_state = self.active.as_ref().is_some_and(|(active, ..)| {
             active.index == index
                 && active.attempt == slot.attempt
@@ -339,6 +344,7 @@ impl Driver {
                 "launch_request_sha256": stutter_core::hash::sha256_hex(&request_marker),
                 "event": "LaunchUnresolvedRelaunchRefused",
                 "refusal_code": "UnsafeToResume",
+                "journal_sealed_before": sealed_before,
                 "observed_unix_ns": observed_unix_ns }),
         );
     }

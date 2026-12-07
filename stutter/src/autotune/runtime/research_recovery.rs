@@ -14,6 +14,8 @@ use std::{
 
 #[path = "research_recovery_historical.rs"]
 mod historical;
+#[path = "research_recovery_slots.rs"]
+pub(super) mod slots;
 pub(super) use historical::HistoricalPending;
 
 use crate::autotune::research::{
@@ -325,6 +327,7 @@ fn verify_no_attempts(lease: &CampaignLease, study_path: Option<&Path>) -> anyho
                 .unwrap_or(usize::MAX)
         });
     }
+    slots::verify_no_slot_attempts(&campaign, crate::syscall::geteuid(), &intent)?;
     // Even without a launch, a funnel may have applied a profile while awaiting a safe window.
     restore_profiles(study_path, &intent)?;
     let allow_new = !matches!(
@@ -615,13 +618,15 @@ fn recover_launched(
         now,
         parent_has_attempts,
     )?;
+    // The dedicated slots run after every child study: their own launches are settled the same way, before any restore.
+    let slot_attempts = slots::recover_slots(&campaign, uid, &intent, factory, same_boot, now)?;
     let mut driver = Driver::new(journal, intent.clone(), dispatch, evidence, len);
     if let Some(slot) = adopted {
         driver.recover_interrupted(slot, same_boot, witnesses, now)?;
     }
     let parent_records = driver.records()?;
     anyhow::ensure!(
-        !(child_attempts && !parent_records.is_empty()),
+        !((child_attempts || slot_attempts) && !parent_records.is_empty()),
         "UnsafeToResume: parent and child attempt histories overlap"
     );
     let terminal = parent_records

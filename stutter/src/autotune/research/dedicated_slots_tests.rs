@@ -77,7 +77,11 @@ fn a_reserved_slot_runs_once_and_ends_in_one_terminal_record_that_a_second_pass_
     // A restart finds the terminal record and runs nothing again.
     assert_eq!(settle(&campaign, &intent, &mut backend), Settled::Terminal);
     assert_eq!(backend.1, [NATIVE]);
-    assert_eq!(replay(&campaign, uid, &intent), None);
+    // A scripted backend leaves no launch tree: an execution claimed by digest alone is never accepted.
+    assert_eq!(
+        replay(&campaign, uid, &intent),
+        Some(format!("DedicatedSlotEvidenceMissing:{NATIVE}"))
+    );
 }
 
 #[test]
@@ -302,7 +306,10 @@ fn a_running_slot_is_advanced_by_bounded_ticks_after_its_started_record_is_durab
             .outcome,
         "executed"
     );
-    assert_eq!(replay(&campaign, uid, &intent), None);
+    assert_eq!(
+        replay(&campaign, uid, &intent),
+        Some(format!("DedicatedSlotEvidenceMissing:{NATIVE}"))
+    );
 }
 
 #[test]

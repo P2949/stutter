@@ -105,10 +105,20 @@ pub(super) fn launch_binding_in(study_path: &Path, class: &str, detail: &Value) 
     let Ok(intent_sha256) = intent.digest() else {
         return false;
     };
+    // A planned study's directory is named by its digest; a dedicated slot's launch tree by its case, under the slots' directory
+    // (whose intent `attempt_ref` requires to be the slot's own derivation).
+    let named = |name: &str| {
+        funnel_study_sha256.starts_with(name)
+            || (name == super::dedicated_slots::proof::launch_dir_name(class)
+                && study_path
+                    .parent()
+                    .and_then(Path::file_name)
+                    .is_some_and(|dir| dir == super::dedicated_slots::DIR))
+    };
     if study_path
         .file_name()
         .and_then(|name| name.to_str())
-        .is_none_or(|name| !funnel_study_sha256.starts_with(name))
+        .is_none_or(|name| !named(name))
     {
         return false;
     }
@@ -169,26 +179,36 @@ pub(super) fn launch_binding_in(study_path: &Path, class: &str, detail: &Value) 
             return false;
         };
         let journal = File::from(journal);
-        let Ok(duplicate) = journal.try_clone() else {
-            return false;
-        };
         let Ok((recovered, active)) = crate::autotune::research::ResearchJournal::open_for_recovery(
             journal.into(),
             uid,
-            schedule.clone(),
+            schedule,
         ) else {
             return false;
         };
-        drop(recovered);
-        // Either the exact try is still the one unsealed attempt (the record was read before settlement), or it has since been
-        // independently settled and sealed: the refusal happened while it was unresolved, and the journal now holds that same try
-        // sealed. A different unsealed attempt, or a try that was never sealed at all, proves nothing.
+        // The journal boundary the refusal was observed at: how many tries were sealed while this one was the open, owned try.
+        let Some(before) = detail["journal_sealed_before"]
+            .as_u64()
+            .and_then(|count| usize::try_from(count).ok())
+        else {
+            return false;
+        };
+        let (Ok(count), Ok(sealed)) = (
+            recovered.sealed_try_count(),
+            recovered
+                .sealed_try_records()
+                .or_else(|_| Ok::<_, anyhow::Error>(Vec::new())),
+        ) else {
+            return false;
+        };
+        // Either the exact try is still the one unsealed attempt at that same boundary (the record was read before settlement), or
+        // its later independent settlement is the one seal added since: the refusal happened while that try was unresolved and
+        // owned, and nothing else was sealed in between. A different unsealed attempt, a moved boundary, or a try that was never
+        // sealed proves nothing.
         return match active {
-            Some(recorded) => recorded == slot,
+            Some(recorded) => recorded == slot && count == before,
             None => {
-                crate::autotune::research::ResearchJournal::open(duplicate.into(), uid, schedule)
-                    .and_then(|journal| journal.sealed_try_records())
-                    .is_ok_and(|records| records.into_iter().any(|record| record.slot == slot))
+                count == before.saturating_add(1) && sealed.iter().any(|record| record.slot == slot)
             }
         };
     }
@@ -286,25 +306,37 @@ pub(super) fn attempt_ref(
     )
     .ok()?;
     let funnel = child.child_study_sha256.clone()?;
-    let ours = parent.child_study_sha256.is_none()
-        && child.uid == parent.uid
-        && child.boot_id == parent.boot_id
-        && child.session_id == parent.session_id
-        && child.app_id == parent.app_id
-        && child.build_id == parent.build_id
-        && child.source_sha256 == parent.source_sha256
-        && child.policy_sha256 == parent.policy_sha256
-        && child.game_executable_sha256 == parent.game_executable_sha256
-        && child.issued_unix_seconds == parent.issued_unix_seconds
-        && child.deadline_unix_seconds == parent.deadline_unix_seconds
+    // A reserved dedicated slot's launch tree is this campaign's only when its intent is exactly the slot's derivation.
+    let dedicated = study_path
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|dir| dir == super::dedicated_slots::DIR)
         && study_path
             .file_name()
             .and_then(|name| name.to_str())
-            .is_some_and(|name| funnel.starts_with(name))
-        && crate::autotune::research::child_study::plan(parent)
-            .ok()?
-            .iter()
-            .any(|planned| planned.study_sha256 == funnel);
+            .and_then(|name| name.strip_suffix(".launch"))
+            .and_then(|case| super::dedicated_slots::proof::slot_study(parent, case))
+            .is_some_and(|slot| slot == child);
+    let ours = dedicated
+        || parent.child_study_sha256.is_none()
+            && child.uid == parent.uid
+            && child.boot_id == parent.boot_id
+            && child.session_id == parent.session_id
+            && child.app_id == parent.app_id
+            && child.build_id == parent.build_id
+            && child.source_sha256 == parent.source_sha256
+            && child.policy_sha256 == parent.policy_sha256
+            && child.game_executable_sha256 == parent.game_executable_sha256
+            && child.issued_unix_seconds == parent.issued_unix_seconds
+            && child.deadline_unix_seconds == parent.deadline_unix_seconds
+            && study_path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| funnel.starts_with(name))
+            && crate::autotune::research::child_study::plan(parent)
+                .ok()?
+                .iter()
+                .any(|planned| planned.study_sha256 == funnel);
     let planned = &detail["planned"];
     if !ours || (planned.is_object() && planned["funnel_study_sha256"] != funnel.as_str()) {
         return None;
@@ -484,7 +516,14 @@ pub fn assemble_from_campaign(
             crate::syscall::geteuid(),
         )?)?;
     let binding = super::CampaignBinding::of(&intent)?;
-    let probes: Vec<_> = files_in(&campaign.join("studies"))
+    let mut studies = files_in(&campaign.join("studies"));
+    // A dedicated slot's launch tree holds the probes its own driver wrote, beside the studies'.
+    studies.extend(
+        files_in(&campaign.join(super::dedicated_slots::DIR))
+            .into_iter()
+            .filter(|path| path.extension().is_some_and(|ext| ext == "launch")),
+    );
+    let probes: Vec<_> = studies
         .iter()
         .flat_map(|study| files_in(study))
         .filter(|path| {

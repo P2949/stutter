@@ -17,7 +17,7 @@ use crate::autotune::research::{
 /// study and each child study, the journal reopened for recovery names the started tries, and the dispatch root must hold exactly
 /// those, each with its own context and verified tickets and claims. A study with no journal may have no dispatch records. The
 /// flag says whether any journal was found, since only a journal can say that nothing started.
-fn started_tries(campaign: &File, uid: u32) -> anyhow::Result<(Vec<StartedTry>, bool)> {
+pub(super) fn started_tries(campaign: &File, uid: u32) -> anyhow::Result<(Vec<StartedTry>, bool)> {
     let open = |dir: &File, name: &str| -> anyhow::Result<Option<File>> {
         match crate::syscall::openat_dir_nofollow(dir.as_fd(), name) {
             Ok(found) => Ok(Some(File::from(found))),
@@ -41,6 +41,21 @@ fn started_tries(campaign: &File, uid: u32) -> anyhow::Result<(Vec<StartedTry>, 
             )?));
             anyhow::ensure!(units.len() <= 4_096, "too many studies to verify");
         }
+    }
+    // Each dedicated slot that launched has its own journal and dispatch under its launch tree, re-proven like a study's.
+    if open(
+        campaign,
+        crate::autotune::research::fault_matrix::dedicated_slots::DIR,
+    )?
+    .is_some()
+    {
+        let parent: crate::autotune::research::ResearchIntentV1 = serde_json::from_slice(
+            &crate::autotune::research::report_store::read_private(campaign, "intent.json", uid)?,
+        )?;
+        let slots = crate::autotune::research::fault_matrix::dedicated_slots::proof::launched(
+            campaign, uid, &parent,
+        )?;
+        units.extend(slots.into_iter().map(|(_, launch, _)| launch));
     }
     let (mut found, mut journaled) = (Vec::new(), false);
     for unit in units {

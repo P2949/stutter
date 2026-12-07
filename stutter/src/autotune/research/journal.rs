@@ -309,6 +309,14 @@ impl ResearchJournal {
 
     /// How many tries were interrupted, readable while an attempt is still being sealed: those kept beside their slots
     /// and any sealed as a slot's result.
+    /// How many tries are sealed (results and interrupted tries kept beside their slots), readable while a try is still open:
+    /// the journal boundary a fault record is observed at.
+    pub(crate) fn sealed_try_count(&self) -> anyhow::Result<usize> {
+        let mut interrupted = 0usize;
+        let (records, _, _) = self.scan_with_tries(true, |_| interrupted += 1)?;
+        Ok(records.len().saturating_add(interrupted))
+    }
+
     pub(crate) fn interruptions(&self) -> anyhow::Result<usize> {
         Ok(self.scan_all(true)?.1)
     }

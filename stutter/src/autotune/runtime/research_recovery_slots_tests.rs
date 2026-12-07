@@ -1,0 +1,176 @@
+//! A dedicated slot the controller died in (Audit 32 section 4): the real slot backend launches through the ordinary driver, the
+//! process dies before the slot settles, and the restart's recovery retires the slot's own try only through the independent
+//! witnesses, writes its terminal record, and the campaign's replay then accounts for it. Retirement counts the slot's try.
+use super::*;
+use crate::autotune::research::{
+    ResearchIntentV1,
+    driver::{ClaimSettlementGuard, ClaimSettlementVerifier},
+    driver_attempts::DriverStudyAttempts,
+    fault_matrix::dedicated_slots::{
+        Settled, SlotProgress, read_record, read_started, replay, settle_pending,
+    },
+    launch_record::{record_outcome_with_invocation, record_phase},
+    launch_txn::{LaunchOutcome, LaunchPhase, UnitState},
+    recovery_gather::RecoveryWitnesses,
+    user_launcher::launch_unit_name,
+};
+
+const CASE: &str = "launch_cancellation_bounded";
+
+struct NoClaims;
+impl ClaimSettlementVerifier for NoClaims {
+    fn verify_process(
+        &mut self,
+        _: &File,
+        _: &DispatchContextV1,
+        _: &crate::autotune::research::launch_ticket::ResearchLaunchTicketV1,
+    ) -> anyhow::Result<Box<dyn ClaimSettlementGuard>> {
+        anyhow::bail!("no claim was expected")
+    }
+    fn verify_worker(
+        &mut self,
+        _: &DispatchContextV1,
+    ) -> anyhow::Result<Box<dyn ClaimSettlementGuard>> {
+        anyhow::bail!("no claim was expected")
+    }
+}
+
+fn witnesses(process: bool) -> crate::autotune::runtime::research_recovery::RecoveryFactory {
+    std::sync::Arc::new(move |_| {
+        Ok(RecoveryWitnesses {
+            unit_state: Box::new(|_| Ok(UnitState::Finished)),
+            unit_invocation: Box::new(|_| Ok(Some("0123456789abcdef0123456789abcdef".into()))),
+            process_tree_settled: Box::new(move |_, _| Ok(process)),
+            outstanding_worker_tokens: Box::new(|| Ok(0)),
+            transactions_restored: Box::new(|| Ok(true)),
+            claim_verifier: Box::new(NoClaims),
+            worker_history: None,
+        })
+    })
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+fn parent() -> ResearchIntentV1 {
+    let (mut intent, _) = fixture();
+    intent.tools.push(ResearchTool {
+        source: ProtonSource::ValveStable,
+        identity_sha256: "b".repeat(64),
+    });
+    intent.max_attempts = 12;
+    intent.max_attempt_seconds = 600;
+    intent.max_active_seconds = 3_500;
+    intent.max_evidence_bytes = 1 << 30;
+    intent.obligation_plan = Some(2);
+    intent.boot_id = crate::telemetry::identity::read_boot_id().unwrap();
+    let wall = intent.deadline_unix_seconds - intent.issued_unix_seconds;
+    intent.issued_unix_seconds = unix_now();
+    intent.deadline_unix_seconds = intent.issued_unix_seconds + wall;
+    intent
+}
+
+#[test]
+fn a_dedicated_slot_interrupted_by_a_crash_is_settled_by_recovery_and_then_accounted_by_replay() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let campaign = File::open(root.path()).unwrap();
+    let parent = parent();
+    let uid = parent.uid;
+    // The campaign's own frozen intent, as every production campaign directory holds it.
+    crate::autotune::research::report_store::write_new(
+        &campaign,
+        "intent.json",
+        &serde_json::to_vec(&parent).unwrap(),
+    )
+    .unwrap();
+    let script = Arc::new(Mutex::new(Script {
+        safe: true,
+        ..Default::default()
+    }));
+    let mut now = unix_now();
+    let mut runner = DriverStudyAttempts::new(
+        campaign.try_clone().unwrap(),
+        parent.clone(),
+        Box::new(Fake(script.clone())),
+        Box::new(move || {
+            now += 1;
+            now
+        }),
+        Box::new(|| Ok(())),
+        Box::new(|_| std::path::PathBuf::from("/nonexistent")),
+        Box::new(|_| anyhow::bail!("no scientific study runs here")),
+    );
+    // The slot launches through the ordinary driver and is still running (the game is never attested) when the process dies.
+    let mut progress = SlotProgress::default();
+    for _ in 0..20 {
+        assert_eq!(
+            settle_pending(&campaign, uid, &parent, &mut runner, &mut progress).unwrap(),
+            Settled::Pending
+        );
+        if script.lock().unwrap().launches == 1 {
+            break;
+        }
+    }
+    assert_eq!(script.lock().unwrap().launches, 1);
+    let launch = root
+        .path()
+        .join("dedicated-slots")
+        .join(format!("{CASE}.launch"));
+    let intent: ResearchIntentV1 =
+        serde_json::from_slice(&std::fs::read(launch.join("intent.json")).unwrap()).unwrap();
+    let unit = launch_unit_name(&intent.digest().unwrap(), 0, 0).unwrap();
+    let attempt =
+        File::from(crate::syscall::open_dir_no_symlinks(&launch.join("dispatch/0000")).unwrap());
+    record_phase(&attempt, LaunchPhase::Prepared, &unit).unwrap();
+    record_phase(&attempt, LaunchPhase::Sent, &unit).unwrap();
+    record_outcome_with_invocation(
+        &attempt,
+        &unit,
+        &LaunchOutcome::Running,
+        Some("0123456789abcdef0123456789abcdef"),
+    )
+    .unwrap();
+    drop(runner);
+
+    // Retirement's population includes the slot's own try, beside any study's.
+    let (tries, journaled) = super::super::retire_witness::started_tries(&campaign, uid).unwrap();
+    assert!(journaled);
+    assert_eq!(tries.len(), 1, "the slot's started try is counted");
+
+    // Mid-slot the campaign cannot verify; a process tree that is not provably settled keeps it unsettled.
+    assert_eq!(
+        replay(&campaign, uid, &parent),
+        Some(format!("DedicatedSlotUnsettled:{CASE}"))
+    );
+    let recover = |factory| {
+        crate::autotune::runtime::research_recovery::slots::recover_slots(
+            &campaign,
+            uid,
+            &parent,
+            &factory,
+            true,
+            unix_now() + 60,
+        )
+    };
+    assert!(recover(witnesses(false)).is_err());
+    assert!(read_record(&campaign, uid, CASE).unwrap().is_none());
+
+    // Every witness agreeing retires the slot's try, never relaunching it, and ends the slot failed as interrupted.
+    assert!(recover(witnesses(true)).unwrap());
+    assert_eq!(script.lock().unwrap().launches, 1, "nothing was relaunched");
+    let record = read_record(&campaign, uid, CASE).unwrap().unwrap();
+    assert_eq!(
+        (record.outcome.as_str(), record.code.as_str()),
+        ("failed", "DedicatedSlotInterrupted")
+    );
+    assert!(read_started(&campaign, uid, CASE).unwrap().is_some());
+    assert_eq!(replay(&campaign, uid, &parent), None);
+    // Recovery is idempotent: the terminal record is kept, never rewritten.
+    assert!(recover(witnesses(true)).unwrap());
+    assert_eq!(read_record(&campaign, uid, CASE).unwrap().unwrap(), record);
+}

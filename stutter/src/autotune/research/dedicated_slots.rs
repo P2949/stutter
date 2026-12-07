@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::{ObligationDisposition, ObligationPlanV1, ObligationV1};
 use crate::autotune::research::report_store::{read_private, write_new};
 
-const DIR: &str = "dedicated-slots";
+pub(crate) const DIR: &str = "dedicated-slots";
 const RECORD: &str = "dedicated-slot/v1";
 
 /// What one slot may spend, exactly its reservation.
@@ -161,7 +161,7 @@ pub enum Settled {
     OwnershipUnresolved(&'static str),
 }
 
-fn budget_of(slot: &ObligationV1) -> SlotBudget {
+pub(crate) fn budget_of(slot: &ObligationV1) -> SlotBudget {
     SlotBudget {
         active_seconds: slot.reserved_active_seconds,
         settlement_seconds: slot.reserved_settlement_seconds,
@@ -344,6 +344,58 @@ pub fn settle_pending(
     Ok(Settled::Terminal)
 }
 
+/// The terminal record of a slot that recovery settled from its own journal through the independent witnesses after a restart
+/// (`runtime::research_recovery`): it failed as interrupted, charged its whole reserved time (what it spent is not known from its
+/// own account) and every byte its tree holds. It must have its own started record; an existing terminal record is kept.
+pub(crate) fn seal_recovered(
+    campaign: &File,
+    uid: u32,
+    intent: &crate::autotune::research::ResearchIntentV1,
+    case_id: &str,
+    evidence_bytes: u64,
+) -> anyhow::Result<()> {
+    if read_record(campaign, uid, case_id)?.is_some() {
+        return Ok(());
+    }
+    let plan = ObligationPlanV1::for_intent(intent)?;
+    let slot = plan
+        .obligations
+        .iter()
+        .find(|slot| {
+            slot.case_id == case_id && slot.disposition == ObligationDisposition::DedicatedLongSlot
+        })
+        .ok_or_else(|| anyhow::anyhow!("UnsafeToResume: no reserved dedicated slot {case_id}"))?;
+    let (intent_sha256, plan_digest) = (intent.digest()?, plan_sha256(&plan)?);
+    anyhow::ensure!(
+        read_started(campaign, uid, case_id)?.is_some_and(|started| started_is_own(
+            &started,
+            case_id,
+            &intent_sha256,
+            &plan_digest
+        )),
+        "UnsafeToResume: a launched dedicated slot has no started record of its own"
+    );
+    let budget = budget_of(slot);
+    let record = SlotRecordV1 {
+        record: RECORD.into(),
+        case_id: case_id.to_owned(),
+        intent_sha256,
+        outcome: "failed".into(),
+        code: "DedicatedSlotInterrupted".into(),
+        evidence_sha256: None,
+        spent: Spent {
+            active_seconds: budget.active_seconds,
+            settlement_seconds: budget.settlement_seconds,
+            evidence_bytes,
+        },
+    };
+    write_new(
+        &dir_of(campaign, uid)?,
+        &format!("{case_id}.json"),
+        &serde_json::to_vec(&record)?,
+    )
+}
+
 /// A terminal record says only what its outcome allows: a blocked slot started nothing (no spend, no evidence), an executed one
 /// left exactly its evidence and no failure code, a failed one left a code and no evidence. Anything else is a forged account.
 fn outcome_consistent(record: &SlotRecordV1) -> bool {
@@ -377,6 +429,7 @@ fn unexpected_entries(campaign: &File, plan: &ObligationPlanV1) -> anyhow::Resul
             [
                 format!("{}.json", slot.case_id),
                 started_name(&slot.case_id),
+                proof::launch_dir_name(&slot.case_id),
             ]
         })
         .collect();
@@ -440,11 +493,42 @@ pub fn replay(
             if (record.outcome == "blocked") == started.is_some() {
                 return Ok(Some(format!("DedicatedSlotStartUnbound:{}", slot.case_id)));
             }
+            // What the record claims, joined to the slot's own launch tree: never the record's word alone.
+            let first = started.as_ref().map(|started| started.started_unix);
+            if let Some(problem) =
+                proof::launch_problem(campaign, uid, parent, slot, &record, first)?
+            {
+                return Ok(Some(problem));
+            }
         }
-        unexpected_entries(campaign, &plan)
+        if let Some(problem) = unexpected_entries(campaign, &plan)? {
+            return Ok(Some(problem));
+        }
+        // Together the slots' trees (records included) stay inside what the plan reserved for them: the scientific cap never
+        // counts them (`campaign_budget`), so this is where they are charged, once.
+        let reserved: u64 = plan
+            .obligations
+            .iter()
+            .filter(|slot| slot.disposition == ObligationDisposition::DedicatedLongSlot)
+            .map(|slot| slot.reserved_evidence_bytes)
+            .fold(0, u64::saturating_add);
+        Ok(
+            match crate::syscall::openat_dir_nofollow(campaign.as_fd(), DIR) {
+                Ok(dir) => {
+                    (crate::autotune::research::campaign_budget::tree_bytes(&File::from(dir))?
+                        > reserved)
+                        .then(|| "DedicatedSlotsEvidenceBytesExceeded".to_owned())
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error.into()),
+            },
+        )
     })();
     outcome.unwrap_or_else(|error| Some(format!("DedicatedSlotReplayFailed:{error:#}")))
 }
+
+#[path = "dedicated_slots_proof.rs"]
+pub(crate) mod proof;
 
 #[cfg(test)]
 #[path = "dedicated_slots_tests.rs"]

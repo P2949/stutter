@@ -115,6 +115,285 @@ fn an_unproven_stop_keeps_the_ownership_and_other_cases_and_a_health_halt_are_bl
     assert_eq!(runner.blocked(CANCELLATION), Some("BlockedHealthHalt"));
 }
 
+/// The funnel's own composition: a version-2 parent, the campaign's attempts as the backend, a wall clock as production has.
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+fn slot_parent() -> ResearchIntentV1 {
+    let mut parent = parent();
+    parent.max_attempts = 12;
+    parent.max_attempt_seconds = 600;
+    parent.max_active_seconds = 3_500;
+    parent.max_evidence_bytes = 1 << 30;
+    parent.obligation_plan = Some(2);
+    // A real campaign carries the running boot; its fault records name it.
+    parent.boot_id = crate::telemetry::identity::read_boot_id().unwrap();
+    let wall = parent.deadline_unix_seconds - parent.issued_unix_seconds;
+    parent.issued_unix_seconds = unix_now();
+    parent.deadline_unix_seconds = parent.issued_unix_seconds + wall;
+    parent
+}
+
+fn runner_in(dir: &std::path::Path, parent: &ResearchIntentV1, host: Host) -> DriverStudyAttempts {
+    let mut now = unix_now();
+    DriverStudyAttempts::new(
+        File::open(dir).unwrap(),
+        parent.clone(),
+        Box::new(host),
+        Box::new(move || {
+            now += 1;
+            now
+        }),
+        Box::new(|| Ok(())),
+        Box::new(|_| std::path::PathBuf::from("/nonexistent")),
+        Box::new(|study| Ok(inputs_for(study))),
+    )
+}
+
+fn production(host: Host) -> (tempfile::TempDir, DriverStudyAttempts, ResearchIntentV1) {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let parent = slot_parent();
+    let runner = runner_in(root.path(), &parent, host);
+    (root, runner, parent)
+}
+
+#[test]
+fn an_executed_slot_is_g6_evidence_that_assembly_and_the_final_join_accept_and_a_foreign_claim_is_not()
+ {
+    use crate::autotune::research::fault_matrix::{
+        AttemptRef, EVIDENCE_DIR, FaultCase, FaultMatrixReceipt, Mode, Outcome, Roots,
+        assembly::assemble_from_campaign,
+        campaign_join_verified,
+        dedicated_slots::{Settled, SlotProgress, proof::slot_study, settle_pending},
+    };
+    let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let parent = slot_parent();
+    let dir = root.path().join(&parent.digest().unwrap()[..16]);
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let campaign = File::open(&dir).unwrap();
+    crate::autotune::research::report_store::write_new(
+        &campaign,
+        "intent.json",
+        &serde_json::to_vec(&parent).unwrap(),
+    )
+    .unwrap();
+    let mut runner = runner_in(&dir, &parent, running_host(Some(target())));
+    let mut progress = SlotProgress::default();
+    let settled = (0..500)
+        .map(|_| {
+            settle_pending(&campaign, parent.uid, &parent, &mut runner, &mut progress).unwrap()
+        })
+        .find(|settled| *settled != Settled::Pending);
+    assert_eq!(settled, Some(Settled::Terminal));
+
+    // Assembly finds the slot's own probe and holds it to the same join as a study's: the obligation is executed by it.
+    let binary = crate::autotune::research::deploy_receipt::own_binary_sha256().unwrap();
+    assert!(!assemble_from_campaign(root.path(), &dir, &binary, unix_now()).unwrap());
+    let outcomes: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("fault-obligation-outcomes.json")).unwrap())
+            .unwrap();
+    let obligation = outcomes["obligations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["case_id"] == CANCELLATION)
+        .unwrap();
+    assert_eq!(obligation["outcome"], "executed", "{outcomes}");
+
+    // The final verifier repeats the join from the receipt's own evidence, resolving the slot's derived study to its tree.
+    let launch = dir
+        .join("dedicated-slots")
+        .join(format!("{CANCELLATION}.launch"));
+    let probe: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(launch.join("fault-probe-launch-cancellation.json")).unwrap(),
+    )
+    .unwrap();
+    let bytes = serde_json::to_vec_pretty(&probe).unwrap();
+    let digest = stutter_core::hash::sha256_hex(&bytes);
+    assert_eq!(obligation["evidence_sha256"], digest.as_str());
+    std::fs::create_dir(root.path().join(EVIDENCE_DIR)).unwrap();
+    std::fs::write(
+        root.path()
+            .join(EVIDENCE_DIR)
+            .join(format!("{digest}.json")),
+        &bytes,
+    )
+    .unwrap();
+    let planned = &probe["detail"]["planned"];
+    let mut receipt = FaultMatrixReceipt {
+        schema: 2,
+        binary_sha256: binary,
+        campaign: None,
+        captured_unix: 0,
+        cases: vec![FaultCase {
+            class: CANCELLATION.into(),
+            mode: Mode::Physical,
+            outcome: Outcome::Passed,
+            evidence_sha256: digest,
+            observed_unix: 0,
+            attempt: Some(AttemptRef {
+                funnel_study_sha256: slot_study(&parent, CANCELLATION)
+                    .unwrap()
+                    .child_study_sha256
+                    .unwrap(),
+                slot_index: planned["slot_index"].as_u64(),
+                attempt: planned["try"].as_u64(),
+                launch_request_sha256: probe["detail"]["launch_request_sha256"]
+                    .as_str()
+                    .map(str::to_owned),
+            }),
+        }],
+    };
+    let roots = Roots {
+        receipt: root.path(),
+        original: root.path(),
+    };
+    assert_eq!(campaign_join_verified(&receipt, roots, &parent), Ok(()));
+    receipt.cases[0]
+        .attempt
+        .as_mut()
+        .unwrap()
+        .funnel_study_sha256 = "c".repeat(64);
+    assert_eq!(
+        campaign_join_verified(&receipt, roots, &parent),
+        Err("FaultEvidenceNotFromTheCampaign")
+    );
+}
+
+#[test]
+fn the_funnels_composition_runs_the_cancellation_slot_and_replay_joins_its_own_launch_tree() {
+    use crate::autotune::research::fault_matrix::dedicated_slots::{
+        Settled, SlotProgress, read_record, replay, settle_pending,
+    };
+    let (root, mut runner, parent) = production(running_host(Some(target())));
+    let campaign = File::open(root.path()).unwrap();
+    let uid = parent.uid;
+    let mut progress = SlotProgress::default();
+    let settled = (0..500)
+        .map(|_| settle_pending(&campaign, uid, &parent, &mut runner, &mut progress).unwrap())
+        .find(|settled| *settled != Settled::Pending);
+    assert_eq!(settled, Some(Settled::Terminal));
+    let record = read_record(&campaign, uid, CANCELLATION).unwrap().unwrap();
+    assert_eq!(record.outcome, "executed", "{record:?}");
+    assert!(record.spent.evidence_bytes > 0);
+    // The same process verifies at once: the slot's journal is released and its sources bear the record out.
+    assert_eq!(replay(&campaign, uid, &parent), None);
+
+    let slots = root.path().join("dedicated-slots");
+    let launch = slots.join(format!("{CANCELLATION}.launch"));
+    let tamper = |path: std::path::PathBuf, bytes: &[u8], expected: &str| {
+        let original = std::fs::read(&path).ok();
+        std::fs::write(&path, bytes).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(
+            replay(&campaign, uid, &parent),
+            Some(format!("{expected}:{CANCELLATION}")),
+            "{}",
+            path.display()
+        );
+        match original {
+            Some(original) => std::fs::write(&path, original).unwrap(),
+            None => std::fs::remove_file(&path).unwrap(),
+        }
+        assert_eq!(replay(&campaign, uid, &parent), None);
+    };
+    let mut understated = record.clone();
+    understated.spent.evidence_bytes = 1;
+    tamper(
+        slots.join(format!("{CANCELLATION}.json")),
+        &serde_json::to_vec(&understated).unwrap(),
+        "DedicatedSlotSpendUnderstated",
+    );
+    let mut quicker = record.clone();
+    quicker.spent.active_seconds = 0;
+    quicker.spent.settlement_seconds = 0;
+    tamper(
+        slots.join(format!("{CANCELLATION}.json")),
+        &serde_json::to_vec(&quicker).unwrap(),
+        "DedicatedSlotSpendUnderstated",
+    );
+    let mut cancellation: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(launch.join("cancellation.json")).unwrap()).unwrap();
+    cancellation["pid"] = 1.into();
+    tamper(
+        launch.join("cancellation.json"),
+        &serde_json::to_vec(&cancellation).unwrap(),
+        "DedicatedSlotEvidenceUnbound",
+    );
+    let mut foreign = parent.clone();
+    foreign.build_id += 1;
+    tamper(
+        launch.join("intent.json"),
+        &serde_json::to_vec(&foreign).unwrap(),
+        "DedicatedSlotIntentForeign",
+    );
+    tamper(launch.join("extra"), b"x", "DedicatedSlotLaunchUnexpected");
+    // The scientific cap never charges the slots' bytes; the slots' own reservation does.
+    let studies = root.path().join("studies");
+    std::fs::create_dir(&studies).unwrap();
+    std::fs::set_permissions(&studies, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let spent = crate::autotune::research::campaign_budget::spent(
+        &File::open(&studies).unwrap(),
+        uid,
+        u64::from(parent.max_active_seconds),
+    )
+    .unwrap();
+    assert_eq!(spent.evidence_bytes, 0);
+}
+
+#[test]
+fn a_campaign_cancelled_mid_slot_settles_it_through_its_driver_records_it_and_starts_nothing_more()
+{
+    use crate::autotune::research::fault_matrix::dedicated_slots::{
+        Settled, SlotProgress, read_record, replay, settle_pending,
+    };
+    // The game is never attested, so the slot is still running when the campaign is cancelled.
+    let (root, mut runner, parent) = production(running_host(None));
+    let campaign = File::open(root.path()).unwrap();
+    let uid = parent.uid;
+    let mut progress = SlotProgress::default();
+    for _ in 0..5 {
+        assert_eq!(
+            settle_pending(&campaign, uid, &parent, &mut runner, &mut progress).unwrap(),
+            Settled::Pending
+        );
+    }
+    assert!(runner.slot_running(), "a running slot is not quiescent");
+    assert_eq!(runner.abort_slot(), Ok(true));
+    assert!(!runner.slot_running());
+    // The settled slot's own record, then nothing else may start in the closed phase.
+    assert_eq!(
+        settle_pending(&campaign, uid, &parent, &mut runner, &mut progress).unwrap(),
+        Settled::Terminal
+    );
+    let record = read_record(&campaign, uid, CANCELLATION).unwrap().unwrap();
+    assert_eq!(
+        (record.outcome.as_str(), record.code.as_str()),
+        ("failed", "DedicatedSlotCancelled")
+    );
+    assert_eq!(runner.blocked(CANCELLATION), Some("Cancelled"));
+    assert_eq!(replay(&campaign, uid, &parent), None);
+
+    // A stop the host cannot prove keeps the slot and its ownership.
+    let mut host = running_host(None);
+    host.abort_fails = true;
+    let (root, mut runner, parent) = production(host);
+    let campaign = File::open(root.path()).unwrap();
+    let mut progress = SlotProgress::default();
+    for _ in 0..5 {
+        settle_pending(&campaign, uid, &parent, &mut runner, &mut progress).unwrap();
+    }
+    assert_eq!(runner.abort_slot(), Err("SettlementUnproven"));
+    assert!(runner.slot_running());
+}
+
 #[test]
 fn a_slot_whose_records_already_exist_is_never_run_again() {
     let (root, mut runner, _, _) = attempts(running_host(Some(target())));

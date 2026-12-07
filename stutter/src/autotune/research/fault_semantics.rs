@@ -60,6 +60,7 @@ pub(in crate::autotune::research) fn reconstructed(
             planned_binding(class, detail)
                 && detail["event"] == "LaunchUnresolvedRelaunchRefused"
                 && detail["refusal_code"] == "UnsafeToResume"
+                && detail["journal_sealed_before"].is_u64()
                 && detail["observed_unix_ns"]
                     .as_u64()
                     .is_some_and(|time| time > 0)
@@ -377,6 +378,7 @@ pub(crate) fn passing_detail(class: &str) -> Value {
             json!({ "planned": planned(class),
                 "event": "LaunchUnresolvedRelaunchRefused",
                 "refusal_code": "UnsafeToResume",
+                "journal_sealed_before": 0u64,
                 "observed_unix_ns": 1_000u64,
                 "launch_request_sha256": "e".repeat(64) })
         }
