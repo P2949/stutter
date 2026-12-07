@@ -328,18 +328,6 @@ impl Driver {
         }
     }
 
-    /// Cancel, naming the game process the caller attested as it asked (the dedicated cancellation slot). The driver's own
-    /// fault record of the settled cancellation then names it, so a replay joins the slot's receipt to the driver's account.
-    pub(crate) fn cancel_attested(
-        &mut self,
-        target: crate::autotune::research::action_child::ChildTarget,
-    ) {
-        if self.cancel_asked.is_none() {
-            self.cancel_target = Some(target);
-        }
-        self.cancel();
-    }
-
     pub(crate) fn last_tick_seconds(&self) -> Option<u64> {
         self.last_tick_seconds
     }
