@@ -1456,3 +1456,10 @@ Operational consequence, checked against the host: neither `/etc/stutter/autotun
   Each code has its unblock condition registered.
 
 Tests use the fixture host and prove the orchestration only, never a physical pass. A physical run needs an eligible commissioning, which the unacknowledged GPU incident currently prevents.
+
+§5 CP-LONG scene provider, read-only investigation (2026-12-07). `scene_witness::installed/provider` are still `None`. The plan asks for an actual safe, independent provider and forbids simulated scene or containment expansion, so the host was checked for one:
+- The stock Cyberpunk 2077 installation (build 26161058) writes no scene, quest or loading log. `bin/x64/Cyberpunk2077.exe-*.txt` are 31-byte crash-registration stubs.
+- No script-extension framework is installed (no `red4ext`, no `r6/scripts`, no `bin/x64/plugins`). Installing one would edit the game's files and change its integrity identity, which this queue may not do.
+- Screen capture of the seat, or reading the game's memory, would not be an independent, safe witness under the plan's constraints.
+
+There is therefore no provider to implement. `BlockedNoComparableLongWorkUnit` is preserved and the focus-interruption slot stays `BlockedNoIsolatedLongSessionProvider`. The question returns only with a provider the game itself exposes after native commissioning. Saves and private Steam data were not read.
