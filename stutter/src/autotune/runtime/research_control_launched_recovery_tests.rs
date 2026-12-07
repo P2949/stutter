@@ -188,6 +188,25 @@ fn a_restarted_coordinator_retires_only_a_settled_interrupted_attempt_and_blocks
         &sealed[0].outcome,
         crate::autotune::research::AttemptOutcome::Failed { code } if code == "InterruptedBeforeDispatch"
     ));
+    drop(journal);
+
+    // Audit 34 section 2: if the launched campaign's attempt evidence goes missing, the empty journal left behind is not
+    // "nothing started". Its own lease shows a launch, so retirement refuses rather than settle on an absence.
+    let study_dir = study.path().join(&digest[..16]);
+    for sub in ["journal", "dispatch"] {
+        std::fs::remove_dir_all(study_dir.join(sub)).unwrap();
+        std::fs::create_dir(study_dir.join(sub)).unwrap();
+        std::fs::set_permissions(study_dir.join(sub), std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+    }
+    let mut retiring = restart(witnesses(true));
+    let recovered = retiring.prepare_recovery(104).map(|job| job.run());
+    if let Some(result) = recovered {
+        retiring.finish_recovery(result);
+    }
+    retiring.set_retire_token_witness(Some(Box::new(|| Ok(0))));
+    let refused = send(&mut retiring, ResearchRequest::Retire {}, 105);
+    assert!(refused.contains("CampaignHoldsResources"), "{refused}");
 }
 
 mod funnel_campaign {

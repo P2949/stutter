@@ -287,7 +287,13 @@ impl Driver {
                 "elapsed_seconds": elapsed_seconds,
                 "elapsed_ns": elapsed_ns,
                 "asked_unix_ns": asked_unix,
-                "settled_unix_ns": settled_unix_ns
+                "settled_unix_ns": settled_unix_ns,
+                "target": self.cancel_target.filter(|_| class == "launch_cancellation_bounded").map(
+                    |target| serde_json::json!({
+                        "pid": target.pid.as_u32(),
+                        "start_ticks": target.start_ticks,
+                    })
+                )
             }),
         );
     }

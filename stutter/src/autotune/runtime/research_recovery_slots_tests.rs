@@ -145,10 +145,9 @@ fn a_dedicated_slot_interrupted_by_a_crash_is_settled_by_recovery_and_then_accou
     .unwrap();
     drop(runner);
 
-    // Retirement's population includes the slot's own try, beside any study's.
-    let (tries, journaled) = super::super::retire_witness::started_tries(&campaign, uid).unwrap();
-    assert!(journaled);
-    assert_eq!(tries.len(), 1, "the slot's started try is counted");
+    // Retirement's population is the reserved slots reconciled with their records: a slot that started and has no terminal
+    // record is unsettled, so retirement refuses until recovery has settled and recorded it (Audit 34 section 3D).
+    assert!(super::super::retire_witness::started_tries(&campaign, uid).is_err());
 
     // Mid-slot the campaign cannot verify; a process tree that is not provably settled keeps it unsettled.
     assert_eq!(
@@ -178,7 +177,122 @@ fn a_dedicated_slot_interrupted_by_a_crash_is_settled_by_recovery_and_then_accou
     );
     assert!(read_started(&campaign, uid, CASE).unwrap().is_some());
     assert_eq!(replay(&campaign, uid, &parent), None);
-    // Recovery is idempotent: the terminal record is kept, never rewritten.
+    // Recorded, its own try is in retirement's population, beside any study's.
+    let (tries, journaled) = super::super::retire_witness::started_tries(&campaign, uid).unwrap();
+    assert!(journaled);
+    assert_eq!(tries.len(), 1, "the slot's started try is counted");
+    // Recovery is idempotent: the terminal record is kept, never rewritten. Its sealed try is re-proven by the witnesses
+    // all the same, so a recorded slot whose process tree is no longer provably settled refuses.
     assert!(recover(witnesses(true)).unwrap());
     assert_eq!(read_record(&campaign, uid, CASE).unwrap().unwrap(), record);
+    assert!(recover(witnesses(false)).is_err());
+}
+
+/// Audit 34 §3D: the started record is durable before the launch tree exists. A crash in between leaves a started slot with no
+/// tree, or with a partial tree of empty directories: provably nothing launched, so recovery records it interrupted before
+/// launch (never runs it again), and replay and retirement accept it. A tree without its started record, or a partial tree that
+/// holds anything, stays fenced.
+#[test]
+fn a_slot_interrupted_before_its_launch_tree_could_launch_is_recorded_and_contradictions_stay_fenced()
+ {
+    use crate::autotune::research::fault_matrix::dedicated_slots::{SlotState, population};
+    let private = |path: &std::path::Path| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    for partial in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        private(root.path());
+        let campaign = File::open(root.path()).unwrap();
+        let parent = parent();
+        let uid = parent.uid;
+        let intent_path = root.path().join("intent.json");
+        std::fs::write(&intent_path, serde_json::to_vec(&parent).unwrap()).unwrap();
+        std::fs::set_permissions(&intent_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        // The started record, as settle_pending writes it before the backend's first poll, with a backend that never ran.
+        let mut progress = SlotProgress::default();
+        struct StopsAtStart;
+        impl crate::autotune::research::fault_matrix::dedicated_slots::SlotBackend for StopsAtStart {
+            fn blocked(&mut self, _: &str) -> Option<&'static str> {
+                None
+            }
+            fn poll(
+                &mut self,
+                _: &str,
+                _: crate::autotune::research::fault_matrix::dedicated_slots::SlotBudget,
+                _: &mut dyn FnMut() -> anyhow::Result<()>,
+            ) -> anyhow::Result<crate::autotune::research::fault_matrix::dedicated_slots::SlotPoll>
+            {
+                anyhow::bail!("the process died here")
+            }
+        }
+        assert!(
+            settle_pending(
+                &campaign,
+                uid,
+                &parent,
+                &mut StopsAtStart,
+                &mut progress,
+                &mut || { Ok(()) }
+            )
+            .is_err()
+        );
+        assert!(read_started(&campaign, uid, CASE).unwrap().is_some());
+        let launch = root
+            .path()
+            .join("dedicated-slots")
+            .join(format!("{CASE}.launch"));
+        if partial {
+            for dir in [
+                launch.clone(),
+                launch.join("journal"),
+                launch.join("dispatch"),
+            ] {
+                std::fs::create_dir(&dir).unwrap();
+                private(&dir);
+            }
+        }
+        assert!(matches!(
+            population(&campaign, uid, &parent).unwrap()[0].1,
+            SlotState::Prelaunch { .. }
+        ));
+        // Unsettled until recovery records it.
+        assert!(super::super::retire_witness::started_tries(&campaign, uid).is_err());
+        assert!(
+            crate::autotune::runtime::research_recovery::slots::recover_slots(
+                &campaign,
+                uid,
+                &parent,
+                &witnesses(false),
+                true,
+                unix_now(),
+            )
+            .is_ok(),
+            "nothing launched, so no witness is asked"
+        );
+        let record = read_record(&campaign, uid, CASE).unwrap().unwrap();
+        assert_eq!(
+            (record.outcome.as_str(), record.code.as_str()),
+            ("failed", "DedicatedSlotInterruptedBeforeLaunch")
+        );
+        assert_eq!(replay(&campaign, uid, &parent), None);
+        let (tries, _) = super::super::retire_witness::started_tries(&campaign, uid).unwrap();
+        assert!(tries.is_empty());
+        if partial {
+            // A partial tree that holds anything is not provably prelaunch.
+            std::fs::write(launch.join("journal").join("0000.started"), b"{}").unwrap();
+            assert!(population(&campaign, uid, &parent).is_err());
+        }
+    }
+    // A launch tree with no started record is contradictory: fenced, never settled or rerun.
+    let root = tempfile::tempdir().unwrap();
+    private(root.path());
+    let campaign = File::open(root.path()).unwrap();
+    let parent = parent();
+    let slots = root.path().join("dedicated-slots");
+    let launch = slots.join(format!("{CASE}.launch"));
+    for dir in [&slots, &launch] {
+        std::fs::create_dir(dir).unwrap();
+        private(dir);
+    }
+    assert!(population(&campaign, parent.uid, &parent).is_err());
 }

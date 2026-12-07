@@ -6,12 +6,7 @@
 use std::{fs::File, os::fd::AsFd};
 
 use super::ResearchCoordinator;
-use crate::autotune::research::{
-    lease_inspect::historical::{StartedTry, started_population},
-    recovery_gather::{Witnesses, gather},
-    recovery_plan::AttemptState,
-    user_launcher::launch_unit_name,
-};
+use crate::autotune::research::lease_inspect::historical::{StartedTry, started_population};
 
 /// Every started try of the campaign (Audit 32 section 3), by the same reconciliation a historical settlement uses: for the flat
 /// study and each child study, the journal reopened for recovery names the started tries, and the dispatch root must hold exactly
@@ -42,20 +37,30 @@ pub(super) fn started_tries(campaign: &File, uid: u32) -> anyhow::Result<(Vec<St
             anyhow::ensure!(units.len() <= 4_096, "too many studies to verify");
         }
     }
-    // Each dedicated slot that launched has its own journal and dispatch under its launch tree, re-proven like a study's.
+    // Each dedicated slot that launched has its own journal and dispatch under its launch tree, re-proven like a study's. The
+    // slots are the reserved population reconciled with their records (Audit 34 section 3D): one that started and has no
+    // terminal record is not settled, whatever trees exist.
     if open(
         campaign,
         crate::autotune::research::fault_matrix::dedicated_slots::DIR,
     )?
     .is_some()
     {
+        use crate::autotune::research::fault_matrix::dedicated_slots::{SlotState, population};
         let parent: crate::autotune::research::ResearchIntentV1 = serde_json::from_slice(
             &crate::autotune::research::report_store::read_private(campaign, "intent.json", uid)?,
         )?;
-        let slots = crate::autotune::research::fault_matrix::dedicated_slots::proof::launched(
-            campaign, uid, &parent,
-        )?;
-        units.extend(slots.into_iter().map(|(_, launch, _)| launch));
+        for (case, state) in population(campaign, uid, &parent)? {
+            match state {
+                SlotState::NotStarted | SlotState::Recorded { launch: None } => {}
+                SlotState::Recorded {
+                    launch: Some((launch, _)),
+                } => units.push(launch),
+                SlotState::Prelaunch { .. } | SlotState::Interrupted { .. } => {
+                    anyhow::bail!("the dedicated slot {case} started and was never settled")
+                }
+            }
+        }
     }
     let (mut found, mut journaled) = (Vec::new(), false);
     for unit in units {
@@ -149,14 +154,12 @@ impl ResearchCoordinator {
             return self.lease_never_launched();
         };
         let uid = crate::syscall::geteuid();
-        let (attempts, journaled) = started_tries(&campaign, uid)?;
+        let (attempts, _journaled) = started_tries(&campaign, uid)?;
         if attempts.is_empty() {
-            // An empty population is only authoritative from a journal; without one, only the lease can say nothing started.
-            return if journaled {
-                Ok(())
-            } else {
-                self.lease_never_launched()
-            };
+            // An empty population is "nothing started" only if the lease's own chain says no launch was ever begun (Audit 34
+            // section 2): a launch begins after its try is journalled, so a lease that launched with no try found is missing
+            // its evidence, however many empty journals remain.
+            return self.lease_never_launched();
         }
         let factory = self.recovery_factory.as_ref().ok_or_else(|| {
             anyhow::anyhow!("no witnesses are configured to settle a launched campaign")
@@ -167,32 +170,9 @@ impl ResearchCoordinator {
             ..
         } in attempts
         {
-            let mut witnesses = factory(&context.intent)?;
-            let unit = launch_unit_name(
-                &context.intent.digest()?,
-                context.slot.index,
-                context.slot.attempt,
+            super::super::research_recovery::slots::prove_try_settled(
+                &attempt, &context, uid, factory,
             )?;
-            let observed = gather(
-                &attempt,
-                uid,
-                AttemptState::StartedUnsealed,
-                true,
-                &unit,
-                Witnesses {
-                    unit_state: &mut *witnesses.unit_state,
-                    unit_invocation: &mut *witnesses.unit_invocation,
-                    process_tree_settled: &mut || {
-                        (witnesses.process_tree_settled)(&attempt, &context)
-                    },
-                    outstanding_worker_tokens: &mut *witnesses.outstanding_worker_tokens,
-                    transactions_restored: &mut *witnesses.transactions_restored,
-                },
-            )?;
-            anyhow::ensure!(
-                observed.settled_for_completion(),
-                "an attempt's launch, claim, process tree or worker is not settled"
-            );
             if let Some(study) = self.study_dir.as_deref() {
                 for tool in &context.intent.tools {
                     anyhow::ensure!(

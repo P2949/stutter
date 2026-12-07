@@ -83,7 +83,7 @@ pub(crate) fn slot_study(parent: &ResearchIntentV1, case: &str) -> Option<Resear
     slot_intent(parent, case, budget_of(slot)).ok()
 }
 
-fn open_launch(campaign: &File, case_id: &str) -> anyhow::Result<Option<File>> {
+pub(super) fn open_launch(campaign: &File, case_id: &str) -> anyhow::Result<Option<File>> {
     let slots = match crate::syscall::openat_dir_nofollow(campaign.as_fd(), DIR) {
         Ok(dir) => File::from(dir),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -96,7 +96,7 @@ fn open_launch(campaign: &File, case_id: &str) -> anyhow::Result<Option<File>> {
     }
 }
 
-fn names_of(dir: &File) -> anyhow::Result<Vec<String>> {
+pub(super) fn names_of(dir: &File) -> anyhow::Result<Vec<String>> {
     let mut names = Vec::new();
     for entry in std::fs::read_dir(format!(
         "/proc/self/fd/{}",
@@ -154,6 +154,70 @@ pub(crate) fn launched(
     Ok(found)
 }
 
+/// Whether an executed slot's receipt says what its driver's own sources say (Audit 34 section 3E), not only what its digests
+/// bind: its journal sealed exactly one try, cancelled, and holds no other; the driver's probe of that cancellation names that
+/// try and its launch request, the same attested process (pid and start ticks), and a measured settlement no longer than the
+/// receipt's; and the sealed report is the slot's one sealed attempt. A receipt whose digests were recomputed over a different
+/// process or outcome is contradicted here.
+fn joined_to_the_driver(
+    launch: &File,
+    uid: u32,
+    intent: &ResearchIntentV1,
+    receipt: &serde_json::Value,
+    probe: &serde_json::Value,
+    report: &[u8],
+) -> anyhow::Result<bool> {
+    use crate::autotune::research::{AttemptOutcome, ResearchJournal, driver::build_schedule};
+    let journal = File::from(crate::syscall::openat_dir_nofollow(
+        launch.as_fd(),
+        "journal",
+    )?);
+    let (journal, adopted) =
+        ResearchJournal::open_for_recovery(journal.into(), uid, build_schedule(intent)?)?;
+    let records = journal.verify()?;
+    let [record] = records.as_slice() else {
+        return Ok(false);
+    };
+    if adopted.is_some()
+        || !matches!(&record.outcome, AttemptOutcome::Failed { code } if code == "Cancelled")
+    {
+        return Ok(false);
+    }
+    let slot = &record.slot;
+    let attempt = File::from(crate::syscall::openat_dir_nofollow(
+        File::from(crate::syscall::openat_dir_nofollow(
+            launch.as_fd(),
+            "dispatch",
+        )?)
+        .as_fd(),
+        &slot.dir_name(),
+    )?);
+    let request = read_private(&attempt, "launch-requested", uid)?;
+    let planned = &probe["planned"];
+    let target = &probe["target"];
+    let report: crate::autotune::research::report::ResearchReportV1 =
+        serde_json::from_slice(report)?;
+    Ok(planned["slot_index"] == slot.index
+        && planned["try"] == slot.attempt
+        && planned["context_sha256"] == slot.context_sha256.as_str()
+        && probe["code"] == "Cancelled"
+        && probe["settled"] == true
+        && probe["launch_request_sha256"] == stutter_core::hash::sha256_hex(&request).as_str()
+        && target["pid"].as_u64().is_some_and(|pid| pid > 1)
+        && target["pid"] == receipt["pid"]
+        && target["start_ticks"]
+            .as_u64()
+            .is_some_and(|ticks| ticks > 0)
+        && target["start_ticks"] == receipt["start_ticks"]
+        && probe["elapsed_seconds"]
+            .as_u64()
+            .zip(receipt["settle_seconds"].as_u64())
+            .is_some_and(|(measured, claimed)| measured <= claimed.saturating_add(1))
+        && report.attempts_sealed == 1
+        && report.attempts_completed == 0
+        && report.intent_sha256 == intent.digest()?)
+}
+
 /// The first thing the slot's own sources contradict in its terminal record, or `None` when they bear it out.
 pub(super) fn launch_problem(
     campaign: &File,
@@ -175,6 +239,25 @@ pub(super) fn launch_problem(
     };
     if record.outcome == "blocked" {
         return problem("DedicatedSlotStartUnbound");
+    }
+    if record.code == "DedicatedSlotInterruptedBeforeLaunch" {
+        // Recovery found only the empty directories created before the slot's intent (Audit 34 section 3D): that, charged in
+        // full, is all such a tree may be.
+        let mut prelaunch = record.outcome == "failed";
+        for name in names_of(&launch)? {
+            prelaunch &= ["journal", "dispatch", "evidence"].contains(&name.as_str())
+                && names_of(&File::from(crate::syscall::openat_dir_nofollow(
+                    launch.as_fd(),
+                    &name,
+                )?))?
+                .is_empty();
+        }
+        return if prelaunch && record.spent.evidence_bytes >= campaign_budget::tree_bytes(&launch)?
+        {
+            Ok(None)
+        } else {
+            problem("DedicatedSlotPrelaunchContradicted")
+        };
     }
     if names_of(&launch)?
         .iter()
@@ -231,6 +314,16 @@ pub(super) fn launch_problem(
         serde_json::from_slice(&read_private(&launch, LAUNCH_CANCELLATION_FILE, uid)?)?;
     if !bound || probe["outcome"] != "passed" {
         return problem("DedicatedSlotEvidenceUnbound");
+    }
+    if !joined_to_the_driver(
+        &launch,
+        uid,
+        &intent,
+        &cancellation,
+        &probe["detail"],
+        &report,
+    )? {
+        return problem("DedicatedSlotEvidenceContradicted");
     }
     // Its own times: started no earlier than its durable started record, cancelled within its reservation, settled within
     // the bound, and never charged less than that.

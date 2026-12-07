@@ -108,6 +108,8 @@ pub struct Driver {
     /// When the cancellation was asked, so a cancelled launch can be shown to have settled within its bound.
     cancel_asked: Option<std::time::Instant>,
     cancel_asked_unix_ns: Option<u64>,
+    /// The game process a caller attested when it asked the cancellation (the dedicated slot), for the driver's own record.
+    cancel_target: Option<crate::autotune::research::action_child::ChildTarget>,
     /// When a desktop interruption was first reported for the attempt in flight, for the focus-interruption record.
     interrupt_asked: Option<std::time::Instant>,
     interrupt_asked_unix_ns: Option<u64>,
@@ -200,6 +202,7 @@ impl Driver {
             cancel: false,
             cancel_asked: None,
             cancel_asked_unix_ns: None,
+            cancel_target: None,
             interrupt_asked: None,
             interrupt_asked_unix_ns: None,
             pending_abort: None,
@@ -323,6 +326,18 @@ impl Driver {
             self.cancel_asked = Some(std::time::Instant::now());
             self.cancel_asked_unix_ns = unix_time_ns_now();
         }
+    }
+
+    /// Cancel, naming the game process the caller attested as it asked (the dedicated cancellation slot). The driver's own
+    /// fault record of the settled cancellation then names it, so a replay joins the slot's receipt to the driver's account.
+    pub(crate) fn cancel_attested(
+        &mut self,
+        target: crate::autotune::research::action_child::ChildTarget,
+    ) {
+        if self.cancel_asked.is_none() {
+            self.cancel_target = Some(target);
+        }
+        self.cancel();
     }
 
     pub(crate) fn last_tick_seconds(&self) -> Option<u64> {

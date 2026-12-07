@@ -162,7 +162,10 @@ impl DriverStudyAttempts {
             // Cancel the moment the native game is attested; past the reservation, cancel without it.
             let attested = self.host.game_process();
             if attested.is_some() || now.saturating_sub(slot.started) >= budget.active_seconds {
-                slot.driver.cancel();
+                match attested {
+                    Some(target) => slot.driver.cancel_attested(target),
+                    None => slot.driver.cancel(),
+                }
                 slot.cancelled = Some((now, attested));
             }
         }

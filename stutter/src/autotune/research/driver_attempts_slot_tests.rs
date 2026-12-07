@@ -348,6 +348,32 @@ fn the_funnels_composition_runs_the_cancellation_slot_and_replay_joins_its_own_l
         &serde_json::to_vec(&cancellation).unwrap(),
         "DedicatedSlotEvidenceUnbound",
     );
+    // Audit 34 §3E: the same contradiction with every digest recomputed (the receipt and the terminal record naming it) is
+    // refused on what the driver's own sources say, not on changed bytes.
+    let receipt_path = launch.join("cancellation.json");
+    let record_path = slots.join(format!("{CANCELLATION}.json"));
+    let (original_receipt, original_record) = (
+        std::fs::read(&receipt_path).unwrap(),
+        std::fs::read(&record_path).unwrap(),
+    );
+    for (key, value) in [("pid", 4343), ("start_ticks", 8)] {
+        let mut forged: serde_json::Value = serde_json::from_slice(&original_receipt).unwrap();
+        forged[key] = value.into();
+        let forged = serde_json::to_vec(&forged).unwrap();
+        let mut rebound = record.clone();
+        rebound.evidence_sha256 = Some(stutter_core::hash::sha256_hex(&forged));
+        std::fs::write(&receipt_path, &forged).unwrap();
+        std::fs::write(&record_path, serde_json::to_vec(&rebound).unwrap()).unwrap();
+        let found = replay(&campaign, uid, &parent);
+        std::fs::write(&receipt_path, &original_receipt).unwrap();
+        std::fs::write(&record_path, &original_record).unwrap();
+        assert_eq!(
+            found,
+            Some(format!("DedicatedSlotEvidenceContradicted:{CANCELLATION}")),
+            "{key}"
+        );
+    }
+    assert_eq!(replay(&campaign, uid, &parent), None);
     let mut foreign = parent.clone();
     foreign.build_id += 1;
     tamper(
