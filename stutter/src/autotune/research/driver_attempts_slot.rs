@@ -42,6 +42,9 @@ pub(super) struct Running {
     started: u64,
     /// When the cancellation was asked, and the process attested then (`None`: the budget ran out first).
     cancelled: Option<(u64, Option<ChildTarget>)>,
+    /// The launch tree outgrew the reserved bytes (or could not be measured) before the cancellation: the reservation is
+    /// enforced while the slot runs, not only found on replay (Audit 34 P1.4).
+    over_reservation: bool,
 }
 
 impl DriverStudyAttempts {
@@ -74,6 +77,7 @@ impl DriverStudyAttempts {
             driver,
             started: (self.clock)(),
             cancelled: None,
+            over_reservation: false,
         })));
         Ok(())
     }
@@ -161,7 +165,14 @@ impl DriverStudyAttempts {
         if slot.cancelled.is_none() {
             // Cancel the moment the native game is attested; past the reservation, cancel without it.
             let attested = self.host.game_process();
-            if attested.is_some() || now.saturating_sub(slot.started) >= budget.active_seconds {
+            // Past the reserved bytes (or a tree that cannot be measured), cancel at once as for time.
+            slot.over_reservation = launch_bytes(&self.campaign, case).map_or(true, |bytes| {
+                bytes.is_some_and(|bytes| bytes > budget.evidence_bytes)
+            });
+            if attested.is_some()
+                || slot.over_reservation
+                || now.saturating_sub(slot.started) >= budget.active_seconds
+            {
                 match attested {
                     Some(target) => slot.driver.cancel_attested(target),
                     None => slot.driver.cancel(),
@@ -177,7 +188,7 @@ impl DriverStudyAttempts {
             }
             Step::Halted(_) => Err("HealthHaltDuringCancellation"),
             Step::Cancelled => match slot.cancelled {
-                Some((asked, Some(target))) => {
+                Some((asked, Some(target))) if !slot.over_reservation => {
                     let sha256 = seal_cancellation(&self.campaign, slot, now, asked, target)?;
                     if now.saturating_sub(asked) <= CANCEL_BOUND_SECONDS {
                         Ok(sha256)
@@ -192,9 +203,15 @@ impl DriverStudyAttempts {
             }
         };
         // Terminal: release the slot's driver (and its journal lock) before charging what its own files show.
-        let (started, cancelled) = (slot.started, slot.cancelled);
+        let (started, cancelled, over) = (slot.started, slot.cancelled, slot.over_reservation);
         self.slot = None;
         let spent = self.charged(case, budget, started, cancelled, now);
+        // A slot that outgrew its reserved bytes is never an executed cancellation, whatever its driver sealed.
+        let executed = if over || spent.evidence_bytes > budget.evidence_bytes {
+            Err("DedicatedSlotReservationExceeded")
+        } else {
+            executed
+        };
         let run = match executed {
             Ok(evidence_sha256) => SlotRun::Executed {
                 evidence_sha256,

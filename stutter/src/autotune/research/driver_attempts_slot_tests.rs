@@ -96,6 +96,50 @@ fn a_launch_never_attested_is_cancelled_at_its_reservation_and_fails_truthfully(
     );
 }
 
+/// Audit 34 P1.4: the reserved bytes are enforced while the slot runs, not only found on replay. A launch tree that outgrows them
+/// is cancelled through its driver at once, is never sealed as an executed cancellation, and is charged what it measured.
+#[test]
+fn a_slot_that_outgrows_its_reserved_bytes_is_cancelled_while_running_and_never_executed() {
+    let tiny = SlotBudget {
+        evidence_bytes: 1,
+        ..BUDGET
+    };
+    let (root, mut runner, _, _) = attempts(running_host(Some(target())));
+    let _ = std::fs::create_dir(root.path().join("dedicated-slots"));
+    let run = (0..500)
+        .find_map(|_| {
+            match SlotBackend::poll(&mut runner, CANCELLATION, tiny, &mut || Ok(())).unwrap() {
+                SlotPoll::Finished(run) => Some(run),
+                _ => None,
+            }
+        })
+        .expect("the slot finished");
+    let SlotRun::Failed {
+        code: "DedicatedSlotReservationExceeded",
+        spent,
+    } = run
+    else {
+        panic!("not refused for its reservation: {run:?}");
+    };
+    assert!(
+        spent.evidence_bytes > tiny.evidence_bytes,
+        "charged what it measured"
+    );
+    assert!(
+        !root
+            .path()
+            .join("dedicated-slots")
+            .join(format!("{CANCELLATION}.launch"))
+            .join("cancellation.json")
+            .exists(),
+        "no executed cancellation is sealed"
+    );
+    assert!(
+        !runner.slot_running(),
+        "the driver settled and released the slot"
+    );
+}
+
 #[test]
 fn an_unproven_stop_keeps_the_ownership_and_other_cases_and_a_health_halt_are_blocked() {
     let mut host = running_host(Some(target()));
