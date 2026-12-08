@@ -96,6 +96,8 @@ pub struct AutotuneRuntime {
     /// What the resident controller sees of the game during research attempts (absent: nothing kept).
     research_telemetry: Option<crate::autotune::research::telemetry_observer::SharedTelemetry>,
     research_resident: Option<crate::autotune::research::resident_observer::SharedResident>,
+    /// The running campaign's study-owned capture root, read for frames in place of `frame_capture_root` while it is set.
+    research_capture_root: Option<std::path::PathBuf>,
     controller: OnlineAutotuneController,
     latest_focus: Option<AutotuneObservationFocus>,
     target_state: RuntimeTargetState,

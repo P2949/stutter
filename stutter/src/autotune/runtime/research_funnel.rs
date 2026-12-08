@@ -205,6 +205,22 @@ fn worker_tokens(
     })
 }
 
+/// The study-owned root a declared managed capture writes under: the runtime reads the bound game's frames from there through
+/// its ordinary frame source (Audit 37 section 3). Without a declaration there is nothing to read.
+pub(in crate::autotune::runtime) fn declared_capture_root(
+    study_dir: &std::path::Path,
+    intent: &ResearchIntentV1,
+) -> anyhow::Result<Option<std::path::PathBuf>> {
+    intent
+        .instrumentation
+        .map(|_| {
+            crate::autotune::research::managed_capture::study_capture_root(
+                &crate::autotune::research::session_host::compat_root(study_dir),
+            )
+        })
+        .transpose()
+}
+
 pub(in crate::autotune::runtime) fn build(
     study_dir: &std::path::Path,
     worker_socket: Option<&std::path::Path>,
@@ -284,7 +300,8 @@ pub(in crate::autotune::runtime) fn build(
             .or_else(|| crate::autotune::research::feature_proof::unwitnessable(study))
             .or_else(|| screened(study))
         });
-    Ok(FunnelDriver::new(
+    let capture_root = declared_capture_root(study_dir, intent)?;
+    let driver = FunnelDriver::new(
         campaign,
         intent,
         Box::new(RefreshingProfiles::new(Box::new({
@@ -300,7 +317,11 @@ pub(in crate::autotune::runtime) fn build(
     .with_telemetry(telemetry)
     .with_resident(resident)
     .with_monitor_switch(monitor)
-    .with_action_gate(gate))
+    .with_action_gate(gate);
+    Ok(match capture_root {
+        Some(root) => driver.with_capture_root(root),
+        None => driver,
+    })
 }
 
 /// The funnel builder the resident session installs: `None` (the flat schedule) unless the

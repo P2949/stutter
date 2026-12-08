@@ -212,6 +212,9 @@ pub struct FunnelDriver {
     monitor: Option<super::monitor_switch::SharedMonitorSwitch>,
     /// The resident runtime's observed windows of each attempt, shared with it (absent: none kept).
     resident: Option<super::resident_observer::SharedResident>,
+    /// The study-owned root the declared managed capture writes under, which the resident runtime reads frames from
+    /// (absent: the intent declares no instrumentation).
+    capture_root: Option<std::path::PathBuf>,
     /// The dedicated obligation slots a version 2 plan reserved, run once after the scientific studies are decided.
     slots: DedicatedSlots,
 }
@@ -247,6 +250,7 @@ impl FunnelDriver {
             telemetry: None,
             monitor: None,
             resident: None,
+            capture_root: None,
             slots: DedicatedSlots {
                 campaign: campaign.try_clone()?,
                 intent: intent.clone(),
@@ -294,6 +298,16 @@ impl FunnelDriver {
 
     pub fn resident(&self) -> Option<super::resident_observer::SharedResident> {
         self.resident.clone()
+    }
+
+    /// Share the study-owned capture root the declared managed capture writes under (Audit 37 section 3).
+    pub fn with_capture_root(mut self, root: std::path::PathBuf) -> Self {
+        self.capture_root = Some(root);
+        self
+    }
+
+    pub fn capture_root(&self) -> Option<std::path::PathBuf> {
+        self.capture_root.clone()
     }
 
     /// The controller journal archive the attempts hand to each action study (tests only).

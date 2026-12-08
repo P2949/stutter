@@ -74,6 +74,19 @@ impl AutotuneRuntime {
         self.research_resident = resident;
     }
 
+    /// Install (or remove) the running campaign's study-owned capture root. While it is set, frames are discovered there in
+    /// place of the configured root; a change of root retires the current source, so frames found under one root never
+    /// pass as the other's.
+    pub fn set_research_capture_root(&mut self, root: Option<std::path::PathBuf>) {
+        if root == self.research_capture_root {
+            return;
+        }
+        self.research_capture_root = root;
+        self.retire_frame_source();
+        // The new root is looked at on the next tick, not after the old root's discovery interval.
+        self.last_frame_discovery = None;
+    }
+
     /// Report an interval event the runtime just handled: the records it carried and the events its sources
     /// dropped. Reading only; the observer counts what concerns the attested game process.
     pub(super) fn observe_research_intervals(

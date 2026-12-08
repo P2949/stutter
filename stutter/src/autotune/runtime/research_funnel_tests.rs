@@ -487,3 +487,33 @@ fn waiting_window_cancel_deadline_and_pause_preserve_profile_ownership() {
         assert!(!s.coordinator.owns_action_slot());
     }
 }
+
+/// Only an intent that declares managed capture shares a capture root, and it is the study's own (Audit 37 section 3).
+#[test]
+fn only_a_declared_capture_shares_the_study_capture_root() {
+    let (mut intent, _) = fixture();
+    let study = std::path::Path::new("/studies/s1");
+    assert_eq!(
+        crate::autotune::runtime::research_control::funnel::declared_capture_root(study, &intent)
+            .unwrap(),
+        None
+    );
+    intent.instrumentation = Some(
+        crate::autotune::research::managed_capture::InstrumentationContractV1 {
+            version: 1,
+            producer: crate::autotune::research::managed_capture::CaptureProducer::MangoHudFrameLog,
+        },
+    );
+    let root =
+        crate::autotune::runtime::research_control::funnel::declared_capture_root(study, &intent)
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        root,
+        crate::autotune::research::managed_capture::study_capture_root(
+            &crate::autotune::research::session_host::compat_root(study)
+        )
+        .unwrap()
+    );
+    assert!(root.starts_with(study));
+}

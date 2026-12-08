@@ -344,6 +344,14 @@ impl ResearchCoordinator {
             .and_then(FunnelDriver::resident)
     }
 
+    /// The running campaign's study-owned capture root, when its intent declares managed capture.
+    pub(in crate::autotune::runtime) fn capture_root(&self) -> Option<std::path::PathBuf> {
+        self.driver
+            .as_ref()
+            .and_then(|state| state.funnel.as_ref())
+            .and_then(FunnelDriver::capture_root)
+    }
+
     pub(in crate::autotune::runtime) fn monitor_switch(
         &self,
     ) -> Option<crate::autotune::research::monitor_switch::SharedMonitorSwitch> {

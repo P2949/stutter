@@ -58,15 +58,20 @@ pub(super) fn launch_matches_target(
 }
 
 impl AutotuneRuntime {
-    /// Finds, polls and retires the managed frame source. A no-op without a configured root.
+    /// The root frames are discovered under: a running campaign's declared study capture root, else the configured one.
+    fn frame_root(&self) -> Option<std::path::PathBuf> {
+        self.research_capture_root.clone().or_else(|| {
+            self.config
+                .daemon_config
+                .autotune
+                .frame_capture_root
+                .clone()
+        })
+    }
+
+    /// Finds, polls and retires the managed frame source. A no-op without a root.
     pub(super) fn poll_frame_source(&mut self, identity: Option<&WorkloadIdentity>) {
-        let Some(root) = self
-            .config
-            .daemon_config
-            .autotune
-            .frame_capture_root
-            .clone()
-        else {
+        let Some(root) = self.frame_root() else {
             return;
         };
         let proc_root = Path::new("/proc");
@@ -240,11 +245,7 @@ impl AutotuneRuntime {
 impl AutotuneRuntime {
     /// Whether frame capture is configured at all; without it nothing here runs.
     pub(super) fn frame_capture_enabled(&self) -> bool {
-        self.config
-            .daemon_config
-            .autotune
-            .frame_capture_root
-            .is_some()
+        self.frame_root().is_some()
     }
 
     /// Retires a source that does not belong to the target *as it is now*. A focus change, a
@@ -260,6 +261,11 @@ impl AutotuneRuntime {
         if belongs {
             return;
         }
+        self.retire_frame_source();
+    }
+
+    /// Ends the current source and its attestation (a later source is a new generation when discovered).
+    pub(super) fn retire_frame_source(&mut self) {
         self.managed_source = None;
         self.frame_source = None;
         self.frame_clock = crate::telemetry::frame_clock::FrameClock::default();

@@ -30,6 +30,7 @@ impl AutotuneRuntime {
             research_action_gate: None,
             research_telemetry: None,
             research_resident: None,
+            research_capture_root: None,
             target_state: RuntimeTargetState::new(config.tree_pid()),
             kpi_collector,
             kpi_observation,

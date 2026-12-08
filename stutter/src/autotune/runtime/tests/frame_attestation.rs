@@ -313,3 +313,47 @@ fn a_bracketed_gpu_read_carries_its_origin_on_the_monitor_clock_and_an_unbracket
     assert!(stated.uncertainty_ns >= 3_000_000 && stated.uncertainty_ns <= 4_194_304);
     assert!(origins[1].is_none() && origins[2].is_none());
 }
+
+/// A campaign whose frozen intent declares managed capture shares its study-owned capture root with the runtime; the bound game's
+/// frames are discovered there through the ordinary frame source, with no configured root (Audit 37 section 3). Removing the root
+/// retires the source at once.
+#[test]
+fn a_declared_study_capture_root_is_where_the_bound_game_is_discovered() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use crate::autotune::research::managed_capture::{
+        CaptureProducer, InstrumentationContractV1, bind_process, prepare, study_capture_root,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let compat = dir.path().join("study/compatdata");
+    std::fs::create_dir_all(&compat).unwrap();
+    let contract = InstrumentationContractV1 {
+        version: 1,
+        producer: CaptureProducer::MangoHudFrameLog,
+    };
+    let uid = crate::syscall::geteuid();
+    let (capture, _) = prepare(&contract, &compat, uid).unwrap();
+    let pid = std::process::id();
+    let ticks = live_process(Path::new("/proc"), pid).unwrap().start_ticks;
+    let boot_id = crate::telemetry::identity::read_boot_id().unwrap();
+    bind_process(&capture, uid, &boot_id, pid, ticks).unwrap();
+
+    let mut runtime = runtime();
+    assert!(!runtime.frame_capture_enabled());
+    runtime.set_research_capture_root(Some(study_capture_root(&compat).unwrap()));
+    assert!(runtime.frame_capture_enabled());
+    runtime.poll_frame_source(Some(&identity(pid, Some(ticks))));
+    let source = runtime
+        .managed_source
+        .as_ref()
+        .expect("the bound capture is discovered");
+    assert_eq!(source.launch().dir, capture.dir);
+    assert_eq!(source.launch().record.start_ticks, ticks);
+    assert!(runtime.frame_source.is_some());
+
+    runtime.set_research_capture_root(None);
+    assert!(runtime.managed_source.is_none());
+    assert!(runtime.frame_source.is_none());
+    assert!(!runtime.frame_capture_enabled());
+}

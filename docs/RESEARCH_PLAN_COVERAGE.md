@@ -1638,9 +1638,20 @@ Remaining blockers for commissioning:
 - Settlement is `ManagedCaptureProducerAbsent` or `ManagedCaptureUnauthenticated` otherwise.
 - The report requires each native capture contract to equal the intent's.
 
-Not done:
-- Resident ingestion of the study capture is not wired.
-- Physical qualification needs a game run, so it waits on the GPU acknowledgement.
+§3c Resident ingestion of the managed capture:
+- When the frozen intent declares instrumentation, the funnel shares the study-owned capture root (`declared_capture_root`) and the coordinator installs it in the runtime.
+- While that root is set, the runtime's ordinary frame source discovers launches there in place of `frame_capture_root`. That means:
+  - the same `LaunchRecord` verification (boot, user, live pid and start ticks);
+  - the same target match;
+  - the confined MangoHud tail;
+  - the clock-anchored origin into the resident observer.
+- A change of root retires the current source at once.
+- Regressions:
+  - `a_declared_study_capture_root_is_where_the_bound_game_is_discovered`;
+  - `only_a_declared_capture_shares_the_study_capture_root`.
+- An intent without a declaration is unchanged.
+
+Not done: physical qualification needs a game run, so it waits on the GPU acknowledgement. Observer overhead is measured separately, in that run.
 
 §6 GPU incident: still unacknowledged. A private review receipt (0600, study directory) records:
 - the original fault evidence;

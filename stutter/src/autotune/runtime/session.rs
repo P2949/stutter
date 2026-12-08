@@ -392,6 +392,7 @@ fn install_research_observers(
     runtime.set_research_action_gate(coordinator.action_gate());
     runtime.set_research_telemetry(coordinator.telemetry());
     runtime.set_research_resident(coordinator.resident());
+    runtime.set_research_capture_root(coordinator.capture_root());
 }
 
 /// The host facts a research admission needs, collected every 30 seconds off the event loop.
