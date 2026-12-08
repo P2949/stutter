@@ -286,12 +286,28 @@ pub fn collect_campaign_facts(
     if steam_client.branch != "publicbeta" || steam_client.process.is_none() {
         return Err(HostFactsError::new("BlockedSteamClientIdentity"));
     }
-    if !steam_client
+    if let Some(process) = steam_client
         .process
         .as_ref()
-        .is_some_and(|process| process.logged_in)
+        .filter(|process| !process.logged_in)
     {
-        return Err(HostFactsError::new("BlockedSteamLogin"));
+        // Not signed in by either the webhelper's hint or the client's own session: say which (Audit 36 section 7), so a client
+        // still starting or one whose record cannot be bound is never reported as needing a sign-in.
+        let login = steamapps
+            .parent()
+            .map_or(super::proton::SteamLogin::Unknown, |root| {
+                super::proton::observe_steam_login(
+                    Path::new("/proc"),
+                    root,
+                    uid,
+                    process.steam_start_ticks,
+                    steam_client.steamrt64_build_id,
+                )
+            });
+        return Err(HostFactsError::new(match login {
+            super::proton::SteamLogin::Authenticated { .. } => "BlockedSteamLoginUnknown",
+            other => other.blocker(),
+        }));
     }
     if tools.len() < 2 {
         return Err(HostFactsError::new("BlockedProtonSources"));

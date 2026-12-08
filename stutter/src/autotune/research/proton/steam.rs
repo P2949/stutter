@@ -90,14 +90,17 @@ fn read_steam_appmanifest(
     let target = number("targetbuildid");
     let download = (number("bytestodownload"), number("bytesdownloaded"));
     let stage = (number("bytestostage"), number("bytesstaged"));
-    let update = if target.is_some_and(|value| value != 0)
+    // Steam leaves `TargetBuildID` at the installed build once an update completes: only a different nonzero target is one still
+    // pending (Audit 36 section 7.3).
+    let pending_target = target.is_some_and(|value| value != 0 && value != build_id);
+    let update = if pending_target
         || state_flags.is_some_and(|flags| flags & 2 != 0)
         || matches!(download, (Some(total), Some(done)) if total != done)
         || matches!(stage, (Some(total), Some(done)) if total != done)
     {
         SteamUpdateStatus::Updating
     } else if state_flags == Some(4)
-        && target.is_some_and(|value| value == 0)
+        && target.is_some_and(|value| value == 0 || value == build_id)
         && matches!(download, (Some(total), Some(done)) if total == done)
         && matches!(stage, (Some(total), Some(done)) if total == done)
     {
@@ -211,8 +214,8 @@ pub(super) fn inspect_valve_stable(
         )),
         1 => {
             let (mut candidate, update) = installed.remove(0);
-            if update != SteamUpdateStatus::NoPendingUpdateIndicated {
-                candidate.eligibility = ProtonEligibility::Blocked(ProtonBlockReason::Updating);
+            if let Some(reason) = update_block(update) {
+                candidate.eligibility = ProtonEligibility::Blocked(reason);
             }
             Ok(candidate)
         }
@@ -271,8 +274,8 @@ fn inspect_experimental(steamapps: &Path, owner_uid: u32) -> anyhow::Result<Prot
                 provenance: &provenance,
                 app_manifest_sha256: Some(&manifest.sha256),
             })?;
-            if manifest.update_status != SteamUpdateStatus::NoPendingUpdateIndicated {
-                candidate.eligibility = ProtonEligibility::Blocked(ProtonBlockReason::Updating);
+            if let Some(reason) = update_block(manifest.update_status) {
+                candidate.eligibility = ProtonEligibility::Blocked(reason);
             }
             candidate
         } else {
@@ -322,6 +325,16 @@ pub(super) fn merge_valve_candidates(
                 path: None,
             })
         }
+    }
+}
+
+/// Why a Valve tool whose manifest is not settled is not eligible: a positive sign of an update is `Updating`, and a state that
+/// is neither that nor settled is `UpdateStateUnknown`, never reported as an update (Audit 36 section 7.3).
+fn update_block(status: SteamUpdateStatus) -> Option<ProtonBlockReason> {
+    match status {
+        SteamUpdateStatus::NoPendingUpdateIndicated => None,
+        SteamUpdateStatus::Updating => Some(ProtonBlockReason::Updating),
+        SteamUpdateStatus::Unknown => Some(ProtonBlockReason::UpdateStateUnknown),
     }
 }
 

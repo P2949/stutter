@@ -1540,3 +1540,20 @@ Deployment finding: the host-facts refresh never resumed after retirement. The s
 §7.3 clock domain: `origins_bound` places only `Monotonic` origins, because the anchor relates the monitor's `CLOCK_MONOTONIC` and the descriptor carries no measured conversion from another clock. `Boottime` and `Unknown` stamps are refused even on the right anchor (negative tests). The only production producers (`frame_source.rs`) state `Monotonic`.
 
 §8 managed frame source: the typed blocker stands. `stutter game-run --mangohud` is a wrapper process around Steam's `%command%` that sets `MANGOHUD=1` and `MANGOHUD_CONFIG`, tied to its own capture lifecycle. The research path launches through the compatibility-tool dispatcher, which execs the real entry point under the frozen arm environment. Composing the two would either add a second launcher in the research path or inject an undeclared Vulkan layer into every arm's frozen environment; neither is safe. Observation for review: `MANGOHUD*` is not among the dispatcher's controlled prefixes, so a user launch option could carry it into an arm undeclared. That is left unchanged here; a change would need its own authorization because it could refuse the user's existing launches.
+
+## Audit 36 (2026-12-08)
+
+§7.1/7.2 Steam sign-in (found on this host): `BlockedSteamLogin` was a false blocker. The webhelper's `-steamid=` is fixed when it starts. This host's client restores its saved session about two seconds later: the connection log shows the logon response `'OK'` and `[Logged On]` at 02:14:10, against a webhelper started at 02:14:08 with `-steamid=0`. The hint therefore never becomes nonzero, before or after a client restart.
+
+`proton/steam_login.rs` now reads the client's own current connection-log session. That session must begin with the running client's exact version, no earlier than the running client process (from `btime` and its start ticks). The log is owner-checked, bounded and unchanged while read. The session yields one of four states:
+- `Authenticated{account}`: exactly one accepted account, and logged on;
+- `Unauthenticated`: a refused logon, or a settled logged-off state;
+- `Starting`: no settled state within 120 s of the process start;
+- `Unknown`: unbindable, another version, two accounts, a missing account, or logged on without a response.
+
+Only `Authenticated` admits. `logged_in` is the webhelper hint or an authenticated session. Host facts name `BlockedSteamLogin`, `BlockedSteamStarting` or `BlockedSteamLoginUnknown`. Entitlement uses the hint's account, or else the session's account; the rest of the entitlement check is unchanged. An earlier client's session, even one left logged on, never signs in the running one. Live test (`the_live_client_sign_in_is_observed`): `logged_in=true state=Ready`. No Steam restart, credential entry or private auth file was touched.
+
+§7.3 Valve update state:
+- Valve tools now report `UpdateStateUnknown` distinctly from `Updating`.
+- The completion predicate wrongly treated `TargetBuildID` equal to the installed `buildid` as a pending update. This host's Proton 11.0 (app 4628710: `StateFlags 4`, downloads and staging complete, target 26870980 = buildid 26870980) was reported "updating" for that reason. Only a different nonzero target is now pending.
+- Proton Experimental (app 1493710: `StateFlags 6`, target 27190708) genuinely is updating and stays `Updating`. No manifest was edited and no update was triggered.

@@ -13,6 +13,7 @@ use super::{ProtonSource, ResearchTool, SteamUpdateStatus};
 mod custom;
 mod steam;
 mod steam_client;
+mod steam_login;
 mod tool;
 
 #[cfg(test)]
@@ -24,6 +25,7 @@ use steam::{inspect_valve_stable, merge_valve_candidates};
 use steam_client::stable_proton_version;
 #[cfg(test)]
 use steam_client::{inspect_steam_process, steam_webhelper_binding};
+pub(crate) use steam_login::{SteamLogin, observe_steam_login};
 use tool::{digest_ok, valid_steam_branch};
 #[cfg(test)]
 use tool::{validate_toolmanifests, version_line};
@@ -43,6 +45,8 @@ const STEAM_RUNTIME_APP_ID: &str = "4183110";
 pub enum ProtonBlockReason {
     NotInstalled,
     Updating,
+    /// The tool's manifest is neither settled nor positively updating.
+    UpdateStateUnknown,
     AmbiguousStableBuild,
     AmbiguousInstallations,
     UnsupportedCpuIsa,

@@ -65,12 +65,12 @@ pub fn inspect(
         inventory
             .as_ref()
             .and_then(|inventory| inventory.steam_client.as_ref())
-            .and_then(|client| client.process.as_ref()),
+            .filter(|client| client.process.is_some()),
     ) {
-        (Some(steam_root), Some(process)) => super::entitlement::authenticated_account_has_played(
+        (Some(steam_root), Some(client)) => super::entitlement::authenticated_account_has_played(
             Path::new("/proc"),
             steam_root,
-            process,
+            client,
             intent.app_id,
         ),
         _ => false,

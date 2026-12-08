@@ -7,6 +7,8 @@
 
 use std::path::Path;
 
+use super::proton::SteamClientIdentity;
+#[cfg(test)]
 use super::proton::SteamProcessIdentity;
 
 /// Offset between a 64-bit SteamID of the public universe and its 32-bit account id.
@@ -153,17 +155,34 @@ fn account_has_played(localconfig: &[u8], app_id: u32) -> anyhow::Result<bool> {
 pub fn authenticated_account_has_played(
     proc_root: &Path,
     steam_root: &Path,
-    process: &SteamProcessIdentity,
+    client: &SteamClientIdentity,
     app_id: u32,
 ) -> bool {
     let check = || -> anyhow::Result<bool> {
+        let process = client
+            .process
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("no running client"))?;
         anyhow::ensure!(process.logged_in, "client is not signed in");
         let cmdline = std::fs::read(
             proc_root
                 .join(process.webhelper_pid.to_string())
                 .join("cmdline"),
         )?;
-        let Some(account) = authenticated_account(&cmdline, process.steam_pid) else {
+        // The webhelper's account hint, or else the account the client's own current session signed in (Audit 36 section 7).
+        let account = authenticated_account(&cmdline, process.steam_pid).or_else(|| {
+            match super::proton::observe_steam_login(
+                proc_root,
+                steam_root,
+                crate::syscall::geteuid(),
+                process.steam_start_ticks,
+                client.steamrt64_build_id,
+            ) {
+                super::proton::SteamLogin::Authenticated { account } => Some(account),
+                _ => None,
+            }
+        });
+        let Some(account) = account else {
             return Ok(false);
         };
         let path = steam_root
@@ -263,16 +282,24 @@ mod tests {
             webhelper_start_ticks: 2,
             logged_in: true,
         };
+        let client = |process: &SteamProcessIdentity| SteamClientIdentity {
+            branch: "publicbeta".into(),
+            steamrt64_build_id: 1_796_257_707,
+            steamrt64_manifest_sha256: "a".repeat(64),
+            installed_index_sha256: "b".repeat(64),
+            identity_sha256: "c".repeat(64),
+            process: Some(process.clone()),
+        };
         assert!(authenticated_account_has_played(
             &proc_root,
             &steam_root,
-            &process,
+            &client(&process),
             1_091_500
         ));
         assert!(!authenticated_account_has_played(
             &proc_root,
             &steam_root,
-            &process,
+            &client(&process),
             7
         ));
         // Another account's record is never consulted.
@@ -284,7 +311,7 @@ mod tests {
         assert!(!authenticated_account_has_played(
             &proc_root,
             &steam_root,
-            &process,
+            &client(&process),
             1_091_500
         ));
         let signed_out = SteamProcessIdentity {
@@ -294,7 +321,75 @@ mod tests {
         assert!(!authenticated_account_has_played(
             &proc_root,
             &steam_root,
-            &signed_out,
+            &client(&signed_out),
+            1_091_500
+        ));
+    }
+
+    /// Audit 36 section 7: a client that restored its session after its webhelper started carries `-steamid=0`; the account
+    /// its own current connection-log session signed in is the one consulted, and only while that session binds.
+    #[test]
+    fn a_restored_session_names_the_account_when_the_webhelper_hint_is_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let (proc_root, steam_root) = (dir.path().join("proc"), dir.path().join("steam"));
+        std::fs::create_dir_all(proc_root.join("11")).unwrap();
+        std::fs::write(proc_root.join("11/cmdline"), cmdline("0", "10")).unwrap();
+        // The client process started at the epoch's 1000th second (btime 1000, one tick).
+        std::fs::write(proc_root.join("stat"), "btime 1000\n").unwrap();
+        let config_dir = steam_root.join("userdata/77/config");
+        std::fs::create_dir_all(&config_dir).unwrap();
+        std::fs::write(config_dir.join("localconfig.vdf"), CONFIG).unwrap();
+        std::fs::create_dir_all(steam_root.join("logs")).unwrap();
+        let log = steam_root.join("logs/connection_log.txt");
+        let session = "[2026-12-08 02:14:10] Client version: 1796257707\n\
+            [2026-12-08 02:14:10] [Logging On, 4, 7] [U:1:77] RecvMsgClientLogOnResponse() : [U:1:77] 'OK'\n\
+            [2026-12-08 02:14:10] [Logged On, 4, 7] [U:1:77] RecvMsgClientLogOnResponse() : processing complete\n";
+        std::fs::write(&log, session).unwrap();
+        let process = SteamProcessIdentity {
+            steam_pid: 10,
+            steam_start_ticks: 1,
+            webhelper_pid: 11,
+            webhelper_start_ticks: 2,
+            logged_in: true,
+        };
+        let client = SteamClientIdentity {
+            branch: "publicbeta".into(),
+            steamrt64_build_id: 1_796_257_707,
+            steamrt64_manifest_sha256: "a".repeat(64),
+            installed_index_sha256: "b".repeat(64),
+            identity_sha256: "c".repeat(64),
+            process: Some(process),
+        };
+        assert!(authenticated_account_has_played(
+            &proc_root,
+            &steam_root,
+            &client,
+            1_091_500
+        ));
+        // Another client build's session names no account.
+        let other = SteamClientIdentity {
+            steamrt64_build_id: 1,
+            ..client.clone()
+        };
+        assert!(!authenticated_account_has_played(
+            &proc_root,
+            &steam_root,
+            &other,
+            1_091_500
+        ));
+        // A logged-off session names none either.
+        std::fs::write(
+            &log,
+            session.replace(
+                "[Logged On, 4, 7] [U:1:77] RecvMsg",
+                "[Logged Off, 0, 0] [U:1:77] RecvMsg",
+            ),
+        )
+        .unwrap();
+        assert!(!authenticated_account_has_played(
+            &proc_root,
+            &steam_root,
+            &client,
             1_091_500
         ));
     }

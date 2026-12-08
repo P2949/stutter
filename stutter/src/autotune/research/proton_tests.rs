@@ -346,6 +346,38 @@ fn stable_inventory_scans_manifests_and_reports_absent_exact_updating_or_ambiguo
         ProtonEligibility::Blocked(ProtonBlockReason::Updating)
     );
 
+    // Audit 36 section 7.3: Steam leaves TargetBuildID at the installed build once an update completes; only another nonzero
+    // target is pending, and a manifest that is neither settled nor updating is unknown, never reported as updating.
+    for (target, flags, expected) in [
+        ("42", 4, ProtonEligibility::Eligible),
+        (
+            "43",
+            4,
+            ProtonEligibility::Blocked(ProtonBlockReason::Updating),
+        ),
+        (
+            "0",
+            1028,
+            ProtonEligibility::Blocked(ProtonBlockReason::UpdateStateUnknown),
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let steamapps = dir.path().join("steamapps");
+        std::fs::create_dir(&steamapps).unwrap();
+        install_steam_proton(&steamapps, 102, "Proton 10.0", "Proton 10.0", "10.0", flags);
+        let manifest = steamapps.join("appmanifest_102.acf");
+        let text = std::fs::read_to_string(&manifest).unwrap().replace(
+            "\"TargetBuildID\" \"0\"",
+            &format!("\"TargetBuildID\" \"{target}\""),
+        );
+        std::fs::write(&manifest, text).unwrap();
+        assert_eq!(
+            inspect_valve_stable(&steamapps, uid).unwrap().eligibility,
+            expected,
+            "target {target}, flags {flags}"
+        );
+    }
+
     let multiple = tempfile::tempdir().unwrap();
     let steamapps = multiple.path().join("steamapps");
     std::fs::create_dir(&steamapps).unwrap();

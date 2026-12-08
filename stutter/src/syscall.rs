@@ -32,6 +32,32 @@ pub fn clock_ticks_per_second() -> u64 {
     }
 }
 
+/// The Unix time of a wall-clock time in the host's own time zone, or `None` when the fields do not name one.
+pub fn local_time_to_unix(
+    year: i32,
+    month: u32,
+    day: u32,
+    hour: u32,
+    minute: u32,
+    second: u32,
+) -> Option<i64> {
+    let valid =
+        (1970..=9999).contains(&year) && (1..=12).contains(&month) && (1..=31).contains(&day);
+    (valid && hour <= 23 && minute <= 59 && second <= 60).then_some(())?;
+    // SAFETY: `libc::tm` is plain old data; all-zero is a valid value for every field.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    tm.tm_year = year - 1900;
+    tm.tm_mon = month as i32 - 1;
+    tm.tm_mday = day as i32;
+    tm.tm_hour = hour as i32;
+    tm.tm_min = minute as i32;
+    tm.tm_sec = second as i32;
+    tm.tm_isdst = -1;
+    // SAFETY: mktime only reads and normalizes the valid `tm` it is given; it returns -1 on failure.
+    let value = unsafe { libc::mktime(&mut tm) };
+    (value != -1).then_some(value)
+}
+
 pub fn get_avphys_pages() -> Option<u64> {
     // SAFETY: _SC_AVPHYS_PAGES is a valid sysconf name and has no side effects.
     let value = unsafe { libc::sysconf(libc::_SC_AVPHYS_PAGES) };

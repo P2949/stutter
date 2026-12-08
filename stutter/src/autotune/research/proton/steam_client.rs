@@ -155,6 +155,19 @@ pub(super) fn inspect_steam_process(
             helper.start_ticks == helper_after.start_ticks,
             "Steam webhelper changed during identity read"
         );
+        // The webhelper's account hint is fixed when it starts; a client that restored its session afterwards is signed in by
+        // its own current connection-log session (Audit 36 section 7).
+        let logged_in = logged_in
+            || matches!(
+                super::observe_steam_login(
+                    proc_root,
+                    steam_root,
+                    owner_uid,
+                    steam.start_ticks,
+                    expected_build_id,
+                ),
+                super::SteamLogin::Authenticated { .. }
+            );
         matches.push(SteamProcessIdentity {
             steam_pid,
             steam_start_ticks: steam.start_ticks,
