@@ -121,37 +121,76 @@ pub(super) fn observe(
     if rest["Client version: ".len()..].trim().parse::<u64>().ok() != Some(build_id) {
         return SteamLogin::Unknown;
     }
-    let (mut accounts, mut refused, mut last) = (Vec::new(), false, None);
-    for (_, rest) in &lines[begin + 1..] {
+    // One pass over the session (Audit 37 section 1): every stamp must read, never run backwards and never lie in the future;
+    // an accepted logon response counts only within its connection epoch, which a logoff or a refused logon ends.
+    let (mut seen, mut current, mut refused, mut last, mut previous) =
+        (Vec::new(), None, false, None, at);
+    for (stamp, rest) in &lines[begin + 1..] {
+        let Some(when) = to_unix(stamp) else {
+            return SteamLogin::Unknown;
+        };
+        if when < previous || when > now.saturating_add(1) {
+            return SteamLogin::Unknown;
+        }
+        previous = when;
+        if let Some(found) = state(rest) {
+            if matches!(found, "Logged Off" | "Logging Off") {
+                current = None;
+            }
+            last = Some(found);
+        }
         if let Some((account, accepted)) = logon_response(rest) {
             match (account, accepted) {
                 (Some(account), true) => {
-                    if !accounts.contains(&account) {
-                        accounts.push(account);
+                    if !seen.contains(&account) {
+                        seen.push(account);
                     }
+                    current = Some(account);
                 }
                 (None, true) => return SteamLogin::Unknown,
-                (_, false) => refused = true,
+                (_, false) => {
+                    refused = true;
+                    current = None;
+                }
             }
         }
-        if let Some(found) = state(rest) {
-            last = Some(found);
-        }
     }
-    match (last, accounts.as_slice()) {
+    match (last, seen.as_slice(), current) {
         // Two accounts in one client session is not one sign-in.
-        (_, [_, _, ..]) => SteamLogin::Unknown,
-        // A refused attempt that a later accepted one followed is still a sign-in.
-        (Some("Logged On"), [account]) => SteamLogin::Authenticated { account: *account },
-        (Some("Logged On"), _) => SteamLogin::Unknown,
-        (Some("Logged Off" | "Logging Off"), _) if refused || !accounts.is_empty() => {
+        (_, [_, _, ..], _) => SteamLogin::Unknown,
+        // Logged on, and the logon this epoch accepted names the account. A refused attempt that a later accepted one followed
+        // is still a sign-in; an acceptance that a logoff or refusal superseded is not.
+        (Some("Logged On"), _, Some(account)) => SteamLogin::Authenticated { account },
+        (Some("Logged On"), _, None) => SteamLogin::Unknown,
+        (Some("Logged Off" | "Logging Off"), _, _) if refused || !seen.is_empty() => {
             SteamLogin::Unauthenticated
         }
-        (Some("Logged Off"), []) => match starting() {
+        (Some("Logged Off"), [], _) => match starting() {
             SteamLogin::Starting => SteamLogin::Starting,
             _ => SteamLogin::Unauthenticated,
         },
         _ => starting(),
+    }
+}
+
+/// The account a webhelper's `-steamid=` names: a 64-bit individual Steam ID, or nothing for zero or a malformed value.
+pub(crate) fn hint_account(steam_id64: u64) -> Option<u32> {
+    const STEAM_ID64_BASE: u64 = 76_561_197_960_265_728;
+    steam_id64
+        .checked_sub(STEAM_ID64_BASE)
+        .and_then(|account| u32::try_from(account).ok())
+        .filter(|account| *account != 0)
+}
+
+/// The one effective sign-in (Audit 37 section 1): the client's current session is the authority, and the webhelper's start-time
+/// hint only corroborates it. A hint never turns a logoff, a refusal, a start or an unknown session into a sign-in, and a hint
+/// that names a different account than the current session makes the sign-in unknown.
+pub(crate) fn effective_login(hint: Option<u32>, session: SteamLogin) -> SteamLogin {
+    match (hint, session) {
+        (Some(hinted), SteamLogin::Authenticated { account }) if hinted != account => {
+            SteamLogin::Unknown
+        }
+        (_, session) => session,
     }
 }
 

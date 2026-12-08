@@ -23,7 +23,11 @@ pub(super) fn stable_proton_version(name: &str) -> Option<&str> {
     .then_some(version)
 }
 
-pub(super) fn steam_webhelper_binding(bytes: &[u8]) -> anyhow::Result<Option<(u32, u64, bool)>> {
+/// The webhelper's client pid, build and account hint. The hint is fixed when the webhelper starts and only corroborates the
+/// client's current session (Audit 37 section 1).
+pub(super) fn steam_webhelper_binding(
+    bytes: &[u8],
+) -> anyhow::Result<Option<(u32, u64, Option<u32>)>> {
     anyhow::ensure!(
         bytes.len() <= MAX_PROC_CMDLINE,
         "Steam command line too large"
@@ -47,13 +51,17 @@ pub(super) fn steam_webhelper_binding(bytes: &[u8]) -> anyhow::Result<Option<(u3
         .iter()
         .find_map(|arg| arg.strip_prefix("-buildid="))
         .and_then(|value| value.parse::<u64>().ok());
-    let logged_in = args
-        .iter()
-        .find_map(|arg| arg.strip_prefix("-steamid="))
-        .and_then(|value| value.parse::<u64>().ok())
-        .is_some_and(|steam_id| steam_id != 0);
+    let mut hints = args.iter().filter_map(|arg| arg.strip_prefix("-steamid="));
+    // A repeated argument is ambiguous: it is no hint.
+    let hint = match (hints.next(), hints.next()) {
+        (Some(value), None) => value
+            .parse::<u64>()
+            .ok()
+            .and_then(super::steam_login::hint_account),
+        _ => None,
+    };
     match (steam_pid, build_id) {
-        (Some(pid), Some(build)) if pid != 0 && build != 0 => Ok(Some((pid, build, logged_in))),
+        (Some(pid), Some(build)) if pid != 0 && build != 0 => Ok(Some((pid, build, hint))),
         _ => Ok(None),
     }
 }
@@ -110,7 +118,7 @@ pub(super) fn inspect_steam_process(
         {
             continue;
         }
-        let Some((steam_pid, build_id, logged_in)) = steam_webhelper_binding(&cmdline)? else {
+        let Some((steam_pid, build_id, hint)) = steam_webhelper_binding(&cmdline)? else {
             continue;
         };
         anyhow::ensure!(
@@ -155,10 +163,11 @@ pub(super) fn inspect_steam_process(
             helper.start_ticks == helper_after.start_ticks,
             "Steam webhelper changed during identity read"
         );
-        // The webhelper's account hint is fixed when it starts; a client that restored its session afterwards is signed in by
-        // its own current connection-log session (Audit 36 section 7).
-        let logged_in = logged_in
-            || matches!(
+        // Signed in only by the client's own current session; the webhelper's start-time hint corroborates it and never
+        // overrides a logoff, a refusal, a start, an unknown session or another account (Audit 37 section 1).
+        let logged_in = matches!(
+            super::steam_login::effective_login(
+                hint,
                 super::observe_steam_login(
                     proc_root,
                     steam_root,
@@ -166,8 +175,9 @@ pub(super) fn inspect_steam_process(
                     steam.start_ticks,
                     expected_build_id,
                 ),
-                super::SteamLogin::Authenticated { .. }
-            );
+            ),
+            super::SteamLogin::Authenticated { .. }
+        );
         matches.push(SteamProcessIdentity {
             steam_pid,
             steam_start_ticks: steam.start_ticks,

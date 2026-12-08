@@ -159,6 +159,126 @@ fn ambiguous_or_malformed_sessions_are_unknown() {
     assert!(local_stamp("2026-12-08 02:14:10").is_some());
 }
 
+/// Audit 37 section 1: an acceptance counts only within its connection epoch.
+#[test]
+fn a_logoff_or_refusal_supersedes_an_earlier_acceptance() {
+    let logged_off = current(&format!(
+        "{SIGNED_IN}[2026-12-08 02:20:00] [Logged On, 4, 7] [U:1:42] LogOff()\n\
+         [2026-12-08 02:20:00] [Logged Off, 0, 0] [U:1:42] ConnectionDisconnected()\n"
+    ));
+    assert_eq!(
+        observe(&logged_off, BUILD, STARTED, STARTED + 600, utc),
+        SteamLogin::Unauthenticated
+    );
+    // An old acceptance, a logoff, then `Logged On` with no new logon response: no sign-in is inferred.
+    let no_new_response =
+        format!("{logged_off}[2026-12-08 02:21:00] [Logged On, 4, 7] [U:1:42] hello\n");
+    assert_eq!(
+        observe(&no_new_response, BUILD, STARTED, STARTED + 600, utc),
+        SteamLogin::Unknown
+    );
+    // A failed reauthentication supersedes the earlier acceptance even when the state line still says logged on.
+    let failed_reauth = current(&format!(
+        "{SIGNED_IN}[2026-12-08 02:20:00] [Logging On, 4, 7] [U:1:42] RecvMsgClientLogOnResponse() : [U:1:42] 'InvalidPassword'\n\
+         [2026-12-08 02:20:00] [Logged On, 4, 7] [U:1:42] hello\n"
+    ));
+    assert_eq!(
+        observe(&failed_reauth, BUILD, STARTED, STARTED + 600, utc),
+        SteamLogin::Unknown
+    );
+}
+
+/// Audit 37 section 1: a dropped connection that logs on again with a new acceptance is a sign-in.
+#[test]
+fn a_reconnect_with_a_fresh_acceptance_is_signed_in() {
+    let reconnected = current(&format!(
+        "{SIGNED_IN}[2026-12-08 02:20:00] [Logged Off, 0, 0] [U:1:42] ConnectionDisconnected() auto reconnecting\n\
+         [2026-12-08 02:20:05] [Connecting, 4, 7] [U:1:42] connecting\n\
+         [2026-12-08 02:20:06] [Logging On, 4, 7] [U:1:42] RecvMsgClientLogOnResponse() : [U:1:42] 'OK'\n\
+         [2026-12-08 02:20:06] [Logged On, 4, 7] [U:1:42] RecvMsgClientLogOnResponse() : processing complete\n"
+    ));
+    assert_eq!(
+        observe(&reconnected, BUILD, STARTED, STARTED + 900, utc),
+        SteamLogin::Authenticated { account: 42 }
+    );
+    // Still dropped: not signed in.
+    let dropped = current(&format!(
+        "{SIGNED_IN}[2026-12-08 02:20:00] [Logged Off, 0, 0] [U:1:42] ConnectionDisconnected() auto reconnecting\n"
+    ));
+    assert_eq!(
+        observe(&dropped, BUILD, STARTED, STARTED + 900, utc),
+        SteamLogin::Unauthenticated
+    );
+}
+
+/// Audit 37 section 1: contradictory temporal evidence is rejected, not reconstructed.
+#[test]
+fn reordered_unreadable_or_future_stamps_are_unknown() {
+    let reordered = current(&SIGNED_IN.replace(
+        "[2026-12-08 02:14:10] [Logged On",
+        "[2026-12-08 02:14:09] [Logged On",
+    ));
+    assert_eq!(
+        observe(&reordered, BUILD, STARTED, STARTED + 600, utc),
+        SteamLogin::Unknown
+    );
+    let malformed = current(&SIGNED_IN.replace(
+        "[2026-12-08 02:14:10] [Logged On",
+        "[2026-12-08 99:14:10] [Logged On",
+    ));
+    assert_eq!(
+        observe(&malformed, BUILD, STARTED, STARTED + 600, |stamp| {
+            utc(stamp).filter(|_| !stamp.contains(" 99:"))
+        }),
+        SteamLogin::Unknown
+    );
+    // A record stamped after this look is not evidence.
+    let future = current(&SIGNED_IN.replace(
+        "[2026-12-08 02:14:10] [Logged On",
+        "[2026-12-08 02:30:00] [Logged On",
+    ));
+    assert_eq!(
+        observe(&future, BUILD, STARTED, STARTED + 600, utc),
+        SteamLogin::Unknown
+    );
+}
+
+/// Audit 37 section 1: a rotated log that kept only the tail of the current session, or a replaced client process whose
+/// session has not begun, never yields the previous session's sign-in.
+#[test]
+fn rotation_and_process_replacement_never_carry_a_sign_in_over() {
+    assert_eq!(
+        observe(SIGNED_IN, BUILD, STARTED, STARTED + 600, utc),
+        SteamLogin::Unknown
+    );
+    // The client was replaced after the session began: the logged session belongs to the earlier process.
+    assert_eq!(
+        observe(&current(SIGNED_IN), BUILD, STARTED + 60, STARTED + 600, utc),
+        SteamLogin::Unknown
+    );
+}
+
+/// Audit 37 section 1: the webhelper hint corroborates and never overrides the current session.
+#[test]
+fn the_effective_sign_in_is_the_session_corroborated_by_the_hint() {
+    let signed_in = SteamLogin::Authenticated { account: 42 };
+    assert_eq!(effective_login(None, signed_in), signed_in);
+    assert_eq!(effective_login(Some(42), signed_in), signed_in);
+    assert_eq!(effective_login(Some(43), signed_in), SteamLogin::Unknown);
+    for session in [
+        SteamLogin::Unauthenticated,
+        SteamLogin::Starting,
+        SteamLogin::Unknown,
+    ] {
+        assert_eq!(effective_login(Some(42), session), session);
+        assert_eq!(effective_login(None, session), session);
+    }
+    assert_eq!(hint_account(76_561_197_960_265_770), Some(42));
+    assert_eq!(hint_account(0), None);
+    assert_eq!(hint_account(76_561_197_960_265_728), None);
+    assert_eq!(hint_account(987_654_321), None);
+}
+
 #[test]
 fn only_a_signed_in_client_is_ready() {
     assert_eq!(SteamLogin::Authenticated { account: 1 }.blocker(), "Ready");

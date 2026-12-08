@@ -231,15 +231,25 @@ fn steam_webhelper_identity_requires_its_parent_and_exact_build() {
     let command = b"./steamwebhelper\0-steampid=123\0-buildid=456\0-steamid=0\0";
     assert_eq!(
         steam_webhelper_binding(command).unwrap(),
-        Some((123, 456, false))
+        Some((123, 456, None))
     );
     assert_eq!(
         steam_webhelper_binding(
-            b"./steamwebhelper\0-steampid=123\0-buildid=456\0-steamid=987654321\0"
+            b"./steamwebhelper\0-steampid=123\0-buildid=456\0-steamid=76561197960265770\0"
         )
         .unwrap(),
-        Some((123, 456, true))
+        Some((123, 456, Some(42)))
     );
+    // A malformed or repeated hint is no hint; the binding itself still stands.
+    for command in [
+        &b"./steamwebhelper\0-steampid=123\0-buildid=456\0-steamid=987654321\0"[..],
+        b"./steamwebhelper\0-steampid=123\0-buildid=456\0-steamid=76561197960265770\0-steamid=76561197960265771\0",
+    ] {
+        assert_eq!(
+            steam_webhelper_binding(command).unwrap(),
+            Some((123, 456, None))
+        );
+    }
     assert_eq!(
         steam_webhelper_binding(b"./steamwebhelper\0-buildid=456\0-steamid=0\0").unwrap(),
         None
@@ -289,6 +299,7 @@ fn steam_process_identity_binds_exact_proc_start_times_and_build() {
     let process = inspect_steam_process(&proc_root, &steam_root, crate::syscall::geteuid(), 456)
         .unwrap()
         .unwrap();
+    // Audit 37 section 1: a nonzero webhelper hint with no current session to bind is no sign-in.
     assert_eq!(
         process,
         SteamProcessIdentity {
@@ -296,9 +307,49 @@ fn steam_process_identity_binds_exact_proc_start_times_and_build() {
             steam_start_ticks: 700,
             webhelper_pid: 200,
             webhelper_start_ticks: 800,
-            logged_in: true,
+            logged_in: false,
         }
     );
+    // The client's own current session signs it in; the hint (account 42) corroborates it.
+    std::fs::write(proc_root.join("stat"), "btime 1000\n").unwrap();
+    std::fs::create_dir_all(steam_root.join("logs")).unwrap();
+    let session = "[2026-12-08 02:14:10] Client version: 456\n\
+        [2026-12-08 02:14:10] [Logging On, 4, 7] [U:1:42] RecvMsgClientLogOnResponse() : [U:1:42] 'OK'\n\
+        [2026-12-08 02:14:10] [Logged On, 4, 7] [U:1:42] RecvMsgClientLogOnResponse() : processing complete\n";
+    std::fs::write(steam_root.join("logs/connection_log.txt"), session).unwrap();
+    std::fs::write(
+        proc_root.join("200/cmdline"),
+        b"./steamwebhelper\0-steampid=100\0-buildid=456\0-steamid=76561197960265770\0",
+    )
+    .unwrap();
+    let signed_in = |proc_root: &Path| {
+        inspect_steam_process(proc_root, &steam_root, crate::syscall::geteuid(), 456)
+            .unwrap()
+            .unwrap()
+            .logged_in
+    };
+    assert!(signed_in(&proc_root));
+    // A hint naming another account contradicts the session: not signed in.
+    std::fs::write(
+        proc_root.join("200/cmdline"),
+        b"./steamwebhelper\0-steampid=100\0-buildid=456\0-steamid=76561197960265771\0",
+    )
+    .unwrap();
+    assert!(!signed_in(&proc_root));
+    // A true hint never overrides a logoff.
+    std::fs::write(
+        proc_root.join("200/cmdline"),
+        b"./steamwebhelper\0-steampid=100\0-buildid=456\0-steamid=76561197960265770\0",
+    )
+    .unwrap();
+    std::fs::write(
+        steam_root.join("logs/connection_log.txt"),
+        format!(
+            "{session}[2026-12-08 02:20:00] [Logged Off, 0, 0] [U:1:42] ConnectionDisconnected()\n"
+        ),
+    )
+    .unwrap();
+    assert!(!signed_in(&proc_root));
 
     std::fs::write(
         proc_root.join("200/cmdline"),
