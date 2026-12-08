@@ -1578,3 +1578,22 @@ Only `Authenticated` admits. `logged_in` is the webhelper hint or an authenticat
 §9.3 Storage trigger in isolation (`driver_attempts_slot_headroom_tests.rs`): the fixture clock advances one second per tick and no game is attested. A tree grown just past `evidence_bytes - SETTLEMENT_RESERVE_BYTES` after the first tick is cancelled on the next tick (`active_seconds <= 2` of 30), and its settlement still fits within the reserved bytes. The control, without growth, runs to its reserved time.
 
 §9.4 Failed records without a tree: replay and pre-retirement reconciliation now agree. A failed record without a launch tree stands on its own only if it charges zero evidence bytes. Any slot that wrote its intent has a nonzero tree, and every launched outcome charges its measured tree or the whole reservation. A charged failure whose tree is gone is `DedicatedSlotEvidenceMissing` on replay and contradictory (`UnsafeToResume`) in `population`. No slot schema change.
+
+§16.5 Generation 138 seal (read-only, private, mode 0600, in the study directory):
+- `research deploy-receipt`: both units run the pinned `5b42c7ef…` binary and are active.
+- Controller and worker UID/capabilities match the smoke's expected masks.
+- Unit templates, config and proton-lab manifest are hashed.
+- Kernel 6.18.57; RX 9070-class GPU.
+- The retirement archive is hashed, and the active campaign directory is empty.
+- `research health-check`: the GPU incident is still unacknowledged. That is human-only and was not touched.
+
+Read-only inventory:
+- Deployed binary: 4 eligible tools; Valve Stable still misreported as updating, and `logged_in=false`.
+- Exact candidate `056cc50c…` (Stutter a3ed7242): `logged_in=true`, 5 eligible tools, only Proton Experimental updating.
+
+Guarded production smoke: `xtask production-smoke` was blocked by the environment before measuring or mutating anything. Its fail-closed isolation guard counts the running Steam client's own pressure-vessel container (`steamrt64/steam`, `steamwebhelper`) as a competing workload. The guard was not weakened: the installed controller selects its target heuristically. The smoke can run only on a host without the Steam client running.
+
+Remaining blockers for commissioning:
+- the GPU incident acknowledgement (human-only);
+- authorization to switch to the a3ed7242 candidate (dry-activate: only the two Stutter units restart);
+- the production smoke, which needs a Steam-free window.
