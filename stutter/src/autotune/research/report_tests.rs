@@ -162,6 +162,7 @@ fn native_completion_must_match_the_frozen_attempt_before_sealing() {
         context: None,
         loaded_runtime: Some(matched_runtime()),
         runtime_binding: Some(super::super::loaded_runtime::RuntimeBinding::Matched),
+        managed_capture: None,
         files: vec![NativeBenchmarkFile {
             path: "result/summary.json".into(),
             size_bytes: 10,
@@ -248,6 +249,7 @@ fn native_completions_decide_consistent_or_drifted_context() {
                 }),
                 loaded_runtime: Some(matched_runtime()),
                 runtime_binding: Some(super::super::loaded_runtime::RuntimeBinding::Matched),
+                managed_capture: None,
                 files: vec![NativeBenchmarkFile {
                     path: "result/summary.json".into(),
                     size_bytes: 10,
@@ -456,6 +458,7 @@ fn valid_native_evidence(intent: &ResearchIntentV1, slot: &AttemptSlot) -> Attem
             context: None,
             loaded_runtime: None,
             runtime_binding: None,
+            managed_capture: None,
             files: vec![NativeBenchmarkFile {
                 path: "result/summary.json".into(),
                 size_bytes: 10,

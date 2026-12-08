@@ -644,6 +644,14 @@ pub(super) fn evidence_context_consistent(
     if !one_runtime_per_build(evidence, arms.as_deref()) {
         return false;
     }
+    // Instrumentation is comparable (Audit 37 section 3): every native result ran under exactly the frozen intent's capture.
+    if !evidence
+        .values()
+        .filter_map(|item| item.native_completion.as_deref())
+        .all(|native| native.managed_capture.as_ref().map(|c| c.contract) == intent.instrumentation)
+    {
+        return false;
+    }
     // Long sessions carry no graphics context: they are consistent when every one played the same unit.
     if !evidence.is_empty() && evidence.values().all(|item| item.long_session.is_some()) {
         let mut units = evidence

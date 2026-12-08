@@ -529,3 +529,34 @@ fn only_a_matched_runtime_observed_without_instrumentation_qualifies() {
     completion.runtime_binding = Some(RuntimeBinding::Unknown);
     assert!(!completion.runtime_qualified());
 }
+
+/// Audit 37 section 3: under a declared capture the layer is the producer and must have run; without one it must not.
+#[test]
+fn a_declared_capture_qualifies_only_with_its_layer_and_never_without_one() {
+    use crate::autotune::research::{
+        loaded_runtime::{RuntimeBinding, RuntimeWitness},
+        managed_capture::{CaptureProducer, InstrumentationContractV1, ManagedCaptureRecordV1},
+    };
+    let root = prepare_root();
+    let mut completion = sealed(root.path());
+    completion.runtime_binding = Some(RuntimeBinding::Matched);
+    completion.loaded_runtime = Some(RuntimeWitness::fixture_matched().runtime);
+    completion.managed_capture = Some(ManagedCaptureRecordV1 {
+        contract: InstrumentationContractV1 {
+            version: 1,
+            producer: CaptureProducer::MangoHudFrameLog,
+        },
+        capture_id: "0".repeat(32),
+        frame_log: "Cyberpunk2077.csv".into(),
+        frame_log_sha256: "e".repeat(64),
+        frames: 2,
+        pid: 500,
+        start_ticks: 9,
+    });
+    // The declared layer never ran: no producer, so no result.
+    assert!(!completion.runtime_qualified() && !completion.runtime_receipt_consistent());
+    if let Some(runtime) = completion.loaded_runtime.as_mut() {
+        runtime.observe_late_instrumentation();
+    }
+    assert!(completion.runtime_qualified() && completion.runtime_receipt_consistent());
+}

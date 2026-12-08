@@ -107,6 +107,10 @@ pub struct SteamAttemptHost<P: SteamPort> {
     )>,
     /// Whether the machine slept since the attempt was launched.
     suspend: suspend_watch::SuspendWatch,
+    /// The running study's declared managed capture, the attempt's own capture, and whether it is bound to the game.
+    instrumentation: Option<super::managed_capture::InstrumentationContractV1>,
+    capture: Option<super::managed_capture::AttemptCaptureV1>,
+    capture_bound: bool,
 }
 
 #[path = "steam_host_init.rs"]
@@ -173,7 +177,34 @@ impl<P: SteamPort> SteamAttemptHost<P> {
             stop_hold: None,
             thermal_start: None,
             suspend: Default::default(),
+            instrumentation: None,
+            capture: None,
+            capture_bound: false,
         }
+    }
+}
+
+impl<P: SteamPort> SteamAttemptHost<P> {
+    /// Binds the attempt's capture to the game process once it is sighted (Audit 37 section 3).
+    fn bind_capture(&mut self) {
+        if self.capture_bound {
+            return;
+        }
+        let (Some(capture), Some(target)) = (self.capture.as_ref(), self.port.game_process())
+        else {
+            return;
+        };
+        let Ok(boot) = crate::telemetry::identity::read_boot_id() else {
+            return;
+        };
+        self.capture_bound = super::managed_capture::bind_process(
+            capture,
+            target.uid,
+            &boot,
+            target.pid.as_u32(),
+            target.start_ticks,
+        )
+        .is_ok();
     }
 }
 
@@ -196,6 +227,13 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
 
     fn set_enabled_factors(&mut self, factors: &[super::ResearchFactor]) {
         self.factors = factors.to_vec();
+    }
+
+    fn set_instrumentation(
+        &mut self,
+        contract: Option<super::managed_capture::InstrumentationContractV1>,
+    ) {
+        self.instrumentation = contract;
     }
 
     fn check_prefixes(
@@ -259,8 +297,20 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
             // factor refuses the arm rather than running it at baseline unannounced.
             arm_env: {
                 let (factors, on) = self.factors_for(slot);
-                features::arm_env(slot.arm, &factors, on)
-                    .map_err(|(f, b)| anyhow::anyhow!("feature {f:?} blocked: {b:?}"))?
+                let mut env = features::arm_env(slot.arm, &factors, on)
+                    .map_err(|(f, b)| anyhow::anyhow!("feature {f:?} blocked: {b:?}"))?;
+                // A declared managed capture instruments every arm alike, in the attempt's own directory.
+                self.capture = None;
+                if let Some(contract) = self.instrumentation {
+                    let (capture, capture_env) = super::managed_capture::prepare(
+                        &contract,
+                        &self.port.study_compat_data(),
+                        crate::syscall::geteuid(),
+                    )?;
+                    env.extend(capture_env);
+                    self.capture = Some(capture);
+                }
+                env
             },
             steamapps,
             proton_manifest,
@@ -280,6 +330,7 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
         })?;
         self.current = Some(slot.index);
         self.current_arm = Some(slot.arm);
+        self.capture_bound = false;
         self.initializing = context.intent.initialization;
         self.warm_since = None;
         self.tool_dir = Some(tool_dir);
@@ -318,7 +369,11 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
             state
         };
         let outcome = match state {
-            GameState::Starting | GameState::Running => return Progress::Running,
+            GameState::Running => {
+                self.bind_capture();
+                return Progress::Running;
+            }
+            GameState::Starting => return Progress::Running,
             GameState::Result { mut completion } => {
                 // What the game had mapped is compared with the arm's own installation; a runtime
                 // that was never observed stays unknown rather than matching.
@@ -336,10 +391,21 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
                         class: super::driver::FailureClass::Integrity,
                         code: "RuntimeIdentityMismatch".into(),
                     }
-                } else if completion.loaded_runtime.as_ref().is_some_and(|runtime| {
-                    runtime.instrumentation_state()
-                        == super::loaded_runtime::InstrumentationObservation::Observed
-                }) {
+                } else if let Err(code) = super::managed_capture::settle(
+                    self.capture.take(),
+                    self.capture_bound,
+                    &mut completion,
+                ) {
+                    Progress::Failed {
+                        class: super::driver::FailureClass::Integrity,
+                        code: code.into(),
+                    }
+                } else if completion.managed_capture.is_none()
+                    && completion.loaded_runtime.as_ref().is_some_and(|runtime| {
+                        runtime.instrumentation_state()
+                            == super::loaded_runtime::InstrumentationObservation::Observed
+                    })
+                {
                     // An instrumentation layer the arm never declared ran inside the game (Audit 36 section 8).
                     Progress::Failed {
                         class: super::driver::FailureClass::Integrity,

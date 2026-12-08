@@ -75,6 +75,7 @@ impl DriverStudyAttempts {
         dir.sync_all()?;
         write_new(&dir, "intent.json", &serde_json::to_vec(&intent)?)?;
         self.host.set_enabled_factors(&[]);
+        self.host.set_instrumentation(None);
         self.host.set_treatments(None);
         let schedule = build_schedule(&intent)?;
         let len = schedule.len();

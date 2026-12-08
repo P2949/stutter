@@ -224,6 +224,7 @@ impl NativeHost {
                 ..RuntimeWitness::fixture_matched().runtime
             }),
             runtime_binding: Some(RuntimeBinding::Matched),
+            managed_capture: None,
             files: vec![
                 file("frames.csv", csv.as_bytes()),
                 file("summary.json", summary.as_bytes()),

@@ -147,7 +147,7 @@ pub fn build_command(
     Ok(command)
 }
 
-fn write_record(dir: &Path, record: &LaunchRecord) -> anyhow::Result<()> {
+pub(crate) fn write_record(dir: &Path, record: &LaunchRecord) -> anyhow::Result<()> {
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)

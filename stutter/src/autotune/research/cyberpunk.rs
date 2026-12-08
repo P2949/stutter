@@ -132,6 +132,9 @@ pub struct CyberpunkBenchmarkCompletion {
     /// the arm's tool directory (`None` when no runtime was captured).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_binding: Option<super::loaded_runtime::RuntimeBinding>,
+    /// The authenticated producer of the attempt's frames when its intent declared a managed capture (Audit 37 section 3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_capture: Option<super::managed_capture::ManagedCaptureRecordV1>,
     pub files: Vec<NativeBenchmarkFile>,
 }
 
@@ -143,9 +146,11 @@ impl CyberpunkBenchmarkCompletion {
         use super::loaded_runtime::{InstrumentationObservation, RuntimeBinding};
         match (&self.loaded_runtime, self.runtime_binding) {
             (None, None) => true,
-            // A finished completion whose game mapped an undeclared layer was never a result (Audit 37 section 3).
+            // A finished completion whose game mapped a layer is a result only under an authenticated declared capture,
+            // and a declared capture whose layer never ran is none (Audit 37 section 3).
             (Some(runtime), _)
-                if runtime.instrumentation_state() == InstrumentationObservation::Observed =>
+                if (runtime.instrumentation_state() == InstrumentationObservation::Observed)
+                    != self.managed_capture.is_some() =>
             {
                 false
             }
@@ -161,11 +166,17 @@ impl CyberpunkBenchmarkCompletion {
     /// (Audit 37 section 3). The live host and every replay judge it by this one predicate; an unknown observation (a
     /// record from before the contract) does not qualify.
     pub fn runtime_qualified(&self) -> bool {
+        use super::loaded_runtime::InstrumentationObservation;
         self.runtime_binding == Some(super::loaded_runtime::RuntimeBinding::Matched)
             && self
                 .loaded_runtime
                 .as_ref()
-                .is_some_and(super::loaded_runtime::LoadedRuntime::instrumentation_clean)
+                .is_some_and(|runtime| match self.managed_capture {
+                    None => runtime.instrumentation_clean(),
+                    Some(_) => {
+                        runtime.instrumentation_state() == InstrumentationObservation::Observed
+                    }
+                })
     }
 }
 
@@ -567,6 +578,7 @@ pub fn verify_benchmark_completion(
         context: Some(context),
         loaded_runtime: attempt.loaded_runtime.clone(),
         runtime_binding: None,
+        managed_capture: None,
         files: files.into_iter().map(|file| file.evidence).collect(),
     })
 }

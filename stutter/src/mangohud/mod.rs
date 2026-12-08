@@ -5,6 +5,7 @@ use anyhow::Context;
 mod alignment;
 mod parser;
 mod plausibility;
+mod population;
 mod schema;
 mod tail;
 mod tail_session;
@@ -13,6 +14,7 @@ pub use alignment::poll_alignment;
 pub use parser::read_frame_events;
 #[cfg(test)]
 use parser::{MangoHudLiveParser, parse_frame_events};
+pub use population::frame_population;
 #[cfg(test)]
 use schema::{
     ElapsedUnit, detect_layout, detect_layout_from_reader, schema_from_headers, split_csv_line,

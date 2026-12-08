@@ -146,6 +146,7 @@ fn completion() -> super::super::cyberpunk::CyberpunkBenchmarkCompletion {
         context: None,
         loaded_runtime: None,
         runtime_binding: None,
+        managed_capture: None,
         files: vec![],
     }
 }

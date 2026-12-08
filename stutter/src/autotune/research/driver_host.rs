@@ -21,6 +21,12 @@ pub trait AttemptHost {
     /// The Proton factors enabled for the attempts that follow (a feature study's one factor, else empty); the
     /// host derives each arm's environment from this, never from the slot alone.
     fn set_enabled_factors(&mut self, _factors: &[super::super::ResearchFactor]) {}
+    /// The managed frame capture the running study's frozen intent declares (Audit 37 section 3); `None`: uninstrumented.
+    fn set_instrumentation(
+        &mut self,
+        _contract: Option<crate::autotune::research::managed_capture::InstrumentationContractV1>,
+    ) {
+    }
     /// The treatment of every attempt of the running study, in schedule order (`None` for a study
     /// whose attempts are the Proton arms). A factor is applied only to attempts treated `On`.
     fn set_treatments(&mut self, _treatments: Option<Vec<super::super::Treatment>>) {}

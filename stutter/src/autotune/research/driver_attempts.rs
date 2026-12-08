@@ -305,6 +305,7 @@ impl DriverStudyAttempts {
             _ => Vec::new(),
         };
         self.host.set_enabled_factors(&factors);
+        self.host.set_instrumentation(intent.instrumentation);
         let treatments = super::treatment::treatments_of(&intent)?;
         self.treatment_study = treatments.is_some();
         self.feature_source = inputs.arms.first().copied();

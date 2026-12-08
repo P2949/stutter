@@ -219,6 +219,12 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
     fn set_enabled_factors(&mut self, factors: &[ResearchFactor]) {
         self.inner.set_enabled_factors(factors);
     }
+    fn set_instrumentation(
+        &mut self,
+        contract: Option<super::managed_capture::InstrumentationContractV1>,
+    ) {
+        self.inner.set_instrumentation(contract);
+    }
     fn set_treatments(&mut self, treatments: Option<Vec<Treatment>>) {
         self.inner.set_treatments(treatments);
     }

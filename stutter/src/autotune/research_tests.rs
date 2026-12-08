@@ -53,6 +53,7 @@ pub(super) fn intent() -> ResearchIntentV1 {
         native_values: Vec::new(),
         long_work_unit: None,
         obligation_plan: None,
+        instrumentation: None,
         treatment: None,
     }
 }

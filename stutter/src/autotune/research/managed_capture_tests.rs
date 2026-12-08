@@ -1,0 +1,217 @@
+//! Audit 37 section 3: managed capture as a declared, authenticated research factor.
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+use super::*;
+
+const CONTRACT: InstrumentationContractV1 = InstrumentationContractV1 {
+    version: 1,
+    producer: CaptureProducer::MangoHudFrameLog,
+};
+
+const LOG: &str = "\
+os,cpu,gpu,ram,kernel,driver,cpuscheduler\n\
+'Linux',cpu,gpu,1,6.18,,performance\n\
+fps,frametime,cpu_load,cpu_power,gpu_load,cpu_temp,gpu_temp,gpu_core_clock,gpu_mem_clock,gpu_vram_used,gpu_power,ram_used,swap_used,process_rss,cpu_mhz,elapsed\n\
+59.9,16.69,3,0,0,44,0,950,0,0,0,10,2,0,800,39991331\n\
+60.1,16.64,3,0,0,44,0,950,0,0,0,10,2,0,800,56631331\n";
+
+fn study() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let compat = dir.path().join("study/compatdata");
+    std::fs::create_dir_all(&compat).unwrap();
+    (dir, compat)
+}
+
+fn write_log(dir: &Path, name: &str, text: &str, mode: u32) {
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(dir.join(name))
+        .unwrap();
+    std::io::Write::write_all(&mut file, text.as_bytes()).unwrap();
+    std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+fn uid() -> u32 {
+    crate::syscall::geteuid()
+}
+
+#[test]
+fn only_version_one_of_a_known_producer_is_a_contract() {
+    assert!(CONTRACT.validate().is_ok());
+    assert!(
+        InstrumentationContractV1 {
+            version: 2,
+            ..CONTRACT
+        }
+        .validate()
+        .is_err()
+    );
+    let parsed: InstrumentationContractV1 =
+        serde_json::from_str(r#"{"version":1,"producer":"mango_hud_frame_log"}"#).unwrap();
+    assert_eq!(parsed, CONTRACT);
+    assert!(
+        serde_json::from_str::<InstrumentationContractV1>(
+            r#"{"version":1,"producer":"mango_hud_frame_log","path":"/tmp"}"#
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn each_attempt_gets_its_own_study_owned_directory_and_only_the_contracts_environment() {
+    let (_dir, compat) = study();
+    let (first, env) = prepare(&CONTRACT, &compat, uid()).unwrap();
+    let (second, _) = prepare(&CONTRACT, &compat, uid()).unwrap();
+    let root = compat.parent().unwrap().join(CAPTURE_ROOT_NAME);
+    assert_eq!(first.dir.parent(), Some(root.as_path()));
+    assert_ne!(first.dir, second.dir);
+    assert_eq!(
+        std::fs::metadata(&first.dir).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(env.len(), 2);
+    assert_eq!(env["MANGOHUD"], "1");
+    assert_eq!(
+        env["MANGOHUD_CONFIG"],
+        format!(
+            "output_folder={},autostart_log=1,log_interval=0",
+            first.dir.display()
+        )
+    );
+    // The composed keys are the campaign's own: the dispatcher refuses them only when they come from elsewhere.
+    assert!(
+        env.keys()
+            .all(|key| super::super::dispatcher::controlled(key))
+    );
+}
+
+#[test]
+fn the_producer_is_authenticated_to_the_attempts_own_process_and_whole_population() {
+    let (_dir, compat) = study();
+    let (capture, _) = prepare(&CONTRACT, &compat, uid()).unwrap();
+    bind_process(&capture, uid(), "boot", 500, 9).unwrap();
+    // Bound once: a second binding is refused.
+    assert!(bind_process(&capture, uid(), "boot", 501, 9).is_err());
+    let started = 0;
+    // No log yet.
+    assert!(authenticate(&capture, uid(), "boot", (500, 9), started).is_err());
+    write_log(
+        &capture.dir,
+        "Cyberpunk2077_2026-12-08_14-00-00.csv",
+        LOG,
+        0o600,
+    );
+    write_log(
+        &capture.dir,
+        "Cyberpunk2077_2026-12-08_14-00-00_summary.csv",
+        "summary\n",
+        0o600,
+    );
+    let record = authenticate(&capture, uid(), "boot", (500, 9), started).unwrap();
+    assert_eq!(record.frames, 2);
+    assert_eq!(
+        record.frame_log_sha256,
+        stutter_core::hash::sha256_hex(LOG.as_bytes())
+    );
+    assert_eq!((record.pid, record.start_ticks), (500, 9));
+    // Another process, another start time or another boot is not the producer.
+    assert!(authenticate(&capture, uid(), "boot", (501, 9), started).is_err());
+    assert!(authenticate(&capture, uid(), "boot", (500, 10), started).is_err());
+    assert!(authenticate(&capture, uid(), "other", (500, 9), started).is_err());
+    // A log last written before the attempt started is not its log.
+    assert!(authenticate(&capture, uid(), "boot", (500, 9), i64::MAX).is_err());
+}
+
+#[test]
+fn an_ambiguous_shared_or_incomplete_log_is_refused() {
+    let (_dir, compat) = study();
+    let ambiguous = prepare(&CONTRACT, &compat, uid()).unwrap().0;
+    bind_process(&ambiguous, uid(), "boot", 500, 9).unwrap();
+    write_log(&ambiguous.dir, "a.csv", LOG, 0o600);
+    write_log(&ambiguous.dir, "b.csv", LOG, 0o600);
+    assert!(authenticate(&ambiguous, uid(), "boot", (500, 9), 0).is_err());
+
+    let shared = prepare(&CONTRACT, &compat, uid()).unwrap().0;
+    bind_process(&shared, uid(), "boot", 500, 9).unwrap();
+    write_log(&shared.dir, "a.csv", LOG, 0o666);
+    assert!(authenticate(&shared, uid(), "boot", (500, 9), 0).is_err());
+
+    let incomplete = prepare(&CONTRACT, &compat, uid()).unwrap().0;
+    bind_process(&incomplete, uid(), "boot", 500, 9).unwrap();
+    write_log(
+        &incomplete.dir,
+        "a.csv",
+        &format!("{LOG}not,a,frame\n"),
+        0o600,
+    );
+    assert!(authenticate(&incomplete, uid(), "boot", (500, 9), 0).is_err());
+
+    let headerless = prepare(&CONTRACT, &compat, uid()).unwrap().0;
+    bind_process(&headerless, uid(), "boot", 500, 9).unwrap();
+    write_log(&headerless.dir, "a.csv", "1,2,3\n", 0o600);
+    assert!(authenticate(&headerless, uid(), "boot", (500, 9), 0).is_err());
+}
+
+/// Audit 37 section 3: a declared capture settles into the completion only when its layer ran, it was bound to the game
+/// and its producer authenticates; without a declaration nothing changes.
+#[test]
+fn a_declared_capture_settles_only_with_a_bound_running_authenticated_producer() {
+    use crate::autotune::research::loaded_runtime::RuntimeWitness;
+    let (_dir, compat) = study();
+    let boot = crate::telemetry::identity::read_boot_id().unwrap();
+    let completion = || {
+        let mut completion: super::super::cyberpunk::CyberpunkBenchmarkCompletion =
+            serde_json::from_value(serde_json::json!({
+                "schema_version": 1,
+                "app_id": 1_091_500,
+                "build_id": 7,
+                "settings_sha256": "c".repeat(64),
+                "scene": "builtin_benchmark",
+                "proton_source": serde_json::to_value(crate::autotune::research::ProtonSource::Ge).unwrap(),
+                "proton_identity_sha256": "d".repeat(64),
+                "process": {
+                    "pid": 500, "start_ticks": 9, "uid": uid(), "app_id": 1_091_500, "build_id": 7,
+                    "executable_sha256": "a".repeat(64)
+                },
+                "started_unix_nanos": 0,
+                "completed_unix_nanos": 1,
+                "result_directory": "r",
+                "metrics": {"average_fps": 60.0, "minimum_fps": null, "maximum_fps": null},
+                "files": []
+            }))
+            .unwrap();
+        let mut runtime = RuntimeWitness::fixture_matched().runtime;
+        runtime.observe_late_instrumentation();
+        completion.loaded_runtime = Some(runtime);
+        completion
+    };
+    // Undeclared: nothing to settle.
+    let mut plain = completion();
+    assert_eq!(settle(None, false, &mut plain), Ok(()));
+    assert!(plain.managed_capture.is_none());
+    // Declared, but never bound to the game, or its layer never ran.
+    let (capture, _) = prepare(&CONTRACT, &compat, uid()).unwrap();
+    assert_eq!(
+        settle(Some(capture.clone()), false, &mut completion()),
+        Err("ManagedCaptureProducerAbsent")
+    );
+    let mut unloaded = completion();
+    unloaded.loaded_runtime = Some(RuntimeWitness::fixture_matched().runtime);
+    assert_eq!(
+        settle(Some(capture.clone()), true, &mut unloaded),
+        Err("ManagedCaptureProducerAbsent")
+    );
+    // Bound and running, but no log: unauthenticated. With its log: settled into the completion.
+    bind_process(&capture, uid(), &boot, 500, 9).unwrap();
+    assert_eq!(
+        settle(Some(capture.clone()), true, &mut completion()),
+        Err("ManagedCaptureUnauthenticated")
+    );
+    write_log(&capture.dir, "Cyberpunk2077.csv", LOG, 0o600);
+    let mut settled = completion();
+    assert_eq!(settle(Some(capture), true, &mut settled), Ok(()));
+    assert_eq!(settled.managed_capture.map(|record| record.frames), Some(2));
+}

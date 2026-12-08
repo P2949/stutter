@@ -116,6 +116,7 @@ pub(crate) mod host_baseline;
 pub(crate) mod host_hardware;
 pub(crate) mod init_receipt;
 mod init_schedule;
+mod intent_identity;
 #[cfg_attr(
     not(test),
     expect(
@@ -155,6 +156,7 @@ pub(crate) mod long_host;
 )]
 pub(crate) mod long_receipt;
 pub(crate) mod long_session;
+pub(crate) mod managed_capture;
 pub(crate) mod metric_plan;
 pub(crate) mod monitor_switch;
 mod mounts;
@@ -522,6 +524,9 @@ pub struct ResearchIntentV1 {
     /// The G6 obligation plan version a new admission froze: absent is the original plan (digests unchanged), `Some(2)` the split one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub obligation_plan: Option<u32>,
+    /// The managed frame capture every arm runs under (Audit 37 section 3); absent: uninstrumented, digests unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instrumentation: Option<managed_capture::InstrumentationContractV1>,
 }
 
 impl ResearchIntentV1 {
@@ -556,6 +561,9 @@ impl ResearchIntentV1 {
             "invalid game identity"
         );
         self.steam_client.validate()?;
+        self.instrumentation
+            .iter()
+            .try_for_each(|contract| contract.validate())?;
         anyhow::ensure!(
             self.study_root.is_none_or(|root| root.inode != 0),
             "invalid study root identity"
@@ -610,45 +618,7 @@ impl ResearchIntentV1 {
                 "invalid child study digest"
             );
         }
-        for digest in [
-            &self.source_sha256,
-            &self.policy_sha256,
-            &self.game_executable_sha256,
-        ]
-        .into_iter()
-        .chain(self.launcher_executable_sha256.iter())
-        .chain(self.tools.iter().map(|tool| &tool.identity_sha256))
-        {
-            anyhow::ensure!(
-                digest.len() == 64
-                    && digest
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-                "invalid sha256 identity"
-            );
-        }
-        anyhow::ensure!(
-            !self.tools.is_empty() && self.tools.len() <= 6,
-            "invalid tool count"
-        );
-        anyhow::ensure!(
-            self.tools
-                .iter()
-                .map(|t| t.source)
-                .collect::<BTreeSet<_>>()
-                .len()
-                == self.tools.len(),
-            "duplicate tool source"
-        );
-        anyhow::ensure!(
-            self.tools
-                .iter()
-                .map(|t| &t.identity_sha256)
-                .collect::<BTreeSet<_>>()
-                .len()
-                == self.tools.len(),
-            "duplicate tool identity"
-        );
+        intent_identity::validate(self)?;
         anyhow::ensure!(
             self.factors.iter().collect::<BTreeSet<_>>().len() == self.factors.len(),
             "duplicate factor"
