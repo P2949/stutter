@@ -670,3 +670,6 @@ fn the_steam_dispatcher_selects_the_armed_dedicated_slot_and_refuses_unreserved_
 /// `research_control_drive` drives it. Every scientific study is decided at once so the funnel reaches its slot phase.
 #[path = "driver_attempts_slot_funnel_tests.rs"]
 mod through_the_funnel;
+
+#[path = "driver_attempts_slot_headroom_tests.rs"]
+mod headroom;

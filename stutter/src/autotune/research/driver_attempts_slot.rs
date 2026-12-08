@@ -47,9 +47,13 @@ pub(super) struct Running {
     over_reservation: bool,
 }
 
-/// The bytes a settlement may still write after the cancellation, kept free of the active phase: the sealed report and the
-/// cancellation record (each bounded at 64 KiB by the report store) and the journal's settlement records (16 KiB each).
-const SETTLEMENT_RESERVE_BYTES: u64 = 2 * 64 * 1024 + 4 * 16 * 1024;
+/// Conservative preventive headroom kept free of the active phase for the writes a settlement still makes, not a proven upper
+/// bound (Audit 36 section 9.2). It covers the sealed report and the cancellation record (each bounded at 64 KiB by the report
+/// store) and four journal settlement records of 16 KiB each, but the number of journal records a settlement appends is
+/// estimated, not derived, and the tree is measured after each driver tick, so the tick that crosses the line may already have
+/// written more. The reservation is therefore never what keeps restoration safe: a settlement always runs to its end, and any
+/// exceedance is measured and recorded as `DedicatedSlotReservationExceeded`.
+pub(super) const SETTLEMENT_RESERVE_BYTES: u64 = 2 * 64 * 1024 + 4 * 16 * 1024;
 
 impl DriverStudyAttempts {
     fn begin_slot(&mut self, case: &str, budget: SlotBudget) -> anyhow::Result<()> {

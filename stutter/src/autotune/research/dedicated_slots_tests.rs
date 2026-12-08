@@ -170,25 +170,43 @@ fn a_plan_without_dedicated_slots_runs_nothing_and_a_foreign_record_fails_replay
 }
 
 #[test]
-fn a_slot_that_ran_and_did_not_hold_is_a_terminal_failure_with_its_spend() {
-    let (_dir, campaign) = campaign();
-    let intent = intent();
+fn a_slot_that_failed_is_a_terminal_failure_with_its_spend_and_one_that_charged_evidence_keeps_its_tree()
+ {
     let uid = crate::syscall::geteuid();
-    let mut backend = Scripted(
-        vec![SlotRun::Failed {
-            code: "LaunchNotCancelledInTime",
-            spent: spent(120),
-        }],
-        vec![],
-    );
-    settle(&campaign, &intent, &mut backend);
-    let record = read_record(&campaign, uid, NATIVE).unwrap().unwrap();
-    assert_eq!(
-        (record.outcome.as_str(), record.code.as_str()),
-        ("failed", "LaunchNotCancelledInTime")
-    );
-    assert_eq!(record.spent, spent(120));
-    assert_eq!(replay(&campaign, uid, &intent), None);
+    let intent = intent();
+    // Audit 36 section 9.4: a failure before the tree held an intent charges no bytes and stands on its record alone; one that
+    // charged bytes had a tree, and that tree missing now is evidence removed, never a prelaunch failure.
+    for (bytes, expected) in [
+        (0, None),
+        (1, Some(format!("DedicatedSlotEvidenceMissing:{NATIVE}"))),
+    ] {
+        let (_dir, campaign) = campaign();
+        let charged = Spent {
+            evidence_bytes: bytes,
+            ..spent(120)
+        };
+        let mut backend = Scripted(
+            vec![SlotRun::Failed {
+                code: "LaunchNotCancelledInTime",
+                spent: charged,
+            }],
+            vec![],
+        );
+        settle(&campaign, &intent, &mut backend);
+        let record = read_record(&campaign, uid, NATIVE).unwrap().unwrap();
+        assert_eq!(
+            (record.outcome.as_str(), record.code.as_str()),
+            ("failed", "LaunchNotCancelledInTime")
+        );
+        assert_eq!(record.spent, charged);
+        assert_eq!(replay(&campaign, uid, &intent), expected, "{bytes} bytes");
+        // Reconciliation before retirement agrees with replay: the charged failure without its tree is contradictory.
+        assert_eq!(
+            population(&campaign, uid, &intent).is_ok(),
+            bytes == 0,
+            "{bytes} bytes"
+        );
+    }
 }
 
 fn forged(dir: &tempfile::TempDir, record: &SlotRecordV1) {
@@ -398,7 +416,11 @@ fn a_restart_never_reruns_a_started_slot_and_charges_an_unknown_spend_its_whole_
         fn settle_interrupted(&mut self, _: &str) -> SlotRun {
             SlotRun::Failed {
                 code: "DedicatedSlotInterruptedSettled",
-                spent: spent(1),
+                // No launch tree exists here, so it charges no bytes (Audit 36 section 9.4).
+                spent: Spent {
+                    evidence_bytes: 0,
+                    ..spent(1)
+                },
             }
         }
     }

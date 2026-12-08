@@ -125,7 +125,10 @@ pub(crate) fn population(
             {
                 SlotState::Recorded { launch: None }
             }
-            (Some(record), Some(_), Tree::Absent) if record.outcome == "failed" => {
+            // Only a failure that charged no evidence bytes failed before its tree held an intent (Audit 36 section 9.4).
+            (Some(record), Some(_), Tree::Absent)
+                if record.outcome == "failed" && record.spent.evidence_bytes == 0 =>
+            {
                 SlotState::Recorded { launch: None }
             }
             (None, None, Tree::Absent) => SlotState::NotStarted,

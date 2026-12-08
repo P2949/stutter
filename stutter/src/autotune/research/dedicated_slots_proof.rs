@@ -231,7 +231,12 @@ pub(super) fn launch_problem(
     let problem = |what: &str| Ok(Some(format!("{what}:{case}")));
     let Some(launch) = open_launch(campaign, case)? else {
         // Without a launch tree nothing was launched: a failure before the launch stands on its own record, an execution does not.
-        return if record.outcome == "executed" {
+        // A failure that charges evidence bytes had a tree holding at least its intent (every launched outcome charges what its
+        // tree measured, or the whole reservation), so its absence now is evidence removed, not a prelaunch failure (Audit 36
+        // section 9.4).
+        return if record.outcome == "executed"
+            || (record.outcome == "failed" && record.spent.evidence_bytes > 0)
+        {
             problem("DedicatedSlotEvidenceMissing")
         } else {
             Ok(None)
