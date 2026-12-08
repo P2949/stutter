@@ -2,7 +2,7 @@
 //! exact condition that would unblock it (PLAN 10). A reason not listed is stated as such, never given a guess.
 
 /// `(this build's code, the plan's name, what must be true before trying again)`.
-const CODES: [(&str, Option<&str>, &str); 71] = [
+const CODES: [(&str, Option<&str>, &str); 74] = [
     (
         "ActionNotIndicated",
         None,
@@ -67,6 +67,11 @@ const CODES: [(&str, Option<&str>, &str); 71] = [
         "BlockedHostIdentity",
         None,
         "the host, kernel and binary matching the frozen identity",
+    ),
+    (
+        "BlockedHostRefreshPending",
+        None,
+        "a fresh host inventory collected after the previous campaign was retired",
     ),
     (
         "BlockedInvalidSceneContract",
@@ -242,6 +247,16 @@ const CODES: [(&str, Option<&str>, &str); 71] = [
         "readable Steam library folders",
     ),
     ("BlockedSteamLogin", None, "Steam running and logged in"),
+    (
+        "BlockedSteamLoginUnknown",
+        None,
+        "the running Steam client's own current session naming one signed-in account",
+    ),
+    (
+        "BlockedSteamStarting",
+        None,
+        "the Steam client settling its sign-in after it started",
+    ),
     (
         "BlockedSteamSessionEnvironment",
         None,
