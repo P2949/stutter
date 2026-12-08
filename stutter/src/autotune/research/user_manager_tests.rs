@@ -2,7 +2,7 @@
 
 use std::os::unix::net::UnixStream;
 
-use super::*;
+use super::{system::*, *};
 use crate::integrations::dbus::fake::{Reply, serve};
 
 #[test]
@@ -349,3 +349,6 @@ fn the_live_user_manager_is_attested_on_this_host() {
         .unwrap();
     inspect_manager_process(Pid::new(pid), uid).expect("the live user manager is attested");
 }
+
+#[path = "user_manager_system_tests.rs"]
+mod system_manager;

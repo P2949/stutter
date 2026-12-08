@@ -98,89 +98,9 @@ fn verify_manager_executable(proc_exe: &Path, expected: &Path) -> anyhow::Result
     Ok(())
 }
 
-/// PID 1's own account of the user manager: on the system bus, the owner of `org.freedesktop.systemd1` must be process 1, its
-/// `user@UID.service` main process must be `pid`, and the unit's single `ExecStart` must run exactly the trusted systemd
-/// executable with `--user`. The caller brackets this between two observations of the same process, so a reused pid cannot pass.
-fn attest_by_system_manager(pid: u32, uid: u32, expected: &Path) -> anyhow::Result<()> {
-    let (owner_pid, main_pid, exec_start) = system_manager_answers(uid)
-        .map_err(|error| anyhow::anyhow!("system manager query failed: {error:?}"))?;
-    anyhow::ensure!(
-        system_manager_attests(owner_pid.as_ref(), &main_pid, &exec_start, pid, expected),
-        "the system manager does not attest the user manager"
-    );
-    Ok(())
-}
-
-/// PID 1's answers: the pid owning `org.freedesktop.systemd1`, then the unit's `MainPID` and `ExecStart`, asked of that owner.
-fn system_manager_answers(uid: u32) -> Result<(Option<Value>, Value, Value), DbusError> {
-    use crate::integrations::dbus::BusKind;
-    let mut client = DbusClient::connect(BusKind::System)?;
-    let owner = client
-        .name_owner(SYSTEMD_DESTINATION)?
-        .ok_or(DbusError::UnexpectedReply)?;
-    let mut name = Writer::default();
-    name.string(&owner);
-    let owner_pid = client
-        .call(
-            BUS_DESTINATION,
-            BUS_PATH,
-            BUS_DESTINATION,
-            "GetConnectionUnixProcessID",
-            "s",
-            &name.buf,
-        )?
-        .into_iter()
-        .next();
-    let mut unit = Writer::default();
-    unit.string(&format!("user@{uid}.service"));
-    let Some(Value::Path(unit_path)) = client
-        .call(
-            &owner,
-            "/org/freedesktop/systemd1",
-            "org.freedesktop.systemd1.Manager",
-            "GetUnit",
-            "s",
-            &unit.buf,
-        )?
-        .into_iter()
-        .next()
-    else {
-        return Err(DbusError::UnexpectedReply);
-    };
-    let service = "org.freedesktop.systemd1.Service";
-    let main_pid = client.get_property(&owner, &unit_path, service, "MainPID")?;
-    let exec_start = client.get_property(&owner, &unit_path, service, "ExecStart")?;
-    Ok((owner_pid, main_pid, exec_start))
-}
-
-/// The pure decision over PID 1's answers (see `attest_by_system_manager`).
-fn system_manager_attests(
-    owner_pid: Option<&Value>,
-    main_pid: &Value,
-    exec_start: &Value,
-    pid: u32,
-    expected: &Path,
-) -> bool {
-    let Value::Array(commands) = exec_start else {
-        return false;
-    };
-    let [Value::Struct(command)] = commands.as_slice() else {
-        return false;
-    };
-    let (Some(Value::Str(path)), Some(Value::Array(argv))) = (command.first(), command.get(1))
-    else {
-        return false;
-    };
-    let user_flags = argv
-        .iter()
-        .filter(|arg| matches!(arg, Value::Str(arg) if arg == "--user"))
-        .count();
-    matches!(owner_pid, Some(Value::U32(1)))
-        && *main_pid == Value::U32(pid)
-        && pid > 1
-        && std::fs::canonicalize(path).is_ok_and(|path| path == expected)
-        && user_flags == 1
-}
+#[path = "user_manager_system.rs"]
+mod system;
+use system::attest_by_system_manager;
 
 fn inspect_manager_process(pid: Pid, uid: u32) -> anyhow::Result<u64> {
     let proc = Path::new("/proc");

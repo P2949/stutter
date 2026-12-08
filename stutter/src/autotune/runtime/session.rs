@@ -110,42 +110,18 @@ pub async fn run_autotune_controller_session(
     let mut research_idle = super::super::research::desktop_idle::DesktopIdleMonitor::new();
     let (host_context_tx, mut host_context_rx) = mpsc::channel(1);
     let (recovery_tx, mut recovery_rx) = mpsc::channel(1);
-    let mut host_context_refresh = if runtime
+    // The refresh stops once a campaign no longer needs it, and starts again when retirement makes the controller need fresh
+    // facts for a new admission (Audit 35): a kept sender lets it be respawned.
+    let host_context_tx = runtime
         .config()
         .daemon_config
         .autotune
         .research_socket_dir
         .is_some()
-    {
-        let context = runtime.config().clone();
-        let validation_override_present = context.validation_override.is_some();
-        Some(tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(30));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                interval.tick().await;
-                let snapshot = context.clone();
-                let result = match tokio::task::spawn_blocking(move || {
-                    super::super::research::host::collect_campaign_facts(
-                        &snapshot,
-                        validation_override_present,
-                        false,
-                    )
-                })
-                .await
-                {
-                    Ok(result) => result,
-                    Err(_) => continue,
-                };
-                if host_context_tx.send(result).await.is_err() {
-                    break;
-                }
-            }
-        }))
-    } else {
-        drop(host_context_tx);
-        None
-    };
+        .then_some(host_context_tx);
+    let mut host_context_refresh = host_context_tx
+        .clone()
+        .map(|sender| spawn_host_context_refresh(runtime.config().clone(), sender));
     warn_if_unmanaged_privileged_worker_missing(runtime.config())?;
     let mut worker_handle = maybe_spawn_privileged_worker(runtime.config())?;
     let mut event_loop_iterations = 0u64;
@@ -280,10 +256,15 @@ pub async fn run_autotune_controller_session(
                 let coordinator = result.map_err(|error| anyhow::anyhow!("research management task failed: {error}"))?;
                 // Admission freezes these facts. Future launch and block code must re-attest
                 // its own context; repeatedly hashing the game here cannot supply that proof.
-                if coordinator.host_refresh_complete()
-                    && let Some(task) = host_context_refresh.take()
+                if coordinator.host_refresh_complete() {
+                    if let Some(task) = host_context_refresh.take() {
+                        task.abort();
+                    }
+                } else if host_context_refresh.is_none()
+                    && let Some(sender) = host_context_tx.clone()
                 {
-                    task.abort();
+                    host_context_refresh =
+                        Some(spawn_host_context_refresh(runtime.config().clone(), sender));
                 }
                 research_coordinator = Some(coordinator);
                 continue;
@@ -410,6 +391,39 @@ fn install_research_observers(
     runtime.set_research_action_gate(coordinator.action_gate());
     runtime.set_research_telemetry(coordinator.telemetry());
     runtime.set_research_resident(coordinator.resident());
+}
+
+/// The host facts a research admission needs, collected every 30 seconds off the event loop.
+fn spawn_host_context_refresh(
+    context: super::AutotuneRuntimeConfig,
+    sender: mpsc::Sender<
+        Result<super::super::research::CampaignFacts, super::super::research::host::HostFactsError>,
+    >,
+) -> tokio::task::JoinHandle<()> {
+    let validation_override_present = context.validation_override.is_some();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(30));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            let snapshot = context.clone();
+            let result = match tokio::task::spawn_blocking(move || {
+                super::super::research::host::collect_campaign_facts(
+                    &snapshot,
+                    validation_override_present,
+                    false,
+                )
+            })
+            .await
+            {
+                Ok(result) => result,
+                Err(_) => continue,
+            };
+            if sender.send(result).await.is_err() {
+                break;
+            }
+        }
+    })
 }
 
 fn spawn_research_work(

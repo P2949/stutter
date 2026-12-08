@@ -36,10 +36,16 @@ fn a_schema_1_campaign_from_an_earlier_boot_settles_then_retires_on_its_receipt(
     assert!(status.contains("HistoricalSettled"), "{status}");
     // The campaign is never resumed or re-admitted while it stands; admission needs the retirement first.
     assert!(!coordinator.owns_action_slot());
+    assert!(
+        coordinator.host_refresh_complete(),
+        "the settled campaign needs no host refresh"
+    );
 
     let retired: serde_json::Value =
         serde_json::from_str(&send(&mut coordinator, ResearchRequest::Retire {}, 202)).unwrap();
     assert_eq!(retired["code"], "Retired", "{retired}");
+    // Retirement makes the controller need fresh host facts again: the session respawns its refresh (Audit 35).
+    assert!(!coordinator.host_refresh_complete());
     let kept = fx
         .lease_path
         .parent()
@@ -269,4 +275,20 @@ fn after_a_historical_retirement_a_restart_without_its_study_root_or_receipt_adm
     let mut restarted = ResearchCoordinator::new(Some(fx.lease_path.clone()), None, "Ready");
     restarted.set_study_dir(Some(fx.study.clone()));
     assert!(!submit(&mut restarted).contains("BlockedRetirementUnverified"));
+}
+
+/// Live host only (`--ignored`), read-only: the deployed verifier re-derives the actual historical receipt from the original
+/// lease chain, journal and dispatch records (Audit 35 section 1). Paths come from `STUTTER_LIVE_LEASE` and `STUTTER_LIVE_STUDY`.
+#[test]
+#[ignore = "reads the live host's research campaign and study root"]
+fn the_live_historical_receipt_verifies_against_its_original_records() {
+    use crate::autotune::research::lease_inspect::historical::verify_receipt;
+    let lease = std::env::var("STUTTER_LIVE_LEASE").expect("STUTTER_LIVE_LEASE");
+    let study =
+        std::path::PathBuf::from(std::env::var("STUTTER_LIVE_STUDY").expect("STUTTER_LIVE_STUDY"));
+    let lease =
+        File::from(crate::syscall::open_dir_no_symlinks(std::path::Path::new(&lease)).unwrap());
+    let verified = verify_receipt(&lease, &study, crate::syscall::geteuid());
+    eprintln!("LIVE verify_receipt: {verified:?}");
+    verified.expect("the live receipt verifies");
 }
