@@ -43,6 +43,16 @@ fn a_settled_partial_campaign_retires_once_and_a_distinct_intent_is_then_admitte
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     let mut other = intent.clone();
     other.max_attempts -= 1;
+    // Audit 36 section 6.2: the facts collected before the retired campaign are gone; only a fresh inventory makes the
+    // controller ready again.
+    let pending = send(&mut coordinator, submit(&other), 106);
+    assert!(pending.contains("BlockedHostRefreshPending"), "{pending}");
+    let status = send(&mut coordinator, ResearchRequest::Status {}, 106);
+    assert!(
+        status.contains("\"code\":\"BlockedHostRefreshPending\""),
+        "{status}"
+    );
+    coordinator.set_host_context(Ok(facts.clone()));
     assert!(send(&mut coordinator, submit(&other), 106).contains("await_safe_window"));
     assert!(send(&mut coordinator, ResearchRequest::Retire {}, 107).contains("CampaignActive"));
     drop(coordinator);

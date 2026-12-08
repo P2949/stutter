@@ -274,6 +274,7 @@ fn a_result_carries_the_binding_of_the_mapped_runtime_to_the_arms_own_installati
         proton_roots: vec![root.to_owned()],
         runtime_paths_sha256: "a".repeat(64),
         runtime_content_sha256: None,
+        instrumentation_loaded: false,
     };
     let binding_for = |receipt: Option<LoadedRuntime>| {
         let mut result = completion();
@@ -306,6 +307,16 @@ fn a_result_carries_the_binding_of_the_mapped_runtime_to_the_arms_own_installati
     ));
     // Nothing captured proves nothing and records no binding.
     assert_eq!(binding(binding_for(None)), None);
+    // The arm's own runtime with an instrumentation layer mapped beside it is an undeclared factor (Audit 36 section 8).
+    let instrumented = LoadedRuntime {
+        instrumentation_loaded: true,
+        ..runtime("/tools/GE/files")
+    };
+    assert!(matches!(
+        binding_for(Some(instrumented)),
+        Progress::Failed { class: crate::autotune::research::driver::FailureClass::Integrity, ref code }
+            if code == "UndeclaredInstrumentation"
+    ));
 }
 
 #[test]

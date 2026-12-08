@@ -1557,3 +1557,18 @@ Only `Authenticated` admits. `logged_in` is the webhelper hint or an authenticat
 - Valve tools now report `UpdateStateUnknown` distinctly from `Updating`.
 - The completion predicate wrongly treated `TargetBuildID` equal to the installed `buildid` as a pending update. This host's Proton 11.0 (app 4628710: `StateFlags 4`, downloads and staging complete, target 26870980 = buildid 26870980) was reported "updating" for that reason. Only a different nonzero target is now pending.
 - Proton Experimental (app 1493710: `StateFlags 6`, target 27190708) genuinely is updating and stays `Updating`. No manifest was edited and no update was triggered.
+
+§8.1/8.2 Research instrumentation:
+- The dispatcher's controlled environment now covers `MANGOHUD*`, `VKBASALT*`, `ENABLE_VKBASALT`, `VK_INSTANCE_LAYERS` and `VK_LOADER_LAYERS_ENABLE`. An arm whose launch environment carries any of them, without the study declaring it, is refused before exec (`undeclared_instrumentation_refuses_the_arm`). Steam's own overlay and fossilize layer switches (`ENABLE_VK_LAYER_VALVE_*`) stay allowed.
+- Witness: the loaded-runtime summary records `instrumentation_loaded` when a mapped object's file name begins `libmangohud` or `libvkbasalt`. The Steam host fails the attempt as `Integrity`/`UndeclaredInstrumentation` after the runtime identity check. The field is omitted when false, so existing records parse unchanged.
+- The user's Steam launch options and MangoHud configuration were not read or edited.
+
+§8.3 Managed capture composition: feasible without a second launcher. The design reuses `create_capture_dir`, `mangohud_config` and the `LaunchRecord` capture fields as a declared arm factor with a study-owned capture directory. It still needs two things: a frozen-intent instrumentation field, which is a schema change outside this audit's scope, and authentication of the capture producer. The typed blocker therefore stays.
+
+§5.2 One absolute deadline: `DbusClient` carries an optional overall deadline (`connect_stream_until`, `from_stream_until`). Every connect, handshake and call is bounded by the sooner of its own timeout and that deadline. The PID 1 fallback opens its system bus client with `started + SYSTEM_MANAGER_BOUND`. `a_stalled_bus_ends_the_fallback_at_its_deadline`: a peer that stalls 3 s on `GetUnit` ends the exchange with `TimedOut` in under 1 s, against a 300 ms deadline. Live fallback: 806 µs.
+
+§5.3 Trust convention: `system_bus_peer_trusted` documents the "system account (UID < 1000), not the caller" rule as a NixOS host trust convention, not a kernel guarantee.
+
+§6.2 Refresh generations: the host refresh (`session_host_refresh.rs`) numbers each refresh task. The session drops any observation whose generation is not current, so a stopped or superseded task cannot publish. A successful retirement invalidates the coordinator's host facts. Until a fresh inventory arrives, status and submissions report `BlockedHostRefreshPending`; only fresh facts make the controller ready again (`a_settled_partial_campaign_retires_once_and_a_distinct_intent_is_then_admitted`).
+
+§6.3 Admission status: the idle status reply carries `admission` with `blocker`, `last_attempt_unix`, `last_success_unix` and `refresh_active`. Each blocker transition is logged once at warn level.

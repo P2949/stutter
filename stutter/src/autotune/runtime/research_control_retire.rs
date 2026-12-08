@@ -74,6 +74,8 @@ impl ResearchCoordinator {
         self.terminal_probe_attempted = false;
         self.launch_unresolved = false;
         self.storage_blocker = campaign_storage_blocker(&dir);
+        // Facts collected before the retired campaign are not the host's now (Audit 36 section 6.2).
+        self.invalidate_host_context();
         log::info!("campaign retired as {kept}");
         serde_json::json!({ "status": "ok", "code": "Retired", "kept_as": kept }).to_string() + "\n"
     }

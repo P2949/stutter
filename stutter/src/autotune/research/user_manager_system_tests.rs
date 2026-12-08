@@ -170,13 +170,38 @@ fn only_a_system_account_other_than_the_caller_is_a_trusted_bus_peer() {
     assert!(!system_bus_peer_trusted(0, 0));
 }
 
+/// Audit 36 section 5.2: the bound is a deadline, not only a final check. A bus that stalls on one answer ends the exchange at
+/// the overall deadline, well before the stalled request's own two-second timeout, and nothing is attested.
+#[test]
+fn a_stalled_bus_ends_the_fallback_at_its_deadline() {
+    let mut client = system_bus(|call, _| {
+        (call.member == "GetUnit").then(|| {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            Reply::Error("org.test.Late")
+        })
+    });
+    let started = Instant::now();
+    client.set_deadline(Some(started + std::time::Duration::from_millis(300)));
+    let answer = system_manager_answers(&mut client, 401_000);
+    let elapsed = started.elapsed();
+    assert!(
+        matches!(answer, Err(DbusError::TimedOut)),
+        "{:?}",
+        answer.err()
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(1),
+        "the stalled call outlived the overall deadline: {elapsed:?}"
+    );
+}
+
 /// Live host only (`--ignored`): the complete fallback against the real system bus stays inside its bound.
 #[test]
 #[ignore = "reads the live host's system bus"]
 fn the_live_system_manager_answers_within_the_bound() {
     let uid = crate::syscall::geteuid();
     let started = Instant::now();
-    let mut client = system_bus_client().expect("trusted system bus");
+    let mut client = system_bus_client(started + SYSTEM_MANAGER_BOUND).expect("trusted system bus");
     let answers = system_manager_answers(&mut client, uid).expect("live answers");
     let elapsed = started.elapsed();
     eprintln!(

@@ -111,17 +111,20 @@ pub async fn run_autotune_controller_session(
     let (host_context_tx, mut host_context_rx) = mpsc::channel(1);
     let (recovery_tx, mut recovery_rx) = mpsc::channel(1);
     // The refresh stops once a campaign no longer needs it, and starts again when retirement makes the controller need fresh
-    // facts for a new admission (Audit 35): a kept sender lets it be respawned.
-    let host_context_tx = runtime
-        .config()
-        .daemon_config
-        .autotune
-        .research_socket_dir
-        .is_some()
-        .then_some(host_context_tx);
-    let mut host_context_refresh = host_context_tx
-        .clone()
-        .map(|sender| spawn_host_context_refresh(runtime.config().clone(), sender));
+    // facts for a new admission (Audit 35); each run is its own generation, so nothing an earlier run queued is used (Audit 36).
+    let mut host_context_refresh = super::session_host_refresh::HostRefresh::new(
+        runtime
+            .config()
+            .daemon_config
+            .autotune
+            .research_socket_dir
+            .is_some()
+            .then_some(host_context_tx),
+    );
+    let refresh_context = runtime.config().clone();
+    host_context_refresh.start(|generation, sender| {
+        spawn_host_context_refresh(refresh_context.clone(), sender, generation)
+    });
     warn_if_unmanaged_privileged_worker_missing(runtime.config())?;
     let mut worker_handle = maybe_spawn_privileged_worker(runtime.config())?;
     let mut event_loop_iterations = 0u64;
@@ -206,9 +209,9 @@ pub async fn run_autotune_controller_session(
                 Some(event) => event,
                 None => break Ok(()),
             },
-            Some(context) = host_context_rx.recv(), if research_coordinator.is_some() => {
-                if let Err(error) = &context {
-                    log::info!("research host context is blocked code={}", error.code);
+            Some((generation, context)) = host_context_rx.recv(), if research_coordinator.is_some() => {
+                if !host_context_refresh.current(generation) {
+                    continue; // queued by a refresh that has since stopped
                 }
                 let coordinator = research_coordinator.as_mut().ok_or_else(|| anyhow::anyhow!("research coordinator unavailable"))?;
                 coordinator.set_host_context(context);
@@ -225,11 +228,10 @@ pub async fn run_autotune_controller_session(
                         || runtime.controller_state().active_experiment.is_some(),
                 );
                 coordinator.finish_recovery(result);
-                if coordinator.host_refresh_complete()
-                    && let Some(task) = host_context_refresh.take()
-                {
-                    task.abort();
+                if coordinator.host_refresh_complete() && host_context_refresh.active() {
+                    host_context_refresh.stop();
                 }
+                coordinator.set_refresh_active(host_context_refresh.active());
                 continue;
             }
             Some(request) = research_rx.recv(), if research_coordinator.is_some() => {
@@ -256,16 +258,17 @@ pub async fn run_autotune_controller_session(
                 let coordinator = result.map_err(|error| anyhow::anyhow!("research management task failed: {error}"))?;
                 // Admission freezes these facts. Future launch and block code must re-attest
                 // its own context; repeatedly hashing the game here cannot supply that proof.
+                let mut coordinator = coordinator;
                 if coordinator.host_refresh_complete() {
-                    if let Some(task) = host_context_refresh.take() {
-                        task.abort();
+                    if host_context_refresh.active() {
+                        host_context_refresh.stop();
                     }
-                } else if host_context_refresh.is_none()
-                    && let Some(sender) = host_context_tx.clone()
-                {
-                    host_context_refresh =
-                        Some(spawn_host_context_refresh(runtime.config().clone(), sender));
+                } else {
+                    host_context_refresh.start(|generation, sender| {
+                        spawn_host_context_refresh(refresh_context.clone(), sender, generation)
+                    });
                 }
+                coordinator.set_refresh_active(host_context_refresh.active());
                 research_coordinator = Some(coordinator);
                 continue;
             }
@@ -325,9 +328,7 @@ pub async fn run_autotune_controller_session(
         Ok(None) => Ok(()),
         Err(error) => Err(error),
     };
-    if let Some(task) = host_context_refresh {
-        task.abort();
-    }
+    drop(host_context_refresh);
     if let Some(stop_task) = stop_task {
         stop_task.abort();
         let _ = stop_task.await;
@@ -396,9 +397,8 @@ fn install_research_observers(
 /// The host facts a research admission needs, collected every 30 seconds off the event loop.
 fn spawn_host_context_refresh(
     context: super::AutotuneRuntimeConfig,
-    sender: mpsc::Sender<
-        Result<super::super::research::CampaignFacts, super::super::research::host::HostFactsError>,
-    >,
+    sender: mpsc::Sender<super::session_host_refresh::Observation>,
+    generation: u64,
 ) -> tokio::task::JoinHandle<()> {
     let validation_override_present = context.validation_override.is_some();
     tokio::spawn(async move {
@@ -419,7 +419,7 @@ fn spawn_host_context_refresh(
                 Ok(result) => result,
                 Err(_) => continue,
             };
-            if sender.send(result).await.is_err() {
+            if sender.send((generation, result)).await.is_err() {
                 break;
             }
         }

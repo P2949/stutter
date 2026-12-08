@@ -15,9 +15,27 @@ const MAX_ARGS: usize = 64;
 const MAX_ARG_BYTES: usize = 4096;
 /// Prefixes the campaign alone may control; Steam launch options or the ambient environment must
 /// not smuggle in factors that the frozen arm does not declare.
-const CONTROLLED_PREFIXES: [&str; 6] =
-    ["PROTON_", "WINE", "DXVK_", "VKD3D_", "MLFG_", "WAYLANDDRV_"];
-const CONTROLLED_EXACT: [&str; 3] = ["LD_PRELOAD", "SteamDeck", "STEAM_COMPAT_MOUNTS"];
+/// Instrumentation is a factor too (Audit 36 section 8): an overlay or post-processing layer changes what is measured, so the
+/// keys that enable or configure one, or force explicit Vulkan layers, are the campaign's alone. No arm declares any yet, so an
+/// ambient one refuses the arm; Steam's own overlay and shader layers use their own keys and are not affected.
+const CONTROLLED_PREFIXES: [&str; 8] = [
+    "PROTON_",
+    "WINE",
+    "DXVK_",
+    "VKD3D_",
+    "MLFG_",
+    "WAYLANDDRV_",
+    "MANGOHUD",
+    "VKBASALT",
+];
+const CONTROLLED_EXACT: [&str; 6] = [
+    "LD_PRELOAD",
+    "SteamDeck",
+    "STEAM_COMPAT_MOUNTS",
+    "ENABLE_VKBASALT",
+    "VK_INSTANCE_LAYERS",
+    "VK_LOADER_LAYERS_ENABLE",
+];
 /// Controlled-set variables that Steam itself sets on launches, accepted only in the exact form Steam
 /// produces: cache and crash-report locations as well-formed absolute paths, its container mounts as
 /// absolute paths, and its overlay preload as nothing but `gameoverlayrenderer.so` libraries. Any
@@ -288,5 +306,28 @@ mod tests {
         other.insert("DXVK_HUD".into(), "1".into());
         assert!(plan(&argv("run"), &other).is_err());
         assert!(plan(&argv("run")[..2], &env()).is_err());
+    }
+
+    #[test]
+    fn undeclared_instrumentation_refuses_the_arm() {
+        for (key, value) in [
+            ("MANGOHUD", "1"),
+            ("MANGOHUD_CONFIG", "fps_only"),
+            ("MANGOHUD_DLSYM", "1"),
+            ("ENABLE_VKBASALT", "1"),
+            ("VKBASALT_CONFIG_FILE", "/home/u/vkbasalt.conf"),
+            ("VK_INSTANCE_LAYERS", "VK_LAYER_MANGOHUD_overlay_x86_64"),
+            ("VK_LOADER_LAYERS_ENABLE", "*MangoHud*"),
+        ] {
+            let mut steam = env();
+            steam.insert(key.into(), value.into());
+            let error = plan(&argv("run"), &steam).unwrap_err().to_string();
+            assert!(error.contains(key), "{key}: {error}");
+        }
+        // Steam's own overlay and shader-cache layers keep their own keys and still launch.
+        let mut steam = env();
+        steam.insert("ENABLE_VK_LAYER_VALVE_steam_overlay_1".into(), "1".into());
+        steam.insert("ENABLE_VK_LAYER_VALVE_steam_fossilize_1".into(), "1".into());
+        assert!(plan(&argv("run"), &steam).is_ok());
     }
 }

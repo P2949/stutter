@@ -26,6 +26,7 @@ mod research_recovery;
 mod restore;
 mod sensor_hub;
 pub(crate) mod session;
+mod session_host_refresh;
 mod start;
 mod state_snapshot;
 mod stop;

@@ -17,9 +17,17 @@ const MAX_SKIPPED: usize = 64;
 /// Establish a bounded Unix connection; callers still authenticate the peer appropriate to
 /// their own protocol before using the returned stream.
 pub(crate) fn connect_stream(path: &Path) -> Result<UnixStream, DbusError> {
+    connect_stream_until(path, Instant::now() + TIMEOUT)
+}
+
+/// As `connect_stream`, never past `deadline` (nor past the usual bound).
+pub(crate) fn connect_stream_until(
+    path: &Path,
+    deadline: Instant,
+) -> Result<UnixStream, DbusError> {
     let socket = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)?;
     let address = socket2::SockAddr::unix(path)?;
-    socket.connect_timeout(&address, TIMEOUT)?;
+    socket.connect_timeout(&address, remaining(deadline.min(Instant::now() + TIMEOUT))?)?;
     Ok(UnixStream::from(socket))
 }
 
@@ -131,6 +139,8 @@ pub struct DbusClient {
     stream: UnixStream,
     next_serial: u32,
     pub unique_name: String,
+    /// One absolute deadline over every later operation of this client, when its caller bounds the whole exchange.
+    overall: Option<Instant>,
 }
 
 impl DbusClient {
@@ -145,22 +155,52 @@ impl DbusClient {
     /// Connects to the bus socket at `path`, authenticates as `uid`, and says hello.
     pub fn connect_path(path: &Path, uid: u32) -> Result<Self, DbusError> {
         let stream = connect_stream(path)?;
-        Self::handshake(stream, uid)
+        Self::handshake(stream, uid, None)
     }
 
     pub fn from_stream(stream: UnixStream, uid: u32) -> Result<Self, DbusError> {
         stream.set_read_timeout(Some(TIMEOUT))?;
         stream.set_write_timeout(Some(TIMEOUT))?;
-        Self::handshake(stream, uid)
+        Self::handshake(stream, uid, None)
     }
 
-    fn handshake(mut stream: UnixStream, uid: u32) -> Result<Self, DbusError> {
+    /// As `from_stream`, with the handshake and every later call of the client bounded by one absolute `deadline`: a slow or
+    /// silent peer ends the exchange there, not after each operation's own timeout (Audit 36 section 5.2).
+    pub(crate) fn from_stream_until(
+        stream: UnixStream,
+        uid: u32,
+        deadline: Instant,
+    ) -> Result<Self, DbusError> {
+        let bound = remaining(deadline.min(Instant::now() + TIMEOUT))?;
+        stream.set_read_timeout(Some(bound))?;
+        stream.set_write_timeout(Some(bound))?;
+        Self::handshake(stream, uid, Some(deadline))
+    }
+
+    /// Bound every later call of this client by `deadline`, as a client opened with `from_stream_until` is.
+    #[cfg(test)]
+    pub(crate) fn set_deadline(&mut self, deadline: Option<Instant>) {
+        self.overall = deadline;
+    }
+
+    /// The deadline of one operation starting now: its own bound, or the client's overall deadline if that is sooner.
+    fn operation_deadline(&self) -> Instant {
+        let own = Instant::now() + TIMEOUT;
+        self.overall.map_or(own, |overall| overall.min(own))
+    }
+
+    fn handshake(
+        mut stream: UnixStream,
+        uid: u32,
+        overall: Option<Instant>,
+    ) -> Result<Self, DbusError> {
         let hex: String = uid
             .to_string()
             .bytes()
             .map(|byte| format!("{byte:02x}"))
             .collect();
-        let deadline = Instant::now() + TIMEOUT;
+        let own = Instant::now() + TIMEOUT;
+        let deadline = overall.map_or(own, |overall| overall.min(own));
         write_all_until(
             &mut stream,
             format!("\0AUTH EXTERNAL {hex}\r\n").as_bytes(),
@@ -184,6 +224,7 @@ impl DbusClient {
             stream,
             next_serial: 1,
             unique_name: String::new(),
+            overall,
         };
         let reply = client.call(
             "org.freedesktop.DBus",
@@ -241,7 +282,7 @@ impl DbusClient {
     ) -> Result<Vec<Value>, DbusError> {
         let serial = self.next_serial;
         self.next_serial = self.next_serial.wrapping_add(1).max(1);
-        let deadline = Instant::now() + TIMEOUT;
+        let deadline = self.operation_deadline();
         write_all_until(
             &mut self.stream,
             &method_call(

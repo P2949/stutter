@@ -336,6 +336,16 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
                         class: super::driver::FailureClass::Integrity,
                         code: "RuntimeIdentityMismatch".into(),
                     }
+                } else if completion
+                    .loaded_runtime
+                    .as_ref()
+                    .is_some_and(|runtime| runtime.instrumentation_loaded)
+                {
+                    // An instrumentation layer the arm never declared ran inside the game (Audit 36 section 8).
+                    Progress::Failed {
+                        class: super::driver::FailureClass::Integrity,
+                        code: "UndeclaredInstrumentation".into(),
+                    }
                 } else {
                     Progress::Finished {
                         evidence: AttemptEvidenceV1 {

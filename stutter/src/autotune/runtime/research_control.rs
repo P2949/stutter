@@ -21,6 +21,8 @@ use tokio::{
 };
 
 use super::research_recovery::{RecoveredCampaign, RecoveryJob};
+#[path = "research_control_admission.rs"]
+mod admission;
 #[path = "research_control_commands.rs"]
 mod commands;
 #[path = "research_control_drive.rs"]
@@ -89,6 +91,7 @@ pub(super) struct ResearchCoordinator {
     storage_blocker: Option<&'static str>,
     facts: Option<CampaignFacts>,
     context_blocker: &'static str,
+    admission: admission::AdmissionStatus,
     active: Option<ActiveCampaign>,
     terminal: Option<TerminalCampaign>,
     terminal_recheck_pending: bool,
@@ -169,6 +172,7 @@ impl ResearchCoordinator {
             storage_blocker,
             facts,
             context_blocker,
+            admission: admission::AdmissionStatus::default(),
             active: None,
             terminal: None,
             terminal_recheck_pending: false,
@@ -194,26 +198,6 @@ impl ResearchCoordinator {
                 std::time::Instant::now(),
                 super::super::research::desktop_idle::DesktopIdleObservation::Unknown,
             ),
-        }
-    }
-
-    pub(super) fn set_host_context(
-        &mut self,
-        result: Result<CampaignFacts, super::super::research::host::HostFactsError>,
-    ) {
-        if self.submitted {
-            return;
-        }
-        match result {
-            Ok(mut facts) => {
-                facts.mutable_action_present = self.mutable_action_present;
-                self.facts = Some(facts);
-                self.context_blocker = "Ready";
-            }
-            Err(error) => {
-                self.facts = None;
-                self.context_blocker = error.code;
-            }
         }
     }
 

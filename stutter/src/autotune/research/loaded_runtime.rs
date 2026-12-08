@@ -25,6 +25,9 @@ pub struct LoadedRuntime {
     /// the process's own root and was still the file the mapping names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_content_sha256: Option<String>,
+    /// An instrumentation layer (MangoHud, vkBasalt) was mapped into the game: an undeclared factor (Audit 36 section 8).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub instrumentation_loaded: bool,
 }
 
 impl LoadedRuntime {
@@ -71,6 +74,7 @@ impl RuntimeWitness {
                 proton_roots: vec!["/tools/arm/files".into()],
                 runtime_paths_sha256: "a".repeat(64),
                 runtime_content_sha256: None,
+                instrumentation_loaded: false,
             },
             binding: RuntimeBinding::Matched,
         }
@@ -112,6 +116,12 @@ impl LoadedRuntime {
             RuntimeBinding::Unknown
         }
     }
+}
+
+/// A library of an instrumentation layer that the game process mapped: MangoHud's Vulkan or OpenGL layer, or vkBasalt's.
+fn instrumentation_layer(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    name.starts_with("libmangohud") || name.starts_with("libvkbasalt")
 }
 
 /// A host Vulkan or GPU driver library (Mesa's): part of the compared file set, so a driver changed between attempts is
@@ -192,7 +202,7 @@ pub fn summarize(maps: &[u8]) -> anyhow::Result<LoadedRuntime> {
     let mut files = BTreeSet::new();
     let mut identities = BTreeSet::new();
     let mut roots = BTreeSet::new();
-    let (mut wine, mut vkd3d, mut dxvk) = (false, false, false);
+    let (mut wine, mut vkd3d, mut dxvk, mut instrumented) = (false, false, false, false);
     for line in text.lines() {
         // address perms offset dev inode [path]; the path may contain spaces.
         let Some(path) = line.splitn(6, ' ').nth(5).map(str::trim) else {
@@ -201,6 +211,7 @@ pub fn summarize(maps: &[u8]) -> anyhow::Result<LoadedRuntime> {
         if !path.starts_with('/') {
             continue;
         }
+        instrumented |= instrumentation_layer(path);
         // A graphics DLL that names no runtime is compared, but is not counted as a loaded component or a Proton root.
         let (is_wine, is_vkd3d, is_dxvk) = if in_prefix(path) && graphics_override(path) {
             (false, false, false)
@@ -238,6 +249,7 @@ pub fn summarize(maps: &[u8]) -> anyhow::Result<LoadedRuntime> {
         proton_roots: roots.into_iter().collect(),
         runtime_paths_sha256: stutter_core::hash::sha256_hex(joined.as_bytes()),
         runtime_content_sha256: None,
+        instrumentation_loaded: instrumented,
     })
 }
 
@@ -264,6 +276,18 @@ mod tests {
             vec!["/nix/store/aaa-proton-ge/files".to_owned()]
         );
         assert_eq!(runtime.runtime_paths_sha256.len(), 64);
+        assert!(!runtime.instrumentation_loaded);
+        // A mapped instrumentation layer is recorded whatever its path (Audit 36 section 8), and is not a runtime file.
+        for layer in [
+            "/usr/lib/mangohud/lib/libMangoHud.so",
+            "/nix/store/x-mangohud/lib/mangohud/libMangoHud_opengl.so",
+            "/usr/lib/libvkbasalt.so",
+        ] {
+            let maps = format!("{MAPS}7f0000700000-7f0000800000 r-xp 00000000 00:20 9 {layer}\n");
+            let instrumented = summarize(maps.as_bytes()).unwrap();
+            assert!(instrumented.instrumentation_loaded, "{layer}");
+            assert_eq!(instrumented.mapped_file_count, runtime.mapped_file_count);
+        }
     }
 
     #[test]

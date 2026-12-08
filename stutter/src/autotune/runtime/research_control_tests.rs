@@ -33,9 +33,20 @@ async fn resident_transport_authenticates_and_blocks_without_independent_host_fa
     coordinator.handle(envelope, 100);
     let mut line = String::new();
     BufReader::new(client).read_line(&mut line).await.unwrap();
+    let status: serde_json::Value = serde_json::from_str(&line).unwrap();
     assert_eq!(
-        line,
-        "{\"code\":\"BlockedHostIdentity\",\"status\":\"idle\"}\n"
+        (&status["status"], &status["code"]),
+        (&"idle".into(), &"BlockedHostIdentity".into())
+    );
+    // Audit 36 section 6.3: status says what admission waits on, and when the inventory last looked and found the host.
+    assert_eq!(
+        status["admission"],
+        serde_json::json!({
+            "blocker": "BlockedHostIdentity",
+            "last_attempt_unix": null,
+            "last_success_unix": null,
+            "refresh_active": false,
+        })
     );
     drop(slow);
     let mut submit = tokio::net::UnixStream::connect(dir.path().join(SOCKET_NAME))

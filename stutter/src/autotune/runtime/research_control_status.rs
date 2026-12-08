@@ -110,6 +110,12 @@ impl ResearchCoordinator {
             .to_string()
                 + "\n";
         }
-        response("idle", self.context_blocker)
+        serde_json::json!({
+            "status": "idle",
+            "code": self.context_blocker,
+            "admission": self.admission_json(),
+        })
+        .to_string()
+            + "\n"
     }
 }

@@ -7,7 +7,7 @@ use std::{
 };
 
 use super::{BUS_DESTINATION, BUS_PATH, SYSTEMD_DESTINATION};
-use crate::integrations::dbus::{DbusClient, DbusError, Value, Writer, connect_stream};
+use crate::integrations::dbus::{DbusClient, DbusError, Value, Writer, connect_stream_until};
 
 /// The most the whole PID 1 fallback may take, inside the manager's own freshness bound; never extended for slow replies.
 pub(super) const SYSTEM_MANAGER_BOUND: Duration = Duration::from_millis(1_500);
@@ -20,7 +20,9 @@ pub(super) const SYSTEMD_PATH: &str = "/org/freedesktop/systemd1";
 /// checks the caller keeps. The caller brackets this between two observations of the same process.
 pub(super) fn attest_by_system_manager(pid: u32, uid: u32, expected: &Path) -> anyhow::Result<()> {
     let started = Instant::now();
-    let mut client = system_bus_client()?;
+    // One absolute deadline over the connection, the handshake and every query (Audit 36 section 5.2): a slow or silent bus
+    // ends the fallback there, and the final check still refuses an answer that arrived late.
+    let mut client = system_bus_client(started + SYSTEM_MANAGER_BOUND)?;
     let answers = system_manager_answers(&mut client, uid)
         .map_err(|error| anyhow::anyhow!("system manager query failed: {error:?}"))?;
     anyhow::ensure!(
@@ -43,7 +45,7 @@ pub(super) fn attest_by_system_manager(pid: u32, uid: u32, expected: &Path) -> a
 /// The fixed system bus only (never an environment-chosen address): a root-owned socket in a root-owned directory nobody else
 /// may write, whose kernel-recorded peer is a system account (PID 1 for a socket-activated bus, or the broker's own account) and
 /// never the caller itself.
-pub(super) fn system_bus_client() -> anyhow::Result<DbusClient> {
+pub(super) fn system_bus_client(deadline: Instant) -> anyhow::Result<DbusClient> {
     let path = crate::integrations::dbus::system_bus_path();
     let dir = path
         .parent()
@@ -58,19 +60,22 @@ pub(super) fn system_bus_client() -> anyhow::Result<DbusClient> {
         meta.file_type().is_socket() && meta.uid() == 0,
         "untrusted system bus socket"
     );
-    let stream =
-        connect_stream(&path).map_err(|_| anyhow::anyhow!("system bus connection failed"))?;
+    let stream = connect_stream_until(&path, deadline)
+        .map_err(|_| anyhow::anyhow!("system bus connection failed"))?;
     let (_, peer_uid, _) = crate::syscall::unix_peer_credentials(&stream)?;
     let caller = crate::syscall::geteuid();
     anyhow::ensure!(
         system_bus_peer_trusted(peer_uid, caller),
         "untrusted system bus peer"
     );
-    DbusClient::from_stream(stream, caller)
+    DbusClient::from_stream_until(stream, caller, deadline)
         .map_err(|_| anyhow::anyhow!("system bus authentication failed"))
 }
 
-/// A system account (below the first login uid) that is not the caller.
+/// A system account (below the first login uid) that is not the caller. This is a host trust convention, not an independent proof
+/// that the peer is the expected broker (Audit 36 section 5.3): it holds on NixOS, where accounts below 1000 are declared by the
+/// system configuration, and only inside the boundary already required here (the fixed root-owned socket in a directory only
+/// root may write). Nothing beyond that boundary relies on it, and it grants no authority by itself.
 pub(super) fn system_bus_peer_trusted(peer_uid: u32, caller: u32) -> bool {
     peer_uid < 1_000 && peer_uid != caller
 }
