@@ -367,6 +367,7 @@ fn matched_runtime() -> super::super::loaded_runtime::LoadedRuntime {
         runtime_paths_sha256: "a".repeat(64),
         runtime_content_sha256: None,
         instrumentation_loaded: false,
+        instrumentation: crate::autotune::research::loaded_runtime::InstrumentationObservation::NotObservedInQualifiedCapture,
     }
 }
 

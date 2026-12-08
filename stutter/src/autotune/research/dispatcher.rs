@@ -28,13 +28,22 @@ const CONTROLLED_PREFIXES: [&str; 8] = [
     "MANGOHUD",
     "VKBASALT",
 ];
-const CONTROLLED_EXACT: [&str; 6] = [
+/// Audit 37 section 3: the Vulkan loader's layer discovery is part of the effective loader context too. A search path or
+/// an allow list can bring in an explicit or implicit layer that no arm declared, and `LD_AUDIT` can inject a library as
+/// `LD_PRELOAD` can; all are the campaign's alone.
+const CONTROLLED_EXACT: [&str; 12] = [
     "LD_PRELOAD",
+    "LD_AUDIT",
     "SteamDeck",
     "STEAM_COMPAT_MOUNTS",
     "ENABLE_VKBASALT",
     "VK_INSTANCE_LAYERS",
     "VK_LOADER_LAYERS_ENABLE",
+    "VK_LOADER_LAYERS_ALLOW",
+    "VK_LAYER_PATH",
+    "VK_ADD_LAYER_PATH",
+    "VK_IMPLICIT_LAYER_PATH",
+    "VK_ADD_IMPLICIT_LAYER_PATH",
 ];
 /// Controlled-set variables that Steam itself sets on launches, accepted only in the exact form Steam
 /// produces: cache and crash-report locations as well-formed absolute paths, its container mounts as
@@ -318,6 +327,13 @@ mod tests {
             ("VKBASALT_CONFIG_FILE", "/home/u/vkbasalt.conf"),
             ("VK_INSTANCE_LAYERS", "VK_LAYER_MANGOHUD_overlay_x86_64"),
             ("VK_LOADER_LAYERS_ENABLE", "*MangoHud*"),
+            // Audit 37 section 3: layer discovery and library injection are the campaign's alone too.
+            ("VK_LOADER_LAYERS_ALLOW", "*"),
+            ("VK_LAYER_PATH", "/home/u/layers"),
+            ("VK_ADD_LAYER_PATH", "/home/u/layers"),
+            ("VK_IMPLICIT_LAYER_PATH", "/home/u/implicit"),
+            ("VK_ADD_IMPLICIT_LAYER_PATH", "/home/u/implicit"),
+            ("LD_AUDIT", "/home/u/audit.so"),
         ] {
             let mut steam = env();
             steam.insert(key.into(), value.into());

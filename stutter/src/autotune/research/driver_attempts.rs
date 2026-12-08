@@ -12,7 +12,6 @@ use super::{
     child_intent::child_intent,
     child_study::{ChildStudy, Stage},
     driver::{AttemptHost, Driver, Step, build_schedule},
-    loaded_runtime::RuntimeBinding,
     pilot_rule::FrozenConfirmationRule,
     report::evidence_context_consistent,
     report_store::{read_evidence, write_new, write_report},
@@ -383,9 +382,9 @@ impl DriverStudyAttempts {
                     .as_ref()
                     .and_then(|record| record.runtime.as_ref())
                     .is_some_and(super::loaded_runtime::RuntimeWitness::matched)
-                    || item.native_completion.as_deref().is_some_and(|native| {
-                        native.runtime_binding == Some(RuntimeBinding::Matched)
-                    })
+                    || item.native_completion.as_deref().is_some_and(
+                        super::cyberpunk::CyberpunkBenchmarkCompletion::runtime_qualified,
+                    )
             });
         let (tail_metric, run_fps) = super::metric_plan::run_values(
             evidence

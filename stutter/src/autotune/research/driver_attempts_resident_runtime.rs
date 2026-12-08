@@ -8,10 +8,9 @@ pub(crate) fn renderer_authenticated_natively(
     evidence: Option<&crate::autotune::research::report::AttemptEvidenceV1>,
 ) -> bool {
     evidence.is_some_and(|item| {
-        let native = item.native_completion.as_deref().is_some_and(|native| {
-            native.runtime_binding
-                == Some(crate::autotune::research::loaded_runtime::RuntimeBinding::Matched)
-        });
+        let native = item.native_completion.as_deref().is_some_and(
+            crate::autotune::research::cyberpunk::CyberpunkBenchmarkCompletion::runtime_qualified,
+        );
         let long = item
             .long_session
             .as_ref()

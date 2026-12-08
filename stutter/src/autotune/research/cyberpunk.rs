@@ -140,15 +140,32 @@ impl CyberpunkBenchmarkCompletion {
     /// was derived from, a receipt without a binding, or a `Matched` over an incomplete Direct3D 12
     /// translation stack (Wine and VKD3D-Proton both observed, with a root) is forged or broken.
     pub fn runtime_receipt_consistent(&self) -> bool {
-        use super::loaded_runtime::RuntimeBinding;
+        use super::loaded_runtime::{InstrumentationObservation, RuntimeBinding};
         match (&self.loaded_runtime, self.runtime_binding) {
             (None, None) => true,
+            // A finished completion whose game mapped an undeclared layer was never a result (Audit 37 section 3).
+            (Some(runtime), _)
+                if runtime.instrumentation_state() == InstrumentationObservation::Observed =>
+            {
+                false
+            }
             (Some(runtime), Some(RuntimeBinding::Matched)) => {
                 runtime.wine_loaded && runtime.vkd3d_loaded && !runtime.proton_roots.is_empty()
             }
             (Some(_), Some(_)) => true,
             _ => false,
         }
+    }
+
+    /// The runtime qualifies the result: the arm's own installation, observed without a recognised instrumentation layer
+    /// (Audit 37 section 3). The live host and every replay judge it by this one predicate; an unknown observation (a
+    /// record from before the contract) does not qualify.
+    pub fn runtime_qualified(&self) -> bool {
+        self.runtime_binding == Some(super::loaded_runtime::RuntimeBinding::Matched)
+            && self
+                .loaded_runtime
+                .as_ref()
+                .is_some_and(super::loaded_runtime::LoadedRuntime::instrumentation_clean)
     }
 }
 

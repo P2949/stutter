@@ -6,10 +6,7 @@
 
 use serde::Serialize;
 
-use super::{
-    child_ledger::Disposition, loaded_runtime::RuntimeBinding, raw_verify::RawVerification,
-    report::AttemptEvidenceV1,
-};
+use super::{child_ledger::Disposition, raw_verify::RawVerification, report::AttemptEvidenceV1};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Verdict {
@@ -128,10 +125,7 @@ fn judge_inner(inputs: &VerdictInputs<'_>, preparing: bool) -> Verdict {
     let loaded_runtime_qualified = if inputs.funnel {
         inputs.child_runtime_qualified
     } else {
-        !with_native.is_empty()
-            && with_native
-                .iter()
-                .all(|native| native.runtime_binding == Some(RuntimeBinding::Matched))
+        !with_native.is_empty() && with_native.iter().all(|native| native.runtime_qualified())
     };
     let child_studies_qualified = !inputs.child_studies.is_empty()
         && inputs

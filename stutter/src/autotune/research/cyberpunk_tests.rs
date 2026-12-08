@@ -496,3 +496,36 @@ fn a_replay_refuses_a_sealed_record_that_was_altered_after_the_fact() {
     hash.files[0].sha256 = "0".repeat(64);
     assert!(reverify_completion(root.path(), &hash).is_err());
 }
+
+/// Audit 37 section 3: the live host and every replay qualify a runtime by one predicate: the arm's own installation,
+/// observed without a recognised instrumentation layer. A record from before the contract, or one that shows a layer,
+/// never qualifies, and a finished completion showing a layer is inconsistent evidence.
+#[test]
+fn only_a_matched_runtime_observed_without_instrumentation_qualifies() {
+    use crate::autotune::research::loaded_runtime::{
+        InstrumentationObservation, RuntimeBinding, RuntimeWitness,
+    };
+    let root = prepare_root();
+    let mut completion = sealed(root.path());
+    completion.loaded_runtime = Some(RuntimeWitness::fixture_matched().runtime);
+    completion.runtime_binding = Some(RuntimeBinding::Matched);
+    assert!(completion.runtime_qualified() && completion.runtime_receipt_consistent());
+    for (state, consistent) in [
+        (InstrumentationObservation::Unknown, true),
+        (InstrumentationObservation::Observed, false),
+    ] {
+        let mut other = completion.clone();
+        if let Some(runtime) = other.loaded_runtime.as_mut() {
+            runtime.instrumentation = state;
+        }
+        assert!(!other.runtime_qualified(), "{state:?}");
+        assert_eq!(other.runtime_receipt_consistent(), consistent, "{state:?}");
+    }
+    let mut flagged = completion.clone();
+    if let Some(runtime) = flagged.loaded_runtime.as_mut() {
+        runtime.instrumentation_loaded = true;
+    }
+    assert!(!flagged.runtime_qualified() && !flagged.runtime_receipt_consistent());
+    completion.runtime_binding = Some(RuntimeBinding::Unknown);
+    assert!(!completion.runtime_qualified());
+}

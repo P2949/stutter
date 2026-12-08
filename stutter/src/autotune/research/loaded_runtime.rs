@@ -26,11 +26,59 @@ pub struct LoadedRuntime {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_content_sha256: Option<String>,
     /// An instrumentation layer (MangoHud, vkBasalt) was mapped into the game: an undeclared factor (Audit 36 section 8).
+    /// Kept for compatibility; `instrumentation` is the observation contract.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub instrumentation_loaded: bool,
+    /// What this capture established about recognised instrumentation layers (Audit 37 section 3). A record from before
+    /// the contract existed reads as `Unknown`, never as a clean observation.
+    #[serde(
+        default,
+        skip_serializing_if = "InstrumentationObservation::is_unknown"
+    )]
+    pub instrumentation: InstrumentationObservation,
+}
+
+/// What a capture established about recognised instrumentation layers (MangoHud, vkBasalt) in the game (Audit 37 section
+/// 3). Detection is by the names of mapped libraries; it does not establish the absence of every third-party overlay.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstrumentationObservation {
+    /// A record from before the contract, or a capture that could not establish it.
+    #[default]
+    Unknown,
+    /// A complete capture at first sight found no recognised layer, and no later look while the game ran found one.
+    NotObservedInQualifiedCapture,
+    /// A recognised layer was mapped, at first sight or later.
+    Observed,
+}
+
+impl InstrumentationObservation {
+    fn is_unknown(&self) -> bool {
+        *self == Self::Unknown
+    }
 }
 
 impl LoadedRuntime {
+    /// The instrumentation observation, with the compatibility flag folded in: a capture that flagged a layer observed one.
+    pub fn instrumentation_state(&self) -> InstrumentationObservation {
+        if self.instrumentation_loaded {
+            InstrumentationObservation::Observed
+        } else {
+            self.instrumentation
+        }
+    }
+
+    /// Only a qualified capture that saw no recognised layer is a clean, uninstrumented runtime; unknown is not clean.
+    pub fn instrumentation_clean(&self) -> bool {
+        self.instrumentation_state() == InstrumentationObservation::NotObservedInQualifiedCapture
+    }
+
+    /// Records a recognised layer that a later look found while the game ran (Audit 37 section 3).
+    pub fn observe_late_instrumentation(&mut self) {
+        self.instrumentation_loaded = true;
+        self.instrumentation = InstrumentationObservation::Observed;
+    }
+
     /// Whether two captures show the same runtime: by content when both have it (an identical file recreated is the
     /// same, a file edited in place is not), by device and inode otherwise.
     pub fn same_runtime(&self, other: &Self) -> bool {
@@ -75,6 +123,7 @@ impl RuntimeWitness {
                 runtime_paths_sha256: "a".repeat(64),
                 runtime_content_sha256: None,
                 instrumentation_loaded: false,
+                instrumentation: InstrumentationObservation::NotObservedInQualifiedCapture,
             },
             binding: RuntimeBinding::Matched,
         }
@@ -85,12 +134,14 @@ impl RuntimeWitness {
         Self { runtime, binding }
     }
 
-    /// A match over a complete Direct3D 12 translation stack; anything else proves nothing.
+    /// A match over a complete Direct3D 12 translation stack, observed without a recognised instrumentation layer;
+    /// anything else proves nothing (Audit 37 section 3).
     pub fn matched(&self) -> bool {
         self.binding == RuntimeBinding::Matched
             && self.runtime.wine_loaded
             && self.runtime.vkd3d_loaded
             && !self.runtime.proton_roots.is_empty()
+            && self.runtime.instrumentation_clean()
     }
 }
 
@@ -250,7 +301,21 @@ pub fn summarize(maps: &[u8]) -> anyhow::Result<LoadedRuntime> {
         runtime_paths_sha256: stutter_core::hash::sha256_hex(joined.as_bytes()),
         runtime_content_sha256: None,
         instrumentation_loaded: instrumented,
+        instrumentation: if instrumented {
+            InstrumentationObservation::Observed
+        } else {
+            InstrumentationObservation::NotObservedInQualifiedCapture
+        },
     })
+}
+
+/// Whether a process's memory map names a recognised instrumentation layer: the cheap look repeated while the game runs,
+/// so a layer activated after first sight is not missed (Audit 37 section 3).
+pub fn instrumentation_mapped(maps: &[u8]) -> anyhow::Result<bool> {
+    Ok(std::str::from_utf8(maps)?
+        .lines()
+        .filter_map(|line| line.splitn(6, ' ').nth(5).map(str::trim))
+        .any(instrumentation_layer))
 }
 
 #[cfg(test)]
@@ -469,5 +534,51 @@ mod content_tests {
             }),
             None
         );
+    }
+
+    /// Audit 37 section 3: the instrumentation contract distinguishes a legacy record, a clean qualified capture and an
+    /// observed layer, and the cheap repeated look finds a layer by the same names.
+    #[test]
+    fn the_instrumentation_observation_is_explicit() {
+        let clean = summarize(MAPS.as_bytes()).unwrap();
+        assert_eq!(
+            clean.instrumentation,
+            InstrumentationObservation::NotObservedInQualifiedCapture
+        );
+        assert!(clean.instrumentation_clean());
+        // A record from before the contract reads as unknown: not clean, and written back without the field.
+        let mut legacy = serde_json::to_value(&clean).unwrap();
+        legacy.as_object_mut().unwrap().remove("instrumentation");
+        let legacy: LoadedRuntime = serde_json::from_value(legacy).unwrap();
+        assert_eq!(legacy.instrumentation, InstrumentationObservation::Unknown);
+        assert!(!legacy.instrumentation_clean());
+        assert!(
+            !serde_json::to_string(&legacy)
+                .unwrap()
+                .contains("instrumentation")
+        );
+        let layer = "/usr/lib/mangohud/libMangoHud.so";
+        let maps = format!("{MAPS}7f0000700000-7f0000800000 r-xp 00000000 00:20 9 {layer}\n");
+        let observed = summarize(maps.as_bytes()).unwrap();
+        assert_eq!(
+            observed.instrumentation_state(),
+            InstrumentationObservation::Observed
+        );
+        assert!(instrumentation_mapped(maps.as_bytes()).unwrap());
+        assert!(!instrumentation_mapped(MAPS.as_bytes()).unwrap());
+        // A layer found after first sight marks the runtime, and a witness over it never matches.
+        let mut late = clean.clone();
+        late.observe_late_instrumentation();
+        assert_eq!(
+            late.instrumentation_state(),
+            InstrumentationObservation::Observed
+        );
+        let mut witness = RuntimeWitness::fixture_matched();
+        assert!(witness.matched());
+        witness.runtime.observe_late_instrumentation();
+        assert!(!witness.matched());
+        witness.runtime = legacy;
+        witness.binding = RuntimeBinding::Matched;
+        assert!(!witness.matched());
     }
 }

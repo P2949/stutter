@@ -34,6 +34,11 @@ pub trait GameFacts {
     ) -> anyhow::Result<Option<super::loaded_runtime::LoadedRuntime>> {
         Ok(None)
     }
+    /// Whether the sighted process now maps a recognised instrumentation layer: the cheap look repeated while it runs
+    /// (Audit 37 section 3). A source that cannot look says so with an error, which is never read as "none".
+    fn instrumentation_mapped(&mut self, _pid: u32) -> anyhow::Result<bool> {
+        anyhow::bail!("this source cannot look at the process's mapped layers")
+    }
     /// Digest of the graphics/benchmark settings actually in effect for this launch.
     fn settings_sha256(&mut self) -> anyhow::Result<String>;
     fn now_unix_nanos(&mut self) -> anyhow::Result<u128>;
@@ -42,6 +47,8 @@ pub trait GameFacts {
 struct Seen {
     process: CyberpunkProcessIdentity,
     runtime: Option<super::loaded_runtime::LoadedRuntime>,
+    /// A later look while the game ran found a recognised instrumentation layer (Audit 37 section 3).
+    late_instrumentation: bool,
     settings_sha256: String,
     started_unix_nanos: u128,
 }
@@ -100,6 +107,9 @@ impl GameFacts for Box<dyn GameFacts + Send> {
     ) -> anyhow::Result<Option<super::loaded_runtime::LoadedRuntime>> {
         (**self).loaded_runtime(pid)
     }
+    fn instrumentation_mapped(&mut self, pid: u32) -> anyhow::Result<bool> {
+        (**self).instrumentation_mapped(pid)
+    }
     fn settings_sha256(&mut self) -> anyhow::Result<String> {
         (**self).settings_sha256()
     }
@@ -126,7 +136,12 @@ impl<F: GameFacts> AttestedNativeSource<F> {
                     process: seen.process.clone(),
                     scene: CyberpunkScenario::BuiltinBenchmark,
                     settings_sha256: seen.settings_sha256.clone(),
-                    loaded_runtime: seen.runtime.clone(),
+                    loaded_runtime: seen.runtime.clone().map(|mut runtime| {
+                        if seen.late_instrumentation {
+                            runtime.observe_late_instrumentation();
+                        }
+                        runtime
+                    }),
                     proton,
                     started_unix_nanos: seen.started_unix_nanos,
                     completed_unix_nanos: self.facts.now_unix_nanos()?,
@@ -137,6 +152,16 @@ impl<F: GameFacts> AttestedNativeSource<F> {
             }
             (Sighting::One(process), Some(seen)) => {
                 if process == seen.process {
+                    // A layer activated after first sight is not missed: every look while the game runs checks again.
+                    // A look that cannot be taken is not a clean one, but neither is it a layer.
+                    if self
+                        .facts
+                        .instrumentation_mapped(process.pid.as_u32())
+                        .unwrap_or(false)
+                        && let Some(seen) = self.seen.as_mut()
+                    {
+                        seen.late_instrumentation = true;
+                    }
                     Observation::Running
                 } else {
                     // A different pid or start time is a reused or replaced process.
@@ -161,6 +186,7 @@ impl<F: GameFacts> AttestedNativeSource<F> {
                 self.seen = Some(Seen {
                     process,
                     runtime,
+                    late_instrumentation: false,
                     settings_sha256,
                     started_unix_nanos,
                 });
@@ -234,11 +260,26 @@ mod tests {
         settings_reads: u32,
         /// The arm's UserSettings.json does not exist yet (a cold prefix).
         settings_missing: bool,
+        /// What each later look at the mapped layers finds (none scripted: the look cannot be taken).
+        layers: VecDeque<anyhow::Result<bool>>,
     }
 
     impl GameFacts for Script {
         fn sight(&mut self) -> anyhow::Result<Sighting> {
             self.sights.pop_front().unwrap_or(Ok(Sighting::None))
+        }
+        fn loaded_runtime(
+            &mut self,
+            _pid: u32,
+        ) -> anyhow::Result<Option<super::super::loaded_runtime::LoadedRuntime>> {
+            Ok(Some(
+                super::super::loaded_runtime::RuntimeWitness::fixture_matched().runtime,
+            ))
+        }
+        fn instrumentation_mapped(&mut self, _pid: u32) -> anyhow::Result<bool> {
+            self.layers
+                .pop_front()
+                .unwrap_or_else(|| Err(anyhow::anyhow!("no look")))
         }
         fn settings_sha256(&mut self) -> anyhow::Result<String> {
             self.settings_reads += 1;
@@ -283,6 +324,7 @@ mod tests {
                 clock: 10_000,
                 settings_reads: 0,
                 settings_missing: false,
+                layers: VecDeque::new(),
             },
             installation(),
             vec![ResearchTool {
@@ -391,6 +433,7 @@ mod tests {
                 clock: 10_000,
                 settings_reads: 0,
                 settings_missing: false,
+                layers: VecDeque::new(),
             },
             installation(),
             tools,
@@ -407,5 +450,37 @@ mod tests {
         }
         // An arm outside the frozen tool set can never be attributed.
         assert!(source.begin(ProtonSource::Em).is_err());
+    }
+
+    /// Audit 37 section 3: a recognised layer that appears after first sight is not missed, and a look that cannot be
+    /// taken is never read as one.
+    #[test]
+    fn a_layer_activated_after_first_sight_marks_the_completion() {
+        use super::super::loaded_runtime::InstrumentationObservation;
+        let one = || Ok(Sighting::One(process(500, 9)));
+        let run = |layers: Vec<anyhow::Result<bool>>| {
+            let mut source = source(vec![one(), one(), one(), Ok(Sighting::None)]);
+            source.facts.layers = layers.into();
+            source.begin(ProtonSource::ValveStable).unwrap();
+            for _ in 0..3 {
+                assert!(matches!(source.poll(), Observation::Running));
+            }
+            let Observation::Completed(attempt) = source.poll() else {
+                panic!("expected a completed attempt")
+            };
+            attempt.loaded_runtime.unwrap().instrumentation_state()
+        };
+        assert_eq!(
+            run(vec![Ok(false), Ok(false)]),
+            InstrumentationObservation::NotObservedInQualifiedCapture
+        );
+        assert_eq!(
+            run(vec![Ok(false), Ok(true)]),
+            InstrumentationObservation::Observed
+        );
+        assert_eq!(
+            run(vec![Err(anyhow::anyhow!("gone")), Ok(false)]),
+            InstrumentationObservation::NotObservedInQualifiedCapture
+        );
     }
 }

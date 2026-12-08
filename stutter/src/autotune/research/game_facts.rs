@@ -209,6 +209,19 @@ impl GameFacts for ProcfsGameFacts {
         Ok(Some(runtime))
     }
 
+    fn instrumentation_mapped(&mut self, pid: u32) -> anyhow::Result<bool> {
+        use std::io::Read;
+        const MAPS_LIMIT: u64 = 16 * 1024 * 1024;
+        let file = fs::File::open(self.proc_root.join(pid.to_string()).join("maps"))?;
+        let mut bytes = Vec::new();
+        file.take(MAPS_LIMIT + 1).read_to_end(&mut bytes)?;
+        anyhow::ensure!(
+            bytes.len() as u64 <= MAPS_LIMIT,
+            "the process memory map is larger than the capture limit"
+        );
+        super::loaded_runtime::instrumentation_mapped(&bytes)
+    }
+
     fn settings_sha256(&mut self) -> anyhow::Result<String> {
         let arm = self
             .arm
