@@ -1593,7 +1593,18 @@ Read-only inventory:
 
 Guarded production smoke: `xtask production-smoke` was blocked by the environment before measuring or mutating anything. Its fail-closed isolation guard counts the running Steam client's own pressure-vessel container (`steamrt64/steam`, `steamwebhelper`) as a competing workload. The guard was not weakened: the installed controller selects its target heuristically. The smoke can run only on a host without the Steam client running.
 
+Guarded production smoke, Steam-free window (2026-12-08, generation 138, exact binary `5b42c7ef…`, Stutter 0acb5633): **PASS, 37/37 checks**. Raw evidence is private. Two earlier attempts in the same window were not product results and are kept:
+- An invocation outside `nix develop` ran every case. Evidence capture then failed on `rustc -Vv` (ENOENT), so no verdict was written.
+- An immediate rerun failed `exit_while_applied` (34/35). The controller correctly refused the action: "same action 'cpu-affinity-profile:game-isolate-render' is still cooling down; minimum_time_between_same_action is 300s". The cooldown came from the aborted run's last case. The harness waits out cooldowns only between its own cases.
+
+The passing run was started after that cooldown expired. It confirms:
+- exact binary, accounts, capabilities and the deny-all fence;
+- bounded idle cost;
+- exit-while-applied and controller-killed-while-applied restore and settle;
+- a workload is discovered and physically re-placed through the worker;
+- no token is left outstanding;
+- only the run's own fixtures were changed.
+
 Remaining blockers for commissioning:
 - the GPU incident acknowledgement (human-only);
-- authorization to switch to the a3ed7242 candidate (dry-activate: only the two Stutter units restart);
-- the production smoke, which needs a Steam-free window.
+- authorization to switch to the a3ed7242 candidate (dry-activate: only the two Stutter units restart).
