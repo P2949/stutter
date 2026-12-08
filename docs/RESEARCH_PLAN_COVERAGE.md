@@ -1608,3 +1608,48 @@ The passing run was started after that cooldown expired. It confirms:
 Remaining blockers for commissioning:
 - the GPU incident acknowledgement (human-only);
 - authorization to switch to the a3ed7242 candidate (dry-activate: only the two Stutter units restart).
+
+## Audit 37 (2026-12-08)
+
+§1 Steam authentication consistency (5b0cbe5d):
+- One sign-in authority: `effective_login(hint, session)`. A hint that names a different account from the client's current session is `Unknown`. Otherwise the current session decides.
+- Admission (`steam_client`) and entitlement use the same predicate. The entitlement check also requires the webhelper's start ticks to be unchanged.
+- The session observer tracks an epoch. Logging off or a refused logon clears the current account. More than one account seen, or a stamp that goes backwards or lies in the future, gives `Unknown`. Being logged on without a current account gives `Unknown`.
+
+§2 Production smoke hardening (5e488e3e):
+- Refuse before mutating: `pre_mutation_refusal` runs before any change is made.
+- Own the fence:
+  - arming refuses any existing fence, and the first write is exclusive;
+  - a later write requires the digest of the fence the run owns;
+  - the fence is lifted only if it is owned, unchanged and settled; otherwise it is narrowed back to deny-all.
+- Attest the running executable: `/proc/PID/exe` is hashed and bracketed by start ticks, and re-attested after every restart.
+- The harness waits out a carried-over cooldown before the first case.
+- Journal and audit cursors carry dev/ino identity. Rotation or replacement marks the evidence incomplete, and incomplete evidence fails the run. `result.json` carries a provenance block.
+
+§3a Instrumentation contract (4296e8cc):
+- The loaded-runtime summary records an explicit observation: `Unknown`, `NotObservedInQualifiedCapture` or `Observed`.
+- A running look rescans for late-loaded layers.
+- `RuntimeWitness::matched` and replay use the one `runtime_qualified` predicate.
+- The dispatcher's controlled environment adds `LD_AUDIT` and the `VK_*LAYER*PATH`/`VK_LOADER_LAYERS_ALLOW` variables.
+
+§3b Managed capture (68bd8c26):
+- The frozen intent may declare `instrumentation: InstrumentationContractV1 { producer: MangoHudFrameLog }`.
+- The Steam host prepares a study-owned capture directory and environment, binds the capture to the running process (`LaunchRecord`), and authenticates the producer at completion.
+- Settlement is `ManagedCaptureProducerAbsent` or `ManagedCaptureUnauthenticated` otherwise.
+- The report requires each native capture contract to equal the intent's.
+
+Not done:
+- Resident ingestion of the study capture is not wired.
+- Physical qualification needs a game run, so it waits on the GPU acknowledgement.
+
+§6 GPU incident: still unacknowledged. A private review receipt (0600, study directory) records:
+- the original fault evidence;
+- the corrective commits;
+- the current limitations;
+- that uptime is not GPU workload qualification.
+
+The agent did not create `gpu-stability-acks`.
+
+Remaining blockers for commissioning:
+- the GPU incident acknowledgement (human-only);
+- an owner-granted switch scope for the Audit 37 candidate. The candidate was dry-activated only; it was not switched.

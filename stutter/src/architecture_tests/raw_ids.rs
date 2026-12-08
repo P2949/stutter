@@ -29,6 +29,10 @@ const RAW_ID_ALLOWED_PATHS: &[RawIdAllowedPath] = &[
         reason: "launch record DTO persists the launched process pid with its start ticks",
     },
     RawIdAllowedPath {
+        path: "src/autotune/research/managed_capture.rs",
+        reason: "managed capture record DTO persists the bound game pid with its start ticks",
+    },
+    RawIdAllowedPath {
         path: "src/telemetry/registration.rs",
         reason: "local registration DTO carries the kernel-reported peer pid (SO_PEERCRED) at the socket boundary",
     },

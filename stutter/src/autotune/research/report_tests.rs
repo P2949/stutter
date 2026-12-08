@@ -367,9 +367,7 @@ fn matched_runtime() -> super::super::loaded_runtime::LoadedRuntime {
         dxvk_loaded: true,
         proton_roots: vec!["/nix/store/aaa-proton/files".into()],
         runtime_paths_sha256: "a".repeat(64),
-        runtime_content_sha256: None,
-        instrumentation_loaded: false,
-        instrumentation: crate::autotune::research::loaded_runtime::InstrumentationObservation::NotObservedInQualifiedCapture,
+        ..super::super::loaded_runtime::RuntimeWitness::fixture_matched().runtime
     }
 }
 
