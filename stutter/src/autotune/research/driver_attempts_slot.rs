@@ -42,10 +42,14 @@ pub(super) struct Running {
     started: u64,
     /// When the cancellation was asked, and the process attested then (`None`: the budget ran out first).
     cancelled: Option<(u64, Option<ChildTarget>)>,
-    /// The launch tree outgrew the reserved bytes (or could not be measured) before the cancellation: the reservation is
-    /// enforced while the slot runs, not only found on replay (Audit 34 P1.4).
+    /// The launch tree outgrew the reserved bytes (or could not be measured) on some tick, before or during the settlement: the
+    /// reservation is enforced while the slot runs, not only found on replay (Audit 34 P1.4, Audit 35 section 6.4).
     over_reservation: bool,
 }
+
+/// The bytes a settlement may still write after the cancellation, kept free of the active phase: the sealed report and the
+/// cancellation record (each bounded at 64 KiB by the report store) and the journal's settlement records (16 KiB each).
+const SETTLEMENT_RESERVE_BYTES: u64 = 2 * 64 * 1024 + 4 * 16 * 1024;
 
 impl DriverStudyAttempts {
     fn begin_slot(&mut self, case: &str, budget: SlotBudget) -> anyhow::Result<()> {
@@ -56,11 +60,15 @@ impl DriverStudyAttempts {
         )?);
         // Never adopted: a directory that already exists means an earlier process ran this slot, and creating it fails.
         let dir = create_dir(&slots, &launch_dir_name(case))?;
+        // Durable before anything could launch (Audit 35 section 6.2): once the intent exists, so does the tree's entry, so a
+        // started slot with no tree after a crash provably never wrote its intent and launched nothing.
+        slots.sync_all()?;
         let (journal, dispatch, evidence) = (
             create_dir(&dir, "journal")?,
             create_dir(&dir, "dispatch")?,
             create_dir(&dir, "evidence")?,
         );
+        dir.sync_all()?;
         write_new(&dir, "intent.json", &serde_json::to_vec(&intent)?)?;
         self.host.set_enabled_factors(&[]);
         self.host.set_treatments(None);
@@ -162,15 +170,27 @@ impl DriverStudyAttempts {
         let Some(SlotLaunch::Running(slot)) = self.slot.as_mut() else {
             anyhow::bail!("no dedicated slot is running");
         };
+        // The tree is measured on every tick, the settlement's included (Audit 35 section 6.4). A tree that cannot be measured
+        // counts as past every limit.
+        let bytes = launch_bytes(&self.campaign, case);
+        let past = |limit: u64| {
+            bytes
+                .as_ref()
+                .map_or(true, |bytes| bytes.is_some_and(|bytes| bytes > limit))
+        };
+        // Past the reservation is sticky: the settlement still runs to its end (restoration is never cut short to stay
+        // within it), and the slot is recorded with what it really spent.
+        slot.over_reservation |= past(budget.evidence_bytes);
         if slot.cancelled.is_none() {
-            // Cancel the moment the native game is attested; past the reservation, cancel without it.
+            // Cancel the moment the native game is attested; once the tree leaves less than the settlement's own bounded
+            // writes free, or past the reserved time, cancel without it.
             let attested = self.host.game_process();
-            // Past the reserved bytes (or a tree that cannot be measured), cancel at once as for time.
-            slot.over_reservation = launch_bytes(&self.campaign, case).map_or(true, |bytes| {
-                bytes.is_some_and(|bytes| bytes > budget.evidence_bytes)
-            });
             if attested.is_some()
-                || slot.over_reservation
+                || past(
+                    budget
+                        .evidence_bytes
+                        .saturating_sub(SETTLEMENT_RESERVE_BYTES),
+                )
                 || now.saturating_sub(slot.started) >= budget.active_seconds
             {
                 match attested {

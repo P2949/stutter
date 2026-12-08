@@ -240,7 +240,7 @@ pub(super) fn launch_problem(
     if record.outcome == "blocked" {
         return problem("DedicatedSlotStartUnbound");
     }
-    if record.code == "DedicatedSlotInterruptedBeforeLaunch" {
+    if record.code == super::PRELAUNCH_CODE {
         // Recovery found only the empty directories created before the slot's intent (Audit 34 section 3D): that, charged in
         // full, is all such a tree may be.
         let mut prelaunch = record.outcome == "failed";

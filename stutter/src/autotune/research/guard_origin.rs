@@ -140,6 +140,10 @@ pub(super) fn origins_sound(events: &[GuardEvent]) -> bool {
 /// Whether every Frame and GPU origin names exactly the monitor anchor the scheduler timings are on (Audit 34 section 4): the same
 /// boot and the same origin bracket. An origin with no stated anchor, or another one (a restarted monitor on the same boot, another
 /// boot), is not placed against these timings. Events with no origin at all stay legacy.
+///
+/// The anchor relates the monitor's `CLOCK_MONOTONIC` to the scheduler clock, and placement reads every stamp through it, so only
+/// a stamp already in that domain is placed (Audit 35 section 7.3). The descriptor carries no measured conversion from another
+/// clock: a `Boottime` or `Unknown` stamp is never placed, even on the right anchor.
 pub(super) fn origins_bound(
     events: &[GuardEvent],
     anchor: &crate::metrics::source_clock::MonitorClockAnchor,
@@ -151,7 +155,11 @@ pub(super) fn origins_bound(
             GuardEvent::Frame { origin, .. } | GuardEvent::Gpu { origin, .. } => origin.as_ref(),
             _ => None,
         })
-        .all(|origin| origin.boot_id == anchor.boot_id && origin.anchor_key == key)
+        .all(|origin| {
+            origin.clock == OriginClock::Monotonic
+                && origin.boot_id == anchor.boot_id
+                && origin.anchor_key == key
+        })
 }
 
 /// The widest bound any placed source states: containment is widened by it (Audit 34 section 4).

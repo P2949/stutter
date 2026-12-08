@@ -277,6 +277,53 @@ fn a_slot_interrupted_before_its_launch_tree_could_launch_is_recorded_and_contra
         assert_eq!(replay(&campaign, uid, &parent), None);
         let (tries, _) = super::super::retire_witness::started_tries(&campaign, uid).unwrap();
         assert!(tries.is_empty());
+        // Audit 35 sections 6.2 and 6.3: recovery holds the same tree relationship replay does, and a started record binds the
+        // campaign's admission boot, not merely a valid one.
+        let slots = root.path().join("dedicated-slots");
+        let rewrite = |name: &str, edit: &dyn Fn(&mut serde_json::Value)| -> Vec<u8> {
+            let path = slots.join(name);
+            let before = std::fs::read(&path).unwrap();
+            let mut value: serde_json::Value = serde_json::from_slice(&before).unwrap();
+            edit(&mut value);
+            std::fs::remove_file(&path).unwrap();
+            std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            before
+        };
+        let restore = |name: &str, bytes: &[u8]| {
+            let path = slots.join(name);
+            std::fs::remove_file(&path).unwrap();
+            std::fs::write(&path, bytes).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        };
+        let record_name = format!("{CASE}.json");
+        let original = if partial {
+            // Only a slot sealed as interrupted before its launch may keep a partial tree.
+            rewrite(&record_name, &|record| {
+                record["code"] = "DedicatedSlotCancelled".into();
+            })
+        } else {
+            // An execution never stands without its launch tree.
+            rewrite(&record_name, &|record| {
+                record["outcome"] = "executed".into();
+                record["code"] = "".into();
+                record["evidence_sha256"] = "0".repeat(64).into();
+            })
+        };
+        assert!(population(&campaign, uid, &parent).is_err());
+        restore(&record_name, &original);
+        assert!(population(&campaign, uid, &parent).is_ok());
+        let started_name = format!("{CASE}.started.json");
+        let original = rewrite(&started_name, &|started| {
+            started["boot_id"] = "00000000-0000-4000-8000-000000000000".into();
+        });
+        assert!(population(&campaign, uid, &parent).is_err());
+        assert!(
+            replay(&campaign, uid, &parent)
+                .is_some_and(|problem| problem.starts_with("DedicatedSlotRecordForeign"))
+        );
+        restore(&started_name, &original);
+        assert_eq!(replay(&campaign, uid, &parent), None);
         if partial {
             // A partial tree that holds anything is not provably prelaunch.
             std::fs::write(launch.join("journal").join("0000.started"), b"{}").unwrap();

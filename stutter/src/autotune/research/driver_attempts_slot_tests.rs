@@ -140,6 +140,53 @@ fn a_slot_that_outgrows_its_reserved_bytes_is_cancelled_while_running_and_never_
     );
 }
 
+/// Audit 35 section 6.4: the tree is still measured while the cancellation settles. A settlement that writes past the reservation
+/// runs to its end (restoration is never cut short), and the slot is recorded with the exceedance and what it really spent.
+#[test]
+fn a_settlement_that_outgrows_the_reservation_still_settles_and_is_recorded_exceeded() {
+    let (root, mut runner, _, _) = attempts(running_host(Some(target())));
+    let _ = std::fs::create_dir(root.path().join("dedicated-slots"));
+    let first = SlotBackend::poll(&mut runner, CANCELLATION, BUDGET, &mut || Ok(())).unwrap();
+    assert!(
+        matches!(first, SlotPoll::Pending),
+        "the attested game is cancelled, not yet settled"
+    );
+    // What the settlement writes after the cancellation was asked, larger than the whole reservation.
+    let grown = BUDGET.evidence_bytes + 1;
+    std::fs::write(
+        root.path()
+            .join("dedicated-slots")
+            .join(format!("{CANCELLATION}.launch"))
+            .join("evidence")
+            .join("settlement-output"),
+        vec![0u8; grown as usize],
+    )
+    .unwrap();
+    let run = (0..500)
+        .find_map(|_| {
+            match SlotBackend::poll(&mut runner, CANCELLATION, BUDGET, &mut || Ok(())).unwrap() {
+                SlotPoll::Finished(run) => Some(run),
+                _ => None,
+            }
+        })
+        .expect("the settlement ran to its end");
+    let SlotRun::Failed {
+        code: "DedicatedSlotReservationExceeded",
+        spent,
+    } = run
+    else {
+        panic!("the exceedance is not recorded: {run:?}");
+    };
+    assert!(
+        spent.evidence_bytes > grown,
+        "charged what it measured, never trimmed"
+    );
+    assert!(
+        !runner.slot_running(),
+        "the driver settled and released the slot"
+    );
+}
+
 #[test]
 fn an_unproven_stop_keeps_the_ownership_and_other_cases_and_a_health_halt_are_blocked() {
     let mut host = running_host(Some(target()));

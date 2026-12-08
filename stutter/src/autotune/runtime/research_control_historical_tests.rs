@@ -289,6 +289,5 @@ fn the_live_historical_receipt_verifies_against_its_original_records() {
     let lease =
         File::from(crate::syscall::open_dir_no_symlinks(std::path::Path::new(&lease)).unwrap());
     let verified = verify_receipt(&lease, &study, crate::syscall::geteuid());
-    eprintln!("LIVE verify_receipt: {verified:?}");
     verified.expect("the live receipt verifies");
 }

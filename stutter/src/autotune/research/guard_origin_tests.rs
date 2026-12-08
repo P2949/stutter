@@ -261,6 +261,13 @@ fn an_origin_is_placed_only_against_the_exact_anchor_it_names() {
     let mut other_boot = anchor.clone();
     other_boot.boot_id = "00000000-0000-0000-0000-000000000002".into();
     assert!(!origins_bound(&[gpu(1, Some(bound.clone()))], &other_boot));
+    // Only a monotonic stamp is placed through the monotonic anchor: no other domain carries a measured conversion.
+    for clock in [OriginClock::Boottime, OriginClock::Unknown] {
+        let mut foreign = bound.clone();
+        foreign.clock = clock;
+        assert!(!origins_bound(&[frame(1, Some(foreign.clone()))], &anchor));
+        assert!(!origins_bound(&[gpu(1, Some(foreign))], &anchor));
+    }
     // The binding is part of the descriptor's stable id, and an unbound legacy descriptor keeps its former encoding.
     assert_ne!(
         SourceDescriptor::of(&bound).id(),

@@ -39,6 +39,8 @@ fn settle(
 fn intent() -> crate::autotune::research::ResearchIntentV1 {
     let mut intent = crate::autotune::research::tests::intent();
     intent.max_attempts = 12;
+    // A campaign starts its slots only in the boot it was admitted in (Audit 35 section 6.3).
+    intent.boot_id = crate::telemetry::identity::read_boot_id().unwrap();
     intent.max_attempt_seconds = 600;
     intent.max_active_seconds = 3_500;
     intent.max_evidence_bytes = 20 * 1024 * 1024 * 1024;
@@ -460,5 +462,33 @@ fn replay_binds_what_ran_to_its_started_record_and_what_was_blocked_to_none() {
     assert_eq!(
         replay(&campaign, uid, &other),
         Some(format!("DedicatedSlotRecordForeign:{NATIVE}"))
+    );
+}
+
+#[test]
+fn a_campaign_never_starts_a_slot_outside_the_boot_it_was_admitted_in() {
+    let (_dir, campaign) = campaign();
+    let mut intent = intent();
+    intent.boot_id = "00000000-0000-4000-8000-000000000000".into();
+    let mut backend = Scripted(Vec::new(), Vec::new());
+    let error = settle_pending(
+        &campaign,
+        crate::syscall::geteuid(),
+        &intent,
+        &mut backend,
+        &mut SlotProgress::default(),
+        &mut || Ok(()),
+    )
+    .expect_err("another boot's campaign starts nothing");
+    assert!(
+        error.to_string().starts_with("DedicatedSlotBootForeign"),
+        "{error}"
+    );
+    assert!(backend.1.is_empty(), "the backend is never polled");
+    assert!(
+        read_started(&campaign, crate::syscall::geteuid(), NATIVE)
+            .unwrap()
+            .is_none(),
+        "no started record is written"
     );
 }
