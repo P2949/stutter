@@ -3,6 +3,7 @@ use std::{fs, path::PathBuf};
 use serde_json::json;
 
 use super::*;
+use crate::production_smoke::fence::fence_json;
 
 /// One fake process: its command line, parent and start time.
 struct Proc<'a> {
@@ -391,24 +392,30 @@ fn the_history_is_read_strictly_from_where_the_smoke_began() {
     let _ = fs::remove_file(&path);
     let first = "{\"before\":1}\n";
     fs::write(&path, first).unwrap();
-    let start = first.len() as u64;
+    let start = crate::production_smoke::evidence::Cursor::at_end(&path);
+    assert_eq!(start.offset, first.len() as u64);
     // Two records, one corrupt line, and an append still in flight.
     fs::write(
         &path,
         format!("{first}{{\"a\":1}}\nnot json\n{{\"b\":2}}\n{{\"partial\":"),
     )
     .unwrap();
-    let audit = audit_history(&path, start);
+    let audit = audit_history(&path, &start);
     assert_eq!(audit.records.len(), 2);
     assert_eq!(audit.unparsable, 1);
     assert!(!audit.shrank && audit.unreadable.is_none());
     // The file was rotated to something shorter.
     fs::write(&path, "x\n").unwrap();
-    assert!(audit_history(&path, start).shrank);
+    assert!(audit_history(&path, &start).shrank);
+    // Audit 37 section 2: a replacement that grew past the old offset is still another file.
+    fs::remove_file(&path).unwrap();
+    fs::write(&path, format!("{first}{first}{first}")).unwrap();
+    assert!(audit_history(&path, &start).shrank);
     // Missing: fine if it never existed, unreadable if it had content when the smoke began.
     fs::remove_file(&path).unwrap();
-    assert!(audit_history(&path, 0).unreadable.is_none());
-    assert!(audit_history(&path, start).unreadable.is_some());
+    let never = crate::production_smoke::evidence::Cursor::at_end(&path);
+    assert!(audit_history(&path, &never).unreadable.is_none());
+    assert!(audit_history(&path, &start).unreadable.is_some());
 }
 
 #[test]

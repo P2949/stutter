@@ -328,20 +328,31 @@ pub(super) fn fixtures() -> Vec<FixtureIdentity> {
     FIXTURES.lock().map(|list| list.clone()).unwrap_or_default()
 }
 
+/// The recorded start time of the fixture `pid` (0, which no history record carries, when it is not a fixture).
+pub(super) fn fixture_start_ticks(pid: u32) -> u64 {
+    fixtures()
+        .iter()
+        .rev()
+        .find(|fixture| fixture.pid == pid)
+        .map_or(0, |fixture| fixture.start_ticks)
+}
+
 /// The controller's history since the smoke began, read strictly.
 #[derive(Debug, Default)]
 pub(super) struct HistoryAudit {
     pub records: Vec<Value>,
     /// Lines that were complete but not valid JSON.
     pub unparsable: usize,
-    /// The file is shorter than when the smoke began: it was rotated or replaced, so records may be lost.
+    /// The file is shorter than when the smoke began, or is no longer the same file: it was rotated or replaced, so
+    /// records may be lost.
     pub shrank: bool,
     /// The file could not be read at all.
     pub unreadable: Option<String>,
 }
 
-pub(super) fn audit_history(path: &Path, start_length: u64) -> HistoryAudit {
+pub(super) fn audit_history(path: &Path, start: &super::evidence::Cursor) -> HistoryAudit {
     use std::io::{Read, Seek, SeekFrom};
+    let start_length = start.offset;
     let mut audit = HistoryAudit::default();
     let mut file = match fs::File::open(path) {
         Ok(file) => file,
@@ -353,7 +364,12 @@ pub(super) fn audit_history(path: &Path, start_length: u64) -> HistoryAudit {
         }
     };
     let length = file.metadata().map_or(0, |metadata| metadata.len());
-    if length < start_length {
+    // The same file as at the start (Audit 37 section 2): a replacement that grew past the old offset is still lost
+    // history.
+    let same_file = start
+        .identity()
+        .is_none_or(|known| super::evidence::file_identity(path) == Some(known));
+    if length < start_length || !same_file {
         audit.shrank = true;
         return audit;
     }
@@ -483,109 +499,8 @@ pub(super) fn only_fixture_targets(audit: &HistoryAudit, fixtures: &[FixtureIden
     }
 }
 
-/// Where the worker looks for its validation fence, and the account it is for. Armed once the
-/// smoke knows the user; until then no fence is written.
-static FENCE: Mutex<Option<(std::path::PathBuf, u32)>> = Mutex::new(None);
-
-pub(super) fn arm_fence(user: &str, uid: u32) -> anyhow::Result<()> {
-    let mut fence = FENCE
-        .lock()
-        .map_err(|_| anyhow::anyhow!("the validation fence state is poisoned"))?;
-    *fence = Some((
-        std::path::PathBuf::from(format!(
-            "/var/lib/stutter/worker-{user}/validation-fence.json"
-        )),
-        uid,
-    ));
-    Ok(())
-}
-
-/// The fence file's content: one process (pid and start time), the account, the boot and an expiry.
-pub(super) fn fence_json(
-    uid: u32,
-    root_pid: u32,
-    start_ticks: u64,
-    boot_id: &str,
-    expires_unix: u64,
-) -> String {
-    serde_json::json!({
-        "version": 1,
-        "uid": uid,
-        "root_pid": root_pid,
-        "start_ticks": start_ticks,
-        "boot_id": boot_id.trim(),
-        "expires_unix": expires_unix,
-    })
-    .to_string()
-}
-
-/// Fences the privileged worker to one fixture, by exact identity, for `seconds` plus a margin. A
-/// worker build that honours the fence then refuses any other target while it stands; an older one
-/// ignores the file. Written as root (`sudo -n`, as the smoke already reads the ledger) so no
-/// unprivileged caller can write or lift one.
-pub(super) fn write_fence(pid: u32, seconds: u64) -> anyhow::Result<String> {
-    use std::io::Write;
-    let armed = FENCE.lock().ok().and_then(|fence| fence.clone());
-    let Some((path, uid)) = armed else {
-        anyhow::bail!("no validation fence is armed: refusing to run a mutation case unfenced");
-    };
-    let ticks = if pid == 0 {
-        0
-    } else {
-        live_process(Path::new("/proc"), pid)
-            .ok_or_else(|| anyhow::anyhow!("the fixture's identity cannot be read to fence it"))?
-            .start_ticks
-    };
-    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
-    let expires = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)?
-        .as_secs()
-        .saturating_add(seconds)
-        .saturating_add(120);
-    let body = fence_json(uid, pid, ticks, &boot, expires);
-    let mut tee = std::process::Command::new("sudo")
-        .args(["-n", "tee"])
-        .arg(&path)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .spawn()?;
-    tee.stdin
-        .take()
-        .ok_or_else(|| anyhow::anyhow!("no stdin for the fence writer"))?
-        .write_all(body.as_bytes())?;
-    anyhow::ensure!(
-        tee.wait()?.success(),
-        "the validation fence could not be written"
-    );
-    let chmod = std::process::Command::new("sudo")
-        .args(["-n", "chmod", "0644"])
-        .arg(&path)
-        .status()?;
-    anyhow::ensure!(
-        chmod.success(),
-        "the validation fence could not be made readable"
-    );
-    Ok(stutter_core::hash::sha256_hex(body.as_bytes()))
-}
-
-/// The validation session between and around fixtures: the worker refuses every new target, while
-/// restoring what it already holds stays possible.
-pub(super) fn deny_all(seconds: u64) -> anyhow::Result<String> {
-    write_fence(0, seconds)
-}
-
-/// Lifts the fence. Best effort: a fence that cannot be removed only makes the worker stricter.
-pub(super) fn remove_fence() {
-    let armed = FENCE.lock().ok().and_then(|fence| fence.clone());
-    if let Some((path, _)) = armed {
-        let _ = std::process::Command::new("sudo")
-            .args(["-n", "rm", "-f"])
-            .arg(&path)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-    }
-}
+// The validation fence and its ownership live in `fence.rs` (Audit 37 section 2).
+pub(super) use super::fence::{arm_fence, deny_all, write_fence};
 
 #[cfg(test)]
 #[path = "isolation_tests.rs"]

@@ -8,19 +8,17 @@
 //! and not endurance; it is the short check that a new binary has not broken the installed
 //! service.
 use std::{
-    collections::BTreeMap,
     fs,
-    io::{Read, Seek, SeekFrom},
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
-    process::Command,
     time::{Duration, Instant},
 };
 
 use anyhow::{Context, bail, ensure};
 use clap::Args;
+use evidence::{Cursor, Outcome, allowed_lists, fold_outcome, new_records};
 use serde_json::{Value, json};
 use session::{Expected, Fixture, SESSION_SECONDS, Session, spawn_fixture};
+use units::{exec_start_path, run_text, status_field, unit_checks, unit_properties};
 
 use crate::evidence_metadata::{self as shared, SUITE_PACKAGED_SERVICE_SMOKE, Source};
 
@@ -65,29 +63,6 @@ impl Check {
     }
 }
 
-/// `key=value` lines of `systemctl show`.
-fn parse_show(text: &str) -> BTreeMap<String, String> {
-    text.lines()
-        .filter_map(|line| line.split_once('='))
-        .map(|(key, value)| (key.to_owned(), value.to_owned()))
-        .collect()
-}
-
-/// The binary a unit executes, from the `ExecStart` property (`{ path=/x ; argv[]=... }`).
-fn exec_start_path(property: &str) -> Option<String> {
-    let rest = property.split("path=").nth(1)?;
-    let path = rest.split(" ;").next()?.trim();
-    (!path.is_empty()).then(|| path.to_owned())
-}
-
-/// A field of `/proc/<pid>/status`, as written.
-fn status_field(status: &str, name: &str) -> Option<String> {
-    status
-        .lines()
-        .find_map(|line| line.strip_prefix(&format!("{name}:")))
-        .map(|value| value.trim().to_owned())
-}
-
 /// Tokens a root ledger holds that have not been restored, and the total it holds.
 fn ledger_counts(ledger: &str) -> anyhow::Result<(usize, usize)> {
     let entries: Vec<Value> =
@@ -97,150 +72,6 @@ fn ledger_counts(ledger: &str) -> anyhow::Result<(usize, usize)> {
         .filter(|entry| entry["restored"] != true)
         .count();
     Ok((outstanding, entries.len()))
-}
-
-/// The executable and every directory above it belong to root and nobody else can write them,
-/// so no writable path can ever become root code.
-fn immutable_chain(path: &Path) -> anyhow::Result<()> {
-    for ancestor in path.ancestors() {
-        let metadata =
-            fs::metadata(ancestor).with_context(|| format!("inspect {}", ancestor.display()))?;
-        // Nobody else may write the entry. A directory may be group-writable only when it is
-        // sticky, which is how the Nix store lets builders add entries without being able to
-        // alter or replace an existing one.
-        let mode = metadata.mode();
-        let group_write_is_sticky = mode & 0o020 == 0 || mode & 0o1000 != 0;
-        ensure!(
-            metadata.uid() == 0 && mode & 0o002 == 0 && group_write_is_sticky,
-            "{} is not root-owned and protected",
-            ancestor.display()
-        );
-    }
-    Ok(())
-}
-
-fn sha256_file(path: &Path) -> anyhow::Result<String> {
-    let output = Command::new("sha256sum").arg("--").arg(path).output()?;
-    ensure!(output.status.success(), "sha256sum failed");
-    Ok(String::from_utf8(output.stdout)?
-        .split_whitespace()
-        .next()
-        .context("no digest")?
-        .to_owned())
-}
-
-fn run_text(program: &str, args: &[&str]) -> anyhow::Result<String> {
-    let output = Command::new(program).args(args).output()?;
-    ensure!(
-        output.status.success(),
-        "{program} {} failed: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&output.stderr).trim()
-    );
-    Ok(String::from_utf8(output.stdout)?)
-}
-
-fn unit_properties(unit: &str) -> anyhow::Result<BTreeMap<String, String>> {
-    Ok(parse_show(&run_text(
-        "systemctl",
-        &[
-            "show",
-            "--property=ActiveState,SubState,MainPID,User,FragmentPath,ExecStart,NRestarts",
-            unit,
-        ],
-    )?))
-}
-
-/// The unit's state checks: running, declared by the host (not transient), executing the pinned
-/// immutable binary, as the intended account, with exactly the intended capabilities.
-fn unit_checks(
-    label: &str,
-    properties: &BTreeMap<String, String>,
-    expected_sha256: &str,
-    expected_user: &str,
-    expected_caps: &str,
-    expected_uid: u32,
-    require_no_new_privs: bool,
-) -> Vec<Check> {
-    let get = |key: &str| properties.get(key).map_or("", String::as_str);
-    let mut checks = vec![Check::new(
-        &format!("{label}_running"),
-        get("ActiveState") == "active" && get("SubState") == "running",
-        format!("{} / {}", get("ActiveState"), get("SubState")),
-    )];
-    let fragment = get("FragmentPath");
-    checks.push(Check::new(
-        &format!("{label}_declared_by_the_host"),
-        fragment.starts_with("/etc/systemd/system/") || fragment.starts_with("/nix/store/"),
-        fragment.to_owned(),
-    ));
-    let user = if get("User").is_empty() {
-        "root"
-    } else {
-        get("User")
-    };
-    checks.push(Check::new(
-        &format!("{label}_account"),
-        user == expected_user,
-        format!("runs as {user}, expected {expected_user}"),
-    ));
-    match exec_start_path(get("ExecStart")) {
-        Some(binary) => {
-            let path = PathBuf::from(&binary);
-            let chain = immutable_chain(&path);
-            checks.push(Check::new(
-                &format!("{label}_binary_is_immutable"),
-                binary.starts_with("/nix/store/") && chain.is_ok(),
-                match &chain {
-                    Ok(()) => binary.clone(),
-                    Err(error) => format!("{binary}: {error:#}"),
-                },
-            ));
-            let digest = sha256_file(&path).unwrap_or_default();
-            checks.push(Check::new(
-                &format!("{label}_binary_is_the_pinned_build"),
-                digest == expected_sha256,
-                format!("{digest} (expected {expected_sha256})"),
-            ));
-        }
-        None => checks.push(Check::new(
-            &format!("{label}_binary_is_immutable"),
-            false,
-            "the unit has no ExecStart path",
-        )),
-    }
-    let pid = get("MainPID");
-    match fs::read_to_string(format!("/proc/{pid}/status")) {
-        Ok(status) => {
-            let uid = status_field(&status, "Uid")
-                .and_then(|value| value.split_whitespace().next().map(str::to_owned));
-            checks.push(Check::new(
-                &format!("{label}_process_identity"),
-                uid.as_deref() == Some(&expected_uid.to_string()),
-                format!("real uid {uid:?}, expected {expected_uid}"),
-            ));
-            let caps = status_field(&status, "CapEff").unwrap_or_default();
-            checks.push(Check::new(
-                &format!("{label}_capabilities"),
-                caps == expected_caps,
-                format!("CapEff {caps}, expected {expected_caps}"),
-            ));
-            if require_no_new_privs {
-                let flag = status_field(&status, "NoNewPrivs").unwrap_or_default();
-                checks.push(Check::new(
-                    &format!("{label}_no_new_privileges"),
-                    flag == "1",
-                    format!("NoNewPrivs {flag}"),
-                ));
-            }
-        }
-        Err(error) => checks.push(Check::new(
-            &format!("{label}_process_identity"),
-            false,
-            format!("/proc/{pid}/status: {error}"),
-        )),
-    }
-    checks
 }
 
 fn ledger(user: &str) -> anyhow::Result<(usize, usize)> {
@@ -268,67 +99,6 @@ fn is_inactive(unit: &str) -> bool {
     unit_properties(unit).is_ok_and(|properties| {
         properties.get("ActiveState").map(String::as_str) == Some("inactive")
     })
-}
-
-/// History lines appended since `offset`, as JSON.
-fn new_records(path: &Path, offset: &mut u64) -> Vec<Value> {
-    let Ok(mut file) = fs::File::open(path) else {
-        return Vec::new();
-    };
-    let length = file.metadata().map_or(0, |metadata| metadata.len());
-    // A rotated or replaced file starts again.
-    if length < *offset {
-        *offset = 0;
-    }
-    if file.seek(SeekFrom::Start(*offset)).is_err() {
-        return Vec::new();
-    }
-    let mut bytes = Vec::new();
-    if file.read_to_end(&mut bytes).is_err() {
-        return Vec::new();
-    }
-    // Only complete lines count; an in-flight append is read next time.
-    let complete = bytes
-        .iter()
-        .rposition(|byte| *byte == b'\n')
-        .map_or(0, |at| at + 1);
-    *offset += complete as u64;
-    String::from_utf8_lossy(&bytes[..complete])
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect()
-}
-
-/// What the controller did to the fixture: it was applied, and how that experiment ended.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Outcome {
-    applied: bool,
-    resolution: Option<String>,
-}
-
-fn fold_outcome(outcome: &mut Outcome, records: &[Value], pid: u32) {
-    for record in records {
-        if record["target"]["root_pid"] != pid {
-            continue;
-        }
-        match record["decision"]["decision"].as_str() {
-            Some("candidate_applied") => outcome.applied = true,
-            Some(resolved @ ("candidate_kept" | "candidate_reverted")) if outcome.applied => {
-                outcome.resolution = Some(resolved.to_owned());
-            }
-            _ => {}
-        }
-    }
-}
-
-fn allowed_lists(pid: u32) -> Vec<String> {
-    fs::read_dir(format!("/proc/{pid}/task"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| fs::read_to_string(entry.path().join("status")).ok())
-        .filter_map(|status| status_field(&status, "Cpus_allowed_list"))
-        .collect()
 }
 
 pub fn run(root: &Path, args: &SmokeArgs) -> anyhow::Result<()> {
@@ -363,10 +133,12 @@ fn run_inner(root: &Path, args: &SmokeArgs) -> anyhow::Result<()> {
         None => run_text("id", &["-un"])?.trim().to_owned(),
     };
     let uid: u32 = run_text("id", &["-u", &user])?.trim().parse()?;
+    // Exclusive ownership of the validation session: any fence already there refuses the run (Audit 37 section 2).
     isolation::arm_fence(&user, uid)?;
-    let _session = Session;
+    let session = Session::begin(&user);
     let denied =
         isolation::deny_all(SESSION_SECONDS).context("start the deny-all validation session")?;
+    let started = Instant::now();
     let controller = format!("stutter-autotune-bounded@{user}.service");
     let worker = format!("stutter-privileged-worker@{user}.service");
     let mut checks = Vec::new();
@@ -425,34 +197,62 @@ fn run_inner(root: &Path, args: &SmokeArgs) -> anyhow::Result<()> {
         }))?,
     )?;
 
-    // No mutation case may start unless the running services are exactly the build under test.
-    let failed: Vec<&str> = checks
-        .iter()
-        .filter(|check| !check.passed)
-        .map(|check| check.name.as_str())
-        .collect();
-    if !failed.is_empty() {
-        write_evidence(root, args, &checks)?;
-        bail!(
-            "refusing every mutation case: the running services are not the build under test ({})",
-            failed.join(", ")
-        );
+    // Nothing physical starts unless the evidence of it can be written (Audit 37 section 2): the environment capture
+    // (rustc, the harness checkout, the deployed binary) is taken now, not discovered missing after the cases.
+    let binary = exec_start_path(
+        controller_properties
+            .get("ExecStart")
+            .map_or("", String::as_str),
+    )
+    .map(PathBuf::from)
+    .unwrap_or_else(|| root.join("target/release/stutter"));
+    if let Err(error) = shared::capture(
+        root,
+        &binary,
+        SUITE_PACKAGED_SERVICE_SMOKE,
+        "controlled_real",
+        Source::Checkout,
+    )
+    .and_then(|environment| shared::write_environment(&args.out, &environment))
+    {
+        checks.push(Check::new(
+            "evidence_prerequisites_before_any_physical_case",
+            false,
+            format!("{error:#}"),
+        ));
     }
-    let (baseline_outstanding, baseline_entries) = ledger(&user).unwrap_or((usize::MAX, 0));
+
+    // No mutation case may start unless the running services are exactly the build under test, the fence is
+    // acknowledged, the evidence can be written and the root ledger is readable with nothing outstanding.
+    let baseline = ledger(&user);
+    if let Some(reason) = evidence::pre_mutation_refusal(&checks, &baseline) {
+        checks.push(Check::new(
+            "nothing_outstanding_before",
+            false,
+            reason.clone(),
+        ));
+        checks.push(session.end());
+        write_evidence(root, args, &checks)?;
+        bail!("refusing every mutation case: {reason}");
+    }
+    let baseline_entries = baseline.map_or(0, |(_, entries)| entries);
     checks.push(Check::new(
         "nothing_outstanding_before",
-        baseline_outstanding == 0,
-        format!("{baseline_outstanding} outstanding of {baseline_entries} ledger entries"),
+        true,
+        format!("0 outstanding of {baseline_entries} ledger entries"),
     ));
 
     // Idle behaviour first: nothing to optimise, so nothing may change and the cost must stay small.
     let history = matrix::history_path(&user);
-    let history_start = fs::metadata(&history).map_or(0, |metadata| metadata.len());
+    let history_start = Cursor::at_end(&history);
     checks.extend(matrix::idle(&controller, &history, args.idle_seconds));
 
-    // Events that must leave the service clean. Every applied case starts the product's 300 second
-    // cooldown on the action, so the remaining cooldown is computed from the history and waited out once
-    // per gap; the first gap is used for the lifecycle checks, which need no new mutation.
+    // Events that must leave the service clean. Every applied case starts the product's 300 second cooldown on the
+    // action; one left by an earlier run is waited out before the first case too (Audit 37 section 2), and the session
+    // must still have time for the cases after any wait.
+    matrix::wait_out_cooldown(&history);
+    matrix::ensure_session_time(started, args.resolve_seconds)?;
+    isolation::ensure_quiet("after waiting out the product's cooldown")?;
     checks.extend(matrix::exit_while_applied(
         &args.out,
         &user,
@@ -471,7 +271,7 @@ fn run_inner(root: &Path, args: &SmokeArgs) -> anyhow::Result<()> {
     matrix::wait_out_cooldown(&history);
 
     // A real workload: discovered, a prepared mutation applied through the worker, and settled.
-    let mut offset = fs::metadata(&history).map_or(0, |metadata| metadata.len());
+    let mut cursor = Cursor::at_end(&history);
     let cpus = std::thread::available_parallelism().map_or(1, |count| count.get());
     ensure!(cpus >= 4, "the fixture needs at least four CPUs");
     let fixture = spawn_fixture(
@@ -481,13 +281,14 @@ fn run_inner(root: &Path, args: &SmokeArgs) -> anyhow::Result<()> {
         args.resolve_seconds + 60,
     )?;
     let pid = fixture.child.id();
+    let ticks = isolation::fixture_start_ticks(pid);
     let original = allowed_lists(pid);
     let mut outcome = Outcome::default();
     let mut excerpt = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(args.resolve_seconds);
     let mut changed_while_applied = false;
     while Instant::now() < deadline && outcome.resolution.is_none() {
-        let records = new_records(&history, &mut offset);
+        let records = new_records(&history, &mut cursor);
         excerpt.extend(
             records
                 .iter()
@@ -495,7 +296,7 @@ fn run_inner(root: &Path, args: &SmokeArgs) -> anyhow::Result<()> {
                 .filter(|record| record["decision"]["decision"] != "observed")
                 .cloned(),
         );
-        fold_outcome(&mut outcome, &records, pid);
+        fold_outcome(&mut outcome, &records, pid, ticks);
         if outcome.applied && outcome.resolution.is_none() && allowed_lists(pid) != original {
             changed_while_applied = true;
         }
@@ -557,15 +358,22 @@ fn run_inner(root: &Path, args: &SmokeArgs) -> anyhow::Result<()> {
             && ledger(&user).is_ok_and(|(outstanding, _)| outstanding == 0),
         "both units active and no token outstanding after every case",
     ));
+    // The cases restarted both units: each new main process must again run the pinned build.
+    checks.extend(units::reattest_after_restarts(
+        &[("controller", &controller), ("worker", &worker)],
+        &args.binary_sha256,
+    ));
 
     // A competitor that appeared at any point taints the whole run; and whatever the controller
     // changed must have been on a fixture this run started.
     let _ = isolation::ensure_quiet("at the end of the run");
-    let audit = isolation::audit_history(&history, history_start);
+    let audit = isolation::audit_history(&history, &history_start);
     checks.push(isolation::only_fixture_targets(
         &audit,
         &isolation::fixtures(),
     ));
+    checks.push(evidence::completeness());
+    checks.push(session.end());
 
     write_evidence(root, args, &checks)
 }
@@ -604,6 +412,11 @@ fn write_evidence(root: &Path, args: &SmokeArgs, checks: &[Check]) -> anyhow::Re
             "status": if !blocked.is_empty() { "BlockedResource" } else if passed { "PASS" } else { "FAIL" },
             "blocked_by": blocked,
             "evidence_kind": "controlled_real",
+            "provenance": {
+                "harness_source": "the checkout this harness was built from (environment.json); not the build under test",
+                "build_under_test_sha256": args.binary_sha256,
+                "build_under_test": "the executable each unit's main process runs, attested through /proc/<pid>/exe",
+            },
             "scope": "Exact-build smoke of the installed production bounded service: the running controller and worker execute the pinned immutable binary as the intended accounts with the intended capabilities, a workload fixture is discovered and a prepared mutation is applied through the root worker and settled, and the units restart, stop and start cleanly with no token outstanding.",
             "not_claimed": [
                 "every dangerous and service event (the targeted acceptance suite covers those)",
@@ -649,8 +462,11 @@ fn write_evidence(root: &Path, args: &SmokeArgs, checks: &[Check]) -> anyhow::Re
     Ok(())
 }
 
+mod evidence;
+mod fence;
 mod isolation;
 mod matrix;
 mod session;
 #[cfg(test)]
 mod tests;
+mod units;

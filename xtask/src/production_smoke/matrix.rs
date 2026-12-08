@@ -17,8 +17,8 @@ use anyhow::Context;
 use serde_json::Value;
 
 use super::{
-    Check, Outcome, allowed_lists, fold_outcome, is_active, is_inactive, ledger, new_records,
-    run_text, spawn_fixture, wait_for,
+    Check, Cursor, Outcome, allowed_lists, fold_outcome, is_active, is_inactive, ledger,
+    new_records, run_text, spawn_fixture, wait_for,
 };
 
 /// An idle always-on controller may use at most this share of one core, averaged over the window.
@@ -97,6 +97,28 @@ fn last_application(history: &Path) -> Option<u128> {
         .max()
 }
 
+/// Whether the validation session still has room for a case after a wait (Audit 37 section 2): what is left of it
+/// must cover the case's own bound plus its settling margin.
+pub(super) fn session_time_left(
+    elapsed: Duration,
+    session_seconds: u64,
+    case_seconds: u64,
+) -> anyhow::Result<()> {
+    let left = session_seconds.saturating_sub(elapsed.as_secs());
+    anyhow::ensure!(
+        left >= case_seconds.saturating_add(CASE_MARGIN_SECONDS),
+        "the validation session has {left} s left, less than the next case needs ({case_seconds} s plus {CASE_MARGIN_SECONDS} s): refusing to start it"
+    );
+    Ok(())
+}
+
+/// Settling and watching time a case needs beyond its own resolve bound.
+const CASE_MARGIN_SECONDS: u64 = 120;
+
+pub(super) fn ensure_session_time(started: Instant, case_seconds: u64) -> anyhow::Result<()> {
+    session_time_left(started.elapsed(), super::SESSION_SECONDS, case_seconds)
+}
+
 /// Waits only as long as the product's own cooldown still requires, once, and says so.
 pub(super) fn wait_out_cooldown(history: &Path) -> Duration {
     let remaining = cooldown_remaining(last_application(history), now_unix_nanos());
@@ -158,7 +180,7 @@ pub(super) fn idle(controller: &str, history: &Path, window_seconds: u64) -> Vec
     let result = (|| -> anyhow::Result<()> {
         let pid = main_pid(controller)?;
         let ticks_per_second: u64 = run_text("getconf", &["CLK_TCK"])?.trim().parse()?;
-        let mut offset = fs::metadata(history).map_or(0, |metadata| metadata.len());
+        let mut offset = Cursor::at_end(history);
         let before = process_ticks(pid)?;
         let started = Instant::now();
         std::thread::sleep(Duration::from_secs(window_seconds));
@@ -228,7 +250,7 @@ struct Applied {
     original: Vec<String>,
     /// The workload's placement was read back as different from the original while applied.
     physically_changed: bool,
-    offset: u64,
+    offset: Cursor,
 }
 
 /// Starts a fixture, waits until the controller applied a mutation, and reads the placement back.
@@ -239,14 +261,15 @@ fn spawn_until_applied(
     history: &Path,
     seconds: u64,
 ) -> anyhow::Result<Applied> {
-    let mut offset = fs::metadata(history).map_or(0, |metadata| metadata.len());
+    let mut offset = Cursor::at_end(history);
     let fixture = spawn_fixture(out, name, 2, seconds + 60)?;
     let pid = fixture.child.id();
+    let ticks = super::isolation::fixture_start_ticks(pid);
     let original = allowed_lists(pid);
     let mut outcome = Outcome::default();
     let deadline = Instant::now() + Duration::from_secs(seconds);
     while Instant::now() < deadline && !outcome.applied {
-        fold_outcome(&mut outcome, &new_records(history, &mut offset), pid);
+        fold_outcome(&mut outcome, &new_records(history, &mut offset), pid, ticks);
         std::thread::sleep(Duration::from_millis(500));
     }
     anyhow::ensure!(

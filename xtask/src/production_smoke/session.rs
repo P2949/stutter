@@ -15,19 +15,61 @@ use std::{
 use anyhow::{Context, bail};
 use stutter::api::daemon::{FenceReport, UnixSocketPrivilegedActionService};
 
-use super::{isolation, wait_for};
+use super::{Check, evidence, fence, isolation, ledger, wait_for};
 
 /// How long a validation session fences the worker; a forgotten one expires and refuses mutation
 /// until removed.
 pub(super) const SESSION_SECONDS: u64 = 1800;
 
-/// Ends the validation session (lifts the fence) when the run is over, however it ends, after every
-/// token has settled.
-pub(super) struct Session;
+/// The validation session (Audit 37 section 2). It is ended explicitly once the run's evidence is complete; if the run
+/// stops early, dropping it ends it. Either way the fence is lifted only when it is still this run's own and every
+/// token is proven settled; otherwise a deny-all fence stays and the reason is reported.
+pub(super) struct Session {
+    user: String,
+    ended: bool,
+}
+
+/// How long the session waits for the root ledger to settle before it decides whether its fence may be lifted.
+const SETTLE_SECONDS: u64 = 60;
+
+fn settled(user: &str) -> bool {
+    wait_for(
+        "the root ledger to settle before the fence is lifted",
+        SETTLE_SECONDS,
+        || ledger(user).is_ok_and(|(outstanding, _)| outstanding == 0),
+    )
+    .is_ok()
+}
+
+impl Session {
+    pub(super) fn begin(user: &str) -> Self {
+        Self {
+            user: user.to_owned(),
+            ended: false,
+        }
+    }
+
+    pub(super) fn end(mut self) -> Check {
+        self.ended = true;
+        let name = "validation_fence_released_only_after_settlement";
+        match fence::release_fence(settled(&self.user), SESSION_SECONDS) {
+            Ok(()) => Check::new(
+                name,
+                true,
+                "every token settled, and only this run's own unchanged fence was lifted",
+            ),
+            Err(reason) => Check::new(name, false, reason),
+        }
+    }
+}
 
 impl Drop for Session {
     fn drop(&mut self) {
-        isolation::remove_fence();
+        if !self.ended
+            && let Err(reason) = fence::release_fence(settled(&self.user), SESSION_SECONDS)
+        {
+            eprintln!("production-smoke: the validation fence was kept: {reason}");
+        }
     }
 }
 
@@ -140,8 +182,13 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        // Back to deny-all, not to no fence: the worker must refuse every target until the session ends.
-        let _ = isolation::deny_all(SESSION_SECONDS);
+        // Back to deny-all, not to no fence: the worker must refuse every target until the session ends. A failure is
+        // not ignored: the run's evidence is then incomplete.
+        if let Err(error) = isolation::deny_all(SESSION_SECONDS) {
+            evidence::note_incomplete(format!(
+                "the fence could not be narrowed back to deny-all after a fixture: {error:#}"
+            ));
+        }
     }
 }
 

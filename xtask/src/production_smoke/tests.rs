@@ -1,4 +1,9 @@
-use super::*;
+use std::collections::BTreeMap;
+
+use super::{
+    units::{immutable_chain, parse_show},
+    *,
+};
 
 #[test]
 fn systemctl_show_output_is_parsed_into_properties() {
@@ -67,22 +72,38 @@ fn the_pinned_binary_account_and_capabilities_are_all_required() {
 
 #[test]
 fn an_experiment_counts_only_for_the_fixture_and_only_after_it_was_applied() {
-    let record = |pid: u64, decision: &str| json!({"target": {"root_pid": pid}, "decision": {"decision": decision}});
+    let record = |pid: u64, ticks: u64, decision: &str| json!({"target": {"root_pid": pid, "process_starttime_ticks": ticks}, "decision": {"decision": decision}});
     let mut outcome = Outcome::default();
     // A resolution without an apply, and another workload's apply, prove nothing.
     fold_outcome(
         &mut outcome,
-        &[record(7, "candidate_kept"), record(9, "candidate_applied")],
+        &[
+            record(7, 70, "candidate_kept"),
+            record(9, 70, "candidate_applied"),
+        ],
         7,
+        70,
     );
     assert_eq!(outcome, Outcome::default());
+    // Audit 37 section 2: the fixture's pid reused by another process (another start time), or a record with no start
+    // time at all, proves nothing either.
     fold_outcome(
         &mut outcome,
         &[
-            record(7, "candidate_applied"),
-            record(7, "candidate_reverted"),
+            record(7, 71, "candidate_applied"),
+            json!({"target": {"root_pid": 7}, "decision": {"decision": "candidate_applied"}}),
         ],
         7,
+        70,
+    );
+    assert_eq!(outcome, Outcome::default());
+    // The start time may come from the controller's focus instead of the target.
+    let focused = json!({"target": {"root_pid": 7}, "focus": {"root_starttimes": {"7": 70}}, "decision": {"decision": "candidate_applied"}});
+    fold_outcome(
+        &mut outcome,
+        &[focused, record(7, 70, "candidate_reverted")],
+        7,
+        70,
     );
     assert!(outcome.applied);
     assert_eq!(outcome.resolution.as_deref(), Some("candidate_reverted"));
@@ -97,20 +118,138 @@ fn a_protected_chain_must_be_root_owned_and_not_writable() {
 }
 
 #[test]
-fn new_records_returns_complete_lines_and_survives_rotation() {
+fn new_records_returns_complete_lines_and_refuses_rotation() {
     let dir = std::env::temp_dir().join(format!("smoke-records-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join("history.jsonl");
     fs::write(&path, "{\"a\":1}\n{\"a\":2}\n{\"a\":").unwrap();
-    let mut offset = 0;
-    assert_eq!(new_records(&path, &mut offset).len(), 2);
+    let mut cursor = Cursor::at_start(&path);
+    assert_eq!(new_records(&path, &mut cursor).len(), 2);
     // The partial line is read once it is complete.
     fs::write(&path, "{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n").unwrap();
-    assert_eq!(new_records(&path, &mut offset).len(), 1);
-    // A rotated (smaller) file starts again.
-    fs::write(&path, "{\"b\":1}\n").unwrap();
-    assert_eq!(new_records(&path, &mut offset).len(), 1);
+    assert_eq!(new_records(&path, &mut cursor).len(), 1);
+    // Audit 37 section 2: a rotated or replaced file is not followed; the evidence is incomplete instead.
+    fs::remove_file(&path).unwrap();
+    fs::write(&path, "{\"b\":1}\n{\"b\":2}\n{\"b\":3}\n{\"b\":4}\n").unwrap();
+    assert!(new_records(&path, &mut cursor).is_empty());
+    assert!(new_records(&path, &mut cursor).is_empty());
+    let completeness = evidence::completeness();
+    assert!(!completeness.passed);
+    assert!(completeness.detail.contains("rotated or replaced"));
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// Audit 37 section 2: a task whose placement cannot be read makes the readback incomplete, not shorter.
+#[test]
+fn an_unreadable_task_is_incomplete_evidence() {
+    let root = std::env::temp_dir().join(format!("smoke-tasks-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let task = root.join("7/task");
+    fs::create_dir_all(task.join("7")).unwrap();
+    fs::create_dir_all(task.join("8")).unwrap();
+    fs::write(task.join("7/status"), "Cpus_allowed_list:\t2\n").unwrap();
+    fs::write(task.join("8/status"), "Cpus_allowed_list:\t2\n").unwrap();
+    assert_eq!(
+        evidence::allowed_lists_at(&root, 7),
+        Some(vec!["2".to_owned(), "2".to_owned()])
+    );
+    // Listed and still present, but its status is not readable as a file.
+    fs::remove_file(task.join("8/status")).unwrap();
+    fs::create_dir(task.join("8/status")).unwrap();
+    assert_eq!(evidence::allowed_lists_at(&root, 7), None);
+    // A status without the field is no placement either.
+    fs::remove_dir(task.join("8/status")).unwrap();
+    fs::write(task.join("8/status"), "Name:\tx\n").unwrap();
+    assert_eq!(evidence::allowed_lists_at(&root, 7), None);
+    // A process that is gone has no placement to read.
+    assert_eq!(evidence::allowed_lists_at(&root, 9), Some(Vec::new()));
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Audit 37 section 2: no mutation case starts from an invalid state: a failed unit or fence check, an unreadable
+/// ledger or any outstanding token refuses before the first case.
+#[test]
+fn no_mutation_case_starts_from_an_invalid_state() {
+    let passed = vec![Check::new("controller_running", true, "")];
+    assert_eq!(evidence::pre_mutation_refusal(&passed, &Ok((0, 513))), None);
+    let refusal = evidence::pre_mutation_refusal(&passed, &Ok((1, 513))).unwrap();
+    assert!(refusal.contains("1 of 513"));
+    let refusal = evidence::pre_mutation_refusal(
+        &passed,
+        &Err(anyhow::anyhow!("sudo: a password is required")),
+    )
+    .unwrap();
+    assert!(refusal.contains("cannot be read"));
+    let failed = vec![
+        Check::new("controller_running", true, ""),
+        Check::new("worker_running_executable_is_the_pinned_build", false, ""),
+    ];
+    let refusal = evidence::pre_mutation_refusal(&failed, &Ok((0, 1))).unwrap();
+    assert!(refusal.contains("worker_running_executable_is_the_pinned_build"));
+}
+
+/// Audit 37 section 2: the running executable is bound to one process and to the pinned build.
+#[test]
+fn the_running_executable_must_be_the_configured_pinned_build_of_one_process() {
+    use units::{RunningExecutable, running_executable_verdict};
+    let pinned = "a".repeat(64);
+    let path = "/nix/store/x-stutter";
+    let good = RunningExecutable {
+        ticks_before: Some(5),
+        link: Some(path.to_owned()),
+        digest: Some(pinned.clone()),
+        ticks_after: Some(5),
+    };
+    let verdict = |read: &RunningExecutable| {
+        running_executable_verdict("controller", &pinned, Some(path), Some(42), read).passed
+    };
+    assert!(verdict(&good));
+    // Another executable mapped, another path, a restart during the read, or nothing readable: refused.
+    assert!(!verdict(&RunningExecutable {
+        digest: Some("b".repeat(64)),
+        ..good.clone()
+    }));
+    assert!(!verdict(&RunningExecutable {
+        link: Some("/nix/store/y-stutter".to_owned()),
+        ..good.clone()
+    }));
+    assert!(!verdict(&RunningExecutable {
+        ticks_after: Some(6),
+        ..good.clone()
+    }));
+    assert!(!verdict(&RunningExecutable::default()));
+    assert!(!running_executable_verdict("controller", &pinned, Some(path), None, &good).passed);
+}
+
+/// Audit 37 section 2: the fence is this run's own: created only where none exists, replaced or lifted only while it
+/// is unchanged, and lifted only after settlement.
+#[test]
+fn the_fence_is_owned_exclusively_and_lifted_only_after_settlement() {
+    use fence::{may_release, may_write};
+    // Acquisition: only where no fence exists.
+    assert!(may_write(None, None).is_ok());
+    assert!(may_write(Some("foreign"), None).is_err());
+    // Replacement: only our own unchanged fence.
+    assert!(may_write(Some("ours"), Some("ours")).is_ok());
+    assert!(may_write(Some("theirs"), Some("ours")).is_err());
+    assert!(may_write(None, Some("ours")).is_err());
+    // Release: our own unchanged fence, once settled; never a foreign one; nothing when we wrote none.
+    assert_eq!(may_release(Some("ours"), Some("ours"), true), Ok(true));
+    assert!(may_release(Some("ours"), Some("ours"), false).is_err());
+    assert!(may_release(Some("theirs"), Some("ours"), true).is_err());
+    assert!(may_release(None, Some("ours"), true).is_err());
+    assert_eq!(may_release(Some("foreign"), None, true), Ok(false));
+    assert_eq!(may_release(None, None, false), Ok(false));
+}
+
+/// Audit 37 section 2: a cooldown waited out before the first case must leave the session room for that case.
+#[test]
+fn a_wait_that_eats_the_session_refuses_the_next_case() {
+    use std::time::Duration;
+    assert!(matrix::session_time_left(Duration::from_secs(330), 1800, 180).is_ok());
+    assert!(matrix::session_time_left(Duration::from_secs(1500), 1800, 180).is_ok());
+    assert!(matrix::session_time_left(Duration::from_secs(1600), 1800, 180).is_err());
+    assert!(matrix::session_time_left(Duration::from_secs(4000), 1800, 180).is_err());
 }
 
 mod matrix_helpers {
