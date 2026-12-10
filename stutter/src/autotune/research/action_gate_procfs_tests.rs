@@ -5,7 +5,17 @@ use super::{
 
 #[test]
 fn the_real_proc_reader_sees_this_process_and_nothing_for_a_missing_one() {
-    let me = procfs_state_with_known_processes(std::process::id(), &[]).expect("own state");
+    // A capture refuses a tree that gains a descendant while it is read, which tests spawning children beside this one
+    // can do; only that expected-success read waits for a quiet one.
+    let me = (0..1_000)
+        .find_map(|_| {
+            let state = procfs_state_with_known_processes(std::process::id(), &[]);
+            if state.is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            state
+        })
+        .expect("own state");
     assert!(!me.cpus_allowed.is_empty() && !me.cgroup.is_empty());
     assert!(me.processes.contains_key(&std::process::id()));
     assert_eq!(procfs_state_with_known_processes(u32::MAX, &[]), None);
