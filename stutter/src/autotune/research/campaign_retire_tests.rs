@@ -55,6 +55,23 @@ fn campaign(last: Option<ResearchPhase>) -> (tempfile::TempDir, std::path::PathB
     (parent, dir, uid, digest)
 }
 
+/// A test elsewhere in this process can fork while the fixture's lease descriptor is still open, and the child holds the
+/// lock until it execs, so the one expected-success retirement waits that out.
+fn retire_unshared(dir: &Path, uid: u32) -> anyhow::Result<String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        match retire_settled(dir, uid) {
+            Err(error)
+                if error.to_string() == "RetirementNeedsAnUnownedCampaign"
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            other => return other,
+        }
+    }
+}
+
 fn kept(parent: &Path, digest: &str) -> std::path::PathBuf {
     parent.join(retired_name(NAME, digest))
 }
@@ -69,7 +86,7 @@ fn a_settled_completed_or_partial_campaign_is_kept_whole_and_the_active_location
         let (parent, dir, uid, digest) = campaign(Some(last));
         let before = super::super::inspect(&dir, uid).unwrap();
         assert!(!is_retired(&dir, &digest).unwrap());
-        let name = retire_settled(&dir, uid).unwrap();
+        let name = retire_unshared(&dir, uid).unwrap();
         assert_eq!(name, retired_name(NAME, &digest));
         assert!(is_retired(&dir, &digest).unwrap());
         // The active location is an empty private directory again.
