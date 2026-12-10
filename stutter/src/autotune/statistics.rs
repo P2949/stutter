@@ -97,15 +97,29 @@ pub fn student_t_cdf(t: f64, df: f64) -> f64 {
     if t >= 0.0 { 1.0 - tail } else { tail }
 }
 
-/// The `p` quantile of Student's t, `0 < p < 1`, by bisection on the CDF.
+/// The `p` quantile of Student's t, `0 < p < 1`, by bisection on the tail probability. The bracket grows until it holds
+/// the answer, so an extreme multiplicity correction is never cut off at a fixed bound.
 pub fn t_quantile(p: f64, df: f64) -> Option<f64> {
-    if !(p > 0.0 && p < 1.0) || df < 1.0 {
+    if !(p > 0.0 && p < 1.0 && df >= 1.0) {
         return None;
     }
-    let (mut low, mut high) = (-1e4, 1e4);
+    if p < 0.5 {
+        return t_quantile(1.0 - p, df).map(|value| -value);
+    }
+    // The upper tail keeps its precision where `1 - tail` would not.
+    let target = 1.0 - p;
+    let tail = |t: f64| 0.5 * regularized_beta(df / 2.0, 0.5, df / (df + t * t));
+    let mut high = 1.0;
+    while tail(high) > target {
+        high *= 2.0;
+        if high > MAX_QUANTILE {
+            return None;
+        }
+    }
+    let mut low = 0.0;
     for _ in 0..200 {
         let mid = 0.5 * (low + high);
-        if student_t_cdf(mid, df) < p {
+        if tail(mid) > target {
             low = mid;
         } else {
             high = mid;
@@ -113,6 +127,9 @@ pub fn t_quantile(p: f64, df: f64) -> Option<f64> {
     }
     Some(0.5 * (low + high))
 }
+
+/// Beyond this a quantile is not a usable critical value.
+const MAX_QUANTILE: f64 = 1e12;
 
 /// A two-sided interval for the mean of independent block improvements.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,7 +145,10 @@ pub struct Interval {
 /// a non-finite value or a confidence outside (0, 1): nothing is invented from too little data.
 pub fn paired_interval(improvements: &[f64], confidence: f64) -> Option<Interval> {
     let n = improvements.len();
-    if n < 2 || improvements.iter().any(|value| !value.is_finite()) {
+    if !(confidence > 0.0 && confidence < 1.0)
+        || n < 2
+        || improvements.iter().any(|value| !value.is_finite())
+    {
         return None;
     }
     let mean = improvements.iter().sum::<f64>() / n as f64;

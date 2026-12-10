@@ -401,3 +401,29 @@ fn equivalence_needs_the_whole_interval_inside_the_margin() {
         Decision::Equivalent
     );
 }
+
+/// PLAN CX-13: a confidence outside (0, 1) gives no interval, and an extreme correction is not cut off at a fixed bound.
+#[test]
+fn a_confidence_outside_the_unit_interval_is_refused_and_far_tails_are_exact() {
+    for confidence in [0.0, 1.0, -0.5, 1.5, f64::NAN] {
+        assert!(
+            paired_interval(&[1.0, 2.0, 3.0], confidence).is_none(),
+            "{confidence}"
+        );
+    }
+    // One degree of freedom is Cauchy, whose quantile is cot(pi * (1 - p)).
+    for tail in [0.025, 1e-5, 1e-9] {
+        let expected = 1.0 / (std::f64::consts::PI * tail).tan();
+        let value = t_quantile(1.0 - tail, 1.0).unwrap();
+        assert!(
+            (value / expected - 1.0).abs() < 1e-6,
+            "{tail}: {value} {expected}"
+        );
+        let mirrored = t_quantile(tail, 1.0).unwrap();
+        assert!(
+            (mirrored / -expected - 1.0).abs() < 1e-6,
+            "{tail}: {mirrored}"
+        );
+    }
+    assert_eq!(t_quantile(0.5, 7.0).map(|t| t.abs() < 1e-12), Some(true));
+}
