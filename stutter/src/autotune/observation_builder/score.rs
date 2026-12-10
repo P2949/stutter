@@ -11,8 +11,8 @@ pub(crate) fn stutter_score_from_runtime_window_score(score: &RuntimeWindowScore
         max_latency_ns: score.max_latency_ns,
         frame_max_ms: score.frame_max_ms,
         frame_p99_ms: score.frame_p99_ms,
-        frame_over_16ms: 0,
-        frame_over_33ms: 0,
-        frame_over_50ms: 0,
+        frame_over_16ms: score.frames_over_ms[0],
+        frame_over_33ms: score.frames_over_ms[1],
+        frame_over_50ms: score.frames_over_ms[2],
     }
 }

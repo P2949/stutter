@@ -14,6 +14,8 @@ pub struct RollingWindowScore {
     pub frame_count: usize,
     pub frame_p99_ms: f64,
     pub frame_max_ms: f64,
+    /// Measured frames longer than 16.6, 33.3 and 50 ms.
+    pub frames_over_ms: [u64; 3],
     pub dropped_invalid_frames: u64,
     pub data_quality: OnlineDataQuality,
 }

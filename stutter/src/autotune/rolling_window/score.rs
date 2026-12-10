@@ -77,6 +77,7 @@ pub(crate) fn compute_rolling_window_score(
         frame_count,
         frame_p99_ms,
         frame_max_ms,
+        frames_over_ms: window.frames_over_ms([16.6, 33.3, 50.0]),
         dropped_invalid_frames: window.dropped_invalid_frame_count(),
         data_quality,
     }

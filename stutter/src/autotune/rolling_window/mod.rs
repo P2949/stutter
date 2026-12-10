@@ -363,6 +363,17 @@ impl RollingWindow {
         )
     }
 
+    /// How many valid frames took longer than each threshold.
+    pub fn frames_over_ms(&self, thresholds: [f64; 3]) -> [u64; 3] {
+        thresholds.map(|threshold| {
+            self.frames
+                .iter()
+                .filter(|frame| is_valid_frametime_ms(frame.frametime_ms))
+                .filter(|frame| frame.frametime_ms > threshold)
+                .count() as u64
+        })
+    }
+
     pub fn frame_max_ms(&self) -> f64 {
         self.frames
             .iter()

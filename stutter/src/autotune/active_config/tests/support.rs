@@ -172,7 +172,7 @@ pub(super) fn write_gpu_fixture(sys_root: &Path, card: &str, dpm: &str, profile:
     .unwrap();
     fs::write(
         device_root.join("pp_power_profile_mode"),
-        format!("{profile}\n"),
+        format!("  0 {profile}*:\n"),
     )
     .unwrap();
 }

@@ -142,8 +142,19 @@ fn lint_rule(
     }
 }
 
+/// Families whose actions are high risk however they are configured. CPU and GPU power are high
+/// risk only for some settings, which the daemon's own risk gate judges per action.
 fn high_risk_family(family: &str) -> bool {
-    matches!(family, "high_risk")
+    matches!(
+        family,
+        "pm_qos"
+            | "resctrl"
+            | "damos"
+            | "cgroup_control"
+            | "block_scheduler"
+            | "numa_migration"
+            | "net_sysctl"
+    )
 }
 
 fn system_wide_family(family: &str) -> bool {

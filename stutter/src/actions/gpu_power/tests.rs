@@ -31,8 +31,49 @@ fn write_gpu_device(root: &Path, card: &str, dpm: &str, profile: &str) -> PathBu
         format!("{dpm}\n"),
     )
     .unwrap();
-    fs::write(device.join("pp_power_profile_mode"), format!("{profile}\n")).unwrap();
+    fs::write(
+        device.join("pp_power_profile_mode"),
+        profile_table_text(profile),
+    )
+    .unwrap();
     device
+}
+
+const PROFILES: [&str; 2] = ["BOOTUP_DEFAULT", "3D_FULL_SCREEN"];
+
+fn profile_table_text(active: &str) -> String {
+    PROFILES
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let star = if *name == active { "*" } else { "" };
+            format!("  {index} {name}{star}:\n")
+        })
+        .collect()
+}
+
+fn active_in(device: &Path) -> String {
+    active_profile(&fs::read_to_string(device.join("pp_power_profile_mode")).unwrap()).unwrap()
+}
+
+/// Stands in for the kernel: an index written to a profile table moves the star to that row.
+pub(super) fn emulate_profile_write(path: &Path, value: &str) -> anyhow::Result<bool> {
+    if !profile_table::is_profile_file(path)
+        || fs::read_to_string(path)
+            .ok()
+            .as_deref()
+            .and_then(active_profile)
+            .is_none()
+    {
+        return Ok(false);
+    }
+    let name = value
+        .parse::<usize>()
+        .ok()
+        .and_then(|index| PROFILES.get(index))
+        .context("not a profile index")?;
+    fs::write(path, profile_table_text(name))?;
+    Ok(true)
 }
 
 fn write_ac_power(root: &Path, online: bool) {
@@ -343,10 +384,7 @@ fn dry_run_counts_pending_changes_without_mutating() {
         read_trimmed(&device.join("power_dpm_force_performance_level")).unwrap(),
         "auto"
     );
-    assert_eq!(
-        read_trimmed(&device.join("pp_power_profile_mode")).unwrap(),
-        "BOOTUP_DEFAULT"
-    );
+    assert_eq!(active_in(&device), "BOOTUP_DEFAULT");
     fs::remove_dir_all(root).ok();
 }
 
@@ -363,10 +401,7 @@ fn apply_with_manual_policy_writes_verifies_and_saves_every_original_value() {
         read_trimmed(&device.join("power_dpm_force_performance_level")).unwrap(),
         "high"
     );
-    assert_eq!(
-        read_trimmed(&device.join("pp_power_profile_mode")).unwrap(),
-        "3D_FULL_SCREEN"
-    );
+    assert_eq!(active_in(&device), "3D_FULL_SCREEN");
 
     match token {
         RollbackToken::GpuPowerRestore { records } => {
@@ -376,8 +411,7 @@ fn apply_with_manual_policy_writes_verifies_and_saves_every_original_value() {
                     && record.original_value == "auto"
             }));
             assert!(records.iter().any(|record| {
-                record.path.ends_with("pp_power_profile_mode")
-                    && record.original_value == "BOOTUP_DEFAULT"
+                record.path.ends_with("pp_power_profile_mode") && record.original_value == "0"
             }));
         }
         other => panic!("unexpected rollback token: {other:?}"),
@@ -414,7 +448,7 @@ fn rollback_restores_all_values_and_verifies() {
             },
             GpuPowerRestoreRecord {
                 path: device.join("pp_power_profile_mode"),
-                original_value: "BOOTUP_DEFAULT".to_owned(),
+                original_value: "0".to_owned(),
             },
         ],
     };
@@ -425,10 +459,7 @@ fn rollback_restores_all_values_and_verifies() {
         read_trimmed(&device.join("power_dpm_force_performance_level")).unwrap(),
         "auto"
     );
-    assert_eq!(
-        read_trimmed(&device.join("pp_power_profile_mode")).unwrap(),
-        "BOOTUP_DEFAULT"
-    );
+    assert_eq!(active_in(&device), "BOOTUP_DEFAULT");
     fs::remove_dir_all(root).ok();
 }
 
@@ -462,7 +493,7 @@ fn gpu_power_restore_token_reports_affected_records_and_no_restore_path() {
             },
             GpuPowerRestoreRecord {
                 path: PathBuf::from("/sys/class/drm/card0/device/pp_power_profile_mode"),
-                original_value: "BOOTUP_DEFAULT".to_owned(),
+                original_value: "0".to_owned(),
             },
         ],
     };

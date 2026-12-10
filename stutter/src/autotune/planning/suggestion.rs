@@ -272,6 +272,13 @@ pub fn suggestions_from_candidates_and_dry_run_records(
     max_safety_class: SafetyClass,
     reason: &str,
 ) -> anyhow::Result<Vec<CandidateSuggestion>> {
+    // Pairing by position: a shorter list would silently drop or misattribute candidates.
+    anyhow::ensure!(
+        candidates.len() == records.len(),
+        "{} candidates but {} dry-run records",
+        candidates.len(),
+        records.len()
+    );
     let mut suggestions = Vec::new();
 
     for (candidate, record) in candidates.iter().zip(records.iter()) {

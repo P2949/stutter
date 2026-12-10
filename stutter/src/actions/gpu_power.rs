@@ -17,6 +17,13 @@ use crate::actions::{
     },
 };
 
+mod profile_table;
+mod sysfs;
+pub(crate) use profile_table::active_profile;
+use sysfs::{
+    read_profile_target, read_setting, read_trimmed, rollback_gpu_power_records, write_trimmed,
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GpuPowerMode {
     SuggestOnly,
@@ -166,7 +173,7 @@ impl GpuPowerAction {
             write_trimmed(&target.path, &target.requested_value)
                 .with_context(|| format!("failed to write {}", target.path.display()))?;
 
-            let actual = read_trimmed(&target.path)
+            let actual = read_setting(&target.path)
                 .with_context(|| format!("failed to verify write to {}", target.path.display()))?;
             if actual != target.requested_value {
                 rollback_gpu_power_records(&records)?;
@@ -236,7 +243,7 @@ impl GpuPowerAction {
         let mut pending_changes = 0usize;
 
         for target in &target_files {
-            let current = read_trimmed(&target.path)
+            let current = read_setting(&target.path)
                 .with_context(|| format!("failed to verify {}", target.path.display()))?;
             if current != target.requested_value {
                 pending_changes += 1;
@@ -277,7 +284,7 @@ impl GpuPowerAction {
         }
 
         if let Some(profile) = &self.pp_power_profile_mode {
-            files.push(read_target_file(
+            files.push(read_profile_target(
                 &device_dir.join("pp_power_profile_mode"),
                 profile,
             )?);
@@ -626,58 +633,6 @@ fn is_on_battery(power_supply_root: &Path) -> anyhow::Result<bool> {
     }
 
     Ok(false)
-}
-
-fn rollback_gpu_power_records(records: &[GpuPowerRestoreRecord]) -> anyhow::Result<()> {
-    let mut failures = Vec::new();
-
-    for record in records.iter().rev() {
-        if let Err(err) = write_trimmed(&record.path, &record.original_value) {
-            failures.push(format!(
-                "{} restore write failed: {err:#}",
-                record.path.display()
-            ));
-            continue;
-        }
-
-        match read_trimmed(&record.path) {
-            Ok(actual) if actual == record.original_value => {}
-            Ok(actual) => failures.push(format!(
-                "{} restore verification failed: requested={:?} actual={:?}",
-                record.path.display(),
-                record.original_value,
-                actual
-            )),
-            Err(err) => failures.push(format!(
-                "{} restore verification read failed: {err:#}",
-                record.path.display()
-            )),
-        }
-    }
-
-    if !failures.is_empty() {
-        return Err(ActionBoundaryError::restore_failed(
-            "gpu_power",
-            format!(
-                "failed to rollback GPU power values: {}",
-                failures.join("; ")
-            ),
-        )
-        .into());
-    }
-
-    Ok(())
-}
-
-fn read_trimmed(path: &Path) -> anyhow::Result<String> {
-    fs::read_to_string(path)
-        .map(|value| value.trim().to_owned())
-        .with_context(|| format!("failed to read {}", path.display()))
-}
-
-fn write_trimmed(path: &Path, value: &str) -> anyhow::Result<()> {
-    fs::write(path, value.trim())
-        .with_context(|| format!("failed to write {:?} to {}", value.trim(), path.display()))
 }
 
 fn optional_value_label(value: Option<&str>) -> String {

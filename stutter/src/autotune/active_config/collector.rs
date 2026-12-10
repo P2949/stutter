@@ -182,7 +182,8 @@ fn collect_gpu_power(sys_root: &Path, inventory: &SystemInventory) -> ActiveGpuP
                     power_dpm_force_performance_level: read_trimmed(
                         device_dir.join("power_dpm_force_performance_level"),
                     ),
-                    pp_power_profile_mode: read_trimmed(device_dir.join("pp_power_profile_mode")),
+                    pp_power_profile_mode: read_trimmed(device_dir.join("pp_power_profile_mode"))
+                        .and_then(|table| crate::actions::gpu_power::active_profile(&table)),
                 }
             })
             .collect(),
