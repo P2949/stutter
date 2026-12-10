@@ -122,6 +122,79 @@ pub fn state(contexts: &[Option<ThermalContext>]) -> ThermalState {
     }
 }
 
+/// The start temperatures a pilot ran in. Its confirmation must start within the same spread of them, so a host that
+/// drifted between the two is not read as the same experiment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThermalBand {
+    pub cpu_low_mc: i32,
+    pub cpu_high_mc: i32,
+    pub gpu_low_mc: i32,
+    pub gpu_high_mc: i32,
+}
+
+/// The band of a pilot's attempts; `None` unless every one recorded both start temperatures.
+pub fn band(contexts: impl IntoIterator<Item = Option<ThermalContext>>) -> Option<ThermalBand> {
+    let mut found: Option<ThermalBand> = None;
+    for context in contexts {
+        let start = context?.start;
+        let (cpu, gpu) = (start.cpu_mc?, start.gpu_mc?);
+        let band = found.get_or_insert(ThermalBand {
+            cpu_low_mc: cpu,
+            cpu_high_mc: cpu,
+            gpu_low_mc: gpu,
+            gpu_high_mc: gpu,
+        });
+        band.cpu_low_mc = band.cpu_low_mc.min(cpu);
+        band.cpu_high_mc = band.cpu_high_mc.max(cpu);
+        band.gpu_low_mc = band.gpu_low_mc.min(gpu);
+        band.gpu_high_mc = band.gpu_high_mc.max(gpu);
+    }
+    found
+}
+
+impl ThermalBand {
+    /// Whether an attempt started within the spread of every pilot start.
+    pub fn admits(&self, context: Option<ThermalContext>) -> bool {
+        let inside = |value: Option<i32>, low: i32, high: i32| {
+            value.is_some_and(|value| {
+                value >= high.saturating_sub(MAX_START_SPREAD_MC)
+                    && value <= low.saturating_add(MAX_START_SPREAD_MC)
+            })
+        };
+        context.is_some_and(|context| {
+            inside(context.start.cpu_mc, self.cpu_low_mc, self.cpu_high_mc)
+                && inside(context.start.gpu_mc, self.gpu_low_mc, self.gpu_high_mc)
+        })
+    }
+}
+
+/// Whether every attempt started inside the band a confirmation's rule froze; without a band there is nothing to hold
+/// them to.
+pub fn admitted(
+    rule: Option<&super::pilot_rule::FrozenConfirmationRule>,
+    contexts: impl IntoIterator<Item = Option<ThermalContext>>,
+) -> bool {
+    rule.and_then(|rule| rule.thermal_band)
+        .is_none_or(|band| contexts.into_iter().all(|context| band.admits(context)))
+}
+
+impl ThermalContext {
+    /// A cool, steady attempt, for fixtures whose subject is not heat.
+    #[cfg(test)]
+    pub(crate) fn steady_fixture() -> Option<Self> {
+        let at = |cpu, gpu| ThermalReading {
+            cpu_mc: Some(cpu),
+            gpu_mc: Some(gpu),
+        };
+        Some(Self {
+            start: at(55_000, 48_000),
+            end: at(72_000, 62_000),
+            limit: ThermalReading::default(),
+        })
+    }
+}
+
 #[cfg(test)]
 #[path = "thermal_tests.rs"]
 mod tests;

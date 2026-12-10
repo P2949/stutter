@@ -29,6 +29,9 @@ pub struct FrozenConfirmationRule {
     /// frozen with the rule, before any confirming data. Absent means the average FPS.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tail_metric: bool,
+    /// The pilot's start temperatures; the confirmation must start within the same spread of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thermal_band: Option<super::thermal::ThermalBand>,
     /// SHA-256 of the rule's other fields; the confirmation study binds it.
     pub rule_sha256: String,
 }
@@ -42,9 +45,15 @@ pub enum PilotRefusal {
 
 impl FrozenConfirmationRule {
     fn digest(&self) -> String {
+        let band = self.thermal_band.map_or_else(String::new, |band| {
+            format!(
+                ":thermal:{}:{}:{}:{}",
+                band.cpu_low_mc, band.cpu_high_mc, band.gpu_low_mc, band.gpu_high_mc
+            )
+        });
         stutter_core::hash::sha256_hex(
             format!(
-                "pilot-rule-v1:{}:{}:{}:{}{}",
+                "pilot-rule-v1:{}:{}:{}:{}{}{band}",
                 self.pilot_runs,
                 self.pilot_cv_bp,
                 self.min_effect_bp,
@@ -53,6 +62,13 @@ impl FrozenConfirmationRule {
             )
             .as_bytes(),
         )
+    }
+
+    /// The same rule with the pilot's thermal band; the digest binds it.
+    pub fn with_thermal_band(mut self, band: Option<super::thermal::ThermalBand>) -> Self {
+        self.thermal_band = band;
+        self.rule_sha256 = self.digest();
+        self
     }
 
     /// The same rule, frozen on the tail metric (or not): the digest binds the choice.
@@ -100,6 +116,7 @@ pub fn freeze(pilot_fps: &[f64]) -> Result<FrozenConfirmationRule, PilotRefusal>
         min_effect_bp: min_effect,
         equivalence_margin_bp: min_effect / 2,
         tail_metric: false,
+        thermal_band: None,
         rule_sha256: String::new(),
     };
     rule.rule_sha256 = rule.digest();
@@ -135,6 +152,16 @@ pub fn rule_from_runs(
         }
     }
     chosen.ok_or("PilotArms")
+}
+
+/// A matched study's own rule: its runs' spread, on the metric and in the thermal band its pilot froze.
+pub fn matched_rule(
+    runs: &[(super::ProtonSource, f64)],
+    pilot: Option<&FrozenConfirmationRule>,
+) -> Result<FrozenConfirmationRule, &'static str> {
+    Ok(rule_from_runs(runs)?
+        .with_tail_metric(pilot.is_some_and(|rule| rule.tail_metric))
+        .with_thermal_band(pilot.and_then(|rule| rule.thermal_band)))
 }
 
 /// Select a pair only after every viable pilot arm has three usable whole-run measurements, then

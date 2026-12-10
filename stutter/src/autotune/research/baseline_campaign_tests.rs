@@ -330,7 +330,7 @@ impl AttemptHost for NativeHost {
             self.initialized = self.warms_prefix;
             return Progress::Finished {
                 evidence: AttemptEvidenceV1 {
-                    thermal: None,
+                    thermal: crate::autotune::research::thermal::ThermalContext::steady_fixture(),
                     long_session: None,
                     schema_version: 1,
                     slot_index: slot.index,
@@ -342,7 +342,7 @@ impl AttemptHost for NativeHost {
         let native = self.write_result(&slot);
         Progress::Finished {
             evidence: AttemptEvidenceV1 {
-                thermal: None,
+                thermal: crate::autotune::research::thermal::ThermalContext::steady_fixture(),
                 long_session: None,
                 schema_version: 1,
                 slot_index: slot.index,

@@ -110,3 +110,23 @@ fn the_real_limits_are_read_from_temp1_crit() {
     std::fs::write(root.path().join("hwmon2/temp1_crit"), "110000\n").unwrap();
     assert_eq!(read_limits(root.path()), reading(100_000, 110_000));
 }
+
+#[test]
+fn a_confirmation_that_drifted_from_its_pilot_is_outside_the_frozen_band() {
+    let at = |cpu: i32| {
+        let start = ThermalReading {
+            cpu_mc: Some(cpu),
+            gpu_mc: Some(55_000),
+        };
+        Some(ThermalContext {
+            start,
+            end: start,
+            limit: ThermalReading::default(),
+        })
+    };
+    let pilot = band([at(60_000), at(62_000)]).unwrap();
+    assert!(pilot.admits(at(61_000)) && pilot.admits(at(70_000)));
+    assert!(!pilot.admits(at(70_001)) && !pilot.admits(at(51_999)));
+    assert!(!pilot.admits(None));
+    assert_eq!(band([at(60_000), None]), None);
+}

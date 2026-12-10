@@ -128,6 +128,7 @@ fn good(study: &ChildStudy) -> AttemptsOutcome {
         activation: None,
         functional: None,
         tail_metric: false,
+        thermal_band: None,
         run_fps: (0..study.min_attempts)
             .map(|i| {
                 let arm = if i % 2 == 0 {

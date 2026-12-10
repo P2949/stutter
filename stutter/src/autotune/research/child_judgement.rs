@@ -95,6 +95,7 @@ pub(super) fn verify_qualification(
         runtime_matched,
         tail_metric,
         run_fps,
+        thermal_band: super::thermal::band(evidence.values().map(|item| item.thermal)),
         // The current historical receipts do not independently prove feature activation or an
         // action's objective and guardrails. Never promote those claims from a live boolean.
         comparison_valid: super::study_executor::comparison_valid(study.stage, &report.arms),

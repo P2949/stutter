@@ -468,6 +468,7 @@ impl DriverStudyAttempts {
             functional,
             tail_metric,
             run_fps,
+            thermal_band: super::thermal::band(evidence.values().map(|item| item.thermal)),
         })
     }
 }

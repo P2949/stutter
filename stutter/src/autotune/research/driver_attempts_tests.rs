@@ -148,7 +148,7 @@ impl AttemptHost for Host {
             .pop_front()
             .unwrap_or_else(|| Progress::Finished {
                 evidence: AttemptEvidenceV1 {
-                    thermal: None,
+                    thermal: crate::autotune::research::thermal::ThermalContext::steady_fixture(),
                     long_session: None,
                     schema_version: 1,
                     slot_index: self.current,

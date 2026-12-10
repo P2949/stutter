@@ -293,7 +293,10 @@ pub(super) fn rule_matches_pilot(
     let child: ResearchIntentV1 = serde_json::from_slice(&read_private(&dir, "intent.json", uid)?)?;
     let sources: Vec<_> = child.tools.iter().map(|tool| tool.source).collect();
     let recomputed = super::pilot_rule::rule_from_all_pilots(&sources, &runs)
-        .map(|rule| rule.with_tail_metric(tail))
+        .map(|rule| {
+            let band = super::thermal::band(items.values().map(|item| item.thermal));
+            rule.with_tail_metric(tail).with_thermal_band(band)
+        })
         .map_err(|code| anyhow::anyhow!("the pilot's runs do not support a rule: {code}"))?;
     anyhow::ensure!(
         recomputed == *recorded,

@@ -181,7 +181,7 @@ fn native_completions_decide_consistent_or_drifted_context() {
     let make = |slot: &AttemptSlot| {
         let tool = intent.tools.iter().find(|t| t.source == slot.arm).unwrap();
         AttemptEvidenceV1 {
-            thermal: None,
+            thermal: crate::autotune::research::thermal::ThermalContext::steady_fixture(),
             long_session: None,
             schema_version: 1,
             slot_index: slot.index,

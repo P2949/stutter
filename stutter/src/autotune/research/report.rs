@@ -604,15 +604,11 @@ fn context_state_with_treatment(
         }
     }
     // The attempts must also share a thermal context: a hot start or a throttled end is not one comparison.
-    match super::thermal::state(
-        &evidence
-            .values()
-            .map(|item| item.thermal)
-            .collect::<Vec<_>>(),
-    ) {
+    match super::thermal::state(&evidence.values().map(|i| i.thermal).collect::<Vec<_>>()) {
         super::thermal::ThermalState::Drifted => return ContextState::Drifted,
-        super::thermal::ThermalState::Unproven => unproven = true,
-        super::thermal::ThermalState::Consistent | super::thermal::ThermalState::NotRecorded => {}
+        super::thermal::ThermalState::Consistent => {}
+        // No thermal record is not a consistent one.
+        _ => unproven = true,
     }
     if unproven {
         ContextState::Unproven
@@ -683,6 +679,11 @@ pub(super) fn evidence_context_consistent(
             .filter_map(|item| item.native_completion.as_deref()),
         intent.instrumentation,
     ) {
+        return false;
+    }
+    // A confirmation starts in the temperatures its pilot ran in.
+    let rule = intent.confirmation_rule.as_ref();
+    if !super::thermal::admitted(rule, evidence.values().map(|item| item.thermal)) {
         return false;
     }
     // Long sessions carry no graphics context: they are consistent when every one played the same unit.
