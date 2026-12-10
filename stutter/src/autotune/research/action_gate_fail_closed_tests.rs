@@ -306,7 +306,7 @@ fn a_process_that_changed_during_the_capture_has_no_identity() {
     assert_eq!(steady_identity(Some(target(7, 50)), None), None);
     assert_eq!(steady_identity(None, Some(target(7, 50))), None);
     // The live state of this very process is capturable, with an identity.
-    let own = procfs_state_with_known_processes(std::process::id(), &[]).expect("own state");
+    let own = super::own_state_when_quiet();
     assert!(own.identity.is_some() && !own.tasks.is_empty());
 }
 

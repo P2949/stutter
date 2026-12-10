@@ -346,3 +346,17 @@ fn a_receipt_carries_the_worker_transaction_timeline_the_gate_saw() {
 mod fail_closed_tests;
 #[path = "action_gate_procfs_tests.rs"]
 mod procfs_tests;
+
+/// This process's own captured state. A capture refuses a tree that gains a descendant while it is read, which tests
+/// spawning children beside this one can do, so a read expected to succeed waits for a quiet one.
+fn own_state_when_quiet() -> KernelState {
+    (0..1_000)
+        .find_map(|_| {
+            let state = procfs_state_with_known_processes(std::process::id(), &[]);
+            if state.is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            state
+        })
+        .expect("own state")
+}
