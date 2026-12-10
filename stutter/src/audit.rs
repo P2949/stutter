@@ -67,9 +67,7 @@ impl AuditEvent {
 }
 
 pub fn default_audit_log_path() -> PathBuf {
-    let mut path = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
+    let mut path = crate::state_home::state_home();
     path.push(".local");
     path.push("state");
     path.push("stutter");

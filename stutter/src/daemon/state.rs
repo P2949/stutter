@@ -18,9 +18,7 @@ use crate::{
 pub const DAEMON_STATE_SCHEMA_VERSION: u32 = 1;
 
 pub fn default_daemon_state_snapshot_path() -> PathBuf {
-    let mut path = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
+    let mut path = crate::state_home::state_home();
     path.push(".local");
     path.push("state");
     path.push("stutter");

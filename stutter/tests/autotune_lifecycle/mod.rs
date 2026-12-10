@@ -354,6 +354,11 @@ impl CandidateProvider for StaticCandidateProvider {
 #[tokio::test(flavor = "current_thread")]
 async fn medium_risk_noop_candidate_is_refused_before_mutation_over_unix_socket()
 -> anyhow::Result<()> {
+    if crate::isolated_home::ran_isolated(
+        "autotune_lifecycle::medium_risk_noop_candidate_is_refused_before_mutation_over_unix_socket",
+    ) {
+        return Ok(());
+    }
     if !unix_socket_bind_supported() {
         return Ok(());
     }

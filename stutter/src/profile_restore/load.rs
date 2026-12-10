@@ -1,5 +1,5 @@
 use std::{
-    env, fs,
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -8,9 +8,7 @@ use anyhow::Context;
 use super::model::ProfileRestoreState;
 
 pub fn default_restore_path() -> PathBuf {
-    let mut base = env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
+    let mut base = crate::state_home::state_home();
     base.push(".local");
     base.push("state");
     base.push("stutter");

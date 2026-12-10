@@ -233,11 +233,20 @@ impl Round {
     }
 }
 
-/// Run `scenario` on a fresh applied round, retrying rounds the bounded scan truncated (nothing was changed on those).
+/// Run `scenario` on a fresh applied round, retrying rounds the bounded scan truncated (nothing was changed on those)
+/// until a deadline: a loaded host can truncate many in a row.
 fn on_applied_round(name: &str, scenario: impl FnOnce(Round)) {
-    let round = (0..20)
-        .find_map(|_| Round::applied(name))
-        .expect("the scan budget truncated every round");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let round = loop {
+        if let Some(round) = Round::applied(name) {
+            break round;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the scan budget truncated every round"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    };
     scenario(round);
 }
 

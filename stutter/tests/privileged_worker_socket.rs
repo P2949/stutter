@@ -1,3 +1,6 @@
+#[path = "support/isolated_home.rs"]
+mod isolated_home;
+
 use std::{
     fs,
     os::unix::net::UnixListener,
@@ -121,6 +124,9 @@ fn candidate_apply_request(candidate: CandidateAction) -> CandidateApplyRequest 
 
 #[test]
 fn worker_socket_noop_apply_is_refused_without_mutation() -> anyhow::Result<()> {
+    if isolated_home::ran_isolated("worker_socket_noop_apply_is_refused_without_mutation") {
+        return Ok(());
+    }
     if !unix_socket_bind_supported() {
         return Ok(());
     }
@@ -156,6 +162,9 @@ fn worker_socket_noop_apply_is_refused_without_mutation() -> anyhow::Result<()> 
 
 #[test]
 fn worker_connection_refused_surfaces_as_error() -> anyhow::Result<()> {
+    if isolated_home::ran_isolated("worker_connection_refused_surfaces_as_error") {
+        return Ok(());
+    }
     let temp = tempfile::tempdir()?;
     let socket = temp.path().join("missing.sock");
     let client = UnixSocketPrivilegedActionService::new(&socket);
@@ -170,6 +179,9 @@ fn worker_connection_refused_surfaces_as_error() -> anyhow::Result<()> {
 
 #[test]
 fn worker_handle_restart_recovers_connectivity() -> anyhow::Result<()> {
+    if isolated_home::ran_isolated("worker_handle_restart_recovers_connectivity") {
+        return Ok(());
+    }
     if !unix_socket_bind_supported() {
         return Ok(());
     }

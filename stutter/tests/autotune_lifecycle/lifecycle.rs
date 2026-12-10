@@ -2,6 +2,11 @@ use super::*;
 
 #[tokio::test]
 async fn apply_low_risk_fake_candidate_lifecycle_keeps_and_cleans_journal() -> anyhow::Result<()> {
+    if crate::isolated_home::ran_isolated(
+        "autotune_lifecycle::lifecycle::apply_low_risk_fake_candidate_lifecycle_keeps_and_cleans_journal",
+    ) {
+        return Ok(());
+    }
     let dir = temp_dir();
     let history_path = dir.join("autotune-history.jsonl");
     let audit_path = dir.join("audit.jsonl");
