@@ -222,6 +222,7 @@ pub(super) fn interval_record(
         mem_psi_delta_us: 0,
         mem_psi_spike: false,
         psi_read: true,
+        swapped_pages: None,
         io_psi_some: 0.0,
         io_psi_full: 0.0,
         major_faults: 0,

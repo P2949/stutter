@@ -143,7 +143,8 @@ fn vm_knob_evidence_for_policy(
     let proposed_value = policy
         .safe_values
         .iter()
-        .find(|value| value.as_str() != current_value.as_str())?
+        // Every policy here lowers its knob: never raise one that is already at or below the value.
+        .find(|value| matches!((value.parse::<u64>(), current_value.parse::<u64>()), (Ok(to), Ok(from)) if to < from))?
         .clone();
 
     let signals = &input.observation.objective_signals;
@@ -220,16 +221,11 @@ fn trigger_evidence(
     signals: &crate::autotune::objective::ObjectiveSignals,
 ) -> Option<String> {
     match trigger {
+        // A memory stall alone does not say that anything was swapped.
         VmKnobTrigger::SwapPressure => signals
             .swap_activity_events
             .filter(|value| *value > 0)
-            .map(|value| format!("swap_activity_events={value}"))
-            .or_else(|| {
-                signals
-                    .mem_stall_spike_count
-                    .filter(|value| *value > 0)
-                    .map(|value| format!("mem_stall_spike_count={value}"))
-            }),
+            .map(|value| format!("swap_activity_events={value}")),
         VmKnobTrigger::DirtyBackgroundWriteback => signals
             .dirty_writeback_events
             .filter(|value| *value > 0)

@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, time::Instant};
 
 use aya::maps::{HashMap as AyaHashMap, MapData};
-use log::info;
+use log::{info, warn};
 use stutter_core::ids::Tid;
 
 use crate::{
@@ -33,6 +33,9 @@ pub struct RefreshInternalInput<'a> {
     pub target_pid_map: &'a mut dyn BpfTaskMap,
 }
 
+/// The most exited tasks whose statistics are retained.
+const MAX_INACTIVE_TASKS: usize = 8192;
+
 pub type TaskExeInodesMap = BTreeMap<u32, (Option<u64>, Option<u64>, Option<u64>)>;
 
 #[derive(Default)]
@@ -55,7 +58,16 @@ impl BpfTaskMap for AyaHashMap<MapData, u32, u8> {
         AyaHashMap::insert(self, k, v, f).map_err(|e| anyhow::anyhow!(e))
     }
     fn remove(&mut self, k: &u32) -> anyhow::Result<()> {
-        AyaHashMap::remove(self, k).map_err(|e| anyhow::anyhow!(e))
+        // A key that is already gone is what was asked for; failing would drop the rest of the diff.
+        match AyaHashMap::remove(self, k) {
+            Err(aya::maps::MapError::KeyNotFound) => Ok(()),
+            Err(aya::maps::MapError::SyscallError(error))
+                if error.io_error.kind() == std::io::ErrorKind::NotFound =>
+            {
+                Ok(())
+            }
+            other => other.map_err(|e| anyhow::anyhow!(e)),
+        }
     }
 }
 
@@ -202,7 +214,33 @@ impl TaskTracker {
             }
         }
 
+        self.prune_inactive(MAX_INACTIVE_TASKS);
         Ok(())
+    }
+
+    /// Exited tasks are kept for the session summaries, but only the `keep` most recently removed:
+    /// a long session with process churn must not grow without limit.
+    fn prune_inactive(&mut self, keep: usize) {
+        let mut inactive: Vec<(u64, Tid)> = self
+            .stats_by_task
+            .iter()
+            .filter(|(tid, stats)| !stats.active && !self.active_targets.contains_key(*tid))
+            .map(|(tid, stats)| (stats.removed_ms.unwrap_or(0), *tid))
+            .collect();
+        let Some(excess) = inactive
+            .len()
+            .checked_sub(keep)
+            .filter(|excess| *excess > 0)
+        else {
+            return;
+        };
+        inactive.sort_unstable();
+        for (_, tid) in inactive.into_iter().take(excess) {
+            self.stats_by_task.remove(&tid);
+            self.known_targets.remove(&tid);
+            self.task_exe_inodes.remove(&tid.as_u32());
+        }
+        warn!("dropped the oldest exited tasks from the session: count={excess} kept={keep}");
     }
 
     pub fn handle_replacements(
@@ -498,5 +536,26 @@ mod tests {
 
         // 6. assert stats_by_task[7].comm == "new"
         assert_eq!(tracker.stats_by_task.get(&tid).unwrap().comm, "new");
+    }
+}
+
+#[cfg(test)]
+mod retention_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_most_recently_exited_tasks_are_retained() {
+        let mut tracker = TaskTracker::default();
+        for tid in 1..=5_u32 {
+            let mut stats = metrics::TaskStats::new(tid, "t".to_owned(), 0);
+            stats.active = tid == 5;
+            stats.removed_ms = (tid != 5).then_some(u64::from(tid));
+            tracker.stats_by_task.insert(tid.into(), stats);
+        }
+
+        tracker.prune_inactive(2);
+
+        let kept: Vec<u32> = tracker.stats_by_task.keys().map(|t| t.as_u32()).collect();
+        assert_eq!(kept, vec![3, 4, 5]);
     }
 }

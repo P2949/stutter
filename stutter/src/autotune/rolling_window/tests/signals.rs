@@ -201,3 +201,31 @@ fn frames_are_direct_only_when_their_stream_is_verified_and_lossless() {
         ObjectiveSignalQuality::Direct
     );
 }
+
+#[test]
+fn unread_pressure_is_unknown_and_major_faults_are_not_swap() {
+    let mut window = RollingWindow::new(Duration::from_secs(30));
+    let mut record = interval(1_000, 10);
+    record.psi_read = false;
+    record.swapped_pages = None;
+    record.major_faults = 500;
+    window.push_interval(record);
+
+    let signals = window.objective_signals();
+
+    assert_eq!(signals.memory_pressure_some_avg10_percent, None);
+    assert_eq!(signals.swap_activity_events, None);
+}
+
+#[test]
+fn swap_traffic_repeated_on_each_task_record_is_counted_once() {
+    let mut window = RollingWindow::new(Duration::from_secs(30));
+    for task in [1, 2] {
+        let mut record = interval(1_000, 10);
+        record.task = task;
+        record.swapped_pages = Some(7);
+        window.push_interval(record);
+    }
+
+    assert_eq!(window.objective_signals().swap_activity_events, Some(7));
+}

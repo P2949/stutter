@@ -9,6 +9,7 @@ use crate::{
         protection::mutation_allowed_for_pid,
         providers::{CandidateProposal, CandidateProvider, CandidateProviderInput},
         situation::SituationKind,
+        situation_model::MIN_OVERLAP_EVENTS,
         target_selection::{
             TargetSelectionMode, TaskTargetSelector, mutable_task_targets_for_observation_with_mode,
         },
@@ -33,6 +34,15 @@ impl CandidateProvider for IoPrioProvider {
                 | SituationKind::BrowserIoPressure
                 | SituationKind::CompileLinkerPressure
         ) {
+            return Vec::new();
+        }
+        // The action asserts strong block I/O evidence, so require it to have been measured.
+        if input
+            .observation
+            .objective_signals
+            .block_io_overlap_count
+            .is_none_or(|count| count < MIN_OVERLAP_EVENTS)
+        {
             return Vec::new();
         }
         let Some(root_pid) = input.observation.target_root_pid else {

@@ -1,3 +1,6 @@
+/// Decodes `sched_switch.prev_state` as the tracepoint reports it (`__trace_sched_switch_state`): the
+/// reporting bits, with `TASK_REPORT_MAX` (0x100) standing for preemption. These are not the
+/// kernel's internal `__state` values.
 pub fn classify_switch_prev_state(state: i64) -> &'static str {
     if state == 0 {
         return "running";
@@ -24,17 +27,9 @@ pub fn classify_switch_prev_state(state: i64) -> &'static str {
     } else if unsigned & 0x0040 != 0 {
         "parked"
     } else if unsigned & 0x0080 != 0 {
-        "dead"
+        "idle"
     } else if unsigned & 0x0100 != 0 {
-        "wakekill"
-    } else if unsigned & 0x0200 != 0 {
-        "waking"
-    } else if unsigned & 0x0400 != 0 {
-        "no_load"
-    } else if unsigned & 0x0800 != 0 {
-        "new"
-    } else if unsigned & 0x1000 != 0 {
-        "rtlock_wait"
+        "preempted"
     } else {
         "unknown"
     }
@@ -58,6 +53,12 @@ mod tests {
     #[test]
     fn classifies_preempted_state() {
         assert_eq!(classify_switch_prev_state(-1), "preempted");
+    }
+
+    #[test]
+    fn classifies_the_reported_idle_and_preempted_bits() {
+        assert_eq!(classify_switch_prev_state(0x80), "idle");
+        assert_eq!(classify_switch_prev_state(0x100), "preempted");
     }
 
     #[test]

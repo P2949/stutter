@@ -12,6 +12,8 @@ fn interval(elapsed_ms: u64, samples: u64) -> IntervalRecord {
     IntervalRecord {
         elapsed_ms,
         samples,
+        psi_read: true,
+        swapped_pages: Some(0),
         ..Default::default()
     }
 }

@@ -100,25 +100,26 @@ pub(crate) fn compute_objective_signals(
         ObjectiveSignalQuality::Missing
     };
 
-    let memory_pressure_some_avg10_percent = (!window.intervals().is_empty()).then(|| {
-        let total = window
-            .intervals()
-            .iter()
+    // Only intervals whose pressure file was read say anything about memory.
+    let pressure_read = || window.intervals().iter().filter(|record| record.psi_read);
+    let pressure_intervals = pressure_read().count();
+    let memory_pressure_some_avg10_percent = (pressure_intervals > 0).then(|| {
+        let total = pressure_read()
             .map(|record| record.mem_psi_some.max(0.0))
             .sum::<f64>();
-        (total / window.intervals().len() as f64) as f32
+        (total / pressure_intervals as f64) as f32
     });
-    let swap_activity_events = (!window.intervals().is_empty()).then(|| {
-        window
-            .intervals()
-            .iter()
-            .map(|record| record.major_faults)
-            .fold(0_u64, u64::saturating_add)
-    });
-    let mem_stall_spike_count = (!window.intervals().is_empty()).then(|| {
-        window
-            .intervals()
-            .iter()
+    // Swap traffic is system-wide and repeated on each task's record: count it once per interval.
+    // Major faults are not used; most of them are ordinary file reads.
+    let swapped = window
+        .intervals()
+        .iter()
+        .filter_map(|record| Some((record.elapsed_ms, record.swapped_pages?)))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let swap_activity_events =
+        (!swapped.is_empty()).then(|| swapped.values().copied().fold(0_u64, u64::saturating_add));
+    let mem_stall_spike_count = (pressure_intervals > 0).then(|| {
+        pressure_read()
             .map(|record| u64::from(record.mem_psi_spike))
             .fold(0_u64, u64::saturating_add)
     });
@@ -172,7 +173,7 @@ pub(crate) fn compute_objective_signals(
             ObjectiveSignalQuality::Missing
         },
         swap_activity: if swap_activity_events.is_some() {
-            ObjectiveSignalQuality::Approximate
+            ObjectiveSignalQuality::Direct
         } else {
             ObjectiveSignalQuality::Missing
         },

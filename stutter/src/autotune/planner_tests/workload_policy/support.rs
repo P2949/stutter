@@ -153,6 +153,14 @@ pub(super) fn build_fixture_observation(case: &PlannerGoldenCase) -> AutotuneObs
     observation.focus_confidence = 0.95;
     observation.situation.primary = situation;
     observation.situation.confidence = 0.95;
+    if matches!(
+        situation,
+        SituationKind::IoPressure
+            | SituationKind::BrowserIoPressure
+            | SituationKind::CompileLinkerPressure
+    ) {
+        observation.objective_signals.block_io_overlap_count = Some(8);
+    }
     if let Some(activity_level) = case.activity_level {
         observation.activity_level = activity_level;
     }

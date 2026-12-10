@@ -12,6 +12,12 @@ pub struct PsiSnapshot {
     pub io_some_total_us: u64,
     pub io_full_avg10: f64,
     pub io_full_total_us: u64,
+    /// The memory pressure file was read; without it the memory values are unknown, not zero.
+    #[serde(default)]
+    pub mem_read: bool,
+    /// Pages swapped in and out since boot, `None` when /proc/vmstat could not be read.
+    #[serde(default)]
+    pub swapped_pages_total: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, PartialEq)]
@@ -21,6 +27,8 @@ pub struct PsiDelta {
     pub cpu_stall_delta_us: Option<u64>,
     pub io_stall_delta_us: Option<u64>,
     pub mem_stall_spike: bool,
+    #[serde(default)]
+    pub swapped_pages_delta: Option<u64>,
 }
 
 pub const MEM_STALL_SPIKE_THRESHOLD_US: u64 = 100_000;
@@ -56,7 +64,10 @@ impl PsiReader {
             snapshot.cpu_some_total_us = some.total;
         }
 
+        snapshot.swapped_pages_total = self.read_swapped_pages();
+
         if let Ok(mem) = self.read_file("pressure/memory") {
+            snapshot.mem_read = mem.contains_key("some");
             if let Some(some) = mem.get("some") {
                 snapshot.mem_some_avg10 = some.avg10;
                 snapshot.mem_some_total_us = some.total;
@@ -101,6 +112,14 @@ impl PsiReader {
         });
         let mem_stall_spike = mem_stall_delta_us.unwrap_or(0) > MEM_STALL_SPIKE_THRESHOLD_US;
 
+        let swapped_pages_delta = previous.and_then(|prev| {
+            Some(
+                snapshot
+                    .swapped_pages_total?
+                    .saturating_sub(prev.swapped_pages_total?),
+            )
+        });
+
         self.prev_snapshot = Some(snapshot.clone());
 
         Ok(PsiDelta {
@@ -109,7 +128,19 @@ impl PsiReader {
             cpu_stall_delta_us,
             io_stall_delta_us,
             mem_stall_spike,
+            swapped_pages_delta,
         })
+    }
+
+    fn read_swapped_pages(&self) -> Option<u64> {
+        let content = fs::read_to_string(self.proc_root.join("vmstat")).ok()?;
+        let counter = |name: &str| {
+            content.lines().find_map(|line| {
+                let (key, value) = line.split_once(' ')?;
+                (key == name).then(|| value.trim().parse::<u64>().ok())?
+            })
+        };
+        Some(counter("pswpin")?.saturating_add(counter("pswpout")?))
     }
 
     fn read_file(&self, rel_path: &str) -> anyhow::Result<HashMap<String, PsiLine>> {
@@ -222,9 +253,13 @@ mod tests {
         )
         .unwrap();
 
+        fs::write(dir.join("vmstat"), "pswpin 5\npswpout 7\n").unwrap();
         let mut reader = PsiReader::with_root(dir.clone());
         let first = reader.read_with_delta().unwrap();
         assert_eq!(first.mem_stall_delta_us, None);
+        assert!(first.snapshot.mem_read);
+        assert_eq!(first.swapped_pages_delta, None);
+        fs::write(dir.join("vmstat"), "pswpin 6\npswpout 9\n").unwrap();
         assert!(!first.mem_stall_spike);
 
         fs::write(
@@ -236,6 +271,9 @@ mod tests {
         let second = reader.read_with_delta().unwrap();
         assert_eq!(second.mem_stall_delta_us, Some(150_001));
         assert!(second.mem_stall_spike);
+        assert_eq!(second.swapped_pages_delta, Some(3));
+        fs::remove_file(pressure_dir.join("memory")).unwrap();
+        assert!(!reader.read_with_delta().unwrap().snapshot.mem_read);
 
         fs::remove_dir_all(dir).ok();
     }
