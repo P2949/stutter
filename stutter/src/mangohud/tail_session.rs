@@ -26,7 +26,7 @@ pub struct TailConfig {
     pub create_deadline: Duration,
     /// Longest accepted line; a longer one is discarded to its newline and counted.
     pub max_line_bytes: usize,
-    /// Most bytes read from the file by one poll.
+    /// Most bytes read from the file by one poll, across all its reads.
     pub max_read_bytes: usize,
     /// Non-matching lines tolerated before a recognized header must have appeared.
     pub max_header_lines: usize,
@@ -211,22 +211,25 @@ impl MangoHudTailSession {
             return self.state;
         }
         let mut produced = 0;
+        // One poll reads at most this much, however long the backlog is.
+        let mut budget = self.config.max_read_bytes;
         loop {
             if let Err(failure) = self.consume_lines(room, &mut produced, out) {
                 self.state = TailState::Failed(failure);
                 return self.state;
             }
-            if produced >= room {
+            if produced >= room || budget == 0 {
                 break;
             }
             let Some(open) = self.open.as_mut() else {
                 break;
             };
-            let mut chunk = vec![0u8; self.config.max_read_bytes.min(8192)];
+            let mut chunk = vec![0u8; budget.min(8192)];
             match open.file.read(&mut chunk) {
                 Ok(0) => break,
                 Ok(read) => {
                     open.offset += read as u64;
+                    budget -= read;
                     self.pending.extend_from_slice(&chunk[..read]);
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,

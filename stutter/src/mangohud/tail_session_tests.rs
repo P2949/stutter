@@ -170,3 +170,30 @@ fn a_symlinked_log_is_refused_and_a_headerless_log_fails() {
         TailState::Failed(TailFailure::NoHeader)
     );
 }
+
+#[test]
+fn a_huge_malformed_backlog_is_read_a_bounded_amount_per_poll_and_counted() {
+    let dir = dir("backlog");
+    let mut log = HEADER.as_bytes().to_vec();
+    while log.len() < 10 * 1024 * 1024 {
+        log.extend_from_slice(b"not,a,frame\n");
+    }
+    log.extend_from_slice(row(1).as_bytes());
+    fs::write(dir.join("log.csv"), &log).unwrap();
+    let config = TailConfig::default();
+    let (mut session, now) = session(&dir, config);
+    let mut out = Vec::new();
+    session.poll(now, usize::MAX, &mut out);
+    let read = session.open.as_ref().unwrap().offset;
+    assert!(read <= config.max_read_bytes as u64, "{read}");
+    assert!(session.counters().rejected_lines > 0);
+    // Later polls reach the valid row behind the malformed ones, none of it lost uncounted.
+    for _ in 0..(log.len() / config.max_read_bytes + 1) {
+        session.poll(now, usize::MAX, &mut out);
+    }
+    assert_eq!(out.len(), 1);
+    assert_eq!(
+        session.counters().rejected_lines as usize,
+        (log.len() - HEADER.len() - row(1).len()).div_ceil(12)
+    );
+}

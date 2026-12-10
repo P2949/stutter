@@ -1,5 +1,3 @@
-use std::io::BufRead;
-
 #[cfg(test)]
 use super::schema::schema_from_headers;
 use super::{
@@ -17,7 +15,7 @@ pub fn read_frame_events(
     recorder_start_monotonic_ns: Option<u64>,
 ) -> anyhow::Result<Vec<FrameEvent>> {
     let layout = detect_layout(path)?;
-    let mut file = fs::File::open(path)
+    let mut file = super::guarded::open_log(path)
         .with_context(|| format!("failed to read MangoHud log {}", path.display()))?;
 
     let seek_offset = ignore_offset.max(layout.data_start_offset);
@@ -37,8 +35,19 @@ pub fn read_frame_events(
         file.seek(SeekFrom::Start(layout.data_start_offset))?;
     }
 
-    let reader = std::io::BufReader::new(file);
-    let mut lines = reader.lines();
+    let mut reader = std::io::BufReader::new(file);
+    let mut lines = std::iter::from_fn(move || {
+        let mut line = String::new();
+        match super::guarded::read_bounded_line(&mut reader, &mut line) {
+            Ok(0) => None,
+            Ok(_) => {
+                let kept = line.trim_end_matches(['\n', '\r']).len();
+                line.truncate(kept);
+                Some(Ok(line))
+            }
+            Err(error) => Some(Err(error)),
+        }
+    });
     if skip_first_line {
         let _ = lines.next();
     }
@@ -161,6 +170,7 @@ impl MangoHudLiveParser {
         }
     }
 
+    #[cfg(test)]
     pub fn parse_line(&mut self, line: &str) -> Option<FrameEvent> {
         match self.parse_line_checked(line) {
             LineOutcome::Frame(event) => Some(event),

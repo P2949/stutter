@@ -3,6 +3,7 @@ use std::{fs, path::Path, time::Duration};
 use anyhow::Context;
 
 mod alignment;
+mod guarded;
 mod parser;
 mod plausibility;
 mod population;

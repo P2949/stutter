@@ -1,8 +1,9 @@
-use std::io::{BufRead, Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 
 use tokio::time::sleep;
 
 use super::{
+    guarded::{open_log, read_bounded_line},
     parser::parse_frame_line,
     plausibility::MangoHudFramePlausibilityFilter,
     schema::{MangoHudCsvLayout, try_detect_layout},
@@ -30,7 +31,7 @@ pub async fn poll_alignment(
     let mut layout_cache: Option<MangoHudCsvLayout> = None;
 
     loop {
-        let mut file = match fs::File::open(path) {
+        let mut file = match open_log(path) {
             Ok(file) => file,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 sleep(poll_interval).await;
@@ -84,18 +85,18 @@ fn read_first_plausible_alignment(
     let mut line = String::new();
 
     if read_offset > 0 {
-        let mut f2 = fs::File::open(path)?;
+        let mut f2 = open_log(path)?;
         f2.seek(SeekFrom::Start(read_offset - 1))?;
         let mut b = [0u8; 1];
         if f2.read_exact(&mut b).is_ok() && b[0] != b'\n' {
-            reader.read_line(&mut line)?;
+            read_bounded_line(&mut reader, &mut line)?;
         }
     }
 
     let mut plausibility_filter = MangoHudFramePlausibilityFilter::default();
     loop {
         line.clear();
-        if reader.read_line(&mut line)? == 0 {
+        if read_bounded_line(&mut reader, &mut line)? == 0 {
             return Ok(None);
         }
 

@@ -51,8 +51,9 @@ pub(super) fn detect_layout(path: &Path) -> anyhow::Result<MangoHudCsvLayout> {
 }
 
 pub(super) fn try_detect_layout(path: &Path) -> std::io::Result<Option<MangoHudCsvLayout>> {
-    let file = fs::File::open(path)?;
-    detect_layout_from_reader(std::io::BufReader::new(file))
+    let file = super::guarded::open_log(path)?;
+    let header = std::io::Read::take(file, super::guarded::MAX_HEADER_BYTES);
+    detect_layout_from_reader(std::io::BufReader::new(header))
 }
 
 pub(super) fn detect_layout_from_reader<R: BufRead>(
