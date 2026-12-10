@@ -132,6 +132,7 @@ fn candidate_for(token: &RollbackToken) -> anyhow::Result<CandidateAction> {
                 .collect();
             Ok(CandidateAction::CpuPower {
                 plan: CpuPowerActionPlan {
+                    policies: Vec::new(),
                     name: "startup-recovery-cpu-power".to_owned(),
                     action: CpuPowerAction {
                         sysfs_root: std::path::PathBuf::from("/sys"),

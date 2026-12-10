@@ -373,9 +373,11 @@ mod tests {
         let CandidateAction::CpuPower { plan } = &mut candidate else {
             panic!("expected CPU power candidate");
         };
+        plan.policies = vec!["policy9".to_owned()];
+        // Words in the evidence do not decide what the action writes.
         plan.evidence.push(CandidateEvidence::new(
             "cpu_power_structured",
-            "policy=policy9 related_cpus=[0]",
+            "policy=policy0 related_cpus=[0]",
             1.0,
         ));
 

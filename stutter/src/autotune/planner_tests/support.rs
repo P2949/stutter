@@ -376,6 +376,7 @@ pub(crate) fn irq_affinity_candidate_with_risk(
 pub(crate) fn cpu_power_candidate(name: &str) -> CandidateAction {
     CandidateAction::CpuPower {
         plan: CpuPowerActionPlan {
+            policies: Vec::new(),
             name: name.to_owned(),
             action: CpuPowerAction {
                 sysfs_root: std::path::PathBuf::from("/sys"),
@@ -392,6 +393,7 @@ pub(crate) fn cpu_power_candidate(name: &str) -> CandidateAction {
 pub(crate) fn gpu_power_candidate(name: &str) -> CandidateAction {
     CandidateAction::GpuPower {
         plan: crate::autotune::planning::executable_plan::GpuPowerActionPlan {
+            pci_id: None,
             name: name.to_owned(),
             action: GpuPowerAction {
                 sysfs_root: std::path::PathBuf::from("/sys"),

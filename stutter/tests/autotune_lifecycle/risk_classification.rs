@@ -39,6 +39,7 @@ fn irq_affinity_gpu_device_is_medium_risk_not_manual_only() {
 fn gpu_power_profile_switch_only_is_medium_risk() {
     let candidate = CandidateAction::GpuPower {
         plan: GpuPowerActionPlan {
+            pci_id: None,
             name: "gpu-profile-medium".to_owned(),
             action: GpuPowerAction {
                 sysfs_root: PathBuf::from("/sys"),

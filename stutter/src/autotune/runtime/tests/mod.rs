@@ -96,7 +96,11 @@ fn high_quality_game_observation_with_focus_confidence(
         },
         data_quality: OnlineDataQuality::High,
         primary_situation: SituationKind::GameCpuSchedulerPressure,
-        situation: Default::default(),
+        situation: crate::autotune::situation::SituationClassification {
+            primary: SituationKind::GameCpuSchedulerPressure,
+            confidence: focus_confidence,
+            ..Default::default()
+        },
         focus_kind: Some(FocusGroupKind::Game),
         focus_confidence,
         focus_roots: vec![1234],

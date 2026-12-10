@@ -82,6 +82,7 @@ impl CandidateProvider for CpuPowerProvider {
                     structured_evidence.policy
                 ),
                 action,
+                policies: vec![structured_evidence.policy.clone()],
                 evidence: vec![CandidateEvidence::new(
                     "cpu_power_structured",
                     format!(

@@ -8,7 +8,7 @@ use crate::{
         autonomous_support::{AutonomousGateInput, autonomous_apply_gate},
         candidate_memory::CandidateContextHashInput,
         planning::{
-            candidate::{CandidateAction, CandidateEvidence},
+            candidate::CandidateAction,
             denial::{CandidateDenyReason, normalize_evaluation_denials},
             dry_run::CandidateDryRunner,
             model::{CandidateEvaluation, CandidateEvaluationDraft},
@@ -46,8 +46,12 @@ pub(crate) fn evaluate_proposal_static(
     let mut descriptor = proposal.candidate.descriptor();
     descriptor.confidence = Some(proposal.confidence);
 
+    // Providers refuse only for want of a usable task snapshot.
     let mut deny_reasons = Vec::new();
     let mut deny_messages = proposal.deny_reasons.clone();
+    if !deny_messages.is_empty() {
+        deny_reasons.push(CandidateDenyReason::TargetSnapshotMissing);
+    }
 
     if input.observation.activity_level == ActivityLevel::Idle
         && !matches!(
@@ -103,11 +107,24 @@ pub(crate) fn evaluate_proposal_static(
         deny_messages.push(rejection.to_string());
     }
 
-    if input.observation.focus_confidence < input.daemon_policy.min_confidence {
+    if !input.observation.focus_confidence.is_finite()
+        || input.observation.focus_confidence < input.daemon_policy.min_confidence
+    {
         deny_reasons.push(CandidateDenyReason::FocusLowConfidence);
         deny_messages.push(format!(
             "focus confidence {:.3} below policy minimum {:.3}",
             input.observation.focus_confidence, input.daemon_policy.min_confidence
+        ));
+    }
+
+    let situation_confidence = input.observation.situation.confidence;
+    if !situation_confidence.is_finite()
+        || situation_confidence < input.daemon_policy.min_confidence
+    {
+        deny_reasons.push(CandidateDenyReason::SituationLowConfidence);
+        deny_messages.push(format!(
+            "situation confidence {situation_confidence:.3} below policy minimum {:.3}",
+            input.daemon_policy.min_confidence
         ));
     }
 
@@ -539,38 +556,33 @@ fn system_wide_allowlist_denial(
 
     let resource_denial = match candidate {
         CandidateAction::CpuPower { plan } => {
-            let policies = evidence_token_values(&plan.evidence, "policy=");
-            if policies.is_empty() {
+            if plan.policies.is_empty() {
                 return Some(
                     "CPU power policy target is not identified or allowlisted by daemon policy"
                         .to_owned(),
                 );
             }
 
-            policies
-                .into_iter()
-                .find(|target| !allowlist.cpu_policies.contains(target))
+            plan.policies
+                .iter()
+                .find(|target| !allowlist.cpu_policies.contains(*target))
                 .map(|target| {
                     format!("CPU power policy {target} is not allowlisted by daemon policy")
                 })
         }
         CandidateAction::GpuPower { plan } => {
-            let pci_id = evidence_token_values(&plan.evidence, "pci_id=")
-                .into_iter()
-                .next();
+            let pci_id = plan.pci_id.as_deref();
 
-            (!allowlist.allows_gpu(&plan.action.drm_card, pci_id.as_deref())).then(
-                || match pci_id {
-                    Some(pci_id) => format!(
-                        "GPU target {} ({pci_id}) is not allowlisted by daemon policy",
-                        plan.action.drm_card
-                    ),
-                    None => format!(
-                        "GPU target {} is not allowlisted by daemon policy",
-                        plan.action.drm_card
-                    ),
-                },
-            )
+            (!allowlist.allows_gpu(&plan.action.drm_card, pci_id)).then(|| match pci_id {
+                Some(pci_id) => format!(
+                    "GPU target {} ({pci_id}) is not allowlisted by daemon policy",
+                    plan.action.drm_card
+                ),
+                None => format!(
+                    "GPU target {} is not allowlisted by daemon policy",
+                    plan.action.drm_card
+                ),
+            })
         }
         CandidateAction::IrqAffinity { plan } => {
             (!allowlist.allows_irq_device(&plan.action.device_hint)).then(|| {
@@ -604,30 +616,4 @@ fn system_wide_allowlist_denial(
             )
         })
     })
-}
-
-fn evidence_token_values(evidence: &[CandidateEvidence], prefix: &str) -> Vec<String> {
-    evidence
-        .iter()
-        .flat_map(|entry| entry.value.split_whitespace())
-        .filter_map(|token| token.strip_prefix(prefix))
-        .filter_map(normalize_evidence_token_value)
-        .collect()
-}
-
-fn normalize_evidence_token_value(value: &str) -> Option<String> {
-    let mut value = value.trim().trim_end_matches(',');
-    if value == "None" {
-        return None;
-    }
-
-    if let Some(inner) = value
-        .strip_prefix("Some(")
-        .and_then(|value| value.strip_suffix(')'))
-    {
-        value = inner;
-    }
-
-    let value = value.trim_matches('"');
-    (!value.is_empty()).then(|| value.to_owned())
 }

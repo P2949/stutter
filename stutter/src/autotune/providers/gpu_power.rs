@@ -58,6 +58,7 @@ impl CandidateProvider for GpuPowerProvider {
                     power_dpm_force_performance_level: None,
                     pp_power_profile_mode: Some("3D_FULL_SCREEN".to_owned()),
                 },
+                pci_id: structured_evidence.pci_id.clone(),
                 evidence: vec![CandidateEvidence::new(
                     "gpu_power_structured",
                     format!(

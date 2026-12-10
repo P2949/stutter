@@ -169,6 +169,9 @@ pub struct IrqAffinityActionPlan {
 pub struct CpuPowerActionPlan {
     pub name: String,
     pub action: CpuPowerAction,
+    /// The cpufreq policies the action writes, as the allowlist names them.
+    #[serde(default)]
+    pub policies: Vec<String>,
     pub evidence: Vec<CandidateEvidence>,
     pub objective: ObjectiveKind,
 }
@@ -177,6 +180,8 @@ pub struct CpuPowerActionPlan {
 pub struct GpuPowerActionPlan {
     pub name: String,
     pub action: GpuPowerAction,
+    #[serde(default)]
+    pub pci_id: Option<String>,
     pub evidence: Vec<CandidateEvidence>,
     pub objective: ObjectiveKind,
 }

@@ -83,6 +83,7 @@ pub fn verify_cpu_power_lifecycle(
             };
             let candidate = CandidateAction::CpuPower {
                 plan: CpuPowerActionPlan {
+                    policies: Vec::new(),
                     name: "acceptance-cpu-power".to_owned(),
                     action,
                     evidence: Vec::new(),

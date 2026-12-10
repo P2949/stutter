@@ -318,6 +318,7 @@ impl AcceptanceTarget {
             ),
             AcceptanceMutation::CpuPowerEpp => CandidateAction::CpuPower {
                 plan: CpuPowerActionPlan {
+                    policies: Vec::new(),
                     name: self.mutation.candidate_name().to_owned(),
                     action: self.epp_action(tree_pid)?,
                     evidence: vec![CandidateEvidence::new(

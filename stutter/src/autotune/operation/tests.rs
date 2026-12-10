@@ -20,6 +20,7 @@ use crate::{
 fn cpu(governor: Option<&str>, epp: Option<&str>) -> CandidateAction {
     CandidateAction::CpuPower {
         plan: CpuPowerActionPlan {
+            policies: Vec::new(),
             name: "cpu".to_owned(),
             action: CpuPowerAction {
                 sysfs_root: PathBuf::from("/sys"),
@@ -36,6 +37,7 @@ fn cpu(governor: Option<&str>, epp: Option<&str>) -> CandidateAction {
 fn gpu(level: Option<&str>, profile: Option<&str>) -> CandidateAction {
     CandidateAction::GpuPower {
         plan: GpuPowerActionPlan {
+            pci_id: None,
             name: "gpu".to_owned(),
             action: GpuPowerAction {
                 sysfs_root: PathBuf::from("/sys"),
