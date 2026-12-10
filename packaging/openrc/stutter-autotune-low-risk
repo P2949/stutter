@@ -52,7 +52,7 @@ start() {
 	default_start
 }
 
-stop_pre() {
+stop_post() {
 	ebegin "Restoring active stutter daemon actions"
 	"${command}" daemon emergency-restore
 	eend $?

@@ -9,7 +9,7 @@ Type=simple
 EnvironmentFile=-/etc/stutter/agent.env
 Environment=HOME=/var/lib/stutter
 ExecStart=/usr/bin/stutter agent --unix-socket /run/stutter/agent.sock
-ExecStop=/usr/bin/stutter daemon emergency-restore
+ExecStopPost=/usr/bin/stutter daemon emergency-restore
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=30s

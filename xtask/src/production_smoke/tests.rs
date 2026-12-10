@@ -281,7 +281,9 @@ mod matrix_helpers {
 mod cooldown_and_policy_activity {
     use std::time::Duration;
 
-    use super::super::matrix::{ACTION_COOLDOWN_SECONDS, cooldown_remaining, is_state_changing};
+    use super::super::matrix::{
+        ACTION_COOLDOWN_SECONDS, cooldown_deadline, is_state_changing, remaining_until,
+    };
 
     const SECOND: u128 = 1_000_000_000;
 
@@ -302,21 +304,47 @@ mod cooldown_and_policy_activity {
     }
 
     #[test]
-    fn the_remaining_cooldown_counts_down_from_the_last_application_and_never_goes_negative() {
-        let applied = 1_000 * SECOND;
-        assert_eq!(cooldown_remaining(None, applied), Duration::ZERO);
+    fn the_remaining_cooldown_runs_to_the_latest_deadline_any_controller_state_holds() {
+        let root =
+            std::env::temp_dir().join(format!("stutter-smoke-cooldown-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let history = root.join("history.jsonl");
+        assert_eq!(cooldown_deadline(&history).unwrap(), None);
+        let applied = |at: u128| {
+            format!("{{\"unix_nanos\":{at},\"decision\":{{\"decision\":\"candidate_applied\"}}}}\n")
+        };
+        // A rotated generation still counts, and a line still being written does not damage the current one.
+        std::fs::write(root.join("history.jsonl.1"), applied(1_000 * SECOND)).unwrap();
+        std::fs::write(
+            &history,
+            "{\"decision\":{\"decision\":\"observed\"}}\n{\"unix_nan",
+        )
+        .unwrap();
+        let from_application = 1_000 * SECOND + u128::from(ACTION_COOLDOWN_SECONDS) * SECOND;
+        assert_eq!(cooldown_deadline(&history).unwrap(), Some(from_application));
+        std::fs::write(
+            root.join("candidate-memory.json"),
+            format!(
+                "{{\"entries\":[{{\"cooldown_until_unix_nanos\":{}}}]}}",
+                5_000 * SECOND
+            ),
+        )
+        .unwrap();
+        assert_eq!(cooldown_deadline(&history).unwrap(), Some(5_000 * SECOND));
         assert_eq!(
-            cooldown_remaining(Some(applied), applied),
-            Duration::from_secs(ACTION_COOLDOWN_SECONDS)
+            remaining_until(Some(5_000 * SECOND), 4_900 * SECOND),
+            Duration::from_secs(100)
         );
-        assert_eq!(
-            cooldown_remaining(Some(applied), applied + 100 * SECOND),
-            Duration::from_secs(ACTION_COOLDOWN_SECONDS - 100)
-        );
-        assert_eq!(
-            cooldown_remaining(Some(applied), applied + 301 * SECOND),
-            Duration::ZERO
-        );
+        assert_eq!(remaining_until(Some(SECOND), 2 * SECOND), Duration::ZERO);
+        assert_eq!(remaining_until(None, SECOND), Duration::ZERO);
+        // Damaged state is never read as no cooldown.
+        std::fs::write(root.join("daemon_state.json"), "{").unwrap();
+        assert!(cooldown_deadline(&history).is_err());
+        std::fs::remove_file(root.join("daemon_state.json")).unwrap();
+        std::fs::write(&history, "garbage\n").unwrap();
+        assert!(cooldown_deadline(&history).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
 

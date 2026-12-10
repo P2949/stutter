@@ -25,7 +25,7 @@ start_pre() {
 	checkpath --directory --mode 0755 /run/stutter
 }
 
-stop_pre() {
+stop_post() {
 	ebegin "Restoring active stutter daemon actions"
 	"${command}" daemon emergency-restore
 	eend $?

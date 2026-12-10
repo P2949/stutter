@@ -250,8 +250,7 @@ fn run_inner(root: &Path, args: &SmokeArgs) -> anyhow::Result<()> {
     // Events that must leave the service clean. Every applied case starts the product's 300 second cooldown on the
     // action; one left by an earlier run is waited out before the first case too (Audit 37 section 2), and the session
     // must still have time for the cases after any wait.
-    matrix::wait_out_cooldown(&history);
-    matrix::ensure_session_time(started, args.resolve_seconds)?;
+    matrix::wait_out_cooldown(&history, started, args.resolve_seconds)?;
     isolation::ensure_quiet("after waiting out the product's cooldown")?;
     checks.extend(matrix::exit_while_applied(
         &args.out,
@@ -260,7 +259,7 @@ fn run_inner(root: &Path, args: &SmokeArgs) -> anyhow::Result<()> {
         args.resolve_seconds,
     ));
     checks.push(matrix::lifecycle(&user, &controller, &worker));
-    matrix::wait_out_cooldown(&history);
+    matrix::wait_out_cooldown(&history, started, args.resolve_seconds)?;
     checks.extend(matrix::controller_killed_while_applied(
         &args.out,
         &user,
@@ -268,7 +267,7 @@ fn run_inner(root: &Path, args: &SmokeArgs) -> anyhow::Result<()> {
         &history,
         args.resolve_seconds,
     ));
-    matrix::wait_out_cooldown(&history);
+    matrix::wait_out_cooldown(&history, started, args.resolve_seconds)?;
 
     // A real workload: discovered, a prepared mutation applied through the worker, and settled.
     let mut cursor = Cursor::at_end(&history);

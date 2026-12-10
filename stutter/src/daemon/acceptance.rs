@@ -64,7 +64,7 @@ pub fn run_fake_daemon_acceptance_suite() -> DaemonAcceptanceReport {
     let low_risk_service_has_restore_hook = low_risk_service_unit
         .contains("daemon emergency-restore")
         && !low_risk_service_unit.contains("autotune restore");
-    let low_risk_service_stops_cleanly = low_risk_service_unit.contains("ExecStop=")
+    let low_risk_service_stops_cleanly = low_risk_service_unit.contains("ExecStopPost=")
         && low_risk_service_unit.contains("Restart=on-failure");
     let observe_soak = run_fake_daemon_soak(&DaemonSoakConfig {
         profile: DaemonSoakProfile::ObserveOnly,
@@ -310,7 +310,7 @@ pub fn run_fake_daemon_acceptance_suite() -> DaemonAcceptanceReport {
             19,
             "stop_service_cleanly",
             low_risk_service_stops_cleanly,
-            "low-risk service unit defines ExecStop and restart policy",
+            "low-risk service unit defines ExecStopPost and restart policy",
         ),
         step(
             20,

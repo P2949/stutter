@@ -7,6 +7,8 @@ use anyhow::{Context, bail};
 
 use crate::process::run_process;
 
+mod units;
+
 pub fn run_service_smoke(root: &Path) -> anyhow::Result<()> {
     let systemd = root.join("packaging/systemd");
     let openrc = root.join("packaging/openrc");
@@ -14,7 +16,7 @@ pub fn run_service_smoke(root: &Path) -> anyhow::Result<()> {
     let low_risk = read(systemd.join("stutter-autotune-low-risk.service"))?;
     require_contains(
         &low_risk,
-        "ExecStop=/usr/bin/stutter daemon emergency-restore",
+        "ExecStopPost=/usr/bin/stutter daemon emergency-restore",
     )?;
     require_contains(&low_risk, "Environment=HOME=/var/lib/stutter")?;
     require_contains(&low_risk, "STUTTER_AUTOTUNE_MODE=apply-low-risk")?;
@@ -31,7 +33,10 @@ pub fn run_service_smoke(root: &Path) -> anyhow::Result<()> {
 
     let agent = read(systemd.join("stutter-agent.service"))?;
     require_contains(&agent, "ExecStart=/usr/bin/stutter agent --unix-socket")?;
-    require_contains(&agent, "ExecStop=/usr/bin/stutter daemon emergency-restore")?;
+    require_contains(
+        &agent,
+        "ExecStopPost=/usr/bin/stutter daemon emergency-restore",
+    )?;
     require_contains(&agent, "Environment=HOME=/var/lib/stutter")?;
 
     let openrc_low = read(openrc.join("stutter-autotune-low-risk"))?;
@@ -47,6 +52,8 @@ pub fn run_service_smoke(root: &Path) -> anyhow::Result<()> {
     let openrc_agent = read(openrc.join("stutter-agent"))?;
     require_contains(&openrc_agent, "agent --unix-socket")?;
     require_contains(&openrc_agent, "daemon emergency-restore")?;
+
+    units::check_packaged_units(&systemd)?;
 
     println!("service smoke ok");
     Ok(())

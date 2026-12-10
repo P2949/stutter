@@ -4,7 +4,7 @@
 //!
 //! The controller will not apply the same action again for 300 seconds after applying it, whichever
 //! workload it was applied to. Every applied case therefore starts that cooldown. The remaining
-//! cooldown is computed from the history, waited out once per gap, and the gap is used for checks that
+//! cooldown is read from the history, the daemon state and candidate memory, waited out once per gap, and the gap is used for checks that
 //! need no new mutation. Candidate memory is never cleared and the policy is never overridden.
 use std::{
     fs,
@@ -54,20 +54,10 @@ pub(super) fn is_state_changing(decision: &str) -> bool {
     )
 }
 
-/// How long until the same action may be applied again, given the time of the last application.
-pub(super) fn cooldown_remaining(
-    last_applied_unix_nanos: Option<u128>,
-    now_unix_nanos: u128,
-) -> Duration {
-    let Some(applied) = last_applied_unix_nanos else {
-        return Duration::ZERO;
-    };
-    let until = applied.saturating_add(u128::from(ACTION_COOLDOWN_SECONDS) * 1_000_000_000);
-    Duration::from_nanos(
-        until
-            .saturating_sub(now_unix_nanos)
-            .min(u128::from(u64::MAX)) as u64,
-    )
+/// How long is left before `deadline`.
+pub(super) fn remaining_until(deadline: Option<u128>, now_unix_nanos: u128) -> Duration {
+    let left = deadline.unwrap_or(0).saturating_sub(now_unix_nanos);
+    Duration::from_nanos(left.min(u128::from(u64::MAX)) as u64)
 }
 
 fn now_unix_nanos() -> u128 {
@@ -76,25 +66,83 @@ fn now_unix_nanos() -> u128 {
         .map_or(0, |elapsed| elapsed.as_nanos())
 }
 
-/// The time of the last `candidate_applied` record in the history's tail, if any.
-fn last_application(history: &Path) -> Option<u128> {
-    let mut file = fs::File::open(history).ok()?;
-    let length = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(length.saturating_sub(HISTORY_TAIL_BYTES)))
-        .ok()?;
+/// The time of the last `candidate_applied` record in one history generation's tail. A generation that does not exist
+/// holds none; one that cannot be read, or holds a damaged complete line, refuses: it may name the latest application.
+fn last_application(history: &Path) -> anyhow::Result<Option<u128>> {
+    let Some(mut file) = existing(fs::File::open(history), history)? else {
+        return Ok(None);
+    };
+    let length = file.metadata()?.len();
+    let start = length.saturating_sub(HISTORY_TAIL_BYTES);
+    file.seek(SeekFrom::Start(start))?;
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
-    String::from_utf8_lossy(&bytes)
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|record| record["decision"]["decision"] == "candidate_applied")
-        .filter_map(|record| {
-            record["unix_nanos"]
-                .as_u64()
-                .map(u128::from)
-                .or_else(|| record["unix_nanos"].as_str()?.parse().ok())
-        })
-        .max()
+    file.read_to_end(&mut bytes)?;
+    // The first line of a tail starts anywhere, and the last may still be being written.
+    let mut lines: Vec<&[u8]> = bytes.split(|byte| *byte == b'\n').collect();
+    lines.pop();
+    let mut latest = None;
+    for line in lines.iter().skip(usize::from(start > 0)) {
+        let record: Value = serde_json::from_slice(line)
+            .with_context(|| format!("damaged record in {}", history.display()))?;
+        if record["decision"]["decision"] == "candidate_applied" {
+            let at = nanos(&record["unix_nanos"])
+                .with_context(|| format!("untimed application in {}", history.display()))?;
+            latest = latest.max(Some(at));
+        }
+    }
+    Ok(latest)
+}
+
+fn existing<T>(opened: std::io::Result<T>, path: &Path) -> anyhow::Result<Option<T>> {
+    match opened {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("cannot read {}", path.display())),
+    }
+}
+
+fn nanos(value: &Value) -> Option<u128> {
+    value
+        .as_u64()
+        .map(u128::from)
+        .or_else(|| value.as_str()?.parse().ok())
+}
+
+/// The latest `cooldown_until_unix_nanos` anywhere in a document the controller keeps.
+fn recorded_cooldown(value: &Value) -> Option<u128> {
+    match value {
+        Value::Object(map) => map
+            .iter()
+            .filter_map(|(key, value)| {
+                if key == "cooldown_until_unix_nanos" || key == "cooldown_expires_unix_nanos" {
+                    nanos(value)
+                } else {
+                    recorded_cooldown(value)
+                }
+            })
+            .max(),
+        Value::Array(values) => values.iter().filter_map(recorded_cooldown).max(),
+        _ => None,
+    }
+}
+
+/// The latest instant any cooldown the controller holds runs until: the last application in either history generation,
+/// the controller's own recorded cooldown and every candidate memory entry.
+pub(super) fn cooldown_deadline(history: &Path) -> anyhow::Result<Option<u128>> {
+    let mut previous = history.as_os_str().to_owned();
+    previous.push(".1");
+    let applied = last_application(history)?.max(last_application(Path::new(&previous))?);
+    let mut deadline =
+        applied.map(|at| at.saturating_add(u128::from(ACTION_COOLDOWN_SECONDS) * 1_000_000_000));
+    for name in ["daemon_state.json", "candidate-memory.json"] {
+        let path = history.with_file_name(name);
+        if let Some(bytes) = existing(fs::read(&path), &path)? {
+            let document: Value = serde_json::from_slice(&bytes)
+                .with_context(|| format!("damaged {}", path.display()))?;
+            deadline = deadline.max(recorded_cooldown(&document));
+        }
+    }
+    Ok(deadline)
 }
 
 /// Whether the validation session still has room for a case after a wait (Audit 37 section 2): what is left of it
@@ -115,17 +163,23 @@ pub(super) fn session_time_left(
 /// Settling and watching time a case needs beyond its own resolve bound.
 const CASE_MARGIN_SECONDS: u64 = 120;
 
-pub(super) fn ensure_session_time(started: Instant, case_seconds: u64) -> anyhow::Result<()> {
-    session_time_left(started.elapsed(), super::SESSION_SECONDS, case_seconds)
-}
-
-/// Waits only as long as the product's own cooldown still requires, once, and says so.
-pub(super) fn wait_out_cooldown(history: &Path) -> Duration {
-    let remaining = cooldown_remaining(last_application(history), now_unix_nanos());
+/// Waits only as long as the controller's own cooldowns still require, and only when the session then still has room
+/// for the case that follows.
+pub(super) fn wait_out_cooldown(
+    history: &Path,
+    started: Instant,
+    case_seconds: u64,
+) -> anyhow::Result<Duration> {
+    let remaining = remaining_until(cooldown_deadline(history)?, now_unix_nanos());
+    session_time_left(
+        started.elapsed().saturating_add(remaining),
+        super::SESSION_SECONDS,
+        case_seconds,
+    )?;
     if !remaining.is_zero() {
         std::thread::sleep(remaining + Duration::from_secs(3));
     }
-    remaining
+    Ok(remaining)
 }
 
 fn process_ticks(pid: u32) -> anyhow::Result<u64> {
