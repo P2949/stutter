@@ -21,7 +21,7 @@ use crate::{
     autotune::{
         comparison::ExperimentResult,
         objective::{
-            ObjectiveSignals, WITHIN_THRESHOLDS,
+            DEFAULT_MIN_IMPROVEMENT_PERCENT, ObjectiveSignals, WITHIN_THRESHOLDS,
             runnable_replay::{BELOW_RESOLUTION, ReplayWindow, replay_pair, window_problem},
         },
         statistics::{Interval, paired_interval},
@@ -221,19 +221,24 @@ fn effect_of(measured: &[PairMeasurement]) -> Option<Interval> {
 
 /// The study's decision from its pairs. A majority of improvements is a gain only when none regressed and every pair
 /// was decided by a valid comparison: the count of pairs was fixed beforehand, and one that is invalid, unresolved or
-/// inconclusive cannot simply drop out of it.
+/// inconclusive cannot simply drop out of it. A pair's label says what that pair showed; the study is a keep only when
+/// the 95% interval of the paired change also lies at or above the production minimum improvement. A majority whose
+/// interval reaches below it is neither a gain nor a null.
 fn decide(
     pairs: usize,
     improved: usize,
     regressed: usize,
     undecided: usize,
     invalid: usize,
+    effect: Option<Interval>,
 ) -> Decision {
-    if improved * 2 > pairs && regressed == 0 && invalid == 0 && undecided == 0 {
+    let majority = improved * 2 > pairs;
+    let shown = effect.is_some_and(|interval| interval.low >= DEFAULT_MIN_IMPROVEMENT_PERCENT);
+    if majority && shown && regressed == 0 && invalid == 0 && undecided == 0 {
         Decision::Keep
     } else if regressed * 2 > pairs {
         Decision::Revert
-    } else if regressed + undecided + invalid == 0 {
+    } else if !majority && regressed + undecided + invalid == 0 {
         Decision::Null
     } else {
         Decision::Inconclusive
@@ -357,6 +362,7 @@ pub fn verify(
         regressed,
         unresolved + inconclusive,
         invalid,
+        effect,
     );
     Ok(LatencyResult {
         pairs,
