@@ -120,14 +120,6 @@ pub(crate) mod init_receipt;
 mod init_schedule;
 pub(crate) mod instrumentation_layers;
 mod intent_identity;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "consumed by the resident capture once a live game source is qualified"
-    )
-)]
-pub(crate) mod join;
 mod journal;
 #[cfg_attr(
     not(test),

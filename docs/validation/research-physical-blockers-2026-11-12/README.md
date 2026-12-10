@@ -74,7 +74,7 @@ Added since the section above, all fixture or unit evidence only:
 | Claim settlement witnesses | `research/settlement.rs` | procfs process witness; worker witness fails closed when absent |
 | Report context drift | `research/report.rs` | derived from sealed native completions; unknown is not stable |
 | Idempotent ticket retirement | `launch_ticket.rs` | repeat and torn `revoked-v1` markers; empty marker still refused |
-| Epoch-bound telemetry join | `research/join.rs` | process, epoch, window and timestamp checks with counted rejections |
+| Epoch-bound telemetry join | `research/join.rs` | process, epoch, window and timestamp checks with counted rejections (correction 2026-12-10: this module never had a production caller and was removed; each source authenticates its own samples) |
 
 NixosConf research worktree (`feat/stutter-cyberpunk-research`, local only): `validate fast` and
 `validate affected` pass (receipt for 1cc7de70). `validate full` is reserved for the exact merge.
