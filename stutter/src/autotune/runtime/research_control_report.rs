@@ -369,7 +369,7 @@ impl ResearchCoordinator {
                 };
                 let mut body = serde_json::json!({
                     "status": if verdict.final_gate_qualified { "ok" } else { "blocked" },
-                    "code": if verdict.final_gate_qualified { "QualifiedEndToEnd" } else if verdict.disposition == "AbortedHealth" { "AbortedHealth" } else if verdict.disposition == "PartiallyQualified" { "PartiallyQualified" } else { "BlockedCampaignOrStats" },
+                    "code": if verdict.final_gate_qualified { crate::autotune::research::verdict::completed_code(verdict.qualification_scope) } else if verdict.disposition == "AbortedHealth" { "AbortedHealth" } else if verdict.disposition == "PartiallyQualified" { "PartiallyQualified" } else { "BlockedCampaignOrStats" },
                     "reconstruction": "passed",
                     "verdict": verdict,
                     "raw_native_files": raw,

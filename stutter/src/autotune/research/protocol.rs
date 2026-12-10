@@ -15,6 +15,19 @@ use serde::{Deserialize, Serialize};
 use super::ResearchIntentV1;
 
 const MAX_REQUEST_BYTES: u64 = 16 * 1024;
+/// The largest reply the resident sends and a client reads. A report grows with its attempts, and the facts with the tool
+/// inventory; a reply larger than this is refused by both ends instead of being cut.
+pub(crate) const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+/// How long a report or verification may take to answer: it re-reads a whole campaign's sealed evidence.
+pub(crate) const VERIFY_DEADLINE: Duration = Duration::from_secs(120);
+
+/// How long to wait for the answer to `request` beyond the ordinary `usual`.
+pub(crate) fn reply_deadline(request: &ResearchRequest, usual: Duration) -> Duration {
+    match request {
+        ResearchRequest::Report {} | ResearchRequest::Verify {} => VERIFY_DEADLINE,
+        _ => usual,
+    }
+}
 
 /// Read one bounded frame with a wall-clock deadline, including slow incremental senders.
 pub(crate) fn read_frame(
@@ -55,8 +68,12 @@ pub(crate) fn read_frame(
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "verb", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResearchRequest {
-    Submit { intent: Box<ResearchIntentV1> },
+    Submit {
+        intent: Box<ResearchIntentV1>,
+    },
     Status {},
+    /// The facts admission compares an intent with, as the resident itself computed them. Nothing is accepted from the caller.
+    Facts {},
     Pause {},
     Resume {},
     Cancel {},

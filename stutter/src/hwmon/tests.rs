@@ -7,7 +7,7 @@ fn samples_basic_hwmon_fields() {
     let root = temp_dir("hwmon");
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("gpu_busy_percent"), "97\n").unwrap();
-    fs::write(root.join("freq1_input"), "2200000\n").unwrap();
+    fs::write(root.join("freq1_input"), "2200000000\n").unwrap();
     fs::write(root.join("freq2_input"), "1000000\n").unwrap();
     fs::write(root.join("temp1_input"), "61000\n").unwrap();
     fs::write(root.join("power1_average"), "120000000\n").unwrap();

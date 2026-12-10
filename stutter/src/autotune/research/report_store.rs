@@ -113,21 +113,17 @@ fn publish_with(
         "invalid record name"
     );
     let tmp = format!(".{name}.tmp");
-    let tmp_path = format!("/proc/self/fd/{}/{tmp}", dir.as_raw_fd());
-    // A temporary file left by an interrupted write was never canonical; discard it.
-    match std::fs::remove_file(&tmp_path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
+    let uid = dir.metadata()?.uid();
+    if replace {
+        super::atomic_recovery::remove_uncommitted_replace_temp(dir, &tmp, uid, max)?;
+    } else {
+        super::atomic_recovery::remove_uncommitted_temp(dir, &tmp, name, uid, max)?;
     }
     let mut file = ops.create(dir, &tmp)?;
     ops.write_and_sync(&mut file, bytes)?;
     drop(file);
-    let renamed = ops.rename(dir, &tmp, name, replace);
-    if let Err(error) = renamed {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(error.into());
-    }
+    ops.rename(dir, &tmp, name, replace)
+        .map_err(anyhow::Error::from)?;
     ops.sync_dir(dir)?;
     Ok(())
 }
@@ -190,9 +186,6 @@ pub fn read_evidence(dir: &File, uid: u32) -> anyhow::Result<BTreeMap<u32, Attem
             .file_name()
             .into_string()
             .map_err(|_| anyhow::anyhow!("non-UTF8 evidence entry"))?;
-        if name.starts_with('.') && name.ends_with(".json.tmp") {
-            continue; // an interrupted write that never became canonical
-        }
         let index = name
             .strip_suffix(".json")
             .filter(|stem| stem.len() == 4)
@@ -331,6 +324,47 @@ mod budget_tests {
         }
     }
 
+    #[test]
+    fn build_from_dirs_retains_and_classifies_evidence_without_a_completed_seal() {
+        use crate::autotune::research::{
+            AttemptOutcome, AttemptRecord, ResearchJournal, driver::build_schedule,
+        };
+
+        let mut intent = crate::autotune::research::tests::intent();
+        intent.tools.push(crate::autotune::research::ResearchTool {
+            source: crate::autotune::research::ProtonSource::ValveStable,
+            identity_sha256: "b".repeat(64),
+        });
+        let (_tmp, evidence_dir) = private_dir();
+        let journal_tmp = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(journal_tmp.path(), std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+        let uid = crate::syscall::geteuid();
+        let mut journal = ResearchJournal::open(
+            crate::syscall::open_dir_no_symlinks(journal_tmp.path()).unwrap(),
+            uid,
+            build_schedule(&intent).unwrap(),
+        )
+        .unwrap();
+        let slot = journal.start().unwrap();
+        write_evidence(&evidence_dir, &slot, &item(slot.index)).unwrap();
+        journal
+            .seal(AttemptRecord {
+                slot,
+                outcome: AttemptOutcome::Failed {
+                    code: "EvidencePersistenceFailed".into(),
+                },
+            })
+            .unwrap();
+        let report = build_from_dirs(&intent, &journal, &evidence_dir).unwrap();
+        assert_eq!(report.attempts_completed, 0);
+        assert_eq!(report.unqualified_evidence.len(), 1);
+        assert_eq!(
+            report.unqualified_evidence[0].charged_bytes,
+            evidence_cost(&item(0)).unwrap()
+        );
+    }
+
     fn private_dir() -> (tempfile::TempDir, File) {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -386,16 +420,15 @@ mod budget_tests {
 
     #[test]
     fn recovery_record_update_failures_never_publish_partial_bytes() {
-        let (tmp, dir) = private_dir();
-        let uid = crate::syscall::geteuid();
-        let name = "recovery.json";
-        replace_private(&dir, name, b"durable-old").unwrap();
-
         for failure in [
             FailurePoint::PartialWrite,
             FailurePoint::FileSync,
             FailurePoint::Rename,
         ] {
+            let (tmp, dir) = private_dir();
+            let uid = crate::syscall::geteuid();
+            let name = "recovery.json";
+            replace_private(&dir, name, b"durable-old").unwrap();
             assert!(
                 publish_with(
                     &dir,
@@ -408,13 +441,17 @@ mod budget_tests {
                 .is_err()
             );
             assert_eq!(read_private(&dir, name, uid).unwrap(), b"durable-old");
-            replace_private(&dir, name, b"complete-new").unwrap();
-            assert_eq!(read_private(&dir, name, uid).unwrap(), b"complete-new");
-            replace_private(&dir, name, b"durable-old").unwrap();
+            assert!(tmp.path().join(".recovery.json.tmp").exists());
+            publish(&dir, name, b"retry", MAX_FILE, true).unwrap();
+            assert_eq!(read_private(&dir, name, uid).unwrap(), b"retry");
         }
 
         // The rename happened before this error. Reopen sees a whole new record, never a partial one;
         // callers still treat the failed durability boundary as unproven and do not admit work.
+        let (tmp, dir) = private_dir();
+        let uid = crate::syscall::geteuid();
+        let name = "recovery.json";
+        replace_private(&dir, name, b"durable-old").unwrap();
         assert!(
             publish_with(
                 &dir,
@@ -427,12 +464,7 @@ mod budget_tests {
             .is_err()
         );
         assert_eq!(read_private(&dir, name, uid).unwrap(), b"complete-new");
-        assert!(
-            !tmp.path()
-                .join(name)
-                .with_file_name(format!(".{name}.tmp"))
-                .exists()
-        );
+        assert!(!tmp.path().join(format!(".{name}.tmp")).exists());
     }
 
     #[test]
@@ -448,30 +480,29 @@ mod budget_tests {
             std::fs::read(tmp.path().join("0001.json")).unwrap(),
             b"first"
         );
-        // No temporary file is left behind by either outcome.
-        let names: Vec<_> = std::fs::read_dir(tmp.path())
+        // The rejected replacement is retained and never overwrites the canonical record.
+        let mut names: Vec<_> = std::fs::read_dir(tmp.path())
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
-        assert_eq!(names, vec![std::ffi::OsString::from("0001.json")]);
+        names.sort();
+        assert_eq!(
+            names,
+            vec![
+                std::ffi::OsString::from(".0001.json.tmp"),
+                std::ffi::OsString::from("0001.json"),
+            ]
+        );
     }
 
     #[test]
-    fn an_interrupted_write_never_becomes_canonical_and_is_cleared_by_the_retry() {
+    fn an_unclassified_interrupted_write_blocks_evidence_read_and_retry() {
         let (tmp, dir) = private_dir();
         // A crash after the temporary file was started leaves only the temporary name.
         std::fs::write(tmp.path().join(".0002.json.tmp"), b"{\"partial").unwrap();
-        assert!(
-            read_evidence(&dir, crate::syscall::geteuid())
-                .unwrap()
-                .is_empty()
-        );
-        write_new(&dir, "0002.json", b"whole").unwrap();
-        assert_eq!(
-            std::fs::read(tmp.path().join("0002.json")).unwrap(),
-            b"whole"
-        );
-        assert!(!tmp.path().join(".0002.json.tmp").exists());
+        assert!(read_evidence(&dir, crate::syscall::geteuid()).is_err());
+        assert!(write_new(&dir, "0002.json", b"whole").is_err());
+        assert!(tmp.path().join(".0002.json.tmp").exists());
     }
 
     #[test]

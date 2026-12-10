@@ -2,6 +2,7 @@ mod audit;
 mod executors;
 mod handler;
 mod helpers;
+mod kept;
 mod manual_command;
 #[cfg(test)]
 mod tests;
@@ -15,6 +16,8 @@ pub use executors::restore_rollback_token;
 pub use handler::default_autotune_rollback_registry;
 pub(crate) use handler::startup_rollback_registry;
 use handler::*;
+use helpers::*;
+use kept::*;
 pub use manual_command::*;
 pub use types::*;
 
@@ -43,6 +46,65 @@ pub fn autotune_restore_command(input: AutotuneRestoreCommandInput) -> anyhow::R
 }
 
 pub fn restore_known_autotune_actions(
+    input: AutotuneRestoreCommandInput,
+) -> anyhow::Result<AutotuneRestoreOutcome> {
+    let journal_path = input
+        .journal_path
+        .clone()
+        .unwrap_or_else(default_controller_journal_path);
+    let audit_path = input
+        .audit_path
+        .clone()
+        .unwrap_or_else(crate::audit::default_audit_log_path);
+    let history_path = input
+        .history_path
+        .clone()
+        .unwrap_or_else(default_autotune_history_path);
+    let journal_record = read_controller_journal(&journal_path).ok();
+    let journal_token = journal_record.as_ref().and_then(|record| {
+        matches!(
+            record.state(),
+            ControllerJournalState::Applying
+                | ControllerJournalState::Applied
+                | ControllerJournalState::Verifying
+                | ControllerJournalState::Measuring
+                | ControllerJournalState::Keeping
+                | ControllerJournalState::Reverting
+                | ControllerJournalState::Faulted
+        )
+        .then(|| record.rollback_token().cloned())
+        .flatten()
+    });
+    let journal_outcome = match restore_controller_journal(input.clone()) {
+        Ok(outcome) => outcome,
+        Err(error) => AutotuneRestoreOutcome {
+            status: AutotuneRestoreStatus::Faulted,
+            restored_actions: 0,
+            failed_actions: 1,
+            skipped_actions: 0,
+            restored_records: 0,
+            skipped_missing: 0,
+            skipped_identity_mismatch: 0,
+            failed_records: 1,
+            messages: vec![format!("controller journal restoration failed: {error:#}")],
+        },
+    };
+    let kept_outcome = restore_kept_action_ledger(KeptActionRestoreInput {
+        ledger_path: &crate::autotune::kept_ledger::kept_ledger_path(&journal_path),
+        audit_path: &audit_path,
+        history_path: &history_path,
+        dry_run: input.dry_run,
+        journal_token: journal_token.as_ref(),
+        journal_restore_succeeded: journal_outcome.status == AutotuneRestoreStatus::Restored,
+    })?;
+    Ok(combine_restore_outcomes(
+        journal_outcome,
+        kept_outcome,
+        input.dry_run,
+    ))
+}
+
+fn restore_controller_journal(
     input: AutotuneRestoreCommandInput,
 ) -> anyhow::Result<AutotuneRestoreOutcome> {
     let journal_path = input
@@ -131,6 +193,8 @@ pub fn restore_known_autotune_actions(
                     experiment_id: &experiment_id,
                     action_id: &action_id,
                     rollback_token,
+                    worker_managed: journal_record_is_worker_managed(&record),
+                    worker_plan_json: record.worker_plan_json.as_deref(),
                     dry_run: input.dry_run,
                 })
             } else {
@@ -179,7 +243,15 @@ struct RestoreAppliedJournalInput<'a> {
     experiment_id: &'a str,
     action_id: &'a str,
     rollback_token: &'a RollbackToken,
+    worker_managed: bool,
+    worker_plan_json: Option<&'a str>,
     dry_run: bool,
+}
+
+fn journal_record_is_worker_managed(record: &ControllerJournalRecord) -> bool {
+    // Legacy records do not encode worker_only_mutation, so mode alone cannot prove that the
+    // controller issued the token. Ambiguous provenance must be resolved by the worker ledger.
+    record.worker_managed.unwrap_or(true)
 }
 
 fn restore_applied_journal_record(
@@ -192,6 +264,8 @@ fn restore_applied_journal_record(
         experiment_id,
         action_id,
         rollback_token,
+        worker_managed,
+        worker_plan_json,
         dry_run,
     } = input;
     let registry = default_autotune_rollback_registry();
@@ -219,9 +293,26 @@ fn restore_applied_journal_record(
         });
     }
 
-    match registry.restore_token(rollback_token) {
-        Ok(result) => {
-            let summary = rollback_restore_summary_from_registry_result(rollback_token, result);
+    let restored = if worker_managed {
+        worker_plan_json
+            .context("worker-managed journal token has no persisted rollback plan")
+            .and_then(|plan| {
+                let plan: crate::daemon::privilege::PrivilegedWorkerCandidatePlan =
+                    serde_json::from_str(plan)
+                        .context("worker-managed journal rollback plan is malformed")?;
+                let candidate = plan
+                    .into_plan_request()
+                    .context("worker-managed journal rollback plan is invalid")?
+                    .candidate;
+                restore_worker_issued_token(candidate, rollback_token)
+            })
+    } else {
+        registry
+            .restore_token(rollback_token)
+            .map(|result| rollback_restore_summary_from_registry_result(rollback_token, result))
+    };
+    match restored {
+        Ok(summary) => {
             if summary.failed_items > 0 {
                 write_emergency_restore_audit_event(
                     audit_path,

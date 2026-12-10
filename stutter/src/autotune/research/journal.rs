@@ -210,6 +210,21 @@ impl ResearchJournal {
             journal.scan(false)?;
             return Ok((journal, None));
         };
+        let temporary = format!("{index:04}.tmp");
+        let canonical = format!("{index:04}.json");
+        let dir = journal.dir.try_clone()?;
+        let recovered = super::atomic_recovery::remove_uncommitted_temp(
+            &dir, &temporary, &canonical, owner_uid, MAX_RECORD,
+        )?;
+        if !recovered {
+            super::atomic_recovery::remove_uncommitted_temp(
+                &dir,
+                &format!("{index:04}.try.tmp"),
+                &Self::try_name(index, attempt),
+                owner_uid,
+                MAX_RECORD,
+            )?;
+        }
         journal.active = Some((index, attempt));
         // The prefix, the started record and the frozen schedule are validated with the unsealed
         // attempt allowed; a torn or reordered journal fails here.

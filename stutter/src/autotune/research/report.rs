@@ -106,6 +106,10 @@ pub struct ResearchReportV1 {
     pub attempts_scheduled: usize,
     pub attempts_sealed: usize,
     pub attempts_completed: usize,
+    /// Evidence whose publication beat a non-completed attempt seal. It remains budgeted and
+    /// attributable, but never contributes to a scientific verdict.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unqualified_evidence: Vec<UnqualifiedEvidenceV1>,
     pub control: ProtonSource,
     pub arms: Vec<ArmResult>,
     /// Present only for a within-source study: the one arm result is that build measured with this
@@ -116,6 +120,14 @@ pub struct ResearchReportV1 {
     /// average FPS (results recorded before tail statistics existed, or without a known frame population).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary_metric: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnqualifiedEvidenceV1 {
+    pub slot_index: u32,
+    pub evidence_sha256: String,
+    pub charged_bytes: u64,
+    pub disposition: String,
 }
 
 fn metric_label(metric: NativeMetric) -> Option<String> {
@@ -204,7 +216,28 @@ pub fn build_report(
             "sealed record does not match the frozen schedule"
         );
     }
-    // Completed attempts must carry exactly the evidence their seal committed to.
+    // Evidence only contributes to a comparison when the corresponding attempt seal says it
+    // completed. A crash after evidence publication but before sealing leaves attributable,
+    // budgeted evidence on disk; classify it and omit it from scientific verdicts.
+    let records_by_index: BTreeMap<_, _> = records
+        .iter()
+        .map(|record| (record.slot.index, record))
+        .collect();
+    let mut unqualified_evidence = Vec::new();
+    for (index, item) in evidence {
+        let record = records_by_index
+            .get(index)
+            .ok_or_else(|| anyhow::anyhow!("evidence has no sealed attempt"))?;
+        item.validate_for(&record.slot, intent)?;
+        if !matches!(&record.outcome, AttemptOutcome::Completed { .. }) {
+            unqualified_evidence.push(UnqualifiedEvidenceV1 {
+                slot_index: *index,
+                evidence_sha256: item.digest()?,
+                charged_bytes: super::report_store::evidence_cost(item)?,
+                disposition: "UnsealedAfterNonCompletedAttempt".into(),
+            });
+        }
+    }
     let mut fps: BTreeMap<u32, f64> = BTreeMap::new();
     for record in records {
         if let AttemptOutcome::Completed { evidence_sha256 } = &record.outcome {
@@ -223,10 +256,6 @@ pub fn build_report(
             fps.insert(record.slot.index, item.average_fps);
         }
     }
-    anyhow::ensure!(
-        evidence.len() == fps.len(),
-        "unsealed or unexpected evidence exists"
-    );
     // An initialization study compares nothing: its report only accounts for the attempts.
     if intent.initialization {
         return Ok(ResearchReportV1 {
@@ -235,6 +264,7 @@ pub fn build_report(
             attempts_scheduled: schedule.len(),
             attempts_sealed: records.len(),
             attempts_completed: fps.len(),
+            unqualified_evidence,
             control,
             arms: Vec::new(),
             primary_metric: None,
@@ -258,6 +288,7 @@ pub fn build_report(
             attempts_scheduled: schedule.len(),
             attempts_sealed: records.len(),
             attempts_completed: fps.len(),
+            unqualified_evidence,
             control,
             arms: vec![result],
             primary_metric: metric_label(metric),
@@ -348,6 +379,7 @@ pub fn build_report(
         attempts_scheduled: schedule.len(),
         attempts_sealed: records.len(),
         attempts_completed: fps.len(),
+        unqualified_evidence,
         control,
         arms: results,
         primary_metric: metric_label(metric),
@@ -612,7 +644,7 @@ fn one_runtime_per_build(
             (None, Some(session)) => (None, session.runtime.as_ref().map(|w| &w.runtime)),
             (None, None) => (None, None),
         };
-        runtime.is_none_or(|runtime| {
+        runtime.is_some_and(|runtime| {
             seen.entry((build, on))
                 .or_insert(runtime)
                 .same_runtime(runtime)

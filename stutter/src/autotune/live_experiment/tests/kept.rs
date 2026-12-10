@@ -29,8 +29,66 @@ fn ledger_entry(kept: &KeptCandidateState) -> KeptLedgerEntry {
         rollback_token: kept.rollback.clone(),
         mode: None,
         safety_class: None,
+        worker_managed: None,
+        worker_plan_json: None,
         kept_unix_nanos: 10,
     }
+}
+
+#[test]
+fn medium_risk_journal_metadata_persists_worker_rollback_provenance_and_plan() {
+    let journal_path = temp_journal_path("worker-rollback-provenance");
+    let mut controller_state = ControllerRuntimeState::default();
+    let candidate = validated_medium_risk_candidate(&mut controller_state);
+    let input = medium_input(journal_path, None);
+    let metadata = super::super::journal::controller_journal_metadata_for_candidate(
+        &input,
+        &candidate,
+        &observation(500, 400),
+        Some(1),
+        "verified",
+    );
+
+    assert_eq!(metadata.worker_managed, Some(true));
+    let plan_json = metadata.worker_plan_json.as_deref().unwrap();
+    let plan: crate::daemon::privilege::PrivilegedWorkerCandidatePlan =
+        serde_json::from_str(plan_json).unwrap();
+    let restored_candidate = plan.into_plan_request().unwrap().candidate;
+    assert_eq!(restored_candidate.action_id(), candidate.action_id());
+}
+
+#[test]
+fn keeping_a_worker_mutation_persists_worker_rollback_plan_in_the_ledger() {
+    let journal_path = temp_journal_path("worker-kept-rollback-provenance");
+    let experiment = nice_live_experiment_with_baseline_config();
+    let candidate_id = experiment.candidate.action_id();
+    let input = medium_input(journal_path.clone(), None);
+    let mut manager = LiveExperimentManager::new();
+    manager.set_current_for_tests(experiment);
+    let mut controller_state = ControllerRuntimeState::default();
+    let mut profile = ActiveProfileState::default();
+    let mut executor = FakeLiveExecutor::default();
+
+    manager
+        .keep_current_experiment_with_executor(
+            &input,
+            &mut controller_state,
+            &mut profile,
+            &observation(500, 400),
+            "kept",
+            &mut executor,
+        )
+        .unwrap();
+
+    let ledger = read_kept_ledger(&kept_ledger_path(&journal_path)).unwrap();
+    let entry = ledger.entries.first().unwrap();
+    assert_eq!(entry.worker_managed, Some(true));
+    let plan: crate::daemon::privilege::PrivilegedWorkerCandidatePlan =
+        serde_json::from_str(entry.worker_plan_json.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        plan.into_plan_request().unwrap().candidate.action_id(),
+        candidate_id
+    );
 }
 
 #[test]

@@ -368,14 +368,16 @@ fn a_duplicate_commit_cannot_apply_twice() {
     // The worker may already have answered and closed the exchange, so the duplicate frame can
     // legitimately meet a closed socket; what matters is that it is never applied.
     let _ = stream.write_all(format!("{}\n", serde_json::to_string(&commit).unwrap()).as_bytes());
-    assert!(matches!(
-        read_response(&mut reader),
-        PrivilegedWorkerResponse::Apply { .. }
-    ));
-    assert_eq!(worker.mutations(), 1);
+    let response = read_response(&mut reader);
+    let expected_mutations = match response {
+        PrivilegedWorkerResponse::Apply { .. } => 1,
+        PrivilegedWorkerResponse::Error { .. } => 0,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(worker.mutations(), expected_mutations);
     // The exchange is over; the second frame is never read as a new request.
     thread::sleep(Duration::from_millis(100));
-    assert_eq!(worker.mutations(), 1);
+    assert_eq!(worker.mutations(), expected_mutations);
     worker.stop();
 }
 

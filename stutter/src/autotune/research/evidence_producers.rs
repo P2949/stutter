@@ -348,6 +348,7 @@ pub fn controller_evidence((baseline_ns, candidate_ns): (u64, u64)) -> Value {
         signals.set_runnable_latency_from_histogram(&histogram.snapshot(), delay_ns);
         signals.runnable_target_root_pid = Some(1234);
         signals.runnable_target_starttime_ticks = Some(1);
+        signals.signal_quality.thermal = crate::autotune::objective::ObjectiveSignalQuality::Direct;
         signals.thermal_degraded = Some(false);
         signals.thermal_throttle_count = Some(0);
         signals.cpu_power_limited = Some(false);
@@ -369,9 +370,19 @@ pub fn controller_evidence((baseline_ns, candidate_ns): (u64, u64)) -> Value {
 /// The kernel state of a one-thread process as the gate reads it, before an action and after its restoration.
 pub fn kernel_state_json(pid: u32, start_ticks: u64, uid: u32) -> Value {
     json!({
+        "root_pid": pid,
         "cgroup": "0::/app.slice", "cpus_allowed": "0-15",
         "tasks": { pid.to_string(): "0-15" }, "identity": [start_ticks, uid],
+        "processes": { pid.to_string(): { "parent_pid": 1, "start_ticks": start_ticks, "uid": uid, "cgroup": "0::/app.slice" } },
     })
+}
+
+/// A state readback showing the supported affinity action changed the target's effective mask.
+pub fn kernel_state_applied_json(pid: u32, start_ticks: u64, uid: u32) -> Value {
+    let mut state = kernel_state_json(pid, start_ticks, uid);
+    state["cpus_allowed"] = json!("2-3");
+    state["tasks"][pid.to_string()] = json!("2-3");
+    state
 }
 
 /// The transaction name the worker exports for the controller's transaction `transaction`: the digest of the very token

@@ -22,6 +22,7 @@ struct Host {
     halt_after_launch: bool,
     process: Option<crate::autotune::research::action_child::ChildTarget>,
     abort_fails: bool,
+    abort_steps: VecDeque<super::super::steam_host::StopStep>,
     launch_unresolved: bool,
     treatment: Option<crate::autotune::research::Treatment>,
     /// Per-attempt treatments (by slot), when a test follows the intent's own schedule.
@@ -56,6 +57,7 @@ impl Host {
             halt_after_launch: false,
             process: None,
             abort_fails: false,
+            abort_steps: VecDeque::new(),
             launch_unresolved: false,
             treatment: None,
             scheduled: None,
@@ -158,6 +160,15 @@ impl AttemptHost for Host {
     fn abort(&mut self) -> anyhow::Result<()> {
         anyhow::ensure!(!self.abort_fails, "settlement unproven");
         Ok(())
+    }
+    fn abort_step(&mut self) -> super::super::steam_host::StopStep {
+        self.abort_steps.pop_front().unwrap_or_else(|| {
+            if self.abort().is_ok() {
+                super::super::steam_host::StopStep::Settled
+            } else {
+                super::super::steam_host::StopStep::Unsettled
+            }
+        })
     }
 }
 

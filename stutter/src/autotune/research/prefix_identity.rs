@@ -6,7 +6,9 @@
 //! over a warm prefix last stamped by a different Proton than the arm's own, is refused.
 
 use std::{
+    fs::File,
     io::Read,
+    os::fd::AsFd,
     path::{Path, PathBuf},
 };
 
@@ -32,9 +34,9 @@ pub struct PrefixObservation {
     pub stamped_by: Option<String>,
 }
 
-fn read_stamp(path: &Path) -> Option<String> {
+fn read_stamp(compat: &File) -> Option<String> {
     let mut text = String::new();
-    std::fs::File::open(path)
+    crate::syscall::openat_nofollow(compat.as_fd(), VERSION_STAMP)
         .ok()?
         .take(4096)
         .read_to_string(&mut text)
@@ -45,20 +47,66 @@ fn read_stamp(path: &Path) -> Option<String> {
 
 /// Observe one arm's compat directory without creating or changing anything.
 pub fn observe(compat_dir: &Path) -> PrefixObservation {
-    let pfx: PathBuf = compat_dir.join("pfx");
-    let present = REGISTRY_FILES
-        .iter()
-        .filter(|name| pfx.join(name).is_file())
-        .count();
-    let class = match (pfx.exists(), present) {
-        (false, _) => PrefixClass::Cold,
-        (true, 3) => PrefixClass::Warm,
-        (true, _) => PrefixClass::Indeterminate,
+    let indeterminate = || PrefixObservation {
+        class: PrefixClass::Indeterminate,
+        stamped_by: None,
+    };
+    if !compat_dir.is_absolute() {
+        return indeterminate();
+    }
+    // Walk from `/` with no-follow directory opens. A missing component is cold; a symlink,
+    // unreadable component, or non-directory is indeterminate (including broken links).
+    let Ok(mut directory) = File::open("/") else {
+        return indeterminate();
+    };
+    for component in compat_dir.components() {
+        let std::path::Component::Normal(name) = component else {
+            if matches!(component, std::path::Component::RootDir) {
+                continue;
+            }
+            return indeterminate();
+        };
+        let Some(name) = name.to_str() else {
+            return indeterminate();
+        };
+        match crate::syscall::openat_dir_nofollow(directory.as_fd(), name) {
+            Ok(next) => directory = File::from(next),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return PrefixObservation {
+                    class: PrefixClass::Cold,
+                    stamped_by: None,
+                };
+            }
+            Err(_) => return indeterminate(),
+        }
+    }
+    let pfx = match crate::syscall::openat_dir_nofollow(directory.as_fd(), "pfx") {
+        Ok(pfx) => File::from(pfx),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return PrefixObservation {
+                class: PrefixClass::Cold,
+                stamped_by: None,
+            };
+        }
+        Err(_) => return indeterminate(),
+    };
+    let mut present = 0;
+    for name in REGISTRY_FILES {
+        match crate::syscall::openat_nofollow(pfx.as_fd(), name) {
+            Ok(file) if file.metadata().is_ok_and(|meta| meta.is_file()) => present += 1,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return indeterminate(),
+        }
+    }
+    let class = if present == REGISTRY_FILES.len() {
+        PrefixClass::Warm
+    } else {
+        PrefixClass::Indeterminate
     };
     PrefixObservation {
         class,
         stamped_by: (class == PrefixClass::Warm)
-            .then(|| read_stamp(&compat_dir.join(VERSION_STAMP)))
+            .then(|| read_stamp(&directory))
             .flatten(),
     }
 }
@@ -107,7 +155,8 @@ pub fn comparable(arms: &[(PrefixObservation, &str)]) -> Result<PrefixClass, Inc
 /// cannot be read or declares none, so a prefix can then not be shown to belong to this build.
 pub fn own_stamp(tool_dir: &Path) -> Option<String> {
     let mut script = String::new();
-    std::fs::File::open(tool_dir.join("proton"))
+    let directory = File::from(crate::syscall::open_dir_no_symlinks(tool_dir).ok()?);
+    crate::syscall::openat_nofollow(directory.as_fd(), "proton")
         .ok()?
         .take(4 * 1024 * 1024)
         .read_to_string(&mut script)

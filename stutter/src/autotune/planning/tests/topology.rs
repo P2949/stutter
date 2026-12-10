@@ -48,12 +48,15 @@ fn game_isolate_render_uses_preferred_and_remaining_physical_cores() {
     let profile = profile_by_name(&profiles, "game-isolate-render");
 
     let render_rule = first_rule_for_class(profile, TaskClass::GameRenderThread);
-    let compositor_rule = first_rule_for_class(profile, TaskClass::Compositor);
     let worker_rule = first_rule_for_class(profile, TaskClass::GameWorkerThread);
     let wine_rule = first_rule_for_class(profile, TaskClass::WineServer);
 
     assert_eq!(affinity(render_rule).to_range_string(), "0");
-    assert_eq!(affinity(compositor_rule).to_range_string(), "1");
+    assert!(!profile.rules.iter().any(|rule| {
+        rule.match_class
+            .iter()
+            .any(|class| matches!(class, TaskClass::Compositor | TaskClass::GameScope))
+    }));
     assert_eq!(affinity(worker_rule).to_range_string(), "1-3,5-7");
     assert_eq!(affinity(wine_rule).to_range_string(), "2,6");
 
@@ -72,16 +75,19 @@ fn game_isolate_render_uses_preferred_and_remaining_physical_cores() {
 }
 
 #[test]
-fn game_compositor_separate_keeps_game_and_compositor_on_separate_physical_cores() {
+fn game_compositor_separate_preserves_compositor_scope() {
     let topology = fake_topology_4c8t();
     let profiles = generate_topology_aware_profiles(&topology);
     let profile = profile_by_name(&profiles, "game-compositor-separate");
 
-    let compositor_rule = first_rule_for_class(profile, TaskClass::Compositor);
     let game_rule = first_rule_for_class(profile, TaskClass::Game);
 
-    assert_eq!(affinity(compositor_rule).to_range_string(), "1,5");
-    assert_eq!(affinity(game_rule).to_range_string(), "0,2-4,6-7");
+    assert!(!profile.rules.iter().any(|rule| {
+        rule.match_class
+            .iter()
+            .any(|class| matches!(class, TaskClass::Compositor | TaskClass::GameScope))
+    }));
+    assert_eq!(affinity(game_rule).to_range_string(), "0-7");
 }
 
 #[test]
@@ -112,28 +118,24 @@ fn wine_server_dedicated_uses_one_non_render_core_pair() {
 }
 
 #[test]
-fn avoid_smt_contention_keeps_render_and_compositor_off_smt_siblings() {
+fn avoid_smt_contention_keeps_render_off_smt_siblings_and_preserves_compositor_scope() {
     let topology = fake_topology_4c8t();
     let profiles = generate_topology_aware_profiles(&topology);
     let profile = profile_by_name(&profiles, "avoid-smt-contention");
 
     let render_rule = first_rule_for_class(profile, TaskClass::GameRenderThread);
-    let compositor_rule = first_rule_for_class(profile, TaskClass::Compositor);
     let worker_rule = first_rule_for_class(profile, TaskClass::GameWorkerThread);
 
     assert_eq!(affinity(render_rule).to_range_string(), "0");
-    assert_eq!(affinity(compositor_rule).to_range_string(), "1");
-    assert_eq!(affinity(worker_rule).to_range_string(), "2-3,6-7");
+    assert!(!profile.rules.iter().any(|rule| {
+        rule.match_class
+            .iter()
+            .any(|class| matches!(class, TaskClass::Compositor | TaskClass::GameScope))
+    }));
+    assert_eq!(affinity(worker_rule).to_range_string(), "1-3,5-7");
 
     let render_siblings = topology.smt_siblings.get(&0).unwrap();
-    let compositor_cpus =
-        crate::topology::parse_cpu_list(&affinity(compositor_rule).to_range_string()).unwrap();
-
-    assert!(
-        compositor_cpus
-            .iter()
-            .all(|cpu| !render_siblings.contains(cpu))
-    );
+    assert!(render_siblings.contains(&4));
 }
 
 #[test]
@@ -318,7 +320,28 @@ fn generated_profile_validation_rejects_audio_realtime_and_input_targets() {
     let err = validate_generated_profile(&profile, &topology, &GeneratedCpuSetPolicy::default())
         .unwrap_err();
 
-    assert!(err.contains("critical realtime/input"));
+    assert!(err.contains("protected realtime, input, compositor, or game scope"));
+}
+
+#[test]
+fn generated_profile_validation_rejects_compositor_and_gamescope_targets() {
+    let topology = fake_topology_4c8t();
+    for protected in [TaskClass::Compositor, TaskClass::GameScope] {
+        let profile = Profile {
+            name: "bad-protected-scope".to_owned(),
+            rules: vec![ProfileRule {
+                affinity: Some(crate::affinity::CpuMask::parse("0").unwrap()),
+                nice: None,
+                ionice: None,
+                match_class: vec![protected],
+                match_comm: Vec::new(),
+            }],
+        };
+        let err =
+            validate_generated_profile(&profile, &topology, &GeneratedCpuSetPolicy::default())
+                .unwrap_err();
+        assert!(err.contains("protected realtime, input, compositor, or game scope"));
+    }
 }
 
 #[test]

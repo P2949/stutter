@@ -15,6 +15,7 @@ pub mod process;
 pub mod protocol;
 pub mod receipt;
 pub mod resume;
+pub mod secure_output;
 pub mod server;
 pub mod service;
 pub mod state;

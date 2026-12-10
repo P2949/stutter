@@ -266,9 +266,9 @@ fn exited_first_steam_verb_never_completes_an_attempt_with_a_live_second_verb() 
     let slot = test_slot(intent.tools[0].source);
     let spec = ArmSpec {
         tool_dir: "/tools/GE".into(),
-        study_compat_data: "/study/compatdata".into(),
+        study_compat_data: "/study/compatdata/ge".into(),
         arm_env: Default::default(),
-        steamapps: "/a".into(),
+        steamapps: "/home/u/.steam/steam/steamapps".into(),
         proton_manifest: "/m".into(),
     };
     let now = intent.issued_unix_seconds + 1;
@@ -277,7 +277,7 @@ fn exited_first_steam_verb_never_completes_an_attempt_with_a_live_second_verb() 
     let env = [
         ("SteamAppId", "1091500"),
         ("STEAM_COMPAT_APP_ID", "1091500"),
-        ("STEAM_COMPAT_DATA_PATH", "/study/compatdata"),
+        ("STEAM_COMPAT_DATA_PATH", "/study/compatdata/ge"),
         ("STEAM_COMPAT_CLIENT_INSTALL_PATH", "/home/u/.steam/steam"),
     ]
     .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -331,6 +331,7 @@ fn exited_first_steam_verb_never_completes_an_attempt_with_a_live_second_verb() 
             start_ticks: ticks,
             pid_namespace_device: ns_meta.dev(),
             pid_namespace_inode: ns_meta.ino(),
+            effective_env_sha256: None,
         };
         super::super::report_store::write_new(
             &attempt,
@@ -340,7 +341,7 @@ fn exited_first_steam_verb_never_completes_an_attempt_with_a_live_second_verb() 
         .unwrap();
     }
     let mut port = ProductionSteamPort::new(
-        "/study/compatdata".into(),
+        "/study/compatdata/ge".into(),
         "/study".into(),
         "/a".into(),
         "/m".into(),
@@ -680,3 +681,6 @@ mod settlement {
 }
 #[path = "steam_port_stop_tests.rs"]
 mod stop;
+
+#[path = "steam_port_cache_tests.rs"]
+mod cache;

@@ -41,6 +41,8 @@ fn entry(name: &str) -> KeptLedgerEntry {
         rollback_token: token(name),
         mode: None,
         safety_class: None,
+        worker_managed: None,
+        worker_plan_json: None,
         kept_unix_nanos: 1,
     }
 }

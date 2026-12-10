@@ -34,9 +34,25 @@ fn label(row: &Value) -> String {
     )
 }
 
-/// A child counts as a result only if it qualified, reconstructed and has no problem.
+/// A child counts as a result only if it qualified, reconstructed, had its raw files verified and has no problem.
 fn qualified(row: &Value) -> bool {
-    row["study_result"] == "qualified" && row["reconstruction"] == true && row["problem"].is_null()
+    row["study_result"] == "qualified"
+        && row["reconstruction"] == true
+        && row["raw_files_verified"] == true
+        && row["problem"].is_null()
+}
+
+/// A configuration is claimed only for a campaign that itself passed: a study that reconstructs inside a campaign whose
+/// final gate, loaded runtime or raw files did not is not a recommendation.
+fn campaign_supports_claims(response: &Value) -> bool {
+    [
+        "final_gate_qualified",
+        "loaded_runtime_qualified",
+        "raw_files_verified",
+        "restoration_verified",
+    ]
+    .iter()
+    .all(|field| response["verdict"][*field] == true)
 }
 
 fn arms(row: &Value) -> impl Iterator<Item = &Value> {
@@ -47,8 +63,15 @@ fn arms(row: &Value) -> impl Iterator<Item = &Value> {
 }
 
 /// One conclusion per scenario, never across them: only a holdout that reproduced its confirmation says anything.
-fn conclusion(out: &mut String, rows: &[Value]) {
+fn conclusion(out: &mut String, response: &Value, rows: &[Value]) {
     out.push_str("\n## Conclusion\n\n");
+    if !campaign_supports_claims(response) {
+        out.push_str(
+            "- Inconclusive: the campaign did not pass its final gate with a qualified loaded runtime, verified raw files \
+             and verified restoration, so no configuration is claimed.\n",
+        );
+        return;
+    }
     let mut any = false;
     for row in rows
         .iter()
@@ -84,7 +107,7 @@ fn tools_and_features(out: &mut String, rows: &[Value]) {
     out.push_str("\n## (a) Which tools launched and which features activated\n\n");
     // A tool is shown to have launched by a verified child that measured pairs with it.
     let mut pairs: BTreeMap<String, u64> = BTreeMap::new();
-    for row in rows.iter().filter(|row| row["reconstruction"] == true) {
+    for row in rows.iter().filter(|row| qualified(row)) {
         for arm in arms(row) {
             let seen = pairs.entry(text(&arm["source"])).or_default();
             *seen = seen.saturating_add(arm["pairs"].as_u64().unwrap_or(0));
@@ -433,7 +456,7 @@ pub(in super::super) fn section(response: &Value) -> String {
     let rows = child_rows(response, true);
     let planned = studies(response);
     let mut out = String::new();
-    conclusion(&mut out, &rows);
+    conclusion(&mut out, response, &rows);
     tools_and_features(&mut out, &rows);
     scenario_results(&mut out, &rows);
     correlated_layers(&mut out, response);

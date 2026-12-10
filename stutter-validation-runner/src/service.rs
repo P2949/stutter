@@ -2,8 +2,7 @@
 //! Unit names, binary destinations, commands and signals are derived here, never from wire text.
 use std::{
     fs,
-    io::Write,
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -87,37 +86,18 @@ fn protected_directory(path: &Path) -> Result<(), Denial> {
     Ok(())
 }
 
-fn pin_binary(auth: &Authorization) -> Result<PathBuf, Denial> {
+pub(crate) fn pin_authorized_binaries(auth: &Authorization) -> Result<PathBuf, Denial> {
     // Read and hash the exact bytes once; a writable checkout cannot race verification and copy.
     let stutter = read_authorized(&stutter_source_path(auth), &auth.stutter_sha256, "stutter")?;
     let xtask = read_authorized(&xtask_source_path(auth), &auth.xtask_sha256, "xtask")?;
     let dir = service_bin_dir(auth);
-    let root = auth
-        .service_bin_root
-        .as_deref()
-        .unwrap_or(Path::new("/var/lib/stutter"));
-    // Only create children of protected directories, and make these code-only directories
-    // traversable by the desktop controller even when the runner has a private umask.
-    for path in [
-        root.to_owned(),
-        dir.parent()
-            .ok_or_else(|| failure("missing service binary parent"))?
-            .to_owned(),
-        dir.clone(),
-    ] {
-        if !path.exists() {
-            protected_directory(
-                path.parent()
-                    .ok_or_else(|| failure("missing protected parent"))?,
-            )?;
-            fs::create_dir(&path).map_err(|error| failure(error.to_string()))?;
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
-                .map_err(|error| failure(error.to_string()))?;
-        }
-        protected_directory(&path)?;
-    }
+    crate::secure_output::prepare_absolute_directory(&dir, Some((0, 0)), 0o755)
+        .map_err(|error| failure(error.to_string()))?;
     write_protected(&dir, "xtask", &xtask)?;
-    write_protected(&dir, "stutter", &stutter)
+    write_protected(&dir, "stutter", &stutter)?;
+    verify_pinned(&dir.join("xtask"), &auth.xtask_sha256)?;
+    verify_pinned(&dir.join("stutter"), &auth.stutter_sha256)?;
+    Ok(dir.join("stutter"))
 }
 
 fn read_authorized(path: &Path, expected: &str, what: &str) -> Result<Vec<u8>, Denial> {
@@ -133,22 +113,13 @@ fn read_authorized(path: &Path, expected: &str, what: &str) -> Result<Vec<u8>, D
 /// Writes the already-hashed bytes to a root-owned read-only file, atomically and durably.
 fn write_protected(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, Denial> {
     let binary = dir.join(name);
-    let temporary = dir.join(format!("{name}.tmp-{}", std::process::id()));
-    let _ = fs::remove_file(&temporary);
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-        .map_err(|error| failure(error.to_string()))?;
-    file.write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .map_err(|error| failure(error.to_string()))?;
-    fs::set_permissions(&temporary, fs::Permissions::from_mode(0o555))
-        .map_err(|error| failure(error.to_string()))?;
-    fs::rename(&temporary, &binary).map_err(|error| failure(error.to_string()))?;
-    fs::File::open(dir)
-        .and_then(|file| file.sync_all())
-        .map_err(|error| failure(error.to_string()))?;
+    crate::secure_output::atomic_write(
+        &binary,
+        bytes,
+        0o555,
+        Some((unsafe { libc::geteuid() }, unsafe { libc::getegid() })),
+    )
+    .map_err(|error| failure(error.to_string()))?;
     Ok(binary)
 }
 
@@ -191,7 +162,7 @@ pub fn execute(auth: &Authorization, action: BoundedServiceAction) -> Result<Val
                     ));
                 }
             }
-            let binary = pin_binary(auth)?;
+            let binary = pin_authorized_binaries(auth)?;
             let output = Command::new(&binary)
                 .args([
                     "service",
@@ -500,6 +471,8 @@ mod disposition_tests {
 
 #[cfg(test)]
 mod snapshot_tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
 
     #[test]
@@ -520,20 +493,35 @@ mod snapshot_tests {
     }
 
     #[test]
-    fn the_snapshot_holds_exactly_the_hashed_bytes_read_only_and_ignores_later_source_edits() {
+    fn source_replacement_after_verification_cannot_change_published_snapshot_bytes() {
         let dir = std::env::temp_dir().join(format!("snapshot-write-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let source = dir.join("source");
         fs::write(&source, b"hashed bytes").unwrap();
         let bytes = read_authorized(&source, &sha256_hex(b"hashed bytes"), "x").unwrap();
-        let snapshot = write_protected(&dir, "xtask", &bytes).unwrap();
-        // Replacing the user's file afterwards cannot change what the root copy executes.
+        // Change the writable source in the gap between hashing and publication.
         fs::write(&source, b"replacement").unwrap();
+        let snapshot = write_protected(&dir, "xtask", &bytes).unwrap();
         assert_eq!(fs::read(&snapshot).unwrap(), b"hashed bytes");
         assert_eq!(
             fs::metadata(&snapshot).unwrap().permissions().mode() & 0o777,
             0o555
         );
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn failed_snapshot_publication_preserves_unrelated_destination_and_temp_state() {
+        let dir = std::env::temp_dir().join(format!("snapshot-failure-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let destination = dir.join("xtask");
+        fs::create_dir(&destination).unwrap();
+        fs::write(destination.join("keep"), b"unrelated").unwrap();
+
+        assert!(write_protected(&dir, "xtask", b"verified bytes").is_err());
+
+        assert_eq!(fs::read(destination.join("keep")).unwrap(), b"unrelated");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         fs::remove_dir_all(dir).ok();
     }
 }

@@ -62,35 +62,20 @@ pub fn llc_pack_profile(
         .iter()
         .find(|cpus| cpus.contains(&render_cpu))
         .ok_or_else(|| reject("the render CPU is in no cache domain"))?;
-    let others: Vec<u32> = domains
-        .iter()
-        .filter(|cpus| *cpus != home)
-        .flatten()
-        .copied()
-        .collect();
     let home_mask = cpus_to_mask(home).ok_or_else(|| reject("cache domain exceeds the mask"))?;
-    let other_mask =
-        cpus_to_mask(&others).ok_or_else(|| reject("cache domain exceeds the mask"))?;
     let profile = Profile {
         name: LLC_PACK_PROFILE.to_owned(),
-        rules: vec![
-            profile_rule(
-                &home_mask,
-                vec![
-                    TaskClass::Game,
-                    TaskClass::GameRenderThread,
-                    TaskClass::GameWorkerThread,
-                    TaskClass::GameHelper,
-                    TaskClass::WineServer,
-                ],
-                Vec::new(),
-            ),
-            profile_rule(
-                &other_mask,
-                vec![TaskClass::Compositor, TaskClass::GameScope],
-                Vec::new(),
-            ),
-        ],
+        rules: vec![profile_rule(
+            &home_mask,
+            vec![
+                TaskClass::Game,
+                TaskClass::GameRenderThread,
+                TaskClass::GameWorkerThread,
+                TaskClass::GameHelper,
+                TaskClass::WineServer,
+            ],
+            Vec::new(),
+        )],
     };
     validate_generated_profile(&profile, topology, policy).map_err(|why| reject(&why))?;
     Ok(profile)

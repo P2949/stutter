@@ -71,6 +71,8 @@ pub struct ManagedFrameSource {
     generation: u64,
     /// Rejected and oversize rows already counted when the current loss window began.
     loss_baseline: u64,
+    /// The same count as the newest poll found it before reading: where the losses of that poll begin.
+    poll_start_loss: u64,
     /// Frames read but not placeable on the controller's clock, in the current loss window.
     unplaced: u64,
     /// A phase-boundary drain ran out of bound: completeness is not known until the next one.
@@ -99,6 +101,7 @@ impl ManagedFrameSource {
             log_name: None,
             generation: 0,
             loss_baseline: 0,
+            poll_start_loss: 0,
             unplaced: 0,
             boundary_unproven: false,
             drain_rounds: MAX_DRAIN_ROUNDS,
@@ -160,6 +163,14 @@ impl ManagedFrameSource {
         if let Some(age) = age {
             self.publish(|status| status.last_frame_at = now.checked_sub(age));
         }
+    }
+
+    /// A new epoch was found in the newest poll: what the old one lost stays with it, what this poll rejected or could not
+    /// place belongs to the new one.
+    pub fn begin_epoch_loss_window(&mut self) {
+        self.loss_baseline = self.poll_start_loss.min(self.session_loss());
+        self.unplaced = 0;
+        self.publish_loss();
     }
 
     /// Starts a fresh loss window: what was lost before this point does not taint the next one.
@@ -268,6 +279,7 @@ impl ManagedFrameSource {
                 .map_or(true, |status| status.competing_targets > 0);
         }
         let mut frames = Vec::new();
+        self.poll_start_loss = self.session_loss();
         let Some(session) = self.session.as_mut() else {
             return PollOutcome {
                 frames,

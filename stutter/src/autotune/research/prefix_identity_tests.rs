@@ -41,6 +41,31 @@ fn a_prefix_is_cold_warm_or_indeterminate_by_what_a_run_left_behind() {
 }
 
 #[test]
+fn linked_prefixes_and_registry_files_are_never_mistaken_for_cold_or_warm() {
+    use std::os::unix::fs::symlink;
+
+    let player = arm(3, Some("11.0-100"), true);
+    let compat = tempfile::tempdir().unwrap();
+    symlink(player.path().join("pfx"), compat.path().join("pfx")).unwrap();
+    assert_eq!(observe(compat.path()).class, PrefixClass::Indeterminate);
+
+    let broken = tempfile::tempdir().unwrap();
+    symlink(broken.path().join("missing"), broken.path().join("pfx")).unwrap();
+    assert_eq!(observe(broken.path()).class, PrefixClass::Indeterminate);
+
+    let linked_file = arm(0, Some("11.0-100"), true);
+    symlink(
+        player.path().join("pfx/system.reg"),
+        linked_file.path().join("pfx/system.reg"),
+    )
+    .unwrap();
+    assert_eq!(
+        observe(linked_file.path()).class,
+        PrefixClass::Indeterminate
+    );
+}
+
+#[test]
 fn only_arms_in_the_same_class_with_their_own_stamps_are_comparable() {
     let cold = |_: ()| (observe(arm(0, None, false).path()), "x");
     assert_eq!(comparable(&[cold(()), cold(())]), Ok(PrefixClass::Cold));

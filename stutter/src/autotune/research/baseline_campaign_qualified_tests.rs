@@ -143,7 +143,7 @@ fn an_action_that_made_the_tail_worse_is_a_valid_study_whose_decision_is_revert(
         child_verify_rules::processes_of,
         treatment::treatments_of,
     };
-    let mut run_of = campaign_that_acts(40_000_000);
+    let mut run_of = campaign_that_acts(80_000_000);
     run(&mut run_of);
     let dispositions = run_of.driver.dispositions();
     let action = dispositions

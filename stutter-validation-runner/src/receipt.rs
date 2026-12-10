@@ -9,9 +9,7 @@
 //!
 //! The field names here are the contract the library parses.
 use std::{
-    fs::{self, OpenOptions},
-    io::{self, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    io,
     path::{Path, PathBuf},
 };
 
@@ -31,7 +29,7 @@ fn safe_campaign(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
-/// Writes `<state_root>/receipts/<campaign>.json` atomically (temporary file, sync, rename) with
+/// Writes `<state_root>/receipts/<campaign>.json` atomically after syncing its issue journal, with
 /// mode 0644 and returns its path. The directory is created 0755. Refuses an unsafe campaign id,
 /// an unknown scope, an empty boot id and a lifetime over [`MAX_LIFETIME_SECONDS`].
 pub fn write_receipt(
@@ -57,8 +55,8 @@ pub fn write_receipt(
         return Err(bad("lifetime out of range"));
     }
     let dir = state_root.join("receipts");
-    fs::create_dir_all(&dir)?;
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))?;
+    let owner = Some((unsafe { libc::geteuid() }, unsafe { libc::getegid() }));
+    crate::secure_output::prepare_absolute_directory(&dir, owner, 0o755)?;
     let body = json!({
         "campaign_id": campaign_id,
         "scopes": scopes,
@@ -66,15 +64,6 @@ pub fn write_receipt(
         "boot_id": boot_id.trim(),
         "expires_unix": now_unix.saturating_add(lifetime_seconds),
     });
-    let temporary = dir.join(format!(".{campaign_id}.json.tmp"));
-    let mut file = OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .mode(0o644)
-        .open(&temporary)?;
-    file.write_all(body.to_string().as_bytes())?;
-    file.sync_all()?;
     // The authoritative issue record lives with the root-owned receipts, not with the caller: it is
     // appended and synced before the receipt becomes visible, so a receipt never exists unrecorded.
     let journal_line = format!(
@@ -88,29 +77,20 @@ pub fn write_receipt(
             "expires_unix": now_unix.saturating_add(lifetime_seconds),
         })
     );
-    let recorded = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o644)
-        .open(dir.join("issued.jsonl"))
-        .and_then(|mut journal| {
-            journal.write_all(journal_line.as_bytes())?;
-            journal.sync_all()
-        });
-    if let Err(error) = recorded {
-        let _ = fs::remove_file(&temporary);
-        return Err(error);
-    }
+    crate::secure_output::append_file(
+        &dir.join("issued.jsonl"),
+        journal_line.as_bytes(),
+        0o644,
+        owner,
+    )?;
     let target = dir.join(format!("{campaign_id}.json"));
-    fs::rename(&temporary, &target)?;
-
-    fs::File::open(&dir)?.sync_all()?;
+    crate::secure_output::atomic_write(&target, body.to_string().as_bytes(), 0o644, owner)?;
     Ok(target)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::MetadataExt;
+    use std::{fs, os::unix::fs::MetadataExt};
 
     use super::*;
 

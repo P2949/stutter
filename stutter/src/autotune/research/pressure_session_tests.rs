@@ -82,6 +82,7 @@ fn action(applied: u64, settled: u64) -> (Value, Vec<Value>) {
             "permitted_unix": applied - 1, "applied_unix": applied, "settled_unix": settled,
             "transaction": "tx-control", "peak_tokens": 1,
                 "original": crate::autotune::research::evidence_producers::kernel_state_json(5_000, 100, 1_000),
+                "applied": crate::autotune::research::evidence_producers::kernel_state_applied_json(5_000, 100, 1_000),
                 "restored": crate::autotune::research::evidence_producers::kernel_state_json(5_000, 100, 1_000),
         }),
         export.records().to_vec(),

@@ -58,10 +58,15 @@ pub fn from_controller(
     diagnosis: &ControllerDiagnosis,
     action_proposed: bool,
 ) -> OracleDiagnosis {
-    let reported = oracle_causes(&diagnosis.attributed_causes());
+    let attributed = diagnosis.attributed_causes();
+    let reported = oracle_causes(&attributed);
+    let asserted_unmapped = attributed
+        .iter()
+        .any(|cause| *cause != StutterCause::Unknown && oracle_cause(*cause).is_none());
     OracleDiagnosis {
         case_id: case_id.to_owned(),
-        abstained: reported.is_empty() && !action_proposed,
+        abstained: reported.is_empty() && !action_proposed && !asserted_unmapped,
+        asserted_unmapped,
         reported,
         action_proposed,
     }
@@ -223,6 +228,7 @@ pub fn evaluate(file: &CaseFile) -> Result<Evaluation, &'static str> {
             cases.push(grade(frozen, row));
         }
         diagnoses.push(OracleDiagnosis {
+            asserted_unmapped: row.unmapped.iter().any(|name| name != "Unknown"),
             case_id: row.case_id.clone(),
             reported,
             abstained: row.abstained,

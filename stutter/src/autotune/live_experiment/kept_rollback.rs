@@ -52,6 +52,19 @@ impl LiveExperimentManager {
         if input.simulate_action_effects && input.controller_journal_path.is_none() {
             return Ok(());
         }
+        let worker_managed = !input.simulate_action_effects
+            && (input.worker_only_mutation
+                || (input.mode == crate::daemon::policy::DaemonMode::ApplyMediumRisk
+                    && experiment.safety_class > crate::actions::SafetyClass::ReversibleLowRisk));
+        let worker_plan_json = worker_managed
+            .then(|| {
+                let request = crate::daemon::privilege::CandidatePlanRequest::from_candidate(
+                    experiment.candidate.clone(),
+                    crate::audit::unix_nanos_now(),
+                );
+                crate::daemon::privilege::PrivilegedWorkerCandidatePlan::from_plan_request(&request)
+            })
+            .and_then(|plan| serde_json::to_string(&plan).ok());
         record_kept(
             &kept_ledger_path(&controller_journal_path(input)),
             KeptLedgerEntry {
@@ -62,6 +75,8 @@ impl LiveExperimentManager {
                 rollback_token: experiment.rollback.clone(),
                 mode: Some(experiment.mode),
                 safety_class: Some(experiment.safety_class.clone()),
+                worker_managed: Some(worker_managed),
+                worker_plan_json,
                 kept_unix_nanos,
             },
         )

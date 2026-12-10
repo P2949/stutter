@@ -23,10 +23,17 @@ use crate::{
         live_experiment::{
             LiveExperimentManager, LiveExperimentManagerInput, LiveExperimentRuntimeState,
         },
-        objective::{ObjectiveSignals, runnable_signal::complete_runnable_population_for_tests},
-        observation::AutotuneObservation,
+        objective::{
+            ObjectiveSignalQuality, ObjectiveSignals,
+            runnable_signal::complete_runnable_population_for_tests,
+        },
+        observation::{
+            ActiveAffinitySnapshot, ActiveCgroupSnapshot, ActiveConfigSnapshot, ActiveTaskSnapshot,
+            AutotuneObservation,
+        },
         planning::candidate::CandidateAction,
         quality::OnlineDataQuality,
+        sensors::{SensorReading, SensorScope},
         situation::SituationKind,
         startup_recovery::{
             StartupRecoveryConfig, StartupRecoveryOutcome, recover_controller_journal_with_executor,
@@ -238,6 +245,10 @@ impl Sim {
         let mut signals = ObjectiveSignals::from_window_score(&window);
         complete_runnable_population_for_tests(&mut signals);
         signals.runnable_latency_p99_ns = Some(p99);
+        signals.runnable_latency_p99_floor_ns = Some(p99);
+        signals.signal_quality.thermal = ObjectiveSignalQuality::Direct;
+        signals.thermal_degraded = Some(false);
+        signals.thermal_throttle_count = Some(0);
         signals.runnable_over_5ms = Some(over_5ms);
         AutotuneObservation {
             now_unix_nanos: self.now,
@@ -258,6 +269,38 @@ impl Sim {
             focus_confidence: 1.0,
             focus_roots: vec![1234],
             objective_signals: signals,
+            sensor_readings: vec![SensorReading {
+                sensor: "oom_guard".to_owned(),
+                monotonic_ns: self.now as u64,
+                scope: SensorScope::Cgroup,
+                quality: ObjectiveSignalQuality::Direct,
+                values: ["low", "high", "max", "oom", "oom_kill"]
+                    .into_iter()
+                    .map(|counter| (format!("{counter}_delta"), 0.0))
+                    .collect(),
+                lost: 0,
+                provenance: "simulation fixture".to_owned(),
+            }],
+            active_tasks: vec![ActiveTaskSnapshot {
+                tid: 1234_u32.into(),
+                process_pid: 1234_u32.into(),
+                comm: "game".to_owned(),
+                class: crate::process_tree::TaskClass::Game,
+                process_starttime_ticks: None,
+                task_starttime_ticks: None,
+                cgroup_path: Some("/sys/fs/cgroup/user.slice/user-1000.slice".to_owned()),
+            }],
+            active_config_snapshot: Some(ActiveConfigSnapshot {
+                affinity: ActiveAffinitySnapshot {
+                    per_tid: [(1234, "0-7".to_owned())].into_iter().collect(),
+                },
+                cgroup: ActiveCgroupSnapshot {
+                    per_tid: [(1234, "/sys/fs/cgroup/user.slice/user-1000.slice".to_owned())]
+                        .into_iter()
+                        .collect(),
+                },
+                ..ActiveConfigSnapshot::default()
+            }),
             ..AutotuneObservation::default()
         }
     }

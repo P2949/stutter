@@ -202,19 +202,6 @@ impl DriverStudyAttempts {
         }
     }
 
-    /// Record what a finished child spent of the campaign's active-time and evidence budgets.
-    fn record_budget(&self, study: &ChildStudy, driver: &Driver) -> anyhow::Result<()> {
-        let studies = open_dir(&self.campaign, STUDIES_DIR)?;
-        let dir = open_dir(&studies, dir_name(study))?;
-        let evidence = open_dir(&dir, "evidence")?;
-        super::campaign_budget::record(
-            &dir,
-            &evidence,
-            self.parent.uid,
-            driver.child_active_seconds(),
-        )
-    }
-
     /// Record the action receipts in the study directory. An existing file must be byte-identical.
     fn write_receipts(
         &self,
@@ -568,6 +555,9 @@ impl StudyAttempts for DriverStudyAttempts {
             step,
             Step::Sealed(_) | Step::Cancelled | Step::Stopped(_) | Step::Halted(_)
         ) {
+            if matches!(step, Step::Running(_) | Step::SettlementPending) {
+                return Err("SettlementPending");
+            }
             return Err("SettlementUnproven");
         }
         let (_, driver) = self.running.as_ref().ok_or("SettlementUnproven")?;
@@ -657,7 +647,9 @@ impl StudyAttempts for DriverStudyAttempts {
             _ => None,
         };
         match step {
-            Step::Waiting | Step::Running(_) | Step::Sealed(_) => Ok(None),
+            Step::Waiting | Step::Running(_) | Step::SettlementPending | Step::Sealed(_) => {
+                Ok(None)
+            }
             Step::OwnershipUnresolved(reason) => {
                 anyhow::bail!("child ownership unresolved: {reason}")
             }
@@ -680,6 +672,8 @@ impl StudyAttempts for DriverStudyAttempts {
     }
 }
 
+#[path = "driver_attempts_budget.rs"]
+mod budget;
 #[path = "driver_attempts_persistence.rs"]
 mod persistence;
 #[path = "driver_attempts_pressure.rs"]

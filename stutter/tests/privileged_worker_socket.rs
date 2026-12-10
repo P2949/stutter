@@ -8,7 +8,7 @@ use std::{
 };
 
 use stutter::api::{
-    actions::{NiceAction, NicePolicy, RollbackToken, TaskIdentity},
+    actions::{NiceAction, NicePolicy, TaskIdentity},
     autotune::{
         ObjectiveKind,
         candidate::{CandidateAction, CandidateEvidence, NiceActionPlan},
@@ -16,7 +16,7 @@ use stutter::api::{
     daemon::{
         ActionSource, CandidateApplyRequest, CandidatePlanRequest, DaemonPolicy,
         DaemonPolicyContext, InProcessPrivilegedActionService, PrivilegedActionService,
-        PrivilegedWorkerHandle, RollbackRequest, UnixSocketPrivilegedActionService,
+        PrivilegedWorkerHandle, UnixSocketPrivilegedActionService,
         run_privileged_worker_with_service,
     },
 };
@@ -120,7 +120,7 @@ fn candidate_apply_request(candidate: CandidateAction) -> CandidateApplyRequest 
 }
 
 #[test]
-fn worker_socket_apply_and_rollback_roundtrip() -> anyhow::Result<()> {
+fn worker_socket_noop_apply_is_refused_without_mutation() -> anyhow::Result<()> {
     if !unix_socket_bind_supported() {
         return Ok(());
     }
@@ -136,21 +136,16 @@ fn worker_socket_apply_and_rollback_roundtrip() -> anyhow::Result<()> {
     wait_for_socket(&socket);
 
     let client = UnixSocketPrivilegedActionService::new(&socket);
+    let (_, original_nice, _) = parse_thread_stat()?;
     let candidate = current_thread_nice_candidate()?;
     let dry_run = client.dry_run_candidate(candidate_apply_request(candidate.clone()))?;
     assert_eq!(dry_run.candidate_name, "socket-nice-noop");
 
-    let apply = client.apply_candidate(candidate_apply_request(candidate.clone()))?;
-    let rollback_token = apply.rollback.clone();
-    assert!(matches!(rollback_token, RollbackToken::NiceRestore { .. }));
-
-    let rollback = client.rollback(RollbackRequest {
-        candidate,
-        token: apply.rollback,
-        policy: DaemonPolicy::apply_medium_risk(ActionSource::Test),
-        context: DaemonPolicyContext::default(),
-    })?;
-    assert_eq!(rollback.affected_tasks, rollback_token.affected_tasks());
+    let error = client
+        .apply_candidate(candidate_apply_request(candidate))
+        .expect_err("a no-op dry run cannot authorize apply");
+    assert!(format!("{error:#}").contains("dry run found no effect to apply"));
+    assert_eq!(parse_thread_stat()?.1, original_nice);
 
     client.request_shutdown()?;
     handle.join().expect("worker thread panicked")?;

@@ -309,6 +309,13 @@ pub(crate) fn evaluate_proposal_static(
         }
     }
 
+    if proposal.candidate.is_mutation_provider() && input.observation.external_owners.is_none() {
+        deny_reasons.push(CandidateDenyReason::ExternallyOwnedResource);
+        deny_messages.push(
+            "external owner state is unknown or stale; refresh before applying mutation".to_owned(),
+        );
+    }
+
     if let Some(owners) = input.observation.external_owners.as_ref() {
         use crate::{
             autotune::operation::MutationOperationKind as Op,

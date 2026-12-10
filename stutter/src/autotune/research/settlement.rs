@@ -149,11 +149,37 @@ pub(crate) fn owned_process_tree_settled(
         .process
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("no frozen Steam client identity"))?;
+    // A launch request held by a client that has gone went with it, and a replacement client never received it. What can
+    // still be running is then a game, Wine or Proton process, which the host scan finds whichever client started it. An
+    // intact frozen client keeps the stricter rule: nothing busy beyond its own tree.
+    if frozen_client_departed(proc_root, client) {
+        return Ok(!super::lease_inspect::historical::host_has_game_now(
+            proc_root,
+            context.intent.uid,
+        )?);
+    }
     Ok(!host_has_game_or_foreign_steam(
         proc_root,
         client,
         context.intent.uid,
     ))
+}
+
+/// Positive evidence that the frozen client or its web helper has gone: its PID no longer exists, or now belongs to a
+/// process started at another time. A process that cannot be read is not shown gone.
+fn frozen_client_departed(
+    proc_root: &std::path::Path,
+    client: &super::SteamProcessIdentity,
+) -> bool {
+    let departed = |pid: u32, start_ticks: u64| match std::fs::symlink_metadata(
+        proc_root.join(pid.to_string()),
+    ) {
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        Ok(_) => crate::telemetry::proc_view::live_process(proc_root, pid)
+            .is_some_and(|process| process.start_ticks != start_ticks),
+    };
+    departed(client.steam_pid, client.steam_start_ticks)
+        || departed(client.webhelper_pid, client.webhelper_start_ticks)
 }
 
 #[cfg(test)]
@@ -292,6 +318,24 @@ mod tests {
         assert!(!settled(Ok(Sighting::Multiple), proc.path()).unwrap());
         add(proc.path(), 300, 100, 20, "wineserver");
         assert!(!settled(Ok(Sighting::None), proc.path()).unwrap());
+        std::fs::remove_dir_all(proc.path().join("300")).unwrap();
+        // The frozen client has restarted: the request it held went with it, so a replacement client alone does not keep
+        // the attempt unsettled, while any game, Wine or Proton process still does.
+        for pid in [100, 101] {
+            std::fs::remove_dir_all(proc.path().join(pid.to_string())).unwrap();
+        }
+        add(proc.path(), 400, 1, 30, "steam");
+        add(proc.path(), 401, 400, 31, "steamwebhelper");
+        assert!(settled(Ok(Sighting::None), proc.path()).unwrap());
+        assert!(!settled(Ok(Sighting::Multiple), proc.path()).unwrap());
+        for comm in ["wineserver", "reaper", "pressure-vessel", "Cyberpunk2077.e"] {
+            add(proc.path(), 402, 400, 32, comm);
+            assert!(!settled(Ok(Sighting::None), proc.path()).unwrap(), "{comm}");
+            std::fs::remove_dir_all(proc.path().join("402")).unwrap();
+        }
+        // The same PID reused by a later process is a departed client too.
+        add(proc.path(), 100, 1, 99, "bash");
+        assert!(settled(Ok(Sighting::None), proc.path()).unwrap());
         // An unreadable observer, an unreadable /proc, or a missing client is unknown.
         assert!(settled(Err(anyhow::anyhow!("x")), proc.path()).is_err());
         assert!(

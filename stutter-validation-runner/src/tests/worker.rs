@@ -29,10 +29,25 @@ fn sha256(bytes: &[u8]) -> String {
 fn repository_with_fake_worker(root: &Path) -> String {
     let bin = root.join("target/debug");
     std::fs::create_dir_all(&bin).unwrap();
-    let script = b"#!/bin/sh\n: > \"$3\"\nexec sleep 60\n";
-    std::fs::write(bin.join("stutter"), script).unwrap();
+    let test_binary = std::env::current_exe().unwrap();
+    let script = format!(
+        "#!/bin/sh\nexport STUTTER_WORKER_FIXTURE_SOCKET=\"$3\"\nexec '{}' --exact tests::worker::socket_worker_fixture_child --nocapture\n",
+        test_binary.display()
+    );
+    std::fs::write(bin.join("stutter"), &script).unwrap();
     std::fs::set_permissions(bin.join("stutter"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    sha256(script)
+    sha256(script.as_bytes())
+}
+
+#[test]
+fn socket_worker_fixture_child() {
+    let Some(path) = std::env::var_os("STUTTER_WORKER_FIXTURE_SOCKET") else {
+        return;
+    };
+    let _listener = std::os::unix::net::UnixListener::bind(path).unwrap();
+    loop {
+        std::thread::park();
+    }
 }
 
 #[test]

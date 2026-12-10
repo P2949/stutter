@@ -4,14 +4,14 @@
 //! beyond the staged file and the repository the campaign belongs to.
 use std::{
     fs,
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
 };
 
 use stutter_core::hash::sha256_hex;
 
-use crate::{model::Authorization, state::atomic_write};
+use crate::model::Authorization;
 
 // Under the state root rather than /usr/local: that path exists, is writable by root and survives
 // reboots on every layout, including NixOS where /usr/local is absent.
@@ -24,6 +24,10 @@ pub const UNITS: [&str; 2] = [
     "stutter-validation-runner.service",
     "stutter-validation-resume.service",
 ];
+const RUNNER_UNIT: &[u8] =
+    include_bytes!("../../packaging/systemd/stutter-validation-runner.service");
+const RESUME_UNIT: &[u8] =
+    include_bytes!("../../packaging/systemd/stutter-validation-resume.service");
 /// Written by the host's declarative configuration (never by the campaign): the root-owned
 /// statement that units and `STATE_ROOT` persist across reboots.
 pub const PERSISTENCE_MARKER: &str = "/etc/stutter-validation/persistent-runner-v1.json";
@@ -212,6 +216,8 @@ pub struct InstallPlan {
     pub runner_source: PathBuf,
     pub runner_destination: PathBuf,
     pub units: Vec<(PathBuf, PathBuf)>,
+    /// Exact compiled-in unit bytes checked against the repository during planning.
+    pub unit_contents: Vec<Vec<u8>>,
     pub mode: InstallMode,
     pub authorization_destination: PathBuf,
     pub campaign_state: PathBuf,
@@ -264,7 +270,7 @@ pub fn plan_install(
         // Without a resume service that outlives a reboot, rebooting would strand the campaign.
         authorization.max_reboots = 0;
     }
-    let (mut units, mut dropin) = (Vec::new(), None);
+    let (mut units, mut unit_contents, mut dropin) = (Vec::new(), Vec::new(), None);
     if mode != InstallMode::ExternallyManagedPersistent {
         let (unit_dir, _) = layout.unit_dir();
         let home = fs::read_to_string(layout.root.join("etc/passwd"))
@@ -278,19 +284,36 @@ pub fn plan_install(
         ));
         for unit in UNITS {
             let source = canonical.join("packaging/systemd").join(unit);
-            if !source.is_file() {
+            let expected = match unit {
+                "stutter-validation-runner.service" => RUNNER_UNIT,
+                "stutter-validation-resume.service" => RESUME_UNIT,
+                _ => return Err(format!("{unit} has no compiled validation template")),
+            };
+            let contents = match fs::read(&source) {
+                Ok(contents) => contents,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(format!(
+                        "{} is missing from the repository",
+                        source.display()
+                    ));
+                }
+                Err(error) => return Err(format!("{}: {error}", source.display())),
+            };
+            if contents != expected {
                 return Err(format!(
-                    "{} is missing from the repository",
+                    "{} differs from the runner's compiled validation unit",
                     source.display()
                 ));
             }
             units.push((source, unit_dir.join(unit)));
+            unit_contents.push(expected.to_vec());
         }
     }
     Ok(InstallPlan {
         runner_source: runner_source.to_path_buf(),
         runner_destination: layout.runner(),
         units,
+        unit_contents,
         mode,
         authorization_destination: layout
             .campaign_state(&authorization.campaign_id)
@@ -303,48 +326,61 @@ pub fn plan_install(
     })
 }
 
-fn install_file(source: &Path, destination: &Path, mode: u32) -> std::io::Result<()> {
-    install_bytes(&fs::read(source)?, destination, mode)
-}
-
 fn install_bytes(bytes: &[u8], destination: &Path, mode: u32) -> std::io::Result<()> {
-    atomic_write(destination, bytes)?;
-    fs::set_permissions(destination, fs::Permissions::from_mode(mode))?;
-    if crate::sys::effective_uid() == 0 {
-        std::os::unix::fs::chown(destination, Some(0), Some(0))?;
-    }
-    Ok(())
+    crate::secure_output::atomic_write(
+        destination,
+        bytes,
+        mode,
+        (crate::sys::effective_uid() == 0).then_some((0, 0)),
+    )
 }
 
 /// Applies the plan. With `activate` it also reloads systemd and enables the services; tests and
 /// dry runs install files only.
 pub fn execute(plan: &InstallPlan, activate: bool) -> Result<(), String> {
     let io = |what: &str, error: std::io::Error| format!("{what}: {error}");
-    install_file(&plan.runner_source, &plan.runner_destination, 0o755)
+    let runner_bytes = fs::read(&plan.runner_source).map_err(|e| io("read runner", e))?;
+    if sha256_hex(&runner_bytes) != plan.authorization.runner_sha256 {
+        return Err("the runner changed after authorization; refusing installation".to_owned());
+    }
+    if plan.units.len() != plan.unit_contents.len() {
+        return Err("the planned unit list is incomplete".to_owned());
+    }
+    let owner = (crate::sys::effective_uid() == 0).then_some((0, 0));
+    let mut destinations: Vec<&Path> = vec![&plan.runner_destination];
+    destinations.extend(
+        plan.units
+            .iter()
+            .map(|(_, destination)| destination.as_path()),
+    );
+    if let Some((path, _)) = &plan.dropin {
+        destinations.push(path);
+    }
+    for destination in destinations {
+        let parent = destination
+            .parent()
+            .ok_or_else(|| "install destination has no parent".to_owned())?;
+        crate::secure_output::prepare_absolute_directory(parent, owner, 0o755)
+            .map_err(|e| io("prepare install directory", e))?;
+    }
+    install_bytes(&runner_bytes, &plan.runner_destination, 0o755)
         .map_err(|e| io("install runner", e))?;
-    for (source, destination) in &plan.units {
-        install_file(source, destination, 0o644).map_err(|e| io("install unit", e))?;
+    for ((_, destination), contents) in plan.units.iter().zip(&plan.unit_contents) {
+        install_bytes(contents, destination, 0o644).map_err(|e| io("install unit", e))?;
     }
     if let Some((path, body)) = &plan.dropin {
         install_bytes(body.as_bytes(), path, 0o644).map_err(|e| io("install unit drop-in", e))?;
     }
-    fs::create_dir_all(&plan.campaign_state).map_err(|e| io("create state directory", e))?;
-    fs::set_permissions(&plan.campaign_state, fs::Permissions::from_mode(0o700))
-        .map_err(|e| io("chmod state", e))?;
+    crate::secure_output::prepare_absolute_directory(&plan.campaign_state, owner, 0o700)
+        .map_err(|e| io("create state directory", e))?;
     let body = serde_json::to_vec_pretty(&plan.authorization).map_err(|e| e.to_string())?;
-    atomic_write(&plan.authorization_destination, &body)
-        .map_err(|e| io("write authorization", e))?;
-    fs::set_permissions(
+    crate::secure_output::atomic_write(
         &plan.authorization_destination,
-        fs::Permissions::from_mode(0o600),
+        &body,
+        0o600,
+        (crate::sys::effective_uid() == 0).then_some((0, 0)),
     )
-    .map_err(|e| io("chmod authorization", e))?;
-    if crate::sys::effective_uid() == 0 {
-        std::os::unix::fs::chown(&plan.campaign_state, Some(0), Some(0))
-            .map_err(|e| io("chown state", e))?;
-        std::os::unix::fs::chown(&plan.authorization_destination, Some(0), Some(0))
-            .map_err(|e| io("chown authorization", e))?;
-    }
+    .map_err(|e| io("write authorization", e))?;
     // `current` decides which campaign may wake after a reboot, so it is replaced in one rename:
     // there is no instant at which it is missing.
     replace_link(&plan.campaign_state, &plan.current_link).map_err(|e| io("link current", e))?;
@@ -408,11 +444,5 @@ pub fn apply_boot_discovery(
 
 /// Points `link` at `target` atomically and durably.
 fn replace_link(target: &Path, link: &Path) -> std::io::Result<()> {
-    let parent = link.parent().unwrap_or(Path::new("."));
-    let temporary = parent.join(format!(".current.tmp-{}", std::process::id()));
-    let _ = fs::remove_file(&temporary);
-    std::os::unix::fs::symlink(target, &temporary)?;
-    fs::File::open(parent)?.sync_all()?;
-    fs::rename(&temporary, link)?;
-    fs::File::open(parent)?.sync_all()
+    crate::secure_output::atomic_symlink(target, link)
 }

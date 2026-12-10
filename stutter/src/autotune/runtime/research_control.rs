@@ -72,6 +72,7 @@ struct ActiveCampaign {
     deadline_unix_seconds: u64,
 }
 
+#[derive(Clone)]
 struct TerminalCampaign {
     phase: ResearchPhase,
     intent_sha256: String,
@@ -79,6 +80,19 @@ struct TerminalCampaign {
     report_persisted: Option<bool>,
     finalization_verified: Option<bool>,
     primary_cause: Option<&'static str>,
+}
+
+#[derive(Clone, Copy)]
+enum PendingTerminalTransition {
+    Advance(ResearchPhase),
+    Deadline,
+    Health,
+}
+
+#[derive(Clone)]
+struct PendingTerminalSettlement {
+    terminal: TerminalCampaign,
+    transition: PendingTerminalTransition,
 }
 
 /// Controller-owned admission and management state. The production controller supplies host
@@ -94,6 +108,7 @@ pub(super) struct ResearchCoordinator {
     admission: admission::AdmissionStatus,
     active: Option<ActiveCampaign>,
     terminal: Option<TerminalCampaign>,
+    pending_terminal: Option<PendingTerminalSettlement>,
     terminal_recheck_pending: bool,
     submitted: bool,
     recovery_pending: bool,
@@ -175,6 +190,7 @@ impl ResearchCoordinator {
             admission: admission::AdmissionStatus::default(),
             active: None,
             terminal: None,
+            pending_terminal: None,
             terminal_recheck_pending: false,
             submitted: false,
             recovery_pending: false,
@@ -358,6 +374,7 @@ impl ResearchCoordinator {
         } else {
             match envelope.request.request() {
                 ResearchRequest::Status {} => self.status(),
+                ResearchRequest::Facts {} => self.facts_response(),
                 ResearchRequest::Submit { intent } => self.submit(
                     intent,
                     envelope.request.uid(),
@@ -369,11 +386,11 @@ impl ResearchCoordinator {
                 ResearchRequest::Resume {} => self.resume(now),
                 ResearchRequest::Cancel {} => self.cancel(now),
                 ResearchRequest::Report {} => self.report_response(false, envelope.request.uid()),
-                ResearchRequest::Verify {} => self.report_response(true, envelope.request.uid()),
+                ResearchRequest::Verify {} => self.verify_response(envelope.request.uid()),
                 ResearchRequest::Retire {} => self.retire(),
             }
         };
-        let _ = envelope.reply.send(response);
+        let _ = envelope.reply.send(status::bounded(response));
     }
 
     fn submit(
@@ -660,10 +677,12 @@ async fn accept_connections(listener: UnixListener, uid: u32, sender: mpsc::Send
                 return;
             };
             let (reply, answer) = oneshot::channel();
+            let wait =
+                crate::autotune::research::reply_deadline(request.request(), RESPONSE_TIMEOUT);
             if sender.try_send(Envelope { request, reply }).is_err() {
                 return;
             }
-            let Ok(Ok(response)) = tokio::time::timeout(RESPONSE_TIMEOUT, answer).await else {
+            let Ok(Ok(response)) = tokio::time::timeout(wait, answer).await else {
                 return;
             };
             let _ = tokio::task::spawn_blocking(move || {

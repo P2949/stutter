@@ -86,6 +86,7 @@ impl AutotuneRuntime {
         if outcome.gone {
             self.managed_source = None;
             self.frame_source = None;
+            self.frame_withheld = 0;
             self.frame_clock = crate::telemetry::frame_clock::FrameClock::default();
             self.controller.window.clear_frames();
             return;
@@ -116,12 +117,13 @@ impl AutotuneRuntime {
             .frame_clock
             .align(now, monitor_now, FRAMES_PER_POLL, outcome.frames);
         let uncertainty = self.frame_clock.uncertainty_ms() + bracket_ms;
-        source.record_alignment(uncertainty, aligned.unplaced);
         if aligned.epoch_changed {
             // A new epoch (rotation, truncation, replacement) never mixes with the old frames,
-            // and what was lost in the old one does not taint the new one.
-            source.reset_loss();
+            // and what was lost in the old one does not taint the new one. This poll's own losses are the new one's.
+            source.begin_epoch_loss_window();
+            self.frame_withheld = 0;
         }
+        source.record_alignment(uncertainty, aligned.unplaced);
         if aligned.epoch_changed || aligned.invalidate_window {
             // Frames mapped under an earlier alignment are not covered by this one. Clearing also
             // withdraws the attestation, which is re-derived from the source on this tick.
@@ -140,7 +142,29 @@ impl AutotuneRuntime {
             aligned.unplaced,
         );
         let resident = origin.as_ref().and(self.research_resident.clone());
+        // Whose frames these are: only frames of the attempt's own process enter its record or its receipt.
+        let snapshot = source.shared_status().lock().ok().map(|status| {
+            crate::autotune::research::telemetry_observer::SourceSnapshot::of(&status, now)
+        });
+        let producer = snapshot
+            .as_ref()
+            .and_then(|s| Some((s.producer_pid?, s.producer_start_ticks?)));
         let current = aligned.frames.last().map(|(epoch, _)| *epoch);
+        if origin.is_none() {
+            // Frames read before their placement is bounded are missing from the record; the first placed frame says so.
+            let held = aligned
+                .frames
+                .iter()
+                .filter(|(epoch, _)| Some(*epoch) == current)
+                .count();
+            self.frame_withheld = self
+                .frame_withheld
+                .saturating_add(u64::try_from(held).unwrap_or(u64::MAX))
+                .saturating_add(aligned.unplaced);
+        }
+        let now_unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
         let mut newest_mapped = None;
         let mut first = true;
         for (epoch, event) in aligned.frames {
@@ -152,12 +176,27 @@ impl AutotuneRuntime {
             if let Some(origin) = &origin {
                 let mut origin = origin.clone();
                 origin.epoch = epoch;
-                // The rows the source could not place are lost before the first frame of this poll, not every frame.
-                if !std::mem::take(&mut first) {
+                // The rows the source could not place, and those withheld before placement was bounded, are lost before
+                // the first frame of this poll, not every frame.
+                if std::mem::take(&mut first) {
+                    origin.lost_before = origin
+                        .lost_before
+                        .saturating_add(std::mem::take(&mut self.frame_withheld));
+                } else {
                     origin.lost_before = 0;
                 }
-                if let Some(Ok(mut observer)) = resident.as_ref().map(|resident| resident.lock()) {
-                    observer.observe_sourced_frame(&event, origin);
+                if let (Some(Ok(mut observer)), Some(producer)) =
+                    (resident.as_ref().map(|resident| resident.lock()), producer)
+                {
+                    observer.observe_sourced_frame(&event, origin, producer);
+                }
+                if let (Some(Ok(mut observer)), Some(snapshot)) = (
+                    self.research_telemetry.as_ref().map(|t| t.lock()),
+                    snapshot.as_ref(),
+                ) {
+                    let age_ms = monitor_now.map_or(0, |now| now.saturating_sub(event.elapsed_ms));
+                    observer
+                        .count_sourced_frame_at(now_unix.saturating_sub(age_ms / 1000), snapshot);
                 }
             }
             self.controller.window.push_frame(event);
@@ -205,6 +244,7 @@ impl AutotuneRuntime {
         self.frame_generation = self.frame_generation.wrapping_add(1);
         self.frame_source = Some(source.shared_status());
         self.frame_epoch = 0;
+        self.frame_withheld = 0;
         self.frame_clock = crate::telemetry::frame_clock::FrameClock::default();
         self.managed_source = Some(source);
     }
@@ -236,6 +276,7 @@ impl AutotuneRuntime {
     /// source, so nothing produced before the boundary is scored in the next phase.
     pub(super) fn clear_measurement_window(&mut self) {
         self.controller.window.clear();
+        self.frame_withheld = 0;
         if let Some(source) = self.managed_source.as_mut() {
             source.discard_pending(Path::new("/proc"), Instant::now());
         }

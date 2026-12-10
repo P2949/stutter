@@ -168,6 +168,73 @@ fn runtime_experiments_reserve_distinct_restore_paths() {
 }
 
 #[test]
+fn restore_directory_retention_removes_only_old_owned_empty_directories() {
+    use std::os::unix::fs::MetadataExt;
+
+    let root = crate::test_support::TestRoot::new("experiment-restore-retention");
+    let journal = root.join("controller.json");
+    let experiments = root.join("experiments");
+    std::fs::create_dir_all(&experiments).unwrap();
+    let uid = crate::syscall::geteuid();
+    let pid = std::process::id();
+    let mut oldest = None;
+    for timestamp in 1..=130_u128 {
+        let directory = experiments.join(format!("{timestamp}-{pid}"));
+        std::fs::create_dir(&directory).unwrap();
+        assert_eq!(std::fs::metadata(&directory).unwrap().uid(), uid);
+        oldest.get_or_insert(directory);
+    }
+    let unsettled = experiments.join(format!("1000-{pid}"));
+    std::fs::create_dir(&unsettled).unwrap();
+    std::fs::write(unsettled.join("restore.json"), b"pending").unwrap();
+    let unknown = experiments.join("manual-keep");
+    std::fs::create_dir(&unknown).unwrap();
+
+    super::super::journal::reserve_experiment_restore_path(&journal).unwrap();
+
+    assert!(!oldest.unwrap().exists());
+    assert!(unsettled.join("restore.json").is_file());
+    assert!(unknown.is_dir());
+    let canonical_owned = std::fs::read_dir(&experiments)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry.file_name().to_str().is_some_and(|name| {
+                name.split_once('-').is_some_and(|(timestamp, pid)| {
+                    timestamp.parse::<u128>().is_ok() && pid.parse::<u32>().is_ok_and(|pid| pid > 0)
+                })
+            }) && entry.metadata().is_ok_and(|metadata| metadata.uid() == uid)
+        })
+        .count();
+    assert_eq!(canonical_owned, 128);
+}
+
+#[test]
+fn restore_directory_retention_refuses_to_prune_unsettled_tokens() {
+    let root = crate::test_support::TestRoot::new("experiment-restore-retention-full");
+    let journal = root.join("controller.json");
+    let experiments = root.join("experiments");
+    std::fs::create_dir_all(&experiments).unwrap();
+    let pid = std::process::id();
+    for timestamp in 1..=128_u128 {
+        let directory = experiments.join(format!("{timestamp}-{pid}"));
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::write(directory.join("restore.json"), b"pending").unwrap();
+    }
+
+    let result = super::super::journal::reserve_experiment_restore_path(&journal);
+
+    assert!(result.is_err());
+    assert_eq!(std::fs::read_dir(&experiments).unwrap().count(), 128);
+    assert!(
+        experiments
+            .join("1-".to_owned() + &pid.to_string())
+            .join("restore.json")
+            .is_file()
+    );
+}
+
+#[test]
 fn runtime_executor_uses_injected_privileged_service_for_medium_risk_apply() {
     let journal_path = temp_journal_path("medium-injected");
     let service = FakePrivilegedService::default();

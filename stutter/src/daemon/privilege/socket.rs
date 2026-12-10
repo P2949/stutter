@@ -1,6 +1,11 @@
 //! Unix socket privileged action service client.
 
 use super::*;
+use crate::autotune::planning::candidate::CandidateAction;
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const PREPARED_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
+const FINAL_REPLY_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn unexpected_response_error(response: PrivilegedWorkerResponse) -> anyhow::Error {
     PrivilegedWorkerError::UnexpectedResponse {
@@ -29,37 +34,16 @@ impl UnixSocketPrivilegedActionService {
         &self,
         request: PrivilegedWorkerRequest,
     ) -> anyhow::Result<PrivilegedWorkerResponse> {
-        let mut stream = UnixStream::connect(self.socket_path()).with_context(|| {
-            format!(
-                "failed to connect to privileged worker socket {}",
-                self.socket_path().display()
-            )
-        })?;
-        serde_json::to_writer(&mut stream, &request)?;
-        stream.write_all(b"\n")?;
-        stream.flush()?;
-
-        let mut reader = BufReader::new(stream);
-        let mut line = String::new();
-        reader.read_line(&mut line).with_context(|| {
-            format!(
-                "failed to read privileged worker response from {}",
-                self.socket_path().display()
-            )
-        })?;
-        if line.trim().is_empty() {
-            return Err(PrivilegedWorkerError::EmptyResponse {
-                socket_path: self.socket_path().to_path_buf(),
-            }
-            .into());
-        }
-
-        serde_json::from_str(&line).with_context(|| {
-            format!(
-                "failed to decode privileged worker response from {}",
-                self.socket_path.display()
-            )
-        })
+        let deadline = Instant::now() + REQUEST_TIMEOUT;
+        let stream =
+            super::worker_protocol::connect(self.socket_path(), deadline).with_context(|| {
+                format!(
+                    "failed to connect to privileged worker socket {}",
+                    self.socket_path().display()
+                )
+            })?;
+        super::worker_protocol::write_frame(&stream, &request, deadline)?;
+        read_response(&stream, self.socket_path(), FINAL_REPLY_TIMEOUT)
     }
 
     /// Asks the bounded worker to settle every token it issued; returns how many were outstanding.
@@ -69,6 +53,26 @@ impl UnixSocketPrivilegedActionService {
             response @ PrivilegedWorkerResponse::Error { .. } => Err(response.into_error()),
             other => Err(unexpected_response_error(other)),
         }
+    }
+
+    /// Restore a root-issued token through the existing rollback request. The worker matches
+    /// the exact token in its private ledger and uses its stored plan; this adds no IPC operation.
+    pub fn rollback_worker_token(
+        &self,
+        candidate: CandidateAction,
+        token: RollbackToken,
+    ) -> anyhow::Result<RollbackResult> {
+        <Self as PrivilegedActionService>::rollback(
+            self,
+            RollbackRequest {
+                candidate,
+                token,
+                policy: crate::daemon_policy::DaemonPolicy::apply_medium_risk(
+                    crate::daemon_policy::ActionSource::AutotuneRuntime,
+                ),
+                context: Default::default(),
+            },
+        )
     }
 
     /// Read-only: how many tokens the worker issued and has not restored. A worker that keeps no
@@ -139,14 +143,16 @@ impl PrivilegedActionService for UnixSocketPrivilegedActionService {
         request: CandidateApplyRequest,
         prepared: &mut PreparedHook<'_>,
     ) -> anyhow::Result<ApplyResult> {
-        let mut stream = UnixStream::connect(self.socket_path()).with_context(|| {
-            format!(
-                "failed to connect to privileged worker socket {}",
-                self.socket_path().display()
-            )
-        })?;
+        let deadline = Instant::now() + REQUEST_TIMEOUT;
+        let stream =
+            super::worker_protocol::connect(self.socket_path(), deadline).with_context(|| {
+                format!(
+                    "failed to connect to privileged worker socket {}",
+                    self.socket_path().display()
+                )
+            })?;
         send_frame(
-            &mut stream,
+            &stream,
             &PrivilegedWorkerRequest::ApplyPrepared {
                 plan: PrivilegedWorkerCandidatePlan::from_plan_request(&request.plan),
                 policy: request.policy,
@@ -154,15 +160,17 @@ impl PrivilegedActionService for UnixSocketPrivilegedActionService {
                 max_plan_age_nanos: request.max_plan_age_nanos,
             },
         )?;
-        let mut reader = BufReader::new(stream.try_clone()?);
-        let (token, digest) = match read_frame(&mut reader, self.socket_path())? {
-            PrivilegedWorkerResponse::Prepared {
-                rollback,
-                snapshot_digest,
-            } => (rollback, snapshot_digest),
-            response @ PrivilegedWorkerResponse::Error { .. } => return Err(response.into_error()),
-            other => return Err(unexpected_response_error(other)),
-        };
+        let (token, digest) =
+            match read_response(&stream, self.socket_path(), PREPARED_REPLY_TIMEOUT)? {
+                PrivilegedWorkerResponse::Prepared {
+                    rollback,
+                    snapshot_digest,
+                } => (rollback, snapshot_digest),
+                response @ PrivilegedWorkerResponse::Error { .. } => {
+                    return Err(response.into_error());
+                }
+                other => return Err(unexpected_response_error(other)),
+            };
         // The digest binds the commit to exactly this token; a worker that misreports it is refused.
         // The caller's hook journals the token durably and only then may the worker mutate.
         let decision: anyhow::Result<()> = if rollback_snapshot_digest(&token) == digest {
@@ -175,14 +183,14 @@ impl PrivilegedActionService for UnixSocketPrivilegedActionService {
             .into())
         };
         send_frame(
-            &mut stream,
+            &stream,
             &PrivilegedWorkerRequest::CommitPrepared {
                 commit: decision.is_ok(),
                 snapshot_digest: digest,
             },
         )?;
         decision?;
-        match read_frame(&mut reader, self.socket_path())? {
+        match read_response(&stream, self.socket_path(), FINAL_REPLY_TIMEOUT)? {
             PrivilegedWorkerResponse::Apply { result } => Ok(result),
             response @ PrivilegedWorkerResponse::Error { .. } => Err(response.into_error()),
             other => Err(unexpected_response_error(other)),
@@ -209,34 +217,27 @@ impl PrivilegedActionService for UnixSocketPrivilegedActionService {
     }
 }
 
-fn send_frame(stream: &mut UnixStream, request: &PrivilegedWorkerRequest) -> anyhow::Result<()> {
-    serde_json::to_writer(&mut *stream, request)?;
-    stream.write_all(b"\n")?;
-    stream.flush()?;
-    Ok(())
+fn send_frame(stream: &UnixStream, request: &PrivilegedWorkerRequest) -> anyhow::Result<()> {
+    super::worker_protocol::write_frame(stream, request, Instant::now() + REQUEST_TIMEOUT)
 }
 
-fn read_frame(
-    reader: &mut BufReader<UnixStream>,
+fn read_response(
+    stream: &UnixStream,
     socket_path: &Path,
+    timeout: Duration,
 ) -> anyhow::Result<PrivilegedWorkerResponse> {
-    let mut line = String::new();
-    reader.read_line(&mut line).with_context(|| {
-        format!(
-            "failed to read privileged worker response from {}",
-            socket_path.display()
-        )
-    })?;
-    if line.trim().is_empty() {
-        return Err(PrivilegedWorkerError::EmptyResponse {
-            socket_path: socket_path.to_path_buf(),
+    match super::worker_protocol::read_frame(stream, Instant::now() + timeout) {
+        Err(error) if error.to_string().contains("empty privileged worker frame") => {
+            Err(PrivilegedWorkerError::EmptyResponse {
+                socket_path: socket_path.to_path_buf(),
+            }
+            .into())
         }
-        .into());
+        result => result.with_context(|| {
+            format!(
+                "failed to read privileged worker response from {}",
+                socket_path.display()
+            )
+        }),
     }
-    serde_json::from_str(&line).with_context(|| {
-        format!(
-            "failed to decode privileged worker response from {}",
-            socket_path.display()
-        )
-    })
 }

@@ -108,6 +108,17 @@ pub fn drop_bounding(capability: u32) -> io::Result<()> {
     .map(drop)
 }
 
+/// Reads the calling thread's capability bounding set from procfs.
+pub fn bounding_capabilities() -> io::Result<u64> {
+    let status = std::fs::read_to_string("/proc/self/status")?;
+    let value = status
+        .lines()
+        .find_map(|line| line.strip_prefix("CapBnd:").map(str::trim))
+        .ok_or_else(|| io::Error::other("CapBnd is missing from /proc/self/status"))?;
+    u64::from_str_radix(value, 16)
+        .map_err(|error| io::Error::other(format!("CapBnd is malformed: {error}")))
+}
+
 pub fn set_capabilities(sets: CapSets) -> io::Result<()> {
     let header = CapHeader {
         version: CAPABILITY_VERSION_3,

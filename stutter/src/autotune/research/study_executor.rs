@@ -557,6 +557,7 @@ impl<P: ProfileHook, A: StudyAttempts> StudyExecutor for HostStudyExecutor<P, A>
                 // campaign stops; they are never restored under an unresolved owner.
                 let recovered = match self.attempts.abort_outcome(study) {
                     Ok(recovered) => recovered,
+                    Err("SettlementPending") => return Ok(None),
                     Err(reason) => {
                         self.state = State::Unresolved;
                         return Ok(Some(unresolved(0, reason)));
@@ -613,6 +614,7 @@ impl<P: ProfileHook, A: StudyAttempts> StudyExecutor for HostStudyExecutor<P, A>
         };
         let outcome = match self.attempts.abort_outcome(study) {
             Ok(outcome) => outcome,
+            Err("SettlementPending") => return Err("SettlementPending"),
             Err(reason) => {
                 self.state = State::Unresolved;
                 return Err(reason);

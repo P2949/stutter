@@ -329,6 +329,7 @@ fn experiment_from_history(history: &Path) -> Option<Value> {
 fn population(signals: &Value) -> Option<Value> {
     Some(json!({
         "p99_ns": signals["runnable_latency_p99_ns"].as_u64()?,
+        "p99_floor_ns": signals["runnable_latency_p99_floor_ns"].as_u64()?,
         "samples": signals["runnable_samples"].as_u64()?,
         "over_5ms": signals["runnable_over_5ms"].as_u64()?,
     }))

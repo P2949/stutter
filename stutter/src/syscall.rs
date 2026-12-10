@@ -11,6 +11,10 @@ pub use ambient::without_ambient_capabilities;
 mod unix_diag;
 pub(crate) use unix_diag::unix_diag_dump;
 
+#[path = "syscall/syscalls.rs"]
+mod rename;
+pub use rename::{rename_noreplace_at, rename_replace_at};
+
 #[cfg(feature = "wayland-probe")]
 pub fn register_unix_stream_readiness(
     stream: std::os::unix::net::UnixStream,
@@ -468,33 +472,6 @@ pub fn remove_file_at(dir: std::os::fd::BorrowedFd<'_>, name: &str) -> io::Resul
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "name contains NUL"))?;
     // SAFETY: name is NUL-terminated and dir is a live directory descriptor; no flags, so only a non-directory.
     if unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), 0) } == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
-}
-
-/// Atomically rename within one open directory, failing if the target exists.
-pub fn rename_noreplace_at(
-    dir: std::os::fd::BorrowedFd<'_>,
-    from: &str,
-    to: &str,
-) -> io::Result<()> {
-    use std::os::fd::AsRawFd;
-    let invalid = |_| io::Error::new(io::ErrorKind::InvalidInput, "name contains NUL");
-    let from = std::ffi::CString::new(from).map_err(invalid)?;
-    let to = std::ffi::CString::new(to).map_err(invalid)?;
-    // SAFETY: both names are NUL-terminated and relative to the same live directory descriptor.
-    let rc = unsafe {
-        libc::renameat2(
-            dir.as_raw_fd(),
-            from.as_ptr(),
-            dir.as_raw_fd(),
-            to.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        )
-    };
-    if rc == 0 {
         Ok(())
     } else {
         Err(io::Error::last_os_error())

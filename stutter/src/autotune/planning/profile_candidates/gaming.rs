@@ -32,11 +32,6 @@ pub(crate) fn game_isolate_render_profile(layout: &CandidateCpuLayout) -> Profil
                 vec!["RenderThread", "Main"],
             ),
             profile_rule(
-                &layout.compositor_mask,
-                vec![TaskClass::Compositor, TaskClass::GameScope],
-                Vec::new(),
-            ),
-            profile_rule(
                 &layout.wine_server_mask,
                 vec![TaskClass::WineServer],
                 Vec::new(),
@@ -54,24 +49,17 @@ pub(crate) fn game_isolate_render_profile(layout: &CandidateCpuLayout) -> Profil
 pub(crate) fn game_compositor_separate_profile(layout: &CandidateCpuLayout) -> Profile {
     Profile {
         name: "game-compositor-separate".to_owned(),
-        rules: vec![
-            profile_rule(
-                &layout.separate_compositor_mask,
-                vec![TaskClass::Compositor, TaskClass::GameScope],
-                Vec::new(),
-            ),
-            profile_rule(
-                &layout.separate_game_mask,
-                vec![
-                    TaskClass::Game,
-                    TaskClass::GameRenderThread,
-                    TaskClass::GameWorkerThread,
-                    TaskClass::GameHelper,
-                    TaskClass::WineServer,
-                ],
-                Vec::new(),
-            ),
-        ],
+        rules: vec![profile_rule(
+            &layout.separate_game_mask,
+            vec![
+                TaskClass::Game,
+                TaskClass::GameRenderThread,
+                TaskClass::GameWorkerThread,
+                TaskClass::GameHelper,
+                TaskClass::WineServer,
+            ],
+            Vec::new(),
+        )],
     }
 }
 
@@ -115,11 +103,6 @@ pub(crate) fn avoid_smt_contention_profile(layout: &CandidateCpuLayout) -> Profi
                 &layout.avoid_smt_render_mask,
                 vec![TaskClass::Game],
                 vec!["RenderThread", "Main"],
-            ),
-            profile_rule(
-                &layout.avoid_smt_compositor_mask,
-                vec![TaskClass::Compositor, TaskClass::GameScope],
-                Vec::new(),
             ),
             profile_rule(
                 &layout.avoid_smt_worker_mask,

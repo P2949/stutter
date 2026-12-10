@@ -74,6 +74,13 @@ pub struct ControllerJournalRecord {
     pub mode: Option<DaemonMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub safety_class: Option<SafetyClass>,
+    /// Explicit provenance for tokens issued through the bounded root worker. Missing is legacy
+    /// data and must be handled conservatively by recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_managed: Option<bool>,
+    /// Canonical executable candidate needed to call the existing Rollback IPC operation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_plan_json: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rollback_token: Option<RollbackToken>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -100,6 +107,10 @@ pub struct ControllerJournalActionMetadata {
     pub mode: Option<DaemonMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub safety_class: Option<SafetyClass>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_managed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_plan_json: Option<String>,
 }
 
 impl ControllerJournalActionMetadata {
@@ -135,6 +146,16 @@ impl ControllerJournalActionMetadata {
 
     pub fn with_safety_class(mut self, safety_class: SafetyClass) -> Self {
         self.safety_class = Some(safety_class);
+        self
+    }
+
+    pub fn with_worker_restore(
+        mut self,
+        worker_managed: bool,
+        worker_plan_json: Option<String>,
+    ) -> Self {
+        self.worker_managed = Some(worker_managed);
+        self.worker_plan_json = worker_plan_json;
         self
     }
 }
@@ -176,6 +197,8 @@ impl ControllerJournalRecord {
             verify_result: None,
             mode: None,
             safety_class: None,
+            worker_managed: None,
+            worker_plan_json: None,
             rollback_token: None,
             phase_started_unix_nanos: None,
             updated_unix_nanos: None,
@@ -202,6 +225,8 @@ impl ControllerJournalRecord {
             verify_result: None,
             mode: None,
             safety_class: None,
+            worker_managed: None,
+            worker_plan_json: None,
             rollback_token,
             phase_started_unix_nanos: Some(stamp_nanos()),
             updated_unix_nanos: Some(stamp_nanos()),
@@ -270,6 +295,10 @@ impl ControllerJournalRecord {
         }
         if metadata.safety_class.is_some() {
             self.safety_class = metadata.safety_class;
+        }
+        if metadata.worker_managed.is_some() {
+            self.worker_managed = metadata.worker_managed;
+            self.worker_plan_json = metadata.worker_plan_json;
         }
         self
     }

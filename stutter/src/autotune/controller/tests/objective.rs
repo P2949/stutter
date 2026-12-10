@@ -31,6 +31,10 @@ fn runnable(score: &WindowScore, p99: u64) -> ObjectiveSignals {
     let mut signals = ObjectiveSignals::from_window_score(score);
     signals.runnable_samples = Some(10_000);
     signals.runnable_latency_p99_ns = Some(p99);
+    signals.runnable_latency_p99_floor_ns = Some(p99);
+    signals.signal_quality.thermal = ObjectiveSignalQuality::Direct;
+    signals.thermal_degraded = Some(false);
+    signals.thermal_throttle_count = Some(0);
     signals.runnable_latency_max_ns = Some(p99);
     signals.runnable_over_5ms = Some(0);
     signals.runnable_target_root_pid = Some(1234);

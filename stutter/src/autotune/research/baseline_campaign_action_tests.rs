@@ -478,6 +478,7 @@ fn build_campaign(
     let acted_at = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     let bracket_sample = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let (held, at, samples) = (tokens.clone(), acted_at.clone(), bracket_sample.clone());
+    let kernel_effect = tokens.clone();
     let uid = crate::syscall::geteuid();
     let bracket_at = at.clone();
     let gate: crate::autotune::research::action_gate::SharedActionGate =
@@ -508,11 +509,27 @@ fn build_campaign(
                 };
                 Some(super::latency_fixtures::gate_clocks(source_ms, source_ms, attempt_start)[0])
             }))
-            .with_state_probe(Box::new(move |pid| {
+            .with_state_probe(Box::new(move |pid, _known| {
+                let cpus = if kernel_effect.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                    "0-15"
+                } else {
+                    "2-3"
+                };
                 Some(KernelState {
-                    cpus_allowed: "0-15".into(),
+                    root_pid: Some(pid),
+                    cpus_allowed: cpus.into(),
                     cgroup: "0::/app.slice".into(),
-                    tasks: [(pid, "0-15".to_owned())].into(),
+                    tasks: [(pid, cpus.to_owned())].into(),
+                    processes: [(
+                        pid,
+                        crate::autotune::research::action_gate::ProcessKernelState {
+                            parent_pid: 1,
+                            start_ticks: u64::from(pid) - 5_800,
+                            uid,
+                            cgroup: "0::/app.slice".into(),
+                        },
+                    )]
+                    .into(),
                     identity: Some((u64::from(pid) - 5_800, uid)),
                 })
             })),

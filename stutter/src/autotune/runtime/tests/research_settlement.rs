@@ -13,7 +13,7 @@ use crate::{
         research::{
             ResearchAction,
             action_child::ActionChildScope,
-            action_gate::{ActionGate, process_identity, procfs_state},
+            action_gate::{ActionGate, process_identity, procfs_state_with_known_processes},
         },
     },
     profiles::{Profile, ProfileRule},
@@ -57,8 +57,34 @@ fn observation(round_pid: u32, now_seconds: u128, p99_ns: u64) -> AutotuneObserv
     signals.runnable_target_starttime_ticks =
         process_identity(round_pid).map(|target| target.start_ticks);
     signals.runnable_latency_p99_ns = Some(p99_ns);
+    signals.runnable_latency_p99_floor_ns = Some(p99_ns);
     signals.runnable_over_5ms = Some(0);
     observation.objective_signals = signals;
+    let task = crate::autotune::observation::ActiveTaskSnapshot {
+        tid: round_pid.into(),
+        process_pid: round_pid.into(),
+        comm: "sleep".to_owned(),
+        class: crate::process_tree::TaskClass::Game,
+        process_starttime_ticks: process_identity(round_pid).map(|target| target.start_ticks),
+        task_starttime_ticks: process_identity(round_pid).map(|target| target.start_ticks),
+        cgroup_path: std::fs::read_to_string(format!("/proc/{round_pid}/cgroup"))
+            .ok()
+            .and_then(|text| {
+                text.lines()
+                    .find_map(|line| line.strip_prefix("0::").map(str::to_owned))
+            }),
+    };
+    observation.active_tasks = vec![task];
+    observation.active_config_snapshot =
+        Some(crate::autotune::active_config::collect_active_config(
+            crate::autotune::active_config::ActiveConfigCollectorInput {
+                proc_root: std::path::Path::new("/proc"),
+                sys_root: std::path::Path::new("/sys"),
+                active_tasks: &observation.active_tasks,
+                capabilities: &crate::daemon::capabilities::DaemonCapabilities::default(),
+                inventory: &crate::system_inventory::SystemInventory::probe(),
+            },
+        ));
     observation
 }
 
@@ -105,7 +131,7 @@ impl Round {
                 ),
                 Box::new(|| Some(0)),
             )
-            .with_state_probe(Box::new(procfs_state)),
+            .with_state_probe(Box::new(procfs_state_with_known_processes)),
         ));
         runtime.set_research_action_gate(Some(gate.clone()));
         let mut round = Self {
@@ -129,7 +155,7 @@ impl Round {
                 .apply_decision_side_effects(&before, &decision, "real apply")
         {
             assert!(
-                format!("{error:#}").contains("no effective changes"),
+                super::nothing_was_changed(&error),
                 "apply failed: {error:#}"
             );
             return None;
@@ -536,7 +562,7 @@ pub(crate) fn gated_revert_at(
     );
     if let Err(error) = runtime.apply_decision_side_effects(&before, &decision, "composed apply") {
         assert!(
-            format!("{error:#}").contains("no effective changes"),
+            super::nothing_was_changed(&error),
             "apply failed: {error:#}"
         );
         runtime.observe_research_gate();

@@ -331,7 +331,7 @@ pub fn verify(
             ExperimentResult::Improved { .. } => (&mut improved, "improved"),
             ExperimentResult::Regressed { .. } => (&mut regressed, "regressed"),
             // The comparison ran on a valid population but its histogram cannot show the change claimed.
-            ExperimentResult::Inconclusive { reason } if reason == BELOW_RESOLUTION => {
+            ExperimentResult::Inconclusive { reason } if reason.contains(BELOW_RESOLUTION) => {
                 (&mut unresolved, "unresolved")
             }
             ExperimentResult::Inconclusive { reason } if reason.contains(WITHIN_THRESHOLDS) => {

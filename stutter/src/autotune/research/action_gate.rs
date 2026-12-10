@@ -1,7 +1,10 @@
 //! The CP-LONG action gate admits one authorized action on the frozen game process and observes
 //! the normal controller and worker lifecycle until restoration is proven. It applies nothing itself.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 
 use stutter_core::ids::{ExperimentId, Pid};
 
@@ -15,6 +18,9 @@ mod clock;
 #[path = "action_gate_process.rs"]
 mod process;
 pub use process::process_identity;
+#[path = "action_gate_state.rs"]
+mod state;
+pub use state::{StateProbe, procfs_state_with_known_processes};
 
 /// One applied or kept action the experiment manager holds: which experiment (the controller's
 /// transaction), which supported action, on which process.
@@ -41,6 +47,29 @@ pub struct GateView {
     pub outstanding_tokens: Option<u32>,
 }
 
+/// Kernel-visible process and thread placement captured independently of the worker.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct KernelState {
+    #[serde(default)]
+    pub root_pid: Option<u32>,
+    pub cpus_allowed: String,
+    pub cgroup: String,
+    pub tasks: BTreeMap<u32, String>,
+    #[serde(default)]
+    pub processes: BTreeMap<u32, ProcessKernelState>,
+    pub identity: Option<(u64, u32)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessKernelState {
+    pub parent_pid: u32,
+    pub start_ticks: u64,
+    pub uid: u32,
+    pub cgroup: String,
+}
+
 enum State {
     Idle,
     /// A candidate was permitted; the apply happens within the same event.
@@ -56,132 +85,6 @@ enum State {
 /// Reads the worker's outstanding transaction count (`None` when it cannot say).
 pub type TokenProbe = Box<dyn Fn() -> Option<u32> + Send>;
 
-/// The kernel-visible placement of a process that the two supported actions change.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct KernelState {
-    /// The leader's allowed-CPU list.
-    pub cpus_allowed: String,
-    pub cgroup: String,
-    /// Every thread's allowed-CPU list, by thread id (the actions change the whole game tree).
-    pub tasks: std::collections::BTreeMap<u32, String>,
-    /// The process's start time and owner, read fresh with the rest (`None` from a fake probe).
-    pub identity: Option<(u64, u32)>,
-}
-
-impl KernelState {
-    /// This state is the original one: the same cgroup and leader placement, the same process
-    /// (start time and owner, when the original recorded them), and every thread the original saw
-    /// that still exists back on its own CPUs. A thread that has since exited is not a difference.
-    pub fn restored_to(&self, original: &KernelState) -> bool {
-        self.cgroup == original.cgroup
-            && self.cpus_allowed == original.cpus_allowed
-            && (original.identity.is_none() || self.identity == original.identity)
-            && original
-                .tasks
-                .iter()
-                .all(|(tid, cpus)| self.tasks.get(tid).is_none_or(|now| now == cpus))
-    }
-}
-
-/// Reads a process's kernel state independently of the worker (`None`: cannot say).
-pub type StateProbe = Box<dyn Fn(u32) -> Option<KernelState> + Send>;
-
-/// The state from `/proc`: the allowed-CPU list and the cgroup membership.
-pub fn procfs_state(pid: u32) -> Option<KernelState> {
-    // The same process (pid, start time, owner) must hold before and after the capture: a pid that was
-    // recycled while the threads were being read would otherwise yield a state of two processes.
-    let before = process_identity(pid);
-    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-    let cpus = status
-        .lines()
-        .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))?
-        .trim()
-        .to_owned();
-    let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
-    // Every thread of the process, bounded. A thread that exited while reading is gone; one that is
-    // still listed but cannot be read, an enumeration that fails part-way, or a process with more
-    // threads than the bound leaves the whole state unknown rather than a partial answer.
-    let listed = task_entries(
-        std::fs::read_dir(format!("/proc/{pid}/task"))
-            .ok()?
-            .map(|entry| entry.map(|entry| (entry.file_name(), entry.path()))),
-        MAX_TASKS,
-    )?;
-    let tasks = parse_tasks(
-        listed
-            .into_iter()
-            .map(|(tid, path)| (tid, std::fs::read_to_string(path.join("status")))),
-    )?;
-    let identity = steady_identity(before, process_identity(pid));
-    Some(KernelState {
-        cpus_allowed: cpus,
-        cgroup: cgroup.trim().to_owned(),
-        tasks,
-        identity: Some(identity?),
-    })
-}
-
-/// Whether a read error says the thread no longer exists: its `/proc` entry is gone (`NotFound`) or the
-/// kernel reports the task has exited while its file was being read (`ESRCH`). Either way it is an
-/// exited thread, not an unreadable live one.
-fn thread_is_gone(error: &std::io::Error) -> bool {
-    error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
-}
-
-/// The most threads one process's state is read for; more is unknown, never a truncated answer.
-const MAX_TASKS: usize = 4096;
-
-/// The threads of a process from its `task` directory listing, as (thread id, directory). An entry
-/// that vanished while listing is gone; any other listing error, a name that is not a thread id, or
-/// more than `max` entries makes the whole answer `None`.
-fn task_entries(
-    entries: impl Iterator<Item = std::io::Result<(std::ffi::OsString, std::path::PathBuf)>>,
-    max: usize,
-) -> Option<Vec<(u32, std::path::PathBuf)>> {
-    let mut listed = Vec::new();
-    for entry in entries {
-        let (name, path) = match entry {
-            Ok(entry) => entry,
-            Err(error) if thread_is_gone(&error) => continue,
-            Err(_) => return None,
-        };
-        if listed.len() >= max {
-            return None;
-        }
-        listed.push((name.to_str()?.parse::<u32>().ok()?, path));
-    }
-    Some(listed)
-}
-
-/// The identity of a process observed to be the same before and after a capture, `None` when either
-/// observation failed or they differ.
-fn steady_identity(before: Option<ChildTarget>, after: Option<ChildTarget>) -> Option<(u64, u32)> {
-    let (before, after) = (before?, after?);
-    (before == after).then_some((before.start_ticks, before.uid))
-}
-
-/// The allowed-CPU list of every thread from its status text. A thread whose status vanished (it
-/// exited) is skipped; one that fails to read for any other reason makes the whole answer `None`:
-/// an unreadable live thread must not look like an exited one.
-fn parse_tasks(
-    items: impl Iterator<Item = (u32, std::io::Result<String>)>,
-) -> Option<std::collections::BTreeMap<u32, String>> {
-    let mut tasks = std::collections::BTreeMap::new();
-    for (tid, text) in items {
-        let text = match text {
-            Ok(text) => text,
-            Err(error) if thread_is_gone(&error) => continue,
-            Err(_) => return None,
-        };
-        let list = text
-            .lines()
-            .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))?;
-        tasks.insert(tid, list.trim().to_owned());
-    }
-    Some(tasks)
-}
-
 /// One applied action's receipt: the frozen target, what the kernel showed before the apply and what
 /// it shows after the restoration was accepted (equal, or the restoration was not accepted).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -191,6 +94,7 @@ pub struct ActionReceipt {
     pub action: ResearchAction,
     pub target: ChildTarget,
     pub original: KernelState,
+    pub applied: KernelState,
     pub restored: KernelState,
     /// When the action was permitted, when it was first shown held by the manager, and when its restoration was
     /// accepted (unix seconds), in that order.
@@ -232,6 +136,8 @@ pub struct ActionGate {
     state_probe: Option<StateProbe>,
     /// What the target's kernel state was when the action was permitted.
     baseline: Option<(ChildTarget, KernelState)>,
+    /// The action-specific kernel readback that proved a treatment actually happened.
+    applied_state: Option<KernelState>,
     receipts: Vec<ActionReceipt>,
     /// Every game an action was seen applied to since arming, and when: a failed attempt leaves no completed evidence,
     /// and its controller and worker records are still owed to the study.
@@ -311,6 +217,7 @@ impl ActionGate {
             tokens,
             state_probe: None,
             baseline: None,
+            applied_state: None,
             receipts: Vec::new(),
             applied_to: Vec::new(),
             last_end: None,
@@ -362,6 +269,7 @@ impl ActionGate {
             tokens,
             state_probe: None,
             baseline: None,
+            applied_state: None,
             receipts: Vec::new(),
             applied_to: Vec::new(),
             last_end: None,
@@ -436,6 +344,9 @@ impl ActionGate {
     pub fn disarm(&mut self) -> GateEvidence {
         let evidence = self.evidence();
         if evidence.clean {
+            if let Some(scope) = &self.scope {
+                self.carried.extend(scope.settled().iter().copied());
+            }
             self.scope = None;
         }
         evidence
@@ -487,8 +398,15 @@ impl ActionGate {
         // With a state probe the original state is captured first; a target whose state cannot be read
         // cannot have its restoration proven, so nothing is applied to it.
         let baseline = match &self.state_probe {
-            Some(probe) => match probe(u32::from(target.pid)) {
-                Some(state) => Some((target, state)),
+            Some(probe) => match probe(u32::from(target.pid), &[]) {
+                Some(state)
+                    if state
+                        .identity
+                        .is_none_or(|identity| identity == (target.start_ticks, target.uid)) =>
+                {
+                    Some((target, state))
+                }
+                Some(_) => return false,
                 None => return false,
             },
             None => None,
@@ -503,6 +421,7 @@ impl ActionGate {
         }) {
             Ok(grant) => {
                 self.baseline = baseline;
+                self.applied_state = None;
                 self.target = Some(target);
                 self.transaction = None;
                 self.permitted_at = Some(now_unix);
@@ -536,21 +455,29 @@ impl ActionGate {
             State::Idle => State::Idle,
             State::Requested(grant, action) => {
                 if view.experiment_active || view.kept_actions > 0 {
-                    self.applied_clock = observation_clock;
-                    self.applied_at = Some(
-                        self.applied_clock
-                            .map(|clock| clock.realtime_ns / 1_000_000_000)
-                            .unwrap_or_else(|| (self.clock)()),
-                    );
-                    self.applied_to.extend(self.target.zip(self.applied_at));
                     self.transaction = view.holdings.first().map(|held| held.experiment_id.clone());
-                    self.measured = view.holdings.first().and_then(|held| held.measurement);
-                    self.measure_from_clock = None;
-                    self.measure_until_clock = None;
-                    self.last_observation_clock = self.applied_clock;
-                    // The normal path verified its own apply before starting the experiment.
-                    self.with_scope(|scope| scope.applied(grant, true));
-                    State::Running(action)
+                    if let Some(applied_state) = self.observed_action_state(action) {
+                        self.applied_state = Some(applied_state);
+                        self.applied_clock = observation_clock;
+                        self.applied_at = Some(
+                            self.applied_clock
+                                .map(|clock| clock.realtime_ns / 1_000_000_000)
+                                .unwrap_or_else(|| (self.clock)()),
+                        );
+                        self.applied_to.extend(self.target.zip(self.applied_at));
+                        self.measured = view.holdings.first().and_then(|held| held.measurement);
+                        self.measure_from_clock = None;
+                        self.measure_until_clock = None;
+                        self.last_observation_clock = self.applied_clock;
+                        self.with_scope(|scope| scope.applied(grant, true));
+                        State::Running(action)
+                    } else {
+                        // A controller phase is not a kernel witness. Without an action-specific
+                        // state change, this attempt cannot be called a treatment.
+                        self.foreign = true;
+                        self.with_scope(|scope| scope.applied(grant, false));
+                        self.restore_if_proven(action, &view)
+                    }
                 } else {
                     // The controller declined or failed to apply: nothing changed.
                     self.with_scope(|scope| scope.not_applied(grant));
@@ -614,6 +541,41 @@ impl ActionGate {
         })
     }
 
+    fn observed_action_state(&self, action: ResearchAction) -> Option<KernelState> {
+        let (Some(probe), Some((target, original))) = (&self.state_probe, &self.baseline) else {
+            return None;
+        };
+        let known_processes = original.processes.keys().copied().collect::<Vec<_>>();
+        let current = probe(u32::from(target.pid), &known_processes)?;
+        if current
+            .identity
+            .is_some_and(|identity| identity != (target.start_ticks, target.uid))
+        {
+            return None;
+        }
+        let effect = match action {
+            ResearchAction::CpuAffinityProfile => {
+                current.cpus_allowed != original.cpus_allowed
+                    || original.tasks.iter().any(|(tid, cpus)| {
+                        current
+                            .tasks
+                            .get(tid)
+                            .is_some_and(|current| current != cpus)
+                    })
+            }
+            ResearchAction::CgroupPlacement => {
+                current.cgroup != original.cgroup
+                    || original.processes.iter().any(|(pid, before)| {
+                        current
+                            .processes
+                            .get(pid)
+                            .is_some_and(|after| after.cgroup != before.cgroup)
+                    })
+            }
+        };
+        effect.then_some(current)
+    }
+
     /// The restoration is accepted only when the worker also holds no token.
     fn restore_if_proven(&mut self, action: ResearchAction, view: &GateView) -> State {
         // A zero token count is the worker's word; the target's own kernel state must also be the
@@ -623,7 +585,10 @@ impl ActionGate {
             // is never accepted.
             (Some(_), Some(_)) if self.transaction.is_none() => return State::Restoring(action),
             (Some(probe), Some((target, original))) => {
-                match probe(u32::from(target.pid)).filter(|now| now.restored_to(original)) {
+                let known_processes = original.processes.keys().copied().collect::<Vec<_>>();
+                match probe(u32::from(target.pid), &known_processes)
+                    .filter(|now| now.restored_to(original))
+                {
                     Some(now) => Some((*target, original.clone(), now)),
                     None => return State::Restoring(action),
                 }
@@ -642,23 +607,38 @@ impl ActionGate {
                 let settled_unix = settled_clock
                     .map(|clock| clock.realtime_ns / 1_000_000_000)
                     .unwrap_or_else(|| (self.clock)());
-                self.receipts.push(ActionReceipt {
-                    transaction,
-                    ended,
-                    action,
-                    target,
-                    original,
-                    restored,
-                    permitted_unix: self.permitted_at.take().unwrap_or(0),
-                    applied_unix: self.applied_at.take().unwrap_or(0),
-                    settled_unix,
-                    applied_clock: self.applied_clock.take(),
-                    settled_clock,
-                    measured: self.measured.take(),
-                    measure_from_clock: self.measure_from_clock.take(),
-                    measure_until_clock: self.measure_until_clock.take(),
-                    peak_tokens: self.peak_tokens,
-                });
+                if self.applied_at.is_some() {
+                    if let Some(applied) = self.applied_state.take() {
+                        self.receipts.push(ActionReceipt {
+                            transaction,
+                            ended,
+                            action,
+                            target,
+                            original,
+                            applied,
+                            restored,
+                            permitted_unix: self.permitted_at.take().unwrap_or(0),
+                            applied_unix: self.applied_at.take().unwrap_or(0),
+                            settled_unix,
+                            applied_clock: self.applied_clock.take(),
+                            settled_clock,
+                            measured: self.measured.take(),
+                            measure_from_clock: self.measure_from_clock.take(),
+                            measure_until_clock: self.measure_until_clock.take(),
+                            peak_tokens: self.peak_tokens,
+                        });
+                    } else {
+                        self.foreign = true;
+                    }
+                } else {
+                    self.transaction = None;
+                    self.permitted_at = None;
+                    self.applied_state = None;
+                    self.applied_clock = None;
+                    self.measured = None;
+                    self.measure_from_clock = None;
+                    self.measure_until_clock = None;
+                }
             }
             State::Idle
         } else {

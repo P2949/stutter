@@ -60,6 +60,7 @@ fn scenario_of(scenario: Scenario) -> BenefitScenario {
 fn summary(value: &Value) -> Option<RunnableSummaryRecord> {
     Some(RunnableSummaryRecord {
         p99_ns: value["p99_ns"].as_u64()?,
+        p99_floor_ns: value["p99_floor_ns"].as_u64()?,
         samples: value["samples"].as_u64()?,
         over_5ms: value["over_5ms"].as_u64()?,
     })
@@ -203,8 +204,8 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("pair.json"),
-            br#"{"baseline":{"p99_ns":9000000,"samples":2500,"over_5ms":40},
-            "candidate":{"p99_ns":6000000,"samples":2600,"over_5ms":10},
+            br#"{"baseline":{"p99_ns":9000000,"p99_floor_ns":9000000,"samples":2500,"over_5ms":40},
+            "candidate":{"p99_ns":6000000,"p99_floor_ns":6000000,"samples":2600,"over_5ms":10},
             "placement_observed":true,"guardrails_ok":true,"manager_kept":true}"#,
         )
         .unwrap();

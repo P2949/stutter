@@ -116,6 +116,7 @@ impl StageRunner {
         if self.pending_abort.is_none() {
             self.pending_abort = match executor.abort_study(study) {
                 Ok(outcome) => outcome,
+                Err("SettlementPending") => return Ok(Err("SettlementPending")),
                 Err(reason) => {
                     self.unresolved = Some(reason);
                     return Ok(Err(reason));

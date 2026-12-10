@@ -29,7 +29,8 @@ impl MonitorEventSubscriber {
 pub struct MonitorEventBus {
     subscribers: Vec<MonitorEventSubscriber>,
     dropped: BTreeMap<String, u64>,
-    conflated: BTreeMap<&'static str, MonitorEvent>,
+    /// The newest conflatable event each full subscriber has not been given, by `(subscriber, kind)`.
+    conflated: BTreeMap<(&'static str, &'static str), MonitorEvent>,
 }
 
 impl MonitorEventBus {
@@ -58,11 +59,16 @@ impl MonitorEventBus {
     }
 
     pub async fn flush(&mut self) {
-        let events = std::mem::take(&mut self.conflated)
-            .into_values()
-            .collect::<Vec<_>>();
-        for event in events {
-            self.emit_reliable(event).await;
+        let parked = std::mem::take(&mut self.conflated);
+        let subscribers = self.subscriber_handles();
+        for ((name, kind), mut event) in parked {
+            let Some((_, tx)) = subscribers.iter().find(|(known, _)| *known == name) else {
+                continue;
+            };
+            self.stamp_consumer_loss(name, &mut event);
+            if tx.send(event).await.is_err() {
+                self.count_drop(name, kind);
+            }
         }
     }
 
@@ -107,25 +113,39 @@ impl MonitorEventBus {
     }
 
     fn emit_conflated(&mut self, event: MonitorEvent) {
-        let mut had_full_subscriber = false;
         let kind = event.kind();
-
         let subscribers = self.subscriber_handles();
         for (name, tx) in subscribers {
-            match tx.try_send(event.clone()) {
-                Ok(()) => {}
+            let mut delivered = event.clone();
+            self.stamp_consumer_loss(name, &mut delivered);
+            match tx.try_send(delivered) {
+                // Anything older that was still parked for this subscriber is superseded and must never arrive after it.
+                Ok(()) => {
+                    self.conflated.remove(&(name, kind));
+                }
                 Err(mpsc::error::TrySendError::Full(_)) => {
-                    had_full_subscriber = true;
                     self.count_drop(name, kind);
+                    self.conflated.insert((name, kind), event.clone());
                 }
                 Err(mpsc::error::TrySendError::Closed(_)) => {
                     self.count_drop(name, kind);
+                    self.conflated.remove(&(name, kind));
                 }
             }
         }
+    }
 
-        if had_full_subscriber {
-            self.conflated.insert(kind, event);
+    /// Tell a subscriber, in the interval it does receive, how many intervals and frames it has lost so far.
+    fn stamp_consumer_loss(&self, subscriber: &str, event: &mut MonitorEvent) {
+        let lost = |kind: &str| {
+            self.dropped
+                .get(&format!("{subscriber}:{kind}"))
+                .copied()
+                .unwrap_or_default()
+        };
+        if let MonitorEvent::Interval { drop_counters, .. } = event {
+            drop_counters.consumer_lost_intervals = lost("interval");
+            drop_counters.consumer_lost_frames = lost("frame");
         }
     }
 
@@ -239,6 +259,55 @@ mod tests {
             bus.dropped_counts().get("remote_stream:live_diagnosis"),
             Some(&1)
         );
+    }
+
+    fn stamped(event: Option<MonitorEvent>) -> (u64, u64, u64) {
+        match event {
+            Some(MonitorEvent::Interval {
+                elapsed_ms,
+                drop_counters,
+                ..
+            }) => (
+                elapsed_ms,
+                drop_counters.consumer_lost_intervals,
+                drop_counters.consumer_lost_frames,
+            ),
+            other => panic!("expected an interval, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_lost_interval_is_reported_in_the_next_one_and_never_arrives_late() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let mut bus = MonitorEventBus::new(Some(tx));
+        bus.emit(interval_event(1)).await;
+        // The queue is full: the second is parked and counted lost.
+        bus.emit(interval_event(2)).await;
+        assert_eq!(stamped(rx.recv().await), (1, 0, 0));
+        // The third is delivered, says one interval was lost, and supersedes the parked second.
+        bus.emit(interval_event(3)).await;
+        assert_eq!(stamped(rx.recv().await), (3, 1, 0));
+        bus.flush().await;
+        assert!(rx.try_recv().is_err(), "a superseded interval arrived late");
+    }
+
+    #[tokio::test]
+    async fn one_subscribers_loss_is_not_anothers() {
+        let (slow_tx, mut slow_rx) = mpsc::channel(1);
+        let (fast_tx, mut fast_rx) = mpsc::channel(8);
+        let mut bus = MonitorEventBus::with_subscribers(vec![
+            MonitorEventSubscriber::new("slow", slow_tx),
+            MonitorEventSubscriber::new("fast", fast_tx),
+        ]);
+        bus.emit(interval_event(1)).await;
+        bus.emit(interval_event(2)).await;
+        assert_eq!(stamped(fast_rx.recv().await), (1, 0, 0));
+        assert_eq!(stamped(fast_rx.recv().await), (2, 0, 0));
+        assert_eq!(stamped(slow_rx.recv().await), (1, 0, 0));
+        // Flushing gives only the slow subscriber its parked sample, marked with what it lost.
+        bus.flush().await;
+        assert_eq!(stamped(slow_rx.recv().await), (2, 1, 0));
+        assert!(fast_rx.try_recv().is_err());
     }
 
     #[tokio::test]

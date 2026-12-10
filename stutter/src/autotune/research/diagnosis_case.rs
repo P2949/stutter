@@ -373,7 +373,10 @@ pub fn row(
     Ok(DiagnosisRow {
         case_id: case.id().to_owned(),
         captured_unix: window.ended_unix,
-        abstained: reported.is_empty() && !action_proposed,
+        // A definite cause with no oracle name is a claim; only nothing, or an unknown, abstains.
+        abstained: reported.is_empty()
+            && !action_proposed
+            && unmapped.iter().all(|name| name == "Unknown"),
         reported,
         action_proposed,
         unmapped: unmapped.into_iter().collect(),

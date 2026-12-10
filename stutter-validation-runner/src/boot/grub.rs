@@ -123,8 +123,8 @@ impl BootAdapter for Grub {
             .collect::<Vec<_>>();
         Ok(match matching.as_slice() {
             [only] => Some(only.id.clone()),
-            [first, ..] => Some(first.id.clone()),
             [] => None,
+            [_, _, ..] => None,
         })
     }
 
@@ -148,11 +148,23 @@ impl BootAdapter for Grub {
         self.shell.run(self.reboot_tool(), &[entry_id]).map(drop)
     }
 
+    fn oneshot_entry(&self) -> Result<Option<String>, String> {
+        Ok(self
+            .editenv()?
+            .lines()
+            .find_map(|line| line.strip_prefix("next_entry="))
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned))
+    }
+
     fn restore_default(&self) -> Result<(), String> {
         // `next_entry` is the one-shot variable; clearing it leaves the saved default alone.
-        let _ = self
-            .shell
-            .run("grub-editenv", &["-", "unset", "next_entry"]);
+        self.shell
+            .run("grub-editenv", &["-", "unset", "next_entry"])?;
+        if self.oneshot_entry()?.is_some() {
+            return Err("GRUB still reports a one-shot entry after clearing it".to_owned());
+        }
         Ok(())
     }
 

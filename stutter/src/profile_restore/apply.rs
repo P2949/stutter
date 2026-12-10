@@ -32,7 +32,16 @@ pub(crate) fn restore_saved_with_validation(
         );
     }
 
-    fs::remove_file(path).ok();
+    match fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => {
+            anyhow::bail!(
+                "profile state was restored but its restore file could not be retired at {}: {error}",
+                path.display()
+            );
+        }
+    }
     Ok(summary)
 }
 

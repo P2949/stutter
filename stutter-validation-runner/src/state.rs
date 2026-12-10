@@ -47,6 +47,19 @@ impl std::fmt::Display for StateError {
 
 pub struct StateDir(pub PathBuf);
 
+#[derive(Deserialize, Serialize)]
+struct RequestIntent {
+    campaign_id: String,
+    request_id: String,
+    digest: String,
+}
+
+pub enum RequestReservation {
+    New,
+    Settled(crate::model::Response),
+    Refused(&'static str),
+}
+
 impl StateDir {
     pub fn state_path(&self) -> PathBuf {
         self.0.join("boot-state.json")
@@ -88,31 +101,109 @@ impl StateDir {
     pub fn write_receipt(
         &self,
         request_id: &str,
+        digest: &str,
         body: &serde_json::Value,
     ) -> std::io::Result<String> {
+        if !crate::authorization::is_safe_identifier(request_id) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "unsafe request id",
+            ));
+        }
         let id = format!("{request_id}.json");
-        atomic_write(
-            &self.receipts().join(&id),
-            &serde_json::to_vec_pretty(body)?,
-        )?;
+        let directory = self.receipts();
+        let owner = Some((unsafe { libc::geteuid() }, unsafe { libc::getegid() }));
+        crate::secure_output::prepare_absolute_directory(&directory, owner, 0o700)?;
+        if body["digest"] != digest {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "settled receipt digest does not match request",
+            ));
+        }
+        let mut file =
+            crate::secure_output::create_exclusive_file(&directory, Path::new(&id), owner)?;
+        file.write_all(&serde_json::to_vec_pretty(body)?)?;
+        file.sync_all()?;
+        fs::File::open(&directory)?.sync_all()?;
         Ok(id)
+    }
+
+    /// Reserve an authorized request before its effect. A matching settled receipt is replayed;
+    /// an unresolved reservation or a different digest is refused without rerunning anything.
+    pub fn reserve_request(
+        &self,
+        campaign_id: &str,
+        request_id: &str,
+        digest: &str,
+    ) -> std::io::Result<RequestReservation> {
+        if !crate::authorization::is_safe_identifier(request_id) {
+            return Ok(RequestReservation::Refused("unsafe request id"));
+        }
+        let directory = self.receipts();
+        let owner = Some((unsafe { libc::geteuid() }, unsafe { libc::getegid() }));
+        crate::secure_output::prepare_absolute_directory(&directory, owner, 0o700)?;
+        let intent_path = directory.join(format!("{request_id}.intent.json"));
+        let intent = RequestIntent {
+            campaign_id: campaign_id.to_owned(),
+            request_id: request_id.to_owned(),
+            digest: digest.to_owned(),
+        };
+        match crate::secure_output::create_exclusive_file(
+            &directory,
+            Path::new(&format!("{request_id}.intent.json")),
+            owner,
+        ) {
+            Ok(mut file) => {
+                file.write_all(&serde_json::to_vec(&intent)?)?;
+                file.sync_all()?;
+                fs::File::open(&directory)?.sync_all()?;
+                Ok(RequestReservation::New)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let existing: RequestIntent = serde_json::from_slice(&fs::read(intent_path)?)?;
+                if existing.campaign_id != campaign_id
+                    || existing.request_id != request_id
+                    || existing.digest != digest
+                {
+                    return Ok(RequestReservation::Refused(
+                        "request id was already reserved for different content",
+                    ));
+                }
+                let receipt_path = directory.join(format!("{request_id}.json"));
+                match fs::read(receipt_path) {
+                    Ok(bytes) => {
+                        let record: serde_json::Value = serde_json::from_slice(&bytes)?;
+                        if record["campaign_id"] != campaign_id
+                            || record["request_id"] != request_id
+                            || record["digest"] != digest
+                        {
+                            return Ok(RequestReservation::Refused(
+                                "settled receipt does not match request reservation",
+                            ));
+                        }
+                        let response: crate::model::Response =
+                            serde_json::from_value(record["response"].clone())?;
+                        Ok(RequestReservation::Settled(response))
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        Ok(RequestReservation::Refused(
+                            "request effect is unresolved; refusing replay",
+                        ))
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            Err(error) => Err(error),
+        }
     }
 }
 
 /// Temp file, `sync_all`, rename, parent directory sync.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no parent"))?;
-    fs::create_dir_all(parent)?;
-    let temporary = parent.join(format!(
-        ".{}.tmp-{}",
-        path.file_name().and_then(|n| n.to_str()).unwrap_or("state"),
-        std::process::id()
-    ));
-    let mut file = fs::File::create(&temporary)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    fs::rename(&temporary, path)?;
-    fs::File::open(parent)?.sync_all()
+    crate::secure_output::atomic_write(
+        path,
+        bytes,
+        0o600,
+        Some((unsafe { libc::geteuid() }, unsafe { libc::getegid() })),
+    )
 }

@@ -155,7 +155,10 @@ impl CyberpunkBenchmarkCompletion {
                 false
             }
             (Some(runtime), Some(RuntimeBinding::Matched)) => {
-                runtime.wine_loaded && runtime.vkd3d_loaded && !runtime.proton_roots.is_empty()
+                runtime.wine_loaded
+                    && runtime.vkd3d_loaded
+                    && !runtime.proton_roots.is_empty()
+                    && runtime.runtime_content_sha256.is_some()
             }
             (Some(_), Some(_)) => true,
             _ => false,
@@ -172,9 +175,13 @@ impl CyberpunkBenchmarkCompletion {
                 .loaded_runtime
                 .as_ref()
                 .is_some_and(|runtime| match self.managed_capture {
-                    None => runtime.instrumentation_clean(),
+                    None => {
+                        runtime.runtime_content_sha256.is_some() && runtime.instrumentation_clean()
+                    }
                     Some(_) => {
-                        runtime.instrumentation_state() == InstrumentationObservation::Observed
+                        runtime.runtime_content_sha256.is_some()
+                            && runtime.instrumentation_state()
+                                == InstrumentationObservation::Observed
                     }
                 })
     }
@@ -257,7 +264,8 @@ pub fn snapshot_benchmark_results(
             "symlink in benchmark results"
         );
         if !entry_meta.is_dir() {
-            anyhow::bail!("unexpected non-directory in benchmark results");
+            // Left where it is: it is evidence of something unexplained writing here.
+            anyhow::bail!("unexpected non-directory in benchmark results: {name:?}");
         }
         let child = crate::syscall::openat_dir_nofollow(root.as_fd(), &name)?;
         let child = File::from(child);

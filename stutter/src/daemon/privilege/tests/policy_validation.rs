@@ -33,6 +33,18 @@ fn privileged_action_service_rejects_stale_candidate_plan_before_execution() {
 }
 
 #[test]
+fn caller_cannot_disable_candidate_plan_freshness_check() {
+    let service = InProcessPrivilegedActionService::default();
+    let mut request = fake_apply_request();
+    request.plan.created_unix_nanos = 1;
+    request.max_plan_age_nanos = 0;
+
+    let err = service.apply_candidate(request).unwrap_err().to_string();
+
+    assert!(err.contains("stale_candidate_plan"));
+}
+
+#[test]
 fn privileged_action_service_rechecks_descriptor_integrity() {
     let service = InProcessPrivilegedActionService::default();
     let mut request = fake_apply_request();

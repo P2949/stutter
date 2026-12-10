@@ -97,6 +97,7 @@ pub fn schema_keys(name: &str) -> Option<&'static [&'static str]> {
             "primary_metric",
             "schema_version",
             "treatment",
+            "unqualified_evidence",
         ],
         // The serialized `Verdict`, exactly its fields (a test keeps the two in step).
         "verify-result.json" => &[

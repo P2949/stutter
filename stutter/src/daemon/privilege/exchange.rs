@@ -1,6 +1,8 @@
 //! Digest-bound prepared transaction exchange and timeout.
 use super::*;
 
+const COMMIT_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+
 static COMMIT_TIMEOUT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(15_000);
 
 pub(super) fn commit_timeout() -> Duration {
@@ -31,36 +33,32 @@ impl<'a> CommitExchange<'a> {
 
     pub(super) fn prepare_and_wait(&mut self, token: &RollbackToken) -> anyhow::Result<()> {
         let digest = rollback_snapshot_digest(token);
-        let mut writer = self.stream;
         let prepared = PrivilegedWorkerResponse::Prepared {
             rollback: token.clone(),
             snapshot_digest: digest.clone(),
         };
-        serde_json::to_writer(&mut writer, &prepared)?;
-        writer.write_all(b"\n")?;
-        writer.flush()?;
-        self.stream.set_read_timeout(Some(self.timeout))?;
-        let mut reader = BufReader::new(self.stream.try_clone()?);
-        let mut line = String::new();
-        let read = reader.read_line(&mut line);
+        super::worker_protocol::write_frame(
+            self.stream,
+            &prepared,
+            Instant::now() + COMMIT_WRITE_TIMEOUT,
+        )?;
+        let deadline = Instant::now() + self.timeout;
+        let read: anyhow::Result<PrivilegedWorkerRequest> =
+            super::worker_protocol::read_frame(self.stream, deadline);
         match read {
-            Ok(0) => Err(PrivilegedWorkerError::CommitRejected {
-                reason: "the controller closed the connection after the prepare".to_owned(),
-            }
-            .into()),
-            Ok(_) => match serde_json::from_str::<PrivilegedWorkerRequest>(&line) {
-                Ok(PrivilegedWorkerRequest::CommitPrepared {
+            Ok(request) => match request {
+                PrivilegedWorkerRequest::CommitPrepared {
                     commit: true,
                     snapshot_digest,
-                }) if snapshot_digest == digest => Ok(()),
-                Ok(PrivilegedWorkerRequest::CommitPrepared { commit: true, .. }) => {
+                } if snapshot_digest == digest => Ok(()),
+                PrivilegedWorkerRequest::CommitPrepared { commit: true, .. } => {
                     Err(PrivilegedWorkerError::CommitRejected {
                         reason: "the commit names a different snapshot than the one prepared"
                             .to_owned(),
                     }
                     .into())
                 }
-                Ok(PrivilegedWorkerRequest::CommitPrepared { commit: false, .. }) => {
+                PrivilegedWorkerRequest::CommitPrepared { commit: false, .. } => {
                     Err(PrivilegedWorkerError::CommitRejected {
                         reason: "the controller aborted the prepared apply".to_owned(),
                     }
@@ -72,17 +70,16 @@ impl<'a> CommitExchange<'a> {
                 .into()),
             },
             Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) =>
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|error| error.kind() == std::io::ErrorKind::TimedOut) =>
             {
                 Err(PrivilegedWorkerError::CommitExpired {
                     timeout_ms: self.timeout.as_millis(),
                 }
                 .into())
             }
-            Err(error) => Err(error.into()),
+            Err(error) => Err(error),
         }
     }
 }

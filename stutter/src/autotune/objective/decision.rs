@@ -17,6 +17,10 @@ pub struct ObjectiveDecision {
     pub primary_signal: ObjectiveSignal,
     pub guard_failures: Vec<ObjectiveGuardFailure>,
     pub confidence: Confidence,
+    /// A scheduler-latency verdict without a qualified frame outcome in both windows: it claims the mechanism only,
+    /// never a frame-rate or frame-time benefit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mechanism_only: bool,
 }
 
 impl ObjectiveDecision {
@@ -30,7 +34,15 @@ impl ObjectiveDecision {
         let guard_failures = guard_failures_for(input, generic_score_result);
         let confidence = confidence_for(&outcome, &primary_signal, &guard_failures);
 
+        let mechanism_only = input.objective == ObjectiveKind::GameRunnableLatency
+            && [input.baseline_signals, input.candidate_signals]
+                .iter()
+                .any(|signals| {
+                    signals.signal_quality.frame_pacing != ObjectiveSignalQuality::Direct
+                });
+
         Self {
+            mechanism_only,
             objective_contract: Some(input.objective.descriptor()),
             outcome,
             primary_signal,
@@ -50,6 +62,9 @@ impl ObjectiveDecision {
             format!("confidence={:?}", self.confidence),
             self.primary_signal.summary.clone(),
         ];
+        if self.mechanism_only {
+            parts.push("claim=mechanism_only".to_owned());
+        }
         if let Some(contract) = &self.objective_contract {
             parts.push(format!(
                 "objective={:?} primary_metric={} fallback={:?} maturity={:?} autonomous_apply_eligible={}",
@@ -502,7 +517,7 @@ fn foreground_guard_failures(
 ) -> Vec<ObjectiveGuardFailure> {
     let mut failures = Vec::new();
 
-    if input.candidate.score.frame_p99_ms > input.baseline.score.frame_p99_ms + frame_p99_slack_ms {
+    if common::score_frame_p99_regressed(input, frame_p99_slack_ms) {
         failures.push(guard_failure(
             "foreground_frame_pacing",
             format!(
@@ -514,7 +529,7 @@ fn foreground_guard_failures(
         ));
     }
 
-    if common::foreground_over_5ms_comparison(input) == PrimaryMetricComparison::Regressed {
+    if common::foreground_guard_regressed(input) {
         failures.push(guard_failure(
             "foreground_latency",
             "candidate foreground over-5ms rate regressed",

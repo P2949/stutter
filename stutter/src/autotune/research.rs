@@ -40,6 +40,7 @@ pub(crate) mod child_runner;
 pub(crate) mod child_study;
 pub(crate) mod child_verify;
 mod child_verify_rules;
+pub(crate) mod confined_read;
 pub(crate) mod control_socket;
 pub(crate) mod controller_provenance;
 #[cfg_attr(
@@ -96,6 +97,7 @@ pub(crate) mod feature_proof;
 )]
 pub(crate) mod features;
 pub use features::ResearchFactor;
+pub(crate) mod atomic_recovery;
 pub(crate) mod diagnosis_affinity;
 pub(crate) mod final_bundle;
 pub(crate) mod frame_stats;
@@ -330,8 +332,8 @@ mod vdf;
 pub(crate) mod verdict;
 pub use journal::{AttemptOutcome, AttemptRecord, AttemptSlot, ResearchJournal};
 pub use lease::{CampaignBlockReason, CampaignFacts, CampaignLease};
-pub(crate) use protocol::read_frame as read_control_frame;
 pub use protocol::{AuthenticatedRequest, ResearchRequest, receive_request};
+pub(crate) use protocol::{MAX_RESPONSE_BYTES, read_frame as read_control_frame, reply_deadline};
 pub(crate) use proton::{SteamClientIdentity, SteamProcessIdentity, inspect_proton_inventory};
 pub use steam_inventory::{
     CyberpunkInstallation, SteamUpdateStatus, inspect_cyberpunk_installation,

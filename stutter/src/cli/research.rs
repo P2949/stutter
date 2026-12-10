@@ -122,6 +122,8 @@ enum ResearchCommand {
         expect_binary_sha256: String,
     },
     Status,
+    /// Print the facts the resident computed for admission: the values a fresh intent must carry. Read-only.
+    Facts,
     Pause,
     Resume,
     Cancel,
@@ -205,6 +207,7 @@ impl From<ResearchArgs> for ResearchClientInput {
                 expect_binary_sha256,
             },
             ResearchCommand::Status => ResearchClientAction::Status,
+            ResearchCommand::Facts => ResearchClientAction::Facts,
             ResearchCommand::Pause => ResearchClientAction::Pause,
             ResearchCommand::Resume => ResearchClientAction::Resume,
             ResearchCommand::Cancel => ResearchClientAction::Cancel,

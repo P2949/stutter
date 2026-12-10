@@ -11,7 +11,7 @@ use crate::{
         research::{
             ResearchAction,
             action_child::ActionChildScope,
-            action_gate::{ActionGate, process_identity, procfs_state},
+            action_gate::{ActionGate, process_identity, procfs_state_with_known_processes},
         },
     },
     profiles::{Profile, ProfileRule},
@@ -107,7 +107,7 @@ fn monitor_events_alone_drive_a_gated_action_to_a_proven_restoration() {
                 ),
                 Box::new(|| Some(0)),
             )
-            .with_state_probe(Box::new(procfs_state)),
+            .with_state_probe(Box::new(procfs_state_with_known_processes)),
         ));
         runtime.set_research_action_gate(Some(gate.clone()));
         runtime

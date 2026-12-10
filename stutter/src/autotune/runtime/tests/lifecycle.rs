@@ -192,8 +192,8 @@ fn suspend_gap_invalidates_window_reverts_candidate_and_stabilizes() {
     use crate::daemon::lifecycle::{DaemonLifecycleAction, LifecycleClockSample};
     let mut runtime = simulated_runtime_with_active_experiment();
     assert_eq!(runtime.controller.window.interval_count(), 1);
-    let sample = |realtime_ms, monotonic_ms| LifecycleClockSample {
-        realtime_ms,
+    let sample = |boottime_ms, monotonic_ms| LifecycleClockSample {
+        boottime_ms,
         monotonic_ms,
     };
     assert!(
@@ -202,7 +202,7 @@ fn suspend_gap_invalidates_window_reverts_candidate_and_stabilizes() {
             .unwrap()
             .is_none()
     );
-    // Wall clock advanced 60 s while the monotonic clock advanced 1 s: suspended.
+    // BOOTTIME advanced 60 s while MONOTONIC advanced 1 s: suspended.
     let event = runtime
         .observe_lifecycle_clock(sample(1_060_000, 2_000))
         .unwrap()
@@ -232,12 +232,12 @@ fn suspend_gap_invalidates_window_reverts_candidate_and_stabilizes() {
 fn clock_jitter_below_threshold_does_not_touch_measurements_or_candidate() {
     use crate::daemon::lifecycle::LifecycleClockSample;
     let mut runtime = simulated_runtime_with_active_experiment();
-    for (realtime_ms, monotonic_ms) in [(1_000_000, 1_000), (1_004_000, 2_000), (1_005_500, 3_000)]
+    for (boottime_ms, monotonic_ms) in [(1_000_000, 1_000), (1_004_000, 2_000), (1_005_500, 3_000)]
     {
         assert!(
             runtime
                 .observe_lifecycle_clock(LifecycleClockSample {
-                    realtime_ms,
+                    boottime_ms,
                     monotonic_ms,
                 })
                 .unwrap()
@@ -296,6 +296,80 @@ fn stopping_the_controller_rolls_back_kept_actions_too() {
 }
 
 #[test]
+fn stop_reports_active_and_kept_restore_failures_together() {
+    use crate::autotune::kept::KeptCandidateState;
+    let socket = std::env::temp_dir().join(format!(
+        "stutter-missing-worker-{}-{}",
+        std::process::id(),
+        crate::audit::unix_nanos_now()
+    ));
+    let mut daemon_config = crate::autotune::runtime::daemon_config_for_runtime_mode(
+        DaemonMode::ApplyMediumRisk,
+        ActionSource::Test,
+        Some(1234),
+        None,
+    );
+    daemon_config.autotune.worker_only_mutation = true;
+    daemon_config.autotune.privileged_worker_socket = Some(socket);
+    let mut config = AutotuneRuntimeConfig::from_daemon_config(daemon_config, None);
+    config.history_log = None;
+    let mut runtime = AutotuneRuntime::new(config);
+    runtime
+        .live_experiments
+        .set_current_for_tests(fake_live_experiment(CandidateAction::fake(
+            crate::actions::ActionId::new("active-rollback-failure".to_owned()),
+            SafetyClass::ReversibleLowRisk,
+        )));
+    let candidate = CandidateAction::fake(
+        crate::actions::ActionId::new("kept-rollback-failure".to_owned()),
+        SafetyClass::ReversibleLowRisk,
+    );
+    let window = runtime
+        .live_experiments
+        .current_experiment()
+        .unwrap()
+        .baseline_score
+        .clone();
+    runtime
+        .controller
+        .active_profile_state
+        .record_kept_candidate(
+            KeptCandidateState::new(
+                ExperimentId::new("kept-rollback-failure"),
+                candidate,
+                window.clone(),
+                window,
+                RollbackToken::NiceRestore {
+                    records: Vec::new(),
+                },
+                1,
+                "kept rollback failure fixture",
+            ),
+            crate::autotune::comparison::ExperimentResult::Improved {
+                improvement_percent: 5.0,
+            },
+        )
+        .unwrap();
+
+    let error = runtime
+        .rollback_on_stop("aggregate failure test")
+        .unwrap_err();
+
+    assert!(
+        error
+            .to_string()
+            .contains("active experiment rollback failed")
+    );
+    assert!(
+        error
+            .to_string()
+            .contains("kept action(s) remain recoverable")
+    );
+    assert!(runtime.has_active_experiment());
+    assert!(runtime.has_kept_actions());
+}
+
+#[test]
 fn controller_and_worker_shutdown_errors_are_both_retained() {
     let mut runtime = runtime();
     let result = super::super::session::settle_before_worker_shutdown(
@@ -319,7 +393,15 @@ fn a_firing_memory_guard_restores_a_running_experiment_and_a_quiet_one_leaves_it
         monotonic_ns: 0,
         scope: SensorScope::Cgroup,
         quality: ObjectiveSignalQuality::Direct,
-        values: [("oom_kill_delta".to_owned(), kills)].into_iter().collect(),
+        values: [
+            ("low_delta".to_owned(), 0.0),
+            ("high_delta".to_owned(), 0.0),
+            ("max_delta".to_owned(), 0.0),
+            ("oom_delta".to_owned(), 0.0),
+            ("oom_kill_delta".to_owned(), kills),
+        ]
+        .into_iter()
+        .collect(),
         lost: 0,
         provenance: String::new(),
     };
@@ -343,12 +425,12 @@ fn a_firing_memory_guard_restores_a_running_experiment_and_a_quiet_one_leaves_it
         "a kill aborts it"
     );
     assert!(!runtime.has_active_experiment());
-    // With nothing running, a firing guard has nothing to abort and changes nothing.
-    assert!(!runtime.abort_on_memory_guard(&[guard(5.0)]).unwrap());
+    // With nothing running, a firing guard still blocks a new candidate this tick.
+    assert!(runtime.abort_on_memory_guard(&[guard(5.0)]).unwrap());
 }
 
 #[test]
-fn an_owner_appearing_leaves_an_experiment_alone_unless_its_operation_changes_that_domain() {
+fn unknown_owner_state_restores_and_unrelated_owners_leave_an_experiment_alone() {
     use crate::integrations::{Daemon, KnownOwner, OwnerReport, SchedExt};
     let mut daemons = std::collections::BTreeMap::new();
     for (owner, _) in crate::integrations::owner_domains() {
@@ -367,10 +449,18 @@ fn an_owner_appearing_leaves_an_experiment_alone_unless_its_operation_changes_th
     runtime
         .transition_runtime_phase(AutotuneRuntimePhase::MeasuringCandidate, "test")
         .unwrap();
-    assert!(!runtime.abort_on_owner_appearance(None).unwrap());
+    assert!(runtime.abort_on_owner_appearance(None).unwrap());
+    assert!(!runtime.has_active_experiment());
     assert!(!runtime.abort_on_owner_appearance(Some(&quiet)).unwrap());
     // The simulated experiment is an unclassified fake: its operation changes no claimable domain,
     // so GameMode appearing does not touch it, and the claims are remembered.
+    assert!(!runtime.abort_on_owner_appearance(Some(&busy)).unwrap());
+
+    let mut runtime = simulated_runtime_with_active_experiment();
+    runtime
+        .transition_runtime_phase(AutotuneRuntimePhase::MeasuringCandidate, "test")
+        .unwrap();
+    assert!(!runtime.abort_on_owner_appearance(Some(&quiet)).unwrap());
     assert!(!runtime.abort_on_owner_appearance(Some(&busy)).unwrap());
     assert!(runtime.has_active_experiment());
 }

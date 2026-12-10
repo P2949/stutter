@@ -272,12 +272,12 @@ impl LiveExperimentActionExecutor for SimExecutor {
         &mut self,
         _input: &LiveExperimentManagerInput<'_>,
         experiment: &LiveExperiment,
-        _observation: &AutotuneObservation,
+        observation: &AutotuneObservation,
     ) -> anyhow::Result<Option<ActiveConfigSnapshot>> {
         let path = token_path(&experiment.rollback)
             .ok_or_else(|| anyhow::anyhow!("the simulation only issues path tokens"))?;
         self.host.borrow_mut().restore(&path)?;
-        Ok(None)
+        Ok(observation.active_config_snapshot.clone())
     }
 }
 

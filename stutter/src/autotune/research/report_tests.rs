@@ -99,30 +99,6 @@ fn crashed_blocks_are_dropped_and_too_few_pairs_are_refused_not_guessed() {
 }
 
 #[test]
-fn tampered_evidence_and_schedule_drift_are_rejected() {
-    let (intent, schedule) = study(6);
-    let (records, mut evidence) = run(&schedule, |_| Some(60.0));
-    evidence.get_mut(&0).unwrap().average_fps = 99.0;
-    assert!(build_report(&intent, &records, &evidence).is_err());
-    let (mut records, evidence) = run(&schedule, |_| Some(60.0));
-    records.swap(0, 1);
-    assert!(build_report(&intent, &records, &evidence).is_err());
-    let (records, mut evidence) = run(&schedule, |_| None);
-    evidence.insert(
-        0,
-        AttemptEvidenceV1 {
-            thermal: None,
-            long_session: None,
-            schema_version: 1,
-            slot_index: 0,
-            average_fps: 60.0,
-            native_completion: None,
-        },
-    );
-    assert!(build_report(&intent, &records, &evidence).is_err());
-}
-
-#[test]
 fn native_completion_must_match_the_frozen_attempt_before_sealing() {
     use super::super::cyberpunk::{
         CyberpunkBenchmarkCompletion, CyberpunkProcessIdentity, CyberpunkScenario,
@@ -629,7 +605,11 @@ fn a_build_whose_runtime_differs_between_its_attempts_is_not_one_context() {
     let items = |other: AttemptEvidenceV1| BTreeMap::from([(0, first.clone()), (1, other)]);
     assert!(one_runtime_per_build(&items(same.clone()), None));
     let native = same.native_completion.as_mut().unwrap();
-    native.loaded_runtime.as_mut().unwrap().runtime_paths_sha256 = "9".repeat(64);
+    native
+        .loaded_runtime
+        .as_mut()
+        .unwrap()
+        .runtime_content_sha256 = Some("9".repeat(64));
     assert!(!one_runtime_per_build(&items(same.clone()), None));
     // Another build's files are its own condition.
     let other_source = if schedule[0].arm == crate::autotune::research::ProtonSource::Ge {
@@ -651,7 +631,7 @@ fn a_runtime_that_changes_within_one_treatment_is_not_one_context() {
         item.slot_index = slot;
         let native = item.native_completion.as_mut().unwrap();
         let mut runtime = matched_runtime();
-        runtime.runtime_paths_sha256 = digest.repeat(64);
+        runtime.runtime_content_sha256 = Some(digest.repeat(64));
         native.loaded_runtime = Some(runtime);
         (slot, item)
     };
@@ -697,3 +677,6 @@ fn only_a_feature_that_changes_the_game_lets_its_sides_map_different_runtimes() 
         );
     }
 }
+
+#[path = "report_evidence_tests.rs"]
+mod evidence;

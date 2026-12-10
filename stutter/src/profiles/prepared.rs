@@ -76,7 +76,24 @@ impl PreparedAffinityProfile {
                 }
                 mutation_started = true;
                 match affinity::set_affinity(change.record.tid, &change.record.applied_mask) {
-                    Ok(()) => result.affinity_records.push(change.record.clone()),
+                    Ok(()) => {
+                        let effective = affinity::read_allowed_mask(change.record.tid)
+                            .context("failed to read back prepared affinity after commit")?;
+                        let recorded = persist_effective_mask(
+                            &self.restore_path,
+                            &change.record,
+                            effective.clone(),
+                        )?;
+                        if effective != change.record.applied_mask {
+                            anyhow::bail!(
+                                "prepared affinity was clamped for TID {}: requested={} effective={}",
+                                change.record.tid,
+                                change.record.applied_mask.to_range_string(),
+                                effective.to_range_string()
+                            );
+                        }
+                        result.affinity_records.push(recorded);
+                    }
                     Err(error) if error.raw_os_error() == Some(libc::ESRCH) => {}
                     Err(error) => return Err(error).context("prepared affinity commit failed"),
                 }
@@ -89,6 +106,36 @@ impl PreparedAffinityProfile {
             mutation_started,
         })
     }
+}
+
+fn persist_effective_mask(
+    restore_path: &Path,
+    planned: &affinity::AffinityRecord,
+    effective: affinity::CpuMask,
+) -> anyhow::Result<affinity::AffinityRecord> {
+    let mut state = profile_restore::load_restore_state(restore_path)
+        .context("failed to read prepared affinity restore state")?;
+    let record = state
+        .affinity_records
+        .iter_mut()
+        .find(|record| {
+            record.tid == planned.tid
+                && record.process_pid == planned.process_pid
+                && record.process_starttime_ticks == planned.process_starttime_ticks
+                && record.task_starttime_ticks == planned.task_starttime_ticks
+        })
+        .context("prepared affinity target disappeared from durable restore state")?;
+    record.applied_mask = effective;
+    let recorded = record.clone();
+    profile_restore::save_merged_restore_state(
+        restore_path,
+        &state.affinity_records,
+        &state.nice_records,
+        &state.ionice_records,
+        true,
+    )
+    .context("failed to persist effective prepared affinity state")?;
+    Ok(recorded)
 }
 
 fn validate_plan(plan: &ProfileApplyPlan) -> anyhow::Result<()> {
@@ -144,6 +191,43 @@ fn validate_record(record: &affinity::AffinityRecord) -> anyhow::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effective_clamped_mask_is_persisted_with_the_original_identity() {
+        let root = crate::test_support::TestRoot::new("prepared-affinity-effective-mask");
+        let restore_path = root.join("restore.json");
+        let planned = affinity::AffinityRecord {
+            tid: 77_u32.into(),
+            process_pid: Some(70_u32.into()),
+            process_starttime_ticks: Some(7),
+            task_starttime_ticks: Some(8),
+            original_mask: affinity::CpuMask::parse("0-1").unwrap(),
+            applied_mask: affinity::CpuMask::parse("0-3").unwrap(),
+        };
+        profile_restore::save_restore_state(
+            &restore_path,
+            &profile_restore::ProfileRestoreState {
+                affinity_records: vec![planned.clone()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let effective = affinity::CpuMask::parse("0-2").unwrap();
+
+        let recorded = persist_effective_mask(&restore_path, &planned, effective.clone()).unwrap();
+        let durable = profile_restore::load_restore_state(&restore_path).unwrap();
+
+        assert_eq!(recorded.applied_mask, effective);
+        assert_eq!(durable.affinity_records, vec![recorded.clone()]);
+        assert_eq!(recorded.original_mask, planned.original_mask);
+        assert_eq!(recorded.process_pid, planned.process_pid);
+        assert_eq!(
+            recorded.process_starttime_ticks,
+            planned.process_starttime_ticks
+        );
+        assert_eq!(recorded.task_starttime_ticks, planned.task_starttime_ticks);
+    }
+
     #[test]
     fn invalid_identity_is_rejected_before_any_commit_syscall() {
         let plan = ProfileApplyPlan {

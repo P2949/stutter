@@ -26,16 +26,64 @@ pub trait Shell: Send + Sync {
     fn run(&self, program: &str, args: &[&str]) -> Result<String, String>;
     fn read_file(&self, path: &str) -> Result<String, String>;
     fn exists(&self, path: &str) -> bool;
+    fn read_bytes(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(format!("read {path}: {error}")),
+        }
+    }
 }
 
 pub struct SystemShell;
 
+const BOOT_TOOL_PATH: &str = "/run/current-system/sw/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+fn trusted_program(program: &str) -> Option<&'static str> {
+    let candidates: &[&str] = match program {
+        "bootctl" => &[
+            "/run/current-system/sw/bin/bootctl",
+            "/usr/bin/bootctl",
+            "/usr/sbin/bootctl",
+        ],
+        "grub-editenv" => &[
+            "/run/current-system/sw/bin/grub-editenv",
+            "/usr/bin/grub-editenv",
+            "/usr/sbin/grub-editenv",
+        ],
+        "grub-reboot" => &[
+            "/run/current-system/sw/bin/grub-reboot",
+            "/usr/bin/grub-reboot",
+            "/usr/sbin/grub-reboot",
+        ],
+        "grub2-reboot" => &[
+            "/run/current-system/sw/bin/grub2-reboot",
+            "/usr/bin/grub2-reboot",
+            "/usr/sbin/grub2-reboot",
+        ],
+        "systemctl" => &[
+            "/run/current-system/sw/bin/systemctl",
+            "/usr/bin/systemctl",
+            "/usr/sbin/systemctl",
+        ],
+        _ => return None,
+    };
+    candidates
+        .iter()
+        .copied()
+        .find(|candidate| std::path::Path::new(candidate).is_file())
+}
+
 impl Shell for SystemShell {
     fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
-        let output = Command::new(program)
+        let path = trusted_program(program)
+            .ok_or_else(|| format!("no trusted absolute path is available for {program}"))?;
+        let output = Command::new(path)
             .args(args)
+            .env_clear()
+            .env("PATH", BOOT_TOOL_PATH)
             .output()
-            .map_err(|error| format!("could not run {program}: {error}"))?;
+            .map_err(|error| format!("could not run {path}: {error}"))?;
         if !output.status.success() {
             return Err(format!(
                 "{program} {} failed: {}",
@@ -63,6 +111,8 @@ pub trait BootAdapter: Send + Sync {
     fn current_kernel_release(&self) -> Result<String, String>;
     /// Selects `entry_id` for the next boot only.
     fn set_oneshot(&self, entry_id: &str) -> Result<(), String>;
+    /// Reads the persisted next-boot selection, or `None` when no one-shot is present.
+    fn oneshot_entry(&self) -> Result<Option<String>, String>;
     /// Drops any pending one-shot selection; never touches the default entry.
     fn restore_default(&self) -> Result<(), String>;
     fn reboot(&self) -> Result<(), String>;
@@ -112,9 +162,12 @@ pub fn detect_adapter(shell: Arc<dyn Shell>) -> Option<Box<dyn BootAdapter>> {
 pub trait BootControl: Send + Sync {
     fn set_next_boot(&self, entry_id: &str) -> Result<(), String>;
     fn reboot(&self) -> Result<(), String>;
+    fn oneshot_entry(&self) -> Result<Option<String>, String> {
+        Err("boot adapter cannot verify its one-shot selection".to_owned())
+    }
     /// Drops any pending one-shot selection (cancellation); never touches the default entry.
     fn restore_default(&self) -> Result<(), String> {
-        Ok(())
+        Err("boot adapter cannot verify one-shot restoration".to_owned())
     }
     /// Boot facts included in `Status`: backend, current/default entry, running kernel, entries.
     fn describe(&self) -> Value {
@@ -132,6 +185,9 @@ impl BootControl for UnsupportedBoot {
     fn reboot(&self) -> Result<(), String> {
         Err("no boot adapter is configured on this runner".to_owned())
     }
+    fn restore_default(&self) -> Result<(), String> {
+        Err("no boot adapter is configured on this runner".to_owned())
+    }
 }
 
 pub struct AdapterControl(pub Box<dyn BootAdapter>);
@@ -143,8 +199,15 @@ impl BootControl for AdapterControl {
     fn reboot(&self) -> Result<(), String> {
         self.0.reboot()
     }
+    fn oneshot_entry(&self) -> Result<Option<String>, String> {
+        self.0.oneshot_entry()
+    }
     fn restore_default(&self) -> Result<(), String> {
-        self.0.restore_default()
+        self.0.restore_default()?;
+        if self.0.oneshot_entry()?.is_some() {
+            return Err("boot adapter still reports a one-shot entry after restoration".to_owned());
+        }
+        Ok(())
     }
     fn describe(&self) -> Value {
         let adapter = &self.0;

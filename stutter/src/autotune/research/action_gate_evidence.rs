@@ -9,9 +9,11 @@ impl GateEvidence {
     pub fn receipts_json(&self) -> serde_json::Value {
         let state = |state: &KernelState| {
             serde_json::json!({
+                "root_pid": state.root_pid,
                 "cpus_allowed": state.cpus_allowed,
                 "cgroup": state.cgroup,
                 "tasks": state.tasks,
+                "processes": state.processes,
                 "identity": state.identity,
             })
         };
@@ -26,6 +28,7 @@ impl GateEvidence {
                         "start_ticks": receipt.target.start_ticks,
                         "uid": receipt.target.uid,
                         "original": state(&receipt.original),
+                        "applied": state(&receipt.applied),
                         "restored": state(&receipt.restored),
                         "permitted_unix": receipt.permitted_unix,
                         "applied_unix": receipt.applied_unix,
@@ -47,6 +50,12 @@ impl GateEvidence {
                             .tasks
                             .keys()
                             .filter(|tid| !receipt.restored.tasks.contains_key(tid))
+                            .collect::<Vec<_>>(),
+                        "exited_processes": receipt
+                            .original
+                            .processes
+                            .keys()
+                            .filter(|pid| !receipt.restored.processes.contains_key(pid))
                             .collect::<Vec<_>>(),
                     })
                 })

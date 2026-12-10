@@ -227,6 +227,8 @@ fn drop_counter_serializes_wakeup_failures_as_lost_wakeup_timestamps() {
         cpu_accounting_untracked: 0,
         block_zero_keys: 0,
         drm_fence_missing_start: 0,
+        consumer_lost_intervals: 0,
+        consumer_lost_frames: 0,
     };
 
     let value = serde_json::to_value(&snapshot).unwrap();
@@ -268,6 +270,8 @@ fn drop_counter_serializes_stale_wakeup_entries() {
         cpu_accounting_untracked: 0,
         block_zero_keys: 0,
         drm_fence_missing_start: 0,
+        consumer_lost_intervals: 0,
+        consumer_lost_frames: 0,
     };
 
     let value = serde_json::to_value(&snapshot).unwrap();
@@ -294,6 +298,8 @@ fn drop_counter_totals_include_stale_wakeup_entries() {
         cpu_accounting_untracked: 0,
         block_zero_keys: 2,
         drm_fence_missing_start: 0,
+        consumer_lost_intervals: 0,
+        consumer_lost_frames: 0,
     };
 
     assert_eq!(snapshot.total(), 65);
@@ -314,6 +320,8 @@ fn drop_counter_totals_include_new_wakeup_and_cpu_accounting_counters() {
         cpu_accounting_untracked: 11,
         block_zero_keys: 0,
         drm_fence_missing_start: 0,
+        consumer_lost_intervals: 0,
+        consumer_lost_frames: 0,
     };
 
     assert_eq!(snapshot.total(), 26);

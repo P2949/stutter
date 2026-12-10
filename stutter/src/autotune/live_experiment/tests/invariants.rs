@@ -97,7 +97,11 @@ fn active_window_decision_is_deterministic_for_identical_observation() {
     let mut manager = LiveExperimentManager::new();
     manager.set_current_for_tests(live_experiment());
 
-    let observation = observation(1_000, 150);
+    let mut observation = observation(1_000, 150);
+    observation.focus_kind = Some(crate::focus::FocusGroupKind::Game);
+    observation.focus_confidence = 0.95;
+    observation.primary_situation =
+        crate::autotune::situation::SituationKind::GameCpuSchedulerPressure;
 
     let left = manager
         .active_window_decision(&observation)
@@ -141,4 +145,32 @@ fn active_experiment_controller_decision_is_deterministic_for_identical_observat
     );
 
     assert_eq!(decision_fingerprint(&left), decision_fingerprint(&right));
+}
+
+#[test]
+fn unhealthy_observation_reverts_before_window_scoring() {
+    let daemon_policy = DaemonPolicy::apply_low_risk(ActionSource::Test);
+    let policy = ControllerPolicy::from_daemon_policy(&daemon_policy);
+    let state = ControllerRuntimeState {
+        active_experiment: Some(crate::autotune::controller::ActiveExperiment {
+            baseline_signals: Default::default(),
+            experiment_id: ExperimentId::new("experiment-active"),
+            candidate: low_risk_candidate(),
+            baseline_score: score(1_000),
+        }),
+        ..ControllerRuntimeState::default()
+    };
+    let mut observation = observation(1_200, 150);
+    observation.system_health.ok_for_apply = false;
+    observation.system_health.reason_code = Some("instrumentation_probe_failed".to_owned());
+
+    let decision = crate::autotune::controller::decide_autotune_transition(
+        &policy,
+        &state,
+        &observation,
+        None,
+    );
+
+    assert!(matches!(decision, AutotuneDecision::Revert { .. }));
+    assert!(decision_reason(&decision).contains("system health blocks"));
 }

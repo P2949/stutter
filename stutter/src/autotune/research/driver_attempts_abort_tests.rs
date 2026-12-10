@@ -30,6 +30,31 @@ fn a_proven_abort_releases_the_running_attempt() {
 }
 
 #[test]
+fn abort_outcome_retries_pending_settlement_on_the_next_tick() {
+    use crate::autotune::research::{steam_host::StopStep, study_executor::StudyAttempts as _};
+
+    let mut host = Host::finishing();
+    host.abort_steps = VecDeque::from([StopStep::Pending, StopStep::Settled]);
+    let (root, mut runner, study, _) = attempts(host);
+    assert_eq!(runner.poll(&study, 100).unwrap(), None);
+    assert_eq!(runner.abort_outcome(&study), Err("SettlementPending"));
+    assert!(
+        runner.has_running(),
+        "pending settlement retains the driver"
+    );
+    let settled = runner.abort_outcome(&study).unwrap();
+    assert!(settled.is_some());
+    assert!(!runner.has_running());
+    assert!(
+        root.path()
+            .join("studies")
+            .join(&study.study_sha256[..16])
+            .join("journal/0000.json")
+            .is_file()
+    );
+}
+
+#[test]
 fn an_ambiguous_sent_launch_cannot_be_released_by_a_successful_noop_host_abort() {
     let mut host = Host::finishing();
     host.launch_unresolved = true;

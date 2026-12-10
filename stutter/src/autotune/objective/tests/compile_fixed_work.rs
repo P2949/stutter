@@ -167,7 +167,7 @@ fn faster_compile_rejects_foreground_power_thermal_and_memory_regressions() {
         let mut base = fixed_work(&baseline, 30_000_000_000, "baseline");
         let mut cand = fixed_work(&candidate, 20_000_000_000, "candidate");
         match guard {
-            "foreground" => cand.foreground_over_5ms = Some(2),
+            "foreground" => cand.foreground_over_5ms = Some(20),
             "frame" => candidate.score.frame_p99_ms = 15.0,
             "thermal" => {
                 base.thermal_degraded = Some(false);

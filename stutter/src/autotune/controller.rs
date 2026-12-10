@@ -247,6 +247,20 @@ pub fn decide_autotune_transition(
             };
         }
 
+        if !observation.system_health.ok_for_apply {
+            return AutotuneDecision::Revert {
+                experiment_id: active.experiment_id.clone(),
+                reason: format!(
+                    "system health blocks active experiment: {}",
+                    observation
+                        .system_health
+                        .reason_code
+                        .as_deref()
+                        .unwrap_or("health_unknown")
+                ),
+            };
+        }
+
         if let Some(reason) = focus_policy_block_reason(observation, &active.candidate) {
             return AutotuneDecision::Revert {
                 experiment_id: active.experiment_id.clone(),
@@ -467,7 +481,7 @@ fn duration_from_remaining_nanos(remaining_nanos: u128) -> Duration {
     Duration::from_nanos(remaining_nanos.min(u64::MAX as u128) as u64)
 }
 
-fn focus_policy_block_reason(
+pub(crate) fn focus_policy_block_reason(
     observation: &AutotuneObservation,
     candidate: &CandidateAction,
 ) -> Option<String> {

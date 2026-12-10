@@ -2,11 +2,12 @@
 //! campaign's action study decides keep or revert with the very function the live controller uses
 //! (`compare_for_objective` for `GameRunnableLatency`): the same thresholds, the same worsening-tail rejection, the
 //! same frame, foreground, power and thermal guards, over the same canonical histogram layout. Nothing here defines
-//! a second policy; the one addition is that a histogram too coarse to show the claimed improvement says so.
+//! a second policy.
 
+pub use super::BELOW_RESOLUTION;
 use super::{
-    ObjectiveComparisonInput, ObjectiveKind, ObjectiveSignals, compare_for_objective,
-    game_runnable_latency::RunnableThresholds,
+    ObjectiveComparisonInput, ObjectiveKind, ObjectiveSignalQuality, ObjectiveSignals,
+    compare_for_objective,
 };
 use crate::{
     autotune::{
@@ -40,6 +41,8 @@ fn signals(window: &ReplayWindow, score: &WindowScore) -> ObjectiveSignals {
     signals.set_runnable_latency_from_histogram(&window.histogram, window.max_ns);
     signals.runnable_target_root_pid = Some(window.target_pid);
     signals.runnable_target_starttime_ticks = Some(window.target_start_ticks);
+    // A sealed window's guard facts exist only where the CPU's throttle counters were read.
+    signals.signal_quality.thermal = ObjectiveSignalQuality::Direct;
     signals.thermal_degraded = Some(window.thermal_degraded);
     signals.thermal_throttle_count = Some(window.thermal_throttle_count);
     signals.cpu_power_limited = Some(window.cpu_power_limited);
@@ -62,19 +65,6 @@ fn score(window: &ReplayWindow) -> WindowScore {
     }
 }
 
-/// The lower edge of the canonical bucket the window's 99th-percentile bound lies in.
-fn bucket_floor_ns(signals: &ObjectiveSignals, window: &ReplayWindow) -> Option<u64> {
-    let p99 = signals.runnable_latency_p99_ns?;
-    let mut floor = 0;
-    for bucket in &window.histogram {
-        if bucket.upper_bound_ns.is_none_or(|upper| p99 <= upper) {
-            return Some(floor);
-        }
-        floor = bucket.upper_bound_ns?;
-    }
-    None
-}
-
 /// Why one window is not a valid runnable population (the production signal builder's own reason), if it is not.
 pub fn window_problem(window: &ReplayWindow) -> Option<String> {
     let mut signals = ObjectiveSignals::default();
@@ -82,20 +72,14 @@ pub fn window_problem(window: &ReplayWindow) -> Option<String> {
     signals.runnable_latency_unavailable_reason
 }
 
-/// Why a claimed improvement is not accepted when the histogram's buckets cannot show it.
-pub const BELOW_RESOLUTION: &str =
-    "the runnable histogram's resolution cannot show the claimed improvement";
-
-/// The production comparison of the candidate (action on) against the baseline (action off). An improvement is
-/// reported only when it survives the histogram's resolution: the candidate's bound must already clear the
-/// frozen improvement from the *bottom* of the baseline's bucket, else the measurement cannot support the claim.
+/// The production comparison of the candidate (action on) against the baseline (action off).
 pub fn replay_pair(baseline: &ReplayWindow, candidate: &ReplayWindow) -> ExperimentResult {
     let (baseline_score, candidate_score) = (score(baseline), score(candidate));
     let (baseline_signals, candidate_signals) = (
         signals(baseline, &baseline_score),
         signals(candidate, &candidate_score),
     );
-    let result = compare_for_objective(ObjectiveComparisonInput {
+    compare_for_objective(ObjectiveComparisonInput {
         objective: ObjectiveKind::GameRunnableLatency,
         baseline: &baseline_score,
         candidate: &candidate_score,
@@ -103,19 +87,7 @@ pub fn replay_pair(baseline: &ReplayWindow, candidate: &ReplayWindow) -> Experim
         candidate_signals: &candidate_signals,
         data_quality: ExperimentDataQuality::High,
         target_disappeared: false,
-    });
-    if let ExperimentResult::Improved { .. } = result {
-        let required = 1.0 - RunnableThresholds::default().min_improvement_percent / 100.0;
-        let certain = bucket_floor_ns(&baseline_signals, baseline)
-            .zip(candidate_signals.runnable_latency_p99_ns)
-            .is_some_and(|(floor, upper)| (upper as f64) <= floor as f64 * required);
-        if !certain {
-            return ExperimentResult::Inconclusive {
-                reason: BELOW_RESOLUTION.to_owned(),
-            };
-        }
-    }
-    result
+    })
 }
 
 #[cfg(test)]

@@ -1,8 +1,9 @@
 //! What a game process actually has loaded, read from its own memory map. The selected Proton label
 //! says what Stutter asked for; this records what ran: whether Wine, VKD3D-Proton and DXVK files were
 //! mapped, from which Proton build roots, and a digest of the mapped runtime file set. It is a
-//! receipt for comparison across arms, not an identity proof: container path layouts are not yet
-//! observed, so nothing is rejected on it.
+//! Identity evidence for comparison across arms: a matched runtime must bind to the frozen Proton
+//! installation, and mutable files must have complete content digests. Container layouts that
+//! cannot be bound remain unknown and cannot qualify a result.
 
 use std::collections::BTreeSet;
 
@@ -79,12 +80,14 @@ impl LoadedRuntime {
         self.instrumentation = InstrumentationObservation::Observed;
     }
 
-    /// Whether two captures show the same runtime: by content when both have it (an identical file recreated is the
-    /// same, a file edited in place is not), by device and inode otherwise.
+    /// Whether two captures show the same runtime at one evidence level. A partial content
+    /// digest cannot fall back to path identity: that would make equality non-transitive across
+    /// complete and incomplete captures.
     pub fn same_runtime(&self, other: &Self) -> bool {
         match (&self.runtime_content_sha256, &other.runtime_content_sha256) {
             (Some(mine), Some(theirs)) => mine == theirs,
-            _ => self.runtime_paths_sha256 == other.runtime_paths_sha256,
+            (None, None) => self.runtime_paths_sha256 == other.runtime_paths_sha256,
+            _ => false,
         }
     }
 }
@@ -121,7 +124,7 @@ impl RuntimeWitness {
                 dxvk_loaded: false,
                 proton_roots: vec!["/tools/arm/files".into()],
                 runtime_paths_sha256: "a".repeat(64),
-                runtime_content_sha256: None,
+                runtime_content_sha256: Some("b".repeat(64)),
                 instrumentation_loaded: false,
                 instrumentation: InstrumentationObservation::NotObservedInQualifiedCapture,
             },
@@ -141,6 +144,7 @@ impl RuntimeWitness {
             && self.runtime.wine_loaded
             && self.runtime.vkd3d_loaded
             && !self.runtime.proton_roots.is_empty()
+            && self.runtime.runtime_content_sha256.is_some()
             && self.runtime.instrumentation_clean()
     }
 }
@@ -182,6 +186,15 @@ fn graphics_driver(path: &str) -> bool {
     lower.rsplit_once('/').is_some_and(|(_, name)| {
         (name.starts_with("libvulkan_") || name.starts_with("libgallium")) && name.contains(".so")
     })
+}
+
+/// Steam's injected renderer and Vulkan layers are part of the effective graphics runtime. They
+/// are not MangoHud/vkBasalt captures, but their mapped bytes must be bound by the content digest.
+fn steam_overlay_file(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    name == "gameoverlayrenderer.so"
+        || name.starts_with("libvklayer_steam_overlay")
+        || name.starts_with("libvklayer_steam_fossilize")
 }
 
 /// Whether a mapped path belongs to the Wine/Proton runtime, as `(wine, vkd3d, dxvk)`.
@@ -231,7 +244,12 @@ pub fn content_digest(maps: &[u8], hash: impl Fn(&str, &str) -> Option<String>) 
         };
         let (wine, vkd3d, dxvk) = runtime_kind(path);
         if !path.starts_with('/')
-            || !(wine || vkd3d || dxvk || graphics_override(path) || graphics_driver(path))
+            || !(wine
+                || vkd3d
+                || dxvk
+                || graphics_override(path)
+                || graphics_driver(path)
+                || steam_overlay_file(path))
         {
             continue;
         }
@@ -269,7 +287,13 @@ pub fn summarize(maps: &[u8]) -> anyhow::Result<LoadedRuntime> {
         } else {
             runtime_kind(path)
         };
-        if !(is_vkd3d || is_dxvk || is_wine || graphics_override(path) || graphics_driver(path)) {
+        if !(is_vkd3d
+            || is_dxvk
+            || is_wine
+            || graphics_override(path)
+            || graphics_driver(path)
+            || steam_overlay_file(path))
+        {
             continue;
         }
         wine |= is_wine;
@@ -527,12 +551,68 @@ mod content_tests {
         let mut blind = recreated.clone();
         blind.runtime_content_sha256 = None;
         assert!(!first.same_runtime(&blind));
+        // A third partial capture with matching path identity cannot bridge the evidence levels.
+        let mut path_only = first.clone();
+        path_only.runtime_content_sha256 = None;
+        assert!(path_only.same_runtime(&path_only.clone()));
+        assert!(!path_only.same_runtime(&first));
+        assert!(!path_only.same_runtime(&blind));
         // One file that cannot be hashed leaves no content digest at all.
         assert_eq!(
             content_digest(MAPS.as_bytes(), |path, _| {
                 (!path.ends_with("d3d12.dll")).then(|| "x".to_owned())
             }),
             None
+        );
+    }
+
+    #[test]
+    fn a_matched_mutable_proton_runtime_requires_a_complete_content_digest() {
+        let matched = RuntimeWitness::fixture_matched();
+        assert!(matched.matched());
+        let mut path_only = matched;
+        path_only.runtime.runtime_content_sha256 = None;
+        assert!(!path_only.matched());
+    }
+
+    #[test]
+    fn steam_overlay_files_are_part_of_the_content_bound_runtime() {
+        let overlay = "/home/u/.steam/steam/ubuntu12_64/gameoverlayrenderer.so";
+        let maps = format!("{MAPS}\n7f0000700000-7f0000800000 r-xp 00000000 08:01 99 {overlay}\n");
+        assert!(steam_overlay_file(overlay));
+        assert_eq!(
+            maps.lines().last().unwrap().splitn(6, ' ').nth(5),
+            Some(overlay)
+        );
+        assert_eq!(summarize(maps.as_bytes()).unwrap().mapped_file_count, 3);
+        let first = content_digest(maps.as_bytes(), |path, _| {
+            Some(
+                if path == overlay {
+                    "overlay-v1"
+                } else {
+                    "stable"
+                }
+                .to_owned(),
+            )
+        })
+        .unwrap();
+        let changed = content_digest(maps.as_bytes(), |path, _| {
+            Some(
+                if path == overlay {
+                    "overlay-v2"
+                } else {
+                    "stable"
+                }
+                .to_owned(),
+            )
+        })
+        .unwrap();
+        assert_ne!(first, changed);
+        assert!(
+            content_digest(maps.as_bytes(), |path, _| {
+                (path != overlay).then(|| "stable".to_owned())
+            })
+            .is_none()
         );
     }
 

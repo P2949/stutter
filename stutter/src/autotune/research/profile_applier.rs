@@ -293,21 +293,38 @@ impl StudySettingsFile {
 
     /// Replace the file's bytes atomically (temporary sibling, fsync, rename).
     fn replace(&self, bytes: &[u8]) -> Result<(), Refusal> {
-        let temporary = self.path.with_extension("stutter-tmp");
-        let result = (|| {
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&temporary)?;
-            file.write_all(bytes)?;
-            file.sync_all()?;
-            std::fs::rename(&temporary, &self.path)
-        })();
-        if result.is_err() {
-            let _ = std::fs::remove_file(&temporary);
-        }
-        result.map_err(|_| Refusal::Io)
+        use std::os::fd::AsFd;
+
+        let parent = self.path.parent().ok_or(Refusal::UnsafeFile)?;
+        let canonical = self
+            .path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or(Refusal::UnsafeFile)?;
+        let temporary = self
+            .path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .map(|stem| format!("{stem}.stutter-tmp"))
+            .ok_or(Refusal::UnsafeFile)?;
+        let dir = std::fs::File::from(
+            crate::syscall::open_dir_no_symlinks(parent).map_err(|_| Refusal::Io)?,
+        );
+        super::atomic_recovery::remove_uncommitted_replace_temp(
+            &dir,
+            &temporary,
+            self.owner_uid,
+            MAX_SETTINGS_BYTES,
+        )
+        .map_err(|_| Refusal::UnsafeFile)?;
+        let mut file =
+            crate::syscall::create_new_at(dir.as_fd(), &temporary).map_err(|_| Refusal::Io)?;
+        file.write_all(bytes).map_err(|_| Refusal::Io)?;
+        file.sync_all().map_err(|_| Refusal::Io)?;
+        drop(file);
+        crate::syscall::rename_replace_at(dir.as_fd(), &temporary, canonical)
+            .map_err(|_| Refusal::Io)?;
+        dir.sync_all().map_err(|_| Refusal::Io)
     }
 }
 

@@ -92,6 +92,7 @@ fn fixture_exited_dispatcher(
         start_ticks: 42,
         pid_namespace_device: 1,
         pid_namespace_inode: 1,
+        effective_env_sha256: None,
     };
     let dir = File::from(crate::syscall::open_dir_no_symlinks(attempt).unwrap());
     crate::autotune::research::report_store::write_new(

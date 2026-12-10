@@ -238,7 +238,8 @@ fn a_service_campaign_resumes_from_its_user_copy_and_runs_privileged_code_from_r
     );
     assert_eq!(crate::process::xtask_path(&auth), root_copy.join("xtask"));
     assert!(!crate::process::xtask_path(&auth).starts_with("/work"));
-    // A non-service campaign is unchanged.
+    // The plan uses the authorized source path; a root executor rewrites it to the protected
+    // campaign snapshot immediately before execution.
     auth.controller = crate::model::ControllerKind::CoreValidation;
     assert_eq!(
         crate::process::xtask_path(&auth),

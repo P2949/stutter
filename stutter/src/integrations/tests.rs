@@ -221,6 +221,22 @@ fn nix_wrapped_daemon_names_are_recognised() {
     fs::remove_dir_all(&base).unwrap();
 }
 
+#[test]
+fn fifteen_byte_truncated_nix_wrapper_names_are_recognised_conservatively() {
+    let base = root("wrapped-truncated");
+    let (proc_root, sys) = (base.join("proc"), base.join("sys"));
+    fs::create_dir_all(&proc_root).unwrap();
+    sched_ext_state(&sys, "disabled", None);
+    process(&proc_root, 20, ".gamemoded-wrap");
+    process(&proc_root, 21, ".lact-wrapped");
+
+    let report = probe(&proc_root, &sys);
+
+    assert_eq!(report.daemon(KnownOwner::GameMode), Daemon::Running);
+    assert_eq!(report.daemon(KnownOwner::Lact), Daemon::Running);
+    fs::remove_dir_all(&base).unwrap();
+}
+
 mod receipts {
     use super::super::receipt::*;
     use crate::autotune::operation::MutationOperationKind as Op;

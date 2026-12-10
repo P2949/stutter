@@ -150,6 +150,10 @@ pub(crate) fn suggest_policy_with_compile_cgroup() -> DaemonPolicy {
 }
 
 pub(crate) fn observation() -> AutotuneObservation {
+    let owners = crate::integrations::owner_domains()
+        .into_iter()
+        .map(|(owner, _)| (owner, crate::integrations::Daemon::NotRunning))
+        .collect();
     let mut observation = AutotuneObservation {
         now_unix_nanos: 1_000,
         target_present: true,
@@ -177,6 +181,10 @@ pub(crate) fn observation() -> AutotuneObservation {
             focus_kind: Some(FocusGroupKind::Game),
             class_distribution: std::collections::BTreeMap::from([("game".to_owned(), 1)]),
             stable_hash: "test-workload".to_owned(),
+        }),
+        external_owners: Some(crate::integrations::OwnerReport {
+            sched_ext: crate::integrations::SchedExt::Disabled,
+            daemons: owners,
         }),
         ..AutotuneObservation::default()
     };

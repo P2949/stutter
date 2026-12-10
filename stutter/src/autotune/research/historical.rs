@@ -388,7 +388,10 @@ pub fn settle(
         worker_history: _,
     } = witnesses;
     let launch_request_settled = if marker && !record.sent {
-        None
+        Some(
+            unit_state(&unit).ok()
+                == Some(crate::autotune::research::launch_txn::UnitState::Absent),
+        )
     } else {
         let named = record.unit_name.as_deref().filter(|_| record.sent);
         let current = named.and_then(|name| unit_state(name).ok());
@@ -457,7 +460,7 @@ pub fn settle(
 
 /// Whether any process of the user's that looks like a game, Wine or Proton is running now, by the same names and tests the live
 /// admission uses, except that a Steam client (logged in or not) is not a game. An unreadable `/proc` is unknown, never clear.
-fn host_has_game_now(proc_root: &Path, uid: u32) -> anyhow::Result<bool> {
+pub(crate) fn host_has_game_now(proc_root: &Path, uid: u32) -> anyhow::Result<bool> {
     use crate::autotune::research::steam_port::{BUSY_COMMS, looks_like_foreign_game};
     let mut scanned = 0usize;
     for entry in std::fs::read_dir(proc_root)? {

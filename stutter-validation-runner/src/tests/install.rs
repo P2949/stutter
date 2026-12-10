@@ -18,10 +18,11 @@ fn fixture(mutate: impl FnOnce(&mut Authorization)) -> Fixture {
     let scratch = Scratch::new("install");
     let repo = scratch.path().join("repo");
     fs::create_dir_all(repo.join("packaging/systemd")).unwrap();
+    let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     for unit in UNITS {
-        fs::write(
+        fs::copy(
+            source_root.join("packaging/systemd").join(unit),
             repo.join("packaging/systemd").join(unit),
-            format!("[Unit]\n# {unit}\n"),
         )
         .unwrap();
     }
@@ -104,12 +105,47 @@ fn install_refuses_authorizations_that_are_not_the_invokers() {
 }
 
 #[test]
+fn a_runner_changed_after_planning_is_refused_before_any_install_write() {
+    let f = fixture(|_| {});
+    let plan = plan(&f, me()).unwrap();
+    fs::write(&f.runner, b"changed runner").unwrap();
+
+    let error = execute(&plan, false).unwrap_err();
+
+    assert!(error.contains("changed after authorization"), "{error}");
+    assert!(!plan.runner_destination.exists());
+}
+
+#[test]
+fn execution_uses_the_compiled_unit_bytes_even_if_the_checkout_changes_after_planning() {
+    let f = fixture(|_| {});
+    let plan = plan(&f, me()).unwrap();
+    let expected = plan.unit_contents.clone();
+    fs::write(&plan.units[0].0, b"[Service]\nExecStart=/bin/evil\n").unwrap();
+
+    execute(&plan, false).unwrap();
+
+    assert_eq!(fs::read(&plan.units[0].1).unwrap(), expected[0]);
+}
+
+#[test]
 fn install_refuses_a_foreign_repository_a_tampered_runner_and_missing_units() {
     let f = fixture(|a| a.repository = "/somewhere/else".to_owned());
     assert!(plan(&f, me()).unwrap_err().contains("different repository"));
     let f = fixture(|_| {});
     fs::write(&f.runner, b"evil-runner").unwrap();
     assert!(plan(&f, me()).unwrap_err().contains("authorized digest"));
+    let f = fixture(|_| {});
+    fs::write(
+        f.repo.join("packaging/systemd").join(UNITS[0]),
+        b"[Service]\nExecStart=/bin/evil\n",
+    )
+    .unwrap();
+    assert!(
+        plan(&f, me())
+            .unwrap_err()
+            .contains("compiled validation unit")
+    );
     let f = fixture(|_| {});
     fs::remove_file(f.repo.join("packaging/systemd").join(UNITS[0])).unwrap();
     assert!(plan(&f, me()).unwrap_err().contains("missing"));

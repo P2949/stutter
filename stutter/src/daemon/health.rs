@@ -5,6 +5,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+const MAX_HEALTH_PROBE_ENTRIES: usize = 128;
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SystemHealthState {
@@ -165,6 +167,30 @@ impl SystemHealthMonitor {
         self.read_cpu_count(&mut inputs);
         self.read_disk_available(&mut inputs);
 
+        for (name, available) in [
+            (
+                "cpu_temperature",
+                inputs.max_cpu_temp_millidegrees.is_some(),
+            ),
+            (
+                "gpu_temperature",
+                inputs.max_gpu_temp_millidegrees.is_some(),
+            ),
+            (
+                "memory_pressure",
+                inputs.memory_pressure_some_avg10_millipercent.is_some(),
+            ),
+            ("load_average", inputs.load_average_1m_milli.is_some()),
+            ("cpu_count", inputs.cpu_count.is_some()),
+            ("disk_available", inputs.disk_available_bytes.is_some()),
+        ] {
+            if !available {
+                inputs
+                    .probe_errors
+                    .push(format!("{name}_probe_unavailable"));
+            }
+        }
+
         inputs
     }
 
@@ -185,7 +211,7 @@ impl SystemHealthMonitor {
         let mut ac_online = false;
         let mut saw_ac = false;
 
-        for entry in entries.flatten() {
+        for entry in entries.take(MAX_HEALTH_PROBE_ENTRIES).flatten() {
             let path = entry.path();
             let supply_type = read_trimmed(&path.join("type"))
                 .unwrap_or_default()
@@ -210,20 +236,39 @@ impl SystemHealthMonitor {
     fn read_proc_pressure(&self, inputs: &mut SystemHealthInputs) {
         let path = self.root.proc_root.join("pressure/memory");
         let Some(text) = read_trimmed(&path) else {
+            inputs
+                .probe_errors
+                .push("memory_pressure_probe_failed".to_owned());
             return;
         };
         inputs.memory_pressure_some_avg10_millipercent = parse_pressure_avg10(&text);
+        if inputs.memory_pressure_some_avg10_millipercent.is_none() {
+            inputs
+                .probe_errors
+                .push("memory_pressure_parse_failed".to_owned());
+        }
     }
 
     fn read_load_average(&self, inputs: &mut SystemHealthInputs) {
         let Some(text) = read_trimmed(&self.root.proc_root.join("loadavg")) else {
+            inputs
+                .probe_errors
+                .push("load_average_probe_failed".to_owned());
             return;
         };
         inputs.load_average_1m_milli = text.split_whitespace().next().and_then(parse_decimal_milli);
+        if inputs.load_average_1m_milli.is_none() {
+            inputs
+                .probe_errors
+                .push("load_average_parse_failed".to_owned());
+        }
     }
 
     fn read_cpu_count(&self, inputs: &mut SystemHealthInputs) {
         let Some(text) = read_trimmed(&self.root.proc_root.join("stat")) else {
+            inputs
+                .probe_errors
+                .push("cpu_count_probe_failed".to_owned());
             return;
         };
         let count = text
@@ -236,6 +281,10 @@ impl SystemHealthMonitor {
             .count();
         if count > 0 {
             inputs.cpu_count = Some(count);
+        } else {
+            inputs
+                .probe_errors
+                .push("cpu_count_parse_failed".to_owned());
         }
     }
 
@@ -359,7 +408,7 @@ fn read_thermal_zone_temperatures(root: &Path, inputs: &mut SystemHealthInputs) 
         return;
     };
 
-    for entry in entries.flatten() {
+    for entry in entries.take(MAX_HEALTH_PROBE_ENTRIES).flatten() {
         let path = entry.path();
         let Some(temp) = read_trimmed(&path.join("temp")).and_then(|value| value.parse().ok())
         else {
@@ -389,7 +438,7 @@ fn read_hwmon_temperatures(root: &Path, inputs: &mut SystemHealthInputs) {
         let Ok(files) = std::fs::read_dir(&path) else {
             continue;
         };
-        for file in files.flatten() {
+        for file in files.take(MAX_HEALTH_PROBE_ENTRIES).flatten() {
             let path = file.path();
             let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
                 continue;
@@ -603,6 +652,46 @@ mod tests {
         assert_eq!(snapshot.inputs.ac_online, Some(true));
         assert!(snapshot.inputs.battery_present);
 
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn missing_mandatory_probe_inputs_block_apply_as_unknown() {
+        let root = temp_root("missing-probes");
+        let monitor = SystemHealthMonitor::new(
+            SystemHealthProbeRoot {
+                proc_root: root.join("proc"),
+                sys_root: root.join("sys"),
+                disk_path: root.clone(),
+            },
+            SystemHealthThresholds::default(),
+        );
+
+        let snapshot = monitor.probe();
+
+        assert!(!snapshot.ok_for_apply);
+        assert_eq!(snapshot.state, SystemHealthState::InstrumentationBroken);
+        assert!(
+            snapshot
+                .inputs
+                .probe_errors
+                .iter()
+                .any(|error| error == "cpu_temperature_probe_unavailable")
+        );
+        assert!(
+            snapshot
+                .inputs
+                .probe_errors
+                .iter()
+                .any(|error| error == "gpu_temperature_probe_unavailable")
+        );
+        assert!(
+            snapshot
+                .inputs
+                .probe_errors
+                .iter()
+                .any(|error| error == "memory_pressure_probe_failed")
+        );
         fs::remove_dir_all(root).ok();
     }
 }

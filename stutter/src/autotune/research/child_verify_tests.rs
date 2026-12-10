@@ -347,10 +347,18 @@ mod receipts_and_rules {
             "transaction": "exp-1", "action": "CpuAffinityProfile",
             "pid": 4242, "start_ticks": 99, "uid": 1000,
             "permitted_unix": 10, "applied_unix": 11, "settled_unix": 12, "peak_tokens": 1,
-            "original": {"cpus_allowed": "0-15", "cgroup": "0::/a",
-                         "tasks": {"4242": "0-15", "4243": "0-15"}, "identity": [99, 1000]},
-            "restored": {"cpus_allowed": "0-15", "cgroup": "0::/a",
-                         "tasks": {"4242": "0-15", "4243": "0-15"}, "identity": [99, 1000]}
+            "original": {"root_pid": 4242, "cpus_allowed": "0-15", "cgroup": "0::/a",
+                         "tasks": {"4242": "0-15", "4243": "0-15"},
+                         "processes": {"4242": {"parent_pid": 1, "start_ticks": 99, "uid": 1000, "cgroup": "0::/a"}},
+                         "identity": [99, 1000]},
+            "applied": {"root_pid": 4242, "cpus_allowed": "2-3", "cgroup": "0::/a",
+                        "tasks": {"4242": "2-3", "4243": "2-3"},
+                        "processes": {"4242": {"parent_pid": 1, "start_ticks": 99, "uid": 1000, "cgroup": "0::/a"}},
+                        "identity": [99, 1000]},
+            "restored": {"root_pid": 4242, "cpus_allowed": "0-15", "cgroup": "0::/a",
+                         "tasks": {"4242": "0-15", "4243": "0-15"},
+                         "processes": {"4242": {"parent_pid": 1, "start_ticks": 99, "uid": 1000, "cgroup": "0::/a"}},
+                         "identity": [99, 1000]}
         }])
     }
 
@@ -388,6 +396,13 @@ mod receipts_and_rules {
             r["original"]["cpus_allowed"] = json!(null);
             r["restored"]["cpus_allowed"] = json!(null);
         }));
+        assert!(
+            bad(&|r| {
+                let original = r["original"].clone();
+                r["applied"] = original;
+            }),
+            "a no-op is not a treatment"
+        );
         assert!(bad(&|r| {
             r["restored"]["tasks"]
                 .as_object_mut()

@@ -357,3 +357,97 @@ fn a_declared_study_capture_root_is_where_the_bound_game_is_discovered() {
     assert!(runtime.frame_source.is_none());
     assert!(!runtime.frame_capture_enabled());
 }
+
+/// A managed source's frames are counted once, for the attempt's own process; frames read before their placement was
+/// bounded are reported lost before the first placed one, and a bus frame never joins them.
+#[test]
+fn managed_frames_reach_the_receipt_once_and_withheld_ones_are_reported_lost() {
+    use std::{io::Write as _, os::unix::fs::PermissionsExt};
+
+    use crate::{
+        autotune::research::{
+            action_child::ChildTarget,
+            resident_observer::{ResidentObserver, SharedResident, guard_events::GuardEvent},
+            telemetry_observer::{SharedTelemetry, TelemetryObserver},
+        },
+        metrics::source_clock::{ClockBracket, MonitorClockAnchor},
+        session_events::MonitorEvent,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let log = dir.path().join("game_2026.csv");
+    std::fs::write(&log, "fps,frametime,elapsed\n").unwrap();
+    let (mut runtime, pid, ticks) = runtime_with_source();
+    let mut launch = runtime.managed_source.as_ref().unwrap().launch().clone();
+    launch.dir = dir.path().to_path_buf();
+    runtime.set_research_capture_root(Some(dir.path().to_path_buf()));
+    let source = ManagedFrameSource::new(launch, crate::syscall::geteuid());
+    runtime.frame_source = Some(source.shared_status());
+    runtime.managed_source = Some(source);
+    runtime.monitor_anchor = Some(MonitorClockAnchor {
+        boot_id: stutter_core::boot::current_boot_id().unwrap(),
+        origin: ClockBracket {
+            monotonic_before_ns: 10,
+            boottime_ns: 15,
+            realtime_ns: 20,
+            monotonic_after_ns: 12,
+        },
+    });
+    let target = ChildTarget {
+        pid: pid.into(),
+        start_ticks: ticks,
+        uid: crate::syscall::geteuid(),
+    };
+    let resident: SharedResident =
+        std::sync::Arc::new(std::sync::Mutex::new(ResidentObserver::default()));
+    runtime.set_research_resident(Some(resident.clone()));
+    resident.lock().unwrap().arm(target, Some(0), 100);
+    let telemetry: SharedTelemetry =
+        std::sync::Arc::new(std::sync::Mutex::new(TelemetryObserver::default()));
+    runtime.research_telemetry = Some(telemetry.clone());
+    telemetry.lock().unwrap().arm(target, Some(0));
+
+    let mut file = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+    let mut source_ms = 1_000_u64;
+    let mut written = 0_u64;
+    for _ in 0..6 {
+        for _ in 0..3 {
+            source_ms += 16;
+            writeln!(file, "60,16.6,{}", source_ms * 1_000_000).unwrap();
+            written += 1;
+        }
+        runtime.poll_frame_source(Some(&identity(pid, Some(ticks))));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    runtime
+        .on_event(MonitorEvent::Frame {
+            event: Box::new(FrameEvent {
+                elapsed_ms: 2_000,
+                frametime_ms: 8.0,
+            }),
+        })
+        .unwrap();
+
+    let windows = resident.lock().unwrap().freeze(200);
+    let lost: Vec<u64> = windows[0]
+        .guard_events
+        .iter()
+        .filter_map(|event| match event {
+            GuardEvent::Frame { origin, .. } => Some(origin.as_ref().unwrap().lost_before),
+            _ => None,
+        })
+        .collect();
+    let placed = lost.len() as u64;
+    assert!(placed > 0 && placed < written, "{placed} of {written}");
+    // Every row is in the record, named as lost in front of it, or still waiting to be named by the next placed frame (a poll
+    // whose placement is not bounded).
+    assert_eq!(placed + lost[0] + runtime.frame_withheld, written);
+    assert!(
+        lost[0] >= 3,
+        "the first, unbounded poll is reported lost: {lost:?}"
+    );
+    assert!(lost[1..].iter().all(|count| *count == 0), "{lost:?}");
+    let mut telemetry = telemetry.lock().unwrap();
+    telemetry.end_attempt();
+    assert_eq!(telemetry.take_receipts()[0].frames, placed);
+}

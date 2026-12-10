@@ -14,6 +14,11 @@ fn recovery_checks_attempt_journal_even_when_lease_never_recorded_launching() {
             inode: std::os::unix::fs::MetadataExt::ino(&metadata),
         };
         let (mut intent, mut facts) = fixture();
+        intent.tools.push(crate::autotune::research::ResearchTool {
+            source: crate::autotune::research::ProtonSource::ValveStable,
+            identity_sha256: "2".repeat(64),
+        });
+        facts.tools = intent.tools.clone();
         intent.study_root = Some(root);
         facts.study_root = Some(root);
         let digest = intent.digest().unwrap();
@@ -42,6 +47,9 @@ fn recovery_checks_attempt_journal_even_when_lease_never_recorded_launching() {
         let dispatch = child.join("dispatch");
         std::fs::create_dir(&dispatch).unwrap();
         std::fs::set_permissions(&dispatch, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let evidence_dir = child.join("evidence");
+        std::fs::create_dir(&evidence_dir).unwrap();
+        std::fs::set_permissions(&evidence_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         let intent_path = child.join("intent.json");
         std::fs::write(&intent_path, serde_json::to_vec(&intent).unwrap()).unwrap();
         std::fs::set_permissions(&intent_path, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -57,7 +65,12 @@ fn recovery_checks_attempt_journal_even_when_lease_never_recorded_launching() {
             ResearchCoordinator::new(Some(campaign.path().to_path_buf()), Some(facts), "Ready");
         restarted.set_study_dir(Some(study.path().to_path_buf()));
         let result = restarted.prepare_recovery(101).unwrap().run();
-        assert_eq!(result.is_err(), (1..=3).contains(&evidence));
+        assert_eq!(
+            result.is_err(),
+            (1..=3).contains(&evidence),
+            "evidence={evidence} error={:?}",
+            result.as_ref().err().map(|error| format!("{error:#}"))
+        );
         let replacement = tempfile::tempdir().unwrap();
         if evidence == 4 {
             restarted.set_study_dir(Some(replacement.path().to_path_buf()));
@@ -112,6 +125,280 @@ fn settled_prelaunch_campaign_releases_slot_even_when_live_steam_facts_are_unava
     restarted.finish_recovery(retry.run());
     assert!(!restarted.owns_action_slot());
     assert!(send(&mut restarted, ResearchRequest::Status {}, 102).contains("aborted"));
+}
+
+#[test]
+fn recovered_restoring_phase_is_verified_and_sealed_blocked() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let (intent, facts) = fixture();
+    let mut first =
+        ResearchCoordinator::new(Some(dir.path().to_path_buf()), Some(facts.clone()), "Ready");
+    send(
+        &mut first,
+        ResearchRequest::Submit {
+            intent: Box::new(intent),
+        },
+        100,
+    );
+    first
+        .active
+        .as_mut()
+        .unwrap()
+        .lease
+        .advance(ResearchPhase::Restoring, 101)
+        .unwrap();
+    drop(first);
+
+    let mut restarted =
+        ResearchCoordinator::new(Some(dir.path().to_path_buf()), Some(facts), "Ready");
+    let recovered = restarted.prepare_recovery(102).unwrap().run().unwrap();
+    assert_eq!(recovered.terminal_code, Some("RecoveredRestoring"));
+    assert_eq!(
+        recovered.lease.as_ref().unwrap().phase(),
+        ResearchPhase::Blocked
+    );
+    restarted.finish_recovery(Ok(recovered));
+    assert!(restarted.status().contains("RecoveredRestoring"));
+}
+
+#[test]
+fn recovery_preserves_the_current_campaign_header_mismatch() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let (intent, facts) = fixture();
+    let mut first =
+        ResearchCoordinator::new(Some(dir.path().to_path_buf()), Some(facts.clone()), "Ready");
+    send(
+        &mut first,
+        ResearchRequest::Submit {
+            intent: Box::new(intent),
+        },
+        100,
+    );
+    drop(first);
+
+    let mut changed = facts;
+    changed.source_sha256 = "9".repeat(64);
+    let mut restarted =
+        ResearchCoordinator::new(Some(dir.path().to_path_buf()), Some(changed), "Ready");
+    let error = match restarted.prepare_recovery(101).unwrap().run() {
+        Ok(_) => panic!("a campaign with changed facts must not recover"),
+        Err(error) => error,
+    };
+    assert!(format!("{error:#}").contains("campaign header mismatch"));
+}
+
+#[test]
+fn launching_lease_with_empty_dispatch_and_journal_recovers_as_pre_dispatch() {
+    let campaign_root = tempfile::tempdir().unwrap();
+    let study_root = tempfile::tempdir().unwrap();
+    for dir in [&campaign_root, &study_root] {
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let metadata = std::fs::metadata(study_root.path()).unwrap();
+    let root = crate::autotune::research::StudyRootIdentity {
+        device: std::os::unix::fs::MetadataExt::dev(&metadata),
+        inode: std::os::unix::fs::MetadataExt::ino(&metadata),
+    };
+    let (mut intent, facts) = fixture();
+    intent.study_root = Some(root);
+    let digest = intent.digest().unwrap();
+    let mut coordinator = ResearchCoordinator::new(
+        Some(campaign_root.path().to_path_buf()),
+        Some({
+            let mut facts = facts;
+            facts.study_root = Some(root);
+            facts
+        }),
+        "Ready",
+    );
+    coordinator.set_study_dir(Some(study_root.path().to_path_buf()));
+    assert!(
+        send(
+            &mut coordinator,
+            ResearchRequest::Submit {
+                intent: Box::new(intent.clone()),
+            },
+            100,
+        )
+        .contains("await_safe_window")
+    );
+    drop(coordinator);
+
+    let campaign = study_root.path().join(&digest[..16]);
+    std::fs::create_dir(&campaign).unwrap();
+    std::fs::set_permissions(&campaign, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let intent_path = campaign.join("intent.json");
+    std::fs::write(&intent_path, serde_json::to_vec(&intent).unwrap()).unwrap();
+    std::fs::set_permissions(&intent_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    for part in ["journal", "dispatch", "evidence"] {
+        let path = campaign.join(part);
+        std::fs::create_dir(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let mut lease = CampaignLease::recover(
+        crate::syscall::open_dir_no_symlinks(campaign_root.path()).unwrap(),
+        &{
+            let mut facts = fixture().1;
+            facts.study_root = Some(root);
+            facts
+        },
+        101,
+    )
+    .unwrap();
+    lease.advance(ResearchPhase::Launching, 101).unwrap();
+    drop(lease);
+
+    let mut restarted = ResearchCoordinator::new(
+        Some(campaign_root.path().to_path_buf()),
+        Some({
+            let mut facts = fixture().1;
+            facts.study_root = Some(root);
+            facts
+        }),
+        "Ready",
+    );
+    restarted.set_study_dir(Some(study_root.path().to_path_buf()));
+    let job = restarted.prepare_recovery(102).unwrap();
+    let result = job.run().unwrap();
+    assert_eq!(result.terminal_code, Some("InterruptedBeforeDispatch"));
+    assert_eq!(
+        result.lease.as_ref().unwrap().phase(),
+        ResearchPhase::Blocked
+    );
+}
+
+#[test]
+fn started_attempt_without_dispatch_recovers_as_pre_dispatch_before_the_lease_launch_event() {
+    use crate::autotune::research::{
+        AttemptOutcome, ResearchJournal,
+        dispatch_context::DispatchContextV1,
+        driver::{ClaimSettlementGuard, ClaimSettlementVerifier, build_schedule},
+        recovery_gather::RecoveryWitnesses,
+    };
+
+    struct NoClaims;
+    impl ClaimSettlementVerifier for NoClaims {
+        fn verify_process(
+            &mut self,
+            _: &std::fs::File,
+            _: &DispatchContextV1,
+            _: &crate::autotune::research::launch_ticket::ResearchLaunchTicketV1,
+        ) -> anyhow::Result<Box<dyn ClaimSettlementGuard>> {
+            anyhow::bail!("no dispatch context exists")
+        }
+        fn verify_worker(
+            &mut self,
+            _: &DispatchContextV1,
+        ) -> anyhow::Result<Box<dyn ClaimSettlementGuard>> {
+            anyhow::bail!("no dispatch context exists")
+        }
+    }
+
+    let campaign_root = tempfile::tempdir().unwrap();
+    let study_root = tempfile::tempdir().unwrap();
+    for dir in [&campaign_root, &study_root] {
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let metadata = std::fs::metadata(study_root.path()).unwrap();
+    let root = crate::autotune::research::StudyRootIdentity {
+        device: std::os::unix::fs::MetadataExt::dev(&metadata),
+        inode: std::os::unix::fs::MetadataExt::ino(&metadata),
+    };
+    let (mut intent, mut facts) = fixture();
+    intent.study_root = Some(root);
+    facts.study_root = Some(root);
+    intent.tools.push(crate::autotune::research::ResearchTool {
+        source: crate::autotune::research::ProtonSource::ValveStable,
+        identity_sha256: "b".repeat(64),
+    });
+    facts.tools = intent.tools.clone();
+    let digest = intent.digest().unwrap();
+    let mut coordinator = ResearchCoordinator::new(
+        Some(campaign_root.path().to_path_buf()),
+        Some(facts.clone()),
+        "Ready",
+    );
+    coordinator.set_study_dir(Some(study_root.path().to_path_buf()));
+    assert!(
+        send(
+            &mut coordinator,
+            ResearchRequest::Submit {
+                intent: Box::new(intent.clone()),
+            },
+            100,
+        )
+        .contains("await_safe_window")
+    );
+    drop(coordinator);
+
+    let campaign = study_root.path().join(&digest[..16]);
+    std::fs::create_dir(&campaign).unwrap();
+    std::fs::set_permissions(&campaign, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let intent_path = campaign.join("intent.json");
+    std::fs::write(&intent_path, serde_json::to_vec(&intent).unwrap()).unwrap();
+    std::fs::set_permissions(&intent_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    for part in ["journal", "dispatch", "evidence"] {
+        let path = campaign.join(part);
+        std::fs::create_dir(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let mut journal = ResearchJournal::open(
+        crate::syscall::open_dir_no_symlinks(&campaign.join("journal")).unwrap(),
+        intent.uid,
+        build_schedule(&intent).unwrap(),
+    )
+    .unwrap();
+    let expected_slot = journal.start().unwrap();
+    drop(journal);
+
+    let recovery_factory: crate::autotune::runtime::research_recovery::RecoveryFactory =
+        std::sync::Arc::new(|_| {
+            Ok(RecoveryWitnesses {
+                unit_state: Box::new(|_| {
+                    Ok(crate::autotune::research::launch_txn::UnitState::Absent)
+                }),
+                unit_invocation: Box::new(|_| Ok(None)),
+                process_tree_settled: Box::new(|_, _| Ok(true)),
+                outstanding_worker_tokens: Box::new(|| Ok(0)),
+                transactions_restored: Box::new(|| Ok(true)),
+                claim_verifier: Box::new(NoClaims),
+                worker_history: None,
+            })
+        });
+    let lease = CampaignLease::recover(
+        crate::syscall::open_dir_no_symlinks(campaign_root.path()).unwrap(),
+        &facts,
+        101,
+    )
+    .unwrap();
+    drop(lease);
+    let mut restarted = ResearchCoordinator::new(
+        Some(campaign_root.path().to_path_buf()),
+        Some(facts),
+        "Ready",
+    );
+    restarted.set_study_dir(Some(study_root.path().to_path_buf()));
+    restarted.set_recovery_factory(Some(recovery_factory));
+    let result = restarted.prepare_recovery(102).unwrap().run().unwrap();
+    assert_eq!(
+        result.lease.as_ref().unwrap().phase(),
+        ResearchPhase::Blocked
+    );
+    assert_eq!(result.terminal_code, None);
+    let journal = ResearchJournal::open(
+        crate::syscall::open_dir_no_symlinks(&campaign.join("journal")).unwrap(),
+        intent.uid,
+        build_schedule(&intent).unwrap(),
+    )
+    .unwrap();
+    let record = journal.verify().unwrap().remove(0);
+    assert_eq!(record.slot, expected_slot);
+    assert!(matches!(
+        record.outcome,
+        AttemptOutcome::Failed { ref code } if code == "InterruptedBeforeDispatch"
+    ));
 }
 
 #[test]
@@ -409,202 +696,5 @@ fn a_prepared_restoring_lease_is_scheduled_for_reverification_after_restart() {
     assert!(restarted.finalization_due());
     assert!(restarted.owns_action_slot());
 }
-
-#[test]
-fn restart_waits_for_existing_actions_and_expires_a_safe_boundary() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-    let (intent, facts) = fixture();
-    let mut first = ResearchCoordinator::new(
-        Some(dir.path().to_path_buf()),
-        Some(facts.clone()),
-        "BlockedHostIdentity",
-    );
-    send(
-        &mut first,
-        ResearchRequest::Submit {
-            intent: Box::new(intent),
-        },
-        100,
-    );
-    drop(first);
-    let mut restarted = ResearchCoordinator::new(
-        Some(dir.path().to_path_buf()),
-        Some(facts),
-        "BlockedHostIdentity",
-    );
-    restarted.set_mutable_action_present(true);
-    assert!(restarted.prepare_recovery(3_610).is_none());
-    restarted.set_mutable_action_present(false);
-    let job = restarted.prepare_recovery(3_610).unwrap();
-    restarted.finish_recovery(job.run());
-    restarted.on_deadline(3_610);
-    assert!(send(&mut restarted, ResearchRequest::Status {}, 3_610).contains("DeadlineExpired"));
-    assert!(!restarted.owns_action_slot());
-}
-
-#[tokio::test]
-async fn resident_schedules_recovery_without_driving_it_from_the_client() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-    let (intent, facts) = fixture();
-    let mut lease = CampaignLease::create(
-        crate::syscall::open_dir_no_symlinks(dir.path()).unwrap(),
-        intent,
-        facts.clone(),
-        100,
-        std::process::id(),
-        1,
-    )
-    .unwrap();
-    for phase in [
-        ResearchPhase::Preflight,
-        ResearchPhase::Prepared,
-        ResearchPhase::AwaitSafeWindow,
-    ] {
-        lease.advance(phase, 100).unwrap();
-    }
-    drop(lease);
-    let mut coordinator = ResearchCoordinator::new(
-        Some(dir.path().to_path_buf()),
-        Some(facts),
-        "BlockedHostIdentity",
-    );
-    let runtime = crate::autotune::runtime::AutotuneRuntime::new(
-        crate::autotune::runtime::AutotuneRuntimeConfig::observe(None, None, None),
-    );
-    let (sender, mut receiver) = mpsc::channel(1);
-    crate::autotune::runtime::session::schedule_research_recovery(
-        &mut coordinator,
-        &runtime,
-        101,
-        &sender,
-    );
-    assert!(coordinator.owns_action_slot());
-    let result = tokio::time::timeout(Duration::from_secs(2), receiver.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    coordinator.finish_recovery(result);
-    assert_eq!(
-        coordinator.active.as_ref().unwrap().lease.phase(),
-        ResearchPhase::AwaitSafeWindow
-    );
-    assert!(!runtime.has_active_experiment());
-}
-
-#[test]
-fn changed_context_discards_recovery_without_mutating_the_journal() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-    let (intent, facts) = fixture();
-    let mut first = ResearchCoordinator::new(
-        Some(dir.path().to_path_buf()),
-        Some(facts.clone()),
-        "BlockedHostIdentity",
-    );
-    send(
-        &mut first,
-        ResearchRequest::Submit {
-            intent: Box::new(intent),
-        },
-        100,
-    );
-    drop(first);
-    let count = std::fs::read_dir(dir.path()).unwrap().count();
-    let mut restarted = ResearchCoordinator::new(
-        Some(dir.path().to_path_buf()),
-        Some(facts.clone()),
-        "BlockedHostIdentity",
-    );
-    let result = restarted.prepare_recovery(101).unwrap().run();
-    restarted.set_host_context(Err(crate::autotune::research::host::HostFactsError {
-        code: "BlockedSteamClientIdentity",
-    }));
-    restarted.finish_recovery(result);
-    assert!(restarted.owns_action_slot());
-    assert!(send(&mut restarted, ResearchRequest::Status {}, 101).contains("UnsafeToResume"));
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), count);
-    restarted.set_host_context(Ok(facts));
-    let retry = restarted.prepare_recovery(102).unwrap();
-    restarted.finish_recovery(retry.run());
-    assert!(send(&mut restarted, ResearchRequest::Status {}, 102).contains("await_safe_window"));
-}
-
-#[test]
-fn prelaunch_recovery_restores_a_profile_or_retains_ownership_if_unproven() {
-    use crate::autotune::research::{
-        ProtonSource,
-        profile_applier::{StudySettingsFile, apply, pending_edit, ray_tracing_off},
-        session_host::arm_prefix_paths,
-    };
-    for tamper in [false, true] {
-        let campaign = tempfile::tempdir().unwrap();
-        let study = tempfile::tempdir().unwrap();
-        for dir in [&campaign, &study] {
-            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        }
-        let metadata = std::fs::metadata(study.path()).unwrap();
-        let root = crate::autotune::research::StudyRootIdentity {
-            device: std::os::unix::fs::MetadataExt::dev(&metadata),
-            inode: std::os::unix::fs::MetadataExt::ino(&metadata),
-        };
-        let (mut intent, mut facts) = fixture();
-        intent.study_root = Some(root);
-        facts.study_root = Some(root);
-        let digest = intent.digest().unwrap();
-        let mut first = ResearchCoordinator::new(
-            Some(campaign.path().to_path_buf()),
-            Some(facts.clone()),
-            "Ready",
-        );
-        first.set_study_dir(Some(study.path().to_path_buf()));
-        assert!(
-            send(
-                &mut first,
-                ResearchRequest::Submit {
-                    intent: Box::new(intent.clone())
-                },
-                100
-            )
-            .contains("await_safe_window")
-        );
-        let child = study.path().join(&digest[..16]);
-        std::fs::create_dir(&child).unwrap();
-        std::fs::set_permissions(&child, std::fs::Permissions::from_mode(0o700)).unwrap();
-        for name in ["journal", "dispatch"] {
-            let dir = child.join(name);
-            std::fs::create_dir(&dir).unwrap();
-            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-        }
-        let intent_path = child.join("intent.json");
-        std::fs::write(&intent_path, serde_json::to_vec(&intent).unwrap()).unwrap();
-        std::fs::set_permissions(intent_path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let study_root = std::fs::canonicalize(study.path()).unwrap();
-        let settings = arm_prefix_paths(&study_root, ProtonSource::Ge).2;
-        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
-        let original = br#"{"version":1,"data":[{"group_name":"/graphics/raytracing","options":[{"name":"RayTracing","type":"bool","value":true},{"name":"RayTracedReflections","type":"bool","value":true},{"name":"RayTracedSunShadows","type":"bool","value":true},{"name":"RayTracedLocalShadows","type":"bool","value":true},{"name":"RayTracedPathTracing","type":"bool","value":false}]}]}"#;
-        std::fs::write(&settings, original).unwrap();
-        let file = StudySettingsFile::new(&study_root, settings.clone(), crate::syscall::geteuid())
-            .unwrap();
-        apply(&file, &ray_tracing_off(), false).unwrap();
-        if tamper {
-            std::fs::write(&settings, b"external change").unwrap();
-        }
-        drop(first);
-        let mut restarted =
-            ResearchCoordinator::new(Some(campaign.path().to_path_buf()), Some(facts), "Ready");
-        restarted.set_study_dir(Some(study.path().to_path_buf()));
-        let result = restarted.prepare_recovery(101).unwrap().run();
-        assert_eq!(result.is_err(), tamper);
-        if tamper {
-            assert_eq!(std::fs::read(&settings).unwrap(), b"external change");
-            assert!(pending_edit(&settings));
-        } else {
-            assert_eq!(std::fs::read(&settings).unwrap(), original);
-            assert!(!pending_edit(&settings));
-        }
-        restarted.finish_recovery(result);
-        assert!(restarted.owns_action_slot());
-    }
-}
+#[path = "research_control_recovery_followup_tests.rs"]
+mod followup;

@@ -7,8 +7,12 @@ use super::{
     worker_lifecycle::{
         prepare_privileged_worker_socket_path, remove_owned_socket, socket_identity,
     },
+    worker_protocol::{read_frame, write_frame},
     *,
 };
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub fn default_privileged_worker_socket_path() -> anyhow::Result<PathBuf> {
     if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
@@ -69,12 +73,13 @@ pub(super) fn run_worker(
     );
 
     let result = loop {
-        let (stream, _) = listener.accept().with_context(|| {
-            format!(
-                "failed to accept privileged worker connection on {}",
-                socket_path.display()
-            )
-        })?;
+        let stream = accept_with_retry(|| listener.accept().map(|(stream, _)| stream))
+            .with_context(|| {
+                format!(
+                    "failed to accept privileged worker connection on {}",
+                    socket_path.display()
+                )
+            })?;
         let peer = match super::peer::peer_credentials(&stream) {
             Ok(peer) => peer,
             Err(error) => {
@@ -115,8 +120,29 @@ pub(super) fn run_worker(
     result.and(cleanup_result)
 }
 
+fn accept_with_retry(
+    mut accept: impl FnMut() -> std::io::Result<UnixStream>,
+) -> std::io::Result<UnixStream> {
+    loop {
+        match accept() {
+            Ok(stream) => return Ok(stream),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::Interrupted
+                        | std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::WouldBlock
+                ) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 pub(super) fn handle_privileged_worker_connection(
-    mut stream: UnixStream,
+    stream: UnixStream,
     service: &dyn PrivilegedActionService,
     service_policy: Option<&crate::daemon_policy::DaemonPolicy>,
 ) -> anyhow::Result<bool> {
@@ -124,20 +150,36 @@ pub(super) fn handle_privileged_worker_connection(
         Ok(request) => request,
         Err(err) => {
             let response = PrivilegedWorkerResponse::from_error(err);
-            serde_json::to_writer(&mut stream, &response)?;
-            stream.write_all(b"\n")?;
-            stream.flush()?;
+            write_frame(&stream, &response, Instant::now() + RESPONSE_TIMEOUT)?;
             return Ok(false);
         }
     };
+    if service.recovery_degraded()
+        && matches!(
+            request,
+            PrivilegedWorkerRequest::Apply { .. } | PrivilegedWorkerRequest::ApplyPrepared { .. }
+        )
+    {
+        let response = PrivilegedWorkerResponse::from_error(
+            PrivilegedWorkerError::ServiceRecoveryDegraded.into(),
+        );
+        service.record_research_refusal(&request, &response);
+        write_frame(&stream, &response, Instant::now() + RESPONSE_TIMEOUT)?;
+        return Ok(false);
+    }
     if service_policy.is_some()
         && let Err(error) = super::bounded::validate_request(&request)
     {
         let response = PrivilegedWorkerResponse::from_error(error);
         service.record_research_refusal(&request, &response);
-        serde_json::to_writer(&mut stream, &response)?;
-        stream.write_all(b"\n")?;
-        stream.flush()?;
+        write_frame(&stream, &response, Instant::now() + RESPONSE_TIMEOUT)?;
+        return Ok(false);
+    }
+    if service_policy.is_some() && matches!(request, PrivilegedWorkerRequest::Shutdown) {
+        let response = PrivilegedWorkerResponse::from_error(
+            PrivilegedWorkerError::BoundedServiceShutdownUnsupported.into(),
+        );
+        write_frame(&stream, &response, Instant::now() + RESPONSE_TIMEOUT)?;
         return Ok(false);
     }
     if let Some(service_policy) = service_policy {
@@ -169,9 +211,7 @@ pub(super) fn handle_privileged_worker_connection(
                 PrivilegedWorkerError::SettleIssuedTokensUnsupported.into(),
             ),
         };
-        serde_json::to_writer(&mut stream, &response)?;
-        stream.write_all(b"\n")?;
-        stream.flush()?;
+        write_frame(&stream, &response, Instant::now() + RESPONSE_TIMEOUT)?;
         return Ok(false);
     }
     let shutdown = matches!(request, PrivilegedWorkerRequest::Shutdown);
@@ -189,23 +229,19 @@ pub(super) fn handle_privileged_worker_connection(
         execute_privileged_worker_request(request, service)
     };
     service.record_research_refusal(&request_for_refusal, &response);
-    serde_json::to_writer(&mut stream, &response)?;
-    stream.write_all(b"\n")?;
-    stream.flush()?;
+    write_frame(&stream, &response, Instant::now() + RESPONSE_TIMEOUT)?;
     Ok(shutdown)
 }
 
 fn read_privileged_worker_request(stream: &UnixStream) -> anyhow::Result<PrivilegedWorkerRequest> {
-    let reader_stream = stream.try_clone()?;
-    let mut reader = BufReader::new(reader_stream);
-    let mut line = String::new();
-    reader.read_line(&mut line)?;
-    if line.trim().is_empty() {
-        return Err(PrivilegedWorkerError::EmptyRequest.into());
+    match read_frame(stream, Instant::now() + REQUEST_TIMEOUT) {
+        Err(error) if error.to_string().contains("empty privileged worker frame") => {
+            Err(PrivilegedWorkerError::EmptyRequest.into())
+        }
+        result => result.with_context(|| {
+            "privileged_worker_decode_request_failed: invalid or incomplete worker request frame"
+        }),
     }
-
-    serde_json::from_str(&line)
-        .with_context(|| "privileged_worker_decode_request_failed: invalid worker request JSON")
 }
 
 pub(crate) fn execute_privileged_worker_request(
@@ -454,5 +490,71 @@ fn record_worker_boundary_audit(
             "privileged_worker_boundary_audit_failed path={} err={err:#}",
             audit_sink.path().display()
         );
+    }
+}
+
+#[cfg(test)]
+mod accept_tests {
+    use super::*;
+
+    #[test]
+    fn a_transient_accept_error_does_not_stop_the_worker() {
+        let (_peer, accepted) = UnixStream::pair().unwrap();
+        let mut calls = 0;
+        let stream = accept_with_retry(|| {
+            calls += 1;
+            if calls == 1 {
+                Err(std::io::Error::from(std::io::ErrorKind::Interrupted))
+            } else {
+                Ok(accepted.try_clone().unwrap())
+            }
+        })
+        .unwrap();
+        assert_eq!(calls, 2);
+        drop(stream);
+    }
+}
+
+#[cfg(test)]
+mod bounded_control_tests {
+    use super::*;
+
+    fn bounded_control_response(request: PrivilegedWorkerRequest) -> PrivilegedWorkerResponse {
+        let (worker_stream, client_stream) = UnixStream::pair().unwrap();
+        let worker = std::thread::spawn(move || {
+            let service = InProcessPrivilegedActionService::default();
+            let policy = crate::daemon_policy::DaemonPolicy::apply_medium_risk(
+                crate::daemon_policy::ActionSource::Test,
+            );
+            handle_privileged_worker_connection(worker_stream, &service, Some(&policy)).unwrap()
+        });
+        write_frame(&client_stream, &request, Instant::now() + REQUEST_TIMEOUT).unwrap();
+        let response = read_frame(&client_stream, Instant::now() + RESPONSE_TIMEOUT).unwrap();
+        assert!(!worker.join().unwrap());
+        response
+    }
+
+    #[test]
+    fn service_shutdown_is_refused_without_ending_the_worker() {
+        let response = bounded_control_response(PrivilegedWorkerRequest::Shutdown);
+        assert!(matches!(
+            response,
+            PrivilegedWorkerResponse::Error { reason_code, .. }
+                if reason_code == "bounded_service_shutdown_unsupported"
+        ));
+    }
+
+    #[test]
+    fn token_retirement_and_restore_extensions_are_not_in_the_worker_protocol() {
+        for operation in ["retire_issued_token", "restore_issued_token"] {
+            let request = format!(
+                r#"{{"request":"{operation}","snapshot_digest":"{}"}}"#,
+                "0".repeat(64)
+            );
+            assert!(
+                serde_json::from_str::<PrivilegedWorkerRequest>(&request).is_err(),
+                "unexpected control request {operation} must fail closed"
+            );
+        }
     }
 }

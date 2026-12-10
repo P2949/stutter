@@ -5,10 +5,7 @@
 
 #[cfg(test)]
 mod tests {
-    use super::super::{
-        super::{CandidateDenyReason, CandidatePlanner, PlannerInput},
-        support::*,
-    };
+    use super::super::{super::CandidateDenyReason, support::*};
 
     #[test]
     fn low_confidence_suggest_candidate_is_denied_by_provider_threshold() {
@@ -37,6 +34,40 @@ mod tests {
                 .deny_reasons
                 .contains(&CandidateDenyReason::ObjectiveNotAllowedForWorkload)
         );
+    }
+
+    #[test]
+    fn missing_external_owner_report_denies_mutation_before_dry_run() {
+        let candidate = cpu_affinity_candidate("unknown-owner-state");
+        let mut observation = observation_for_situation(
+            SituationKind::GameCpuSchedulerPressure,
+            FocusGroupKind::Game,
+        );
+        observation.external_owners = None;
+        let mut dry_runner = CountingDryRunner::default();
+
+        let evaluation = evaluate_candidate_with_runner(
+            &policy(DaemonMode::ApplyLowRisk),
+            &observation,
+            &observation.capabilities,
+            &ControllerRuntimeState::default(),
+            candidate,
+            1.0,
+            &mut dry_runner,
+        );
+
+        assert!(
+            evaluation
+                .deny_reasons
+                .contains(&CandidateDenyReason::ExternallyOwnedResource)
+        );
+        assert!(
+            evaluation
+                .deny_messages
+                .iter()
+                .any(|message| message.contains("external owner state is unknown or stale"))
+        );
+        assert_eq!(dry_runner.calls, 0);
     }
 
     #[test]
@@ -552,142 +583,5 @@ mod tests {
                 .deny_reasons
                 .contains(&CandidateDenyReason::SystemWideTargetNotAllowlisted)
         );
-    }
-
-    #[test]
-    fn observe_mode_returns_no_suggestions() {
-        let policy = policy(DaemonMode::Observe);
-        let planner = CandidatePlanner::default_for_policy(&policy);
-        let observation = observation();
-
-        let result = planner.plan(PlannerInput {
-            observation: &observation,
-            daemon_policy: &policy,
-            capabilities: &observation.capabilities,
-            system_health: &observation.system_health,
-            controller_state: &ControllerRuntimeState::default(),
-            active_profile_state: None,
-            workload_policy: &WorkloadPolicyMatrix::default_rules(),
-            profiles: &[],
-        });
-
-        assert!(result.selected.is_none());
-        assert!(result.evaluations.is_empty());
-    }
-
-    #[test]
-    fn low_risk_policy_denies_medium_risk_fake_candidate() {
-        let policy = policy(DaemonMode::ApplyLowRisk);
-        let candidate = CandidateAction::fake(
-            crate::actions::ActionId::new("fake-medium".to_owned()),
-            SafetyClass::ReversibleMediumRisk,
-        );
-
-        assert!(candidate.safety_class() > policy.max_safety_class);
-    }
-
-    #[test]
-    fn cgroup_provider_candidate_is_denied_when_cgroup_v2_capability_missing() {
-        let policy = suggest_policy_with_compile_cgroup();
-        let planner = CandidatePlanner::default_for_policy(&policy);
-        let mut observation = observation();
-        observation.primary_situation = SituationKind::CompileCpuBound;
-        observation.focus_kind = Some(FocusGroupKind::Compile);
-        observation.active_tasks = vec![ActiveTaskSnapshot {
-            tid: (1234).into(),
-            process_pid: (1234).into(),
-            comm: "rustc".to_owned(),
-            class: TaskClass::Compiler,
-            process_starttime_ticks: Some(10),
-            task_starttime_ticks: Some(10),
-            cgroup_path: Some("/user.slice/app.scope".to_owned()),
-        }];
-        observation.refresh_situation_classification();
-
-        let result = planner.plan(PlannerInput {
-            observation: &observation,
-            daemon_policy: &policy,
-            capabilities: &observation.capabilities,
-            system_health: &observation.system_health,
-            controller_state: &ControllerRuntimeState::default(),
-            active_profile_state: None,
-            workload_policy: &WorkloadPolicyMatrix::default_rules(),
-            profiles: &[],
-        });
-
-        let cgroup = result
-            .evaluations
-            .iter()
-            .find(|evaluation| evaluation.action_kind == "cgroup_placement")
-            .expect("expected cgroup evaluation");
-        assert!(
-            cgroup
-                .deny_reasons
-                .contains(&CandidateDenyReason::CapabilityMissing)
-        );
-    }
-
-    #[test]
-    fn planner_denies_cgroup_candidate_outside_allowlist() {
-        let policy = suggest_policy_with_compile_cgroup();
-        let mut registry = CandidateProviderRegistry::default();
-        registry.register(Box::new(StaticProvider {
-            candidate: cgroup_candidate("/user.slice/not-allowlisted.slice"),
-        }));
-        let planner = CandidatePlanner::new(registry);
-        let observation = observation();
-
-        let result = planner.plan(PlannerInput {
-            observation: &observation,
-            daemon_policy: &policy,
-            capabilities: &observation.capabilities,
-            system_health: &observation.system_health,
-            controller_state: &ControllerRuntimeState::default(),
-            active_profile_state: None,
-            workload_policy: &WorkloadPolicyMatrix::default_rules(),
-            profiles: &[],
-        });
-
-        assert!(
-            result.evaluations[0]
-                .deny_reasons
-                .contains(&CandidateDenyReason::CgroupTargetNotAllowlisted)
-        );
-    }
-
-    /// The GPU negative control, offline: the same CPU-affinity action, judged by the same objective in the
-    /// same mode, is inside the autonomous support registry for a game under scheduler pressure and outside
-    /// it for a game that is GPU bound, where moving CPU threads cannot help. (The fixture observation lacks
-    /// the objective's own signal, so both also carry `ObjectiveSignalMissing`; that is the fixture, not the
-    /// workload.)
-    #[test]
-    fn a_cpu_affinity_action_is_outside_the_support_registry_for_a_gpu_bound_game_only() {
-        use crate::autotune::objective::ObjectiveKind::GameRunnableLatency;
-        let evaluate = |situation| {
-            evaluate_static_candidate_with_confidence(
-                DaemonMode::ApplyLowRisk,
-                situation,
-                FocusGroupKind::Game,
-                cpu_affinity_candidate_for("gpu-negative", GameRunnableLatency),
-                1.0,
-            )
-        };
-        let pressure = evaluate(SituationKind::GameCpuSchedulerPressure);
-        let gpu_bound = evaluate(SituationKind::GameGpuBound);
-        assert!(
-            !pressure
-                .deny_reasons
-                .contains(&CandidateDenyReason::NotInSupportRegistry),
-            "{:?}",
-            pressure.deny_reasons
-        );
-        assert!(
-            gpu_bound
-                .deny_reasons
-                .contains(&CandidateDenyReason::NotInSupportRegistry),
-            "{:?}",
-            gpu_bound.deny_reasons
-        );
-        assert!(!gpu_bound.eligible);
     }
 }

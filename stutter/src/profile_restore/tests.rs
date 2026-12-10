@@ -2,6 +2,7 @@
 
 use std::{
     fs,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
@@ -38,6 +39,24 @@ fn durable_save_failure_preserves_destination_and_cleans_only_its_own_temp() {
     assert!(save_restore_state(&path, &ProfileRestoreState::default()).is_err());
     assert_eq!(fs::read_to_string(path.join("retained")).unwrap(), "keep");
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn restore_file_retirement_failure_is_reported_and_leaves_retry_evidence() {
+    let root = crate::test_support::TestRoot::new("restore-retirement-failure");
+    let path = root.join("restore.json");
+    save_restore_state(&path, &ProfileRestoreState::default()).unwrap();
+    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o500)).unwrap();
+
+    let result = restore_saved(&path);
+
+    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("was restored but its restore file could not be retired"));
+    assert!(
+        path.is_file(),
+        "restore evidence must remain available for retry"
+    );
 }
 
 #[test]

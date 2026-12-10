@@ -4,6 +4,7 @@
 //! Does not own production runner behavior.
 
 mod audit;
+mod evidence;
 mod hook_failures;
 mod policy;
 mod rollback;

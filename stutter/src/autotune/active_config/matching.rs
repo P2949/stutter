@@ -135,6 +135,13 @@ impl CandidateAction {
                             };
                         }
                         None => {
+                            if recorded_task_is_gone(
+                                target.tid.as_u32(),
+                                target.process_pid.map(|pid| pid.as_u32()),
+                                target.starttime_ticks,
+                            ) {
+                                continue;
+                            }
                             return ActiveConfigMatch::Unknown {
                                 summary: format!("tid={} active nice value missing", target.tid),
                             };
@@ -164,6 +171,13 @@ impl CandidateAction {
                             };
                         }
                         None => {
+                            if recorded_task_is_gone(
+                                target.tid.as_u32(),
+                                target.process_pid.map(|pid| pid.as_u32()),
+                                target.starttime_ticks,
+                            ) {
+                                continue;
+                            }
                             return ActiveConfigMatch::Unknown {
                                 summary: format!("tid={} active ionice value missing", target.tid),
                             };
@@ -200,6 +214,13 @@ impl CandidateAction {
                             };
                         }
                         None => {
+                            if recorded_task_is_gone(
+                                target.tid.as_u32(),
+                                target.process_pid.map(|pid| pid.as_u32()),
+                                target.starttime_ticks,
+                            ) {
+                                continue;
+                            }
                             return ActiveConfigMatch::Unknown {
                                 summary: format!("tid={} active uclamp value missing", target.tid),
                             };
@@ -233,6 +254,13 @@ impl CandidateAction {
                             };
                         }
                         None => {
+                            if recorded_task_is_gone(
+                                target.identity.tid.as_u32(),
+                                target.identity.process_pid.map(|pid| pid.as_u32()),
+                                target.identity.starttime_ticks,
+                            ) {
+                                continue;
+                            }
                             return ActiveConfigMatch::Unknown {
                                 summary: format!(
                                     "tid={} active cgroup value missing",
@@ -472,6 +500,41 @@ pub fn cpu_affinity_profile_match(
     snapshot: &ActiveConfigSnapshot,
     active_tasks: &[ActiveTaskSnapshot],
 ) -> ActiveConfigMatch {
+    if let Some(expected_start) = plan.tree_starttime_ticks {
+        match crate::process_tree::process_starttime_at(
+            std::path::Path::new("/proc"),
+            plan.tree_pid,
+        ) {
+            Some(actual_start) if actual_start == expected_start => {}
+            Some(_) => {
+                return ActiveConfigMatch::Matches {
+                    summary: format!(
+                        "cpu_affinity_profile profile={} tree_pid={} apply-time process identity was replaced",
+                        plan.profile_name, plan.tree_pid
+                    ),
+                };
+            }
+            None if !std::path::Path::new("/proc")
+                .join(plan.tree_pid.to_string())
+                .exists() =>
+            {
+                return ActiveConfigMatch::Matches {
+                    summary: format!(
+                        "cpu_affinity_profile profile={} tree_pid={} apply-time process has exited",
+                        plan.profile_name, plan.tree_pid
+                    ),
+                };
+            }
+            None => {
+                return ActiveConfigMatch::Unknown {
+                    summary: format!(
+                        "cpu_affinity_profile profile={} tree_pid={}: apply-time process identity cannot be read",
+                        plan.profile_name, plan.tree_pid
+                    ),
+                };
+            }
+        }
+    }
     if active_tasks.is_empty() {
         return ActiveConfigMatch::Unknown {
             summary: format!(
@@ -480,10 +543,34 @@ pub fn cpu_affinity_profile_match(
             ),
         };
     }
+    let mut recorded_tree_tasks = Vec::new();
+    for task in active_tasks {
+        match process_recorded_tree_relation(task.process_pid.as_u32(), plan.tree_pid) {
+            Some(true) => recorded_tree_tasks.push(task.clone()),
+            Some(false) => {}
+            None => {
+                return ActiveConfigMatch::Unknown {
+                    summary: format!(
+                        "cpu_affinity_profile profile={} tree_pid={}: task ancestry cannot be read",
+                        plan.profile_name, plan.tree_pid
+                    ),
+                };
+            }
+        }
+    }
+    let active_tasks = recorded_tree_tasks;
+    if active_tasks.is_empty() {
+        return ActiveConfigMatch::Matches {
+            summary: format!(
+                "cpu_affinity_profile profile={} tree_pid={} has no surviving recorded-tree tasks",
+                plan.profile_name, plan.tree_pid
+            ),
+        };
+    }
 
     let planned_tasks = evaluate_profile_for_tasks(ProfileEvaluationInput {
         profile: &plan.profile,
-        active_tasks,
+        active_tasks: &active_tasks,
         topology: None,
     });
 
@@ -520,4 +607,51 @@ pub fn cpu_affinity_profile_match(
             planned_tasks.len()
         ),
     }
+}
+
+fn process_recorded_tree_relation(mut pid: u32, root_pid: u32) -> Option<bool> {
+    if pid == root_pid {
+        return Some(true);
+    }
+    for _ in 0..128 {
+        let Some(info) =
+            crate::process::procfs::read_proc_info_at(std::path::Path::new("/proc"), pid)
+        else {
+            return if std::path::Path::new("/proc").join(pid.to_string()).exists() {
+                None
+            } else {
+                Some(false)
+            };
+        };
+        if info.ppid == root_pid {
+            return Some(true);
+        }
+        if info.ppid <= 1 || info.ppid == pid {
+            return Some(false);
+        }
+        pid = info.ppid;
+    }
+    None
+}
+
+fn recorded_task_is_gone(
+    tid: u32,
+    process_pid: Option<u32>,
+    expected_process_start: Option<u64>,
+) -> bool {
+    let (Some(process_pid), Some(expected_process_start)) = (process_pid, expected_process_start)
+    else {
+        return false;
+    };
+    let process_path = std::path::Path::new("/proc").join(process_pid.to_string());
+    if !process_path.exists() {
+        return true;
+    }
+    let Some(actual_start) =
+        crate::process_tree::process_starttime_at(std::path::Path::new("/proc"), process_pid)
+    else {
+        return false;
+    };
+    actual_start != expected_process_start
+        || !process_path.join("task").join(tid.to_string()).exists()
 }

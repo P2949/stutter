@@ -424,6 +424,33 @@ fn an_interrupted_launch_from_another_boot_settles_through_present_witnesses_int
 }
 
 #[test]
+fn an_unsent_historical_launch_marker_settles_as_before_dispatch_when_unit_is_absent() {
+    let fx = historical();
+    let attempt = std::fs::read_dir(fx.campaign.join("dispatch"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    std::fs::remove_file(attempt.join("launch-sent-v1.json")).unwrap();
+    std::fs::remove_file(attempt.join("launch-outcome-v1.json")).unwrap();
+    for entry in std::fs::read_dir(&attempt).unwrap() {
+        let path = entry.unwrap().path();
+        if path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("used-")
+        {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    let receipt = settle_with(&fx, Now::quiet()).unwrap();
+    assert_eq!(receipt.decision, "InterruptedBeforeDispatch");
+    assert_eq!(receipt.present.unwrap().launch_request_settled, Some(true));
+}
+
+#[test]
 fn every_unproved_obligation_keeps_the_fence_and_seals_nothing() {
     type Break = fn(&mut Now);
     let cases: [(&str, Break); 9] = [

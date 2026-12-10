@@ -28,7 +28,7 @@ fn env() -> BTreeMap<String, String> {
         ("SteamAppId", "1091500"),
         ("STEAM_COMPAT_APP_ID", "1091500"),
         ("STEAM_COMPAT_DATA_PATH", "/study/compatdata"),
-        ("STEAM_COMPAT_CLIENT_INSTALL_PATH", "/home/u/.steam/steam"),
+        ("STEAM_COMPAT_CLIENT_INSTALL_PATH", "/steam"),
     ]
     .map(|(k, v)| (k.to_owned(), v.to_owned()))
     .into()
@@ -37,7 +37,7 @@ fn env() -> BTreeMap<String, String> {
 fn spec() -> ArmSpec {
     ArmSpec {
         tool_dir: "/tools/GE".into(),
-        study_compat_data: "/study/compatdata".into(),
+        study_compat_data: "/study/compatdata/ge".into(),
         arm_env: BTreeMap::new(),
         steamapps: "/steam/steamapps".into(),
         proton_manifest: "/m.json".into(),
@@ -110,13 +110,58 @@ fn dispatcher_start_records_live_process_and_rejects_duplicate_or_wrong_boot() {
     let mut expired = ticket.clone();
     expired.expires_unix_seconds = now;
     assert!(record_dispatcher_start(&file, &expired).is_err());
-    let record = record_dispatcher_start(&file, &ticket).unwrap();
+    let env_digest = "a".repeat(64);
+    let record =
+        record_dispatcher_start_with_env_digest(&file, &ticket, Some(&env_digest)).unwrap();
     assert_eq!(record.pid.as_u32(), std::process::id());
     assert_eq!(record.uid, intent.uid);
     assert_eq!(record.ticket_id, ticket.ticket_id);
     assert_ne!(record.start_ticks, 0);
     assert_ne!(record.pid_namespace_inode, 0);
+    assert_eq!(
+        record.effective_env_sha256.as_deref(),
+        Some(env_digest.as_str())
+    );
     assert!(record_dispatcher_start(&file, &ticket).is_err());
+}
+
+#[test]
+fn observed_pressure_vessel_paths_survive_authorized_dispatch() {
+    let (_dir, file, mut intent, slot) = fixture();
+    intent.boot_id = crate::telemetry::identity::read_boot_id().unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    intent.issued_unix_seconds = now - 1;
+    intent.deadline_unix_seconds = now + 3_600;
+    arm_attempt(&file, &intent, &slot, spec(), (now, 60)).unwrap();
+    mark_launch_requested(&file).unwrap();
+    let mut steam_env = env();
+    steam_env.insert(
+        "VK_LAYER_PATH".into(),
+        "/usr/lib/pressure-vessel/overrides/share/vulkan/explicit_layer.d".into(),
+    );
+    steam_env.insert(
+        "VK_IMPLICIT_LAYER_PATH".into(),
+        "/usr/lib/pressure-vessel/overrides/share/vulkan/implicit_layer.d".into(),
+    );
+    let (plan, ticket) = authorize_dispatch(
+        &file,
+        &argv("run"),
+        &steam_env,
+        intent.uid,
+        now + 1,
+        &|_, _| Ok(()),
+        &|_| Ok(u64::MAX),
+    )
+    .unwrap();
+    assert_eq!(plan.env["VK_LAYER_PATH"], steam_env["VK_LAYER_PATH"]);
+    assert_eq!(
+        plan.env["VK_IMPLICIT_LAYER_PATH"],
+        steam_env["VK_IMPLICIT_LAYER_PATH"]
+    );
+    assert_eq!(ticket.verb, SteamVerb::from_steam_argument("run").unwrap());
 }
 
 #[test]
@@ -174,6 +219,7 @@ fn host_anchor_requires_ticket_namespace_live_identity_and_steam_ancestry() {
         start_ticks: 80,
         pid_namespace_device: meta.dev(),
         pid_namespace_inode: meta.ino(),
+        effective_env_sha256: None,
     };
     super::super::report_store::write_new(
         &file,

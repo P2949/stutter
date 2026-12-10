@@ -212,3 +212,50 @@ fn a_campaign_still_waiting_for_the_desktop_at_its_deadline_is_blocked_as_occupi
         Some("BlockedOccupiedSession")
     );
 }
+
+#[test]
+fn deadline_retries_terminal_transition_after_restoring_was_persisted() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let (intent, facts) = fixture();
+    let mut coordinator = ResearchCoordinator::new(
+        Some(dir.path().to_path_buf()),
+        Some(facts.clone()),
+        "BlockedHostIdentity",
+    );
+    send(
+        &mut coordinator,
+        ResearchRequest::Submit {
+            intent: Box::new(intent),
+        },
+        100,
+    );
+    coordinator
+        .active
+        .as_mut()
+        .unwrap()
+        .lease
+        .fail_transition_to_for_test(ResearchPhase::Blocked);
+    coordinator.on_deadline(3_610);
+    assert_eq!(
+        coordinator
+            .active
+            .as_ref()
+            .map(|active| active.lease.phase()),
+        Some(ResearchPhase::Restoring)
+    );
+    assert!(coordinator.deadline_due(3_611));
+    coordinator.on_deadline(3_611);
+    assert!(coordinator.terminal.is_some());
+    let recovered = CampaignLease::recover(
+        crate::syscall::open_dir_no_symlinks(dir.path()).unwrap(),
+        &facts,
+        3_611,
+    )
+    .unwrap();
+    assert_eq!(recovered.phase(), ResearchPhase::Blocked);
+    assert_eq!(
+        recovered.block_reason(),
+        Some(crate::autotune::research::CampaignBlockReason::DeadlineExpired)
+    );
+}

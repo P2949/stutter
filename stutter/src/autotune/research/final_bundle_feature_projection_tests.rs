@@ -10,9 +10,9 @@ fn only_a_qualified_feature_child_without_a_problem_carries_the_backend_in_use_n
             { "study_sha256": "a1".repeat(32), "profile": "long", "stage": {"stage": "action"}, "result": "qualified" },
         ],
         "child_reports": { "children": [
-            { "study": "f1", "problem": null },
-            { "study": "f2", "problem": null },
-            { "study": "a1", "problem": null },
+            { "study": "f1f1f1f1f1f1f1f1", "raw_files_verified": true, "problem": null },
+            { "study": "f2f2f2f2f2f2f2f2", "raw_files_verified": true, "problem": null },
+            { "study": "a1a1a1a1a1a1a1a1", "raw_files_verified": true, "problem": null },
         ] },
     });
     let notes: Vec<Option<String>> = child_rows(&response, false)
@@ -35,12 +35,12 @@ fn a_qualified_feature_child_states_its_own_measured_effect_or_why_it_has_none()
     let response = json!({
         "child_studies": [study("f1", "qualified"), study("f2", "qualified"), study("f3", "unqualified")],
         "child_reports": { "children": [
-            { "study": "f1", "problem": null, "report": { "arms": [{
+            { "study": "f1f1f1f1f1f1f1f1", "raw_files_verified": true, "problem": null, "report": { "arms": [{
                 "status": "qualified", "numeric_verdict": "improved", "pairs": 8,
                 "mean_effect_percent": 3.5, "ci_low_percent": 1.0, "ci_high_percent": 6.0 }] } },
-            { "study": "f2", "problem": null, "report": { "arms": [{
+            { "study": "f2f2f2f2f2f2f2f2", "raw_files_verified": true, "problem": null, "report": { "arms": [{
                 "status": "refused_TooFewPairs", "pairs": 2, "mean_effect_percent": 9.0 }] } },
-            { "study": "f3", "problem": null, "report": { "arms": [{ "numeric_verdict": "improved" }] } },
+            { "study": "f3f3f3f3f3f3f3f3", "raw_files_verified": true, "problem": null, "report": { "arms": [{ "numeric_verdict": "improved" }] } },
         ] },
     });
     let rows = child_rows(&response, false);

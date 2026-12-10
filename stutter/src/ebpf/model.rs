@@ -163,6 +163,17 @@ pub struct DropCountersSnapshot {
     pub block_zero_keys: u64,
     #[serde(default)]
     pub drm_fence_missing_start: u64,
+    /// Not a kernel counter: how many interval samples the monitor could not hand to this consumer, cumulative since the
+    /// monitor started. The event bus stamps it per subscriber, so a lost interval is accounted like any other loss.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub consumer_lost_intervals: u64,
+    /// The same for presented frames the consumer's queue had no room for.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub consumer_lost_frames: u64,
+}
+
+fn is_zero(count: &u64) -> bool {
+    *count == 0
 }
 
 impl DropCountersSnapshot {
@@ -178,6 +189,8 @@ impl DropCountersSnapshot {
             .saturating_add(self.cpu_accounting_untracked)
             .saturating_add(self.block_zero_keys)
             .saturating_add(self.drm_fence_missing_start)
+            .saturating_add(self.consumer_lost_intervals)
+            .saturating_add(self.consumer_lost_frames)
     }
 
     pub fn total_excluding_block_io(&self) -> u64 {
@@ -189,6 +202,8 @@ impl DropCountersSnapshot {
             .saturating_add(self.irq_start_times_insert_failed)
             .saturating_add(self.cpu_accounting_untracked)
             .saturating_add(self.drm_fence_missing_start)
+            .saturating_add(self.consumer_lost_intervals)
+            .saturating_add(self.consumer_lost_frames)
     }
 }
 
@@ -239,6 +254,11 @@ impl DropCountersSnapshot {
                 self.drm_fence_missing_start,
                 previous.drm_fence_missing_start,
             ),
+            consumer_lost_intervals: step(
+                self.consumer_lost_intervals,
+                previous.consumer_lost_intervals,
+            ),
+            consumer_lost_frames: step(self.consumer_lost_frames, previous.consumer_lost_frames),
         }
     }
 }
@@ -287,6 +307,8 @@ impl LoadedEbpf {
                 &self.drop_counters,
                 DROP_DRM_FENCE_MISSING_START,
             ),
+            // Userspace delivery losses are not kernel counters; the event bus stamps them.
+            ..DropCountersSnapshot::default()
         }
     }
 }

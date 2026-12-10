@@ -212,6 +212,7 @@ fn the_report_schema_is_the_report_structs_own_keys() {
         attempts_scheduled: 0,
         attempts_sealed: 0,
         attempts_completed: 0,
+        unqualified_evidence: Vec::new(),
         control: crate::autotune::research::ProtonSource::ValveStable,
         arms: Vec::new(),
         treatment: None,
@@ -225,11 +226,14 @@ fn the_report_schema_is_the_report_structs_own_keys() {
         .keys()
         .map(String::as_str)
         .collect();
-    // Every key written is listed, and the only listed keys not written are the two optional ones.
+    // Every key written is listed, and the only listed keys not written are optional report fields.
     assert!(written.iter().all(|key| listed.contains(key)));
     let mut absent: Vec<&&str> = listed.iter().filter(|key| !written.contains(key)).collect();
     absent.sort_unstable();
-    assert_eq!(absent, [&"primary_metric", &"treatment"]);
+    assert_eq!(
+        absent,
+        [&"primary_metric", &"treatment", &"unqualified_evidence"]
+    );
 }
 
 #[test]

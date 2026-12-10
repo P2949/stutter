@@ -383,7 +383,8 @@ mod oom_guard {
     use std::{fs, path::Path};
 
     use super::super::{
-        Availability, OomGuardSensor, Sensor, SensorHealth, oom_guard::session_cgroup_dir,
+        Availability, OomGuardSensor, Sensor, SensorHealth, memory_guard_event,
+        oom_guard::session_cgroup_dir,
     };
     use crate::autotune::objective::ObjectiveSignalQuality as Quality;
 
@@ -404,11 +405,8 @@ mod oom_guard {
             session_cgroup_dir(root, text, 1000).unwrap(),
             root.join("user.slice/user-1000.slice")
         );
-        // Not under a user slice: the process's own cgroup.
-        assert_eq!(
-            session_cgroup_dir(root, "0::/system.slice/foo.service\n", 1000).unwrap(),
-            root.join("system.slice/foo.service")
-        );
+        // A system controller's own cgroup is not a user-session guard.
+        assert!(session_cgroup_dir(root, "0::/system.slice/foo.service\n", 1000).is_none());
         assert!(session_cgroup_dir(root, "1:name=systemd:/x\n", 1000).is_none());
     }
 
@@ -420,11 +418,10 @@ mod oom_guard {
         let mut sensor = OomGuardSensor::new(dir.clone());
         assert_eq!(sensor.probe(), Availability::Available);
         sensor.start().unwrap();
-        assert_eq!(
-            sensor.sample(1).quality,
-            Quality::Missing,
-            "no delta on the first sample"
-        );
+        let baseline = sensor.sample(1);
+        assert_eq!(baseline.quality, Quality::Direct);
+        assert_eq!(baseline.values.len(), 6);
+        assert!(baseline.values.values().all(|value| *value == 0.0));
         events(&dir, 2, 5);
         let second = sensor.sample(2);
         assert_eq!(
@@ -442,6 +439,72 @@ mod oom_guard {
         let gone = sensor.sample(4);
         assert_eq!(gone.quality, Quality::Missing);
         assert!(matches!(sensor.probe(), Availability::Unavailable(_)));
+    }
+
+    #[test]
+    fn incomplete_malformed_duplicate_and_unknown_counters_are_unavailable() {
+        let dir = std::env::temp_dir().join(format!("stutter-oom-invalid-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let valid = "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\n";
+        for invalid in [
+            "low 0\nhigh 0\nmax 0\noom 0\n",
+            "low 0\nhigh nope\nmax 0\noom 0\noom_kill 0\n",
+            "low 0\nhigh 0\nmax 0\noom 0\noom 0\noom_kill 0\n",
+            "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\nfuture_counter 0\n",
+        ] {
+            fs::write(dir.join("memory.events"), invalid).unwrap();
+            let sensor = OomGuardSensor::new(dir.clone());
+            assert!(matches!(sensor.probe(), Availability::Unavailable(_)));
+        }
+        fs::write(dir.join("memory.events"), valid).unwrap();
+        let mut sensor = OomGuardSensor::new(dir.clone());
+        sensor.start().unwrap();
+        fs::write(dir.join("memory.events"), "low 0\nhigh 1\nmax 0\noom 0\n").unwrap();
+        let reading = sensor.sample(1);
+        assert_eq!(reading.quality, Quality::Missing);
+        assert_eq!(reading.lost, 1);
+        assert!(matches!(sensor.health(), SensorHealth::Degraded(_)));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn kernel_oom_group_counter_is_optional_valid_and_guarded() {
+        let dir = std::env::temp_dir().join(format!("stutter-oom-group-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("memory.events");
+        fs::write(
+            &path,
+            "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
+        )
+        .unwrap();
+        let mut sensor = OomGuardSensor::new(dir.clone());
+        sensor.start().unwrap();
+        fs::write(
+            &path,
+            "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 1\n",
+        )
+        .unwrap();
+
+        let reading = sensor.sample(1);
+
+        assert_eq!(reading.quality, Quality::Direct);
+        assert_eq!(reading.values["oom_group_kill_delta"], 1.0);
+        assert!(
+            memory_guard_event(&[reading])
+                .unwrap()
+                .contains("oom_group_kill_delta")
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn absent_session_cgroup_is_an_explicit_unavailable_guard() {
+        let mut sensor = OomGuardSensor::unavailable("proc cgroup is unreadable");
+        assert!(matches!(sensor.probe(), Availability::Unavailable(_)));
+        assert!(sensor.start().is_err());
+        assert!(matches!(sensor.health(), SensorHealth::Failed(_)));
     }
 }
 

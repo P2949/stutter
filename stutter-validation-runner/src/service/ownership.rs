@@ -102,19 +102,6 @@ pub(super) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), Denial> {
         .parent()
         .ok_or_else(|| failure("missing protected parent"))?;
     protected_directory(dir)?;
-    let temp = path.with_extension(format!("tmp-{}", std::process::id()));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)
-        .map_err(|error| failure(error.to_string()))?;
-    file.write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .map_err(|error| failure(error.to_string()))?;
-    fs::set_permissions(&temp, fs::Permissions::from_mode(0o644))
-        .map_err(|error| failure(error.to_string()))?;
-    fs::rename(&temp, path).map_err(|error| failure(error.to_string()))?;
-    fs::File::open(dir)
-        .and_then(|file| file.sync_all())
+    crate::secure_output::atomic_write(path, bytes, 0o644, Some((0, 0)))
         .map_err(|error| failure(error.to_string()))
 }

@@ -72,7 +72,7 @@ fn build(
         .find(|s| study_of(&s.stage))
         .unwrap();
     let gate: SharedGate = std::sync::Arc::new(std::sync::Mutex::new(
-        ActionGate::unarmed(Box::new(|| Some(0))).with_state_probe(Box::new(|_| {
+        ActionGate::unarmed(Box::new(|| Some(0))).with_state_probe(Box::new(|_, _| {
             Some(crate::autotune::research::action_gate::KernelState {
                 cpus_allowed: "0-15".into(),
                 cgroup: "0::/app.slice".into(),
@@ -131,19 +131,19 @@ fn an_action_study_arms_the_gate_on_the_sighted_process_and_qualifies_only_on_a_
     // own process: the very replay verification uses. The long-session tests cover the qualifying case.
     assert_eq!(outcome.stage_evidence, Some(false));
     assert!(
-        !gate.lock().unwrap().is_armed(),
-        "disarmed when the study ends"
+        gate.lock().unwrap().is_armed(),
+        "the gate remains armed after an unproven no-op"
     );
-    // The proven restoration is recorded beside the study for an independent verification.
+    // The fixture's unchanged kernel readback cannot produce a treatment or restoration receipt.
     let receipts = root
         .path()
         .join("studies")
         .join(&study.study_sha256[..16])
         .join("action-receipts.json");
-    let recorded: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(receipts).unwrap()).unwrap();
-    assert_eq!(recorded[0]["action"], "CpuAffinityProfile");
-    assert_eq!(recorded[0]["original"], recorded[0]["restored"]);
+    assert!(
+        !receipts.exists(),
+        "unproven no-op writes no restoration receipt"
+    );
 }
 
 #[test]

@@ -9,9 +9,14 @@ use super::*;
 use crate::{
     actions::{RollbackToken, SafetyClass},
     autotune::{
-        candidate_memory::CandidateMemoryResult, experiment::WindowScore,
-        external_mutation::ExternalMutationPolicy, live_experiment::LiveExperiment,
-        objective::ObjectiveSignals, observation::ActiveConfigSnapshot, quality::OnlineDataQuality,
+        candidate_memory::CandidateMemoryResult,
+        experiment::WindowScore,
+        external_mutation::ExternalMutationPolicy,
+        live_experiment::LiveExperiment,
+        objective::{ObjectiveSignalQuality, ObjectiveSignals},
+        observation::ActiveConfigSnapshot,
+        quality::OnlineDataQuality,
+        sensors::{SensorReading, SensorScope},
         workload_policy::DaemonWorkloadPolicyConfig,
     },
     daemon::{
@@ -97,6 +102,7 @@ fn high_quality_game_observation_with_focus_confidence(
         focus_roots: vec![1234],
         focus_reasons: vec!["game focus selected".to_owned()],
         recent_diagnoses: Vec::new(),
+        external_owners: Some(clear_owner_report()),
         system_health: Default::default(),
         capabilities: Default::default(),
         topology_signature: None,
@@ -107,7 +113,33 @@ fn high_quality_game_observation_with_focus_confidence(
         frame_count: 100,
         frame_p99_ms: 12.0,
         frame_max_ms: 20.0,
+        sensor_readings: vec![clear_session_guard_reading()],
         ..AutotuneObservation::default()
+    }
+}
+
+fn clear_owner_report() -> crate::integrations::OwnerReport {
+    crate::integrations::OwnerReport {
+        sched_ext: crate::integrations::SchedExt::Disabled,
+        daemons: crate::integrations::owner_domains()
+            .into_iter()
+            .map(|(owner, _)| (owner, crate::integrations::Daemon::NotRunning))
+            .collect(),
+    }
+}
+
+fn clear_session_guard_reading() -> SensorReading {
+    SensorReading {
+        sensor: "oom_guard".to_owned(),
+        monotonic_ns: 1,
+        scope: SensorScope::Cgroup,
+        quality: ObjectiveSignalQuality::Direct,
+        values: ["low", "high", "max", "oom", "oom_kill"]
+            .into_iter()
+            .map(|counter| (format!("{counter}_delta"), 0.0))
+            .collect(),
+        lost: 0,
+        provenance: "test fixture".to_owned(),
     }
 }
 
@@ -167,3 +199,18 @@ pub(crate) use research_event_path::event_revert_at;
 pub(crate) use research_settlement::gated_revert_at;
 
 mod restore;
+
+/// A real apply on a stand-in process that changed nothing because the runtime's bounded `/proc` scan did not reach it,
+/// which a loaded host makes happen: the dry run saw no effect or no eligible task, or the readback saw none and the
+/// action was rolled back completely. Only these may be retried.
+pub(super) fn nothing_was_changed(error: &anyhow::Error) -> bool {
+    let text = format!("{error:#}");
+    [
+        "no effective changes",
+        "dry run found no effect to apply",
+        "no verified eligible population",
+        "rollback completed: readback did not prove a complete applied state",
+    ]
+    .iter()
+    .any(|refusal| text.contains(refusal))
+}

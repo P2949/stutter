@@ -43,6 +43,10 @@ fn admitted_research_reserves_the_action_slot_but_retains_candidate_diagnostics(
     let mut config = AutotuneRuntimeConfig::apply_low_risk(None, Some(1234), None)
         .with_simulated_candidates(vec![candidate]);
     config.history_log = None;
+    config.controller_journal_path = Some(
+        crate::autotune::runtime::tests::temp_runtime_plan_dir("planning")
+            .join("controller-journal.json"),
+    );
     let mut runtime = AutotuneRuntime::new(config);
     let observation = high_quality_game_observation_with_focus_confidence(0.95);
     assert!(
@@ -119,6 +123,10 @@ mod research_action_gate {
         let mut config = AutotuneRuntimeConfig::apply_low_risk(None, Some(pid), None)
             .with_simulated_candidates(candidates);
         config.history_log = None;
+        config.controller_journal_path = Some(
+            crate::autotune::runtime::tests::temp_runtime_plan_dir("planning")
+                .join("controller-journal.json"),
+        );
         let mut runtime = AutotuneRuntime::new(config);
         runtime.research_campaign_active = true;
         runtime
@@ -416,6 +424,10 @@ mod research_action_gate {
             .with_simulated_candidates(vec![cpu.clone()])
             .with_simulated_action_effects();
         config.history_log = None;
+        config.controller_journal_path = Some(
+            crate::autotune::runtime::tests::temp_runtime_plan_dir("planning")
+                .join("controller-journal.json"),
+        );
         let mut runtime = AutotuneRuntime::new(config);
         runtime.research_campaign_active = true;
         let shared = gate(&[ResearchAction::CpuAffinityProfile], pid);
@@ -440,10 +452,10 @@ mod research_action_gate {
             .unwrap();
         assert!(runtime.has_active_experiment());
         runtime.observe_research_gate();
-        assert!(shared.lock().unwrap().is_busy());
+        assert!(!shared.lock().unwrap().is_busy());
         assert!(
             !shared.lock().unwrap().evidence().clean,
-            "outstanding is not clean"
+            "a controller phase without independent kernel readback is unproven"
         );
 
         // A stop rolls the experiment back; the gate settles and records the restored action. With no
@@ -452,7 +464,7 @@ mod research_action_gate {
         assert!(!runtime.has_active_experiment());
         runtime.observe_research_gate();
         let evidence = shared.lock().unwrap().evidence();
-        assert!(evidence.clean, "{evidence:?}");
+        assert!(!evidence.clean, "{evidence:?}");
         assert_eq!(evidence.settled.len(), 1, "{evidence:?}");
         assert_eq!(evidence.settled[0].0, ResearchAction::CpuAffinityProfile);
         assert!(!evidence.kernel_state_proven);
@@ -468,6 +480,10 @@ mod research_action_gate {
             .with_simulated_candidates(vec![cpu.clone()])
             .with_simulated_action_effects();
         config.history_log = None;
+        config.controller_journal_path = Some(
+            crate::autotune::runtime::tests::temp_runtime_plan_dir("planning")
+                .join("controller-journal.json"),
+        );
         let mut runtime = AutotuneRuntime::new(config);
         let observation = high_quality_game_observation_with_focus_confidence(0.95);
         let decision = decide_autotune_transition(
@@ -539,6 +555,10 @@ mod research_action_gate {
         let mut config = AutotuneRuntimeConfig::apply_low_risk(None, Some(pid), None)
             .with_simulated_candidates(vec![cpu.clone()]);
         config.history_log = None;
+        config.controller_journal_path = Some(
+            crate::autotune::runtime::tests::temp_runtime_plan_dir("planning")
+                .join("controller-journal.json"),
+        );
         let mut runtime = AutotuneRuntime::new(config);
         runtime.research_campaign_active = true;
         let target = process_identity(pid).expect("the stand-in is alive");
@@ -556,7 +576,7 @@ mod research_action_gate {
                 Box::new(|| Some(0)),
             )
             .with_state_probe(Box::new(
-                crate::autotune::research::action_gate::procfs_state,
+                crate::autotune::research::action_gate::procfs_state_with_known_processes,
             )),
         ));
         runtime.set_research_action_gate(Some(shared.clone()));
@@ -578,7 +598,7 @@ mod research_action_gate {
         let _ = child.kill();
         let _ = child.wait();
         if let Err(error) = &applied
-            && format!("{error:#}").contains("no effective changes")
+            && super::super::nothing_was_changed(error)
         {
             return false;
         }

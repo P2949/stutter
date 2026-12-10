@@ -5,23 +5,46 @@ fn active_window_decision_tracks_washout_and_measurement_windows() {
     let mut manager = LiveExperimentManager::new();
     manager.set_current_for_tests(live_experiment());
 
-    let washout = manager
-        .active_window_decision(&observation(1_000, 150))
-        .unwrap();
+    let mut observation = observation(1_000, 150);
+    observation.focus_kind = Some(crate::focus::FocusGroupKind::Game);
+    observation.focus_confidence = 0.95;
+    observation.primary_situation =
+        crate::autotune::situation::SituationKind::GameCpuSchedulerPressure;
+
+    let washout = manager.active_window_decision(&observation).unwrap();
     assert!(matches!(washout, AutotuneDecision::Noop { .. }));
     assert!(decision_reason(&washout).contains("washout window"));
 
-    let measurement = manager
-        .active_window_decision(&observation(1_000, 250))
-        .unwrap();
+    observation.now_unix_nanos = 250;
+    let measurement = manager.active_window_decision(&observation).unwrap();
     assert!(matches!(measurement, AutotuneDecision::Noop { .. }));
     assert!(decision_reason(&measurement).contains("measurement window"));
 
-    assert!(
-        manager
-            .active_window_decision(&observation(1_000, 350))
-            .is_none()
-    );
+    assert!({
+        observation.now_unix_nanos = 350;
+        manager.active_window_decision(&observation).is_none()
+    });
+}
+
+#[test]
+fn unsafe_observation_bypasses_active_window_wait() {
+    let mut manager = LiveExperimentManager::new();
+    manager.set_current_for_tests(live_experiment());
+
+    let mut disappeared = observation(1_000, 150);
+    disappeared.target_present = false;
+    assert!(manager.active_window_decision(&disappeared).is_none());
+
+    let mut low_quality = observation(1_000, 150);
+    low_quality.data_quality = crate::autotune::quality::OnlineDataQuality::Low {
+        reasons: vec!["stale target sample".to_owned()],
+    };
+    assert!(manager.active_window_decision(&low_quality).is_none());
+
+    let mut unhealthy = observation(1_000, 150);
+    unhealthy.system_health.ok_for_apply = false;
+    unhealthy.system_health.reason_code = Some("instrumentation_probe_failed".to_owned());
+    assert!(manager.active_window_decision(&unhealthy).is_none());
 }
 
 #[test]
@@ -147,7 +170,7 @@ fn compare_keep_result_rejects_io_candidate_when_live_io_signal_regresses() {
 }
 
 #[test]
-fn a_keep_point_that_is_not_improved_reverts_and_records_why() {
+fn a_keep_point_with_no_restore_baseline_faults_and_retains_authority() {
     let journal_path = temp_journal_path("keep-point-regressed");
     let mut manager = LiveExperimentManager::new();
     manager.set_current_for_tests(live_experiment());
@@ -173,8 +196,9 @@ fn a_keep_point_that_is_not_improved_reverts_and_records_why() {
         )
         .unwrap();
 
-    assert_eq!(outcome.event, LiveExperimentEvent::Reverted);
+    assert_eq!(outcome.event, LiveExperimentEvent::Faulted);
     assert_eq!(executor.rollback_calls, 1);
+    assert!(manager.has_active_experiment());
     let evidence = outcome
         .history_context
         .and_then(|context| context.objective_evidence)
@@ -183,6 +207,6 @@ fn a_keep_point_that_is_not_improved_reverts_and_records_why() {
         evidence.decision.experiment_result(),
         crate::autotune::comparison::ExperimentResult::Improved { .. }
     ));
-    // The evidence is consumed by the revert it caused.
+    // The evidence is consumed by the fault it caused.
     assert!(manager.pending_objective_evidence.is_none());
 }

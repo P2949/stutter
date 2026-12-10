@@ -182,14 +182,15 @@ fn parse_manifest(bytes: &[u8]) -> anyhow::Result<CyberpunkInstallation> {
     let bytes_downloaded = number(root, "bytesdownloaded");
     let bytes_to_stage = number(root, "bytestostage");
     let bytes_staged = number(root, "bytesstaged");
-    let manifest_update_status = if target_build_id.is_some_and(|target| target != 0)
+    let manifest_update_status = if target_build_id
+        .is_some_and(|target| target != 0 && target != build_id)
         || number(root, "stateflags").is_some_and(|flags| flags & 2 != 0)
         || matches!((bytes_to_download, bytes_downloaded), (Some(total), Some(done)) if total != done)
         || matches!((bytes_to_stage, bytes_staged), (Some(total), Some(done)) if total != done)
     {
         SteamUpdateStatus::Updating
     } else if state_flags == Some(4)
-        && target_build_id == Some(0)
+        && target_build_id.is_some_and(|target| target == 0 || target == build_id)
         && matches!((bytes_to_download, bytes_downloaded), (Some(total), Some(done)) if total == done)
         && matches!((bytes_to_stage, bytes_staged), (Some(total), Some(done)) if total == done)
     {
@@ -397,6 +398,22 @@ mod tests {
         assert_eq!(
             result.manifest_update_status,
             SteamUpdateStatus::NoPendingUpdateIndicated
+        );
+        let equal_target =
+            manifest("").replace("\"TargetBuildID\" \"0\"", "\"TargetBuildID\" \"42\"");
+        assert_eq!(
+            parse_manifest(equal_target.as_bytes())
+                .unwrap()
+                .manifest_update_status,
+            SteamUpdateStatus::NoPendingUpdateIndicated
+        );
+        let pending_target =
+            manifest("").replace("\"TargetBuildID\" \"0\"", "\"TargetBuildID\" \"43\"");
+        assert_eq!(
+            parse_manifest(pending_target.as_bytes())
+                .unwrap()
+                .manifest_update_status,
+            SteamUpdateStatus::Updating
         );
         let updating =
             manifest("").replace("\"BytesDownloaded\" \"2\"", "\"BytesDownloaded\" \"1\"");

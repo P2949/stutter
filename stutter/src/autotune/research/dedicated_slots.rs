@@ -311,7 +311,13 @@ pub fn settle_pending(
                         },
                         SlotRun::Executed { spent, .. } => SlotRun::Failed {
                             code: "DedicatedSlotInterrupted",
-                            spent,
+                            spent: Spent {
+                                active_seconds: spent.active_seconds.max(budget.active_seconds),
+                                settlement_seconds: spent
+                                    .settlement_seconds
+                                    .max(budget.settlement_seconds),
+                                evidence_bytes: spent.evidence_bytes,
+                            },
                         },
                         other => other,
                     }

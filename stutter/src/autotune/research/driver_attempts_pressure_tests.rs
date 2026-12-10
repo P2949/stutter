@@ -219,6 +219,7 @@ fn sealed_study(rig: &Rig) -> (std::fs::File, BTreeMap<u32, AttemptEvidenceV1>) 
         "permitted_unix": 1_069, "applied_unix": 1_070, "settled_unix": 1_280,
         "transaction": "tx", "peak_tokens": 1,
         "original": crate::autotune::research::evidence_producers::kernel_state_json(PID, TICKS, uid),
+        "applied": crate::autotune::research::evidence_producers::kernel_state_applied_json(PID, TICKS, uid),
         "restored": crate::autotune::research::evidence_producers::kernel_state_json(PID, TICKS, uid),
     }]);
     let mut export = WorkerExport::default();

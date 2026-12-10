@@ -84,17 +84,15 @@ impl SensorHub {
         ];
         let session = std::fs::read_to_string(proc_root.join("self/cgroup"))
             .ok()
-            .and_then(|text| {
-                session_cgroup_dir(
-                    Path::new("/sys/fs/cgroup"),
-                    &text,
-                    crate::syscall::geteuid(),
-                )
-            });
-        if let Some(dir) = session {
-            registry.register(Box::new(OomGuardSensor::new(dir)));
-            ids.push("oom_guard");
-        }
+            .and_then(|text| session_cgroup_dir(cgroup_root, &text, crate::syscall::geteuid()));
+        let oom_guard = match session {
+            Some(dir) => OomGuardSensor::new(dir),
+            None => OomGuardSensor::unavailable(
+                "the session cgroup could not be established from /proc/self/cgroup",
+            ),
+        };
+        registry.register(Box::new(oom_guard));
+        ids.push("oom_guard");
         // Counter and inventory sensors are read every few seconds, not every tick: an idle
         // controller must stay far below its CPU budget. The guards (memory, thermal, scheduler
         // change) and pressure stay at the tick cadence.
@@ -192,7 +190,20 @@ impl SensorHub {
     /// Samples every running sensor now, then lets sustained pressure start a diagnostic sensor.
     pub(super) fn sample(&mut self) -> Vec<SensorReading> {
         let now_ns = self.started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
-        let readings = self.registry.sample_all(now_ns);
+        let mut readings = self.registry.sample_all(now_ns);
+        if !readings.iter().any(|reading| reading.sensor == "oom_guard")
+            && let Some((_, reason)) = self.unavailable.iter().find(|(id, _)| *id == "oom_guard")
+        {
+            readings.push(SensorReading {
+                sensor: "oom_guard".to_owned(),
+                monotonic_ns: now_ns,
+                scope: crate::autotune::sensors::SensorScope::Cgroup,
+                quality: crate::autotune::objective::ObjectiveSignalQuality::Missing,
+                values: Default::default(),
+                lost: 1,
+                provenance: reason.clone(),
+            });
+        }
         if let Some(trigger) = self.escalator.observe(&readings, now_ns) {
             log::info!(
                 "sensor escalation: {:?} ({})",
@@ -231,5 +242,65 @@ impl std::fmt::Debug for SensorHub {
             .debug_struct("SensorHub")
             .field("unavailable", &self.unavailable)
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_oom_guard_uses_the_supplied_cgroup_root_and_emits_complete_deltas() {
+        let proc_root = tempfile::tempdir().unwrap();
+        let cgroup_root = tempfile::tempdir().unwrap();
+        let self_dir = proc_root.path().join("self");
+        std::fs::create_dir(&self_dir).unwrap();
+        std::fs::write(
+            self_dir.join("cgroup"),
+            format!(
+                "0::/user.slice/user-{}.slice/session.scope\n",
+                crate::syscall::geteuid()
+            ),
+        )
+        .unwrap();
+        let session = cgroup_root
+            .path()
+            .join("user.slice")
+            .join(format!("user-{}.slice", crate::syscall::geteuid()));
+        std::fs::create_dir_all(&session).unwrap();
+        std::fs::write(
+            session.join("memory.events"),
+            "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
+        )
+        .unwrap();
+        let mut hub = SensorHub::with_cgroup_root(proc_root.path(), cgroup_root.path());
+        let readings = hub.sample();
+        let oom = readings
+            .iter()
+            .find(|reading| reading.sensor == "oom_guard")
+            .unwrap();
+        assert_eq!(
+            oom.quality,
+            crate::autotune::objective::ObjectiveSignalQuality::Direct
+        );
+        assert_eq!(oom.values.len(), 6);
+    }
+
+    #[test]
+    fn unreadable_session_cgroup_is_emitted_as_an_unavailable_guard() {
+        let proc_root = tempfile::tempdir().unwrap();
+        let cgroup_root = tempfile::tempdir().unwrap();
+        let mut hub = SensorHub::with_cgroup_root(proc_root.path(), cgroup_root.path());
+        let readings = hub.sample();
+        let oom = readings
+            .iter()
+            .find(|reading| reading.sensor == "oom_guard")
+            .unwrap();
+        assert_eq!(
+            oom.quality,
+            crate::autotune::objective::ObjectiveSignalQuality::Missing
+        );
+        assert!(oom.lost > 0);
+        assert!(crate::autotune::sensors::memory_guard_event(&readings).is_some());
     }
 }

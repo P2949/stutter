@@ -97,3 +97,31 @@ fn retirement_is_refused_while_the_controller_still_owes_the_campaign_anything()
     coordinator.storage_blocker = None;
     assert!(send(&mut coordinator, ResearchRequest::Retire {}, 104).contains("Retired"));
 }
+
+#[test]
+fn facts_answers_with_the_residents_own_values_or_names_why_it_has_none() {
+    let (_parent, dir) = campaign_dir();
+    let (intent, facts) = fixture();
+    let mut coordinator = ResearchCoordinator::new(Some(dir.clone()), Some(facts), "Ready");
+    let answer: serde_json::Value =
+        serde_json::from_str(&send(&mut coordinator, ResearchRequest::Facts {}, 100)).unwrap();
+    assert_eq!(answer["status"], "ok");
+    // The values an intent has to carry are exactly the ones admission compares.
+    assert_eq!(
+        answer["facts"]["source_sha256"],
+        intent.source_sha256.as_str()
+    );
+    assert_eq!(
+        answer["facts"]["policy_sha256"],
+        intent.policy_sha256.as_str()
+    );
+    assert_eq!(answer["facts"]["boot_id"], intent.boot_id.as_str());
+    assert_eq!(answer["facts"]["build_id"], intent.build_id);
+
+    let mut blind = ResearchCoordinator::new(Some(dir), None, "BlockedSteamLogin");
+    let refused = send(&mut blind, ResearchRequest::Facts {}, 100);
+    assert!(
+        refused.contains("blocked") && refused.contains("BlockedSteamLogin"),
+        "{refused}"
+    );
+}

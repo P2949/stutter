@@ -6,6 +6,9 @@ use serde_json::Value;
 
 use super::{BootAdapter, BootEntry, Shell, running_kernel_release};
 
+const ONESHOT_VARIABLE: &str =
+    "/sys/firmware/efi/efivars/LoaderEntryOneShot-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f";
+
 pub struct SystemdBoot {
     shell: Arc<dyn Shell>,
 }
@@ -79,9 +82,32 @@ impl BootAdapter for SystemdBoot {
             .map(drop)
     }
 
+    fn oneshot_entry(&self) -> Result<Option<String>, String> {
+        let Some(variable) = self.shell.read_bytes(ONESHOT_VARIABLE)? else {
+            return Ok(None);
+        };
+        if variable.len() < 6 || (variable.len() - 4) % 2 != 0 {
+            return Err("systemd-boot one-shot EFI variable is malformed".to_owned());
+        }
+        let value = variable[4..]
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .take_while(|unit| *unit != 0)
+            .collect::<Vec<_>>();
+        if value.is_empty() {
+            return Ok(None);
+        }
+        String::from_utf16(&value)
+            .map(Some)
+            .map_err(|error| format!("systemd-boot one-shot entry is invalid UTF-16: {error}"))
+    }
+
     fn restore_default(&self) -> Result<(), String> {
-        // Clearing the variable is best effort: the default entry was never changed.
-        let _ = self.shell.run("bootctl", &["set-oneshot", ""]);
+        // Empty ID removes LoaderEntryOneShot; confirm that the variable is absent afterwards.
+        self.shell.run("bootctl", &["set-oneshot", ""])?;
+        if self.oneshot_entry()?.is_some() {
+            return Err("systemd-boot still reports a one-shot entry after clearing it".to_owned());
+        }
         Ok(())
     }
 

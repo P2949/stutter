@@ -233,7 +233,7 @@ fn schedule_is_deterministic_complete_and_blocks_are_balanced() {
 }
 
 #[test]
-fn failed_launch_fence_leaves_started_journal_without_tickets_or_launch() {
+fn failed_launch_fence_leaves_no_attempt_marker_or_tickets() {
     let (dir, mut driver, intent) = setup(4);
     let mut host = fake();
     let result = driver.tick_with_launch_fence(&mut host, intent.issued_unix_seconds + 1, || {
@@ -241,7 +241,7 @@ fn failed_launch_fence_leaves_started_journal_without_tickets_or_launch() {
     });
     assert!(result.is_err());
     assert_eq!(host.launches, 0);
-    assert!(dir.path().join("journal/0000.started").is_file());
+    assert!(!dir.path().join("journal/0000.started").exists());
     assert!(!dir.path().join("journal/0000.json").exists());
     assert_eq!(
         std::fs::read_dir(dir.path().join("dispatch"))

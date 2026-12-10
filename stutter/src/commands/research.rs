@@ -73,6 +73,7 @@ pub enum ResearchClientAction {
         args: Vec<String>,
     },
     Status,
+    Facts,
     Pause,
     Resume,
     Cancel,
@@ -263,6 +264,7 @@ fn request(action: ResearchClientAction, uid: u32) -> anyhow::Result<ResearchReq
             }
         }
         ResearchClientAction::Status => ResearchRequest::Status {},
+        ResearchClientAction::Facts => ResearchRequest::Facts {},
         ResearchClientAction::Pause => ResearchRequest::Pause {},
         ResearchClientAction::Resume => ResearchRequest::Resume {},
         ResearchClientAction::Cancel => ResearchRequest::Cancel {},
@@ -323,7 +325,11 @@ fn dispatch(target: &DispatchTarget, args: &[String], uid: u32) -> anyhow::Resul
             )
         },
     )?;
-    crate::autotune::research::dispatch_context::record_dispatcher_start(&directory, &ticket)?;
+    crate::autotune::research::dispatch_context::record_dispatcher_start_with_env_digest(
+        &directory,
+        &ticket,
+        Some(&plan.effective_env_sha256),
+    )?;
     let error = std::process::Command::new(&plan.program)
         .args(&plan.args)
         .env_clear()
@@ -499,7 +505,8 @@ fn exchange(
     request: ResearchRequest,
 ) -> anyhow::Result<()> {
     stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let deadline = crate::autotune::research::reply_deadline(&request, Duration::from_secs(5));
+    stream.set_read_timeout(Some(deadline))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     let (pid, peer_uid, _) = crate::syscall::unix_peer_credentials(&stream)?;
     let peer = crate::telemetry::proc_view::live_process(std::path::Path::new("/proc"), pid)
@@ -512,7 +519,11 @@ fn exchange(
     let mut transaction = || -> anyhow::Result<Vec<u8>> {
         serde_json::to_writer(&mut stream, &request)?;
         stream.write_all(b"\n")?;
-        crate::autotune::research::read_control_frame(&stream, 4096, Duration::from_secs(5))
+        crate::autotune::research::read_control_frame(
+            &stream,
+            crate::autotune::research::MAX_RESPONSE_BYTES,
+            deadline,
+        )
     };
     let line = match transaction() {
         Ok(line) => line,

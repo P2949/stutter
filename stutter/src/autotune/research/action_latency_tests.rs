@@ -187,14 +187,14 @@ fn the_controllers_own_guards_turn_pairs_into_regressions() {
         .unwrap();
         assert_eq!(hot.decision, Decision::Revert, "{field}");
     }
-    // A candidate with a larger share of events over 5 ms (6% against 5%) regresses even though its 99th percentile bound fell from 20 ms to 10 ms.
+    // A candidate with a larger share of events over 5 ms (8% against 5%) regresses even though its 99th percentile bound fell from 20 ms to 10 ms.
     let heavier = check(&record(|v| {
         for index in 0..4 {
             let mut hist = LatencyHistogram::new();
-            for _ in 0..1_880 {
+            for _ in 0..1_840 {
                 hist.record(500_000);
             }
-            for _ in 0..120 {
+            for _ in 0..160 {
                 hist.record(10 * MS);
             }
             v["pairs"][index]["on"]["histogram"] = serde_json::to_value(hist.snapshot()).unwrap();

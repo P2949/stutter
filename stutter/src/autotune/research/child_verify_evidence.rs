@@ -1,0 +1,199 @@
+use super::*;
+
+/// The frames a receipt counted inside the attempt's native benchmark window. A receipt whose frame
+/// buckets were truncated, or that has none, counts none: it cannot show how many were in the window.
+pub(super) fn frames_in_window(receipt: &serde_json::Value, process: &AttemptProcess) -> u64 {
+    if receipt["frame_seconds_truncated"] != false {
+        return 0;
+    }
+    receipt["frame_seconds"]
+        .as_array()
+        .map(|buckets| {
+            buckets
+                .iter()
+                .filter_map(|bucket| Some((bucket[0].as_u64()?, bucket[1].as_u64()?)))
+                .filter(|(second, _)| {
+                    (process.started_unix..=process.completed_unix).contains(second)
+                })
+                .fold(0u64, |total, (_, count)| total.saturating_add(count))
+        })
+        .unwrap_or(0)
+}
+
+/// The game process of every completed attempt, from its sealed record: a native completion's process, or a
+/// long session's. A long attempt has no native result, so without this its action receipts could never be
+/// attributed to an attempt.
+pub fn processes_of(
+    evidence: &std::collections::BTreeMap<u32, super::report::AttemptEvidenceV1>,
+) -> Vec<AttemptProcess> {
+    evidence
+        .iter()
+        .filter_map(|(slot, item)| {
+            if let Some(native) = item.native_completion.as_ref() {
+                let process = &native.process;
+                return Some(AttemptProcess {
+                    slot: *slot,
+                    pid: process.pid,
+                    start_ticks: process.start_ticks,
+                    uid: process.uid,
+                    started_unix: u64::try_from(native.started_unix_nanos / 1_000_000_000)
+                        .unwrap_or(u64::MAX),
+                    completed_unix: u64::try_from(native.completed_unix_nanos / 1_000_000_000)
+                        .unwrap_or(u64::MAX),
+                });
+            }
+            let session = item.long_session.as_ref()?;
+            Some(AttemptProcess {
+                slot: *slot,
+                pid: session.process.pid,
+                start_ticks: session.process.start_ticks,
+                uid: session.process.uid,
+                started_unix: session.started_unix,
+                completed_unix: session.ended_unix,
+            })
+        })
+        .collect()
+}
+
+/// The settlement of one child study from its own files.
+pub fn settlement_of(
+    studies: &File,
+    name: &str,
+    uid: u32,
+    dispositions: &[super::child_ledger::Disposition],
+    owner: u32,
+    receipts: Option<&serde_json::Value>,
+) -> super::action_coverage::Settlement {
+    let restored = receipts.is_some_and(|receipts| {
+        dispositions
+            .iter()
+            .find(|study| study.study_sha256.starts_with(name))
+            .and_then(|study| study.stage.gated_action())
+            .is_some_and(|action| receipts_valid(receipts, action, owner).is_ok())
+    });
+    let settled = super::action_coverage::settlement(
+        study_file(studies, name, uid, super::action_coverage::MUTATION_LEDGER).as_ref(),
+        receipts,
+        restored,
+        started_any(studies, name),
+    );
+    // A game acted on by an attempt that never completed must have its own receipt among the restored ones.
+    let unsealed = study_file_state(studies, name, uid, super::driver_attempts::UNSEALED_FILE);
+    if unsealed_covered(&unsealed, receipts) {
+        settled
+    } else {
+        super::action_coverage::Settlement::Unknown
+    }
+}
+
+/// Whether every process the unsealed provenance names has a receipt of its own. No such file: nothing to cover.
+pub(super) fn unsealed_covered(unsealed: &FileState, receipts: Option<&serde_json::Value>) -> bool {
+    let value = match unsealed {
+        FileState::Absent => return true,
+        FileState::Invalid => return false,
+        FileState::Present(value) => value,
+    };
+    let held = receipts.and_then(serde_json::Value::as_array);
+    // The worker's own account of each such game: its transactions prepared, applied and restored.
+    let worker = value["worker"].as_array();
+    value["processes"].as_array().is_some_and(|processes| {
+        processes.iter().all(|process| {
+            worker.is_some_and(|records| {
+                process["pid"]
+                    .as_u64()
+                    .zip(process["start_ticks"].as_u64())
+                    .is_some_and(|(pid, start_ticks)| {
+                        super::worker_provenance::unsealed_restored(records, pid, start_ticks)
+                            .is_ok()
+                    })
+            }) && held.is_some_and(|receipts| {
+                receipts.iter().any(|receipt| {
+                    receipt["pid"] == process["pid"]
+                        && receipt["start_ticks"] == process["start_ticks"]
+                })
+            })
+        })
+    })
+}
+
+/// Whether the study's journal shows any attempt started; a journal that cannot be read counts as started.
+fn started_any(studies: &File, name: &str) -> bool {
+    let journal = crate::syscall::openat_dir_nofollow(studies.as_fd(), name)
+        .map(File::from)
+        .and_then(|dir| crate::syscall::openat_dir_nofollow(dir.as_fd(), "journal"));
+    let Ok(journal) = journal else {
+        return true;
+    };
+    std::fs::read_dir(format!(
+        "/proc/self/fd/{}",
+        std::os::fd::AsRawFd::as_raw_fd(&journal)
+    ))
+    .map_or(true, |mut entries| entries.next().is_some())
+}
+
+impl super::child_verify::ChildrenVerification {
+    /// Whether every study that could apply an action is shown to have left nothing behind, from its durable lifecycle:
+    /// never started, no mutation, or applied and verified restored. An unknown one is unproven restoration, whatever its
+    /// result. The campaign must also have an action study to speak of.
+    pub fn actions_restored(&self, planned: &[super::child_ledger::Disposition]) -> bool {
+        use super::{
+            action_coverage::Settlement,
+            child_study::{Stage, StudyResult},
+        };
+        let gated = |stage: &Stage| matches!(stage, Stage::Action(_) | Stage::PressureControl(_));
+        planned
+            .iter()
+            .any(|study| matches!(study.stage, Stage::Action(_)))
+            && planned
+                .iter()
+                .filter(|study| gated(&study.stage))
+                .all(|study| {
+                    let child = self
+                        .children
+                        .iter()
+                        .find(|child| study.study_sha256.starts_with(&child.study));
+                    let Some(child) = child else {
+                        // No study directory: only a study decided without running can have none.
+                        return matches!(
+                            study.result,
+                            Some(StudyResult::Blocked | StudyResult::DeferredBudget)
+                        );
+                    };
+                    if study.result.is_none() {
+                        return false;
+                    }
+                    match child.settlement {
+                        // A qualified study stands on an applied and restored action.
+                        Settlement::Settled => child.reconstruction,
+                        Settlement::NoMutation | Settlement::NeverStarted => {
+                            study.result != Some(StudyResult::Qualified)
+                        }
+                        Settlement::Unknown => false,
+                    }
+                })
+    }
+}
+
+impl super::child_verify::ChildrenVerification {
+    /// The study directories of the planned pressure controls that qualified and verified: the only records that can
+    /// stand for the campaign's positive control.
+    pub fn qualified_controls(&self, planned: &[super::child_ledger::Disposition]) -> Vec<String> {
+        use super::child_study::{Stage, StudyResult};
+        planned
+            .iter()
+            .filter(|study| {
+                matches!(study.stage, Stage::PressureControl(_))
+                    && study.result == Some(StudyResult::Qualified)
+            })
+            .filter_map(|study| {
+                self.children.iter().find(|child| {
+                    study.study_sha256.starts_with(&child.study)
+                        && child.reconstruction
+                        && child.raw_files_verified
+                        && child.problem.is_none()
+                })
+            })
+            .map(|child| child.study.clone())
+            .collect()
+    }
+}

@@ -295,6 +295,7 @@ fn build_with_clock<D: LongSessionDriver + Send + 'static>(
     let tokens = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
     ACTED_AT.set(5_100);
     let held = tokens.clone();
+    let kernel_effect = tokens.clone();
     let gate: Shared = std::sync::Arc::new(std::sync::Mutex::new(
         ActionGate::unarmed(Box::new(move || {
             Some(held.load(std::sync::atomic::Ordering::SeqCst))
@@ -314,14 +315,32 @@ fn build_with_clock<D: LongSessionDriver + Send + 'static>(
         .with_clock_bracket_sampler(Box::new(|| {
             Some(clock_fixtures::action_gate_bracket(ACTED_AT.get(), 300))
         }))
-        .with_state_probe(Box::new(|pid| {
+        .with_state_probe(Box::new(move |pid, known| {
             if STAND_INS.with(|stand_ins| !stand_ins.borrow().is_empty()) {
-                return crate::autotune::research::action_gate::procfs_state(pid);
+                return crate::autotune::research::action_gate::procfs_state_with_known_processes(
+                    pid, known,
+                );
             }
+            let cpus = if kernel_effect.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                "0-15"
+            } else {
+                "2-3"
+            };
             Some(KernelState {
-                cpus_allowed: "0-15".into(),
+                root_pid: Some(pid),
+                cpus_allowed: cpus.into(),
                 cgroup: "0::/app.slice".into(),
-                tasks: [(pid, "0-15".to_owned())].into(),
+                tasks: [(pid, cpus.to_owned())].into(),
+                processes: [(
+                    pid,
+                    crate::autotune::research::action_gate::ProcessKernelState {
+                        parent_pid: 1,
+                        start_ticks: u64::from(pid - FIXTURE_PID) + 100,
+                        uid: crate::syscall::geteuid(),
+                        cgroup: "0::/app.slice".into(),
+                    },
+                )]
+                .into(),
                 identity: Some((
                     u64::from(pid - FIXTURE_PID) + 100,
                     crate::syscall::geteuid(),

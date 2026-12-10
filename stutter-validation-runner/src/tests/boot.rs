@@ -17,15 +17,16 @@ use crate::{
 /// Canned shell: maps "program arg arg" to stdout (or an error) and records every call.
 #[derive(Default)]
 struct FakeShell {
-    outputs: BTreeMap<String, Result<String, String>>,
+    outputs: Mutex<BTreeMap<String, Result<String, String>>>,
     files: BTreeMap<String, String>,
+    bytes: Mutex<BTreeMap<String, Vec<u8>>>,
     existing: Vec<String>,
     calls: Mutex<Vec<String>>,
 }
 
 impl FakeShell {
     fn with(mut self, command: &str, output: Result<&str, &str>) -> Self {
-        self.outputs.insert(
+        self.outputs.get_mut().unwrap().insert(
             command.to_owned(),
             output.map(str::to_owned).map_err(str::to_owned),
         );
@@ -43,10 +44,30 @@ impl Shell for FakeShell {
             .collect::<Vec<_>>()
             .join(" ");
         self.calls.lock().unwrap().push(command.clone());
-        self.outputs
+        let output = self
+            .outputs
+            .lock()
+            .unwrap()
             .get(&command)
             .cloned()
-            .unwrap_or_else(|| Err(format!("unexpected command {command}")))
+            .unwrap_or_else(|| Err(format!("unexpected command {command}")));
+        if output.is_ok() && program == "bootctl" && args.first() == Some(&"set-oneshot") {
+            const VARIABLE: &str =
+                "/sys/firmware/efi/efivars/LoaderEntryOneShot-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f";
+            let value = args.get(1).copied().unwrap_or_default();
+            let mut bytes = vec![0, 0, 0, 0];
+            bytes.extend(value.encode_utf16().flat_map(u16::to_le_bytes));
+            bytes.extend([0, 0]);
+            if value.is_empty() {
+                self.bytes.lock().unwrap().remove(VARIABLE);
+            } else {
+                self.bytes
+                    .lock()
+                    .unwrap()
+                    .insert(VARIABLE.to_owned(), bytes);
+            }
+        }
+        output
     }
     fn read_file(&self, path: &str) -> Result<String, String> {
         self.files
@@ -56,6 +77,9 @@ impl Shell for FakeShell {
     }
     fn exists(&self, path: &str) -> bool {
         self.existing.iter().any(|p| p == path)
+    }
+    fn read_bytes(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.bytes.lock().unwrap().get(path).cloned())
     }
 }
 
@@ -91,7 +115,12 @@ fn systemd_boot_reads_entries_selects_one_shot_and_never_changes_the_default() {
         Some("arch.conf")
     );
     adapter.set_oneshot("arch-lts.conf").unwrap();
+    assert_eq!(
+        adapter.oneshot_entry().unwrap().as_deref(),
+        Some("arch-lts.conf")
+    );
     adapter.restore_default().unwrap();
+    assert_eq!(adapter.oneshot_entry().unwrap(), None);
     adapter.reboot().unwrap();
     let calls = shell.calls();
     assert!(calls.contains(&"bootctl set-oneshot arch-lts.conf".to_owned()));
@@ -105,6 +134,15 @@ fn systemd_boot_reads_entries_selects_one_shot_and_never_changes_the_default() {
         FakeShell::default().with("bootctl set-oneshot x", Err("denied")),
     ));
     assert!(failing.set_oneshot("x").unwrap_err().contains("denied"));
+    let failing_clear = SystemdBoot::new(Arc::new(
+        FakeShell::default().with("bootctl set-oneshot ", Err("clear denied")),
+    ));
+    assert!(
+        failing_clear
+            .restore_default()
+            .unwrap_err()
+            .contains("clear denied")
+    );
     let garbage = SystemdBoot::new(Arc::new(
         FakeShell::default().with("bootctl list --json=short", Ok("not json")),
     ));
@@ -196,6 +234,27 @@ fn grub_selects_one_shot_only_with_a_saved_default_and_never_changes_it() {
             .unwrap_err()
             .contains("GRUB_DEFAULT=saved")
     );
+}
+
+#[test]
+fn grub_one_shot_clear_failure_is_propagated_and_ambiguous_current_match_is_unknown() {
+    let shell = FakeShell::default().with("grub-editenv - unset next_entry", Err("write denied"));
+    let adapter = Grub::new(Arc::new(shell), "/boot/grub/grub.cfg");
+    assert!(
+        adapter
+            .restore_default()
+            .unwrap_err()
+            .contains("write denied")
+    );
+
+    let release = crate::boot::running_kernel_release().unwrap();
+    let config = format!(
+        "menuentry 'One' $menuentry_id_option 'one' {{\n linux /boot/vmlinuz-{release}\n}}\nmenuentry 'Two' $menuentry_id_option 'two' {{\n linux /boot/vmlinuz-{release}\n}}\n"
+    );
+    let mut shell = FakeShell::default();
+    shell.files.insert("/boot/grub/grub.cfg".to_owned(), config);
+    let adapter = Grub::new(Arc::new(shell), "/boot/grub/grub.cfg");
+    assert_eq!(adapter.current_entry().unwrap(), None);
 }
 
 #[test]
@@ -301,6 +360,9 @@ impl BootAdapter for StaticAdapter {
     }
     fn set_oneshot(&self, _: &str) -> Result<(), String> {
         Ok(())
+    }
+    fn oneshot_entry(&self) -> Result<Option<String>, String> {
+        Ok(None)
     }
     fn restore_default(&self) -> Result<(), String> {
         Ok(())

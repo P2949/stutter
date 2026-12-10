@@ -25,8 +25,7 @@ impl<P: SteamPort> SteamAttemptHost<P> {
         let compat = self.port.study_compat_data().join(arm.dir_name());
         super::super::prefix_identity::observe(&compat).class
             == super::super::prefix_identity::PrefixClass::Warm
-            && std::fs::symlink_metadata(compat.join(SETTINGS_RELATIVE))
-                .is_ok_and(|meta| meta.is_file())
+            && super::super::confined_read::open_regular(&compat, SETTINGS_RELATIVE).is_ok()
     }
 
     fn stop_into(&mut self, index: u32) -> Progress {

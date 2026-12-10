@@ -28,9 +28,21 @@ fn main() -> anyhow::Result<()> {
             let authorization = Authorization::load(&authorization, privileged)
                 .map_err(anyhow::Error::msg)
                 .context("authorization rejected")?;
-            if let Some(parent) = socket.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
+            let state_dir = if privileged {
+                let resolved = std::fs::canonicalize(&state_dir)
+                    .context("resolve protected campaign state directory")?;
+                let expected = std::fs::canonicalize(
+                    std::path::Path::new(stutter_validation_runner::install::STATE_ROOT)
+                        .join(&authorization.campaign_id),
+                )
+                .context("resolve authorized campaign state directory")?;
+                if resolved != expected {
+                    bail!("state directory does not match the authorized campaign");
+                }
+                resolved
+            } else {
+                state_dir
+            };
             let server = Arc::new(Server::new(
                 authorization,
                 StateDir(state_dir),

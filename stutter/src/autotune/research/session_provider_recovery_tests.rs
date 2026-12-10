@@ -392,6 +392,11 @@ fn a_record_is_replaced_atomically_and_never_unlinked_first() {
         b"partial replacement",
     )
     .unwrap();
+    std::fs::set_permissions(
+        dir.path().join(".s.cleanup.json.tmp"),
+        std::fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
     assert_eq!(
         std::fs::read(&record).unwrap(),
         b"one",

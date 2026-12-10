@@ -286,11 +286,13 @@ fn pair(scenario: Scenario, index: usize, candidate_p99: u64) -> PairResult {
         order: Order::BaselineFirst,
         baseline: RunnableSummaryRecord {
             p99_ns: 10_000_000,
+            p99_floor_ns: 10_000_000,
             samples: 2_000,
             over_5ms: 20,
         },
         candidate: RunnableSummaryRecord {
             p99_ns: candidate_p99,
+            p99_floor_ns: candidate_p99,
             samples: 2_000,
             over_5ms: 20,
         },

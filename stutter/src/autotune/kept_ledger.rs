@@ -34,6 +34,12 @@ pub struct KeptLedgerEntry {
     pub mode: Option<DaemonMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub safety_class: Option<SafetyClass>,
+    /// Explicit provenance for tokens issued through the bounded root worker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_managed: Option<bool>,
+    /// Candidate needed to submit the existing Rollback IPC request during recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_plan_json: Option<String>,
     pub kept_unix_nanos: u128,
 }
 
@@ -146,6 +152,8 @@ mod tests {
             },
             mode: None,
             safety_class: None,
+            worker_managed: None,
+            worker_plan_json: None,
             kept_unix_nanos: 1,
         }
     }

@@ -6,9 +6,11 @@ use std::fmt::Write;
 
 use super::report::ResearchReportV1;
 
-/// Statuses that carry a numeric comparison but not real-game qualification.
+/// No arm status currently grants qualification. Any future qualified status must be named here.
+const QUALIFIED_ARM_STATUSES: &[&str] = &[];
+
 fn is_unqualified(status: &str) -> bool {
-    status == "unqualified_provenance" || status == "native_context_consistent_unqualified"
+    !QUALIFIED_ARM_STATUSES.contains(&status)
 }
 
 pub fn render_summary(report: &ResearchReportV1) -> String {
@@ -57,7 +59,10 @@ pub fn render_summary(report: &ResearchReportV1) -> String {
          - Anything absent from the sealed attempts above; missing data is unknown, not zero.\n\
          - Stutter's own decisions and worker transactions are reported separately, not here."
     );
-    if report.arms.iter().any(|arm| is_unqualified(&arm.status)) {
+    if report.arms.iter().any(|arm| {
+        is_unqualified(&arm.status)
+            && (arm.numeric_verdict.is_some() || arm.mean_effect_percent.is_some())
+    }) {
         let _ = writeln!(
             out,
             "\nAt least one comparison lacks independent process, Steam and worker provenance, so \
@@ -79,6 +84,7 @@ mod tests {
             attempts_scheduled: 12,
             attempts_sealed: 12,
             attempts_completed: 11,
+            unqualified_evidence: Vec::new(),
             control: ProtonSource::ValveStable,
             arms: vec![ArmResult {
                 source: ProtonSource::Ge,
@@ -112,5 +118,11 @@ mod tests {
         let text = render_summary(&report("refused_TooFewPairs", false));
         assert!(text.contains("no numeric result"));
         assert!(!text.contains("claimed"));
+    }
+
+    #[test]
+    fn an_unknown_numeric_status_is_caveated_by_default() {
+        let text = render_summary(&report("future_status", true));
+        assert!(text.contains("not a qualified result"));
     }
 }

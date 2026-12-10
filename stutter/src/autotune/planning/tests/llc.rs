@@ -29,7 +29,7 @@ fn v2(domains: &[(u32, &[u32])]) -> TopologyV2 {
 }
 
 #[test]
-fn two_cache_domains_pack_the_game_into_the_render_domain_and_move_the_compositor_out() {
+fn two_cache_domains_pack_the_game_into_the_render_domain_and_preserve_compositor_scope() {
     let topology = fake_topology_4c8t();
     let profile = llc_pack_profile(
         &topology,
@@ -39,9 +39,13 @@ fn two_cache_domains_pack_the_game_into_the_render_domain_and_move_the_composito
     .unwrap();
     assert_eq!(profile.name, LLC_PACK_PROFILE);
     let render = first_rule_for_class(&profile, TaskClass::GameRenderThread);
-    let compositor = first_rule_for_class(&profile, TaskClass::Compositor);
     assert_eq!(affinity(render).to_range_string(), "0-3");
-    assert_eq!(affinity(compositor).to_range_string(), "4-7");
+    assert!(
+        !profile
+            .rules
+            .iter()
+            .any(|rule| rule.match_class.contains(&TaskClass::Compositor))
+    );
 }
 
 #[test]

@@ -15,12 +15,27 @@ impl AutotuneRuntime {
         } else {
             Ok(())
         };
-        let failed = self.release_kept_actions(reason)?;
-        experiment_result?;
+        let kept_result = self.release_kept_actions(reason);
+        let mut errors = Vec::new();
+        if let Err(error) = experiment_result {
+            errors.push(format!("active experiment rollback failed: {error:#}"));
+        }
+        let failed = match kept_result {
+            Ok(failed) => failed,
+            Err(error) => {
+                errors.push(format!("kept action rollback failed: {error:#}"));
+                0
+            }
+        };
+        if failed > 0 {
+            errors.push(format!(
+                "{failed} kept action(s) remain recoverable in the ledger"
+            ));
+        }
         anyhow::ensure!(
-            failed == 0,
-            "{failed} kept action(s) could not be restored on stop; the kept-action ledger retains \
-             their rollback tokens for startup recovery (or `stutter daemon emergency-restore`)"
+            errors.is_empty(),
+            "stop restoration incomplete: {}",
+            errors.join("; ")
         );
 
         Ok(Some(self.daemon_state_snapshot()))

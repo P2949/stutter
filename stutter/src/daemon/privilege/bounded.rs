@@ -95,9 +95,11 @@ pub fn run_privileged_service_worker(
         Some(runtime_dir) => service.with_research_export(runtime_dir, uid),
         None => service,
     };
-    service.recover_issued(&policy)?;
     if recover_only {
-        return Ok(());
+        return service.recover_issued(&policy);
+    }
+    if let Err(error) = service.recover_issued(&policy) {
+        log::error!("privileged_worker_startup_recovery_degraded error={error:#}");
     }
     super::worker::run_worker(socket_path, &service, Some((uid, policy)))
 }
@@ -152,6 +154,16 @@ pub(super) fn validate_request(request: &PrivilegedWorkerRequest) -> anyhow::Res
                 && plan
                     .target_root_starttime_ticks
                     .is_some_and(|ticks| ticks > 0),
+            PrivilegedWorkerError::CandidatePlanMetadataMismatch
+        );
+        anyhow::ensure!(
+            plan.action.targets.iter().all(|target| {
+                target.identity.process_pid.is_some()
+                    && target
+                        .identity
+                        .starttime_ticks
+                        .is_some_and(|ticks| ticks > 0)
+            }),
             PrivilegedWorkerError::CandidatePlanMetadataMismatch
         );
     }

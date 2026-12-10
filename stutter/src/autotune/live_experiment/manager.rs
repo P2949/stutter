@@ -33,6 +33,8 @@ pub struct LiveExperimentManager {
     pub(crate) pending_objective_evidence: Option<ObjectiveEvidence>,
     /// Separate observation records, never read by the mutation/keep state machine.
     pub(super) observation_study: Option<super::observation_study::ObservationStudy>,
+    #[cfg(test)]
+    pub(crate) fail_reverted_persistence_for_tests: bool,
 }
 
 #[doc(hidden)]
@@ -104,6 +106,24 @@ impl LiveExperimentManager {
         observation: &AutotuneObservation,
     ) -> Option<AutotuneDecision> {
         let experiment = self.current.as_ref()?;
+
+        // Safety decisions must run on every observation, including during washout and
+        // measurement. Returning None hands control to the transition policy, which can
+        // invalidate and restore the active candidate immediately.
+        if !observation.target_present
+            || matches!(
+                observation.data_quality,
+                crate::autotune::quality::OnlineDataQuality::Low { .. }
+            )
+            || !observation.system_health.ok_for_apply
+            || crate::autotune::controller::focus_policy_block_reason(
+                observation,
+                &experiment.candidate,
+            )
+            .is_some()
+        {
+            return None;
+        }
 
         if observation.now_unix_nanos < experiment.washout_until_unix_nanos {
             return Some(AutotuneDecision::Noop {

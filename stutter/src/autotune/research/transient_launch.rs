@@ -11,6 +11,26 @@ use super::{
     user_launcher::UserLaunchRequest,
 };
 
+/// A unit just started may not report its invocation id yet (the job is queued, the id all zero, or one query failed).
+const INVOCATION_QUERIES: usize = 10;
+const INVOCATION_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// The started unit's invocation id, asked a bounded number of times: the record is written once, so a transient miss
+/// would otherwise leave the launch unbound for good. Nothing is ever sent again, and an id that never appears (a unit
+/// already collected) leaves the launch unresolved.
+fn observe_invocation(mut query: impl FnMut() -> anyhow::Result<Option<String>>) -> Option<String> {
+    for attempt in 1..=INVOCATION_QUERIES {
+        match query() {
+            Ok(Some(invocation)) => return Some(invocation),
+            Ok(None) | Err(_) if attempt < INVOCATION_QUERIES => {
+                std::thread::sleep(INVOCATION_PAUSE);
+            }
+            Ok(None) | Err(_) => {}
+        }
+    }
+    None
+}
+
 /// What the driver must do next.
 #[derive(Debug, PartialEq, Eq)]
 pub enum LaunchDecision {
@@ -42,7 +62,7 @@ pub fn start_attempt(
     // be mistaken for the request that was sent.
     let invocation = match outcome {
         LaunchOutcome::Running | LaunchOutcome::FinishedAlready => {
-            port.unit_invocation(&unit).ok().flatten()
+            observe_invocation(|| port.unit_invocation(&unit))
         }
         _ => None,
     };
@@ -147,6 +167,27 @@ mod tests {
         std::mem::forget(tmp);
         let sent_when = *seen.borrow();
         (decision, dir, sent_when)
+    }
+
+    #[test]
+    fn a_late_invocation_id_is_still_bound_and_the_wait_is_bounded() {
+        let mut replies = VecDeque::from([
+            Err(anyhow::anyhow!("bus busy")),
+            Ok(None),
+            Ok(Some("feedface".to_owned())),
+        ]);
+        let observed = observe_invocation(|| replies.pop_front().unwrap_or(Ok(None)));
+        assert_eq!(observed.as_deref(), Some("feedface"));
+
+        let mut asked = 0;
+        assert_eq!(
+            observe_invocation(|| {
+                asked += 1;
+                Ok(None)
+            }),
+            None
+        );
+        assert_eq!(asked, INVOCATION_QUERIES);
     }
 
     #[test]

@@ -314,6 +314,30 @@ fn a_crash_before_the_edit_or_after_the_restore_is_recovered_without_harm() {
 }
 
 #[test]
+fn settings_recovery_removes_only_a_private_expected_replacement_temp() {
+    let f = fixture();
+    let file = open(&f);
+    let temporary = f.path.with_extension("stutter-tmp");
+    std::fs::write(&temporary, b"partial settings").unwrap();
+    std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let applied = apply(&file, &ray_tracing_off(), false).unwrap();
+    assert!(!temporary.exists());
+    restore(&file, &applied).unwrap();
+
+    let target = f.path.with_file_name("outside-settings");
+    std::fs::write(&target, b"must remain").unwrap();
+    std::os::unix::fs::symlink(&target, &temporary).unwrap();
+    assert!(apply(&file, &ray_tracing_off(), false).is_err());
+    assert!(
+        std::fs::symlink_metadata(&temporary)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(std::fs::read(&target).unwrap(), b"must remain");
+}
+
+#[test]
 fn an_unrecovered_snapshot_blocks_a_new_application_and_an_unsafe_snapshot_is_refused() {
     let f = fixture();
     let file = open(&f);

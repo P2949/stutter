@@ -3,7 +3,10 @@ use std::fs;
 use super::{Scratch, authorization, envelope};
 use crate::{
     model::{ErrorCode, LiveSuite, Request},
-    process::{plan_live_suite, plan_scheduler_burst, stutter_path, verify_pinned, xtask_path},
+    process::{
+        plan_live_suite, plan_scheduler_burst, rewrite_privileged_plan, stutter_path,
+        verify_pinned, xtask_path,
+    },
 };
 
 fn suite(suite: LiveSuite, seconds: Option<u64>, rounds: Option<u32>) -> Request {
@@ -51,6 +54,60 @@ fn paths_derive_from_the_authorization_never_from_the_request() {
     assert_eq!(
         stutter_path(&auth),
         std::path::Path::new("/work/stutter/target/debug/stutter")
+    );
+}
+
+#[test]
+fn root_execution_rewrites_program_and_embedded_binary_paths_to_campaign_snapshots() {
+    let auth = authorization("/work/stutter");
+    let plan = plan_live_suite(
+        &auth,
+        &envelope(
+            "live-observation",
+            suite(LiveSuite::Observation, Some(20), None),
+        ),
+    )
+    .unwrap();
+
+    let rewritten = rewrite_privileged_plan(&auth, &plan).unwrap();
+
+    assert_eq!(
+        rewritten.program,
+        std::path::Path::new("/var/lib/stutter/service-bin-1000/core-abc1234-1/xtask")
+    );
+    let stutter_arg = rewritten
+        .args
+        .windows(2)
+        .find(|pair| pair[0] == "--stutter-bin")
+        .unwrap();
+    assert_eq!(
+        stutter_arg[1],
+        "/var/lib/stutter/service-bin-1000/core-abc1234-1/stutter"
+    );
+    assert!(
+        !rewritten
+            .args
+            .iter()
+            .any(|arg| arg.starts_with("/work/stutter/target/debug/"))
+    );
+
+    let mut mutation_auth = authorization("/work/stutter");
+    mutation_auth.controller = crate::model::ControllerKind::MutationGraduation;
+    mutation_auth.campaign_id = "mut-cpu-affinity-profile-abc1234-1".to_owned();
+    let mutation_plan = plan_live_suite(
+        &mutation_auth,
+        &envelope(
+            "mutation-observation",
+            suite(LiveSuite::Observation, Some(20), None),
+        ),
+    )
+    .unwrap();
+    let mutation_rewritten = rewrite_privileged_plan(&mutation_auth, &mutation_plan).unwrap();
+    assert_eq!(
+        mutation_rewritten.program,
+        std::path::Path::new(
+            "/var/lib/stutter/service-bin-1000/mut-cpu-affinity-profile-abc1234-1/xtask"
+        )
     );
 }
 

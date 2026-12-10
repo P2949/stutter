@@ -68,16 +68,21 @@ impl AutotuneObservationBuilder {
         let primary_situation = focus
             .map(|focus| focus.situation)
             .unwrap_or(SituationKind::Unknown);
-        let system_health = crate::daemon::health::evaluate_system_health(
-            crate::daemon::health::SystemHealthInputs {
-                ebpf_dropped_events: window_drops,
-                ..crate::daemon::health::SystemHealthInputs::default()
+        let health_thresholds = crate::daemon::health::SystemHealthThresholds {
+            max_ebpf_dropped_events: input.online_data_quality_policy.max_drop_counter_total,
+            ..crate::daemon::health::SystemHealthThresholds::default()
+        };
+        let health_monitor = crate::daemon::health::SystemHealthMonitor::new(
+            crate::daemon::health::SystemHealthProbeRoot {
+                proc_root: input.proc_root.to_path_buf(),
+                sys_root: input.sys_root.to_path_buf(),
+                disk_path: Path::new("/").to_path_buf(),
             },
-            &crate::daemon::health::SystemHealthThresholds {
-                max_ebpf_dropped_events: input.online_data_quality_policy.max_drop_counter_total,
-                ..crate::daemon::health::SystemHealthThresholds::default()
-            },
+            health_thresholds,
         );
+        let mut health_inputs = health_monitor.probe_inputs();
+        health_inputs.ebpf_dropped_events = window_drops;
+        let system_health = health_monitor.evaluate(health_inputs);
         let active_tasks =
             active_task_snapshots_from_active_tasks(input.proc_root, input.active_tasks);
         let protected_tasks = protected_tasks_from_active_tasks(input.active_tasks);

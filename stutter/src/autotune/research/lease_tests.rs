@@ -77,6 +77,24 @@ fn one_lease_persists_only_ordered_transitions_and_recovers_a_boundary() {
 }
 
 #[test]
+fn recovery_removes_only_a_valid_no_effect_lease_event_temporary() {
+    let (dir, intent, facts) = setup();
+    let mut lease = CampaignLease::create(fd(&dir), intent, facts.clone(), 11, 123, 456).unwrap();
+    lease.advance(ResearchPhase::Preflight, 11).unwrap();
+    lease.advance(ResearchPhase::Prepared, 11).unwrap();
+    lease.advance(ResearchPhase::AwaitSafeWindow, 12).unwrap();
+    drop(lease);
+    std::fs::rename(
+        dir.path().join("event-0003.json"),
+        dir.path().join("event-0003.json.tmp"),
+    )
+    .unwrap();
+    let recovered = CampaignLease::recover(fd(&dir), &facts, 13).unwrap();
+    assert_eq!(recovered.phase(), ResearchPhase::Prepared);
+    assert!(!dir.path().join("event-0003.json.tmp").exists());
+}
+
+#[test]
 fn a_recovered_campaign_refuses_a_changed_frozen_fault_schedule() {
     let (dir, intent, facts) = setup();
     drop(CampaignLease::create(fd(&dir), intent, facts.clone(), 11, 123, 456).unwrap());

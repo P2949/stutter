@@ -1,7 +1,10 @@
 use std::{
     fs,
-    os::unix::net::UnixStream,
-    sync::{Arc, Mutex},
+    os::unix::{fs::PermissionsExt, net::UnixStream},
+    sync::{
+        Arc, Barrier, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
@@ -15,7 +18,7 @@ use crate::{
     model::{Authorization, Envelope, ErrorCode, Request, ResponseStatus},
     process::ActionExecutor,
     protocol::{read_frame, write_frame},
-    server::Server,
+    server::{RebootTestGate, Server},
     state::StateDir,
 };
 
@@ -47,15 +50,30 @@ struct FakeBoot {
     calls: Arc<Calls>,
     state_dir: std::path::PathBuf,
     fail_reboot: bool,
+    fail_restore: bool,
+    one_shot: Mutex<Option<String>>,
 }
 
 impl BootControl for FakeBoot {
     fn set_next_boot(&self, entry: &str) -> Result<(), String> {
+        let state = fs::read_to_string(self.state_dir.join("boot-state.json")).unwrap();
+        assert!(
+            state.contains(&format!("\"pending_boot_entry\": \"{entry}\"")),
+            "{state}"
+        );
         self.calls.0.lock().unwrap().push(format!("next:{entry}"));
+        *self.one_shot.lock().unwrap() = Some(entry.to_owned());
         Ok(())
+    }
+    fn oneshot_entry(&self) -> Result<Option<String>, String> {
+        Ok(self.one_shot.lock().unwrap().clone())
     }
     fn restore_default(&self) -> Result<(), String> {
         self.calls.0.lock().unwrap().push("restore".to_owned());
+        if self.fail_restore {
+            return Err("clear refused".to_owned());
+        }
+        *self.one_shot.lock().unwrap() = None;
         Ok(())
     }
     fn reboot(&self) -> Result<(), String> {
@@ -83,6 +101,8 @@ fn server(scratch: &Scratch, fail_reboot: bool) -> (Server, Arc<Calls>) {
             calls: calls.clone(),
             state_dir,
             fail_reboot,
+            fail_restore: false,
+            one_shot: Mutex::new(None),
         }),
     );
     (server, calls)
@@ -95,10 +115,11 @@ fn rejected_with(server: &Server, uid: u32, task: &str, body: Request) -> ErrorC
 }
 
 #[test]
-fn authorized_requests_run_and_every_outcome_is_receipted() {
+fn authorized_requests_are_receipted_and_unauthorized_peers_cannot_overwrite_them() {
     let scratch = Scratch::new("server-ok");
     let (server, calls) = server(&scratch, false);
-    let ok = server.handle(peer(me()), envelope("live-observation", observation()));
+    let request = envelope("live-observation", observation());
+    let ok = server.handle(peer(me()), request.clone());
     assert_eq!(ok.status, ResponseStatus::Ok);
     assert_eq!(
         calls.0.lock().unwrap().as_slice(),
@@ -106,14 +127,341 @@ fn authorized_requests_run_and_every_outcome_is_receipted() {
     );
     let receipt = ok.receipt.expect("receipt id");
     assert!(server.state.receipts().join(&receipt).is_file());
-    let denied = server.handle(peer(me() + 1), envelope("live-observation", observation()));
+    let original = fs::read(server.state.receipts().join(&receipt)).unwrap();
+    let replay = server.handle(peer(me()), request.clone());
+    assert_eq!(replay.status, ResponseStatus::Ok);
+    assert_eq!(replay.receipt.as_deref(), Some(receipt.as_str()));
+    assert_eq!(calls.0.lock().unwrap().len(), 1, "settled replay ran twice");
+    let denied = server.handle(peer(me() + 1), request.clone());
     assert_eq!(denied.status, ResponseStatus::Rejected);
-    assert!(denied.receipt.is_some(), "rejections are receipted too");
+    assert!(
+        denied.receipt.is_none(),
+        "unauthorized peers are not receipted"
+    );
+    assert_eq!(
+        fs::read(server.state.receipts().join(&receipt)).unwrap(),
+        original
+    );
+    let mut conflicting = envelope(
+        "overhead-controlled",
+        Request::ExecuteLiveSuite {
+            suite: crate::model::LiveSuite::Overhead,
+            attempt: 1,
+            seconds: Some(20),
+            rounds: None,
+            benefit: None,
+            mutation: None,
+        },
+    );
+    conflicting.request_id = request.request_id.clone();
+    let conflict = server.handle(peer(me()), conflicting);
+    assert_eq!(conflict.status, ResponseStatus::Rejected);
+    assert_eq!(calls.0.lock().unwrap().len(), 1, "conflicting replay ran");
     assert_eq!(
         calls.0.lock().unwrap().len(),
         1,
         "a rejected request executes nothing"
     );
+}
+
+struct DuplicateBarrierExecutor {
+    started: Arc<Barrier>,
+    release: Arc<Barrier>,
+    calls: Arc<AtomicUsize>,
+}
+
+impl ActionExecutor for DuplicateBarrierExecutor {
+    fn live_suite(
+        &self,
+        _authorization: &Authorization,
+        _envelope: &Envelope,
+    ) -> Result<Value, Denial> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.started.wait();
+        self.release.wait();
+        Ok(json!({"exit_code": 0}))
+    }
+
+    fn scheduler_burst(
+        &self,
+        _authorization: &Authorization,
+        _envelope: &Envelope,
+    ) -> Result<Value, Denial> {
+        Ok(json!({"completed": true}))
+    }
+}
+
+#[test]
+fn concurrent_duplicate_request_cannot_dispatch_effect_twice() {
+    let scratch = Scratch::new("server-concurrent-duplicate");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let started = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    let state_dir = scratch.path().join("state");
+    fs::create_dir_all(&state_dir).unwrap();
+    let server = Arc::new(Server::new(
+        authorization("/repo"),
+        StateDir(state_dir.clone()),
+        Arc::new(DuplicateBarrierExecutor {
+            started: started.clone(),
+            release: release.clone(),
+            calls: calls.clone(),
+        }),
+        Arc::new(FakeBoot {
+            calls: Arc::new(Calls::default()),
+            state_dir,
+            fail_reboot: false,
+            fail_restore: false,
+            one_shot: Mutex::new(None),
+        }),
+    ));
+    let request = envelope("live-observation", observation());
+    let first_server = server.clone();
+    let first_request = request.clone();
+    let first = std::thread::spawn(move || first_server.handle(peer(me()), first_request));
+    started.wait();
+
+    let duplicate = server.handle(peer(me()), request.clone());
+
+    assert_eq!(duplicate.status, ResponseStatus::Rejected);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    release.wait();
+    assert_eq!(first.join().unwrap().status, ResponseStatus::Ok);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let replay = server.handle(peer(me()), request);
+    assert_eq!(replay.status, ResponseStatus::Ok);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+struct ReceiptFailureExecutor {
+    calls: AtomicUsize,
+    receipts: std::path::PathBuf,
+}
+
+impl ActionExecutor for ReceiptFailureExecutor {
+    fn live_suite(
+        &self,
+        _authorization: &Authorization,
+        _envelope: &Envelope,
+    ) -> Result<Value, Denial> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        fs::set_permissions(&self.receipts, fs::Permissions::from_mode(0o500)).unwrap();
+        Ok(json!({"exit_code": 0}))
+    }
+
+    fn scheduler_burst(
+        &self,
+        _authorization: &Authorization,
+        _envelope: &Envelope,
+    ) -> Result<Value, Denial> {
+        Ok(json!({"completed": true}))
+    }
+}
+
+#[test]
+fn effect_without_receipt_leaves_unresolved_intent_and_replay_does_not_repeat() {
+    let scratch = Scratch::new("server-effect-before-receipt");
+    let state_dir = scratch.path().join("state");
+    fs::create_dir_all(&state_dir).unwrap();
+    let receipts = state_dir.join("privileged-receipts");
+    let calls = Arc::new(ReceiptFailureExecutor {
+        calls: AtomicUsize::new(0),
+        receipts: receipts.clone(),
+    });
+    let server = Server::new(
+        authorization("/repo"),
+        StateDir(state_dir.clone()),
+        calls.clone(),
+        Arc::new(FakeBoot {
+            calls: Arc::new(Calls::default()),
+            state_dir,
+            fail_reboot: false,
+            fail_restore: false,
+            one_shot: Mutex::new(None),
+        }),
+    );
+    let request = envelope("live-observation", observation());
+
+    let first = server.handle(peer(me()), request.clone());
+
+    assert_eq!(first.status, ResponseStatus::Ok);
+    assert!(first.receipt.is_none(), "receipt persistence should fail");
+    assert_eq!(calls.calls.load(Ordering::SeqCst), 1);
+    fs::set_permissions(&receipts, fs::Permissions::from_mode(0o700)).unwrap();
+    let replay = server.handle(peer(me()), request);
+    assert_eq!(replay.status, ResponseStatus::Rejected);
+    assert_eq!(calls.calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn unresolved_reserved_request_is_refused_without_reexecution() {
+    let scratch = Scratch::new("server-unresolved");
+    let (server, calls) = server(&scratch, false);
+    let request = envelope("live-observation", observation());
+    let digest = stutter_core::hash::sha256_hex(&serde_json::to_vec(&request).unwrap());
+    assert!(matches!(
+        server
+            .state
+            .reserve_request("core-abc1234-1", &request.request_id, &digest)
+            .unwrap(),
+        crate::state::RequestReservation::New
+    ));
+
+    let response = server.handle(peer(me()), request);
+
+    assert_eq!(response.status, ResponseStatus::Rejected);
+    assert_eq!(calls.0.lock().unwrap().len(), 0);
+}
+
+struct CancellableExecutor {
+    started: Arc<Barrier>,
+    cancelled: Arc<AtomicBool>,
+}
+
+struct CancelSignalExecutor(std::sync::mpsc::Sender<()>);
+
+impl ActionExecutor for CancelSignalExecutor {
+    fn request_cancel(&self) {
+        let _ = self.0.send(());
+    }
+
+    fn live_suite(&self, _auth: &Authorization, _envelope: &Envelope) -> Result<Value, Denial> {
+        Err((
+            ErrorCode::ExecutionFailed,
+            "unused test executor".to_owned(),
+        ))
+    }
+
+    fn scheduler_burst(
+        &self,
+        _auth: &Authorization,
+        _envelope: &Envelope,
+    ) -> Result<Value, Denial> {
+        Err((
+            ErrorCode::ExecutionFailed,
+            "unused test executor".to_owned(),
+        ))
+    }
+}
+
+impl ActionExecutor for CancellableExecutor {
+    fn request_cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+    }
+
+    fn live_suite(&self, _auth: &Authorization, _envelope: &Envelope) -> Result<Value, Denial> {
+        self.started.wait();
+        while !self.cancelled.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Err((
+            ErrorCode::ExecutionFailed,
+            "cancelled by request".to_owned(),
+        ))
+    }
+
+    fn scheduler_burst(
+        &self,
+        _auth: &Authorization,
+        _envelope: &Envelope,
+    ) -> Result<Value, Denial> {
+        unreachable!("not granted in this cancellation fixture")
+    }
+}
+
+#[test]
+fn cancellation_stops_active_contained_work_and_persists_sticky_state() {
+    let scratch = Scratch::new("server-cancel-active");
+    let state_dir = scratch.path().join("state");
+    fs::create_dir_all(&state_dir).unwrap();
+    let started = Arc::new(Barrier::new(2));
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let executor = Arc::new(CancellableExecutor {
+        started: started.clone(),
+        cancelled: cancelled.clone(),
+    });
+    let server = Arc::new(Server::new(
+        authorization("/repo"),
+        StateDir(state_dir.clone()),
+        executor,
+        Arc::new(FakeBoot {
+            calls: Arc::new(Calls::default()),
+            state_dir,
+            fail_reboot: false,
+            fail_restore: false,
+            one_shot: Mutex::new(None),
+        }),
+    ));
+    let action_server = server.clone();
+    let action = std::thread::spawn(move || {
+        action_server.handle(peer(me()), envelope("live-observation", observation()))
+    });
+    started.wait();
+
+    let response = server.handle(
+        peer(me()),
+        envelope("kernel-matrix", Request::CancelCampaign),
+    );
+
+    assert_eq!(response.status, ResponseStatus::Ok, "{response:?}");
+    assert_eq!(action.join().unwrap().status, ResponseStatus::Failed);
+    assert!(server.state.load("core-abc1234-1").unwrap().cancelled);
+    assert!(cancelled.load(Ordering::SeqCst));
+}
+
+#[test]
+fn cancellation_after_reboot_admission_prevents_the_external_reboot() {
+    let scratch = Scratch::new("server-cancel-admitted-reboot");
+    let state_dir = scratch.path().join("state");
+    fs::create_dir_all(&state_dir).unwrap();
+    let calls = Arc::new(Calls::default());
+    let (cancel_tx, cancel_rx) = std::sync::mpsc::channel();
+    let server = Arc::new(Server::new(
+        authorization("/repo"),
+        StateDir(state_dir.clone()),
+        Arc::new(CancelSignalExecutor(cancel_tx)),
+        Arc::new(FakeBoot {
+            calls: calls.clone(),
+            state_dir,
+            fail_reboot: false,
+            fail_restore: false,
+            one_shot: Mutex::new(None),
+        }),
+    ));
+    let gate = Arc::new(RebootTestGate {
+        entered: std::sync::Barrier::new(2),
+        release: std::sync::Barrier::new(2),
+    });
+    server.set_before_reboot_gate(gate.clone());
+
+    let reboot_server = server.clone();
+    let reboot = std::thread::spawn(move || {
+        reboot_server.handle(peer(me()), envelope("kernel-matrix", Request::Reboot))
+    });
+    gate.entered.wait();
+
+    let cancel_server = server.clone();
+    let cancel = std::thread::spawn(move || {
+        cancel_server.handle(
+            peer(me()),
+            envelope("kernel-matrix", Request::CancelCampaign),
+        )
+    });
+    cancel_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("cancellation is signalled before it waits on the admitted reboot");
+    gate.release.wait();
+
+    assert_eq!(
+        reboot.join().unwrap().error.unwrap().code,
+        ErrorCode::Cancelled
+    );
+    assert_eq!(cancel.join().unwrap().status, ResponseStatus::Ok);
+    let state = server.state.load("core-abc1234-1").unwrap();
+    assert!(state.cancelled);
+    assert!(!state.resume_pending);
+    assert_eq!(state.reboots_used, 0);
+    assert!(!calls.0.lock().unwrap().iter().any(|call| call == "reboot"));
 }
 
 #[test]
@@ -159,13 +507,14 @@ fn the_reboot_budget_is_enforced_and_state_is_durable_before_each_reboot() {
 }
 
 #[test]
-fn a_failed_reboot_rolls_the_budget_back() {
+fn an_ambiguous_failed_reboot_keeps_the_budget_reserved_for_recovery() {
     let scratch = Scratch::new("server-reboot-fail");
     let (server, _) = server(&scratch, true);
     let response = server.handle(peer(me()), envelope("kernel-matrix", Request::Reboot));
     assert_eq!(response.status, ResponseStatus::Failed);
+    assert!(response.error.unwrap().message.contains("ambiguous"));
     let state = server.state.load("core-abc1234-1").unwrap();
-    assert_eq!((state.reboots_used, state.resume_pending), (0, false));
+    assert_eq!((state.reboots_used, state.resume_pending), (1, true));
 }
 
 #[test]

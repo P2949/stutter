@@ -102,6 +102,17 @@ fn qualification_scope(studies: &[Disposition]) -> &'static str {
     }
 }
 
+/// The terminal code of a completed campaign is its qualification scope: one that excluded an optional feature or
+/// abstained never reads end to end, and a scope that is not one of these never reads as any of them.
+pub(crate) fn completed_code(scope: &str) -> &'static str {
+    match scope {
+        "QualifiedEndToEnd" => "QualifiedEndToEnd",
+        "QualifiedWithExcludedOptionalFeatures" => "QualifiedWithExcludedOptionalFeatures",
+        "QualifiedWithJustifiedAbstention" => "QualifiedWithJustifiedAbstention",
+        _ => "QualifiedScopeUnrecorded",
+    }
+}
+
 pub fn judge(inputs: &VerdictInputs<'_>) -> Verdict {
     judge_inner(inputs, false)
 }

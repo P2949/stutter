@@ -41,9 +41,14 @@ fn the_replayed_action_evidence_needs_a_valid_receipt_on_every_treated_attempt_o
         .collect();
     let state = |pid: u32, ticks: u64| {
         serde_json::json!({
+            "root_pid": pid,
             "cgroup": "0::/app.slice", "cpus_allowed": "0-15",
             "tasks": { pid.to_string(): "0-15" }, "identity": [ticks, uid],
+            "processes": { pid.to_string(): { "parent_pid": 1, "start_ticks": ticks, "uid": uid, "cgroup": "0::/app.slice" } },
         })
+    };
+    let applied_state = |pid: u32, ticks: u64| {
+        crate::autotune::research::evidence_producers::kernel_state_applied_json(pid, ticks, uid)
     };
     let receipt = |slot: u32| {
         let (pid, ticks) = (5000 + slot, 100 + u64::from(slot));
@@ -68,7 +73,7 @@ fn the_replayed_action_evidence_needs_a_valid_receipt_on_every_treated_attempt_o
             "settled_unix": settled_unix, "peak_tokens": 1,
             "applied_clock": applied_clock, "settled_clock": settled_clock,
             "measure_from_clock": measure_from_clock, "measure_until_clock": measure_until_clock,
-            "original": state(pid, ticks), "restored": state(pid, ticks),
+            "original": state(pid, ticks), "applied": applied_state(pid, ticks), "restored": state(pid, ticks),
             "controller_ended": "reverted",
             "controller_evidence": crate::autotune::research::evidence_producers::controller_evidence((4_000_000, 8_000_000)),
         })

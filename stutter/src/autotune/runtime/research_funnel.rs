@@ -234,7 +234,7 @@ pub(in crate::autotune::runtime) fn build(
         ActionGate::unarmed(worker_tokens(worker_socket))
             // A restoration is also compared with the target's own kernel state, read from /proc.
             .with_state_probe(Box::new(
-                crate::autotune::research::action_gate::procfs_state,
+                crate::autotune::research::action_gate::procfs_state_with_known_processes,
             )),
     ));
     let telemetry: SharedTelemetry = Default::default();

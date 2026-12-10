@@ -14,8 +14,9 @@ mod evidence;
 pub use descriptor::{ObjectiveDescriptor, ObjectiveFallbackPolicy, ObjectiveMaturity};
 pub use evidence::ObjectiveEvidence;
 pub use game_runnable_latency::{
-    DEFAULT_MAX_REGRESSION_PERCENT, DEFAULT_MIN_IMPROVEMENT_PERCENT, MINIMUM_RUNNABLE_SAMPLES,
-    RunnableSummary, RunnableThresholds, WITHIN_THRESHOLDS, decide_runnable,
+    BELOW_RESOLUTION, DEFAULT_MAX_REGRESSION_PERCENT, DEFAULT_MIN_IMPROVEMENT_PERCENT,
+    MINIMUM_RUNNABLE_SAMPLES, RunnableSummary, RunnableThresholds, WITHIN_THRESHOLDS,
+    decide_runnable,
 };
 pub use runnable_signal::runnable_signals_for_target;
 
@@ -185,6 +186,9 @@ pub struct ObjectiveSignals {
     pub runnable_latency_p95_ns: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runnable_latency_p99_ns: Option<u64>,
+    /// The lower bound of the 99th percentile. A record without it predates bounded percentiles and is not comparable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runnable_latency_p99_floor_ns: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runnable_latency_p999_ns: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

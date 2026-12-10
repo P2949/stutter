@@ -2,19 +2,9 @@
 //! the memory and thermal session guards, and an owner that newly claims the experiment's domain.
 use super::AutotuneRuntime;
 
-/// How long an owner probe stays valid before `/proc` is scanned again.
-const OWNER_PROBE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
-
 impl AutotuneRuntime {
-    /// The other tuning owners on the host, probed at most once per `OWNER_PROBE_TTL`.
+    /// The other tuning owners on the host, refreshed for every action-boundary observation.
     pub(super) fn current_external_owners(&self) -> Option<crate::integrations::OwnerReport> {
-        let mut cache = self.owner_cache.lock().ok()?;
-        let now = std::time::Instant::now();
-        if let Some((at, report)) = cache.as_ref()
-            && now.duration_since(*at) < OWNER_PROBE_TTL
-        {
-            return Some(report.clone());
-        }
         let mut report =
             crate::integrations::probe(std::path::Path::new("/proc"), std::path::Path::new("/sys"));
         // GameMode only acts for registered clients: its own interface can say it serves nobody.
@@ -38,7 +28,6 @@ impl AutotuneRuntime {
             &mut report,
             &crate::integrations::units::read_system_unit_states(),
         );
-        *cache = Some((now, report.clone()));
         Some(report)
     }
 }
@@ -56,13 +45,12 @@ impl AutotuneRuntime {
         else {
             return Ok(false);
         };
-        if !self.has_active_experiment() {
-            return Ok(false);
+        if self.has_active_experiment() {
+            self.rollback_live_experiment(
+                crate::audit::unix_nanos_now(),
+                &format!("session guard fired: {event}"),
+            )?;
         }
-        self.rollback_live_experiment(
-            crate::audit::unix_nanos_now(),
-            &format!("session guard fired: {event}"),
-        )?;
         Ok(true)
     }
 }
@@ -75,6 +63,13 @@ impl AutotuneRuntime {
         report: Option<&crate::integrations::OwnerReport>,
     ) -> anyhow::Result<bool> {
         let Some(report) = report else {
+            if self.has_active_experiment() {
+                self.rollback_live_experiment(
+                    crate::audit::unix_nanos_now(),
+                    "external owner state is unknown; restoring active experiment",
+                )?;
+                return Ok(true);
+            }
             return Ok(false);
         };
         let previous = std::mem::replace(
@@ -88,7 +83,9 @@ impl AutotuneRuntime {
         else {
             return Ok(false);
         };
-        if !crate::integrations::owner_appeared_for(&previous, report, operation) {
+        if crate::integrations::owner_denial(Some(report), operation).is_none()
+            && !crate::integrations::owner_appeared_for(&previous, report, operation)
+        {
             return Ok(false);
         }
         self.rollback_live_experiment(

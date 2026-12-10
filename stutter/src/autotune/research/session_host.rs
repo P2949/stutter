@@ -53,6 +53,12 @@ pub fn compat_root(study_dir: &Path) -> PathBuf {
     study_dir.join("compatdata")
 }
 
+/// The arm's settings file as the directory it is confined to and its path below that directory.
+fn arm_settings(study_dir: &Path, arm: ProtonSource) -> (PathBuf, String) {
+    let (compat, _, _) = arm_prefix_paths(study_dir, arm);
+    (compat, format!("{PREFIX_USER}/{USER_SETTINGS}"))
+}
+
 /// The directories one arm's own prefix places the game's native files in. Steam's data path for the
 /// arm is `compatdata/<arm>` (the dispatcher substitutes it), and Proton creates its prefix directly
 /// below it, so the profile is `compatdata/<arm>/pfx/…` with no application-id directory. Arms never
@@ -78,6 +84,23 @@ fn prepare_arm_dir(dir: &Path) -> anyhow::Result<()> {
     }
 }
 
+/// The authentication observation and settlement use: this boot's user manager and the active graphical session, never a
+/// running Steam client or an eligible tool. Steam restarting, signing out or updating must not leave a started attempt
+/// unobservable; only the launch send authenticates through `manager_authenticator`.
+fn observation_authenticator(
+    intent: &ResearchIntentV1,
+) -> impl FnMut() -> anyhow::Result<VerifiedUserManager> + use<> {
+    let intent = intent.clone();
+    move || {
+        let mut present = intent.clone();
+        present.boot_id = crate::telemetry::identity::read_boot_id()?;
+        present.session_id = super::host::active_wayland_session(crate::syscall::geteuid())?;
+        let session = VerifiedSessionEnvironment::inspect_present(&present)?;
+        VerifiedUserManager::inspect(&session, &present)
+    }
+}
+
+/// The launch authentication: the frozen Steam client, tools and session, freshly re-attested.
 fn manager_authenticator(
     intent: &ResearchIntentV1,
     steamapps: &Path,
@@ -95,12 +118,8 @@ type UnitInvocationFn = Box<dyn FnMut(&str) -> anyhow::Result<Option<String>> + 
 
 /// The unit-state and invocation-id observations, both through one re-authenticating manager
 /// connection so they always describe the same unit.
-fn unit_witnesses(
-    intent: &ResearchIntentV1,
-    steamapps: &Path,
-    manifest: &Path,
-) -> (UnitStateFn, UnitInvocationFn) {
-    unit_witnesses_with(manager_authenticator(intent, steamapps, manifest))
+fn unit_witnesses(intent: &ResearchIntentV1) -> (UnitStateFn, UnitInvocationFn) {
+    unit_witnesses_with(observation_authenticator(intent))
 }
 
 fn unit_witnesses_with(
@@ -140,7 +159,7 @@ fn game_facts_factory(
     app_id: u32,
     build_id: u64,
     executable: PathBuf,
-    settings_for: impl Fn(ProtonSource) -> PathBuf + Clone + Send + 'static,
+    settings_for: impl Fn(ProtonSource) -> (PathBuf, String) + Clone + Send + 'static,
 ) -> impl Fn() -> Box<dyn GameFacts + Send> + Send + 'static {
     move || {
         let settings_for = settings_for.clone();
@@ -151,8 +170,9 @@ fn game_facts_factory(
             build_id,
             executable.clone(),
             Box::new(move |arm| {
-                let bytes = std::fs::read(settings_for(arm))?;
-                anyhow::ensure!(bytes.len() <= 4 * 1024 * 1024, "settings file is too large");
+                let (compat, relative) = settings_for(arm);
+                let bytes =
+                    super::confined_read::read_regular(&compat, &relative, 4 * 1024 * 1024)?;
                 Ok(stutter_core::hash::sha256_hex(&bytes))
             }),
             Box::new(|| Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos())),
@@ -187,7 +207,7 @@ pub fn build_recovery_witnesses(
     sources: &SessionHostSources,
     intent: &ResearchIntentV1,
 ) -> anyhow::Result<RecoveryWitnesses> {
-    recovery_witnesses_for(sources, intent, None)
+    recovery_witnesses_for(sources, intent, false)
 }
 
 /// The witnesses for a campaign an earlier boot left in flight (Audit 30 section 1). What the old boot recorded is read from its
@@ -198,19 +218,15 @@ pub fn build_historical_witnesses(
     sources: &SessionHostSources,
     intent: &ResearchIntentV1,
 ) -> anyhow::Result<RecoveryWitnesses> {
-    let uid = crate::syscall::geteuid();
-    let mut present = intent.clone();
-    present.boot_id = crate::telemetry::identity::read_boot_id()?;
-    present.session_id = super::host::active_wayland_session(uid)?;
-    recovery_witnesses_for(sources, intent, Some(&present))
+    recovery_witnesses_for(sources, intent, true)
 }
 
-/// `present` selects the historical variant: the user manager is authenticated against the present boot and session and the
-/// process-tree check compares nothing with the old boot's identities.
+/// The user manager is always asked as it is now (`observation_authenticator`). `historical`: the process-tree check
+/// compares nothing with the old boot's identities.
 fn recovery_witnesses_for(
     sources: &SessionHostSources,
     intent: &ResearchIntentV1,
-    present: Option<&ResearchIntentV1>,
+    historical: bool,
 ) -> anyhow::Result<RecoveryWitnesses> {
     use super::settlement::ProductionSettlementVerifier;
     let uid = crate::syscall::geteuid();
@@ -221,20 +237,10 @@ fn recovery_witnesses_for(
         intent.app_id,
         intent.build_id,
         executable,
-        move |arm| arm_prefix_paths(&study_dir, arm).2,
+        move |arm| arm_settings(&study_dir, arm),
     );
     let mut tree_facts = facts();
-    let (unit_state, unit_invocation) = match present {
-        None => unit_witnesses(intent, &sources.steamapps, &sources.proton_manifest),
-        Some(present) => {
-            let present = present.clone();
-            unit_witnesses_with(move || {
-                let session = VerifiedSessionEnvironment::inspect_present(&present)?;
-                VerifiedUserManager::inspect(&session, &present)
-            })
-        }
-    };
-    let historical = present.is_some();
+    let (unit_state, unit_invocation) = unit_witnesses(intent);
     let (old_boot, export_path) = (
         intent.boot_id.clone(),
         super::evidence_archive::worker_export_path(sources.worker_socket.as_deref()),
@@ -349,7 +355,7 @@ pub fn build_session_host(
         intent.app_id,
         intent.build_id,
         executable,
-        move |arm| arm_prefix_paths(&settings_dir, arm).2,
+        move |arm| arm_settings(&settings_dir, arm),
     );
     let results_dir = sources.study_dir.clone();
     let results_for: super::native_probe::ResultsFor =
@@ -360,8 +366,7 @@ pub fn build_session_host(
         &sources.steamapps,
         &sources.proton_manifest,
     ));
-    let (unit_state, unit_invocation) =
-        unit_witnesses(intent, &sources.steamapps, &sources.proton_manifest);
+    let (unit_state, unit_invocation) = unit_witnesses(intent);
     let (steamapps, manifest) = (sources.steamapps.clone(), sources.proton_manifest.clone());
     let (token_socket, restored_socket) =
         (sources.worker_socket.clone(), sources.worker_socket.clone());
@@ -445,8 +450,8 @@ mod tests {
         // The real consumer accepts it: with no game running the observer reports absence rather
         // than failing on the path, which is what the former relative path caused.
         let facts = game_facts_factory(uid, 1_091_500, 42, executable, {
-            let settings = root.path().join("s.json");
-            move |_| settings.clone()
+            let compat = root.path().to_owned();
+            move |_| (compat.clone(), "s.json".to_owned())
         });
         assert!(facts().sight().is_ok());
         let relative = game_facts_factory(
@@ -455,8 +460,8 @@ mod tests {
             42,
             PathBuf::from("Cyberpunk 2077").join(GAME_EXECUTABLE),
             {
-                let settings = root.path().join("s.json");
-                move |_| settings.clone()
+                let compat = root.path().to_owned();
+                move |_| (compat.clone(), "s.json".to_owned())
             },
         );
         assert!(relative().sight().is_err());

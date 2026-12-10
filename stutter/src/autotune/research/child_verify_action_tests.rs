@@ -55,12 +55,16 @@ fn receipt(slot: u32) -> serde_json::Value {
     let pid = 100 + slot;
     let start = 5000 + slot;
     let uid = crate::syscall::geteuid();
-    let state = json!({ "cpus_allowed": "0-15", "cgroup": "/a", "tasks": { pid.to_string(): "0-15" },
+    let state = json!({ "root_pid": pid, "cpus_allowed": "0-15", "cgroup": "/a", "tasks": { pid.to_string(): "0-15" },
+                        "processes": { pid.to_string(): { "parent_pid": 1, "start_ticks": start, "uid": uid, "cgroup": "/a" } },
                         "identity": [start, uid] });
+    let applied = json!({ "root_pid": pid, "cpus_allowed": "2-3", "cgroup": "/a", "tasks": { pid.to_string(): "2-3" },
+                          "processes": { pid.to_string(): { "parent_pid": 1, "start_ticks": start, "uid": uid, "cgroup": "/a" } },
+                          "identity": [start, uid] });
     json!({ "action": "CpuAffinityProfile", "transaction": format!("tx-{slot}"),
             "pid": pid, "start_ticks": start, "uid": uid,
             "permitted_unix": 10, "applied_unix": 11, "settled_unix": 12, "peak_tokens": 1,
-            "original": state, "restored": state })
+            "original": state, "applied": applied, "restored": state })
 }
 
 /// A decided-qualified action study over eight completed attempts, with `receipts` recorded.

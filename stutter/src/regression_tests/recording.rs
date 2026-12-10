@@ -75,6 +75,8 @@ fn recording_serializes_sorted_tasks_schema_histogram_spikes_and_drop_counters()
         cpu_accounting_untracked: 0,
         block_zero_keys: 0,
         drm_fence_missing_start: 0,
+        consumer_lost_intervals: 0,
+        consumer_lost_frames: 0,
     };
 
     let task_tracker = tasks::TaskTracker {

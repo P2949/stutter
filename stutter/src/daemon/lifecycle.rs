@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LifecycleClockSample {
-    pub realtime_ms: u128,
+    pub boottime_ms: u128,
     pub monotonic_ms: u128,
 }
 
@@ -124,9 +124,9 @@ impl SuspendResumeDetector {
 
     pub fn observe(&mut self, sample: LifecycleClockSample) -> Option<DaemonLifecycleEvent> {
         let previous = self.previous.replace(sample)?;
-        let realtime_delta = sample.realtime_ms.saturating_sub(previous.realtime_ms);
+        let boottime_delta = sample.boottime_ms.saturating_sub(previous.boottime_ms);
         let monotonic_delta = sample.monotonic_ms.saturating_sub(previous.monotonic_ms);
-        let gap = realtime_delta.saturating_sub(monotonic_delta);
+        let gap = boottime_delta.saturating_sub(monotonic_delta);
 
         (gap >= self.gap_threshold_ms)
             .then_some(DaemonLifecycleEvent::ResumeDetected { slept_ms: gap })
@@ -243,22 +243,45 @@ mod tests {
     }
 
     #[test]
-    fn suspend_resume_detector_reports_large_realtime_gap() {
+    fn suspend_resume_detector_uses_boottime_minus_monotonic() {
         let mut detector = SuspendResumeDetector::new(Duration::from_secs(5));
 
         assert_eq!(
             detector.observe(LifecycleClockSample {
-                realtime_ms: 1_000,
+                boottime_ms: 1_000,
                 monotonic_ms: 1_000,
             }),
             None
         );
         assert_eq!(
             detector.observe(LifecycleClockSample {
-                realtime_ms: 20_000,
+                boottime_ms: 20_000,
                 monotonic_ms: 2_000,
             }),
             Some(DaemonLifecycleEvent::ResumeDetected { slept_ms: 18_000 })
+        );
+    }
+
+    #[test]
+    fn realtime_clock_steps_do_not_look_like_suspend() {
+        let mut detector = SuspendResumeDetector::new(Duration::from_secs(5));
+        detector.observe(LifecycleClockSample {
+            boottime_ms: 1_000,
+            monotonic_ms: 1_000,
+        });
+        assert_eq!(
+            detector.observe(LifecycleClockSample {
+                boottime_ms: 2_000,
+                monotonic_ms: 2_000
+            }),
+            None
+        );
+        assert_eq!(
+            detector.observe(LifecycleClockSample {
+                boottime_ms: 3_000,
+                monotonic_ms: 3_000
+            }),
+            None
         );
     }
 

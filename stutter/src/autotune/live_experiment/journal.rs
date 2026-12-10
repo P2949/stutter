@@ -1,4 +1,10 @@
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
+
+const MAX_EXPERIMENT_RESTORE_DIRECTORIES: usize = 128;
 
 use super::*;
 use crate::autotune::{
@@ -70,6 +76,19 @@ pub(super) fn controller_journal_metadata_for_candidate(
         .then(|| crate::process_tree::process_starttime_at(Path::new("/proc"), pid))
         .flatten();
     let active_task_count = affected_tasks.or(Some(observation.active_target_count));
+    let worker_managed = !input.simulate_action_effects
+        && (input.worker_only_mutation
+            || (input.mode == crate::daemon::policy::DaemonMode::ApplyMediumRisk
+                && candidate.safety_class() > crate::actions::SafetyClass::ReversibleLowRisk));
+    let worker_plan_json = worker_managed
+        .then(|| {
+            let request = crate::daemon::privilege::CandidatePlanRequest::from_candidate(
+                candidate.clone(),
+                crate::audit::unix_nanos_now(),
+            );
+            crate::daemon::privilege::PrivilegedWorkerCandidatePlan::from_plan_request(&request)
+        })
+        .and_then(|plan| serde_json::to_string(&plan).ok());
 
     ControllerJournalActionMetadata::default()
         .with_candidate(candidate.profile_name().to_owned())
@@ -83,6 +102,7 @@ pub(super) fn controller_journal_metadata_for_candidate(
         .with_verify_result(verify_result)
         .with_mode(input.mode)
         .with_safety_class(candidate.safety_class())
+        .with_worker_restore(worker_managed, worker_plan_json)
 }
 pub(super) fn controller_journal_path(input: &LiveExperimentManagerInput<'_>) -> PathBuf {
     input
@@ -94,17 +114,88 @@ pub(super) fn controller_journal_path(input: &LiveExperimentManagerInput<'_>) ->
 pub(crate) fn reserve_experiment_restore_path(journal_path: &Path) -> anyhow::Result<PathBuf> {
     let parent = journal_path.parent().unwrap_or_else(|| Path::new("."));
     let experiments = parent.join("experiments");
-    std::fs::create_dir_all(&experiments)?;
+    fs::create_dir_all(&experiments)?;
+    prune_settled_experiment_restore_directories(
+        &experiments,
+        MAX_EXPERIMENT_RESTORE_DIRECTORIES - 1,
+    )?;
     let directory = experiments.join(format!(
         "{}-{}",
         crate::audit::unix_nanos_now(),
         std::process::id()
     ));
     // Never merge an experiment into existing manual or experimental state.
-    std::fs::create_dir(&directory)?;
-    std::fs::File::open(&experiments)?.sync_all()?;
-    std::fs::File::open(parent)?.sync_all()?;
+    fs::create_dir(&directory)?;
+    fs::File::open(&experiments)?.sync_all()?;
+    fs::File::open(parent)?.sync_all()?;
     Ok(directory.join("restore.json"))
+}
+
+fn prune_settled_experiment_restore_directories(
+    experiments: &Path,
+    maximum_before_reservation: usize,
+) -> anyhow::Result<()> {
+    let uid = crate::syscall::geteuid();
+    let mut owned = Vec::new();
+    let mut settled = Vec::new();
+    for entry in fs::read_dir(experiments)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let Some(timestamp) = canonical_experiment_directory_timestamp(&entry.file_name()) else {
+            continue;
+        };
+        let metadata = entry.metadata()?;
+        if metadata.uid() != uid {
+            continue;
+        }
+        let path = entry.path();
+        owned.push((timestamp, path.clone()));
+        if fs::read_dir(&path)?.next().is_none() {
+            settled.push((timestamp, path));
+        }
+    }
+
+    owned.sort_by_key(|(timestamp, path)| (*timestamp, path.clone()));
+    settled.sort_by_key(|(timestamp, path)| (*timestamp, path.clone()));
+    let mut excess = owned.len().saturating_sub(maximum_before_reservation);
+    let mut removed = false;
+    for (_, path) in settled {
+        if excess == 0 {
+            break;
+        }
+        match fs::remove_dir(path) {
+            Ok(()) => {
+                excess -= 1;
+                removed = true;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                excess -= 1;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    if removed {
+        fs::File::open(experiments)?.sync_all()?;
+    }
+    anyhow::ensure!(
+        excess == 0,
+        "too many unsettled experiment restore directories; refusing a new transaction"
+    );
+    Ok(())
+}
+
+fn canonical_experiment_directory_timestamp(name: &std::ffi::OsStr) -> Option<u128> {
+    let name = name.to_str()?;
+    let (timestamp, pid) = name.split_once('-')?;
+    let parsed_timestamp = timestamp.parse::<u128>().ok()?;
+    let parsed_pid = pid.parse::<u32>().ok()?;
+    if parsed_timestamp.to_string() != timestamp || parsed_pid.to_string() != pid {
+        return None;
+    }
+    (parsed_pid > 0).then_some(parsed_timestamp)
 }
 pub(super) fn collect_post_rollback_active_config(
     observation: &AutotuneObservation,

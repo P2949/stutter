@@ -379,6 +379,7 @@ mod tests {
             start_ticks,
             pid_namespace_device: 1,
             pid_namespace_inode: 1,
+            effective_env_sha256: None,
         }
     }
 

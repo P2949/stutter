@@ -3,8 +3,6 @@
 //! threshold are used: the wall clock running ahead of the monotonic one is a resume (a large forward step of the wall
 //! clock reads the same, and is refused the same way).
 
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
-
 use crate::daemon::lifecycle::{
     DaemonLifecyclePolicy, LifecycleClockSample, SuspendResumeDetector,
 };
@@ -13,12 +11,11 @@ use crate::daemon::lifecycle::{
 pub type Clock = Box<dyn FnMut() -> LifecycleClockSample + Send>;
 
 fn machine_clock() -> Clock {
-    let epoch = Instant::now();
     Box::new(move || LifecycleClockSample {
-        realtime_ms: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_millis()),
-        monotonic_ms: epoch.elapsed().as_millis(),
+        boottime_ms: crate::syscall::clock_gettime_ns(libc::CLOCK_BOOTTIME)
+            .map_or(0, |value| u128::from(value / 1_000_000)),
+        monotonic_ms: crate::syscall::clock_gettime_ns(libc::CLOCK_MONOTONIC)
+            .map_or(0, |value| u128::from(value / 1_000_000)),
     })
 }
 

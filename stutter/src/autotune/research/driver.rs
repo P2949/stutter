@@ -64,6 +64,8 @@ pub(crate) trait ClaimSettlementVerifier: Send {
 pub enum Step {
     Waiting,
     Running(u32),
+    /// Cancellation is durable, but process-tree settlement needs another controller tick.
+    SettlementPending,
     Sealed(AttemptRecord),
     Done,
     Expired,
@@ -229,72 +231,6 @@ impl Driver {
     pub fn child_active_seconds(&self) -> u64 {
         self.active_seconds
             .saturating_sub(self.prior_active_seconds)
-    }
-
-    /// Settle an attempt that was durably started but never sealed before a restart. The frozen
-    /// dispatch context is reconstructed from its durable record and re-verified against the
-    /// intent, the independent observations are gathered, and only a provably settled attempt is
-    /// sealed as failed (never replayed). Anything unproven, including a missing record, stays
-    /// `UnsafeToResume`. Remaining attempts are not resumed: the consumed active time is not
-    /// recoverable, so the campaign ends with this seal.
-    pub fn recover_interrupted(
-        &mut self,
-        adopted: AttemptSlot,
-        same_boot: bool,
-        witnesses: super::recovery_gather::RecoveryWitnesses,
-        now: u64,
-    ) -> anyhow::Result<super::recovery_plan::RecoveryDecision> {
-        use super::recovery_plan::{AttemptState, RecoveryDecision, decide, facts_from};
-        let digest = self.intent.digest()?;
-        let attempt_dir = File::from(crate::syscall::openat_dir_nofollow(
-            self.root.as_fd(),
-            &adopted.dir_name(),
-        )?);
-        let context = super::dispatch_context::read_context(&attempt_dir, self.intent.uid)?;
-        anyhow::ensure!(
-            context.slot == adopted && context.intent.digest()? == digest,
-            "UnsafeToResume: the recovered dispatch context differs from the frozen attempt"
-        );
-        let unit = super::user_launcher::launch_unit_name(&digest, adopted.index, adopted.attempt)?;
-        let super::recovery_gather::RecoveryWitnesses {
-            mut unit_state,
-            mut unit_invocation,
-            mut process_tree_settled,
-            mut outstanding_worker_tokens,
-            mut transactions_restored,
-            claim_verifier,
-            worker_history: _,
-        } = witnesses;
-        let observations = super::recovery_gather::gather(
-            &attempt_dir,
-            self.intent.uid,
-            AttemptState::StartedUnsealed,
-            same_boot,
-            &unit,
-            super::recovery_gather::Witnesses {
-                unit_state: &mut *unit_state,
-                unit_invocation: &mut *unit_invocation,
-                process_tree_settled: &mut || process_tree_settled(&attempt_dir, &context),
-                outstanding_worker_tokens: &mut *outstanding_worker_tokens,
-                transactions_restored: &mut *transactions_restored,
-            },
-        )?;
-        let decision = decide(&facts_from(&observations));
-        match decision {
-            RecoveryDecision::RetireAndSealFailed(code) => {
-                self.claim_verifier = Some(claim_verifier);
-                self.issued_tickets = Some(context.tickets.values().cloned().collect());
-                self.armed_context = Some(context);
-                self.seal(adopted, AttemptOutcome::Failed { code: code.into() }, now)?;
-                Ok(decision)
-            }
-            RecoveryDecision::ResumeAtBoundary => {
-                anyhow::bail!("UnsafeToResume: an unsealed attempt has no resumable boundary")
-            }
-            RecoveryDecision::UnsafeToResume(reason) => {
-                anyhow::bail!("UnsafeToResume: {reason}")
-            }
-        }
     }
 
     /// Every sealed attempt record, verified against the journal.
@@ -607,10 +543,12 @@ impl Driver {
         if !host.safe_window() {
             return Ok(Step::Waiting);
         }
+        // The lease durably records launch intent before the journal advertises an
+        // attempt. Recovery can therefore distinguish this empty-journal window.
+        before_arm()?;
         let slot = self.journal.start()?;
         let monotonic_start = std::time::Instant::now();
         self.active = Some((slot.clone(), now, monotonic_start));
-        before_arm()?;
         let mut authorization_expired = false;
         let mut arm_failed = false;
         let launched = host
@@ -693,6 +631,8 @@ impl Driver {
     }
 }
 
+#[path = "driver_recovery.rs"]
+mod recovery;
 #[cfg(test)]
 #[path = "driver_tests.rs"]
 mod tests;

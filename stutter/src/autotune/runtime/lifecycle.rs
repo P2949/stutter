@@ -1,8 +1,6 @@
 //! Wall/monotonic clock discontinuity handling for the live autotune runtime.
 //! Applies the existing `DaemonLifecyclePolicy`: a suspended interval makes the
 //! pre-suspend measurement window incomparable and an active candidate is reverted.
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
-
 use super::AutotuneRuntime;
 use crate::daemon::lifecycle::{
     DaemonLifecycleAction, DaemonLifecycleEvent, DaemonLifecycleInputs, DaemonLifecyclePolicy,
@@ -15,7 +13,6 @@ use crate::daemon::lifecycle::{
 pub(super) struct RuntimeLifecycle {
     policy: DaemonLifecyclePolicy,
     detector: SuspendResumeDetector,
-    epoch: Instant,
     pub(super) last_transition: Option<DaemonLifecycleTransition>,
 }
 
@@ -25,20 +22,21 @@ impl Default for RuntimeLifecycle {
         Self {
             detector: SuspendResumeDetector::with_policy(&policy),
             policy,
-            epoch: Instant::now(),
             last_transition: None,
         }
     }
 }
 
 impl AutotuneRuntime {
-    /// Samples the real clocks. `Instant` is CLOCK_MONOTONIC, which does not
-    /// advance while suspended, whereas the wall clock does.
+    /// Samples CLOCK_BOOTTIME and CLOCK_MONOTONIC; their delta detects suspend without
+    /// interpreting an NTP or administrator realtime adjustment as sleep.
     pub(crate) fn poll_lifecycle_clock(&mut self) -> anyhow::Result<Option<DaemonLifecycleEvent>> {
-        let realtime_ms = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
-        let monotonic_ms = self.lifecycle.epoch.elapsed().as_millis();
+        let boottime_ms =
+            u128::from(crate::syscall::clock_gettime_ns(libc::CLOCK_BOOTTIME)? / 1_000_000);
+        let monotonic_ms =
+            u128::from(crate::syscall::clock_gettime_ns(libc::CLOCK_MONOTONIC)? / 1_000_000);
         self.observe_lifecycle_clock(LifecycleClockSample {
-            realtime_ms,
+            boottime_ms,
             monotonic_ms,
         })
     }

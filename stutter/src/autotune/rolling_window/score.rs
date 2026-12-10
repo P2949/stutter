@@ -89,6 +89,8 @@ pub(crate) fn window_drop_total(window: &RollingWindow) -> u64 {
         .intervals()
         .iter()
         .map(|record| (record.elapsed_ms, record.drop_counters.total()))
+        // The interval's own loss entry is the same figure when it had records, and the only one when it had none.
+        .chain(window.interval_losses().iter().copied())
         .collect::<std::collections::BTreeMap<_, _>>()
         .values()
         .fold(0_u64, |total, lost| total.saturating_add(*lost))

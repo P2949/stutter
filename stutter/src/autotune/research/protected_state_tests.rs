@@ -17,9 +17,14 @@ pub(in crate::autotune::research) fn steam() -> Steam {
         "compatdata/1091500/pfx/drive_c/users/steamuser/Saved Games/CD Projekt Red/Cyberpunk 2077",
     );
     let cloud = base.join("userdata/42/1091500/remote");
-    for dir in [saves.join("ManualSave-1"), cloud.clone()] {
+    let settings = steamapps.join(
+        "compatdata/1091500/pfx/drive_c/users/steamuser/AppData/Local/CD Projekt Red/Cyberpunk 2077",
+    );
+    for dir in [saves.join("ManualSave-1"), cloud.clone(), settings.clone()] {
         std::fs::create_dir_all(dir).unwrap();
     }
+    std::fs::write(settings.join("UserSettings.json"), b"{}").unwrap();
+    std::fs::write(steamapps.join("compatdata/1091500/version"), b"10.0-1\n").unwrap();
     let game = steamapps.join("common/Cyberpunk 2077/bin/x64");
     std::fs::create_dir_all(&game).unwrap();
     std::fs::write(game.join("Cyberpunk2077.exe"), b"MZfixture").unwrap();
@@ -59,7 +64,9 @@ fn an_untouched_tree_has_the_same_fingerprint_and_covers_the_saves_and_each_clou
         labels,
         [
             "saves",
-            &format!("cloud-{}", stutter_core::hash::sha256_hex(b"42"))
+            "settings",
+            &format!("cloud-{}", stutter_core::hash::sha256_hex(b"42")),
+            "prefix"
         ]
     );
     assert!(
@@ -127,6 +134,31 @@ fn save_root_with_a_symlinked_ancestor_is_not_followed() {
     let moved = saved_games.with_file_name("moved-saved-games");
     std::fs::rename(saved_games, &moved).unwrap();
     std::os::unix::fs::symlink(&moved, saved_games).unwrap();
+    assert_eq!(capture(&steam.steamapps), Err("ProtectedStateUnreadable"));
+}
+
+#[test]
+fn the_players_settings_and_prefix_identity_are_protected() {
+    let steam = steam();
+    let prefix = steam.steamapps.join("compatdata/1091500");
+    let settings = prefix.join(
+        "pfx/drive_c/users/steamuser/AppData/Local/CD Projekt Red/Cyberpunk 2077/UserSettings.json",
+    );
+    assert_eq!(
+        changed(&steam, |_| std::fs::write(&settings, b"{\"a\":1}").unwrap()),
+        Err("ProtectedStateChanged")
+    );
+    assert_eq!(
+        changed(&steam, |_| std::fs::write(
+            prefix.join("version"),
+            b"11.0-1\n"
+        )
+        .unwrap()),
+        Err("ProtectedStateChanged")
+    );
+    // A stamp replaced by a link is never read through.
+    std::fs::remove_file(prefix.join("version")).unwrap();
+    std::os::unix::fs::symlink(&settings, prefix.join("version")).unwrap();
     assert_eq!(capture(&steam.steamapps), Err("ProtectedStateUnreadable"));
 }
 

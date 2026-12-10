@@ -107,7 +107,7 @@ fn parse_thread_stat() -> anyhow::Result<(u32, i32, u64)> {
     Ok((tid, nice, starttime_ticks))
 }
 
-fn current_thread_nice_candidate() -> anyhow::Result<(CandidateAction, u32)> {
+fn current_thread_nice_candidate() -> anyhow::Result<(CandidateAction, u32, i32)> {
     let (tid, nice, starttime_ticks) = parse_thread_stat()?;
     let comm = fs::read_to_string("/proc/thread-self/comm")
         .ok()
@@ -139,6 +139,7 @@ fn current_thread_nice_candidate() -> anyhow::Result<(CandidateAction, u32)> {
             },
         },
         tid,
+        nice,
     ))
 }
 
@@ -349,38 +350,26 @@ impl CandidateProvider for StaticCandidateProvider {
         }]
     }
 }
-#[tokio::test(flavor = "current_thread")]
-async fn medium_risk_apply_through_unix_socket_lifecycle() -> anyhow::Result<()> {
-    medium_risk_socket_lifecycle(true).await
-}
 
 #[tokio::test(flavor = "current_thread")]
-async fn medium_risk_missing_runnable_evidence_reverts_and_reports_revert() -> anyhow::Result<()> {
-    medium_risk_socket_lifecycle(false).await
-}
-
-async fn medium_risk_socket_lifecycle(include_histogram: bool) -> anyhow::Result<()> {
+async fn medium_risk_noop_candidate_is_refused_before_mutation_over_unix_socket()
+-> anyhow::Result<()> {
     if !unix_socket_bind_supported() {
         return Ok(());
     }
 
     let dir = temp_dir();
-    let history_path = dir.join("autotune-history.jsonl");
-    let audit_path = dir.join("audit.jsonl");
-    let journal_path = dir.join("controller-journal.json");
     let socket_path = dir.join("privileged-worker.sock");
-
     let worker_service = Arc::new(InProcessPrivilegedActionService::default());
-    let worker_socket_path = socket_path.clone();
-    let worker_service_for_thread = Arc::clone(&worker_service);
+    let worker_path = socket_path.clone();
+    let worker_for_thread = Arc::clone(&worker_service);
     let worker_thread = thread::spawn(move || {
-        run_privileged_worker_with_service(&worker_socket_path, worker_service_for_thread.as_ref())
+        run_privileged_worker_with_service(&worker_path, worker_for_thread.as_ref())
     });
     wait_for_socket(&socket_path);
 
-    let (candidate, tid) = current_thread_nice_candidate()?;
+    let (candidate, tid, original_nice) = current_thread_nice_candidate()?;
     assert_eq!(candidate.safety_class(), SafetyClass::ReversibleMediumRisk);
-
     let root_pid = std::process::id();
     let mut daemon_config = daemon_config_for_runtime_mode(
         DaemonMode::ApplyMediumRisk,
@@ -392,24 +381,19 @@ async fn medium_risk_socket_lifecycle(include_histogram: bool) -> anyhow::Result
     daemon_config.autotune.manage_privileged_worker = false;
     daemon_config.autotune.unsafe_in_process_privileged_worker = false;
     daemon_config.autotune.privileged_worker_socket = Some(socket_path.clone());
-
     let grant = ValidationOverride {
         operation: candidate.operation_kind(),
         objective: candidate.objective(),
-        campaign_id: "medium-risk-socket-lifecycle-test".to_owned(),
+        campaign_id: "medium-risk-socket-noop-test".to_owned(),
     };
-    let mut config = AutotuneRuntimeConfig::from_daemon_config(daemon_config, None)
+    let config = AutotuneRuntimeConfig::from_daemon_config(daemon_config, None)
         .with_validation_override(grant)
         .with_simulated_candidates(vec![candidate])
         .with_candidate_window_seconds(1)
         .with_washout(0, 1);
-    config.history_log = Some(history_path.clone());
-    config.controller_journal_path = Some(journal_path.clone());
-
     let mut runtime = AutotuneRuntime::new(config);
     let mut active_targets = BTreeMap::new();
     active_targets.insert(root_pid.into(), current_process_game_task(tid));
-
     runtime.on_event(MonitorEvent::TargetSnapshot {
         elapsed_ms: 0,
         active_targets,
@@ -425,9 +409,8 @@ async fn medium_risk_socket_lifecycle(include_histogram: bool) -> anyhow::Result
         confidence: 0.95,
         score: 1.0,
         situation: SituationKind::GameCpuSchedulerPressure,
-        reasons: vec!["medium-risk socket lifecycle test game focus".to_owned()],
+        reasons: vec!["medium-risk socket no-op test".to_owned()],
     })?;
-
     runtime.on_event(interval_event(records_for_task(
         1_000,
         4,
@@ -440,11 +423,9 @@ async fn medium_risk_socket_lifecycle(include_histogram: bool) -> anyhow::Result
             over_5ms: 2,
             max_ns: 8_000_000,
         },
-        include_histogram,
+        true,
     )))?;
-    assert_eq!(runtime.controller_state().phase, ControllerPhase::Observing);
-
-    let started = runtime
+    let error = runtime
         .on_event(interval_event(records_for_task(
             5_000,
             1,
@@ -457,83 +438,17 @@ async fn medium_risk_socket_lifecycle(include_histogram: bool) -> anyhow::Result
                 over_5ms: 2,
                 max_ns: 8_000_000,
             },
-            include_histogram,
-        )))?
-        .expect("baseline window should start a medium-risk experiment through the socket");
-    assert_eq!(started.decision, "candidate_started");
-    assert_eq!(runtime.controller_state().phase, ControllerPhase::Measuring);
-    assert!(runtime.has_active_experiment());
-
-    thread::sleep(Duration::from_millis(2_100));
-    let kept = runtime
-        .on_event(interval_event(records_for_task(
-            6_000,
-            5,
-            tid,
-            root_pid,
-            RecordLatency {
-                samples: 250,
-                over_1ms: 0,
-                over_2ms: 0,
-                over_5ms: 0,
-                max_ns: 500_000,
-            },
-            include_histogram,
-        )))?
-        .expect("completed candidate measurement should emit its actual disposition");
-    let expected_decision = if include_histogram {
-        "candidate_kept"
-    } else {
-        "candidate_reverted"
-    };
-    assert_eq!(kept.decision, expected_decision);
-    assert!(kept.reason.contains("primary_signal=runnable_p99_ns"));
-    assert_eq!(runtime.controller_state().phase, ControllerPhase::Cooldown);
-    assert_eq!(
-        runtime.active_profile_state().kept_action_count(),
-        usize::from(include_histogram)
-    );
-
-    assert_ne!(runtime.controller_state().phase, ControllerPhase::Faulted);
-    assert!(history_path.exists());
-    assert!(!fs::read_to_string(&history_path)?.trim().is_empty());
-    let history = fs::read_to_string(&history_path)?
-        .lines()
-        .map(serde_json::from_str::<serde_json::Value>)
-        .collect::<Result<Vec<_>, _>>()?;
-    assert!(
-        history
-            .iter()
-            .any(|row| row["decision"]["decision"] == expected_decision)
-    );
-    if !include_histogram {
-        assert!(
-            history
-                .iter()
-                .all(|row| row["decision"]["decision"] != "candidate_kept")
-        );
-    }
-
-    let restore = restore_known_autotune_actions(AutotuneRestoreCommandInput {
-        journal_path: Some(journal_path.clone()),
-        audit_path: Some(audit_path),
-        history_path: Some(history_path),
-        dry_run: false,
-    })?;
-    assert_eq!(
-        restore.status,
-        if include_histogram {
-            AutotuneRestoreStatus::Restored
-        } else {
-            AutotuneRestoreStatus::Clean
-        }
-    );
-    assert!(read_controller_journal(&journal_path)?.is_clean());
+            true,
+        )))
+        .expect_err("a no-op dry run must fail before applying an action");
+    assert!(format!("{error:#}").contains("dry run found no effect to apply"));
+    assert_eq!(runtime.controller_state().phase, ControllerPhase::Faulted);
+    assert!(!runtime.has_active_experiment());
+    assert_eq!(parse_thread_stat()?.1, original_nice);
 
     UnixSocketPrivilegedActionService::new(&socket_path).request_shutdown()?;
     worker_thread.join().expect("worker thread panicked")?;
     assert!(!socket_path.exists());
-
     Ok(())
 }
 

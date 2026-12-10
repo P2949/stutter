@@ -450,15 +450,15 @@ impl VerifiedUserManager {
         }
     }
 
+    /// Both observations are recent: the manager's own authentication and the session it was authenticated for. A manager
+    /// authenticated just now against an older session observation is not fresh, so a caller authenticates again.
     pub fn is_fresh(&self) -> bool {
-        self.verified_at.elapsed() <= Duration::from_secs(3)
+        let recent = |observed: Instant| observed.elapsed() <= Duration::from_secs(3);
+        recent(self.verified_at) && recent(self.session_observed_at)
     }
 
     pub fn revalidate(&mut self) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            self.is_fresh() && self.session_observed_at.elapsed() <= Duration::from_secs(3),
-            "user manager observation is stale"
-        );
+        anyhow::ensure!(self.is_fresh(), "user manager observation is stale");
         let runtime =
             File::from(crate::syscall::open_dir_no_symlinks(&self.runtime)?).metadata()?;
         let socket = std::fs::symlink_metadata(self.runtime.join("bus"))?;
@@ -489,9 +489,7 @@ impl VerifiedUserManager {
             &inspect_manager_process,
         )?;
         anyhow::ensure!(
-            current == self.identity
-                && self.is_fresh()
-                && self.session_observed_at.elapsed() <= Duration::from_secs(3),
+            current == self.identity && self.is_fresh(),
             "user manager identity changed"
         );
         Ok(())

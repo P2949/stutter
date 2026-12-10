@@ -2,7 +2,7 @@
 //! 6.1: never delete or change the player's saves, prefix or cloud state; G2: "original data
 //! intact"). The study runs in private prefixes, so nothing here should ever change; this is the
 //! independent check that nothing did. Before any launch the campaign records a read-only fingerprint
-//! of the Cyberpunk save directory in the player's prefix and of the Steam Cloud copy under each
+//! of the Cyberpunk save and settings directories in the player's prefix, the prefix itself, and the Steam Cloud copy under each
 //! account's `userdata`; verification takes the fingerprint again and compares. It reads and hashes,
 //! never writes outside the study directory, and does not follow symbolic links.
 //!
@@ -44,6 +44,46 @@ pub struct Snapshot {
     pub roots: Vec<RootPrint>,
 }
 
+/// The player's own Wine prefix for the game, in the library that holds it.
+fn player_prefix(game_steamapps: &Path) -> PathBuf {
+    game_steamapps.join("compatdata").join(APP_ID.to_string())
+}
+
+/// Which prefix directory the player has and which Proton last stamped it. A prefix replaced, recreated or run under
+/// another build is a change even when the files fingerprinted inside it are the same.
+fn prefix_print(primary_steamapps: &Path) -> Result<RootPrint, &'static str> {
+    use std::os::unix::fs::MetadataExt as _;
+    let uid = crate::syscall::geteuid();
+    let libraries = super::steam_inventory::discover_steam_libraries(primary_steamapps, uid)
+        .map_err(|_| "ProtectedStateUnreadable")?;
+    let (game_steamapps, _) =
+        super::steam_inventory::discover_cyberpunk_installation(&libraries, uid)
+            .map_err(|_| "ProtectedStateUnreadable")?;
+    let prefix = player_prefix(&game_steamapps);
+    let identity = match std::fs::symlink_metadata(&prefix) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return Err("ProtectedStateUnreadable"),
+        Ok(meta) if meta.is_dir() => {
+            let stamp = match super::confined_read::open_regular(&prefix, "version") {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+                _ => stutter_core::hash::sha256_hex(
+                    &super::confined_read::read_regular(&prefix, "version", 4096)
+                        .map_err(|_| "ProtectedStateUnreadable")?,
+                ),
+            };
+            Some(format!("{}:{}:{stamp}", meta.dev(), meta.ino()))
+        }
+        Ok(_) => return Err("ProtectedStateUnreadable"),
+    };
+    Ok(RootPrint {
+        label: "prefix".to_owned(),
+        present: identity.is_some(),
+        entries: u64::from(identity.is_some()),
+        bytes: 0,
+        sha256: stutter_core::hash::sha256_hex(identity.unwrap_or_default().as_bytes()),
+    })
+}
+
 /// Discover the actual game library independently from the primary client's userdata directory.
 fn roots(primary_steamapps: &Path) -> Result<Vec<(String, PathBuf)>, &'static str> {
     let uid = crate::syscall::geteuid();
@@ -52,13 +92,17 @@ fn roots(primary_steamapps: &Path) -> Result<Vec<(String, PathBuf)>, &'static st
     let (game_steamapps, _) =
         super::steam_inventory::discover_cyberpunk_installation(&libraries, uid)
             .map_err(|_| "ProtectedStateUnreadable")?;
-    let mut roots = vec![(
-        "saves".to_owned(),
-        game_steamapps
-            .join("compatdata")
-            .join(APP_ID.to_string())
-            .join("pfx/drive_c/users/steamuser/Saved Games/CD Projekt Red/Cyberpunk 2077"),
-    )];
+    let user = player_prefix(&game_steamapps).join("pfx/drive_c/users/steamuser");
+    let mut roots = vec![
+        (
+            "saves".to_owned(),
+            user.join("Saved Games/CD Projekt Red/Cyberpunk 2077"),
+        ),
+        (
+            "settings".to_owned(),
+            user.join("AppData/Local/CD Projekt Red/Cyberpunk 2077"),
+        ),
+    ];
     let userdata = primary_steamapps
         .parent()
         .ok_or("ProtectedStateUnreadable")?
@@ -194,6 +238,7 @@ pub fn capture(steamapps: &Path) -> Result<Snapshot, &'static str> {
             Ok(_) => return Err("ProtectedStateUnreadable"),
         }
     }
+    prints.push(prefix_print(steamapps)?);
     Ok(Snapshot {
         schema: 1,
         roots: prints,

@@ -112,6 +112,137 @@ fn settling_takes_no_input_and_counts_only_its_own_outstanding_tokens() {
 }
 
 #[test]
+fn recovery_attempts_every_issued_token_and_keeps_unresolved_entries_outstanding() {
+    let root = crate::test_support::TestRoot::new("settle-all-service-tokens");
+    let service = ServiceActionService::new(&root.join("state"), 1000, None);
+    let policy = crate::daemon_policy::DaemonPolicy::apply_medium_risk(
+        crate::daemon_policy::ActionSource::Test,
+    );
+    let bad = RollbackToken::CgroupRestore {
+        records: vec![crate::actions::CgroupRestoreRecord::new(
+            crate::actions::TaskRestoreIdentity::legacy(424_242),
+            "/sys/fs/cgroup/original".into(),
+        )],
+        cpuset: None,
+    };
+    let good = RollbackToken::CpuAffinityRestoreFile {
+        path: root.join("already-absent.json"),
+        affected_tasks: 1,
+    };
+    for token in [&bad, &good] {
+        service
+            .record(
+                token,
+                &CandidatePlanRequest::from_candidate(
+                    request(token.clone()).candidate,
+                    crate::audit::unix_nanos_now(),
+                ),
+            )
+            .unwrap();
+    }
+
+    let error = service.settle_issued_tokens(&policy).unwrap_err();
+    assert!(format!("{error:#}").contains("outstanding worker token(s) remain unresolved"));
+    assert!(service.recovery_degraded());
+    let tokens: Vec<IssuedToken> =
+        serde_json::from_slice(&fs::read(&service.ledger).unwrap()).unwrap();
+    assert_eq!(tokens.len(), 2);
+    assert!(!tokens[0].restored, "failed token must remain recoverable");
+    assert!(tokens[1].restored, "later token must still be settled");
+    assert_eq!(service.fence_status().unwrap().outstanding_tokens, Some(1));
+}
+
+#[test]
+fn recovery_degraded_worker_keeps_status_and_settlement_available_but_denies_apply() {
+    use std::{os::unix::net::UnixStream, sync::Arc, time::Instant};
+
+    fn exchange(
+        service: Arc<ServiceActionService>,
+        policy: &crate::daemon_policy::DaemonPolicy,
+        request: PrivilegedWorkerRequest,
+    ) -> PrivilegedWorkerResponse {
+        let (client, server) = UnixStream::pair().unwrap();
+        let policy = policy.clone();
+        let worker = std::thread::spawn(move || {
+            super::super::worker::handle_privileged_worker_connection(
+                server,
+                service.as_ref(),
+                Some(&policy),
+            )
+            .unwrap();
+        });
+        super::super::worker_protocol::write_frame(
+            &client,
+            &request,
+            Instant::now() + std::time::Duration::from_secs(2),
+        )
+        .unwrap();
+        let response = super::super::worker_protocol::read_frame(
+            &client,
+            Instant::now() + std::time::Duration::from_secs(2),
+        )
+        .unwrap();
+        worker.join().unwrap();
+        response
+    }
+
+    let root = crate::test_support::TestRoot::new("recovery-degraded-worker");
+    let service = Arc::new(ServiceActionService::new(&root.join("state"), 1000, None));
+    let policy = crate::daemon_policy::DaemonPolicy::apply_medium_risk(
+        crate::daemon_policy::ActionSource::Test,
+    );
+    let token = RollbackToken::CgroupRestore {
+        records: vec![crate::actions::CgroupRestoreRecord::new(
+            crate::actions::TaskRestoreIdentity::legacy(424_242),
+            "/sys/fs/cgroup/original".into(),
+        )],
+        cpuset: None,
+    };
+    service
+        .record(
+            &token,
+            &CandidatePlanRequest::from_candidate(
+                request(token.clone()).candidate,
+                crate::audit::unix_nanos_now(),
+            ),
+        )
+        .unwrap();
+    assert!(service.recover_issued(&policy).is_err());
+
+    let candidate = request(token).candidate;
+    let apply = PrivilegedWorkerRequest::ApplyPrepared {
+        plan: PrivilegedWorkerCandidatePlan::from_plan_request(
+            &CandidatePlanRequest::from_candidate(candidate, crate::audit::unix_nanos_now()),
+        ),
+        policy: policy.clone(),
+        context: Default::default(),
+        max_plan_age_nanos: 1_000_000_000,
+    };
+    assert!(matches!(
+        exchange(Arc::clone(&service), &policy, apply),
+        PrivilegedWorkerResponse::Error { ref reason_code, .. }
+            if reason_code == "service_recovery_degraded"
+    ));
+    assert!(matches!(
+        exchange(
+            Arc::clone(&service),
+            &policy,
+            PrivilegedWorkerRequest::FenceStatus,
+        ),
+        PrivilegedWorkerResponse::FenceStatus { report } if report.outstanding_tokens == Some(1)
+    ));
+    assert!(matches!(
+        exchange(
+            service,
+            &policy,
+            PrivilegedWorkerRequest::SettleIssuedTokens,
+        ),
+        PrivilegedWorkerResponse::Error { ref reason_code, .. }
+            if reason_code == "service_rollback_unresolved"
+    ));
+}
+
+#[test]
 fn fabricated_token_is_refused_and_issued_restore_is_idempotent() {
     let root = crate::test_support::TestRoot::new("issued-service-token");
     let service = ServiceActionService::new(&root.join("state"), 1000, None);

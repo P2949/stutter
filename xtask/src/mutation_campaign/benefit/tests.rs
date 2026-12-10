@@ -3,6 +3,7 @@ use super::*;
 fn summary(p99_ns: u64, over_5ms: u64) -> RunnableSummaryRecord {
     RunnableSummaryRecord {
         p99_ns,
+        p99_floor_ns: p99_ns,
         samples: 2_000,
         over_5ms,
     }

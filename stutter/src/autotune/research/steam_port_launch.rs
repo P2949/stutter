@@ -3,6 +3,9 @@ use super::{
     super::driver_failure::{FailureClass as Class, LaunchFailure},
     *,
 };
+use crate::autotune::research::{
+    SteamUpdateStatus, discover_cyberpunk_installation, discover_steam_libraries, entitlement,
+};
 
 impl<R: ResultProbe> ProductionSteamPort<R> {
     pub(super) fn launch_checked(
@@ -31,7 +34,9 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             "AuthorizationExpiredBeforeLaunch",
         )?;
         LaunchFailure::require(
-            self.idle_is_fresh() && self.steam_and_prefilter_clear(),
+            self.idle_is_fresh()
+                && self.frozen_installation_matches(context)
+                && self.steam_and_prefilter_clear(),
             Class::Environment,
             "SafeWindowClosed",
         )?;
@@ -40,6 +45,11 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             .map_err(|_| LaunchFailure {
                 class: Class::Integrity,
                 code: "DispatchIdentityUnverified",
+            })?;
+        self.ensure_arm_cache_tree(slot, context)
+            .map_err(|_| LaunchFailure {
+                class: Class::Integrity,
+                code: "StudyCacheIdentityUnverified",
             })?;
         if let Some(guard) = self.gpu.as_mut() {
             guard.begin_attempt();
@@ -79,5 +89,116 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             "BlockedGpuStability",
         )?;
         self.start_unit(dispatch, slot, context)
+    }
+
+    fn frozen_installation_matches(&self, context: &DispatchContextV1) -> bool {
+        let uid = crate::syscall::geteuid();
+        if crate::autotune::research::prefix::verify_study_compatdata(
+            &self.steamapps,
+            &self.study_root,
+            &context.spec.study_compat_data,
+            uid,
+            false,
+        )
+        .is_err()
+        {
+            return false;
+        }
+        let Some(tool) = context
+            .intent
+            .tools
+            .iter()
+            .find(|tool| tool.source == context.slot.arm)
+        else {
+            return false;
+        };
+        if crate::autotune::research::dispatch_context::verify_installed_tool(context, tool, uid)
+            .is_err()
+        {
+            return false;
+        }
+        let Ok(libraries) = discover_steam_libraries(&self.steamapps, uid) else {
+            return false;
+        };
+        let Ok((_, installation)) = discover_cyberpunk_installation(&libraries, uid) else {
+            return false;
+        };
+        let intent = &context.intent;
+        let game_matches = installation.app_id == intent.app_id
+            && installation.build_id == intent.build_id
+            && installation.manifest_update_status == SteamUpdateStatus::NoPendingUpdateIndicated
+            && installation.game_executable_sha256.as_deref()
+                == Some(intent.game_executable_sha256.as_str())
+            && intent
+                .launcher_executable_sha256
+                .as_ref()
+                .is_none_or(|expected| {
+                    installation.launcher_executable_sha256.as_ref() == Some(expected)
+                });
+        game_matches
+            && self.steamapps.parent().is_some_and(|steam_root| {
+                entitlement::authenticated_account_has_played(
+                    &self.proc_root,
+                    steam_root,
+                    &self.expected_client,
+                    intent.app_id,
+                )
+            })
+    }
+
+    pub(super) fn ensure_arm_cache_tree(
+        &self,
+        slot: &AttemptSlot,
+        context: &DispatchContextV1,
+    ) -> anyhow::Result<()> {
+        use std::{
+            fs::File,
+            os::{fd::AsFd, unix::fs::MetadataExt},
+        };
+
+        fn child(parent: &File, name: &str, uid: u32) -> anyhow::Result<File> {
+            match crate::syscall::mkdir_private_at(parent.as_fd(), name) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error.into()),
+            }
+            let dir = File::from(crate::syscall::openat_dir_nofollow(parent.as_fd(), name)?);
+            let metadata = dir.metadata()?;
+            anyhow::ensure!(
+                metadata.is_dir() && metadata.uid() == uid && metadata.mode() & 0o077 == 0,
+                "untrusted study cache directory"
+            );
+            Ok(dir)
+        }
+
+        anyhow::ensure!(
+            context.spec.study_compat_data == self.study_compat_data.join(slot.arm.dir_name()),
+            "dispatch prefix does not match the selected study arm"
+        );
+        super::super::dispatcher::ensure_no_prefix_settings_script(
+            &context.spec.study_compat_data,
+        )?;
+        let expected = context
+            .intent
+            .study_root
+            .ok_or_else(|| anyhow::anyhow!("study root identity is missing"))?;
+        let root = File::from(crate::syscall::open_dir_no_symlinks(&self.study_root)?);
+        let metadata = root.metadata()?;
+        anyhow::ensure!(
+            metadata.uid() == crate::syscall::geteuid()
+                && metadata.mode() & 0o077 == 0
+                && metadata.dev() == expected.device
+                && metadata.ino() == expected.inode,
+            "study root identity changed before cache preparation"
+        );
+        let cache = child(&root, "cache", metadata.uid())?;
+        let arm = child(&cache, slot.arm.dir_name(), metadata.uid())?;
+        for name in ["dxvk", "mesa", "gl", "xdg"] {
+            child(&arm, name, metadata.uid())?;
+        }
+        arm.sync_all()?;
+        cache.sync_all()?;
+        root.sync_all()?;
+        Ok(())
     }
 }

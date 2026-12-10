@@ -14,7 +14,7 @@ async fn autotune_restore_returns_true_noop_when_nothing_is_active() {
         .unwrap();
     let restore: crate::remote::AutotuneRestoreResponse = serde_json::from_slice(&body).unwrap();
 
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "restore={restore:?}");
     assert_eq!(restore.status, "nothing_to_restore");
     assert_eq!(restore.restored_actions, Some(0));
     assert_eq!(restore.skipped_actions, Some(0));
@@ -58,13 +58,17 @@ async fn autotune_restore_active_rollback_invokes_restore() {
     let target = dir.join("sysfs-knob");
     std::fs::write(&target, "changed").unwrap();
 
-    crate::autotune::controller_journal::write_controller_journal_applied(
+    crate::autotune::controller_journal::write_controller_journal_applied_with_metadata(
         &journal_path,
         crate::autotune::experiment::ExperimentId::try_new("experiment-remote").unwrap(),
         crate::actions::ActionId::try_new("sysfs-restore:remote").unwrap(),
         crate::actions::RollbackToken::SysfsRestore {
             path: target.clone(),
             original_value: "original".to_owned(),
+        },
+        crate::autotune::controller_journal::ControllerJournalActionMetadata {
+            worker_managed: Some(false),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -81,7 +85,7 @@ async fn autotune_restore_active_rollback_invokes_restore() {
     .await;
     let (status, restore) = decode_restore_response(response).await;
 
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "restore={restore:?}");
     assert_eq!(restore.status, "restored");
     assert_eq!(restore.restored_actions, Some(1));
     assert_eq!(restore.restored_records, Some(1));

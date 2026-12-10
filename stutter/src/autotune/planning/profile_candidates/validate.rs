@@ -161,9 +161,11 @@ pub(crate) fn validate_generated_rule_mask(
         }
     }
 
-    if profile.name != "baseline-online" && rule_matches_audio_or_input(rule) {
+    if profile.name != "baseline-online"
+        && (rule_matches_audio_or_input(rule) || rule_matches_compositor_or_gamescope(rule))
+    {
         return Err(format!(
-            "rule {index} targets critical realtime/input classes in generated profile"
+            "rule {index} targets a protected realtime, input, compositor, or game scope class in generated profile"
         ));
     }
 

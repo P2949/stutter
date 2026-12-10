@@ -15,7 +15,7 @@ use super::{
 use crate::{
     autotune::{objective::runnable_signal::is_primary_game_class, rolling_window::RollingWindow},
     metrics::{IntervalRecord, LatencyHistogram, LatencyHistogramBucket},
-    recorder::{CpuFreqRecord, FrameEvent, GpuSample},
+    recorder::{CpuFreqRecord, GpuSample},
 };
 
 /// Shared between the runtime (which reports its events) and the funnel (which opens and closes attempts).
@@ -424,29 +424,6 @@ impl ResidentObserver {
         }
     }
 
-    /// A frame event while the attempt runs, held for the foreground frame-tail guard.
-    pub fn observe_frame(&mut self, frame: &FrameEvent) {
-        self.keep_frame(frame, self.now(), None);
-    }
-
-    /// A frame whose placement on the monitor clock was measured (Audit 32 section 5), kept with that origin.
-    pub fn observe_sourced_frame(&mut self, frame: &FrameEvent, origin: OriginOf) {
-        self.keep_frame(frame, self.now(), Some(origin));
-    }
-
-    /// As `observe_frame`, for a frame seen at `at` (unix seconds).
-    pub fn observe_frame_at(&mut self, frame: &FrameEvent, at: u64, origin: Option<OriginOf>) {
-        self.keep_frame(frame, at, origin);
-    }
-
-    fn keep_frame(&mut self, frame: &FrameEvent, at: u64, origin: Option<OriginOf>) {
-        if let Some(running) = self.running.as_mut() {
-            running.window.push_frame(frame.clone());
-            let event = frame.clone();
-            running.keep(GuardEvent::Frame { at, origin, event });
-        }
-    }
-
     /// A CPU frequency event while the attempt runs, held for the power guard.
     pub fn observe_cpu_freq(&mut self, event: &CpuFreqRecord) {
         let at = self.now();
@@ -685,6 +662,8 @@ pub(crate) mod host_probe;
 
 #[path = "resident_archive.rs"]
 pub(crate) mod archive;
+#[path = "resident_frames.rs"]
+mod frames;
 #[path = "guard_events.rs"]
 pub(crate) mod guard_events;
 #[path = "resident_release.rs"]

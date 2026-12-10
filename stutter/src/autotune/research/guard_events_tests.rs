@@ -115,6 +115,13 @@ fn facts_replayed_from_the_archive_carry_the_foreground_count() {
         },
     });
     events.extend((100..=110).map(|at| interval(at, 7, 0)));
+    // A GPU temperature alone does not observe the CPU: without its throttle counters there are no facts.
+    assert!(guards_over(&events, 1, 100, 110).is_none());
+    events.extend((100..=110).map(|at| GuardEvent::CpuThrottle {
+        at,
+        source_ms: at * 1_000,
+        total: 4,
+    }));
     let facts = guards_over(&events, 1, 100, 110).expect("every guard signal was observed");
     // The intervals stamped within a second of either edge may belong to the other side: 102 to 109 are counted, eight of
     // seven.

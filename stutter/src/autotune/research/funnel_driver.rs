@@ -460,6 +460,7 @@ impl FunnelDriver {
                     Some(step @ (Step::Stopped(_) | Step::Halted(_))) => step,
                     _ => Step::Cancelled,
                 },
+                Err("SettlementPending") => Step::SettlementPending,
                 Err(reason) => Step::OwnershipUnresolved(reason),
             });
         }
@@ -558,6 +559,7 @@ impl FunnelDriver {
                     ended @ (Step::Expired
                     | Step::ActiveBudgetExhausted
                     | Step::Cancelled
+                    | Step::SettlementPending
                     | Step::Halted(_)
                     | Step::Stopped(_)
                     | Step::OwnershipUnresolved(_)),

@@ -5,7 +5,7 @@
 use std::{
     fs::File,
     os::{
-        fd::{AsFd, AsRawFd},
+        fd::{AsFd, AsRawFd, OwnedFd},
         unix::fs::MetadataExt,
     },
     path::{Path, PathBuf},
@@ -14,9 +14,12 @@ use std::{
 
 #[path = "research_recovery_historical.rs"]
 mod historical;
+#[path = "research_recovery_prelaunch.rs"]
+mod prelaunch;
 #[path = "research_recovery_slots.rs"]
 pub(super) mod slots;
 pub(super) use historical::HistoricalPending;
+use prelaunch::{has_started_attempt_without_dispatch, open_campaign, verify_no_attempts};
 
 use crate::autotune::research::{
     CampaignFacts, CampaignLease, ResearchIntentV1, ResearchJournal, ResearchPhase,
@@ -46,6 +49,20 @@ pub(super) struct RecoveredCampaign {
         Option<crate::autotune::research::lease_inspect::historical::HistoricalSettlementV1>,
     pub(super) study_dir: Option<PathBuf>,
     pub(super) terminal_code: Option<&'static str>,
+}
+
+fn recover_completed_or_report(
+    dir: &OwnedFd,
+    owner_uid: u32,
+    now: u64,
+    primary_error: anyhow::Error,
+) -> anyhow::Result<CampaignLease> {
+    match CampaignLease::recover_completed_historical(dir.try_clone()?, owner_uid, now) {
+        Ok(lease) => Ok(lease),
+        Err(historical_error) => Err(anyhow::anyhow!(
+            "campaign recovery failed ({primary_error:#}); completed-history verification failed ({historical_error:#})"
+        )),
+    }
 }
 
 fn has_prepared_finalization(
@@ -82,25 +99,22 @@ impl RecoveryJob {
         ) {
             return self.run_historical(dir);
         }
-        let mut historical = false;
         let mut lease = match &self.facts {
             // An in-flight phase is only recoverable when witnesses can retire the attempt.
             Some(facts) if self.witnesses.is_some() => {
                 match CampaignLease::recover_interrupted_launch(dir.try_clone()?, facts, self.now) {
                     Ok(lease) => lease,
-                    Err(_) => {
-                        historical = true;
-                        CampaignLease::recover_completed_historical(
-                            dir,
-                            crate::syscall::geteuid(),
-                            self.now,
-                        )?
-                    }
+                    Err(error) => recover_completed_or_report(
+                        &dir,
+                        crate::syscall::geteuid(),
+                        self.now,
+                        error,
+                    )?,
                 }
             }
             Some(facts) => match CampaignLease::recover(dir.try_clone()?, facts, self.now) {
                 Ok(lease) => lease,
-                Err(_) => {
+                Err(boundary_error) => {
                     match CampaignLease::recover_interrupted_launch(
                         dir.try_clone()?,
                         facts,
@@ -112,14 +126,33 @@ impl RecoveryJob {
                         {
                             lease
                         }
-                        _ => {
-                            historical = true;
-                            CampaignLease::recover_completed_historical(
-                                dir,
-                                crate::syscall::geteuid(),
-                                self.now,
-                            )?
+                        Ok(lease)
+                            if lease.phase() == ResearchPhase::Launching
+                                && lease.study_root().is_some()
+                                && verify_no_attempts(&lease, self.study_dir.as_deref())
+                                    .is_ok() =>
+                        {
+                            lease
                         }
+                        Ok(lease) if lease.phase() == ResearchPhase::Completed => lease,
+                        Ok(lease) => recover_completed_or_report(
+                            &dir,
+                            crate::syscall::geteuid(),
+                            self.now,
+                            anyhow::anyhow!(
+                                "sealed-boundary recovery failed ({boundary_error:#}); interrupted recovery returned {:?} with launch_history={} and no usable witness",
+                                lease.phase(),
+                                lease.has_started_launch()
+                            ),
+                        )?,
+                        Err(interrupted_error) => recover_completed_or_report(
+                            &dir,
+                            crate::syscall::geteuid(),
+                            self.now,
+                            anyhow::anyhow!(
+                                "sealed-boundary recovery failed ({boundary_error:#}); interrupted recovery failed ({interrupted_error:#})"
+                            ),
+                        )?,
                     }
                 }
             },
@@ -129,13 +162,8 @@ impl RecoveryJob {
                 self.now,
             ) {
                 Ok(lease) => lease,
-                Err(_) => {
-                    historical = true;
-                    CampaignLease::recover_completed_historical(
-                        dir,
-                        crate::syscall::geteuid(),
-                        self.now,
-                    )?
+                Err(error) => {
+                    recover_completed_or_report(&dir, crate::syscall::geteuid(), self.now, error)?
                 }
             },
         };
@@ -144,19 +172,40 @@ impl RecoveryJob {
             // coordinator reserves the action slot until its released artifacts are replayed.
             open_campaign(&lease, self.study_dir.as_deref())?;
             return Ok(RecoveredCampaign {
-                facts: if historical { None } else { self.facts },
+                facts: self.facts,
                 lease: Some(lease),
                 historical: None,
                 study_dir: self.study_dir,
                 terminal_code: None,
             });
         }
-        if lease.has_started_launch() {
-            // Launch history needs the attempt, the process tree and the worker verified; without a
-            // witness factory it stays unsafe, exactly as before.
+        let launch_pre_dispatch_error = if lease.phase() == ResearchPhase::Launching
+            && open_campaign(&lease, self.study_dir.as_deref())?.is_some()
+        {
+            verify_no_attempts(&lease, self.study_dir.as_deref()).err()
+        } else {
+            None
+        };
+        if lease.phase() == ResearchPhase::Launching && launch_pre_dispatch_error.is_none() {
+            let (_, intent) = open_campaign(&lease, self.study_dir.as_deref())?
+                .ok_or_else(|| anyhow::anyhow!("UnsafeToResume: study root disappeared"))?;
+            restore_profiles(self.study_dir.as_deref(), &intent)?;
+            lease.advance(ResearchPhase::Restoring, self.now)?;
+            lease.advance(ResearchPhase::Blocked, self.now)?;
+            return Ok(RecoveredCampaign {
+                facts: self.facts,
+                lease: Some(lease),
+                historical: None,
+                study_dir: self.study_dir,
+                terminal_code: Some("InterruptedBeforeDispatch"),
+            });
+        }
+        if lease.phase() == ResearchPhase::AwaitSafeWindow
+            && has_started_attempt_without_dispatch(&lease, self.study_dir.as_deref())?
+        {
             let factory = self.witnesses.as_ref().ok_or_else(|| {
                 anyhow::anyhow!(
-                    "UnsafeToResume: launch history needs attempt and worker verification"
+                    "UnsafeToResume: started attempt without dispatch requires worker settlement witnesses"
                 )
             })?;
             let terminal_code =
@@ -169,7 +218,64 @@ impl RecoveryJob {
                 terminal_code,
             });
         }
+        if lease.has_started_launch() {
+            // Launch history needs the attempt, the process tree and the worker verified; without a
+            // witness factory it stays unsafe, exactly as before.
+            let factory = self.witnesses.as_ref().ok_or_else(|| match &launch_pre_dispatch_error {
+                Some(error) => anyhow::anyhow!(
+                    "UnsafeToResume: launch history needs attempt and worker verification; pre-dispatch proof failed ({error:#})"
+                ),
+                None => anyhow::anyhow!(
+                    "UnsafeToResume: launch history needs attempt and worker verification"
+                ),
+            })?;
+            let terminal_code = match recover_launched(
+                &mut lease,
+                self.study_dir.as_deref(),
+                factory,
+                self.now,
+            ) {
+                Ok(code) => code,
+                Err(error) if launch_pre_dispatch_error.is_some() => {
+                    anyhow::bail!(
+                        "pre-dispatch proof failed ({launch_pre_dispatch_error:?}); launch reconciliation failed ({error:#})"
+                    )
+                }
+                Err(error) => return Err(error),
+            };
+            return Ok(RecoveredCampaign {
+                facts: self.facts,
+                lease: Some(lease),
+                historical: None,
+                study_dir: self.study_dir,
+                terminal_code,
+            });
+        }
         verify_no_attempts(&lease, self.study_dir.as_deref())?;
+        let prepared_finalization = if lease.phase() == ResearchPhase::Restoring {
+            match open_campaign(&lease, self.study_dir.as_deref())? {
+                Some((campaign, _)) => has_prepared_finalization(
+                    &campaign,
+                    crate::syscall::geteuid(),
+                    lease.intent_sha256(),
+                )?,
+                None => false,
+            }
+        } else {
+            false
+        };
+        let terminal_code = if lease.phase() == ResearchPhase::Restoring && !prepared_finalization {
+            if let Some((_, intent)) = open_campaign(&lease, self.study_dir.as_deref())? {
+                restore_profiles(self.study_dir.as_deref(), &intent)?;
+            }
+            // Restoring is persisted only after the in-process driver has been settled. After a
+            // restart, independently verify there were no attempts and restore protected settings
+            // before sealing a conservative terminal disposition.
+            lease.advance(ResearchPhase::Blocked, self.now)?;
+            Some("RecoveredRestoring")
+        } else {
+            None
+        };
         anyhow::ensure!(
             matches!(
                 lease.phase(),
@@ -187,167 +293,9 @@ impl RecoveryJob {
             lease: Some(lease),
             historical: None,
             study_dir: self.study_dir,
-            terminal_code: None,
+            terminal_code,
         })
     }
-}
-
-/// Open the study's campaign directory and its frozen intent, re-verifying ownership, identity
-/// and that the intent still matches the lease.
-fn open_campaign(
-    lease: &CampaignLease,
-    study_path: Option<&Path>,
-) -> anyhow::Result<Option<(File, ResearchIntentV1)>> {
-    let Some(expected) = lease.study_root() else {
-        anyhow::ensure!(study_path.is_none(), "UnsafeToResume: study root changed");
-        return Ok(None);
-    };
-    let path =
-        study_path.ok_or_else(|| anyhow::anyhow!("UnsafeToResume: study root unavailable"))?;
-    let uid = crate::syscall::geteuid();
-    let root = File::from(crate::syscall::open_dir_no_symlinks(path)?);
-    let metadata = root.metadata()?;
-    anyhow::ensure!(
-        metadata.is_dir()
-            && metadata.uid() == uid
-            && metadata.mode() & 0o077 == 0
-            && metadata.dev() == expected.device
-            && metadata.ino() == expected.inode,
-        "UnsafeToResume: study root identity changed"
-    );
-    let campaign = File::from(crate::syscall::openat_dir_nofollow(
-        root.as_fd(),
-        lease
-            .intent_sha256()
-            .get(..16)
-            .ok_or_else(|| anyhow::anyhow!("invalid digest"))?,
-    )?);
-    let metadata = campaign.metadata()?;
-    anyhow::ensure!(
-        metadata.uid() == uid && metadata.mode() & 0o077 == 0,
-        "untrusted study campaign"
-    );
-    let bytes =
-        crate::autotune::research::report_store::read_private(&campaign, "intent.json", uid)?;
-    let intent: ResearchIntentV1 = serde_json::from_slice(&bytes)?;
-    anyhow::ensure!(
-        intent.uid == uid
-            && intent.study_root == Some(expected)
-            && intent.digest()? == lease.intent_sha256(),
-        "UnsafeToResume: study intent mismatch"
-    );
-    Ok(Some((campaign, intent)))
-}
-
-/// A lease can still say AwaitSafeWindow after the driver has journalled and launched an attempt.
-/// The separate study journal must therefore independently prove that no attempt was started.
-fn verify_no_attempts(lease: &CampaignLease, study_path: Option<&Path>) -> anyhow::Result<()> {
-    let Some((campaign, intent)) = open_campaign(lease, study_path)? else {
-        return Ok(());
-    };
-    for name in ["journal", "dispatch"] {
-        let dir = File::from(crate::syscall::openat_dir_nofollow(campaign.as_fd(), name)?);
-        let metadata = dir.metadata()?;
-        anyhow::ensure!(
-            metadata.uid() == crate::syscall::geteuid() && metadata.mode() & 0o077 == 0,
-            "untrusted study directory"
-        );
-        anyhow::ensure!(
-            std::fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))?
-                .next()
-                .is_none(),
-            "UnsafeToResume: attempt records require settlement verification"
-        );
-    }
-    // A child study's attempts live under `studies/<study>/`, never in the flat directories above.
-    // A child that only began (its directories exist) and never started an attempt is fine; one whose
-    // journal or dispatch holds anything needs settlement verification.
-    let studies = match crate::syscall::openat_dir_nofollow(campaign.as_fd(), "studies") {
-        Ok(dir) => Some(File::from(dir)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error.into()),
-    };
-    let mut recovered = Vec::new();
-    if let Some(studies) = studies {
-        let plan = crate::autotune::research::child_study::plan(&intent)?;
-        for entry in std::fs::read_dir(format!("/proc/self/fd/{}", studies.as_raw_fd()))? {
-            let name = entry?
-                .file_name()
-                .into_string()
-                .map_err(|_| anyhow::anyhow!("invalid child study name"))?;
-            let study = File::from(crate::syscall::openat_dir_nofollow(studies.as_fd(), &name)?);
-            let metadata = study.metadata()?;
-            anyhow::ensure!(
-                metadata.uid() == crate::syscall::geteuid() && metadata.mode() & 0o077 == 0,
-                "untrusted child study directory"
-            );
-            for part in ["journal", "dispatch", "evidence"] {
-                let dir = File::from(crate::syscall::openat_dir_nofollow(study.as_fd(), part)?);
-                anyhow::ensure!(
-                    std::fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))?
-                        .next()
-                        .is_none(),
-                    "UnsafeToResume: child study records require settlement verification"
-                );
-            }
-            let uid = crate::syscall::geteuid();
-            let child: ResearchIntentV1 = serde_json::from_slice(
-                &crate::autotune::research::report_store::read_private(&study, "intent.json", uid)?,
-            )?;
-            anyhow::ensure!(
-                crate::autotune::research::child_verify::derived_from(&child, &intent, &name),
-                "UnsafeToResume: a child study intent differs"
-            );
-            let planned = plan
-                .iter()
-                .find(|item| item.study_sha256.get(..16) == Some(name.as_str()))
-                .ok_or_else(|| anyhow::anyhow!("UnsafeToResume: child study is not planned"))?
-                .clone();
-            let journal = ResearchJournal::open(
-                crate::syscall::openat_dir_nofollow(study.as_fd(), "journal")?,
-                uid,
-                build_schedule(&child)?,
-            )?;
-            let evidence = File::from(crate::syscall::openat_dir_nofollow(
-                study.as_fd(),
-                "evidence",
-            )?);
-            let report = crate::autotune::research::report_store::build_from_dirs(
-                &child, &journal, &evidence,
-            )?;
-            recovered.push(RecoveredChild {
-                dir: study,
-                study: planned,
-                report,
-            });
-        }
-        recovered.sort_by_key(|item| {
-            plan.iter()
-                .position(|study| study.study_sha256 == item.study.study_sha256)
-                .unwrap_or(usize::MAX)
-        });
-    }
-    slots::verify_no_slot_attempts(&campaign, crate::syscall::geteuid(), &intent)?;
-    // Even without a launch, a funnel may have applied a profile while awaiting a safe window.
-    restore_profiles(study_path, &intent)?;
-    let allow_new = !matches!(
-        lease.phase(),
-        ResearchPhase::Completed | ResearchPhase::Blocked | ResearchPhase::Aborted
-    );
-    record_recovered_children(
-        &campaign,
-        crate::syscall::geteuid(),
-        &intent,
-        recovered,
-        allow_new,
-    )?;
-    if lease.phase() == ResearchPhase::Restoring {
-        anyhow::ensure!(
-            has_prepared_finalization(&campaign, crate::syscall::geteuid(), lease.intent_sha256())?,
-            "UnsafeToResume: restoring lease has no prepared finalization"
-        );
-    }
-    Ok(())
 }
 
 struct RecoveredChild {

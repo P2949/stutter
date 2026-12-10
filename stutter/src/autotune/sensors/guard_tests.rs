@@ -95,15 +95,27 @@ mod guard_event {
     use crate::autotune::objective::ObjectiveSignalQuality;
 
     fn guard(values: &[(&str, f64)]) -> SensorReading {
+        let mut counters = [
+            "low_delta",
+            "high_delta",
+            "max_delta",
+            "oom_delta",
+            "oom_kill_delta",
+        ]
+        .into_iter()
+        .map(|key| (key.to_owned(), 0.0))
+        .collect::<BTreeMap<_, _>>();
+        counters.extend(
+            values
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), *value)),
+        );
         SensorReading {
             sensor: "oom_guard".into(),
             monotonic_ns: 0,
             scope: SensorScope::Cgroup,
             quality: ObjectiveSignalQuality::Direct,
-            values: values
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), *v))
-                .collect::<BTreeMap<_, _>>(),
+            values: counters,
             lost: 0,
             provenance: String::new(),
         }
@@ -120,7 +132,13 @@ mod guard_event {
             None
         );
         assert_eq!(memory_guard_event(&[]), None);
-        assert_eq!(memory_guard_event(&[guard(&[])]), None);
+        let missing = SensorReading {
+            quality: ObjectiveSignalQuality::Missing,
+            values: BTreeMap::new(),
+            lost: 1,
+            ..guard(&[])
+        };
+        assert!(memory_guard_event(&[missing]).is_some());
         let other_sensor = SensorReading {
             sensor: "psi_system".into(),
             ..guard(&[("oom_kill_delta", 9.0)])

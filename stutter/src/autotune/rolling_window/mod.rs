@@ -21,6 +21,11 @@ use crate::{
 pub struct RollingWindow {
     duration: Duration,
     intervals: VecDeque<IntervalRecord>,
+    /// Each interval's loss as `(elapsed_ms, lost)`, kept apart from the task records: an interval with no target
+    /// record still lost what it lost.
+    interval_losses: VecDeque<(u64, u64)>,
+    /// The CPU's cumulative throttle counter as `(elapsed_ms, total)`.
+    cpu_throttle: VecDeque<(u64, u64)>,
     frames: VecDeque<FrameEvent>,
     diagnoses: VecDeque<LiveDiagnosisEntry>,
     irq_events: VecDeque<IrqEventRecord>,
@@ -38,6 +43,8 @@ impl RollingWindow {
         Self {
             duration,
             intervals: VecDeque::new(),
+            interval_losses: VecDeque::new(),
+            cpu_throttle: VecDeque::new(),
             frames: VecDeque::new(),
             diagnoses: VecDeque::new(),
             irq_events: VecDeque::new(),
@@ -89,6 +96,42 @@ impl RollingWindow {
         &self.workload_progress
     }
 
+    /// Account one interval's loss, whether or not it carried any task record.
+    pub fn push_interval_loss(&mut self, elapsed_ms: u64, lost: u64) {
+        if lost > 0 {
+            self.interval_losses.push_back((elapsed_ms, lost));
+        }
+        self.prune_to(
+            self.latest_elapsed_ms()
+                .unwrap_or(elapsed_ms)
+                .max(elapsed_ms),
+        );
+    }
+
+    pub(crate) fn push_cpu_throttle(&mut self, elapsed_ms: u64, total: u64) {
+        self.cpu_throttle.push_back((elapsed_ms, total));
+        self.prune_to(
+            self.latest_elapsed_ms()
+                .unwrap_or(elapsed_ms)
+                .max(elapsed_ms),
+        );
+    }
+
+    /// Throttle events inside the window: two readings of a counter that never stepped back, or nothing.
+    pub(crate) fn cpu_throttle_events(&self) -> Option<u64> {
+        let (first, last) = (self.cpu_throttle.front()?, self.cpu_throttle.back()?);
+        let ordered = self
+            .cpu_throttle
+            .iter()
+            .zip(self.cpu_throttle.iter().skip(1))
+            .all(|(a, b)| a.1 <= b.1);
+        (self.cpu_throttle.len() >= 2 && ordered).then(|| last.1 - first.1)
+    }
+
+    pub(crate) fn interval_losses(&self) -> &VecDeque<(u64, u64)> {
+        &self.interval_losses
+    }
+
     pub fn push_workload_progress(
         &mut self,
         record: crate::workload_progress::WorkloadProgressRecord,
@@ -132,6 +175,7 @@ impl RollingWindow {
 
     pub fn clear(&mut self) {
         self.intervals.clear();
+        self.interval_losses.clear();
         self.frames.clear();
         self.diagnoses.clear();
         self.irq_events.clear();
@@ -250,6 +294,8 @@ impl RollingWindow {
         let start_ms = self.window_start_ms_for(now_elapsed_ms);
 
         drain_front_before_elapsed(&mut self.intervals, start_ms, |record| record.elapsed_ms);
+        drain_front_before_elapsed(&mut self.interval_losses, start_ms, |loss| loss.0);
+        drain_front_before_elapsed(&mut self.cpu_throttle, start_ms, |reading| reading.0);
         drain_front_before_elapsed(&mut self.frames, start_ms, |frame| frame.elapsed_ms);
         drain_front_before_elapsed(&mut self.diagnoses, start_ms, |diagnosis| {
             diagnosis.elapsed_ms

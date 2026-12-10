@@ -184,6 +184,8 @@ pub struct CampaignLease {
     intent_sha256: String,
     ever_launched: bool,
     study_root: Option<super::StudyRootIdentity>,
+    #[cfg(test)]
+    fail_transition_to: Option<ResearchPhase>,
 }
 
 fn locked_dir(dir: OwnedFd, uid: u32) -> anyhow::Result<File> {
@@ -304,6 +306,8 @@ impl CampaignLease {
             intent_sha256,
             ever_launched: false,
             study_root: header.intent.study_root,
+            #[cfg(test)]
+            fail_transition_to: None,
         })
     }
 
@@ -368,6 +372,33 @@ impl CampaignLease {
             sequence += 1;
             anyhow::ensure!(sequence as usize <= event_limit, "too many campaign events");
             let name = format!("event-{sequence:04}.json");
+            let temporary = format!("{name}.tmp");
+            if names.contains(&temporary) && !names.contains(&name) {
+                let bytes = read_file(&dir, facts.uid, &temporary)?;
+                let event: Event = serde_json::from_slice(&bytes)?;
+                anyhow::ensure!(
+                    event.sequence == sequence
+                        && event.previous_sha256 == previous
+                        && event.to == ResearchPhase::AwaitSafeWindow
+                        && event.semantically_valid(
+                            phase,
+                            last_unix_seconds,
+                            header.intent.deadline_unix_seconds,
+                            Some(now)
+                        ),
+                    "interrupted campaign event is not a no-effect admission transition"
+                );
+                let recovered = super::atomic_recovery::remove_uncommitted_temp(
+                    &dir, &temporary, &name, facts.uid, MAX_FILE,
+                )?;
+                anyhow::ensure!(recovered, "expected campaign event temporary disappeared");
+                names.remove(&temporary);
+                anyhow::ensure!(
+                    names.is_empty(),
+                    "unexpected campaign entries alongside interrupted event"
+                );
+                break;
+            }
             anyhow::ensure!(
                 names.remove(&name),
                 "UnsafeToResume: unknown or out-of-order campaign entry"
@@ -419,6 +450,8 @@ impl CampaignLease {
             intent_sha256: header.intent_sha256,
             ever_launched,
             study_root: header.intent.study_root,
+            #[cfg(test)]
+            fail_transition_to: None,
         })
     }
 
@@ -546,6 +579,11 @@ impl CampaignLease {
         self.advance_inner(next, now, None)
     }
 
+    #[cfg(test)]
+    pub(crate) fn fail_transition_to_for_test(&mut self, phase: ResearchPhase) {
+        self.fail_transition_to = Some(phase);
+    }
+
     pub fn block_for_deadline(&mut self, now: u64) -> anyhow::Result<()> {
         anyhow::ensure!(
             now >= self.deadline_unix_seconds,
@@ -582,6 +620,11 @@ impl CampaignLease {
             "campaign clock moved backward or deadline expired"
         );
         self.verify_current()?;
+        #[cfg(test)]
+        if self.fail_transition_to == Some(next) {
+            self.fail_transition_to = None;
+            anyhow::bail!("injected phase-transition persistence failure");
+        }
         let sequence = self.sequence + 1;
         let event = Event {
             sequence,

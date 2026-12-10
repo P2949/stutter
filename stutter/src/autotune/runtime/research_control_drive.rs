@@ -235,6 +235,7 @@ impl ResearchCoordinator {
         };
         let ok = match step {
             Step::Waiting => true,
+            Step::SettlementPending => true,
             Step::Running(_) => {
                 active.lease.phase() != ResearchPhase::AwaitSafeWindow
                     || advance(active, &[ResearchPhase::Launching])

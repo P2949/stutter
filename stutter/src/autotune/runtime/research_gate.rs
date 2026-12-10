@@ -101,6 +101,20 @@ impl AutotuneRuntime {
         }
     }
 
+    /// Read the CPU's throttle counters for the controller's window and the observer's.
+    pub(super) fn observe_cpu_throttle(&mut self, elapsed_ms: u64) {
+        let root = std::path::Path::new(crate::autotune::cpu_throttle::CPU_ROOT);
+        let Some(total) = crate::autotune::cpu_throttle::read_total(root) else {
+            return;
+        };
+        self.controller.window.push_cpu_throttle(elapsed_ms, total);
+        if let Some(resident) = self.research_resident.as_ref()
+            && let Ok(mut observer) = resident.lock()
+        {
+            observer.observe_cpu_throttle(elapsed_ms, total);
+        }
+    }
+
     /// Report the planning decision the runtime just emitted (the planner's own account of what it offered).
     pub(super) fn observe_research_decision(&self, entry: &super::AutotuneDecisionStreamEntry) {
         if let Some(resident) = self.research_resident.as_ref()
@@ -186,7 +200,9 @@ impl AutotuneRuntime {
             })
         });
         if let Ok(mut observer) = telemetry.lock() {
-            if frame_event {
+            // While a managed source supplies the frames they are counted where they are read; a bus frame states no
+            // producer and is not the attempt's.
+            if frame_event && self.managed_source.is_none() {
                 observer.count_frame();
             }
             match snapshot {

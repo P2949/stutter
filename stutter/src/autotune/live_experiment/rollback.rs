@@ -13,7 +13,14 @@ pub(super) fn rollback_verification_for_experiment(
     if !observation.target_present {
         return None;
     }
-    let baseline = experiment.baseline_active_config.as_ref()?;
+    let Some(baseline) = experiment.baseline_active_config.as_ref() else {
+        return Some(RollbackVerification {
+            verified: false,
+            expected: "apply-time active config baseline".to_owned(),
+            actual: "missing".to_owned(),
+            reason_code: "rollback_baseline_unavailable".to_owned(),
+        });
+    };
     Some(match post_rollback_active_config {
         Some(post_rollback) => verify_rollback_restored_baseline(
             &experiment.candidate,

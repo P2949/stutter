@@ -52,6 +52,9 @@ pub struct PairResult {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RunnableSummaryRecord {
     pub p99_ns: u64,
+    /// The percentile's lower bound; a record without it proves no improvement.
+    #[serde(default)]
+    pub p99_floor_ns: u64,
     pub samples: u64,
     pub over_5ms: u64,
 }
@@ -60,6 +63,7 @@ impl From<RunnableSummaryRecord> for RunnableSummary {
     fn from(record: RunnableSummaryRecord) -> Self {
         Self {
             p99_ns: record.p99_ns,
+            p99_floor_ns: record.p99_floor_ns,
             samples: record.samples,
             over_5ms: record.over_5ms,
         }

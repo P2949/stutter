@@ -6,13 +6,10 @@ pub(crate) struct CandidateCpuLayout {
     pub(crate) online_mask: crate::affinity::CpuMask,
     pub(crate) render_mask: crate::affinity::CpuMask,
     pub(crate) worker_mask: crate::affinity::CpuMask,
-    pub(crate) compositor_mask: crate::affinity::CpuMask,
     pub(crate) helper_mask: crate::affinity::CpuMask,
     pub(crate) wine_server_mask: crate::affinity::CpuMask,
     pub(crate) separate_game_mask: crate::affinity::CpuMask,
-    pub(crate) separate_compositor_mask: crate::affinity::CpuMask,
     pub(crate) avoid_smt_render_mask: crate::affinity::CpuMask,
-    pub(crate) avoid_smt_compositor_mask: crate::affinity::CpuMask,
     pub(crate) avoid_smt_worker_mask: crate::affinity::CpuMask,
 }
 
@@ -67,8 +64,6 @@ impl CandidateCpuLayout {
             .or_else(|| non_render_cores.first().cloned())
             .or_else(|| cores.first().cloned())?;
 
-        let compositor_cpus = vec![compositor_core.primary_cpu];
-
         let wine_core = non_render_cores
             .iter()
             .find(|core| !same_core(core, &compositor_core))
@@ -76,18 +71,9 @@ impl CandidateCpuLayout {
             .or_else(|| Some(compositor_core.clone()))?;
         let wine_server_cpus = wine_core.cpus.clone();
 
-        let separate_compositor_core = compositor_core.clone();
-        let separate_compositor_cpus = separate_compositor_core.cpus.clone();
-        let separate_game_cpus = cores
-            .iter()
-            .filter(|core| !same_core(core, &separate_compositor_core))
-            .flat_map(|core| core.cpus.iter().copied())
-            .collect::<Vec<_>>();
-        let separate_game_cpus = if separate_game_cpus.is_empty() {
-            online_cpus.clone()
-        } else {
-            separate_game_cpus
-        };
+        // The entire online set remains available to the game. Compositor and GameScope
+        // processes are protected and are never assigned generated affinity rules.
+        let separate_game_cpus = online_cpus.clone();
 
         let render_sibling_set = topology
             .smt_siblings
@@ -95,23 +81,10 @@ impl CandidateCpuLayout {
             .cloned()
             .unwrap_or_else(|| render_all_cpus.clone());
 
-        let avoid_smt_compositor_core = non_render_cores
-            .iter()
-            .find(|core| {
-                core.cpus
-                    .iter()
-                    .all(|cpu| !render_sibling_set.contains(cpu))
-            })
-            .cloned()
-            .or_else(|| non_render_cores.first().cloned())
-            .or_else(|| cores.first().cloned())?;
-
         let avoid_smt_worker_cpus = online_cpus
             .iter()
             .copied()
-            .filter(|cpu| {
-                !render_sibling_set.contains(cpu) && !avoid_smt_compositor_core.cpus.contains(cpu)
-            })
+            .filter(|cpu| !render_sibling_set.contains(cpu))
             .collect::<Vec<_>>();
         let avoid_smt_worker_cpus = if avoid_smt_worker_cpus.is_empty() {
             worker_cpus.clone()
@@ -123,13 +96,10 @@ impl CandidateCpuLayout {
             online_mask,
             render_mask: cpus_to_mask(&render_primary_cpus)?,
             worker_mask: cpus_to_mask(&worker_cpus)?,
-            compositor_mask: cpus_to_mask(&compositor_cpus)?,
             helper_mask: cpus_to_mask(&worker_cpus)?,
             wine_server_mask: cpus_to_mask(&wine_server_cpus)?,
             separate_game_mask: cpus_to_mask(&separate_game_cpus)?,
-            separate_compositor_mask: cpus_to_mask(&separate_compositor_cpus)?,
             avoid_smt_render_mask: cpus_to_mask(&render_primary_cpus)?,
-            avoid_smt_compositor_mask: cpus_to_mask(&[avoid_smt_compositor_core.primary_cpu])?,
             avoid_smt_worker_mask: cpus_to_mask(&avoid_smt_worker_cpus)?,
         })
     }

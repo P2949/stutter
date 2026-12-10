@@ -379,6 +379,61 @@ fn a_running_study_stays_pending_and_is_neither_decided_nor_skipped_until_it_fin
     assert!(runner.ledger().dispositions()[1].result.is_none());
 }
 
+struct PendingAbort {
+    calls: u32,
+}
+
+impl StudyExecutor for PendingAbort {
+    fn abort(&mut self) -> Result<(), &'static str> {
+        Ok(())
+    }
+
+    fn poll(&mut self, _: &ChildStudy, _: u32) -> anyhow::Result<Option<StudyRun>> {
+        Ok(None)
+    }
+
+    fn abort_study(&mut self, study: &ChildStudy) -> Result<Option<StudyRun>, &'static str> {
+        self.calls += 1;
+        if self.calls == 1 {
+            return Err("SettlementPending");
+        }
+        Ok(Some(StudyRun {
+            result: StudyResult::Failed,
+            attempts_used: study.min_attempts,
+            reason: "InterruptedStudy",
+            halt: false,
+            ownership: Ownership::Settled,
+            rule: None,
+        }))
+    }
+}
+
+#[test]
+fn a_pending_abort_keeps_the_child_owned_and_retries_until_settled() {
+    let root = tempfile::tempdir().unwrap();
+    let mut runner = StageRunner::new(open(&root, studies()), 100);
+    let mut executor = PendingAbort { calls: 0 };
+    assert_eq!(
+        runner
+            .step(&mut executor, &no_blocker, &mut || false)
+            .unwrap(),
+        RunnerStep::Pending
+    );
+    assert_eq!(
+        runner.abort(&mut executor).unwrap(),
+        Err("SettlementPending")
+    );
+    assert!(runner.in_flight.is_some());
+    assert_eq!(runner.unresolved, None);
+    assert_eq!(runner.abort(&mut executor).unwrap(), Ok(()));
+    assert!(runner.in_flight.is_none());
+    assert_eq!(executor.calls, 2);
+    assert_eq!(
+        runner.ledger().dispositions()[0].result,
+        Some(StudyResult::Failed)
+    );
+}
+
 #[test]
 fn a_restart_while_a_study_is_running_polls_the_same_undecided_study_again() {
     let root = tempfile::tempdir().unwrap();

@@ -251,6 +251,18 @@ impl TelemetryObserver {
         }
     }
 
+    /// A frame the managed source supplied, received (on the unix clock) during `second`. It counts only when that source
+    /// is bound to this attempt's own process.
+    pub fn count_sourced_frame_at(&mut self, second: u64, source: &SourceSnapshot) {
+        if self
+            .running
+            .as_ref()
+            .is_some_and(|running| snapshot_is_bound(source, &running.target))
+        {
+            self.count_frame_at(second);
+        }
+    }
+
     /// The frame source's status after an event.
     pub fn observe_source(&mut self, snapshot: SourceSnapshot) {
         if let Some(running) = self.running.as_mut() {

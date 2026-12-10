@@ -3,8 +3,39 @@ use std::fs;
 use super::{super::*, support::*};
 use crate::{
     actions::*,
-    autotune::{controller_journal::*, history::*},
+    autotune::{
+        controller_journal::*,
+        experiment::ExperimentId,
+        history::*,
+        kept_ledger::{KeptLedgerEntry, kept_ledger_path, read_kept_ledger, record_kept},
+    },
+    daemon::policy::DaemonMode,
 };
+
+fn record_kept_entry(
+    journal_path: &std::path::Path,
+    name: &str,
+    token: RollbackToken,
+) -> ExperimentId {
+    let experiment_id = ExperimentId::try_new(name).unwrap();
+    record_kept(
+        &kept_ledger_path(journal_path),
+        KeptLedgerEntry {
+            boot_id: Some(stutter_core::boot::current_boot_id().unwrap()),
+            experiment_id: experiment_id.clone(),
+            action_id: ActionId::try_new(format!("restore:{name}")).unwrap(),
+            candidate: name.to_owned(),
+            rollback_token: token,
+            mode: Some(DaemonMode::ApplyLowRisk),
+            safety_class: Some(SafetyClass::ReversibleLowRisk),
+            worker_managed: Some(false),
+            worker_plan_json: None,
+            kept_unix_nanos: crate::audit::unix_nanos_now(),
+        },
+    )
+    .unwrap();
+    experiment_id
+}
 
 #[test]
 fn clean_journal_reports_no_active_action() {
@@ -17,6 +48,166 @@ fn clean_journal_reports_no_active_action() {
     assert_eq!(outcome.status, AutotuneRestoreStatus::Clean);
     assert_eq!(outcome.restored_actions, 0);
     assert!(outcome.messages[0].contains("no active autotune action"));
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn clean_journal_still_restores_and_retires_kept_ledger_entries() {
+    let dir = temp_dir("clean-with-kept-ledger");
+    let input = command_input_for_dir(&dir, false);
+    let journal_path = input.journal_path.clone().unwrap();
+    write_controller_journal_clean(&journal_path).unwrap();
+    let token = RollbackToken::NiceRestore {
+        records: Vec::new(),
+    };
+    let experiment_id = record_kept_entry(&journal_path, "kept-emergency-restore", token);
+
+    let outcome = restore_known_autotune_actions(input).unwrap();
+
+    assert_eq!(outcome.status, AutotuneRestoreStatus::Restored);
+    assert_eq!(outcome.restored_actions, 1);
+    assert!(
+        read_kept_ledger(&kept_ledger_path(&journal_path))
+            .unwrap()
+            .entries
+            .iter()
+            .all(|entry| entry.experiment_id != experiment_id)
+    );
+    assert!(
+        fs::read_to_string(dir.join("audit.jsonl"))
+            .unwrap()
+            .contains("kept emergency restore succeeded")
+    );
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn worker_kept_token_without_rollback_plan_faults_and_stays_in_ledger() {
+    let dir = temp_dir("worker-kept-missing-plan");
+    let input = command_input_for_dir(&dir, false);
+    let journal_path = input.journal_path.clone().unwrap();
+    write_controller_journal_clean(&journal_path).unwrap();
+    let experiment_id = ExperimentId::try_new("worker-kept-missing-plan").unwrap();
+    record_kept(
+        &kept_ledger_path(&journal_path),
+        KeptLedgerEntry {
+            boot_id: stutter_core::boot::current_boot_id().ok(),
+            experiment_id: experiment_id.clone(),
+            action_id: ActionId::try_new("nice:set:1:targets:0").unwrap(),
+            candidate: "legacy-worker-token".to_owned(),
+            rollback_token: RollbackToken::NiceRestore {
+                records: Vec::new(),
+            },
+            mode: Some(DaemonMode::ApplyLowRisk),
+            safety_class: Some(SafetyClass::ReversibleLowRisk),
+            worker_managed: Some(true),
+            worker_plan_json: None,
+            kept_unix_nanos: crate::audit::unix_nanos_now(),
+        },
+    )
+    .unwrap();
+
+    let outcome = restore_known_autotune_actions(input).unwrap();
+
+    assert_eq!(outcome.status, AutotuneRestoreStatus::Faulted);
+    let ledger = read_kept_ledger(&kept_ledger_path(&journal_path)).unwrap();
+    assert_eq!(ledger.entries.len(), 1);
+    assert_eq!(ledger.entries[0].experiment_id, experiment_id);
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn keeping_journal_and_kept_ledger_restore_the_shared_token_only_once() {
+    let dir = temp_dir("keeping-shared-token");
+    let input = command_input_for_dir(&dir, false);
+    let journal_path = input.journal_path.clone().unwrap();
+    let experiment_id = ExperimentId::try_new("kept-emergency-restore").unwrap();
+    let action_id = ActionId::try_new("nice:set:1:targets:0").unwrap();
+    let token = RollbackToken::NiceRestore {
+        records: Vec::new(),
+    };
+    let mut record = ControllerJournalRecord::for_phase(
+        ControllerJournalState::Keeping,
+        experiment_id.clone(),
+        action_id,
+        Some(token.clone()),
+    );
+    record.worker_managed = Some(false);
+    write_controller_journal_record(&journal_path, &record).unwrap();
+    record_kept_entry(&journal_path, "kept-emergency-restore", token);
+
+    let outcome = restore_known_autotune_actions(input).unwrap();
+
+    assert_eq!(outcome.status, AutotuneRestoreStatus::Restored);
+    assert_eq!(outcome.restored_actions, 1);
+    assert!(read_controller_journal(&journal_path).unwrap().is_clean());
+    assert!(
+        read_kept_ledger(&kept_ledger_path(&journal_path))
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn dry_run_previews_kept_ledger_without_retiring_it() {
+    let dir = temp_dir("dry-run-kept-ledger");
+    let input = command_input_for_dir(&dir, true);
+    let journal_path = input.journal_path.clone().unwrap();
+    write_controller_journal_clean(&journal_path).unwrap();
+    let token = RollbackToken::NiceRestore {
+        records: Vec::new(),
+    };
+    let experiment_id = record_kept_entry(&journal_path, "dry-run-kept", token);
+
+    let outcome = restore_known_autotune_actions(input).unwrap();
+
+    assert_eq!(outcome.status, AutotuneRestoreStatus::DryRun);
+    assert_eq!(outcome.skipped_actions, 1);
+    assert!(
+        read_kept_ledger(&kept_ledger_path(&journal_path))
+            .unwrap()
+            .entries
+            .iter()
+            .any(|entry| entry.experiment_id == experiment_id)
+    );
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn emergency_restore_attempts_later_kept_tokens_after_an_earlier_failure() {
+    let dir = temp_dir("kept-ledger-continue-after-failure");
+    let input = command_input_for_dir(&dir, false);
+    let journal_path = input.journal_path.clone().unwrap();
+    write_controller_journal_clean(&journal_path).unwrap();
+    let bad_path = dir.join("bad-restore.json");
+    fs::write(&bad_path, b"not valid restore json").unwrap();
+    let bad_id = record_kept_entry(
+        &journal_path,
+        "bad-kept-restore",
+        RollbackToken::CpuAffinityRestoreFile {
+            path: bad_path,
+            affected_tasks: 1,
+        },
+    );
+    let good_id = record_kept_entry(
+        &journal_path,
+        "good-kept-restore",
+        RollbackToken::NiceRestore {
+            records: Vec::new(),
+        },
+    );
+
+    let outcome = restore_known_autotune_actions(input).unwrap();
+
+    assert_eq!(outcome.status, AutotuneRestoreStatus::Faulted);
+    assert_eq!(outcome.failed_actions, 1);
+    assert_eq!(outcome.restored_actions, 1);
+    let ledger = read_kept_ledger(&kept_ledger_path(&journal_path)).unwrap();
+    assert_eq!(ledger.entries.len(), 1);
+    assert_eq!(ledger.entries[0].experiment_id, bad_id);
+    assert_ne!(ledger.entries[0].experiment_id, good_id);
     fs::remove_dir_all(dir).ok();
 }
 
@@ -170,7 +361,7 @@ fn sysfs_restore_token_restores_file_and_cleans_journal_and_writes_logs() {
     let audit_path = input.audit_path.clone().unwrap();
     let history_path = input.history_path.clone().unwrap();
 
-    write_controller_journal_applied(
+    write_controller_journal_applied_with_metadata(
         &journal_path,
         crate::autotune::experiment::ExperimentId::try_new("experiment-1").unwrap(),
         crate::actions::ActionId::try_new("sysfs-restore:test").unwrap(),
@@ -178,6 +369,7 @@ fn sysfs_restore_token_restores_file_and_cleans_journal_and_writes_logs() {
             path: target.clone(),
             original_value: "original".to_owned(),
         },
+        ControllerJournalActionMetadata::default().with_worker_restore(false, None),
     )
     .unwrap();
 
@@ -223,6 +415,8 @@ fn keeping_journal_restores_file_and_cleans_journal() {
         }),
     )
     .with_restore_command("stutter autotune restore");
+    let mut record = record;
+    record.worker_managed = Some(false);
     write_controller_journal_record(&journal_path, &record).unwrap();
 
     let outcome = restore_known_autotune_actions(input).unwrap();

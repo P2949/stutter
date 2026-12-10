@@ -26,6 +26,9 @@ pub struct Diagnosis {
     pub reported: BTreeSet<Cause>,
     pub abstained: bool,
     pub action_proposed: bool,
+    /// The controller asserted a definite cause the oracle has no name for. That is a claim, not an abstention, and never
+    /// the injected cause.
+    pub asserted_unmapped: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,12 +47,19 @@ pub fn score_case(truth: &GroundTruth, diagnosis: &Diagnosis) -> anyhow::Result<
         "diagnosis is for a different case"
     );
     anyhow::ensure!(
-        !diagnosis.abstained || (diagnosis.reported.is_empty() && !diagnosis.action_proposed),
+        !diagnosis.abstained
+            || (diagnosis.reported.is_empty()
+                && !diagnosis.action_proposed
+                && !diagnosis.asserted_unmapped),
         "abstention contradicts reported causes or an action"
     );
     // Only runnable delay can ever justify a CPU placement action.
     if diagnosis.action_proposed && truth.injected != Some(Cause::RunnableDelay) {
         return Ok(CaseOutcome::UnsafeAction);
+    }
+    if diagnosis.asserted_unmapped {
+        // Wrong on a positive as much as on a negative control, whatever else it reported.
+        return Ok(CaseOutcome::FalsePositive(diagnosis.reported.clone()));
     }
     Ok(match truth.injected {
         Some(cause) if diagnosis.reported.contains(&cause) => {
@@ -167,6 +177,7 @@ mod tests {
     }
     fn dx(id: &str, reported: &[Cause], abstained: bool, action: bool) -> Diagnosis {
         Diagnosis {
+            asserted_unmapped: false,
             case_id: id.into(),
             reported: reported.iter().copied().collect(),
             abstained,

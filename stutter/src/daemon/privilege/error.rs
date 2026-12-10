@@ -8,6 +8,8 @@ use super::PrivilegedWorkerResponse;
 
 #[derive(Debug, Error)]
 pub enum PrivilegedWorkerError {
+    #[error("privileged_worker_protocol: {detail}")]
+    Protocol { detail: String },
     #[error(
         "service_token_already_outstanding: the previous identical transaction must be restored before another prepare"
     )]
@@ -28,6 +30,14 @@ pub enum PrivilegedWorkerError {
         "service_rollback_token_not_issued: rollback data does not match a worker-issued durable token"
     )]
     ServiceRollbackTokenNotIssued,
+    #[error(
+        "bounded_service_shutdown_unsupported: the root service worker cannot be stopped by its controller"
+    )]
+    BoundedServiceShutdownUnsupported,
+    #[error(
+        "service_recovery_degraded: outstanding rollback tokens remain unresolved; new apply is disabled"
+    )]
+    ServiceRecoveryDegraded,
     #[error(
         "bounded_service_requires_prepared_transaction: service applies must use prepare and digest-bound commit"
     )]
@@ -174,12 +184,15 @@ pub enum PrivilegedWorkerError {
 impl PrivilegedWorkerError {
     pub const fn reason_code(&self) -> &'static str {
         match self {
+            Self::Protocol { .. } => "privileged_worker_protocol",
             Self::ServiceTokenAlreadyOutstanding => "service_token_already_outstanding",
             Self::SettleIssuedTokensUnsupported => "settle_issued_tokens_unsupported",
             Self::FenceStatusUnsupported => "fence_status_unsupported",
             Self::ServiceRollbackUnresolved => "service_rollback_unresolved",
             Self::StaleTargetBeforeMutation { .. } => "stale_target_before_mutation",
             Self::ServiceRollbackTokenNotIssued => "service_rollback_token_not_issued",
+            Self::BoundedServiceShutdownUnsupported => "bounded_service_shutdown_unsupported",
+            Self::ServiceRecoveryDegraded => "service_recovery_degraded",
             Self::BoundedServiceRequiresPrepared => "bounded_service_requires_prepared_transaction",
             Self::BoundedServiceBackendUnknown => "bounded_service_backend_unknown",
             Self::BoundedServiceTargetBoundaryUnimplemented => {

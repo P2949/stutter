@@ -122,3 +122,31 @@ fn a_window_that_is_not_a_valid_population_never_decides() {
     max.max_ns = 40_000_000;
     assert!(inconclusive(replay_pair(&window(20_000_000), &max)));
 }
+
+/// 2000 events: 1975 at 0.1 ms, 24 at `middle_ns`, one at 40 ms. The 99th percentile is among the 24.
+fn edge_window(middle_ns: u64) -> ReplayWindow {
+    let mut histogram = LatencyHistogram::new();
+    for (delay, count) in [(100_000, 1_975), (middle_ns, 24), (40_000_000, 1)] {
+        for _ in 0..count {
+            histogram.record(delay);
+        }
+    }
+    ReplayWindow {
+        histogram: histogram.snapshot(),
+        max_ns: 40_000_000,
+        ..window(500_000)
+    }
+}
+
+#[test]
+fn events_crossing_a_bucket_edge_neither_keep_nor_regress() {
+    let (above, below) = (edge_window(5_010_000), edge_window(4_990_000));
+    for result in [replay_pair(&above, &below), replay_pair(&below, &above)] {
+        assert!(!improved(&result), "{result:?}");
+    }
+    let kept = replay_pair(&above, &below);
+    assert!(
+        matches!(kept, ExperimentResult::Inconclusive { ref reason } if reason.contains(BELOW_RESOLUTION)),
+        "{kept:?}"
+    );
+}

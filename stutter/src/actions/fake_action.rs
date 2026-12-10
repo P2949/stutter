@@ -38,6 +38,8 @@ pub struct FakeAction {
     switches: FakeActionSwitches,
     slow_apply_duration: Duration,
     restore_path: PathBuf,
+    dry_run_state_override: Option<ActionState>,
+    verify_state_override: Option<ActionState>,
     state: Arc<FakeActionRuntimeState>,
 }
 
@@ -70,6 +72,8 @@ impl FakeAction {
             switches: FakeActionSwitches::default(),
             slow_apply_duration: Duration::from_millis(25),
             restore_path: PathBuf::from("/tmp/stutter-fake-action-restore.json"),
+            dry_run_state_override: None,
+            verify_state_override: None,
             state: Arc::new(FakeActionRuntimeState::default()),
         }
     }
@@ -117,6 +121,16 @@ impl FakeAction {
 
     pub fn with_affected_tasks(mut self, affected_tasks: usize) -> Self {
         self.affected_tasks = affected_tasks;
+        self
+    }
+
+    pub fn with_dry_run_state(mut self, state: ActionState) -> Self {
+        self.dry_run_state_override = Some(state);
+        self
+    }
+
+    pub fn with_verify_state(mut self, state: ActionState) -> Self {
+        self.verify_state_override = Some(state);
         self
     }
 
@@ -241,7 +255,10 @@ impl TuningAction for FakeAction {
 
     fn dry_run(&self) -> anyhow::Result<ActionState> {
         self.push_event("dry_run");
-        Ok(self.action_state(false, self.affected_tasks))
+        Ok(self
+            .dry_run_state_override
+            .clone()
+            .unwrap_or_else(|| self.action_state(false, self.affected_tasks)))
     }
 
     fn apply(&self) -> crate::actions::ApplyResult {
@@ -288,7 +305,10 @@ impl TuningAction for FakeAction {
             anyhow::bail!("fake verify failure");
         }
 
-        Ok(self.action_state(true, 0))
+        Ok(self
+            .verify_state_override
+            .clone()
+            .unwrap_or_else(|| self.action_state(true, 0)))
     }
 
     fn rollback(&self, _token: &RollbackToken) -> anyhow::Result<()> {

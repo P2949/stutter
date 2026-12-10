@@ -223,6 +223,14 @@ fn manager_witness_expires_and_retains_its_identity() {
     assert_eq!(manager.identity(), &identity);
     assert!(!manager.is_fresh());
     assert!(manager.revalidate().is_err());
+    // A fresh authentication over a stale session observation is still not fresh, and the other way round.
+    let mut manager = manager;
+    manager.verified_at = Instant::now();
+    assert!(!manager.is_fresh());
+    manager.session_observed_at = Instant::now();
+    assert!(manager.is_fresh());
+    manager.verified_at = Instant::now() - Duration::from_secs(4);
+    assert!(!manager.is_fresh());
     let _: fn(
         &VerifiedSessionEnvironment,
         &ResearchIntentV1,

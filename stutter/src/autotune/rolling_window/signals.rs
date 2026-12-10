@@ -59,11 +59,14 @@ pub(crate) fn compute_objective_signals(
         .iter()
         .filter_map(|sample| sample.temp_millidegrees)
         .collect::<Vec<_>>();
-    let thermal_throttle_count = thermal_samples
+    let cpu_throttle_events = window.cpu_throttle_events();
+    let thermal_throttle_count = (thermal_samples
         .iter()
         .filter(|temp| **temp >= GPU_THERMAL_DEGRADED_MILLIDEGREES)
-        .count() as u64;
-    let thermal_degraded = (!thermal_samples.is_empty()).then_some(thermal_throttle_count > 0);
+        .count() as u64)
+        .saturating_add(cpu_throttle_events.unwrap_or(0));
+    let thermal_degraded = (!thermal_samples.is_empty() || cpu_throttle_events.is_some())
+        .then_some(thermal_throttle_count > 0);
 
     let cpu_power_limited_event = window
         .cpu_freq_events()
@@ -144,8 +147,11 @@ pub(crate) fn compute_objective_signals(
         } else {
             ObjectiveSignalQuality::Missing
         },
-        thermal: if thermal_degraded.is_some() {
+        // Direct only with the CPU's own counters: a GPU temperature alone does not observe a CPU action.
+        thermal: if cpu_throttle_events.is_some() {
             ObjectiveSignalQuality::Direct
+        } else if thermal_degraded.is_some() {
+            ObjectiveSignalQuality::Derived
         } else {
             ObjectiveSignalQuality::Missing
         },
@@ -239,7 +245,7 @@ pub(crate) fn compute_objective_signals(
         swap_activity_events,
         mem_stall_spike_count,
         dirty_writeback_events: has_block_io_events.then_some(dirty_writeback_events),
-        frame_p99_ms: Some(window.frame_p99_ms()),
+        frame_p99_ms: (!window.frames().is_empty()).then(|| window.frame_p99_ms()),
         frame_samples: Some(window.frames().len() as u64),
         foreground_over_5ms: Some(
             window

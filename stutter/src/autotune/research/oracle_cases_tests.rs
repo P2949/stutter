@@ -1,5 +1,8 @@
 use super::*;
-use crate::diagnosis::{Confidence, EvidenceChain, EvidenceChainKind};
+use crate::{
+    autotune::research::oracle::{CaseOutcome, GroundTruth, score_case},
+    diagnosis::{Confidence, EvidenceChain, EvidenceChainKind},
+};
 
 fn controller(
     cause: StutterCause,
@@ -49,14 +52,33 @@ fn the_controllers_causes_map_to_the_oracles_and_an_unmapped_or_unknown_one_repo
         false,
     );
     assert_eq!(both.reported, [Cause::RunnableDelay].into());
-    // The unknown, and causes the oracle has no name for, are an abstention, never a guess.
+    // Only the unknown is an abstention.
+    let none = from_controller("c3", &controller(StutterCause::Unknown, &[], &[]), false);
+    assert!(none.reported.is_empty() && none.abstained && !none.asserted_unmapped);
+    // A definite cause the oracle has no name for is a claim: neither an abstention nor the injected cause.
+    // An IRQ claim without its attribution chain is not a claim at all.
+    let bare = controller(StutterCause::IrqDelayCandidate, &[], &[]);
+    assert!(from_controller("c3", &bare, false).abstained);
     for cause in [
-        StutterCause::Unknown,
         StutterCause::IrqDelayCandidate,
         StutterCause::RuntimeWaitCandidate,
     ] {
-        let none = from_controller("c3", &controller(cause, &[], &[]), false);
-        assert!(none.reported.is_empty() && none.abstained, "{cause:?}");
+        let chains = [(EvidenceChainKind::Irq, true)];
+        let claim = from_controller("c3", &controller(cause, &[], &chains), false);
+        assert!(claim.reported.is_empty() && !claim.abstained, "{cause:?}");
+        for injected in [None, Some(Cause::IoPressure)] {
+            let truth = GroundTruth {
+                case_id: "c3".into(),
+                injected,
+            };
+            assert!(
+                matches!(
+                    score_case(&truth, &claim),
+                    Ok(CaseOutcome::FalsePositive(_))
+                ),
+                "{cause:?} {injected:?}"
+            );
+        }
     }
     // Proposing an action is never an abstention.
     assert!(!from_controller("c4", &controller(StutterCause::Unknown, &[], &[]), true).abstained);

@@ -48,9 +48,11 @@ mod revalidate;
 mod service_targets;
 mod service_tokens;
 mod socket;
+mod syscall;
 mod validation_fence;
 mod worker;
 mod worker_lifecycle;
+mod worker_protocol;
 pub use allowlist::PrivilegeCommandAllowlist;
 pub(crate) use audit::{CandidateBoundaryAuditInput, PrivilegeBoundaryAuditInput};
 pub use audit::{PrivilegeAuditSink, privileged_operation_audit_event};
@@ -89,6 +91,10 @@ pub(crate) const RESEARCH_PREWRITE_REFUSALS: &[&str] = &[
 ];
 
 pub trait PrivilegedActionService: fmt::Debug + Send + Sync {
+    /// True while the bounded service still has a worker-issued token it could not settle.
+    fn recovery_degraded(&self) -> bool {
+        false
+    }
     /// Archive an exact typed worker refusal when this backend has the root-owned research export.
     /// Implementations without that export deliberately do nothing.
     fn record_research_refusal(
@@ -166,13 +172,21 @@ fn validate_candidate_plan_request(
     request: &CandidateApplyRequest,
     intent: PolicyIntent,
 ) -> anyhow::Result<()> {
+    const MAX_CANDIDATE_PLAN_AGE_NANOS: u128 = 30_000_000_000;
     let now = crate::audit::unix_nanos_now();
     let age_ns = now.saturating_sub(request.plan.created_unix_nanos);
+    // The request comes across worker IPC. A caller may ask for a shorter lease, but cannot
+    // disable freshness checks or extend the product's maximum target-identity window.
+    let max_age_ns = if request.max_plan_age_nanos == 0 {
+        MAX_CANDIDATE_PLAN_AGE_NANOS
+    } else {
+        request.max_plan_age_nanos.min(MAX_CANDIDATE_PLAN_AGE_NANOS)
+    };
 
-    if request.max_plan_age_nanos > 0 && age_ns > request.max_plan_age_nanos {
+    if age_ns > max_age_ns {
         return Err(PrivilegedWorkerError::StaleCandidatePlan {
             age_ns,
-            max_ns: request.max_plan_age_nanos,
+            max_ns: max_age_ns,
         }
         .into());
     }

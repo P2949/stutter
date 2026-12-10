@@ -141,6 +141,7 @@ pub(super) fn fixture_window(
             },
             at,
         );
+        observer.observe_cpu_throttle(elapsed, 0);
         at += 20;
     }
     observer.end_attempt(ended - 10);

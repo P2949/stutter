@@ -18,6 +18,53 @@ use crate::{
     daemon_policy::PolicyIntent,
 };
 
+fn is_task_scoped(scope: crate::daemon_policy::ActionEffectScope) -> bool {
+    matches!(
+        scope,
+        crate::daemon_policy::ActionEffectScope::LocalProcess
+            | crate::daemon_policy::ActionEffectScope::LocalProcessTree
+            | crate::daemon_policy::ActionEffectScope::Cgroup
+    )
+}
+
+fn validate_dry_run_state(
+    scope: crate::daemon_policy::ActionEffectScope,
+    state: &crate::actions::ActionState,
+) -> Result<(), String> {
+    if state.applied {
+        return Err("dry run reported an applied effect".to_owned());
+    }
+    if state.pending_changes == 0 {
+        return Err("dry run found no effect to apply".to_owned());
+    }
+    if is_task_scoped(scope) && (state.affected_tasks == 0 || state.checked_tasks == 0) {
+        return Err(format!(
+            "task-scoped dry run has no verified eligible population (affected={}, checked={})",
+            state.affected_tasks, state.checked_tasks
+        ));
+    }
+    Ok(())
+}
+
+fn validate_verified_state(
+    scope: crate::daemon_policy::ActionEffectScope,
+    state: &crate::actions::ActionState,
+) -> Result<(), String> {
+    if !state.applied || state.pending_changes != 0 {
+        return Err(format!(
+            "readback did not prove a complete applied state (applied={}, pending={})",
+            state.applied, state.pending_changes
+        ));
+    }
+    if is_task_scoped(scope) && (state.affected_tasks == 0 || state.checked_tasks == 0) {
+        return Err(format!(
+            "task-scoped readback has no verified eligible population (affected={}, checked={})",
+            state.affected_tasks, state.checked_tasks
+        ));
+    }
+    Ok(())
+}
+
 pub fn run_audited_action<A>(
     command: &str,
     action: &A,
@@ -191,6 +238,8 @@ where
                 &descriptor,
             )?;
             let dry_run_state = action.dry_run().map_err(ActionError::dry_run_error)?;
+            validate_dry_run_state(descriptor.effect_scope, &dry_run_state)
+                .map_err(ActionError::dry_run)?;
             append_runner_audit_event(
                 audit_path,
                 &audit_event,
@@ -340,7 +389,12 @@ where
             }
 
             audit_event.action_phase = Some(crate::actions::ActionPhase::Verify);
-            let state = match action.verify() {
+            let verification = action.verify().and_then(|state| {
+                validate_verified_state(descriptor.effect_scope, &state)
+                    .map_err(anyhow::Error::msg)?;
+                Ok(state)
+            });
+            let state = match verification {
                 Ok(state) => {
                     append_runner_audit_event(
                         audit_path,

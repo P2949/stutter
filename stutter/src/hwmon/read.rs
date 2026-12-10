@@ -48,8 +48,13 @@ impl HwmonReader {
             _ => None,
         };
 
-        let gpu_clock_mhz = read_u32_cached(&mut self.freq1_input, &mut self.buf)
-            .map(|val| if self.freq1_is_mhz { val } else { val / 1_000 });
+        let gpu_clock_mhz = read_u32_cached(&mut self.freq1_input, &mut self.buf).map(|val| {
+            if self.freq1_is_mhz {
+                val
+            } else {
+                val / 1_000_000
+            }
+        });
 
         GpuSample {
             elapsed_ms,

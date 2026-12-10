@@ -206,7 +206,9 @@ impl DriverStudyAttempts {
             }
         }
         let executed = match step {
-            Step::Waiting | Step::Running(_) | Step::Sealed(_) => return Ok(SlotPoll::Pending),
+            Step::Waiting | Step::Running(_) | Step::SettlementPending | Step::Sealed(_) => {
+                return Ok(SlotPoll::Pending);
+            }
             // The driver keeps ticking toward a settlement next time; the slot keeps its ownership meanwhile.
             Step::OwnershipUnresolved(code) => {
                 return Ok(SlotPoll::Finished(SlotRun::OwnershipUnresolved { code }));

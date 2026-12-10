@@ -257,6 +257,23 @@ fn a_restarted_journal_adopts_one_unsealed_attempt_and_seals_it_without_replay()
 }
 
 #[test]
+fn recovery_removes_only_the_expected_uncommitted_attempt_seal_temp() {
+    let dir = private_dir();
+    let mut journal = open(dir.path()).unwrap();
+    let first = journal.start().unwrap();
+    drop(journal);
+    fs::write(dir.path().join("0000.tmp"), b"partial seal").unwrap();
+    fs::set_permissions(
+        dir.path().join("0000.tmp"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    let (_journal, adopted) = recovery_open(dir.path()).unwrap();
+    assert_eq!(adopted, Some(first));
+    assert!(!dir.path().join("0000.tmp").exists());
+}
+
+#[test]
 fn a_sealed_prefix_has_nothing_to_adopt_and_a_torn_journal_is_refused() {
     let dir = private_dir();
     let mut journal = open(dir.path()).unwrap();

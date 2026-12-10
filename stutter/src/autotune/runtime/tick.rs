@@ -103,6 +103,9 @@ impl AutotuneRuntime {
         &mut self,
         event: MonitorEvent,
     ) -> anyhow::Result<Option<AutotuneDecisionStreamEntry>> {
+        // Every monitor event is a chance to observe a suspend/resume discontinuity; do this
+        // before any event-specific data can advance an active window.
+        self.poll_lifecycle_clock()?;
         match event {
             MonitorEvent::WorkloadProgress { record } => {
                 self.controller.window.push_workload_progress(*record);
@@ -113,12 +116,11 @@ impl AutotuneRuntime {
                 self.update_target_snapshot(&active_targets);
             }
             MonitorEvent::Interval {
+                elapsed_ms,
                 records,
                 drop_counters,
-                ..
             } => {
-                // A suspended gap must clear the window before these intervals join it.
-                self.poll_lifecycle_clock()?;
+                // A suspended gap was handled above before these intervals join the window.
                 self.adopt_monitor_clock(&records);
                 let scored_samples = records
                     .iter()
@@ -141,6 +143,10 @@ impl AutotuneRuntime {
                 self.observe_research_intervals(&records, lost.total());
                 self.latest_drop_counters = lost;
                 self.controller.window.push_intervals(records);
+                self.controller
+                    .window
+                    .push_interval_loss(elapsed_ms, self.latest_drop_counters.total());
+                self.observe_cpu_throttle(elapsed_ms);
                 return self.evaluate_and_emit(None);
             }
             MonitorEvent::Frame { event } => {
@@ -326,7 +332,7 @@ impl AutotuneRuntime {
         observation.sensor_readings = self.sensor_hub.sample();
         // A memory guard firing in the user's session makes a running experiment untrustworthy:
         // restore and invalidate it. This is a safety stop, never an input to planning.
-        self.abort_on_memory_guard(&observation.sensor_readings)?;
+        let session_guard_blocked = self.abort_on_memory_guard(&observation.sensor_readings)?;
         // A stored experiment is keyed on the full context, not the bare inventory hash.
         if let Some(inventory) = observation.topology_signature.clone() {
             observation.topology_signature = Some(self.context_signature(&inventory));
@@ -339,35 +345,44 @@ impl AutotuneRuntime {
             }
         }
 
-        let decision =
-            if let Some(decision) = self.live_experiments.active_window_decision(&observation) {
+        let decision = if session_guard_blocked && self.config.mode().supports_apply() {
+            AutotuneDecision::Noop {
+                reason:
+                    "mandatory session guard is missing, degraded, or crossed; mutation is blocked"
+                        .to_owned(),
+            }
+        } else if self.live_experiments.has_active_experiment() {
+            if let Some(decision) = self.active_experiment_external_mutation_decision(&observation)
+            {
                 decision
-            } else if self.live_experiments.has_active_experiment() {
-                self.active_experiment_external_mutation_decision(&observation)
-                    .unwrap_or_else(|| {
-                        decide_autotune_transition(
-                            &self.controller.policy,
-                            &self.controller.state,
-                            &observation,
-                            None,
-                        )
-                    })
+            } else if let Some(decision) =
+                self.live_experiments.active_window_decision(&observation)
+            {
+                decision
             } else {
-                self.transition_runtime_phase(
-                    AutotuneRuntimePhase::Planning,
-                    "planning candidates for observation",
-                )?;
-                let candidate = self.select_candidate_for_normal_control(&observation)?;
-                self.plan_external_mutation_recovery_decision()
-                    .unwrap_or_else(|| {
-                        decide_autotune_transition(
-                            &self.controller.policy,
-                            &self.controller.state,
-                            &observation,
-                            candidate,
-                        )
-                    })
-            };
+                decide_autotune_transition(
+                    &self.controller.policy,
+                    &self.controller.state,
+                    &observation,
+                    None,
+                )
+            }
+        } else {
+            self.transition_runtime_phase(
+                AutotuneRuntimePhase::Planning,
+                "planning candidates for observation",
+            )?;
+            let candidate = self.select_candidate_for_normal_control(&observation)?;
+            self.plan_external_mutation_recovery_decision()
+                .unwrap_or_else(|| {
+                    decide_autotune_transition(
+                        &self.controller.policy,
+                        &self.controller.state,
+                        &observation,
+                        candidate,
+                    )
+                })
+        };
 
         let reason = forced_reason
             .map(str::to_owned)
@@ -469,21 +484,23 @@ impl AutotuneRuntime {
         let explicit_focus = self.explicit_target_focus();
         let focus = self.latest_focus.as_ref().or(explicit_focus.as_ref());
         let offenders = self.sample_offenders(focus);
-        let extra_config_tids =
-            self.live_experiments
-                .current_experiment()
-                .map_or_else(Vec::new, |experiment| match &experiment.rollback {
-                    crate::actions::RollbackToken::NiceRestore { records } => {
-                        records.iter().map(|record| record.tid()).collect()
-                    }
-                    _ => Vec::new(),
-                });
+        let mut extra_config_tids = std::collections::BTreeSet::new();
+        if let Some(experiment) = self.live_experiments.current_experiment() {
+            extra_config_tids.extend(super::rollback_targets::rollback_token_config_tids(
+                &experiment.rollback,
+            ));
+        }
+        for (_, kept) in self.controller.active_profile_state.kept_actions() {
+            extra_config_tids.extend(super::rollback_targets::rollback_token_config_tids(
+                &kept.rollback,
+            ));
+        }
         AutotuneObservationBuilder::build(AutotuneObservationBuilderInput {
             window: &self.controller.window,
             online_data_quality_policy: &self.config.online_data_quality_policy,
             focus,
             offenders,
-            extra_config_tids,
+            extra_config_tids: extra_config_tids.into_iter().collect(),
             // Preserve the distinction between a configured process-tree root
             // and a focus-derived root, so focus group helpers stay in scope.
             root_pid: self.config.tree_pid().or(self
@@ -588,68 +605,10 @@ impl AutotuneRuntime {
 
         Ok(())
     }
-
-    fn transition_for_decision(
-        &mut self,
-        decision: &AutotuneDecision,
-        reason: &str,
-    ) -> anyhow::Result<()> {
-        let next = match decision {
-            AutotuneDecision::StartExperiment { .. } => AutotuneRuntimePhase::ApplyingCandidate,
-            AutotuneDecision::KeepCurrent { .. } => AutotuneRuntimePhase::KeepingCandidate,
-            AutotuneDecision::Revert { .. } => AutotuneRuntimePhase::RevertingCandidate,
-            AutotuneDecision::Fault { .. } => AutotuneRuntimePhase::Faulted,
-            AutotuneDecision::Noop { .. }
-            | AutotuneDecision::Suggest { .. }
-            | AutotuneDecision::EnterCooldown { .. } => return Ok(()),
-        };
-
-        if next == AutotuneRuntimePhase::ApplyingCandidate {
-            self.prepare_runtime_phase_for_apply_candidate()?;
-        }
-
-        self.transition_runtime_phase(next, format!("applying decision side effect: {reason}"))
-    }
-
-    pub(super) fn prepare_runtime_phase_for_apply_candidate(&mut self) -> anyhow::Result<()> {
-        match self.runtime_phase() {
-            AutotuneRuntimePhase::Idle => {
-                self.transition_runtime_phase(
-                    AutotuneRuntimePhase::ObservingBaseline,
-                    "preparing direct candidate apply from idle runtime",
-                )?;
-                self.transition_runtime_phase(
-                    AutotuneRuntimePhase::Planning,
-                    "preparing direct candidate apply from idle runtime",
-                )
-            }
-            AutotuneRuntimePhase::ObservingBaseline => self.transition_runtime_phase(
-                AutotuneRuntimePhase::Planning,
-                "preparing candidate apply after observation",
-            ),
-            _ => Ok(()),
-        }
-    }
-
-    fn transition_for_outcome(&mut self, event: LiveExperimentEvent) -> anyhow::Result<()> {
-        let next = match event {
-            LiveExperimentEvent::Started => AutotuneRuntimePhase::MeasuringCandidate,
-            LiveExperimentEvent::Kept
-            | LiveExperimentEvent::Reverted
-            | LiveExperimentEvent::CooldownEntered => AutotuneRuntimePhase::ObservingBaseline,
-            LiveExperimentEvent::Faulted => AutotuneRuntimePhase::Faulted,
-            LiveExperimentEvent::Noop => {
-                if self.live_experiments.has_active_experiment() {
-                    AutotuneRuntimePhase::MeasuringCandidate
-                } else {
-                    AutotuneRuntimePhase::ObservingBaseline
-                }
-            }
-        };
-
-        self.transition_runtime_phase(next, format!("live experiment outcome {}", event.as_str()))
-    }
 }
+
+#[path = "tick_transitions.rs"]
+mod transitions;
 
 impl AutotuneRuntime {
     /// Attaches an independently collected frame source. Without one, frames stay unattributed

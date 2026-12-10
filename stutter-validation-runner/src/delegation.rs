@@ -90,16 +90,15 @@ const EMPTY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// True while any cgroup in the subtree still has a task.
 fn populated(dir: &Path) -> io::Result<bool> {
-    if !fs::read_to_string(dir.join("cgroup.procs"))
-        .unwrap_or_default()
+    if !fs::read_to_string(dir.join("cgroup.procs"))?
         .trim()
         .is_empty()
     {
         return Ok(true);
     }
-    for entry in fs::read_dir(dir)?.flatten() {
-        let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
-        if is_dir && populated(&entry.path())? {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() && populated(&entry.path())? {
             return Ok(true);
         }
     }
@@ -315,12 +314,17 @@ mod tests {
         let mount = std::env::temp_dir().join(format!("stutter-deleg-pop-{}", std::process::id()));
         fs::create_dir_all(&mount).unwrap();
         let leaf = prepare(&mount, "busy", None).unwrap();
+        // A plain directory tree stands in for cgroupfs, where every cgroup has these control
+        // files. Keep the fixture complete so populated() can fail closed on genuinely missing
+        // control files without treating fixture omissions as an empty cgroup.
+        fs::write(mount.join(subtree_name("busy")).join("cgroup.procs"), "").unwrap();
+        fs::write(leaf.join("cgroup.procs"), "").unwrap();
         // A task the kill cannot take away, as in a leaked descendant in a nested cgroup.
         let nested = leaf.join("child-made-by-the-suite");
         fs::create_dir_all(&nested).unwrap();
         fs::write(nested.join("cgroup.procs"), "424242\n").unwrap();
         assert!(populated(&mount.join(subtree_name("busy"))).unwrap());
-        fs::remove_file(nested.join("cgroup.procs")).unwrap();
+        fs::write(nested.join("cgroup.procs"), "").unwrap();
         assert!(!populated(&mount.join(subtree_name("busy"))).unwrap());
         fs::write(nested.join("cgroup.procs"), "424242\n").unwrap();
         let root = mount.join(subtree_name("busy"));
@@ -332,6 +336,17 @@ mod tests {
             "a populated subtree is left in place, never forcibly deleted"
         );
         let _ = fs::remove_dir_all(&mount);
+    }
+
+    #[test]
+    fn unreadable_population_state_is_not_treated_as_an_empty_cgroup() {
+        let directory =
+            std::env::temp_dir().join(format!("stutter-deleg-unknown-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+        let error = populated(&directory).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        let _ = fs::remove_dir_all(&directory);
     }
 
     #[test]

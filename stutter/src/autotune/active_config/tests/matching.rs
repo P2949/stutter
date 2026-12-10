@@ -88,6 +88,78 @@ fn candidate_active_config_match_reports_difference_for_task_actions() {
 }
 
 #[test]
+fn cgroup_active_match_treats_an_exited_recorded_target_as_gone() {
+    let task = |tid: u32| crate::actions::cgroup::CgroupPlacementTarget {
+        identity: crate::actions::TaskIdentity {
+            tid: tid.into(),
+            process_pid: Some(tid.into()),
+            comm: Some("game".to_owned()),
+            starttime_ticks: Some(1),
+        },
+        class: TaskClass::Game,
+    };
+    let candidate = CandidateAction::CgroupPlacement {
+        plan: crate::autotune::planning::executable_plan::CgroupPlacementActionPlan {
+            target_root_starttime_ticks: Some(1),
+            name: "game-cgroup".to_owned(),
+            action: crate::actions::cgroup::CgroupPlacementAction {
+                cgroup_root: "/sys/fs/cgroup".into(),
+                target_cgroup: "/game.slice".into(),
+                targets: vec![task(77), task(78)],
+                cpuset_cpus: None,
+                cpuset_mems: None,
+            },
+            target_root_pid: Some(77),
+            evidence: Vec::new(),
+            objective: crate::autotune::objective::ObjectiveKind::DesktopInteractivity,
+        },
+    };
+    let snapshot = ActiveConfigSnapshot {
+        cgroup: crate::autotune::observation::ActiveCgroupSnapshot {
+            per_tid: [(77, "/game.slice".to_owned())].into(),
+        },
+        ..ActiveConfigSnapshot::default()
+    };
+    let active_tasks = vec![active_task(77)];
+
+    let result = candidate.matches_active_config(ActiveConfigMatchInput {
+        snapshot: &snapshot,
+        active_tasks: &active_tasks,
+    });
+
+    assert!(result.is_match(), "{result:?}");
+}
+
+#[test]
+fn cpu_affinity_match_treats_an_exited_or_reused_root_as_gone_without_active_tasks() {
+    let plan = |tree_pid, tree_starttime_ticks| {
+        crate::autotune::planning::executable_plan::CpuAffinityProfilePlan {
+            profile_name: "gone-root".to_owned(),
+            profile: Profile {
+                name: "gone-root".to_owned(),
+                rules: Vec::new(),
+            },
+            tree_pid,
+            tree_starttime_ticks,
+            objective: crate::autotune::objective::ObjectiveKind::GameRunnableLatency,
+        }
+    };
+    for (pid, start_ticks) in [(u32::MAX, 1), (std::process::id(), u64::MAX)] {
+        let candidate = CandidateAction::CpuAffinityProfile {
+            plan: plan(pid, Some(start_ticks)),
+        };
+        let result = candidate.matches_active_config(ActiveConfigMatchInput {
+            snapshot: &ActiveConfigSnapshot::default(),
+            active_tasks: &[],
+        });
+        assert!(
+            matches!(result, ActiveConfigMatch::Matches { .. }),
+            "pid={pid} {result:?}"
+        );
+    }
+}
+
+#[test]
 fn candidate_noop_helper_matches_typed_snapshot_for_task_actions() {
     let root = TestRoot::new("active-config-noop");
     let proc_root = root.join("proc");
@@ -182,6 +254,24 @@ fn cpu_affinity_profile_match_reports_one_differing_tid() {
     });
 
     assert!(matches!(active_match, ActiveConfigMatch::Differs { .. }));
+}
+
+#[test]
+fn cpu_affinity_profile_ignores_a_new_game_task_outside_the_recorded_process_tree() {
+    let profile = profile_for_class(TaskClass::Game, "0-1");
+    let candidate = CandidateAction::cpu_affinity_profile(profile, 11);
+    let snapshot = affinity_snapshot([(11, "0-1"), (22, "2")]);
+    let active_tasks = vec![
+        active_task_with_class(11, TaskClass::Game),
+        active_task_with_class(22, TaskClass::Game),
+    ];
+
+    let result = candidate.matches_active_config(ActiveConfigMatchInput {
+        snapshot: &snapshot,
+        active_tasks: &active_tasks,
+    });
+
+    assert!(result.is_match(), "{result:?}");
 }
 
 #[test]

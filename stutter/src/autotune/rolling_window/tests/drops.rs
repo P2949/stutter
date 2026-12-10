@@ -58,3 +58,17 @@ fn a_new_loss_inside_the_window_is_counted_and_fails_the_zero_loss_policy() {
     window.push_intervals([lossy(1000, 1, 0), lossy(2000, 1, 2)]);
     assert_eq!(window.drop_total(), 2);
 }
+
+#[test]
+fn loss_in_an_interval_without_any_task_record_still_counts_and_ages_out() {
+    let mut window = RollingWindow::new(std::time::Duration::from_secs(10));
+    window.push_intervals([lossy(1000, 1, 0)]);
+    window.push_interval_loss(2000, 3);
+    assert_eq!(window.drop_total(), 3);
+    // The same interval's records and loss entry describe one loss, not two.
+    window.push_intervals([lossy(3000, 1, 2)]);
+    window.push_interval_loss(3000, 2);
+    assert_eq!(window.drop_total(), 5);
+    window.push_interval_loss(30_000, 0);
+    assert_eq!(window.drop_total(), 0);
+}

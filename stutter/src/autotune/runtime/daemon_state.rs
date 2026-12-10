@@ -14,8 +14,8 @@ use crate::{
     },
     daemon::{
         health::{
-            SystemHealthInputs, SystemHealthSnapshot, SystemHealthThresholds,
-            evaluate_system_health,
+            SystemHealthMonitor, SystemHealthProbeRoot, SystemHealthSnapshot,
+            SystemHealthThresholds,
         },
         policy::DaemonMode,
         state::{
@@ -122,13 +122,17 @@ impl AutotuneRuntime {
             ..SystemHealthThresholds::default()
         };
 
-        evaluate_system_health(
-            SystemHealthInputs {
-                ebpf_dropped_events: self.latest_drop_counters.total(),
-                ..SystemHealthInputs::default()
+        let monitor = SystemHealthMonitor::new(
+            SystemHealthProbeRoot {
+                proc_root: std::path::PathBuf::from("/proc"),
+                sys_root: std::path::PathBuf::from("/sys"),
+                disk_path: std::path::PathBuf::from("/"),
             },
-            &thresholds,
-        )
+            thresholds,
+        );
+        let mut inputs = monitor.probe_inputs();
+        inputs.ebpf_dropped_events = self.latest_drop_counters.total();
+        monitor.evaluate(inputs)
     }
 
     fn daemon_active_target_snapshot(&self) -> Option<DaemonTargetState> {

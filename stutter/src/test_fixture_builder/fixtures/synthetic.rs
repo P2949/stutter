@@ -235,6 +235,8 @@ pub(in crate::test_fixture_builder) fn truncated_drop_counters_fixture()
         cpu_accounting_untracked: 0,
         block_zero_keys: 0,
         drm_fence_missing_start: 0,
+        consumer_lost_intervals: 0,
+        consumer_lost_frames: 0,
     };
     apply_artifact_counts(
         &mut session,

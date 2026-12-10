@@ -120,6 +120,19 @@ impl WindowHistogram {
         })
     }
 
+    /// The exclusive lower edge of the bucket holding the percentile.
+    fn percentile_floor(&self, per_thousand: u64) -> u64 {
+        let upper = self.percentile(per_thousand);
+        let mut floor = 0;
+        for bucket in &self.buckets {
+            match bucket.upper_bound_ns {
+                Some(bound) if bound < upper => floor = bound,
+                _ => break,
+            }
+        }
+        floor
+    }
+
     fn percentile(&self, per_thousand: u64) -> u64 {
         let rank = (u128::from(self.samples) * u128::from(per_thousand)).div_ceil(1_000) as u64;
         let mut cumulative = 0u64;
@@ -192,6 +205,7 @@ impl ObjectiveSignals {
         self.runnable_latency_p50_ns = window.map(|window| window.percentile(500));
         self.runnable_latency_p95_ns = window.map(|window| window.percentile(950));
         self.runnable_latency_p99_ns = window.map(|window| window.percentile(990));
+        self.runnable_latency_p99_floor_ns = window.map(|window| window.percentile_floor(990));
         self.runnable_latency_p999_ns = window
             .filter(|window| window.samples >= 10_000)
             .map(|window| window.percentile(999));
@@ -238,9 +252,15 @@ pub(crate) fn complete_runnable_population_for_tests(signals: &mut ObjectiveSign
     signals.runnable_target_root_pid = Some(1234);
     signals.runnable_target_starttime_ticks = Some(1);
     signals.runnable_latency_p99_ns = Some(8_000_000);
+    signals.runnable_latency_p99_floor_ns = Some(8_000_000);
     signals.runnable_latency_max_ns = Some(12_000_000);
     signals.runnable_samples = Some(2_000);
     signals.runnable_over_5ms = Some(20);
+    signals.signal_quality.foreground_latency = ObjectiveSignalQuality::Derived;
+    signals.foreground_over_5ms = Some(0);
+    signals.signal_quality.thermal = ObjectiveSignalQuality::Direct;
+    signals.thermal_degraded = Some(false);
+    signals.thermal_throttle_count = Some(0);
 }
 
 #[cfg(test)]

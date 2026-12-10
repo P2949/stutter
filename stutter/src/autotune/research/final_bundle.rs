@@ -316,6 +316,15 @@ fn summary(report: &Value, response: &Value) -> String {
     ) + &feature::answers::section(response)
 }
 
+/// A child names its planned study by the whole digest or its 16-hex prefix; anything shorter, empty included, joins
+/// nothing.
+fn names_study(name: &str, digest: &str) -> bool {
+    name == digest
+        || (name.len() == 16
+            && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+            && digest.starts_with(name))
+}
+
 /// The verified children, joined to their planned study (profile and stage by digest prefix).
 fn child_rows(response: &Value, with_report: bool) -> Vec<Value> {
     let planned = studies(response);
@@ -336,7 +345,7 @@ fn child_rows(response: &Value, with_report: bool) -> Vec<Value> {
                         study
                             .get("study_sha256")
                             .and_then(Value::as_str)
-                            .is_some_and(|digest| digest.starts_with(name))
+                            .is_some_and(|digest| names_study(name, digest))
                     });
                     let mut row = json!({
                         "study": name,

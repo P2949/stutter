@@ -30,6 +30,7 @@ pub(super) fn typed_report() -> Value {
         attempts_scheduled: 0,
         attempts_sealed: 0,
         attempts_completed: 0,
+        unqualified_evidence: Vec::new(),
         control: crate::autotune::research::ProtonSource::ValveStable,
         arms: Vec::new(),
         treatment: None,

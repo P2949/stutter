@@ -98,12 +98,7 @@ fn apply_to_current_process(
 ) -> std::io::Result<()> {
     let privileged = sys::effective_uid() == 0;
     if privileged {
-        for capability in 0..=LAST_CAPABILITY {
-            if !capabilities.contains(capability) {
-                // EINVAL for capabilities this kernel does not have is expected and harmless.
-                let _ = sys::drop_bounding(capability);
-            }
-        }
+        drop_bounding_set(capabilities, sys::drop_bounding, sys::bounding_capabilities)?;
     }
     if let Some(identity) = identity {
         sys::keep_caps_across_setuid(true)?;
@@ -122,4 +117,62 @@ fn apply_to_current_process(
     }
     sys::keep_caps_across_setuid(false)?;
     sys::set_no_new_privs()
+}
+
+fn drop_bounding_set(
+    capabilities: CapabilitySet,
+    mut drop: impl FnMut(u32) -> std::io::Result<()>,
+    readback: impl FnOnce() -> std::io::Result<u64>,
+) -> std::io::Result<()> {
+    for capability in 0..=LAST_CAPABILITY {
+        if !capabilities.contains(capability)
+            && let Err(error) = drop(capability)
+            && error.raw_os_error() != Some(libc::EINVAL)
+        {
+            return Err(error);
+        }
+    }
+    let actual = readback()?;
+    if actual != capabilities.0 {
+        return Err(std::io::Error::other(format!(
+            "capability bounding set mismatch: expected {:#x}, found {actual:#x}",
+            capabilities.0
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod bounding_set_tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_capability_numbers_are_ignored_but_other_drop_errors_fail() {
+        let wanted = CapabilitySet::of(&[CAP_SYS_NICE]);
+        assert!(
+            drop_bounding_set(
+                wanted,
+                |_| Err(std::io::Error::from_raw_os_error(libc::EINVAL)),
+                || Ok(wanted.0)
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            drop_bounding_set(
+                wanted,
+                |_| Err(std::io::Error::from_raw_os_error(libc::EPERM)),
+                || Ok(wanted.0)
+            )
+            .unwrap_err()
+            .raw_os_error(),
+            Some(libc::EPERM)
+        );
+    }
+
+    #[test]
+    fn bounding_set_readback_must_match_the_requested_capabilities() {
+        let wanted = CapabilitySet::of(&[CAP_SYS_NICE]);
+        assert!(drop_bounding_set(wanted, |_| Ok(()), || Ok(wanted.0)).is_ok());
+        assert!(drop_bounding_set(wanted, |_| Ok(()), || Ok(u64::MAX)).is_err());
+    }
 }

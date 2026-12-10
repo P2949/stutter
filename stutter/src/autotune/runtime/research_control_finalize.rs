@@ -60,6 +60,12 @@ pub(in crate::autotune::runtime) fn prepared_record(
 }
 
 /// Check the durable decision and historical bundle before treating a recovered completion as qualified.
+fn recorded_code(verdict: &serde_json::Value) -> &'static str {
+    crate::autotune::research::verdict::completed_code(
+        verdict["qualification_scope"].as_str().unwrap_or(""),
+    )
+}
+
 pub(super) fn verify_completed_receipt(
     dir: &File,
     uid: u32,
@@ -202,7 +208,7 @@ impl ResearchCoordinator {
             let code = if decision["verdict"]["disposition"] == "AbortedHealth" {
                 "BlockedGpuStability"
             } else if terminal.phase == ResearchPhase::Completed {
-                "QualifiedEndToEnd"
+                recorded_code(&decision["verdict"])
             } else if decision["verdict"]["disposition"] == "PartiallyQualified" {
                 "PartiallyQualified"
             } else {
@@ -238,7 +244,7 @@ impl ResearchCoordinator {
                         uid,
                         &prepared,
                         ResearchPhase::Completed,
-                        "QualifiedEndToEnd",
+                        recorded_code(&decision["verdict"]),
                     )?;
                 }
                 Err(error) => return Err(error),
@@ -252,7 +258,7 @@ impl ResearchCoordinator {
             );
             Ok(
                 if current["verdict"]["final_gate_qualified"] == true && current["status"] == "ok" {
-                    "QualifiedEndToEnd"
+                    recorded_code(&current["verdict"])
                 } else {
                     "PartiallyQualified"
                 },
@@ -445,7 +451,7 @@ impl ResearchCoordinator {
                     Some(crate::autotune::research::driver::FailureClass::Health),
                 )
             } else if qualified && seal_valid {
-                (ResearchPhase::Completed, "QualifiedEndToEnd", None)
+                (ResearchPhase::Completed, recorded_code(verdict), None)
             } else if verdict["disposition"] == "PartiallyQualified" {
                 (ResearchPhase::Blocked, "PartiallyQualified", None)
             } else {

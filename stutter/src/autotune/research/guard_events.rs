@@ -66,6 +66,12 @@ pub enum GuardEvent {
         at: u64,
         event: CpuFreqRecord,
     },
+    /// The CPU's cumulative throttle counter, read at the monitor elapsed time `source_ms`.
+    CpuThrottle {
+        at: u64,
+        source_ms: u64,
+        total: u64,
+    },
     /// A block I/O the monitor attributed to the target, for the I/O case.
     BlockIo {
         at: u64,
@@ -138,7 +144,11 @@ pub(super) fn facts_of(window: &RollingWindow, pid: u32) -> Option<GuardFacts> {
         frame_p99_ms: signals.frame_p99_ms?,
         frame_samples: signals.frame_samples?,
         foreground_over_5ms: signals.foreground_over_5ms?,
-        thermal_degraded: signals.thermal_degraded?,
+        // Guard facts need the CPU's own throttle counters, not a GPU temperature alone.
+        thermal_degraded: signals.thermal_degraded.filter(|_| {
+            signals.signal_quality.thermal
+                == crate::autotune::objective::ObjectiveSignalQuality::Direct
+        })?,
         thermal_throttle_count: signals.thermal_throttle_count?,
         cpu_power_limited: signals.cpu_power_limited?,
         gpu_power_limited: signals.gpu_power_limited?,
@@ -262,12 +272,18 @@ pub(crate) fn guards_over_with_gate_boundaries(
         // The kernel stamped this event when it happened: its own source time, on the clock the scheduler spans are on, never
         // the userspace handling time `elapsed_ms`, which a delayed read would move into another phase.
         GuardEvent::CpuFreq { event, .. } => mapping.monotonic_inside(event.timestamp_ns, from, to),
+        GuardEvent::CpuThrottle { source_ms, .. } => {
+            mapping.timestamp_inside_within(*source_ms, 0, from, to)
+        }
         _ => false,
     }) {
         match event {
             GuardEvent::Frame { event, .. } => window.push_frame(event.clone()),
             GuardEvent::Gpu { sample, .. } => window.push_gpu_sample(sample.clone()),
             GuardEvent::CpuFreq { event, .. } => window.push_cpu_freq_event(event.clone()),
+            GuardEvent::CpuThrottle {
+                source_ms, total, ..
+            } => window.push_cpu_throttle(*source_ms, *total),
             GuardEvent::Interval { .. }
             | GuardEvent::BlockIo { .. }
             | GuardEvent::Diagnosis { .. }

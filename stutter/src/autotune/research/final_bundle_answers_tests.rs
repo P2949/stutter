@@ -37,19 +37,20 @@ fn an_empty_campaign_answers_every_question_with_what_is_absent() {
 #[test]
 fn only_qualified_comparisons_are_results_and_actions_carry_their_transactions() {
     let response = json!({
-        "verdict": { "restoration_verified": true },
+        "verdict": { "final_gate_qualified": true, "loaded_runtime_qualified": true, "raw_files_verified": true,
+            "restoration_verified": true },
         "child_studies": [
             { "study_sha256": "aaaa", "profile": "cpu", "stage": {"stage": "confirm"}, "result": "qualified", "reason": "" },
             { "study_sha256": "bbbb", "profile": "gpu", "stage": {"stage": "confirm"}, "result": "unqualified", "reason": "TooFewPairs" },
             { "study_sha256": "cccc", "profile": "long", "stage": {"stage": "action"}, "result": "qualified", "reason": "" }
         ],
         "child_reports": { "missing": [], "children": [
-            { "study": "aaaa", "reconstruction": true, "report": { "arms": [
+            { "study": "aaaa", "reconstruction": true, "raw_files_verified": true, "report": { "arms": [
                 { "source": "ge", "pairs": 8, "numeric_verdict": "improved", "mean_effect_percent": 3.5,
                   "ci_low_percent": 1.0, "ci_high_percent": 6.0 } ] } },
-            { "study": "bbbb", "reconstruction": true, "report": { "arms": [
+            { "study": "bbbb", "reconstruction": true, "raw_files_verified": true, "report": { "arms": [
                 { "source": "em", "pairs": 2, "numeric_verdict": "regressed" } ] } },
-            { "study": "cccc", "reconstruction": true,
+            { "study": "cccc", "reconstruction": true, "raw_files_verified": true,
               "action_receipts": [ { "action": "CpuAffinityProfile", "pid": 42, "transaction": "exp-1",
                                      "controller_ended": "kept", "controller_reason": "improved" } ],
               "action_latency_result": { "decision": "keep", "pairs": 4 } }
@@ -79,7 +80,7 @@ fn only_qualified_comparisons_are_results_and_actions_carry_their_transactions()
 #[test]
 fn the_conclusion_stands_on_reproduced_holdouts_and_denials_are_listed() {
     let holdout = |study: &str, replication: &str, verdict: &str| {
-        json!({ "study": study, "reconstruction": true, "replication": replication,
+        json!({ "study": study, "reconstruction": true, "raw_files_verified": true, "replication": replication,
                 "report": { "arms": [ { "source": "ge", "pairs": 8, "numeric_verdict": verdict } ] } })
     };
     let planned = |digest: &str, profile: &str| {
@@ -89,7 +90,9 @@ fn the_conclusion_stands_on_reproduced_holdouts_and_denials_are_listed() {
     let mut denied = holdout("dddd", "contradicted", "improved");
     denied["described"] = json!({ "planner": { "windows": 2, "evaluations": 40, "denied_evaluations": 7,
                                                "affinity_candidates": 3, "cgroup_candidates": 0 } });
-    let response = json!({
+    let mut response = json!({
+        "verdict": { "final_gate_qualified": true, "loaded_runtime_qualified": true, "raw_files_verified": true,
+            "restoration_verified": true },
         "child_studies": [ planned("aaaa", "cpu"), planned("bbbb", "gpu"), planned("dddd", "long") ],
         "child_reports": { "missing": [], "children": [
             holdout("aaaa", "reproduced", "improved"),
@@ -109,7 +112,21 @@ fn the_conclusion_stands_on_reproduced_holdouts_and_denials_are_listed() {
     assert!(!text.contains("long holdout (dddd): best"), "{text}");
     assert!(text.contains("evaluated 40 times over 2 windows"), "{text}");
     assert!(text.contains("denied 7 times"), "{text}");
-    assert!(section(&json!({})).contains("Inconclusive: no confirmed comparison"));
+    // The same holdouts inside a campaign that did not pass claim nothing, and unverified raw files count no pairs.
+    response["verdict"]["final_gate_qualified"] = false.into();
+    for child in response["child_reports"]["children"]
+        .as_array_mut()
+        .unwrap()
+    {
+        child["raw_files_verified"] = false.into();
+    }
+    let partial = section(&response);
+    assert!(
+        partial.contains("so no configuration is claimed")
+            && !partial.contains("best source-qualified")
+            && partial.contains("No tool is shown by a verified child report"),
+        "{partial}"
+    );
 }
 
 /// With frame generation the rate counts generated frames: stated as presented, never as a verdict, a valid FPS result
@@ -122,7 +139,7 @@ fn a_frame_generation_study_states_a_presented_rate_and_no_performance_verdict()
         let response = json!({
             "child_studies": [{ "study_sha256": "f1", "profile": "cpu", "stage": stage, "result": "qualified" }],
             "child_reports": { "children": [
-                { "study": "f1", "problem": null, "reconstruction": true, "report": { "arms": [{
+                { "study": "f1", "problem": null, "reconstruction": true, "raw_files_verified": true, "report": { "arms": [{
                     "source": "em", "status": "qualified", "numeric_verdict": "improved", "pairs": 4,
                     "mean_effect_percent": 90.0, "ci_low_percent": 80.0, "ci_high_percent": 99.0 }] } },
             ] },

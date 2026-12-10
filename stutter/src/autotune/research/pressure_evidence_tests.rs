@@ -114,6 +114,7 @@ fn good() -> PressureControlEvidence {
                 "permitted_unix": 1_040, "applied_unix": 1_050, "settled_unix": 1_250,
                 "transaction": "tx-control", "peak_tokens": 1,
                 "original": crate::autotune::research::evidence_producers::kernel_state_json(5_000, 100, 1_000),
+                "applied": crate::autotune::research::evidence_producers::kernel_state_applied_json(5_000, 100, 1_000),
                 "restored": crate::autotune::research::evidence_producers::kernel_state_json(5_000, 100, 1_000),
             }),
             worker_transactions: export((1_049, 1_050, 1_250)),

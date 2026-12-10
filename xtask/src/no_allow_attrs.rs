@@ -33,25 +33,48 @@ pub struct AllowAttributeMatch {
 
 pub fn find_allow_attributes(root: &Path) -> anyhow::Result<Vec<AllowAttributeMatch>> {
     let mut matches = Vec::new();
-    for source_dir in rust_source_roots(root) {
+    for source_dir in rust_source_roots(root)? {
         collect_allow_attributes(root, &source_dir, &mut matches)?;
     }
     Ok(matches)
 }
 
-fn rust_source_roots(root: &Path) -> Vec<PathBuf> {
-    [
-        "stutter",
-        "stutter-common",
-        "stutter-config",
-        "stutter-core",
-        "stutter-ebpf",
-        "stutter-report",
-        "xtask",
-    ]
-    .into_iter()
-    .map(|path| root.join(path))
-    .collect()
+fn rust_source_roots(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let manifest = fs::read_to_string(root.join("Cargo.toml"))
+        .with_context(|| format!("failed to read workspace manifest at {}", root.display()))?;
+    let manifest: toml::Value = toml::from_str(&manifest).context("parse workspace manifest")?;
+    let members = manifest
+        .get("workspace")
+        .and_then(|workspace| workspace.get("members"))
+        .and_then(toml::Value::as_array)
+        .ok_or_else(|| anyhow::anyhow!("workspace manifest has no explicit member list"))?;
+    members
+        .iter()
+        .map(|member| {
+            let member = member
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("workspace member path is not a string"))?;
+            if member.contains('*') {
+                bail!("workspace source scan does not accept wildcard member {member:?}");
+            }
+            let path = PathBuf::from(member);
+            if path.is_absolute()
+                || path
+                    .components()
+                    .any(|component| component == std::path::Component::ParentDir)
+            {
+                bail!("workspace member path is not a safe relative path: {member:?}");
+            }
+            let source = root.join(path);
+            if !source.is_dir() {
+                bail!(
+                    "workspace member directory is missing: {}",
+                    source.display()
+                );
+            }
+            Ok(source)
+        })
+        .collect()
 }
 
 fn collect_allow_attributes(
@@ -111,4 +134,36 @@ pub fn scan_allow_attribute_file(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_source_scan_follows_workspace_members_including_nondefault_members() {
+        let root = std::env::temp_dir().join(format!("stutter-allow-roots-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for member in ["default-crate", "nondefault-crate"] {
+            fs::create_dir_all(root.join(member).join("src")).unwrap();
+            fs::write(
+                root.join(member).join("Cargo.toml"),
+                "[package]\nname='fixture'\nversion='0.1.0'\nedition='2024'\n",
+            )
+            .unwrap();
+        }
+        fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers=['default-crate','nondefault-crate']\n",
+        )
+        .unwrap();
+        fs::write(root.join("default-crate/src/lib.rs"), "pub fn ok() {}\n").unwrap();
+        let planted = ["#[", "allow(unused)]\npub fn planted() {}\n"].concat();
+        fs::write(root.join("nondefault-crate/src/lib.rs"), planted).unwrap();
+
+        let matches = find_allow_attributes(&root).unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].path, Path::new("nondefault-crate/src/lib.rs"));
+        let _ = fs::remove_dir_all(root);
+    }
 }

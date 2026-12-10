@@ -588,7 +588,7 @@ fn an_attempt_the_machine_slept_through_is_never_sealed() {
             // The sleep falls between the first poll and the second.
             let slept = if reads > 2 { wall_jump_ms } else { 0 };
             LifecycleClockSample {
-                realtime_ms: 1_000_000 + reads * 1_000 + slept,
+                boottime_ms: 1_000_000 + reads * 1_000 + slept,
                 monotonic_ms: reads * 1_000,
             }
         }));

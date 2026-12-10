@@ -1,16 +1,22 @@
+use anyhow::Context;
+
 use super::{AutotuneRuntime, planning::plan_has_deny_reason};
-use crate::autotune::{
-    active_config::{ActiveConfigMatch, ActiveConfigMatchInput},
-    decision::AutotuneDecision,
-    experiment::ExperimentId,
-    external_mutation::{
-        ExternalMutationRecoveryDecision, recovery_decision_for_active_experiment,
-        recovery_decision_for_kept_action,
+use crate::{
+    actions::RollbackToken,
+    autotune::{
+        active_config::{ActiveConfigMatch, ActiveConfigMatchInput},
+        controller_journal,
+        decision::AutotuneDecision,
+        experiment::ExperimentId,
+        external_mutation::{
+            ExternalMutationRecoveryDecision, recovery_decision_for_active_experiment,
+            recovery_decision_for_kept_action,
+        },
+        observation::AutotuneObservation,
+        planner::CandidateDenyReason,
+        planning::candidate::CandidateAction,
+        state::ControllerPhase,
     },
-    observation::AutotuneObservation,
-    planner::CandidateDenyReason,
-    planning::candidate::CandidateAction,
-    state::ControllerPhase,
 };
 
 impl AutotuneRuntime {
@@ -87,6 +93,16 @@ impl AutotuneRuntime {
                 reason,
             },
             ExternalMutationRecoveryDecision::AcceptExternalMutationAndResync => {
+                let active = self.live_experiments.current_experiment().cloned();
+                if let Some(experiment) = active.as_ref()
+                    && let Err(error) = self.retire_active_experiment_for_resync(experiment)
+                {
+                    return AutotuneDecision::Fault {
+                        reason: format!(
+                            "external_mutation_retirement_failed: active experiment token remains recoverable: {error:#}"
+                        ),
+                    };
+                }
                 let abandoned = self.live_experiments.abandon_current_for_external_resync();
                 self.controller.state.active_experiment = None;
                 self.controller.state.phase = ControllerPhase::Observing;
@@ -132,6 +148,16 @@ impl AutotuneRuntime {
                     }
                 }
                 ExternalMutationRecoveryDecision::AcceptExternalMutationAndResync => {
+                    let active = self.live_experiments.current_experiment().cloned();
+                    if let Some(experiment) = active.as_ref()
+                        && let Err(error) = self.retire_active_experiment_for_resync(experiment)
+                    {
+                        return Some(AutotuneDecision::Fault {
+                            reason: format!(
+                                "external_mutation_retirement_failed: active experiment token remains recoverable: {error:#}"
+                            ),
+                        });
+                    }
                     let abandoned = self.live_experiments.abandon_current_for_external_resync();
                     self.controller.state.active_experiment = None;
                     self.controller.state.phase = ControllerPhase::Observing;
@@ -158,6 +184,19 @@ impl AutotuneRuntime {
             );
             return Some(match decision {
                 ExternalMutationRecoveryDecision::AbandonKeptAction => {
+                    let kept: Vec<_> = self
+                        .controller
+                        .active_profile_state
+                        .kept_actions()
+                        .map(|(_, kept)| kept.clone())
+                        .collect();
+                    if let Err(error) = self.retire_kept_actions_for_resync(&kept) {
+                        return Some(AutotuneDecision::Fault {
+                            reason: format!(
+                                "external_mutation_retirement_failed: kept actions remain recoverable: {error:#}"
+                            ),
+                        });
+                    }
                     let abandoned = self
                         .controller
                         .active_profile_state
@@ -183,6 +222,88 @@ impl AutotuneRuntime {
         }
 
         None
+    }
+
+    fn settle_external_token(
+        &self,
+        candidate: &CandidateAction,
+        token: &RollbackToken,
+    ) -> anyhow::Result<()> {
+        let service = super::tick::resolve_privileged_action_service(&self.config)?;
+        let Some(service) = service.as_service() else {
+            anyhow::ensure!(
+                self.config.simulate_action_effects,
+                "external resync has no privileged rollback service"
+            );
+            return Ok(());
+        };
+        service.rollback(crate::daemon::privilege::RollbackRequest {
+            candidate: candidate.clone(),
+            token: token.clone(),
+            policy: self.config.daemon_policy.clone(),
+            context: Default::default(),
+        })?;
+        Ok(())
+    }
+
+    fn retire_active_experiment_for_resync(
+        &self,
+        experiment: &crate::autotune::live_experiment::LiveExperiment,
+    ) -> anyhow::Result<()> {
+        if !experiment.candidate.is_mutation_provider() {
+            return Ok(());
+        }
+        let journal = self
+            .config
+            .controller_journal_path
+            .as_deref()
+            .context("active mutation has no configured durable controller journal")?;
+        if self.worker_managed_token(&experiment.safety_class) {
+            self.settle_external_token(&experiment.candidate, &experiment.rollback)?;
+        }
+        controller_journal::write_controller_journal_clean(journal)
+            .context("failed to durably clear retired active controller journal")
+            .map(|_| ())
+    }
+
+    pub(super) fn retire_kept_actions_for_resync(
+        &self,
+        kept: &[crate::autotune::kept::KeptCandidateState],
+    ) -> anyhow::Result<()> {
+        let has_mutation = kept
+            .iter()
+            .any(|action| action.candidate.is_mutation_provider());
+        let journal = self.config.controller_journal_path.as_deref();
+        anyhow::ensure!(
+            !has_mutation || journal.is_some(),
+            "kept mutation has no configured durable controller journal"
+        );
+        for action in kept {
+            if action.candidate.is_mutation_provider()
+                && self.worker_managed_token(&action.candidate.safety_class())
+            {
+                self.settle_external_token(&action.candidate, &action.rollback)?;
+            }
+        }
+        if let Some(journal) = journal {
+            let ledger = crate::autotune::kept_ledger::kept_ledger_path(journal);
+            for action in kept {
+                crate::autotune::kept_ledger::retire_kept(&ledger, &action.experiment_id)
+                    .with_context(|| {
+                        format!(
+                            "token for kept action {} retired but its durable kept ledger remains",
+                            action.experiment_id
+                        )
+                    })?;
+            }
+        }
+        Ok(())
+    }
+
+    fn worker_managed_token(&self, safety_class: &crate::actions::SafetyClass) -> bool {
+        self.config.daemon_config.autotune.worker_only_mutation
+            || (self.config.mode() == crate::daemon::policy::DaemonMode::ApplyMediumRisk
+                && *safety_class > crate::actions::SafetyClass::ReversibleLowRisk)
     }
 
     pub(super) fn rollback_live_experiment(

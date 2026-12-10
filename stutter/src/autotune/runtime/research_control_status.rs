@@ -34,7 +34,19 @@ impl ResearchCoordinator {
         }
     }
 
+    /// The resident's own facts, from which a fresh intent is built (PLAN N-04): the exact values admission compares. Without
+    /// them the answer names why they could not be produced.
+    pub(super) fn facts_response(&self) -> String {
+        match &self.facts {
+            Some(facts) => serde_json::json!({ "status": "ok", "facts": facts }).to_string() + "\n",
+            None => response("blocked", self.context_blocker),
+        }
+    }
+
     pub(super) fn status(&self) -> String {
+        if self.pending_terminal.is_some() {
+            return response("blocked", "TerminalSettlementPending");
+        }
         if let Some(active) = &self.active {
             if let Some(code) = self.storage_blocker {
                 return response("blocked", code);
@@ -117,5 +129,38 @@ impl ResearchCoordinator {
         })
         .to_string()
             + "\n"
+    }
+}
+
+impl ResearchCoordinator {
+    /// A full reconstruction re-reads every sealed file and holds the coordinator for as long as that takes, so it
+    /// waits until no campaign is being driven; the driver's health sampling and settlement never wait behind it.
+    pub(super) fn verify_response(&self, uid: u32) -> String {
+        if self.driver.is_some() {
+            return response("blocked", "VerificationDeferredCampaignLive");
+        }
+        self.report_response(true, uid)
+    }
+}
+
+/// A reply no client would read whole is refused here by name; the named bundle on disk still holds the evidence.
+pub(super) fn bounded(reply: String) -> String {
+    if reply.len() > crate::autotune::research::MAX_RESPONSE_BYTES {
+        return response("blocked", "ResponseTooLarge");
+    }
+    reply
+}
+
+#[cfg(test)]
+mod bounded_tests {
+    use super::bounded;
+    use crate::autotune::research::MAX_RESPONSE_BYTES;
+
+    #[test]
+    fn a_reply_over_the_frame_limit_is_refused_by_name_and_a_large_one_under_it_is_sent() {
+        let report = "x".repeat(10 * 1024);
+        assert_eq!(bounded(report.clone()), report);
+        let reply = bounded("x".repeat(MAX_RESPONSE_BYTES + 1));
+        assert!(reply.contains("ResponseTooLarge"), "{reply}");
     }
 }

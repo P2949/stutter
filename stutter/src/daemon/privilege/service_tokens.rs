@@ -1,5 +1,7 @@
 //! Root-owned record of issued service tokens. A private socket authenticates the controller;
 //! only this durable ledger authorizes privileged restoration of caller-supplied token data.
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde::{Deserialize, Serialize};
 
 use super::*;
@@ -11,6 +13,7 @@ pub(super) struct ServiceActionService {
     targets: super::service_targets::ServiceTargets,
     /// The narrow, controller-readable export of this worker's transaction lifecycle for a research campaign.
     export: super::research_export::ResearchExport,
+    recovery_degraded: AtomicBool,
 }
 
 /// Settled tokens the ledger keeps as tombstones, so that a repeated restore of a recent token
@@ -56,6 +59,7 @@ impl ServiceActionService {
             targets: super::service_targets::ServiceTargets::new(uid, cgroup)
                 .with_fence(home.join(super::validation_fence::FENCE_FILE), 0),
             export: super::research_export::ResearchExport::disabled(),
+            recovery_degraded: AtomicBool::new(false),
         }
     }
 
@@ -177,15 +181,45 @@ impl ServiceActionService {
         &self,
         policy: &crate::daemon_policy::DaemonPolicy,
     ) -> anyhow::Result<()> {
-        for issued in self.read()?.into_iter().filter(|issued| !issued.restored) {
-            self.rollback(RollbackRequest {
-                candidate: issued.plan.into_plan_request()?.candidate,
-                token: issued.token,
-                policy: policy.clone(),
-                context: Default::default(),
-            })?;
+        let outstanding: Vec<_> = self
+            .read()?
+            .into_iter()
+            .filter(|issued| !issued.restored)
+            .collect();
+        let mut failures = Vec::new();
+        for issued in &outstanding {
+            let result = (|| {
+                self.rollback(RollbackRequest {
+                    candidate: issued.plan.clone().into_plan_request()?.candidate,
+                    token: issued.token.clone(),
+                    policy: policy.clone(),
+                    context: Default::default(),
+                })?;
+                Ok::<(), anyhow::Error>(())
+            })();
+            if let Err(error) = result {
+                let digest = rollback_snapshot_digest(&issued.token);
+                failures.push(format!(
+                    "token {}: {error:#}",
+                    &digest[..digest.len().min(12)]
+                ));
+            }
         }
-        Ok(())
+        if failures.is_empty() {
+            self.recovery_degraded.store(false, Ordering::Release);
+            Ok(())
+        } else {
+            self.recovery_degraded.store(true, Ordering::Release);
+            Err(
+                anyhow::Error::new(PrivilegedWorkerError::ServiceRollbackUnresolved).context(
+                    format!(
+                        "{} outstanding worker token(s) remain unresolved: {}",
+                        failures.len(),
+                        failures.join("; ")
+                    ),
+                ),
+            )
+        }
     }
 
     /// A transaction that stopped before its first mutable write leaves nothing to restore,
@@ -275,7 +309,11 @@ impl ServiceActionService {
         Ok(())
     }
 
-    fn record(&self, token: &RollbackToken, plan: &CandidatePlanRequest) -> anyhow::Result<()> {
+    pub(super) fn record(
+        &self,
+        token: &RollbackToken,
+        plan: &CandidatePlanRequest,
+    ) -> anyhow::Result<()> {
         let mut tokens = self.read()?;
         let digest = rollback_snapshot_digest(token);
         if let Some(issued) = tokens
@@ -314,6 +352,10 @@ impl ServiceActionService {
 }
 
 impl PrivilegedActionService for ServiceActionService {
+    fn recovery_degraded(&self) -> bool {
+        self.recovery_degraded.load(Ordering::Acquire)
+    }
+
     fn record_research_refusal(
         &self,
         request: &PrivilegedWorkerRequest,

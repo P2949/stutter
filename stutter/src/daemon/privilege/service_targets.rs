@@ -91,15 +91,25 @@ impl ServiceTargets {
         policy: &crate::daemon_policy::DaemonPolicy,
     ) -> anyhow::Result<()> {
         if let CandidateAction::CgroupPlacement { plan } = candidate {
+            anyhow::ensure!(
+                plan.objective == crate::autotune::objective::ObjectiveKind::GameRunnableLatency,
+                "bounded_service_cgroup_objective_denied"
+            );
             ensure!(
                 plan.action.cgroup_root == Path::new("/sys/fs/cgroup"),
                 "bounded_service_cgroup_mount_denied"
             );
+            let configured_game = policy
+                .cgroup_targets
+                .game_cgroup
+                .as_deref()
+                .context("bounded_service_game_cgroup_not_configured")?;
             ensure!(
-                policy
-                    .cgroup_targets
-                    .contains_path(&plan.action.target_cgroup),
-                "bounded_service_cgroup_destination_not_configured"
+                crate::daemon::config::target::normalize_cgroup_target_path(configured_game)?
+                    == crate::daemon::config::target::normalize_cgroup_target_path(
+                        &plan.action.target_cgroup,
+                    )?,
+                "bounded_service_cgroup_destination_not_game_target"
             );
             // The current registry contract moves tasks to an existing administrator cpuset.
             // A socket client cannot turn that into mutation of the destination's resource policy.
@@ -205,6 +215,7 @@ mod tests {
             crate::daemon_policy::ActionSource::Test,
         );
         policy.cgroup_targets.game_cgroup = Some("/owned/game".into());
+        policy.cgroup_targets.background_cgroup = Some("/owned/background".into());
         let plan = crate::autotune::planning::executable_plan::CgroupPlacementActionPlan {
             name: "owned-game".into(),
             target_root_pid: Some(42),
@@ -223,6 +234,12 @@ mod tests {
         ServiceTargets::policy(&candidate, &policy).unwrap();
         let mut changed = plan.clone();
         changed.action.cgroup_root = "/etc".into();
+        assert!(
+            ServiceTargets::policy(&CandidateAction::CgroupPlacement { plan: changed }, &policy)
+                .is_err()
+        );
+        let mut changed = plan.clone();
+        changed.action.target_cgroup = "/owned/background".into();
         assert!(
             ServiceTargets::policy(&CandidateAction::CgroupPlacement { plan: changed }, &policy)
                 .is_err()

@@ -71,7 +71,7 @@ fn start_candidate_applies_action_writes_journal_registers_rollback_and_clears_w
 }
 
 #[test]
-fn revert_rolls_back_candidate_and_enters_cooldown() {
+fn revert_without_apply_time_baseline_faults_and_retains_rollback_authority() {
     let journal_path = temp_journal_path("revert");
     let mut manager = LiveExperimentManager::new();
     manager.set_current_for_tests(live_experiment());
@@ -105,10 +105,10 @@ fn revert_rolls_back_candidate_and_enters_cooldown() {
         )
         .unwrap();
 
-    assert_eq!(outcome.event, LiveExperimentEvent::Reverted);
-    assert!(!manager.has_active_experiment());
+    assert_eq!(outcome.event, LiveExperimentEvent::Faulted);
+    assert!(manager.has_active_experiment());
     assert_eq!(executor.rollback_calls, 1);
-    assert_eq!(controller_state.phase, ControllerPhase::Cooldown);
+    assert_eq!(controller_state.phase, ControllerPhase::Faulted);
     assert!(controller_state.active_experiment.is_none());
     assert_eq!(
         outcome
@@ -315,6 +315,47 @@ fn rollback_failure_keeps_active_experiment_and_returns_error() {
     assert!(err.to_string().contains("intentional rollback failure"));
     assert!(manager.has_active_experiment());
     assert_eq!(executor.rollback_calls, 1);
+}
+
+#[test]
+fn final_reverted_persistence_failure_retains_the_rollback_authority() {
+    let journal_path = temp_journal_path("final-reverted-write-failure");
+    let mut manager = LiveExperimentManager::new();
+    manager.set_current_for_tests(live_experiment());
+    manager.fail_reverted_persistence_for_tests = true;
+    let mut controller_state = ControllerRuntimeState::default();
+    let mut active_profile_state = ActiveProfileState::default();
+    let mut executor = FakeLiveExecutor::default();
+    let observation = observation(1_200, 400);
+    let mut input = input(journal_path.clone());
+    input.simulate_action_effects = true;
+
+    let error = manager
+        .apply_decision_side_effects_with_executor(
+            input,
+            LiveExperimentRuntimeState {
+                controller_state: &mut controller_state,
+                active_profile_state: &mut active_profile_state,
+            },
+            &observation,
+            &AutotuneDecision::Revert {
+                experiment_id: ExperimentId::new("experiment-active"),
+                reason: "test final persistence failure".to_owned(),
+            },
+            "test final persistence failure",
+            &mut executor,
+        )
+        .unwrap_err();
+
+    assert!(
+        error
+            .to_string()
+            .contains("injected final Reverted persistence failure")
+    );
+    assert!(manager.has_active_experiment());
+    let journal =
+        crate::autotune::controller_journal::read_controller_journal(&journal_path).unwrap();
+    assert_eq!(journal.state(), ControllerJournalState::Reverting);
 }
 
 #[test]

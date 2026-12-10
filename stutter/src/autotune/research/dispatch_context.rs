@@ -11,7 +11,7 @@ use std::{
         fd::{AsFd, OwnedFd},
         unix::fs::MetadataExt,
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
@@ -217,6 +217,16 @@ pub fn authorize_dispatch(
         .get(verb.as_steam_argument())
         .ok_or_else(|| anyhow::anyhow!("no ticket was issued for this Steam verb"))?;
     let expected = binding(&context.intent, &context.slot, verb)?;
+    let expected_steam_install = context
+        .spec
+        .steamapps
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("configured SteamApps path has no client root"))?;
+    anyhow::ensure!(
+        env.get("STEAM_COMPAT_CLIENT_INSTALL_PATH")
+            .is_some_and(|path| same_directory(Path::new(path), expected_steam_install)),
+        "Steam client install path differs from the frozen client root"
+    );
     // Validate the launch plan before spending the ticket so a malformed call cannot burn it.
     let plan = plan_dispatch(
         argv,
@@ -226,11 +236,20 @@ pub fn authorize_dispatch(
         &context.spec.tool_dir,
         &context.spec.arm_env,
     )?;
+    super::dispatcher::ensure_no_prefix_settings_script(&context.spec.study_compat_data)?;
     // Re-attest the installed Proton before spending the ticket, so drift cannot burn it either.
     verify_tool(&context, &expected.tool)?;
     let owned: OwnedFd = dir.try_clone()?.into();
     let ticket = consume_launch_ticket(owned, ticket_id, &expected, now)?;
     Ok((plan, ticket))
+}
+
+/// The same directory by its path, or by device and inode: Steam may name its root through `~/.steam/steam`, a link to
+/// the directory the controller froze. A path that cannot be read is never the same directory.
+fn same_directory(path: &Path, frozen: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let identity = |path: &Path| std::fs::metadata(path).map(|m| (m.is_dir(), m.dev(), m.ino()));
+    path == frozen || matches!((identity(path), identity(frozen)), (Ok(a), Ok(b)) if a.0 && a == b)
 }
 
 /// Whether a process with `ancestors` (nearest first) was started by this Steam instance. Steam runs
@@ -315,6 +334,9 @@ pub struct DispatcherStartV1 {
     pub start_ticks: u64,
     pub pid_namespace_device: u64,
     pub pid_namespace_inode: u64,
+    /// Digest of the effective factor/runtime environment, excluding session-path values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_env_sha256: Option<String>,
 }
 
 /// Record this process only after its one-use ticket was consumed. The process namespace is
@@ -323,6 +345,23 @@ pub fn record_dispatcher_start(
     dir: &std::fs::File,
     ticket: &ResearchLaunchTicketV1,
 ) -> anyhow::Result<DispatcherStartV1> {
+    record_dispatcher_start_with_env_digest(dir, ticket, None)
+}
+
+pub fn record_dispatcher_start_with_env_digest(
+    dir: &std::fs::File,
+    ticket: &ResearchLaunchTicketV1,
+    effective_env_sha256: Option<&str>,
+) -> anyhow::Result<DispatcherStartV1> {
+    if let Some(digest) = effective_env_sha256 {
+        anyhow::ensure!(
+            digest.len() == 64
+                && digest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+            "invalid effective environment digest"
+        );
+    }
     let uid = crate::syscall::geteuid();
     anyhow::ensure!(uid != 0 && uid == ticket.uid, "wrong dispatcher owner");
     let boot_id = crate::telemetry::identity::read_boot_id()?;
@@ -363,6 +402,7 @@ pub fn record_dispatcher_start(
         start_ticks: process.start_ticks,
         pid_namespace_device: namespace.dev(),
         pid_namespace_inode: namespace.ino(),
+        effective_env_sha256: effective_env_sha256.map(str::to_owned),
     };
     let name = format!("dispatcher-{}.json", ticket.verb.as_steam_argument());
     let tmp = format!("{name}.tmp");
@@ -444,7 +484,13 @@ pub fn inspect_dispatcher_start(
             && record.observed_unix_seconds >= ticket.issued_unix_seconds
             && record.observed_unix_seconds < ticket.expires_unix_seconds
             && record.pid.as_u32() > 1
-            && record.start_ticks != 0,
+            && record.start_ticks != 0
+            && record.effective_env_sha256.as_ref().is_none_or(|digest| {
+                digest.len() == 64
+                    && digest
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            }),
         "dispatcher observation mismatch"
     );
     let mut boot_bytes = Vec::new();
@@ -626,8 +672,12 @@ mod tests;
 
 #[cfg(test)]
 #[path = "dispatch_context_root_tests.rs"]
-mod root_tests;
+mod client_root_tests;
 
 #[cfg(test)]
 #[path = "dispatch_origin_tests.rs"]
 mod origin_tests;
+
+#[cfg(test)]
+#[path = "dispatch_root_tests.rs"]
+mod linked_root_tests;

@@ -223,6 +223,11 @@ pub(super) fn inspect_tool_directory(spec: ToolSpec<'_>) -> anyhow::Result<Proto
             && (!immutable || metadata.mode() & 0o222 == 0),
         "untrusted Proton installation directory"
     );
+    match crate::syscall::openat_nofollow(dir.as_fd(), "user_settings.py") {
+        Ok(_) => anyhow::bail!("Proton tool contains an undeclared user_settings.py"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
 
     let compatibility = if immutable {
         Some(read_trusted_file(
@@ -275,6 +280,7 @@ pub(super) fn inspect_tool_directory(spec: ToolSpec<'_>) -> anyhow::Result<Proto
         "toolmanifest_sha256": toolmanifest.sha256,
         "proton_sha256": proton.sha256,
         "version_file_sha256": version_file.sha256,
+        "user_settings_py_present": false,
         "app_manifest_sha256": app_manifest_sha256,
     });
     let identity_sha256 = stutter_core::hash::sha256_hex(&serde_json::to_vec(&identity_material)?);
@@ -311,5 +317,49 @@ mod owner_tests {
         assert!(!owner_matches(1001, 1000));
         // A non-root expectation never accepts the overflow uid.
         assert!(!owner_matches(65_534, 1000));
+    }
+}
+
+#[cfg(test)]
+mod tool_identity_tests {
+    use std::{os::unix::fs::PermissionsExt, path::Path};
+
+    use super::*;
+
+    static PROVENANCE: serde_json::Value = serde_json::Value::Null;
+
+    fn spec(path: &Path) -> ToolSpec<'_> {
+        ToolSpec {
+            source: ProtonSource::Ge,
+            expected_id: "ge-proton-11",
+            expected_version: "11-12",
+            compatibility_display_name: None,
+            path,
+            owner_uid: crate::syscall::geteuid(),
+            immutable: false,
+            provenance: &PROVENANCE,
+            app_manifest_sha256: None,
+        }
+    }
+
+    #[test]
+    fn user_settings_script_refuses_mutable_tool_and_is_part_of_identity() {
+        let root = tempfile::tempdir().unwrap();
+        let tool = root.path().join("ge");
+        std::fs::create_dir(&tool).unwrap();
+        std::fs::write(
+            tool.join("toolmanifest.vdf"),
+            r#""manifest" { "version" "2" "commandline" "/proton %verb%" "require_tool_appid" "4183110" "use_sessions" "1" "compatmanager_layer_name" "proton" }"#,
+        )
+        .unwrap();
+        std::fs::write(tool.join("proton"), b"#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::write(tool.join("version"), "123 GE-Proton-11-12\n").unwrap();
+        std::fs::set_permissions(tool.join("proton"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        let valid = inspect_tool_directory(spec(&tool)).unwrap();
+        assert!(valid.tool.is_some());
+
+        std::fs::write(tool.join("user_settings.py"), "import os\n").unwrap();
+        assert!(inspect_tool_directory(spec(&tool)).is_err());
     }
 }

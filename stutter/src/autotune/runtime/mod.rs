@@ -24,6 +24,7 @@ mod research_control;
 pub(crate) mod research_gate;
 mod research_recovery;
 mod restore;
+mod rollback_targets;
 mod sensor_hub;
 pub(crate) mod session;
 mod session_host_refresh;
@@ -123,10 +124,11 @@ pub struct AutotuneRuntime {
     kpi_collector: Option<crate::autotune::objective::source::KpiCollector>,
     kpi_observation: Option<crate::autotune::objective::source::KpiObservation>,
     /// The last owner probe and when it ran; `/proc` is not rescanned on every tick.
-    owner_cache: std::sync::Mutex<Option<(std::time::Instant, crate::integrations::OwnerReport)>>,
     /// The frame source found for the focused launch, when `frame_capture_root` is configured.
     managed_source: Option<crate::telemetry::managed_source::ManagedFrameSource>,
     frame_epoch: u64,
+    /// Managed frames read while their placement was not yet bounded, not yet reported as lost to the research record.
+    frame_withheld: u64,
     /// Maps the game's frame clock onto the monitor clock the rolling window is keyed on.
     frame_clock: crate::telemetry::frame_clock::FrameClock,
     /// The newest interval's monitor-clock time and when it arrived: the controller's "now".

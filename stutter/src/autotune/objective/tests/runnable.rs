@@ -3,17 +3,21 @@ use super::*;
 pub(super) fn runnable(score: &WindowScore, p99: u64) -> ObjectiveSignals {
     ObjectiveSignals {
         runnable_latency_p99_ns: Some(p99),
+        runnable_latency_p99_floor_ns: Some(p99),
         runnable_latency_p95_ns: Some(p99),
         runnable_latency_max_ns: Some(p99),
         runnable_samples: Some(10_000),
         runnable_over_1ms: Some(0),
         runnable_over_2ms: Some(0),
         runnable_over_5ms: Some(0),
+        thermal_degraded: Some(false),
+        thermal_throttle_count: Some(0),
         runnable_latency_source: Some("target-game-scheduler-histogram-v1".to_owned()),
         runnable_target_root_pid: Some(42),
         runnable_target_starttime_ticks: Some(100),
         signal_quality: ObjectiveSignalQualitySnapshot {
             runnable_latency: ObjectiveSignalQuality::Direct,
+            thermal: ObjectiveSignalQuality::Direct,
             ..ObjectiveSignals::from_window_score(score).signal_quality
         },
         ..ObjectiveSignals::from_window_score(score)
@@ -156,7 +160,7 @@ fn runnable_tail_uses_population_rates_and_rejects_new_severe_events() {
         ),
         ExperimentResult::Improved { .. }
     ));
-    cand.runnable_over_5ms = Some(1_001);
+    cand.runnable_over_5ms = Some(3_000);
     assert!(matches!(
         compare(
             ObjectiveKind::GameRunnableLatency,
@@ -168,7 +172,7 @@ fn runnable_tail_uses_population_rates_and_rejects_new_severe_events() {
         ExperimentResult::Regressed { .. }
     ));
     base.runnable_over_5ms = Some(0);
-    cand.runnable_over_5ms = Some(1);
+    cand.runnable_over_5ms = Some(1_000);
     let decision = explain_for_objective(ObjectiveComparisonInput {
         objective: ObjectiveKind::GameRunnableLatency,
         baseline: &baseline,
@@ -202,7 +206,7 @@ fn runnable_improvement_is_rejected_by_each_safety_guardrail() {
                 candidate.score.frame_p99_ms = 14.0;
                 cand.frame_p99_ms = Some(14.0);
             }
-            "foreground" => cand.foreground_over_5ms = Some(2),
+            "foreground" => cand.foreground_over_5ms = Some(20),
             "thermal" => {
                 base.thermal_degraded = Some(false);
                 cand.thermal_degraded = Some(true);

@@ -122,13 +122,14 @@ impl LatencyStats {
         self.count += 1;
         self.sum_ns += latency_ns as u128;
 
-        if latency_ns >= 1_000_000 {
+        // Strictly over, as the histogram buckets (upper bound inclusive) count them.
+        if latency_ns > 1_000_000 {
             self.over_1ms += 1;
         }
-        if latency_ns >= 2_000_000 {
+        if latency_ns > 2_000_000 {
             self.over_2ms += 1;
         }
-        if latency_ns >= 5_000_000 {
+        if latency_ns > 5_000_000 {
             self.over_5ms += 1;
         }
 

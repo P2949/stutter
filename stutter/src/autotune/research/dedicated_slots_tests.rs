@@ -414,9 +414,9 @@ fn a_restart_never_reruns_a_started_slot_and_charges_an_unknown_spend_its_whole_
             unreachable!("an interrupted slot is never polled")
         }
         fn settle_interrupted(&mut self, _: &str) -> SlotRun {
-            SlotRun::Failed {
-                code: "DedicatedSlotInterruptedSettled",
-                // No launch tree exists here, so it charges no bytes (Audit 36 section 9.4).
+            SlotRun::Executed {
+                evidence_sha256: "ab".repeat(32),
+                // The backend's execution account cannot reduce the interrupted reservation.
                 spent: Spent {
                     evidence_bytes: 0,
                     ..spent(1)
@@ -433,9 +433,14 @@ fn a_restart_never_reruns_a_started_slot_and_charges_an_unknown_spend_its_whole_
         .find(|slot| slot.case_id == NATIVE)
         .unwrap();
     assert_eq!(record.outcome, "failed");
+    assert_eq!(record.code, "DedicatedSlotInterrupted");
     assert_eq!(
         record.spent.active_seconds,
         reserved.reserved_active_seconds
+    );
+    assert_eq!(
+        record.spent.settlement_seconds,
+        reserved.reserved_settlement_seconds
     );
     assert_eq!(replay(&campaign, uid, &intent), None);
 }
