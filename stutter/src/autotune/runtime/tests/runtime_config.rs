@@ -267,3 +267,12 @@ fn data_quality_label_names_high_medium_low() {
         .starts_with("Low")
     );
 }
+
+#[test]
+fn a_short_candidate_window_shortens_the_rolling_window_so_washout_is_not_judged() {
+    let config =
+        AutotuneRuntimeConfig::observe(None, Some(1234), None).with_candidate_window_seconds(10);
+    assert_eq!(config.window_seconds, 10);
+    let long = config.with_candidate_window_seconds(120);
+    assert_eq!(long.window_seconds, 30);
+}

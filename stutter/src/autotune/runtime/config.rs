@@ -79,6 +79,11 @@ pub fn daemon_config_for_runtime_mode(
     config
 }
 
+/// The rolling window for a candidate judged over `candidate_window_seconds`: no longer than that.
+fn rolling_window_for(candidate_window_seconds: u64) -> u64 {
+    DEFAULT_RUNTIME_WINDOW_SECONDS.min(candidate_window_seconds)
+}
+
 pub(crate) fn validate_runtime_config(
     config: &AutotuneRuntimeConfig,
 ) -> Result<(), AutotuneRuntimeError> {
@@ -127,6 +132,13 @@ pub(crate) fn validate_runtime_config(
     if config.candidate_window_seconds == 0 {
         return Err(AutotuneRuntimeError::InvalidMode {
             message: "candidate_window_seconds must be greater than zero".to_owned(),
+        });
+    }
+    // The candidate is judged from the rolling window at its deadline. A window longer than the candidate's own would
+    // reach back into the washout and hold more time than the baseline it is compared with.
+    if config.window_seconds > config.candidate_window_seconds {
+        return Err(AutotuneRuntimeError::InvalidMode {
+            message: "window_seconds must not exceed candidate_window_seconds".to_owned(),
         });
     }
     if config.dry_run_all_safe && config.mode() != DaemonMode::Suggest {
@@ -217,7 +229,7 @@ impl AutotuneRuntimeConfig {
             decision_log,
             history_log: Some(default_autotune_history_path()),
             controller_journal_path: None,
-            window_seconds: DEFAULT_RUNTIME_WINDOW_SECONDS,
+            window_seconds: rolling_window_for(candidate_window_seconds),
             candidate_window_seconds,
             profiles: Vec::new(),
             online_data_quality_policy: OnlineDataQualityPolicy::default(),
@@ -251,6 +263,7 @@ impl AutotuneRuntimeConfig {
 
     pub fn with_candidate_window_seconds(mut self, seconds: u64) -> Self {
         let seconds = seconds.max(1);
+        self.window_seconds = rolling_window_for(seconds);
         self.candidate_window_seconds = seconds;
         self.daemon_config.autotune.candidate_window_seconds = seconds;
         self
