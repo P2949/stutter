@@ -223,6 +223,17 @@ impl ControllerRuntimeState {
     }
 }
 
+fn experiment_quality(
+    quality: &OnlineDataQuality,
+) -> crate::autotune::comparison::ExperimentDataQuality {
+    use crate::autotune::comparison::ExperimentDataQuality;
+    match quality {
+        OnlineDataQuality::High => ExperimentDataQuality::High,
+        OnlineDataQuality::Medium { .. } => ExperimentDataQuality::Medium,
+        OnlineDataQuality::Low { .. } => ExperimentDataQuality::Low,
+    }
+}
+
 pub fn decide_autotune_transition(
     policy: &ControllerPolicy,
     state: &ControllerRuntimeState,
@@ -296,13 +307,7 @@ pub fn decide_autotune_transition(
                 candidate: &candidate_score,
                 baseline_signals: &active.baseline_signals,
                 candidate_signals: &observation.objective_signals,
-                data_quality: match observation.data_quality {
-                    OnlineDataQuality::High => super::comparison::ExperimentDataQuality::High,
-                    OnlineDataQuality::Medium { .. } => {
-                        super::comparison::ExperimentDataQuality::Medium
-                    }
-                    OnlineDataQuality::Low { .. } => super::comparison::ExperimentDataQuality::Low,
-                },
+                data_quality: experiment_quality(&observation.data_quality),
                 target_disappeared: !observation.target_present,
             });
             return match objective.experiment_result() {
@@ -324,8 +329,8 @@ pub fn decide_autotune_transition(
             crate::autotune::comparison::ScoreComparisonInput {
                 baseline: &active.baseline_score,
                 candidate: &observation.to_window_score(),
-                data_quality: crate::autotune::comparison::ExperimentDataQuality::High,
-                target_disappeared: false,
+                data_quality: experiment_quality(&observation.data_quality),
+                target_disappeared: !observation.target_present,
             },
             &ScoreComparisonConfig {
                 min_improvement_percent: policy.min_improvement_percent,
@@ -356,9 +361,11 @@ pub fn decide_autotune_transition(
                     ),
                 };
             }
+            // The window is over: looking again until a favourable one appears is not evidence.
             ExperimentResult::Inconclusive { reason } => {
-                return AutotuneDecision::Noop {
-                    reason: format!("active experiment is still inconclusive: {}", reason),
+                return AutotuneDecision::Revert {
+                    experiment_id: active.experiment_id.clone(),
+                    reason: format!("active experiment ended inconclusive: {reason}"),
                 };
             }
             ExperimentResult::Invalid { reason } => {

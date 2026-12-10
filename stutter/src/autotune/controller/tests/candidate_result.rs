@@ -7,7 +7,7 @@ use crate::autotune::{
 };
 
 #[test]
-fn active_experiment_does_not_revert_when_candidate_raw_score_is_higher_but_rate_is_equal() {
+fn an_equal_rate_with_a_higher_raw_score_ends_inconclusive_not_regressed() {
     let policy = ControllerPolicy::for_mode(AutotuneMode::ApplyLowRisk);
     let state = active_state_with_baseline_window(1_000, 100, 5); // 10.0 / sample
     let observation = high_quality_observation_with_score(3_000, 300, 15); // 10.0 / sample
@@ -15,13 +15,14 @@ fn active_experiment_does_not_revert_when_candidate_raw_score_is_higher_but_rate
     let decision = decide_autotune_transition(&policy, &state, &observation, None);
 
     match decision {
-        AutotuneDecision::Noop { reason } => {
+        AutotuneDecision::Revert { reason, .. } => {
             assert!(
-                reason.contains("active experiment is still inconclusive"),
-                "expected Noop due to inconclusive normalized rates, got: {reason}"
+                reason.contains("ended inconclusive"),
+                "expected an inconclusive end, got: {reason}"
             );
+            assert!(!reason.contains("regressed"), "{reason}");
         }
-        other => panic!("expected Noop, got {other:?}"),
+        other => panic!("expected Revert, got {other:?}"),
     }
 }
 

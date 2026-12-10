@@ -71,16 +71,17 @@ pub fn build_spike_density(spikes: &[SpikeEvent], bucket_ms: u64) -> Vec<SpikeDe
         .collect()
 }
 
+/// Nearest rank over the finite values, 0.0 when there are none.
 pub(crate) fn percentile_f64(values: &mut [f64], percentile: f64) -> f64 {
-    if values.is_empty() {
-        return 0.0;
-    }
-
     values.sort_by(|a, b| a.total_cmp(b));
 
-    let len = values.len();
-    let rank = ((len as f64 - 1.0) * percentile).round() as usize;
-    values[rank.min(len - 1)]
+    // total_cmp puts non-finite values at the ends.
+    let finite: Vec<f64> = values.iter().copied().filter(|v| v.is_finite()).collect();
+    let rank = ((finite.len() as f64 * percentile).ceil() as usize).saturating_sub(1);
+    finite
+        .get(rank.min(finite.len().saturating_sub(1)))
+        .copied()
+        .unwrap_or(0.0)
 }
 
 pub(crate) fn median_f64(values: &mut [f64]) -> f64 {
