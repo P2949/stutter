@@ -154,13 +154,16 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for State {
 
 impl Dispatch<wp_presentation::WpPresentation, ()> for State {
     fn event(
-        _: &mut Self,
+        state: &mut Self,
         _: &wp_presentation::WpPresentation,
-        _: wp_presentation::Event,
+        event: wp_presentation::Event,
         _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if let wp_presentation::Event::ClockId { clk_id } = event {
+            state.presentation_clock = Some(clk_id);
+        }
     }
 }
 

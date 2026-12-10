@@ -38,6 +38,8 @@ pub(super) struct State {
     pub(super) xdg_surface: Option<xdg_surface::XdgSurface>,
     pub(super) toplevel: Option<xdg_toplevel::XdgToplevel>,
     pub(super) presentation: Option<wp_presentation::WpPresentation>,
+    /// The clock the compositor stamps presentation times with; `None` until it has said.
+    pub(super) presentation_clock: Option<u32>,
     pub(super) configured: bool,
     pub(super) pending_feedback: bool,
     pub(super) frame_index: u64,
@@ -71,6 +73,7 @@ impl State {
             xdg_surface: None,
             toplevel: None,
             presentation: None,
+            presentation_clock: None,
             configured: false,
             pending_feedback: false,
             frame_index: 0,
@@ -157,7 +160,9 @@ impl State {
         flags: WEnum<wp_presentation_feedback::Kind>,
     ) {
         let (zero_copy, flag_names) = presentation_flags(flags);
-        let elapsed_ms = presented_ns
+        let presented = comparable_presentation(self.presentation_clock, presented_ns);
+        let elapsed_ms = presented
+            .unwrap_or(commit_ns)
             .checked_sub(self.start_monotonic_ns)
             .map(|ns| ns / 1_000_000)
             .unwrap_or_else(|| self.started.elapsed().as_millis() as u64);
@@ -167,15 +172,15 @@ impl State {
             app_id: Some("stutter".to_owned()),
             surface_role: Some("self_test".to_owned()),
             commit_ns: Some(commit_ns),
-            presented_ns: Some(presented_ns),
-            commit_to_present_ns: presented_ns.checked_sub(commit_ns),
+            presented_ns: presented,
+            commit_to_present_ns: presented.and_then(|at| at.checked_sub(commit_ns)),
             output_name: self.output_filter.clone(),
             refresh_ns: (refresh_ns != 0).then_some(refresh_ns as u64),
             sequence: Some(sequence),
             zero_copy,
             discarded: false,
             flags: flag_names,
-            confidence: "high".to_owned(),
+            confidence: if presented.is_some() { "high" } else { "low" }.to_owned(),
         };
         if let Err(err) = write_event(&mut self.writer, &event) {
             log::warn!("wayland_probe_write_failed err={err:#}");
@@ -268,5 +273,26 @@ fn presentation_flags(flags: WEnum<wp_presentation_feedback::Kind>) -> (Option<b
             (Some(zero_copy), names)
         }
         WEnum::Unknown(raw) => (None, vec![format!("unknown:{raw}")]),
+    }
+}
+
+/// A presentation time that can be set against this probe's own `CLOCK_MONOTONIC` readings. A compositor that stamps
+/// with any other clock, or has not said which, gives none: no conversion between the clocks is measured here.
+fn comparable_presentation(clock: Option<u32>, presented_ns: u64) -> Option<u64> {
+    (clock == u32::try_from(libc::CLOCK_MONOTONIC).ok()).then_some(presented_ns)
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_monotonic_presentation_clock_is_compared_with_commit_times() {
+        let monotonic = u32::try_from(libc::CLOCK_MONOTONIC).unwrap();
+        assert_eq!(comparable_presentation(Some(monotonic), 7), Some(7));
+        let raw = u32::try_from(libc::CLOCK_MONOTONIC_RAW).unwrap();
+        assert_eq!(comparable_presentation(Some(raw), 7), None);
+        assert_eq!(comparable_presentation(Some(0), 7), None);
+        assert_eq!(comparable_presentation(None, 7), None);
     }
 }
