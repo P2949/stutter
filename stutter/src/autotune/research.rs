@@ -118,6 +118,7 @@ pub(crate) mod host_baseline;
 pub(crate) mod host_hardware;
 pub(crate) mod init_receipt;
 mod init_schedule;
+pub(crate) mod instrumentation_layers;
 mod intent_identity;
 #[cfg_attr(
     not(test),

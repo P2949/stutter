@@ -9,6 +9,8 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use super::instrumentation_layers::{InstrumentationLayer, mapped_layers};
+
 const MAX_ROOTS: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +39,9 @@ pub struct LoadedRuntime {
         skip_serializing_if = "InstrumentationObservation::is_unknown"
     )]
     pub instrumentation: InstrumentationObservation,
+    /// The recognised layers any look at the game found (PLAN T-04).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub instrumentation_layers: BTreeSet<InstrumentationLayer>,
 }
 
 /// What a capture established about recognised instrumentation layers (MangoHud, vkBasalt) in the game (Audit 37 section
@@ -62,7 +67,7 @@ impl InstrumentationObservation {
 impl LoadedRuntime {
     /// The instrumentation observation, with the compatibility flag folded in: a capture that flagged a layer observed one.
     pub fn instrumentation_state(&self) -> InstrumentationObservation {
-        if self.instrumentation_loaded {
+        if self.instrumentation_loaded || !self.instrumentation_layers.is_empty() {
             InstrumentationObservation::Observed
         } else {
             self.instrumentation
@@ -74,10 +79,21 @@ impl LoadedRuntime {
         self.instrumentation_state() == InstrumentationObservation::NotObservedInQualifiedCapture
     }
 
-    /// Records a recognised layer that a later look found while the game ran (Audit 37 section 3).
-    pub fn observe_late_instrumentation(&mut self) {
-        self.instrumentation_loaded = true;
-        self.instrumentation = InstrumentationObservation::Observed;
+    /// Whether the mapped layers are exactly `layer`: a declared capture's own producer and no other.
+    pub fn only_layer(&self, layer: InstrumentationLayer) -> bool {
+        self.instrumentation_layers.iter().eq([&layer])
+    }
+
+    /// Records the layers a later look found while the game ran (Audit 37 section 3).
+    pub fn observe_late_instrumentation(
+        &mut self,
+        layers: impl IntoIterator<Item = InstrumentationLayer>,
+    ) {
+        self.instrumentation_layers.extend(layers);
+        if !self.instrumentation_layers.is_empty() {
+            self.instrumentation_loaded = true;
+            self.instrumentation = InstrumentationObservation::Observed;
+        }
     }
 
     /// Whether two captures show the same runtime at one evidence level. A partial content
@@ -127,6 +143,7 @@ impl RuntimeWitness {
                 runtime_content_sha256: Some("b".repeat(64)),
                 instrumentation_loaded: false,
                 instrumentation: InstrumentationObservation::NotObservedInQualifiedCapture,
+                instrumentation_layers: BTreeSet::new(),
             },
             binding: RuntimeBinding::Matched,
         }
@@ -171,12 +188,6 @@ impl LoadedRuntime {
             RuntimeBinding::Unknown
         }
     }
-}
-
-/// A library of an instrumentation layer that the game process mapped: MangoHud's Vulkan or OpenGL layer, or vkBasalt's.
-fn instrumentation_layer(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
-    name.starts_with("libmangohud") || name.starts_with("libvkbasalt")
 }
 
 /// A host Vulkan or GPU driver library (Mesa's): part of the compared file set, so a driver changed between attempts is
@@ -271,7 +282,8 @@ pub fn summarize(maps: &[u8]) -> anyhow::Result<LoadedRuntime> {
     let mut files = BTreeSet::new();
     let mut identities = BTreeSet::new();
     let mut roots = BTreeSet::new();
-    let (mut wine, mut vkd3d, mut dxvk, mut instrumented) = (false, false, false, false);
+    let (mut wine, mut vkd3d, mut dxvk) = (false, false, false);
+    let layers = mapped_layers(maps)?;
     for line in text.lines() {
         // address perms offset dev inode [path]; the path may contain spaces.
         let Some(path) = line.splitn(6, ' ').nth(5).map(str::trim) else {
@@ -280,7 +292,6 @@ pub fn summarize(maps: &[u8]) -> anyhow::Result<LoadedRuntime> {
         if !path.starts_with('/') {
             continue;
         }
-        instrumented |= instrumentation_layer(path);
         // A graphics DLL that names no runtime is compared, but is not counted as a loaded component or a Proton root.
         let (is_wine, is_vkd3d, is_dxvk) = if in_prefix(path) && graphics_override(path) {
             (false, false, false)
@@ -324,22 +335,14 @@ pub fn summarize(maps: &[u8]) -> anyhow::Result<LoadedRuntime> {
         proton_roots: roots.into_iter().collect(),
         runtime_paths_sha256: stutter_core::hash::sha256_hex(joined.as_bytes()),
         runtime_content_sha256: None,
-        instrumentation_loaded: instrumented,
-        instrumentation: if instrumented {
+        instrumentation_loaded: !layers.is_empty(),
+        instrumentation: if !layers.is_empty() {
             InstrumentationObservation::Observed
         } else {
             InstrumentationObservation::NotObservedInQualifiedCapture
         },
+        instrumentation_layers: layers,
     })
-}
-
-/// Whether a process's memory map names a recognised instrumentation layer: the cheap look repeated while the game runs,
-/// so a layer activated after first sight is not missed (Audit 37 section 3).
-pub fn instrumentation_mapped(maps: &[u8]) -> anyhow::Result<bool> {
-    Ok(std::str::from_utf8(maps)?
-        .lines()
-        .filter_map(|line| line.splitn(6, ' ').nth(5).map(str::trim))
-        .any(instrumentation_layer))
 }
 
 #[cfg(test)]
@@ -644,18 +647,20 @@ mod content_tests {
             observed.instrumentation_state(),
             InstrumentationObservation::Observed
         );
-        assert!(instrumentation_mapped(maps.as_bytes()).unwrap());
-        assert!(!instrumentation_mapped(MAPS.as_bytes()).unwrap());
+        assert!(observed.only_layer(InstrumentationLayer::MangoHud));
+        assert!(mapped_layers(MAPS.as_bytes()).unwrap().is_empty());
         // A layer found after first sight marks the runtime, and a witness over it never matches.
         let mut late = clean.clone();
-        late.observe_late_instrumentation();
+        late.observe_late_instrumentation([InstrumentationLayer::VkBasalt]);
         assert_eq!(
             late.instrumentation_state(),
             InstrumentationObservation::Observed
         );
         let mut witness = RuntimeWitness::fixture_matched();
         assert!(witness.matched());
-        witness.runtime.observe_late_instrumentation();
+        witness
+            .runtime
+            .observe_late_instrumentation([InstrumentationLayer::GameMode]);
         assert!(!witness.matched());
         witness.runtime = legacy;
         witness.binding = RuntimeBinding::Matched;

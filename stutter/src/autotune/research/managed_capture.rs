@@ -18,6 +18,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use super::instrumentation_layers::InstrumentationLayer;
+
 /// The directory, beside the study's `compatdata`, under which each instrumented attempt gets its own capture.
 pub const CAPTURE_ROOT_NAME: &str = "capture";
 /// The largest frame log read back (a benchmark run logs well under this).
@@ -37,6 +39,15 @@ pub struct InstrumentationContractV1 {
 pub enum CaptureProducer {
     /// MangoHud's per-frame CSV log, every frame (`log_interval=0`), started at once.
     MangoHudFrameLog,
+}
+
+impl CaptureProducer {
+    /// The one layer a capture by this producer may find in the game.
+    pub fn layer(self) -> InstrumentationLayer {
+        match self {
+            Self::MangoHudFrameLog => InstrumentationLayer::MangoHud,
+        }
+    }
 }
 
 impl InstrumentationContractV1 {
@@ -244,6 +255,14 @@ pub(crate) fn settle(
     });
     if !loaded || !bound {
         return Err("ManagedCaptureProducerAbsent");
+    }
+    // The declared producer and nothing beside it: another overlay changes what was measured (PLAN T-04).
+    if completion
+        .loaded_runtime
+        .as_ref()
+        .is_some_and(|runtime| !runtime.only_layer(capture.contract.producer.layer()))
+    {
+        return Err("ManagedCaptureForeignLayer");
     }
     let boot =
         crate::telemetry::identity::read_boot_id().map_err(|_| "ManagedCaptureUnauthenticated")?;

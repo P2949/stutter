@@ -109,7 +109,9 @@ pub(super) fn arm_fence(user: &str, uid: u32) -> anyhow::Result<()> {
     ));
     if let Err(reason) = may_write(current_digest(&path)?.as_deref(), None) {
         anyhow::bail!(
-            "refusing before anything is mutated: {}: {reason}",
+            "refusing before anything is mutated: {}: {reason}. A fence an interrupted run left keeps refusing every \
+             mutation, expired or not. To recover: confirm no smoke is running and \
+             /var/lib/stutter/worker-{user}/issued-tokens.json holds no unrestored token, then remove that file as root",
             path.display()
         );
     }

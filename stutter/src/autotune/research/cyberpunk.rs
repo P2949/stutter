@@ -169,7 +169,6 @@ impl CyberpunkBenchmarkCompletion {
     /// (Audit 37 section 3). The live host and every replay judge it by this one predicate; an unknown observation (a
     /// record from before the contract) does not qualify.
     pub fn runtime_qualified(&self) -> bool {
-        use super::loaded_runtime::InstrumentationObservation;
         self.runtime_binding == Some(super::loaded_runtime::RuntimeBinding::Matched)
             && self
                 .loaded_runtime
@@ -178,10 +177,9 @@ impl CyberpunkBenchmarkCompletion {
                     None => {
                         runtime.runtime_content_sha256.is_some() && runtime.instrumentation_clean()
                     }
-                    Some(_) => {
+                    Some(ref capture) => {
                         runtime.runtime_content_sha256.is_some()
-                            && runtime.instrumentation_state()
-                                == InstrumentationObservation::Observed
+                            && runtime.only_layer(capture.contract.producer.layer())
                     }
                 })
     }

@@ -556,7 +556,9 @@ fn a_declared_capture_qualifies_only_with_its_layer_and_never_without_one() {
     // The declared layer never ran: no producer, so no result.
     assert!(!completion.runtime_qualified() && !completion.runtime_receipt_consistent());
     if let Some(runtime) = completion.loaded_runtime.as_mut() {
-        runtime.observe_late_instrumentation();
+        runtime.observe_late_instrumentation([
+            crate::autotune::research::instrumentation_layers::InstrumentationLayer::MangoHud,
+        ]);
     }
     assert!(completion.runtime_qualified() && completion.runtime_receipt_consistent());
 }

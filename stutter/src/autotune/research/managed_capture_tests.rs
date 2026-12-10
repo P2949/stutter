@@ -184,7 +184,9 @@ fn a_declared_capture_settles_only_with_a_bound_running_authenticated_producer()
             }))
             .unwrap();
         let mut runtime = RuntimeWitness::fixture_matched().runtime;
-        runtime.observe_late_instrumentation();
+        runtime.observe_late_instrumentation([
+            crate::autotune::research::instrumentation_layers::InstrumentationLayer::MangoHud,
+        ]);
         completion.loaded_runtime = Some(runtime);
         completion
     };
@@ -211,6 +213,18 @@ fn a_declared_capture_settles_only_with_a_bound_running_authenticated_producer()
         Err("ManagedCaptureUnauthenticated")
     );
     write_log(&capture.dir, "Cyberpunk2077.csv", LOG, 0o600);
+    // A valid log beside a second overlay is not this capture's measurement (PLAN T-04).
+    let mut foreign = completion();
+    if let Some(runtime) = foreign.loaded_runtime.as_mut() {
+        runtime.observe_late_instrumentation([
+            crate::autotune::research::instrumentation_layers::InstrumentationLayer::VkBasalt,
+        ]);
+    }
+    assert_eq!(
+        settle(Some(capture.clone()), true, &mut foreign),
+        Err("ManagedCaptureForeignLayer")
+    );
+    assert!(foreign.managed_capture.is_none());
     let mut settled = completion();
     assert_eq!(settle(Some(capture), true, &mut settled), Ok(()));
     assert_eq!(settled.managed_capture.map(|record| record.frames), Some(2));
