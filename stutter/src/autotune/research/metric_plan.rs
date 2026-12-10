@@ -53,7 +53,14 @@ pub(crate) fn values(
     let items = completed.iter().filter_map(|index| evidence.get(index));
     // A study run under a frozen confirmation rule keeps the metric its pilot froze, whatever its own
     // evidence would have chosen; evidence that cannot supply it is an error, never a silent switch.
-    let metric = match frozen {
+    // A long session carries only a placeholder number, so no frozen metric applies to it.
+    let placeholders = !completed.is_empty()
+        && completed.iter().all(|index| {
+            evidence
+                .get(index)
+                .is_some_and(|item| item.long_session.is_some())
+        });
+    let metric = match frozen.filter(|_| !placeholders) {
         Some(true) => NativeMetric::P99FrameMs,
         Some(false) => NativeMetric::AverageFps,
         None => choose(items),

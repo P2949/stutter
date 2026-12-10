@@ -67,7 +67,8 @@ pub fn inputs_for_study(
                 super::arm_selection::select_treatment_source(parent, study, fps)
                     .ok_or(NoEligibleSource)?,
             ],
-            rule: None,
+            // The pilot's thresholds, not its thermal band: this study runs on its own schedule.
+            rule: rule.map(|rule| rule.with_thermal_band(None)),
         },
         StudyArms::Pair => match study.stage {
             Stage::MatchedCachyOs => {
@@ -183,10 +184,15 @@ pub fn production_inputs(
             Stage::Pilot => screen_fps(&campaign, parent.uid, &screen_of(&parent, study)?)?,
             _ => pilot_fps(&campaign, parent.uid, &pilot_of(&parent, study)?)?,
         };
+        // A treatment study does not depend on its pilot directly but is judged by its pilot's thresholds.
         let rule = study
             .depends_on
             .iter()
-            .find_map(|digest| rules.lock().ok()?.get(digest).cloned());
+            .find_map(|digest| rules.lock().ok()?.get(digest).cloned())
+            .or_else(|| {
+                let pilot = pilot_of(&parent, study).ok()?;
+                rules.lock().ok()?.get(&pilot.study_sha256).cloned()
+            });
         inputs_for_study(&parent, study, &fps, rule)
     })
 }

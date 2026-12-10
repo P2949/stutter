@@ -534,10 +534,23 @@ mod within_source {
         intent.factors = vec![ResearchFactor::NtSync];
         intent.child_study_sha256 = Some("ab".repeat(32));
         intent.treatment = Some(TreatmentSpec::Factor(ResearchFactor::NtSync));
+        intent.confirmation_rule =
+            crate::autotune::research::pilot_rule::freeze(&[70.0, 70.1, 69.9]).ok();
         intent.max_attempts = 8;
         let schedule = build_schedule(&intent).unwrap();
         let treatments = treatments_of(&intent).unwrap().unwrap();
         (intent, schedule, treatments)
+    }
+
+    #[test]
+    fn a_treatment_study_without_frozen_thresholds_gets_no_verdict() {
+        let (mut intent, _, _) = treated();
+        intent.confirmation_rule = None;
+        let schedule = build_schedule(&intent).unwrap();
+        let (records, evidence) = run(&schedule, |slot| Some(70.0 + f64::from(slot.index)));
+        let report = build_report(&intent, &records, &evidence).unwrap();
+        assert_eq!(report.arms[0].numeric_verdict, None);
+        assert_eq!(report.arms[0].status, "refused_NoFrozenRule");
     }
 
     #[test]

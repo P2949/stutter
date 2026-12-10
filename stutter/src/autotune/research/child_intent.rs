@@ -98,7 +98,12 @@ pub fn child_intent(
         (Stage::Confirm | Stage::Holdout | Stage::MatchedCachyOs, None) => {
             anyhow::bail!("a confirmation needs its pilot's frozen rule")
         }
-        (_, Some(_)) => anyhow::bail!("only a confirmation carries a frozen rule"),
+        (_, Some(rule)) => anyhow::ensure!(
+            study.arms() == StudyArms::Single
+                && rule.is_consistent()
+                && rule.thermal_band.is_none(),
+            "only a confirmation or a treatment study carries a frozen rule"
+        ),
         (_, None) => {}
     }
     // A treatment study fills its blocks across the two treatments of its one build.

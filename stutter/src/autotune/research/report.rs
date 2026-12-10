@@ -144,13 +144,9 @@ fn verdict_name(verdict: Verdict) -> &'static str {
     }
 }
 
-/// The design of one comparison. Warmup and washout are zero seconds by construction, not by
-/// omission: a unit is one whole launch of the game. Prefix identity is checked separately and does
-/// not prove shader-cache temperature. Any prior screen used as operational warmup is recorded in
-/// its own child study, and
-/// carry-over between launches is controlled by complete, seeded, order-balanced blocks
-/// (`scheduler::balanced`) rather than by discarding time. A policy that discarded seconds would
-/// have to be frozen in the intent before the data, and none is.
+/// The design of one comparison. Warmup and washout are zero by construction: a unit is one whole launch of the game,
+/// and carry-over between launches is controlled by complete, seeded, order-balanced blocks (`scheduler::balanced`).
+/// Prefix identity is checked separately and does not prove shader-cache temperature.
 fn design(
     candidate: ProtonSource,
     slots: &[AttemptSlot],
@@ -399,6 +395,16 @@ fn treatment_result(
 ) -> anyhow::Result<ArmResult> {
     use super::Treatment::{Off, On};
     let source = intent.tools[0].source;
+    let unmeasured = |status: &str| ArmResult {
+        source,
+        status: status.into(),
+        numeric_verdict: None,
+        pairs: 0,
+        mean_effect_percent: None,
+        ci_low_percent: None,
+        ci_high_percent: None,
+        rule_sha256: None,
+    };
     // A long session seals a placeholder FPS only so the record has a valid number; it is not a measurement.
     // Comparing off and on over a constant is meaningless, so no numeric result is ever derived from it: the
     // runnable-latency measurement an action study needs is a separate, source-qualified one.
@@ -407,17 +413,12 @@ fn treatment_result(
             .values()
             .all(|item| item.long_session.is_some() && item.native_completion.is_none())
     {
-        return Ok(ArmResult {
-            source,
-            status: "ActionMetricUnavailable".into(),
-            numeric_verdict: None,
-            pairs: 0,
-            mean_effect_percent: None,
-            ci_low_percent: None,
-            ci_high_percent: None,
-            rule_sha256: None,
-        });
+        return Ok(unmeasured("ActionMetricUnavailable"));
     }
+    // Without thresholds frozen before the data there is no verdict, only numbers nobody committed to.
+    let Some(frozen) = intent.confirmation_rule.as_ref() else {
+        return Ok(unmeasured("refused_NoFrozenRule"));
+    };
     let seed = u64::from_str_radix(&intent.digest()?[16..32], 16)?;
     let blocks = schedule.len() / 2;
     let value = |block: usize, wanted: super::Treatment| -> Option<f64> {
@@ -440,7 +441,7 @@ fn treatment_result(
             blocks,
             1.0 - FAMILY_ALPHA,
             seed,
-            None,
+            Some(frozen),
             metric,
         ),
         family_alpha: FAMILY_ALPHA,

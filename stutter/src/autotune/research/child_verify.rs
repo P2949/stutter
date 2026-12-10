@@ -175,7 +175,9 @@ pub(crate) fn derived_from(
             rule.is_consistent()
         }
         (Stage::Confirm | Stage::Holdout | Stage::MatchedCachyOs, None) => false,
-        (_, Some(_)) => false,
+        (_, Some(rule)) => {
+            study.arms() == StudyArms::Single && rule.is_consistent() && rule.thermal_band.is_none()
+        }
         (_, None) => true,
     };
     let mut rebuilt = child.clone();
@@ -501,6 +503,7 @@ fn study_checks(
             "ColdOrUnknownCohortNotComparable"
         );
     }
+    super::child_verify_rules::treatment_rule_matches(rules, decided, &child, parent)?;
     match decided.stage {
         Stage::Screen | Stage::Pilot if decided.result == Some(StudyResult::Qualified) => {
             let report = load_and_verify(&dir, uid)?;

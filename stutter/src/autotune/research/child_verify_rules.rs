@@ -527,6 +527,31 @@ pub(super) fn telemetry_summary(children: &[ChildVerification]) -> Option<(u32, 
     (collected > 0).then_some((eligible, collected))
 }
 
+/// A treatment study is judged by its profile pilot's thresholds, frozen in its intent before it ran.
+pub(super) fn treatment_rule_matches(
+    rules: &std::collections::BTreeMap<String, super::pilot_rule::FrozenConfirmationRule>,
+    decided: &super::child_ledger::Disposition,
+    child: &super::ResearchIntentV1,
+    parent: &super::ResearchIntentV1,
+) -> anyhow::Result<()> {
+    if child.treatment.is_none() {
+        return Ok(());
+    }
+    let planned = super::child_study::plan(parent)?
+        .into_iter()
+        .find(|study| study.study_sha256 == decided.study_sha256)
+        .ok_or_else(|| anyhow::anyhow!("the treatment study is not in the plan"))?;
+    let pilot = super::arm_selection::pilot_of(parent, &planned)?;
+    let frozen = rules
+        .get(&pilot.study_sha256)
+        .map(|rule| rule.clone().with_thermal_band(None));
+    anyhow::ensure!(
+        child.confirmation_rule == frozen,
+        "the treatment study does not run under its pilot's frozen thresholds"
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod unsealed_tests {
     use serde_json::json;

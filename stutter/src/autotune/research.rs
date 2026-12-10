@@ -598,7 +598,10 @@ impl ResearchIntentV1 {
             let authorized = spec.authorized_by(self);
             anyhow::ensure!(
                 self.child_study_sha256.is_some()
-                    && self.confirmation_rule.is_none()
+                    && self
+                        .confirmation_rule
+                        .as_ref()
+                        .is_none_or(|rule| rule.thermal_band.is_none() && rule.is_consistent())
                     && self.tools.len() == 1
                     && authorized,
                 "invalid treatment"
