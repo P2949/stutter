@@ -1,83 +1,38 @@
-use std::{
-    fs::{self, File},
-    io::{Read, Seek, SeekFrom},
-    path::{Path, PathBuf},
-};
+use std::path::Path;
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
-use crate::recorder::WaylandPresentationEventRecord;
+use crate::{
+    ndjson_tail::{NdjsonTail, parse_records},
+    recorder::WaylandPresentationEventRecord,
+};
 
 #[derive(Debug)]
 pub struct WaylandPresentationLogReader {
-    path: PathBuf,
-    offset: u64,
-    pending: String,
+    tail: NdjsonTail,
 }
 
 impl WaylandPresentationLogReader {
     pub fn open(path: &Path) -> Result<Self> {
         Ok(Self {
-            path: path.to_path_buf(),
-            offset: 0,
-            pending: String::new(),
+            tail: NdjsonTail::from_start(path),
         })
     }
 
     pub fn open_tail(path: &Path) -> Result<Self> {
-        let offset = fs::metadata(path)
-            .map(|metadata| metadata.len())
-            .unwrap_or(0);
         Ok(Self {
-            path: path.to_path_buf(),
-            offset,
-            pending: String::new(),
+            tail: NdjsonTail::from_end(path),
         })
     }
 
     pub fn read_new_events(&mut self) -> Result<Vec<WaylandPresentationEventRecord>> {
-        let mut file = match File::open(&self.path) {
-            Ok(file) => file,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(err) => {
-                return Err(err).with_context(|| format!("failed to open {}", self.path.display()));
-            }
-        };
-        let len = file.metadata()?.len();
-        if len < self.offset {
-            self.offset = 0;
-            self.pending.clear();
-        }
-
-        file.seek(SeekFrom::Start(self.offset))?;
-        let mut chunk = String::new();
-        file.read_to_string(&mut chunk)?;
-        self.offset = file.stream_position()?;
-        if chunk.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let mut combined = String::new();
-        combined.push_str(&self.pending);
-        combined.push_str(&chunk);
-        self.pending.clear();
-
-        let complete = if combined.ends_with('\n') {
-            combined.as_str()
-        } else if let Some((head, tail)) = combined.rsplit_once('\n') {
-            self.pending = tail.to_owned();
-            head
-        } else {
-            self.pending = combined;
-            return Ok(Vec::new());
-        };
-
-        complete
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .map(parse_wayland_presentation_log_line)
-            .collect()
+        let records = self.tail.read_records()?;
+        Ok(parse_records(
+            self.tail.path(),
+            records,
+            parse_wayland_presentation_log_line,
+        ))
     }
 }
 
@@ -153,6 +108,8 @@ fn parse_wayland_presentation_log_line(line: &str) -> Result<WaylandPresentation
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]

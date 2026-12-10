@@ -15,19 +15,24 @@ pub(super) const MAX_LOG_BYTES: u64 = 256 * 1024 * 1024;
 /// How far into a log the frame header is looked for.
 pub(super) const MAX_HEADER_BYTES: u64 = 64 * 1024;
 
-pub(super) fn open_log(path: &Path) -> io::Result<File> {
+/// Opens a log that is a regular file named directly, without following a symlink or waiting on a FIFO.
+pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
-    let meta = file.metadata()?;
-    if !meta.is_file() {
+    if !file.metadata()?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "a MangoHud log must be a regular file",
+            "a log must be a regular file",
         ));
     }
-    if meta.len() > MAX_LOG_BYTES {
+    Ok(file)
+}
+
+pub(super) fn open_log(path: &Path) -> io::Result<File> {
+    let file = open_regular(path)?;
+    if file.metadata()?.len() > MAX_LOG_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "the MangoHud log is larger than the read limit",

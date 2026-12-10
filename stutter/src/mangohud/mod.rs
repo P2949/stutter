@@ -12,6 +12,7 @@ mod tail;
 mod tail_session;
 
 pub use alignment::poll_alignment;
+pub(crate) use guarded::open_regular;
 pub use parser::read_frame_events;
 #[cfg(test)]
 use parser::{MangoHudLiveParser, parse_frame_events};

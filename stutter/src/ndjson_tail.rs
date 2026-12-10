@@ -1,0 +1,179 @@
+//! A bounded tail of an external NDJSON log that another program appends to (PLAN T-08). Each poll reads a bounded
+//! amount of a regular file, an over-long record is discarded to its newline and counted, and a replaced or truncated
+//! log restarts from its beginning without mixing the two.
+
+use std::{
+    io::{Read, Seek, SeekFrom},
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context, Result};
+
+/// Most bytes one poll reads; the rest stays in the file for the next.
+const MAX_POLL_BYTES: u64 = 1024 * 1024;
+/// Longest record kept.
+const MAX_RECORD_BYTES: usize = 64 * 1024;
+
+#[derive(Debug)]
+pub(crate) struct NdjsonTail {
+    path: PathBuf,
+    offset: u64,
+    identity: Option<(u64, u64)>,
+    pending: Vec<u8>,
+    discarding: bool,
+    /// Records dropped for being over the limit.
+    oversize: u64,
+}
+
+impl NdjsonTail {
+    pub(crate) fn from_start(path: &Path) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            offset: 0,
+            identity: None,
+            pending: Vec::new(),
+            discarding: false,
+            oversize: 0,
+        }
+    }
+
+    /// Starts after whatever the log already holds.
+    pub(crate) fn from_end(path: &Path) -> Self {
+        let mut tail = Self::from_start(path);
+        if let Ok(meta) = std::fs::symlink_metadata(path)
+            && meta.is_file()
+        {
+            tail.offset = meta.len();
+            tail.identity = Some((meta.dev(), meta.ino()));
+        }
+        tail
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The complete, non-blank records that arrived, within this poll's bound.
+    pub(crate) fn read_records(&mut self) -> Result<Vec<String>> {
+        let mut file = match crate::mangohud::open_regular(&self.path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => {
+                return Err(err).with_context(|| format!("failed to open {}", self.path.display()));
+            }
+        };
+        let meta = file.metadata()?;
+        let identity = (meta.dev(), meta.ino());
+        if self.identity.is_some_and(|seen| seen != identity) || meta.len() < self.offset {
+            self.offset = 0;
+            self.pending.clear();
+            self.discarding = false;
+        }
+        self.identity = Some(identity);
+
+        file.seek(SeekFrom::Start(self.offset))?;
+        let read = file.take(MAX_POLL_BYTES).read_to_end(&mut self.pending)?;
+        self.offset += read as u64;
+
+        let mut records = Vec::new();
+        let mut start = 0;
+        while let Some(length) = self.pending[start..].iter().position(|byte| *byte == b'\n') {
+            let line = &self.pending[start..start + length];
+            start += length + 1;
+            if std::mem::take(&mut self.discarding) {
+                continue;
+            }
+            if line.len() > MAX_RECORD_BYTES {
+                self.oversize += 1;
+                self.warn_oversize();
+                continue;
+            }
+            let record = String::from_utf8_lossy(line);
+            if !record.trim().is_empty() {
+                records.push(record.into_owned());
+            }
+        }
+        self.pending.drain(..start);
+        if self.pending.len() > MAX_RECORD_BYTES {
+            if !self.discarding {
+                self.oversize += 1;
+                self.warn_oversize();
+            }
+            self.discarding = true;
+            self.pending.clear();
+        }
+        Ok(records)
+    }
+
+    fn warn_oversize(&self) {
+        log::warn!(
+            "log_record_discarded path={} oversize_total={}",
+            self.path.display(),
+            self.oversize
+        );
+    }
+}
+
+/// Parses each record on its own: a malformed one is reported and counted, and the valid ones around it are kept.
+pub(crate) fn parse_records<T>(
+    path: &Path,
+    records: Vec<String>,
+    parse: impl Fn(&str) -> Result<T>,
+) -> Vec<T> {
+    let total = records.len();
+    let parsed: Vec<T> = records
+        .iter()
+        .filter_map(|record| parse(record).ok())
+        .collect();
+    if parsed.len() < total {
+        log::warn!(
+            "log_records_invalid path={} invalid={} batch={total}",
+            path.display(),
+            total - parsed.len()
+        );
+    }
+    parsed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_poll_is_bounded_and_oversize_and_replaced_logs_are_handled() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("log.ndjson");
+        let big = "x".repeat(MAX_RECORD_BYTES * 3);
+        let filler = "{}\n".repeat(MAX_POLL_BYTES as usize / 3);
+        std::fs::write(&path, format!("a\n{big}\nb\n{filler}last\n")).unwrap();
+        let mut tail = NdjsonTail::from_start(&path);
+        let first = tail.read_records().unwrap();
+        assert_eq!(&first[..2], ["a", "b"]);
+        assert!(tail.offset <= MAX_POLL_BYTES);
+        assert_eq!(tail.oversize, 1);
+        let rest = tail.read_records().unwrap();
+        assert_eq!(rest.last().map(String::as_str), Some("last"));
+
+        // Another file under the same name is read from its start, even when it is longer.
+        let next = dir.path().join("next");
+        std::fs::write(&next, format!("new\n{filler}{filler}")).unwrap();
+        std::fs::rename(&next, &path).unwrap();
+        assert_eq!(tail.read_records().unwrap()[0], "new");
+
+        std::fs::remove_file(&path).unwrap();
+        assert!(tail.read_records().unwrap().is_empty());
+        std::os::unix::fs::symlink(dir.path().join("elsewhere"), &path).unwrap();
+        assert!(tail.read_records().is_err());
+    }
+
+    #[test]
+    fn a_malformed_record_does_not_take_the_valid_ones_with_it() {
+        let parsed = parse_records(
+            Path::new("log"),
+            vec!["1".into(), "nope".into(), "3".into()],
+            |record| Ok(record.parse::<u32>()?),
+        );
+        assert_eq!(parsed, [1, 3]);
+    }
+}
