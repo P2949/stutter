@@ -66,7 +66,9 @@ pub(super) fn compare(
         RelativeChange::Regressed(regression_percent) => {
             ExperimentResult::Regressed { regression_percent }
         }
-        RelativeChange::Improved(_) => improved_with_generic_guard(generic_score_result),
+        RelativeChange::Improved(_) => {
+            improved_with_generic_guard(generic_score_result, baseline, candidate)
+        }
         RelativeChange::Inconclusive(change_percent) => ExperimentResult::Inconclusive {
             reason: format!(
                 "frame p99 change {change_percent:.2}% did not meet the {MINIMUM_CHANGE_PERCENT}% threshold"

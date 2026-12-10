@@ -1,4 +1,7 @@
-use super::{ObjectiveComparisonInput, ObjectiveSignals};
+use super::{
+    ObjectiveComparisonInput, ObjectiveSignals,
+    relative_change::{RelativeChange, classify_relative_change},
+};
 use crate::autotune::{
     comparison::{ExperimentResult, regression_percent_f64},
     experiment::WindowScore,
@@ -126,7 +129,13 @@ pub(super) fn compare_interactivity_objective(
     generic_score_result: ExperimentResult,
 ) -> ExperimentResult {
     match foreground_over_5ms_comparison(&input) {
-        PrimaryMetricComparison::Improved => improved_with_generic_guard(generic_score_result),
+        PrimaryMetricComparison::Improved => {
+            let of =
+                |signals, score| foreground_over_5ms_per_sample(signals, score).map_or(0.0, rate);
+            let baseline = of(input.baseline_signals, input.baseline);
+            let candidate = of(input.candidate_signals, input.candidate);
+            improved_with_generic_guard(generic_score_result, baseline, candidate)
+        }
         PrimaryMetricComparison::Regressed => objective_regressed(&input),
         PrimaryMetricComparison::Unchanged | PrimaryMetricComparison::Missing => {
             generic_score_result
@@ -226,21 +235,33 @@ pub(super) fn score_frame_p99_regressed(
     baseline > 0.0 && candidate > baseline + slack_ms
 }
 
+/// The smallest relative drop of a primary count, rate or duration that is read as more than noise.
+pub(super) const MINIMUM_PRIMARY_CHANGE_PERCENT: f64 = 12.5;
+
+/// A primary improvement is its own relative change, `baseline` to `candidate` with lower better; the generic score
+/// can only veto it. A smaller change stays inconclusive.
 pub(super) fn improved_with_generic_guard(
     generic_score_result: ExperimentResult,
+    baseline: f64,
+    candidate: f64,
 ) -> ExperimentResult {
-    match generic_score_result {
-        ExperimentResult::Regressed { .. } | ExperimentResult::Invalid { .. } => {
-            generic_score_result
+    if matches!(
+        generic_score_result,
+        ExperimentResult::Regressed { .. } | ExperimentResult::Invalid { .. }
+    ) {
+        return generic_score_result;
+    }
+    match classify_relative_change(baseline, candidate, MINIMUM_PRIMARY_CHANGE_PERCENT) {
+        RelativeChange::Improved(improvement_percent) => ExperimentResult::Improved {
+            improvement_percent,
+        },
+        RelativeChange::Regressed(change) | RelativeChange::Inconclusive(change) => {
+            ExperimentResult::Inconclusive {
+                reason: format!(
+                    "primary signal changed {change:.2}%, short of the {MINIMUM_PRIMARY_CHANGE_PERCENT}% needed"
+                ),
+            }
         }
-        ExperimentResult::Improved {
-            improvement_percent,
-        } => ExperimentResult::Improved {
-            improvement_percent,
-        },
-        ExperimentResult::Inconclusive { .. } => ExperimentResult::Improved {
-            improvement_percent: 0.0,
-        },
     }
 }
 
@@ -254,5 +275,33 @@ pub(super) fn objective_regression_percent(baseline: &WindowScore, candidate: &W
     match (baseline.score_per_sample(), candidate.score_per_sample()) {
         (Some(baseline), Some(candidate)) => regression_percent_f64(baseline, candidate),
         _ => 0.0,
+    }
+}
+
+#[cfg(test)]
+mod primary_change_tests {
+    use super::*;
+
+    #[test]
+    fn a_small_primary_change_is_not_an_improvement_and_a_real_one_reports_its_size() {
+        let generic = || ExperimentResult::Inconclusive {
+            reason: "generic".into(),
+        };
+        for (baseline, candidate) in [(100.0, 99.0), (10.0, 9.0), (0.0, 0.0)] {
+            assert!(matches!(
+                improved_with_generic_guard(generic(), baseline, candidate),
+                ExperimentResult::Inconclusive { .. }
+            ));
+        }
+        assert_eq!(
+            improved_with_generic_guard(generic(), 10.0, 5.0),
+            ExperimentResult::Improved {
+                improvement_percent: 50.0
+            }
+        );
+        let veto = ExperimentResult::Regressed {
+            regression_percent: 20.0,
+        };
+        assert_eq!(improved_with_generic_guard(veto.clone(), 10.0, 5.0), veto);
     }
 }
