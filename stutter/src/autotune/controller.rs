@@ -100,6 +100,8 @@ pub struct ControllerRuntimeState {
     pub active_experiment: Option<ActiveExperiment>,
     pub cooldown_until_unix_nanos: Option<u128>,
     pub candidate_memory: CandidateMemory,
+    /// Measured trials of each candidate that did not end in keeping it, in this session.
+    pub unsuccessful_trials: std::collections::BTreeMap<String, u32>,
     /// Set only by a validation campaign; normal product paths leave it unset (fail closed).
     pub validation_override: Option<crate::autotune::autonomous_support::ValidationOverride>,
 }
@@ -111,6 +113,7 @@ impl Default for ControllerRuntimeState {
             active_experiment: None,
             cooldown_until_unix_nanos: None,
             candidate_memory: CandidateMemory::default(),
+            unsuccessful_trials: Default::default(),
             validation_override: None,
         }
     }
@@ -193,6 +196,23 @@ impl ControllerRuntimeState {
         self.active_experiment = None;
         self.cooldown_until_unix_nanos =
             cooldown_deadline(now_unix_nanos, policy.cooldown_after_revert);
+    }
+
+    /// Count one measured trial that was not kept and return how long that candidate now waits: twice as long each
+    /// time, so a candidate that keeps failing is not put back on the live session every few minutes.
+    pub fn unsuccessful_trial_cooldown(
+        &mut self,
+        policy: &ControllerPolicy,
+        candidate_name: &str,
+    ) -> Duration {
+        let trials = self
+            .unsuccessful_trials
+            .entry(candidate_name.to_owned())
+            .or_insert(0);
+        *trials = trials.saturating_add(1);
+        policy
+            .cooldown_after_revert
+            .saturating_mul(1 << (*trials - 1).min(5))
     }
 
     pub fn enter_cooldown_after_fault(&mut self, policy: &ControllerPolicy, now_unix_nanos: u128) {

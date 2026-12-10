@@ -53,6 +53,7 @@ fn keep_current_records_kept_state_and_clears_active_experiment() {
     let mut manager = LiveExperimentManager::new();
     manager.set_current_for_tests(live_experiment());
     let mut controller_state = ControllerRuntimeState {
+        unsuccessful_trials: Default::default(),
         active_experiment: Some(crate::autotune::controller::ActiveExperiment {
             baseline_signals: Default::default(),
             experiment_id: ExperimentId::new("experiment-active"),

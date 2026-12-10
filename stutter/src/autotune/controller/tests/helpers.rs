@@ -92,6 +92,7 @@ pub(super) fn active_state_with_baseline_window(
     baseline_interval_count: usize,
 ) -> ControllerRuntimeState {
     ControllerRuntimeState {
+        unsuccessful_trials: Default::default(),
         phase: ControllerPhase::Measuring,
         active_experiment: Some(ActiveExperiment {
             baseline_signals: Default::default(),

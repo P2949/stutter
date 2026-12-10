@@ -1,4 +1,41 @@
 use super::*;
+use crate::autotune::{
+    comparison::{
+        DEFAULT_SCORE_COMPARISON_CONFIG, ExperimentDataQuality, ScoreComparisonInput,
+        compare_scores_with_config,
+    },
+    objective::{ObjectiveComparisonInput, ObjectiveKind, explain_for_objective},
+    quality::OnlineDataQuality,
+};
+
+/// Whether what the session measured while the candidate was applied is worse than its baseline.
+fn measured_harm(experiment: &LiveExperiment, observation: &AutotuneObservation) -> bool {
+    let candidate = observation.to_window_score();
+    let result = if experiment.candidate.objective() == ObjectiveKind::StutterScore {
+        compare_scores_with_config(
+            ScoreComparisonInput {
+                baseline: &experiment.baseline_score,
+                candidate: &candidate,
+                data_quality: ExperimentDataQuality::High,
+                target_disappeared: false,
+            },
+            &DEFAULT_SCORE_COMPARISON_CONFIG,
+            None,
+        )
+    } else {
+        explain_for_objective(ObjectiveComparisonInput {
+            objective: experiment.candidate.objective(),
+            baseline: &experiment.baseline_score,
+            candidate: &candidate,
+            baseline_signals: &experiment.baseline_signals,
+            candidate_signals: &observation.objective_signals,
+            data_quality: ExperimentDataQuality::High,
+            target_disappeared: false,
+        })
+        .experiment_result()
+    };
+    matches!(result, ExperimentResult::Regressed { .. })
+}
 
 impl LiveExperimentManager {
     pub(crate) fn rollback_active_experiment_with_executor<
@@ -156,22 +193,35 @@ impl LiveExperimentManager {
             return Err(error);
         }
 
+        // Only a trial the session could actually measure says anything about the candidate: a focus change, suspend,
+        // health stop or shutdown is no mark against it.
+        let measured = observation.target_present
+            && observation.system_health.ok_for_apply
+            && !matches!(observation.data_quality, OnlineDataQuality::Low { .. });
+        let cooldown = if measured {
+            controller_state.unsuccessful_trial_cooldown(
+                &input.controller_policy,
+                experiment.candidate.profile_name(),
+            )
+        } else {
+            input.controller_policy.cooldown_after_revert
+        };
+        let cooldown_until_unix_nanos = now_unix_nanos.saturating_add(cooldown.as_nanos());
+
         controller_state.record_candidate_result(ControllerCandidateResultInput {
             candidate: &experiment.candidate,
             observation,
             cpu_topology_signature: None,
-            result: CandidateMemoryResult::Reverted,
+            result: if measured && measured_harm(&experiment, observation) {
+                CandidateMemoryResult::Reverted
+            } else {
+                CandidateMemoryResult::Inconclusive
+            },
             diagnostic_baseline_raw_score_total: Some(experiment.baseline_score.score.total),
             diagnostic_current_raw_score_total: Some(observation.score.total),
             rollback_reason: Some(reason.to_owned()),
-            cooldown_expires_unix_nanos: Some(
-                now_unix_nanos
-                    .saturating_add(input.controller_policy.cooldown_after_revert.as_nanos()),
-            ),
+            cooldown_expires_unix_nanos: Some(cooldown_until_unix_nanos),
         });
-
-        let cooldown_until_unix_nanos =
-            now_unix_nanos.saturating_add(input.controller_policy.cooldown_after_revert.as_nanos());
 
         let history_context = LiveExperimentHistoryContext {
             experiment_id: experiment.experiment_id.clone(),

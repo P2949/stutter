@@ -153,6 +153,12 @@ fn contract_matrix_common_safety_rejects_improving_primary_for_every_objective()
                     matches!(result, ExperimentResult::Invalid { .. }),
                     "{kind:?}: {result:?}"
                 );
+            } else if matches!(failure, "target_disappeared" | "low_quality") {
+                // Rejected, but nothing here shows the candidate did harm.
+                assert!(
+                    matches!(result, ExperimentResult::Inconclusive { .. }),
+                    "{kind:?} {failure}: {result:?}"
+                );
             } else {
                 assert!(
                     matches!(result, ExperimentResult::Regressed { .. }),

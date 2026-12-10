@@ -14,6 +14,7 @@ fn cooldown_blocks_repeated_action() {
     let mut observation = high_quality_observation(100);
     observation.now_unix_nanos = 1_000_000_000;
     let state = ControllerRuntimeState {
+        unsuccessful_trials: Default::default(),
         phase: ControllerPhase::Cooldown,
         active_experiment: None,
         cooldown_until_unix_nanos: Some(11_000_000_000),
@@ -105,4 +106,17 @@ fn explicit_candidate_memory_cooldown_blocks_same_action_after_minimum_elapsed()
             panic!("expected same-action EnterCooldown from candidate memory, got {other:?}")
         }
     }
+}
+
+#[test]
+fn a_candidate_that_keeps_failing_waits_twice_as_long_each_time() {
+    let policy = ControllerPolicy::for_mode(AutotuneMode::ApplyLowRisk);
+    let mut state = ControllerRuntimeState::default();
+    let base = policy.cooldown_after_revert;
+    let waits: Vec<_> = (0..8)
+        .map(|_| state.unsuccessful_trial_cooldown(&policy, "a"))
+        .collect();
+    assert_eq!(waits[..3], [base, base * 2, base * 4]);
+    assert_eq!(waits[7], base * 32);
+    assert_eq!(state.unsuccessful_trial_cooldown(&policy, "b"), base);
 }

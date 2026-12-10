@@ -245,7 +245,7 @@ fn frame_p99_more_than_two_ms_worse_is_regressed() {
 }
 
 #[test]
-fn target_disappeared_is_regressed() {
+fn target_disappeared_is_not_proven_harm() {
     let baseline = window(1_000, 10, 12.0);
     let candidate = window(700, 10, 12.0);
 
@@ -256,11 +256,11 @@ fn target_disappeared_is_regressed() {
         true,
     ));
 
-    assert!(matches!(result, ExperimentResult::Regressed { .. }));
+    assert!(matches!(result, ExperimentResult::Inconclusive { .. }));
 }
 
 #[test]
-fn low_data_quality_is_regressed() {
+fn low_data_quality_is_not_proven_harm() {
     let baseline = window(1_000, 10, 12.0);
     let candidate = window(700, 10, 12.0);
 
@@ -271,7 +271,7 @@ fn low_data_quality_is_regressed() {
         false,
     ));
 
-    assert!(matches!(result, ExperimentResult::Regressed { .. }));
+    assert!(matches!(result, ExperimentResult::Inconclusive { .. }));
 }
 
 #[test]

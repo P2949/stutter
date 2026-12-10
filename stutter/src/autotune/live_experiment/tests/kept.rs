@@ -195,6 +195,7 @@ fn a_cooldown_decision_never_clears_a_fault() {
     let journal_path = temp_journal_path("cooldown-keeps-fault");
     let mut manager = LiveExperimentManager::new();
     let mut controller_state = ControllerRuntimeState {
+        unsuccessful_trials: Default::default(),
         phase: ControllerPhase::Faulted,
         ..ControllerRuntimeState::default()
     };

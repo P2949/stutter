@@ -563,6 +563,7 @@ fn hold_manager(
     let mut manager = LiveExperimentManager::new();
     // The validation framework holds an override for exactly this operation and objective.
     let mut controller = ControllerRuntimeState {
+        unsuccessful_trials: Default::default(),
         validation_override: Some(acceptance_override(&candidate)),
         ..ControllerRuntimeState::default()
     };

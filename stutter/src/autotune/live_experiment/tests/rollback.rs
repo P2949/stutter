@@ -76,6 +76,7 @@ fn revert_without_apply_time_baseline_faults_and_retains_rollback_authority() {
     let mut manager = LiveExperimentManager::new();
     manager.set_current_for_tests(live_experiment());
     let mut controller_state = ControllerRuntimeState {
+        unsuccessful_trials: Default::default(),
         active_experiment: Some(crate::autotune::controller::ActiveExperiment {
             baseline_signals: Default::default(),
             experiment_id: ExperimentId::new("experiment-active"),
@@ -125,6 +126,7 @@ fn rollback_verification_success_clears_active_experiment() {
     let mut manager = LiveExperimentManager::new();
     manager.set_current_for_tests(nice_live_experiment_with_baseline_config());
     let mut controller_state = ControllerRuntimeState {
+        unsuccessful_trials: Default::default(),
         active_experiment: Some(crate::autotune::controller::ActiveExperiment {
             baseline_signals: Default::default(),
             experiment_id: ExperimentId::new("experiment-nice"),
@@ -170,6 +172,7 @@ fn rollback_verification_failure_faults_and_keeps_manual_restore_state() {
     let mut manager = LiveExperimentManager::new();
     manager.set_current_for_tests(nice_live_experiment_with_baseline_config());
     let mut controller_state = ControllerRuntimeState {
+        unsuccessful_trials: Default::default(),
         active_experiment: Some(crate::autotune::controller::ActiveExperiment {
             baseline_signals: Default::default(),
             experiment_id: ExperimentId::new("experiment-nice"),
@@ -239,6 +242,7 @@ fn rollback_verification_is_skipped_for_simulated_action_effects() {
     let mut manager = LiveExperimentManager::new();
     manager.set_current_for_tests(nice_live_experiment_with_baseline_config());
     let mut controller_state = ControllerRuntimeState {
+        unsuccessful_trials: Default::default(),
         active_experiment: Some(crate::autotune::controller::ActiveExperiment {
             baseline_signals: Default::default(),
             experiment_id: ExperimentId::new("experiment-nice"),

@@ -210,15 +210,16 @@ pub fn compare_scores_with_config(
     let regression_percent =
         regression_percent_f64(baseline.score_per_sample, candidate.score_per_sample);
 
-    if input.target_disappeared {
-        return ExperimentResult::Regressed { regression_percent };
+    // Neither a vanished target nor unusable data shows that the candidate did harm. The controller restores on both
+    // before it ever compares.
+    if input.target_disappeared || input.data_quality.is_low() {
+        return ExperimentResult::Inconclusive {
+            reason: "target gone or data quality too low to judge the candidate".to_owned(),
+        };
     }
 
-    if input.data_quality.is_low() {
-        return ExperimentResult::Regressed { regression_percent };
-    }
-
-    if regression_percent > config.max_regression_percent {
+    // The threshold itself is a regression, as in the runnable-latency rule.
+    if regression_percent >= config.max_regression_percent && regression_percent > 0.0 {
         return ExperimentResult::Regressed { regression_percent };
     }
 
