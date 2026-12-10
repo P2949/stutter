@@ -12,8 +12,10 @@ impl CandidateMemory {
         action_id: &ActionId,
         now_unix_nanos: u128,
     ) -> Option<Duration> {
-        let record = self.last_for_action(action_id)?;
-        let cooldown_expires = record.cooldown_expires_unix_nanos?;
+        let recorded = self
+            .last_for_action(action_id)
+            .and_then(|record| record.cooldown_expires_unix_nanos);
+        let cooldown_expires = recorded.max(self.held_until_unix_nanos)?;
 
         if now_unix_nanos >= cooldown_expires {
             return None;
@@ -32,7 +34,12 @@ impl CandidateMemory {
         let action_id = candidate.action_id();
         self.workload_actions
             .iter()
-            .filter(|memory| memory.action_id == action_id && memory.matches_context(context))
+            .filter(|memory| {
+                memory.action_id == action_id
+                    && memory.matches_context(context)
+                    && (memory.last_result != CandidateMemoryResult::Kept
+                        || memory.grants_credit(context))
+            })
             .max_by_key(|memory| memory.last_seen_unix_nanos)
     }
 

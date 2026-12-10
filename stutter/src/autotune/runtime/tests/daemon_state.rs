@@ -244,11 +244,13 @@ fn daemon_state_snapshot_serializes_live_runtime_state() {
         snapshot.profile_memory.profiles[0].candidate_name,
         "game-low-risk"
     );
+    // A memory record does not name its process, so the running one is not claimed for it.
+    assert_eq!(snapshot.profile_memory.profiles[0].workload_label, None);
     assert_eq!(
-        snapshot.profile_memory.profiles[0]
-            .workload_label
-            .as_deref(),
-        Some("game")
+        snapshot.profile_memory.profiles[0].workload_identity_hash,
+        runtime.controller_state().candidate_memory.records[0]
+            .context_hash
+            .as_str()
     );
     assert_eq!(
         value["profile_memory"]["profiles"][0]["action_kind"],

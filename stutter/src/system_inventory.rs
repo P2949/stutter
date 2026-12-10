@@ -357,7 +357,7 @@ fn inventory_hash(
         irq_default_smp_affinity.unwrap_or("unknown")
     ));
     for irq in irq_lines {
-        parts.push(format!("irq:{}:{}:{}", irq.irq, irq.total, irq.name));
+        parts.push(format!("irq:{}:{}", irq.irq, irq.name));
     }
     parts.push(format!(
         "power:ac={:?}:battery_present={}:battery_discharging={:?}",

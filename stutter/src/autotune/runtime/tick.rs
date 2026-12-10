@@ -335,7 +335,11 @@ impl AutotuneRuntime {
         let session_guard_blocked = self.abort_on_memory_guard(&observation.sensor_readings)?;
         // A stored experiment is keyed on the full context, not the bare inventory hash.
         if let Some(inventory) = observation.topology_signature.clone() {
-            observation.topology_signature = Some(self.context_signature(&inventory));
+            let cgroup = observation
+                .workload_identity
+                .as_ref()
+                .and_then(|identity| identity.cgroup_path.as_deref());
+            observation.topology_signature = Some(self.context_signature(&inventory, cgroup));
         }
         self.last_observation = observation.clone();
         if !observation.target_present && self.has_kept_actions() && !self.has_active_experiment() {

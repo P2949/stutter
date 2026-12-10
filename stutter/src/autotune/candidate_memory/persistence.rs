@@ -10,6 +10,9 @@ use super::{
 };
 use crate::actions::ActionId;
 
+/// How long actions are held back after the stored memory was lost.
+const LOST_MEMORY_HOLD: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
 impl CandidateMemory {
     pub fn record_attempt(
         &mut self,
@@ -83,10 +86,12 @@ impl CandidateMemory {
             .max_by_key(|record| record.last_tried_unix_nanos)
     }
 
+    /// Used only to hold a reapplication back, so a degraded record counts: not knowing which
+    /// workload set a cooldown is no reason to drop it.
     pub fn last_for_action(&self, action_id: &ActionId) -> Option<&CandidateMemoryRecord> {
         self.records
             .iter()
-            .filter(|record| &record.action_id == action_id && !record.is_degraded())
+            .filter(|record| &record.action_id == action_id)
             .max_by_key(|record| record.last_tried_unix_nanos)
     }
 
@@ -133,11 +138,11 @@ impl CandidateMemory {
             degraded_reason: None,
         };
 
-        if let Some(existing) = self
-            .workload_actions
-            .iter_mut()
-            .find(|existing| existing.action_id == action_id && existing.matches_context(&context))
-        {
+        if let Some(existing) = self.workload_actions.iter_mut().find(|existing| {
+            existing.action_id == action_id
+                && !existing.is_degraded()
+                && existing.matches_context(&context)
+        }) {
             *existing = memory;
         } else {
             self.workload_actions.push(memory);
@@ -167,8 +172,8 @@ pub fn candidate_memory_path(journal_path: &std::path::Path) -> std::path::PathB
 }
 
 impl CandidateMemory {
-    /// Memory is advisory: a missing or unreadable file starts empty (a candidate may be tried
-    /// once more), and the reason is logged. It never blocks startup.
+    /// A missing file starts empty. An unreadable or corrupt one never blocks startup, but what it
+    /// held is unknown, so every action is held back for `LOST_MEMORY_HOLD` first.
     pub fn load(path: &std::path::Path) -> Self {
         Self::remove_stale_temporaries(path);
         let bytes = match std::fs::read(path) {
@@ -176,13 +181,22 @@ impl CandidateMemory {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Self::default(),
             Err(error) => {
                 log::warn!("candidate memory unreadable at {}: {error}", path.display());
-                return Self::default();
+                return Self::lost();
             }
         };
         serde_json::from_slice(&bytes).unwrap_or_else(|error| {
             log::warn!("candidate memory corrupt at {}: {error}", path.display());
-            Self::default()
+            Self::lost()
         })
+    }
+
+    fn lost() -> Self {
+        Self {
+            held_until_unix_nanos: Some(
+                crate::audit::unix_nanos_now().saturating_add(LOST_MEMORY_HOLD.as_nanos()),
+            ),
+            ..Self::default()
+        }
     }
 
     pub fn save(&self, path: &std::path::Path) -> anyhow::Result<()> {

@@ -106,11 +106,15 @@ impl WorkloadActionMemory {
         self.degraded_reason.is_some()
     }
 
-    pub fn matches_context(&self, context: &CandidateContextHashInput) -> bool {
-        if self.is_degraded() {
-            return false;
-        }
+    /// Whether this entry may count in the candidate's favour: it must be undamaged and name the
+    /// same workload identity exactly. Penalties and cooldowns need only `matches_context`.
+    pub fn grants_credit(&self, context: &CandidateContextHashInput) -> bool {
+        !self.is_degraded()
+            && self.identity_summary.is_some()
+            && self.identity_summary == context.clone().normalized().workload_identity_summary()
+    }
 
+    pub fn matches_context(&self, context: &CandidateContextHashInput) -> bool {
         let normalized = context.clone().normalized();
         let identity_summary_matches = self.identity_summary.as_ref().is_none_or(|summary| {
             normalized
@@ -144,6 +148,9 @@ pub struct CandidateMemory {
     pub records: Vec<CandidateMemoryRecord>,
     #[serde(default)]
     pub workload_actions: Vec<WorkloadActionMemory>,
+    /// Set when a stored memory could not be read back; nothing is reapplied before this time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_until_unix_nanos: Option<u128>,
 }
 
 impl CandidateMemory {
@@ -169,12 +176,15 @@ impl<'de> Deserialize<'de> for CandidateMemory {
             records: Vec<CandidateMemoryRecord>,
             #[serde(default)]
             workload_actions: Vec<WorkloadActionMemory>,
+            #[serde(default)]
+            held_until_unix_nanos: Option<u128>,
         }
 
         let wire = CandidateMemoryWire::deserialize(deserializer)?;
         let mut memory = Self {
             records: wire.records,
             workload_actions: wire.workload_actions,
+            held_until_unix_nanos: wire.held_until_unix_nanos,
         };
 
         memory

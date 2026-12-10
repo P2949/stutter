@@ -394,7 +394,7 @@ async fn medium_risk_noop_candidate_is_refused_before_mutation_over_unix_socket(
     let config = AutotuneRuntimeConfig::from_daemon_config(daemon_config, None)
         .with_validation_override(grant)
         .with_simulated_candidates(vec![candidate])
-        .with_candidate_window_seconds(1)
+        .with_candidate_window_seconds(10)
         .with_washout(0, 1);
     let mut runtime = AutotuneRuntime::new(config);
     let mut active_targets = BTreeMap::new();

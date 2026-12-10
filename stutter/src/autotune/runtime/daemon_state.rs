@@ -22,7 +22,6 @@ use crate::{
             DAEMON_STATE_SCHEMA_VERSION, DaemonDecisionState, DaemonDegradedStatus,
             DaemonFaultState, DaemonPhase, DaemonProfileEnvironment, DaemonProfileMemory,
             DaemonProfilePartition, DaemonState, DaemonTargetState, DaemonWorkloadProfile,
-            daemon_profile_stable_hash,
         },
     },
 };
@@ -36,7 +35,7 @@ impl AutotuneRuntime {
             .daemon_rollback_state(DAEMON_EMERGENCY_RESTORE_COMMAND);
 
         let active_target = self.daemon_active_target_snapshot();
-        let profile_memory = self.daemon_profile_memory_snapshot(active_target.as_ref());
+        let profile_memory = self.daemon_profile_memory_snapshot();
 
         DaemonState {
             schema_version: DAEMON_STATE_SCHEMA_VERSION,
@@ -67,15 +66,8 @@ impl AutotuneRuntime {
         }
     }
 
-    fn daemon_profile_memory_snapshot(
-        &self,
-        active_target: Option<&DaemonTargetState>,
-    ) -> DaemonProfileMemory {
+    fn daemon_profile_memory_snapshot(&self) -> DaemonProfileMemory {
         let environment = DaemonProfileEnvironment::current();
-        let workload_identity_hash = daemon_profile_workload_identity_hash(active_target);
-        let workload_label = active_target
-            .and_then(|target| target.comm.clone())
-            .or_else(|| self.target_state.target_comm.clone());
         let profiles = self
             .controller
             .state
@@ -87,8 +79,9 @@ impl AutotuneRuntime {
                 let (action_kind, safety_class) =
                     daemon_profile_action_kind_and_safety_class(record.action_id.as_str());
                 DaemonWorkloadProfile {
-                    workload_identity_hash: workload_identity_hash.clone(),
-                    workload_label: workload_label.clone(),
+                    // The workload the result was measured on, not whatever runs now.
+                    workload_identity_hash: record.context_hash.as_str().to_owned(),
+                    workload_label: None,
                     candidate_name: record.candidate_name.clone(),
                     action_id: record.action_id.clone(),
                     action_kind,
@@ -249,23 +242,6 @@ pub fn daemon_phase_from_controller_phase(phase: ControllerPhase) -> DaemonPhase
         ControllerPhase::Cooldown => DaemonPhase::Cooldown,
         ControllerPhase::Faulted => DaemonPhase::Faulted,
     }
-}
-
-pub(crate) fn daemon_profile_workload_identity_hash(
-    active_target: Option<&DaemonTargetState>,
-) -> String {
-    let root_pid = active_target
-        .and_then(|target| target.root_pid)
-        .map(|pid| pid.to_string())
-        .unwrap_or_else(|| "unknown".to_owned());
-    let active_targets = active_target
-        .map(|target| target.active_targets.to_string())
-        .unwrap_or_else(|| "0".to_owned());
-    let comm = active_target
-        .and_then(|target| target.comm.as_deref())
-        .unwrap_or("unknown");
-
-    daemon_profile_stable_hash([root_pid.as_str(), active_targets.as_str(), comm])
 }
 
 pub(crate) fn daemon_profile_action_kind_and_safety_class(

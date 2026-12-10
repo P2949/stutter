@@ -19,7 +19,7 @@ async fn apply_low_risk_fake_candidate_lifecycle_keeps_and_cleans_journal() -> a
     let mut config = AutotuneRuntimeConfig::apply_low_risk(None, Some(1234), None)
         .with_simulated_candidates(vec![candidate])
         .with_simulated_action_effects()
-        .with_candidate_window_seconds(1)
+        .with_candidate_window_seconds(10)
         .with_washout(0, 1);
     config.history_log = Some(history_path.clone());
     config.controller_journal_path = Some(journal_path.clone());

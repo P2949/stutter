@@ -34,15 +34,27 @@ pub(crate) fn sort_candidate_evaluations(evaluations: &mut [CandidateEvaluation]
             .cmp(&(!right.eligible))
             .then_with(|| {
                 left.rank
-                    .unwrap_or(u32::MAX)
-                    .cmp(&right.rank.unwrap_or(u32::MAX))
+                    .unwrap_or(i64::MAX)
+                    .cmp(&right.rank.unwrap_or(i64::MAX))
             })
             .then_with(|| right.confidence.total_cmp(&left.confidence))
             .then_with(|| left.candidate_name.cmp(&right.candidate_name))
     });
 }
 
-pub(crate) fn rank_with_workload_memory(rank_hint: u32, memory_adjustment: Option<i32>) -> u32 {
-    let adjusted = rank_hint as i64 + i64::from(memory_adjustment.unwrap_or(0));
-    adjusted.clamp(0, u32::MAX as i64) as u32
+/// Lower ranks first. The result is signed so a credit on a low hint stays ahead of an equal hint
+/// without one.
+pub(crate) fn rank_with_workload_memory(rank_hint: u32, memory_adjustment: Option<i32>) -> i64 {
+    i64::from(rank_hint) + i64::from(memory_adjustment.unwrap_or(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rank_with_workload_memory;
+
+    #[test]
+    fn a_credit_on_the_lowest_hint_still_ranks_it_first() {
+        assert!(rank_with_workload_memory(0, Some(-100)) < rank_with_workload_memory(0, None));
+        assert!(rank_with_workload_memory(50, Some(-100)) < rank_with_workload_memory(0, None));
+    }
 }

@@ -307,7 +307,12 @@ fn deserializing_memory_marks_context_hash_collisions_degraded() {
 
     assert_eq!(decoded.records.len(), 2);
     assert!(decoded.records.iter().all(|record| record.is_degraded()));
-    assert!(decoded.last_for_action(&candidate.action_id()).is_none());
+    // A record that can no longer be attributed still holds the action back.
+    assert!(
+        decoded
+            .cooldown_remaining_for_action(&candidate.action_id(), 3_000)
+            .is_some()
+    );
     assert!(
         decoded
             .degraded_diagnostics()
@@ -358,6 +363,7 @@ fn deserializing_memory_marks_workload_hash_collisions_degraded() {
                 degraded_reason: None,
             },
         ],
+        held_until_unix_nanos: None,
     };
 
     let encoded = serde_json::to_string(&memory).unwrap();
@@ -529,7 +535,44 @@ fn memory_survives_a_restart_and_a_corrupt_file_starts_empty() {
     assert_eq!(CandidateMemory::load(&path), memory);
 
     std::fs::write(&path, b"{ not json").unwrap();
-    assert_eq!(CandidateMemory::load(&path), CandidateMemory::default());
+    let lost = CandidateMemory::load(&path);
+    assert!(lost.records.is_empty());
+    assert!(
+        lost.cooldown_remaining_for_action(&candidate.action_id(), 1_000)
+            .is_some(),
+        "a lost memory holds every action back"
+    );
+    // The hold survives the next save and restart.
+    lost.save(&path).unwrap();
+    assert_eq!(CandidateMemory::load(&path), lost);
+}
+
+#[test]
+fn a_degraded_entry_keeps_its_penalty_but_grants_no_credit() {
+    let candidate = fake_candidate();
+    let context = context_with_distribution(vec![CandidateClassCount {
+        class: TaskClass::Game,
+        count: 4,
+    }]);
+    for (result, expected) in [
+        (CandidateMemoryResult::Kept, None),
+        (CandidateMemoryResult::Reverted, Some(100)),
+    ] {
+        let mut memory = CandidateMemory::default();
+        memory.record_result(CandidateResultRecordInput {
+            candidate: &candidate,
+            context: &context,
+            now_unix_nanos: 1_000,
+            result,
+            diagnostic_baseline_raw_score_total: None,
+            diagnostic_current_raw_score_total: None,
+            rollback_reason: None,
+            cooldown_expires_unix_nanos: Some(10_000),
+        });
+        memory.workload_actions[0].degraded_reason = Some("collision".to_owned());
+
+        assert_eq!(memory.workload_rank_hint(&candidate, &context), expected);
+    }
 }
 
 mod temporary_files {

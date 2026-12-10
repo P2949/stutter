@@ -28,7 +28,7 @@ pub struct CandidateEvaluation {
     pub deny_messages: Vec<String>,
     pub evidence: Vec<CandidateEvidence>,
     pub objective: ObjectiveKind,
-    pub rank: Option<u32>,
+    pub rank: Option<i64>,
     pub dry_run: Option<ActionState>,
     pub candidate: CandidateAction,
 }
@@ -44,7 +44,7 @@ pub(crate) struct CandidateEvaluationDraft {
     pub(crate) deny_messages: Vec<String>,
     pub(crate) evidence: Vec<CandidateEvidence>,
     pub(crate) objective: ObjectiveKind,
-    pub(crate) rank: Option<u32>,
+    pub(crate) rank: Option<i64>,
     pub(crate) candidate: CandidateAction,
 }
 
@@ -83,7 +83,7 @@ pub struct PlannerSelectedSummary {
     pub objective: ObjectiveKind,
     pub safety_class: SafetyClass,
     pub confidence: f32,
-    pub rank: Option<u32>,
+    pub rank: Option<i64>,
     #[serde(default)]
     pub evidence: Vec<String>,
 }
@@ -98,7 +98,7 @@ pub struct PlannerEvaluationSummary {
     pub effect_scope: ActionEffectScope,
     pub confidence: f32,
     pub eligible: bool,
-    pub rank: Option<u32>,
+    pub rank: Option<i64>,
     pub deny_reasons: Vec<CandidateDenyReason>,
     pub deny_reason_codes: Vec<String>,
     pub deny_messages: Vec<String>,

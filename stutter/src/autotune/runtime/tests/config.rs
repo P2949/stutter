@@ -193,13 +193,31 @@ fn the_context_signature_joins_inventory_topology_and_boot_context_and_is_stable
     let mut config = AutotuneRuntimeConfig::suggest(None, Some(std::process::id()), None);
     config.history_log = None;
     let runtime = AutotuneRuntime::new(config);
-    let first = runtime.context_signature("inventory-hash");
-    let second = runtime.context_signature("inventory-hash");
+    let first = runtime.context_signature("inventory-hash", None);
+    let second = runtime.context_signature("inventory-hash", None);
     assert_eq!(first, second, "cached, so stable between ticks");
     assert!(first.starts_with("inventory-hash+"), "{first}");
     assert_eq!(first.matches('+').count(), 2, "{first}");
     // A different inventory is a different key and is not served from the cache.
-    assert!(runtime.context_signature("other").starts_with("other+"));
+    assert!(
+        runtime
+            .context_signature("other", None)
+            .starts_with("other+")
+    );
+}
+
+#[test]
+fn the_context_cpus_come_from_the_target_cgroup_or_its_nearest_ancestor() {
+    use super::super::context_signature::cgroup_cpus;
+    let root = tempfile::tempdir().unwrap();
+    let slice = root.path().join("user.slice");
+    std::fs::create_dir_all(slice.join("game.scope")).unwrap();
+    std::fs::write(slice.join("cpuset.cpus.effective"), "0-3\n").unwrap();
+    assert_eq!(
+        cgroup_cpus(root.path(), "/user.slice/game.scope"),
+        Some(vec![0, 1, 2, 3])
+    );
+    assert_eq!(cgroup_cpus(root.path(), "/user.slice/../x"), None);
 }
 
 #[test]
