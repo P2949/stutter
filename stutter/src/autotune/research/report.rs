@@ -677,11 +677,12 @@ pub(super) fn evidence_context_consistent(
         return false;
     }
     // Instrumentation is comparable (Audit 37 section 3): every native result ran under exactly the frozen intent's capture.
-    if !evidence
-        .values()
-        .filter_map(|item| item.native_completion.as_deref())
-        .all(|native| native.managed_capture.as_ref().map(|c| c.contract) == intent.instrumentation)
-    {
+    if !super::managed_capture::records_consistent(
+        evidence
+            .values()
+            .filter_map(|item| item.native_completion.as_deref()),
+        intent.instrumentation,
+    ) {
         return false;
     }
     // Long sessions carry no graphics context: they are consistent when every one played the same unit.

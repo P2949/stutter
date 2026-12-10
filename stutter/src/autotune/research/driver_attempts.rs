@@ -364,6 +364,8 @@ impl DriverStudyAttempts {
             long_unit,
         )?;
         // Native and long attempts alike must have shown the arm's own runtime.
+        let captures_verified =
+            super::raw_archive::captures_verified(&study_dir, &evidence_dir, self.parent.uid);
         let runtime_matched = !evidence.is_empty()
             && evidence.values().all(|item| {
                 item.long_session
@@ -450,7 +452,7 @@ impl DriverStudyAttempts {
             terminal_failure,
             context_consistent: evidence_context_consistent(&evidence, driver.intent()),
             conformance,
-            raw_verified: raw.passed(),
+            raw_verified: raw.passed() && captures_verified,
             runtime_matched,
             stage_evidence,
             action_not_indicated,

@@ -68,6 +68,18 @@ pub struct AttemptCaptureV1 {
     pub contract: InstrumentationContractV1,
     pub capture_id: String,
     pub dir: PathBuf,
+    /// The frame log the game process itself was seen writing; `None` until it has been.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer: Option<LogWriter>,
+}
+
+/// A frame log the game process held open for writing while it ran (PLAN T-05).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogWriter {
+    pub name: String,
+    pub dev: u64,
+    pub ino: u64,
 }
 
 /// The authenticated producer of one attempt's frames, sealed into its completion.
@@ -83,6 +95,8 @@ pub struct ManagedCaptureRecordV1 {
     /// The game process the capture directory was bound to.
     pub pid: u32,
     pub start_ticks: u64,
+    /// Where the log was read, for the campaign's own archive of it.
+    pub capture_dir: PathBuf,
 }
 
 /// The study's capture root, from the study's `compatdata` root.
@@ -125,6 +139,7 @@ pub fn prepare(
             contract: *contract,
             capture_id,
             dir,
+            writer: None,
         },
         env,
     ))
@@ -152,6 +167,67 @@ pub fn bind_process(
     )
 }
 
+fn is_frame_log(name: &str) -> bool {
+    name.ends_with(".csv") && !name.contains("summary")
+}
+
+/// The log in `dir` that the process holds open for writing, if it is still the process that was sighted. The file is
+/// identified through the process's own descriptor, so a path that differs inside a game container does not matter.
+fn open_log_writer(dir: &Path, proc_root: &Path, pid: u32, start_ticks: u64) -> Option<LogWriter> {
+    let same = || {
+        crate::telemetry::proc_view::live_process(proc_root, pid)
+            .is_some_and(|live| live.start_ticks == start_ticks)
+    };
+    if !same() {
+        return None;
+    }
+    let process = proc_root.join(pid.to_string());
+    for entry in std::fs::read_dir(process.join("fd")).ok()?.flatten() {
+        let Ok(target) = std::fs::read_link(entry.path()) else {
+            continue;
+        };
+        let Some(name) = target.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !is_frame_log(name) {
+            continue;
+        }
+        let writable = std::fs::read_to_string(process.join("fdinfo").join(entry.file_name()))
+            .ok()
+            .and_then(|info| {
+                let flags = info.lines().find_map(|line| line.strip_prefix("flags:"))?;
+                u32::from_str_radix(flags.trim(), 8).ok()
+            })
+            .is_some_and(|flags| flags & 0o3 != 0);
+        let (Ok(held), Ok(listed)) = (
+            std::fs::metadata(entry.path()),
+            std::fs::symlink_metadata(dir.join(name)),
+        ) else {
+            continue;
+        };
+        if writable && held.dev() == listed.dev() && held.ino() == listed.ino() && same() {
+            return Some(LogWriter {
+                name: name.to_owned(),
+                dev: held.dev(),
+                ino: held.ino(),
+            });
+        }
+    }
+    None
+}
+
+/// Looks, while the game runs, for the log it is writing; the first one seen is kept.
+pub fn observe_writer(
+    capture: &mut AttemptCaptureV1,
+    proc_root: &Path,
+    pid: u32,
+    start_ticks: u64,
+) {
+    if capture.writer.is_none() {
+        capture.writer = open_log_writer(&capture.dir, proc_root, pid, start_ticks);
+    }
+}
+
 /// The frame logs in a capture directory: regular `.csv` files that are not MangoHud's summaries.
 fn frame_logs(dir: &Path) -> anyhow::Result<Vec<String>> {
     let mut logs = Vec::new();
@@ -160,7 +236,7 @@ fn frame_logs(dir: &Path) -> anyhow::Result<Vec<String>> {
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             anyhow::bail!("a capture entry name is not UTF-8");
         };
-        if name.ends_with(".csv") && !name.contains("summary") {
+        if is_frame_log(&name) {
             logs.push(name);
         }
     }
@@ -194,12 +270,19 @@ pub fn authenticate(
             logs.len()
         );
     };
+    let Some(writer) = capture.writer.as_ref() else {
+        anyhow::bail!("the game process was never seen writing a frame log");
+    };
     let confined = crate::telemetry::session::ConfinedDir::open(&capture.dir, uid)
         .map_err(|error| anyhow::anyhow!("the capture directory is unsafe: {error:?}"))?;
     let (file, identity) = confined
         .open_file(name)
         .map_err(|error| anyhow::anyhow!("the frame log is unsafe: {error:?}"))?;
     let meta = file.metadata()?;
+    anyhow::ensure!(
+        writer.name == *name && writer.dev == identity.dev && writer.ino == identity.ino,
+        "the frame log is not the one the game process was writing"
+    );
     anyhow::ensure!(
         meta.is_file() && meta.uid() == uid && meta.nlink() == 1 && meta.mode() & 0o022 == 0,
         "the frame log is not a private file of the user's"
@@ -213,13 +296,17 @@ pub fn authenticate(
         "the frame log is larger than the read-back limit"
     );
     let mut bytes = Vec::new();
-    file.take(MAX_FRAME_LOG_BYTES + 1).read_to_end(&mut bytes)?;
-    let after = std::fs::symlink_metadata(capture.dir.join(name))?;
+    (&file)
+        .take(MAX_FRAME_LOG_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    let (reopened, _) = confined
+        .open_file(name)
+        .map_err(|error| anyhow::anyhow!("the frame log is unsafe: {error:?}"))?;
+    let unchanged = crate::autotune::research::proton::same_file_identity;
     anyhow::ensure!(
         bytes.len() as u64 == meta.len()
-            && after.dev() == identity.dev
-            && after.ino() == identity.ino
-            && after.len() == meta.len(),
+            && unchanged(&meta, &file.metadata()?)
+            && unchanged(&meta, &reopened.metadata()?),
         "the frame log changed while it was read"
     );
     let population = crate::mangohud::frame_population(&bytes)?;
@@ -235,6 +322,7 @@ pub fn authenticate(
         frames: population.frames,
         pid,
         start_ticks,
+        capture_dir: capture.dir.clone(),
     })
 }
 
@@ -280,6 +368,24 @@ pub(crate) fn settle(
     .map_err(|_| "ManagedCaptureUnauthenticated")?;
     completion.managed_capture = Some(record);
     Ok(())
+}
+
+/// Whether every sealed capture names its own attempt's process, in a capture no other attempt used (PLAN T-06).
+pub(super) fn records_consistent<'a>(
+    natives: impl IntoIterator<Item = &'a super::cyberpunk::CyberpunkBenchmarkCompletion>,
+    contract: Option<InstrumentationContractV1>,
+) -> bool {
+    let mut captures = std::collections::BTreeSet::new();
+    natives.into_iter().all(|native| {
+        let record = native.managed_capture.as_ref();
+        record.map(|record| record.contract) == contract
+            && record.is_none_or(|record| {
+                record.pid == native.process.pid.as_u32()
+                    && record.start_ticks == native.process.start_ticks
+                    && record.frames > 0
+                    && captures.insert(record.capture_id.as_str())
+            })
+    })
 }
 
 #[cfg(test)]

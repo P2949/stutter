@@ -187,13 +187,20 @@ impl<P: SteamPort> SteamAttemptHost<P> {
 impl<P: SteamPort> SteamAttemptHost<P> {
     /// Binds the attempt's capture to the game process once it is sighted (Audit 37 section 3).
     fn bind_capture(&mut self) {
-        if self.capture_bound {
-            return;
-        }
-        let (Some(capture), Some(target)) = (self.capture.as_ref(), self.port.game_process())
+        let (Some(capture), Some(target)) = (self.capture.as_mut(), self.port.game_process())
         else {
             return;
         };
+        if self.capture_bound {
+            // Every look while the game runs asks which log it is writing, until one is seen.
+            super::managed_capture::observe_writer(
+                capture,
+                std::path::Path::new("/proc"),
+                target.pid.as_u32(),
+                target.start_ticks,
+            );
+            return;
+        }
         let Ok(boot) = crate::telemetry::identity::read_boot_id() else {
             return;
         };

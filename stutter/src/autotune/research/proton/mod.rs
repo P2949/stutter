@@ -26,6 +26,7 @@ use steam_client::stable_proton_version;
 #[cfg(test)]
 use steam_client::{inspect_steam_process, steam_webhelper_binding};
 pub(crate) use steam_login::{SteamLogin, effective_login, hint_account, observe_steam_login};
+pub(crate) use tool::same_file_identity;
 use tool::{digest_ok, valid_steam_branch};
 #[cfg(test)]
 use tool::{validate_toolmanifests, version_line};

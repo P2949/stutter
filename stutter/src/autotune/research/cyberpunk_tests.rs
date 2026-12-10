@@ -547,6 +547,7 @@ fn a_declared_capture_qualifies_only_with_its_layer_and_never_without_one() {
             producer: CaptureProducer::MangoHudFrameLog,
         },
         capture_id: "0".repeat(32),
+        capture_dir: "/capture".into(),
         frame_log: "Cyberpunk2077.csv".into(),
         frame_log_sha256: "e".repeat(64),
         frames: 2,

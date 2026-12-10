@@ -16,12 +16,17 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use super::{ProtonSource, report::AttemptEvidenceV1, report_store::write_new_bounded};
+use super::{
+    ProtonSource, managed_capture::ManagedCaptureRecordV1, report::AttemptEvidenceV1,
+    report_store::write_new_bounded,
+};
 
 /// One archived file is never larger than this (the game's frame file is a few hundred KiB).
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 /// All raw files of one study together.
 const MAX_STUDY_BYTES: u64 = 512 * 1024 * 1024;
+/// A managed capture's frame log, which is longer than a game's own result files.
+const MAX_CAPTURE_BYTES: u64 = 128 * 1024 * 1024;
 const RAW_DIR: &str = "raw";
 
 /// A relative path made only of ordinary names.
@@ -84,15 +89,19 @@ fn open_chain(
 /// A regular file's bytes, read through its directory descriptor without following a link, and bounded.
 /// The length is taken from the open descriptor, so a swap after opening cannot change what was checked.
 fn read_at(dir: &File, name: &str) -> anyhow::Result<Vec<u8>> {
+    read_bounded(dir, name, MAX_FILE_BYTES)
+}
+
+fn read_bounded(dir: &File, name: &str, limit: u64) -> anyhow::Result<Vec<u8>> {
     use std::os::fd::AsFd;
     let file = crate::syscall::openat_nofollow(dir.as_fd(), name)?;
     let meta = file.metadata()?;
     anyhow::ensure!(
-        meta.is_file() && meta.len() <= MAX_FILE_BYTES,
+        meta.is_file() && meta.len() <= limit,
         "a raw native file is missing, not a regular file, or too large"
     );
     let mut bytes = Vec::new();
-    file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
+    file.take(limit + 1).read_to_end(&mut bytes)?;
     anyhow::ensure!(
         bytes.len() as u64 == meta.len(),
         "a raw native file changed while it was read"
@@ -120,6 +129,9 @@ pub fn archive(
         let Some(native) = item.native_completion.as_deref() else {
             continue;
         };
+        if let Some(record) = native.managed_capture.as_ref() {
+            archive_capture(study_dir, record, &mut total)?;
+        }
         let source_root = File::from(crate::syscall::open_dir_no_symlinks(&results_for(
             native.proton_source,
         ))?);
@@ -167,6 +179,79 @@ pub fn archive(
         }
     }
     Ok(())
+}
+
+const CAPTURE_DIR: &str = "capture";
+
+/// The capture's folder inside the archive.
+fn capture_components(capture_id: &str) -> anyhow::Result<Vec<std::ffi::OsString>> {
+    let id = safe_relative(capture_id)
+        .filter(|id| id.components().count() == 1)
+        .ok_or_else(|| anyhow::anyhow!("a capture id is not one name"))?;
+    Ok(vec![
+        RAW_DIR.into(),
+        CAPTURE_DIR.into(),
+        id.into_os_string(),
+    ])
+}
+
+/// Keeps the exact frame log a managed capture was authenticated on.
+pub(super) fn archive_capture(
+    study_dir: &File,
+    record: &ManagedCaptureRecordV1,
+    total: &mut u64,
+) -> anyhow::Result<()> {
+    let source = File::from(crate::syscall::open_dir_no_symlinks(&record.capture_dir)?);
+    let bytes = read_bounded(&source, &record.frame_log, MAX_CAPTURE_BYTES)?;
+    anyhow::ensure!(
+        stutter_core::hash::sha256_hex(&bytes) == record.frame_log_sha256,
+        "the frame log differs from what was authenticated"
+    );
+    *total += bytes.len() as u64;
+    anyhow::ensure!(
+        *total <= MAX_STUDY_BYTES,
+        "the raw archive exceeds its bound"
+    );
+    let folder = open_chain(study_dir, &capture_components(&record.capture_id)?, true)?;
+    match read_bounded(&folder, &record.frame_log, MAX_CAPTURE_BYTES) {
+        Ok(existing) => anyhow::ensure!(existing == bytes, "the archived frame log differs"),
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            write_new_bounded(&folder, &record.frame_log, &bytes, MAX_CAPTURE_BYTES)?;
+        }
+        Err(error) => return Err(error),
+    }
+    Ok(())
+}
+
+/// Whether every managed capture's archived log is the authenticated one and still holds the sealed frame count.
+pub fn captures_verified(study_dir: &File, evidence_dir: &File, uid: u32) -> bool {
+    let Ok(evidence) = super::report_store::read_evidence(evidence_dir, uid) else {
+        return false;
+    };
+    evidence
+        .values()
+        .filter_map(|item| item.native_completion.as_deref())
+        .filter_map(|native| native.managed_capture.as_ref())
+        .all(|record| capture_matches(study_dir, record))
+}
+
+/// Whether the archived copy of one capture is the authenticated log with its sealed frame count.
+pub(super) fn capture_matches(study_dir: &File, record: &ManagedCaptureRecordV1) -> bool {
+    let verify = || -> anyhow::Result<bool> {
+        let folder = open_chain(study_dir, &capture_components(&record.capture_id)?, false)?;
+        let bytes = read_bounded(&folder, &record.frame_log, MAX_CAPTURE_BYTES)?;
+        let population = crate::mangohud::frame_population(&bytes)?;
+        Ok(
+            stutter_core::hash::sha256_hex(&bytes) == record.frame_log_sha256
+                && population.complete()
+                && population.frames == record.frames,
+        )
+    };
+    verify().unwrap_or(false)
 }
 
 /// The source tree belongs to the game, not to the campaign: walk it without following links but without

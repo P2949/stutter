@@ -267,8 +267,7 @@ pub(crate) fn verify_child(
         .long_work_unit
         .as_ref()
         .map(|unit| (unit, child.max_attempt_seconds));
-    // A study that measured natively always archived its raw files. A missing archive is an integrity failure,
-    // never permission to replay from a results directory the campaign does not control.
+    // A native study archived its raw files: a missing archive never permits replay from an uncontrolled directory.
     let has_native = items.values().any(|item| item.native_completion.is_some());
     anyhow::ensure!(
         !has_native || super::raw_archive::exists(dir),
@@ -286,6 +285,7 @@ pub(crate) fn verify_child(
         super::raw_verify::verify_raw_evidence_for(&evidence, uid, &records, results_for, long)?
     }
     .passed()
+        && super::raw_archive::captures_verified(dir, &evidence, uid)
         || nothing_measured;
     let bindings: Vec<_> = super::report_store::read_evidence(&evidence, uid)?
         .values()

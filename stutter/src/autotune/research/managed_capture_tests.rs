@@ -38,6 +38,20 @@ fn uid() -> u32 {
     crate::syscall::geteuid()
 }
 
+/// This test process stands in for the game: it holds the log open for writing and is seen doing so.
+fn observed(capture: &mut AttemptCaptureV1, name: &str) -> std::fs::File {
+    let file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(capture.dir.join(name))
+        .unwrap();
+    let (proc_root, pid) = (Path::new("/proc"), std::process::id());
+    let ticks = crate::telemetry::proc_view::live_process(proc_root, pid)
+        .unwrap()
+        .start_ticks;
+    observe_writer(capture, proc_root, pid, ticks);
+    file
+}
+
 #[test]
 fn only_version_one_of_a_known_producer_is_a_contract() {
     assert!(CONTRACT.validate().is_ok());
@@ -91,7 +105,7 @@ fn each_attempt_gets_its_own_study_owned_directory_and_only_the_contracts_enviro
 #[test]
 fn the_producer_is_authenticated_to_the_attempts_own_process_and_whole_population() {
     let (_dir, compat) = study();
-    let (capture, _) = prepare(&CONTRACT, &compat, uid()).unwrap();
+    let (mut capture, _) = prepare(&CONTRACT, &compat, uid()).unwrap();
     bind_process(&capture, uid(), "boot", 500, 9).unwrap();
     // Bound once: a second binding is refused.
     assert!(bind_process(&capture, uid(), "boot", 501, 9).is_err());
@@ -110,6 +124,9 @@ fn the_producer_is_authenticated_to_the_attempts_own_process_and_whole_populatio
         "summary\n",
         0o600,
     );
+    // A log nobody was seen writing, such as one a helper left in the directory, is not the game's.
+    assert!(authenticate(&capture, uid(), "boot", (500, 9), started).is_err());
+    let _writing = observed(&mut capture, "Cyberpunk2077_2026-12-08_14-00-00.csv");
     let record = authenticate(&capture, uid(), "boot", (500, 9), started).unwrap();
     assert_eq!(record.frames, 2);
     assert_eq!(
@@ -128,18 +145,20 @@ fn the_producer_is_authenticated_to_the_attempts_own_process_and_whole_populatio
 #[test]
 fn an_ambiguous_shared_or_incomplete_log_is_refused() {
     let (_dir, compat) = study();
-    let ambiguous = prepare(&CONTRACT, &compat, uid()).unwrap().0;
+    let mut ambiguous = prepare(&CONTRACT, &compat, uid()).unwrap().0;
     bind_process(&ambiguous, uid(), "boot", 500, 9).unwrap();
     write_log(&ambiguous.dir, "a.csv", LOG, 0o600);
     write_log(&ambiguous.dir, "b.csv", LOG, 0o600);
+    let _a = observed(&mut ambiguous, "a.csv");
     assert!(authenticate(&ambiguous, uid(), "boot", (500, 9), 0).is_err());
 
-    let shared = prepare(&CONTRACT, &compat, uid()).unwrap().0;
+    let mut shared = prepare(&CONTRACT, &compat, uid()).unwrap().0;
     bind_process(&shared, uid(), "boot", 500, 9).unwrap();
     write_log(&shared.dir, "a.csv", LOG, 0o666);
+    let _b = observed(&mut shared, "a.csv");
     assert!(authenticate(&shared, uid(), "boot", (500, 9), 0).is_err());
 
-    let incomplete = prepare(&CONTRACT, &compat, uid()).unwrap().0;
+    let mut incomplete = prepare(&CONTRACT, &compat, uid()).unwrap().0;
     bind_process(&incomplete, uid(), "boot", 500, 9).unwrap();
     write_log(
         &incomplete.dir,
@@ -147,11 +166,13 @@ fn an_ambiguous_shared_or_incomplete_log_is_refused() {
         &format!("{LOG}not,a,frame\n"),
         0o600,
     );
+    let _c = observed(&mut incomplete, "a.csv");
     assert!(authenticate(&incomplete, uid(), "boot", (500, 9), 0).is_err());
 
-    let headerless = prepare(&CONTRACT, &compat, uid()).unwrap().0;
+    let mut headerless = prepare(&CONTRACT, &compat, uid()).unwrap().0;
     bind_process(&headerless, uid(), "boot", 500, 9).unwrap();
     write_log(&headerless.dir, "a.csv", "1,2,3\n", 0o600);
+    let _d = observed(&mut headerless, "a.csv");
     assert!(authenticate(&headerless, uid(), "boot", (500, 9), 0).is_err());
 }
 
@@ -195,7 +216,7 @@ fn a_declared_capture_settles_only_with_a_bound_running_authenticated_producer()
     assert_eq!(settle(None, false, &mut plain), Ok(()));
     assert!(plain.managed_capture.is_none());
     // Declared, but never bound to the game, or its layer never ran.
-    let (capture, _) = prepare(&CONTRACT, &compat, uid()).unwrap();
+    let (mut capture, _) = prepare(&CONTRACT, &compat, uid()).unwrap();
     assert_eq!(
         settle(Some(capture.clone()), false, &mut completion()),
         Err("ManagedCaptureProducerAbsent")
@@ -213,6 +234,7 @@ fn a_declared_capture_settles_only_with_a_bound_running_authenticated_producer()
         Err("ManagedCaptureUnauthenticated")
     );
     write_log(&capture.dir, "Cyberpunk2077.csv", LOG, 0o600);
+    let _writing = observed(&mut capture, "Cyberpunk2077.csv");
     // A valid log beside a second overlay is not this capture's measurement (PLAN T-04).
     let mut foreign = completion();
     if let Some(runtime) = foreign.loaded_runtime.as_mut() {
@@ -227,5 +249,27 @@ fn a_declared_capture_settles_only_with_a_bound_running_authenticated_producer()
     assert!(foreign.managed_capture.is_none());
     let mut settled = completion();
     assert_eq!(settle(Some(capture), true, &mut settled), Ok(()));
-    assert_eq!(settled.managed_capture.map(|record| record.frames), Some(2));
+    let record = settled.managed_capture.expect("settled");
+    assert_eq!(record.frames, 2);
+    // The campaign keeps the exact log, and verification replays that copy (PLAN A39-07).
+    let archive = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(archive.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let study_dir = std::fs::File::open(archive.path()).unwrap();
+    use crate::autotune::research::raw_archive::{archive_capture, capture_matches};
+    assert!(!capture_matches(&study_dir, &record));
+    archive_capture(&study_dir, &record, &mut 0).unwrap();
+    assert!(capture_matches(&study_dir, &record));
+    let mut recounted = record.clone();
+    recounted.frames = 3;
+    assert!(!capture_matches(&study_dir, &recounted));
+    let kept = archive
+        .path()
+        .join("raw/capture")
+        .join(&record.capture_id)
+        .join(&record.frame_log);
+    std::fs::write(&kept, LOG.replace("59.9", "99.9")).unwrap();
+    assert!(
+        !capture_matches(&study_dir, &record),
+        "same size, other content"
+    );
 }

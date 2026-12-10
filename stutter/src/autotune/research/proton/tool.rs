@@ -19,7 +19,7 @@ pub(super) struct FileIdentity {
     pub(super) mode: u32,
 }
 
-pub(super) fn same_file_identity(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
+pub(crate) fn same_file_identity(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
     left.dev() == right.dev()
         && left.ino() == right.ino()
         && left.uid() == right.uid()
