@@ -202,7 +202,10 @@ fn a_small_budget_never_admits_an_orphan_action_or_confirmation() {
     let tools = u32::try_from(intent.tools.len()).unwrap();
     // Enough for both screens plus a few attempts, but not a pilot, a confirmation or the action
     // study (whose off/on pairs need a comparison's worth of attempts).
-    let funnel = fit_budget(&studies, tools * 2 + PILOT_ATTEMPTS - 1);
+    let funnel = fit_budget(
+        &studies,
+        tools * 2 + crate::autotune::research::pilot_rule::pilot_attempts(tools) - 1,
+    );
     assert!(funnel.runnable.iter().all(|s| s.stage == Stage::Screen));
     assert!(
         funnel
@@ -329,7 +332,7 @@ fn a_small_budget_defers_what_it_cannot_afford_and_never_runs_an_orphan() {
 }
 
 #[test]
-fn a_pilots_reservation_covers_three_runs_of_every_tool_the_campaign_authorizes() {
+fn a_pilots_reservation_covers_a_full_rotation_of_every_tool_the_campaign_authorizes() {
     use crate::autotune::research::{ProtonSource, ResearchTool};
     let mut intent = base_intent();
     for source in [
@@ -354,7 +357,7 @@ fn a_pilots_reservation_covers_three_runs_of_every_tool_the_campaign_authorizes(
     let pilots: Vec<_> = studies.iter().filter(|s| s.stage == Stage::Pilot).collect();
     assert_eq!(pilots.len(), 2);
     assert!(
-        pilots.iter().all(|p| p.min_attempts == 3 * tools),
+        pilots.iter().all(|p| p.min_attempts == tools * tools),
         "{:?}",
         pilots.iter().map(|p| p.min_attempts).collect::<Vec<_>>()
     );

@@ -4,7 +4,7 @@
 
 use std::{os::unix::fs::PermissionsExt, path::PathBuf};
 
-use super::*;
+use super::{latency_fixtures::FIXTURE_PID_BASE, *};
 use crate::autotune::research::{
     child_study::StudyResult,
     cyberpunk::{
@@ -190,7 +190,7 @@ impl NativeHost {
             process: CyberpunkProcessIdentity {
                 // A host that names its game processes records the very one it names.
                 pid: stutter_core::ids::Pid::new(if self.processes {
-                    6_000 + self.launches.saturating_sub(1)
+                    FIXTURE_PID_BASE + self.launches.saturating_sub(1)
                 } else {
                     4000 + slot.index
                 }),
@@ -274,7 +274,7 @@ impl AttemptHost for NativeHost {
                     .as_ref()
                     .is_some_and(|slots| slots.len() == 2)))
         .then(|| crate::autotune::research::action_child::ChildTarget {
-            pid: stutter_core::ids::Pid::new(6_000 + self.launches.saturating_sub(1)),
+            pid: stutter_core::ids::Pid::new(FIXTURE_PID_BASE + self.launches.saturating_sub(1)),
             start_ticks: 200 + u64::from(self.launches.saturating_sub(1)),
             uid: crate::syscall::geteuid(),
         })

@@ -304,8 +304,9 @@ pub(super) fn pilot_sufficient(
         }
         *counts.entry(*source).or_default() += 1;
     }
-    counts.values().all(|count| *count <= 3)
-        && counts.values().filter(|count| **count == 3).count() >= 2
+    let full = super::pilot_rule::pilot_runs_per_arm(sources.len());
+    counts.values().all(|count| *count <= full)
+        && counts.values().filter(|count| **count == full).count() >= 2
 }
 
 fn pilot_accounted(
@@ -317,7 +318,7 @@ fn pilot_accounted(
     failures: &[String],
 ) -> bool {
     used == expected
-        && expected as usize == sources.len() * 3
+        && expected as usize == sources.len() * super::pilot_rule::pilot_runs_per_arm(sources.len())
         && u64::from(completed) + failures.len() as u64 == u64::from(used)
         && runs.len() == completed as usize
         && failures

@@ -40,9 +40,8 @@ pub fn inputs_for_study(
 ) -> anyhow::Result<StudyInputs> {
     if !matches!(study.stage, Stage::Init | Stage::Screen | Stage::Pilot) {
         anyhow::ensure!(
-            fps.values()
-                .all(|runs| runs.len() == super::pilot_rule::MIN_PILOT_RUNS),
-            "selection requires three whole-run pilot measurements per viable build"
+            super::pilot_rule::complete_rotations(fps.values().map(Vec::len)),
+            "selection requires a full rotation of whole-run pilot measurements per viable build"
         );
     }
     Ok(match study.arms() {

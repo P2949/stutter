@@ -485,9 +485,9 @@ impl StudyAttempts for DriverStudyAttempts {
     fn required_attempts(&mut self, study: &ChildStudy) -> anyhow::Result<u32> {
         let inputs = self.frozen_inputs(study)?;
         if study.stage == Stage::Pilot {
-            return u32::try_from(inputs.arms.len())?
-                .checked_mul(3)
-                .ok_or_else(|| anyhow::anyhow!("pilot attempt count overflow"));
+            return Ok(super::pilot_rule::pilot_attempts(u32::try_from(
+                inputs.arms.len(),
+            )?));
         }
         Ok(study.min_attempts)
     }

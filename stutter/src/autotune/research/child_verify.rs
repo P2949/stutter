@@ -210,7 +210,7 @@ pub(crate) fn derived_from(
         && evidence_budget_ok
         && child.max_attempts
             == if matches!(study.stage, Stage::Pilot) {
-                (child.tools.len() as u32).saturating_mul(3)
+                super::pilot_rule::pilot_attempts(child.tools.len() as u32)
             } else {
                 study.min_attempts
             }

@@ -85,7 +85,7 @@ fn every_stage_of_a_six_proton_campaign_builds_a_schedule_over_its_own_arms() {
             .unwrap_or_else(|e| panic!("{:?}/{:?}: {e:#}", study.profile, study.stage));
         let schedule = build_schedule(&child).unwrap();
         let expected = if study.stage == Stage::Pilot {
-            arms.len() * 3
+            crate::autotune::research::pilot_rule::pilot_attempts(arms.len() as u32) as usize
         } else {
             study.min_attempts as usize
         };

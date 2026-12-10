@@ -3,15 +3,18 @@ use super::*;
 #[test]
 fn a_qualified_pilot_freezes_the_rule_a_confirmation_will_be_bound_to() {
     let study = pilot();
-    assert_eq!(study.min_attempts, 6, "three runs for each of two arms");
+    assert_eq!(
+        study.min_attempts, 8,
+        "a full rotation for each of two arms"
+    );
     let (mut exec, _) = executor(Ok(true), Ok(()), Ok(good(&study)));
     let outcome = run_to_end(&mut exec, &study).unwrap();
     assert_eq!(outcome.result, StudyResult::Qualified);
     let rule = outcome.rule.expect("a qualified pilot freezes a rule");
     assert!(rule.is_consistent());
     assert_eq!(
-        rule.pilot_runs, 3,
-        "the rule comes from one arm's three runs"
+        rule.pilot_runs, 4,
+        "the rule comes from one arm's full rotation"
     );
     // Studies that are not pilots never carry a rule.
     let screen = cpu_screen();

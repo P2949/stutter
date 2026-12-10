@@ -122,8 +122,6 @@ impl ChildStudy {
 }
 
 /// AB/BA confirmation needs at least four independent pairs, so eight attempts.
-/// Three runs for each of the two arms.
-const PILOT_ATTEMPTS: u32 = 6;
 const PILOT_RUNS_PER_ARM: u32 = 3;
 const CONFIRM_ATTEMPTS: u32 = 8;
 const HOLDOUT_ATTEMPTS: u32 = 8;
@@ -179,9 +177,9 @@ pub fn plan(intent: &ResearchIntentV1) -> anyhow::Result<Vec<ChildStudy>> {
     }
     for profile in [Profile::Cpu, Profile::Gpu] {
         let deps = dependency_digests(&studies, profile, Stage::Pilot);
-        // Three runs per arm: reserve the worst case of every tool being viable, so admission never assumes
+        // A full position rotation per arm: reserve the worst case of every tool being viable, so admission never assumes
         // attempts the pilot will actually consume (the pilot itself runs over the arms the screen kept).
-        let reserved = tools.saturating_mul(PILOT_RUNS_PER_ARM);
+        let reserved = super::pilot_rule::pilot_attempts(tools);
         studies.push(study(&digest, profile, Stage::Pilot, reserved, deps)?);
     }
     for profile in [Profile::Cpu, Profile::Gpu] {
@@ -531,7 +529,7 @@ impl ChildStudy {
     /// The fewest attempts the study will run, a pilot counting the arms its screens say it starts with.
     pub(crate) fn least_attempt_count(&self, facts: super::driver_attempts::TimeFacts) -> u64 {
         u64::from(if self.stage == Stage::Pilot {
-            PILOT_RUNS_PER_ARM.saturating_mul(facts.pilot_arms)
+            super::pilot_rule::pilot_attempts(facts.pilot_arms)
         } else {
             self.least_attempts()
         })
@@ -546,7 +544,7 @@ impl ChildStudy {
             facts.short_min
         };
         let attempts = if self.stage == Stage::Pilot {
-            PILOT_RUNS_PER_ARM.saturating_mul(facts.pilot_arms)
+            super::pilot_rule::pilot_attempts(facts.pilot_arms)
         } else {
             self.least_attempts()
         };

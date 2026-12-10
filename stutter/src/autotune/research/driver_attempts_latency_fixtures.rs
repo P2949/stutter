@@ -176,3 +176,7 @@ pub(super) fn write_guard_events(dir: &std::path::Path, windows: &[AttemptReside
         events.as_array().map_or(&[][..], Vec::as_slice),
     );
 }
+
+/// Above the kernel's highest possible PID, so no process of the machine running the tests can share a fixture game's
+/// number and be read as a changed target.
+pub(super) const FIXTURE_PID_BASE: u32 = 5_000_000;

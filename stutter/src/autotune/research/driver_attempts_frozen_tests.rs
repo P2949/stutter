@@ -251,7 +251,7 @@ fn the_reserve_for_a_pilot_follows_the_viable_arm_count_while_impossibility_does
     };
     let studies = plan(&super::parent()).unwrap();
     let pilot = studies.iter().find(|s| s.stage == Stage::Pilot).unwrap();
-    assert_eq!(pilot.least_seconds(facts(2)), 6 * 60);
-    assert_eq!(pilot.least_seconds(facts(6)), 18 * 60);
+    assert_eq!(pilot.least_seconds(facts(2)), 8 * 60);
+    assert_eq!(pilot.least_seconds(facts(6)), 36 * 60);
     assert_eq!(pilot.least_attempts(), 3);
 }

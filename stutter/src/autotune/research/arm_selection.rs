@@ -228,17 +228,11 @@ pub fn pilot_fps_in_studies(
     pilot: &ChildStudy,
 ) -> anyhow::Result<BTreeMap<ProtonSource, Vec<f64>>> {
     let mut fps = screen_fps_in_studies(studies, uid, pilot)?;
+    // A qualified pilot froze its rule over at least two builds with the full rotation, so the longest runs are it.
+    let full = fps.values().map(Vec::len).max().unwrap_or(0);
+    fps.retain(|_, runs| runs.len() == full);
     anyhow::ensure!(
-        fps.values()
-            .all(|runs| runs.len() <= super::pilot_rule::MIN_PILOT_RUNS),
-        "PilotInvalid"
-    );
-    fps.retain(|_, runs| runs.len() == super::pilot_rule::MIN_PILOT_RUNS);
-    anyhow::ensure!(
-        fps.len() >= 2
-            && fps
-                .values()
-                .all(|runs| runs.len() >= super::pilot_rule::MIN_PILOT_RUNS),
+        fps.len() >= 2 && full >= super::pilot_rule::MIN_PILOT_RUNS,
         "PilotTooThin"
     );
     Ok(fps)

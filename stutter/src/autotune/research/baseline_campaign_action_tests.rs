@@ -524,13 +524,17 @@ fn build_campaign(
                         pid,
                         crate::autotune::research::action_gate::ProcessKernelState {
                             parent_pid: 1,
-                            start_ticks: u64::from(pid) - 5_800,
+                            start_ticks: u64::from(pid - super::latency_fixtures::FIXTURE_PID_BASE)
+                                + 200,
                             uid,
                             cgroup: "0::/app.slice".into(),
                         },
                     )]
                     .into(),
-                    identity: Some((u64::from(pid) - 5_800, uid)),
+                    identity: Some((
+                        u64::from(pid - super::latency_fixtures::FIXTURE_PID_BASE) + 200,
+                        uid,
+                    )),
                 })
             })),
         ));

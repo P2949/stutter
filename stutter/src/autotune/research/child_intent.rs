@@ -108,9 +108,7 @@ pub fn child_intent(
         u32::try_from(tools.len())?
     };
     let attempts = if matches!(study.stage, Stage::Pilot) {
-        count
-            .checked_mul(3)
-            .ok_or_else(|| anyhow::anyhow!("pilot attempt count overflow"))?
+        super::pilot_rule::pilot_attempts(count)
     } else {
         study.min_attempts
     };

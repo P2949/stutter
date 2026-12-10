@@ -10,6 +10,28 @@ use serde::{Deserialize, Serialize};
 
 /// Fewer pilot runs per arm cannot estimate a spread.
 pub const MIN_PILOT_RUNS: usize = 3;
+
+/// Runs each arm of a pilot over `arms` builds gets: the smallest whole number of position rotations that is at least
+/// [`MIN_PILOT_RUNS`], so every build occupies every position of a block equally often and run order is not read as a
+/// difference between builds (S-07).
+pub const fn pilot_runs_per_arm(arms: usize) -> usize {
+    if arms < 2 {
+        MIN_PILOT_RUNS
+    } else {
+        arms * MIN_PILOT_RUNS.div_ceil(arms)
+    }
+}
+
+/// Whether the builds a pilot ranked all carry the same whole number of runs, at least [`MIN_PILOT_RUNS`].
+pub fn complete_rotations(mut runs: impl Iterator<Item = usize>) -> bool {
+    runs.next()
+        .is_none_or(|first| first >= MIN_PILOT_RUNS && runs.all(|other| other == first))
+}
+
+/// Attempts of a whole pilot over `arms` builds.
+pub fn pilot_attempts(arms: u32) -> u32 {
+    arms.saturating_mul(u32::try_from(pilot_runs_per_arm(arms as usize)).unwrap_or(u32::MAX))
+}
 /// A confirmation must resolve at least this many times the pilot's coefficient of variation.
 const EFFECT_OVER_CV: u32 = 2;
 /// But never claim sensitivity finer than this (1.00 %), whatever the pilot says.
@@ -164,7 +186,7 @@ pub fn matched_rule(
         .with_thermal_band(pilot.and_then(|rule| rule.thermal_band)))
 }
 
-/// Select a pair only after every viable pilot arm has three usable whole-run measurements, then
+/// Select a pair only after every viable pilot arm has its full rotation of usable whole-run measurements, then
 /// freeze the rule from that selected pair. Runtime and independent replay share this derivation.
 pub fn rule_from_all_pilots(
     sources: &[super::ProtonSource],
@@ -183,12 +205,13 @@ pub fn rule_from_all_pilots(
     {
         return Err("PilotInvalid");
     }
-    if sources.len() < 2 || grouped.values().any(|runs| runs.len() > MIN_PILOT_RUNS) {
+    let full = pilot_runs_per_arm(sources.len());
+    if sources.len() < 2 || grouped.values().any(|runs| runs.len() > full) {
         return Err("PilotTooThin");
     }
     // A build with an incomplete pilot is not ranked. The caller must separately establish that
     // its missing runs were sealed compatibility failures, not health or integrity failures.
-    grouped.retain(|_, runs| runs.len() == MIN_PILOT_RUNS);
+    grouped.retain(|_, runs| runs.len() == full);
     let pair =
         super::arm_selection::select_pair_from_sources(sources, &grouped).ok_or("PilotArms")?;
     let selected: Vec<_> = runs
@@ -234,6 +257,31 @@ mod tests {
             .collect();
         assert!(rule_from_all_pilots(&sources, &fallback).is_ok());
         assert!(rule_from_all_pilots(&sources, &fallback[..3]).is_err());
+    }
+
+    #[test]
+    fn every_pilot_arm_occupies_every_block_position_equally_often() {
+        for arms in 2..=6 {
+            let runs = pilot_runs_per_arm(arms);
+            assert!(runs >= MIN_PILOT_RUNS && runs.is_multiple_of(arms));
+            let slots = super::super::scheduler::balanced(arms, runs, 11).unwrap();
+            for arm in 0..arms {
+                let counts: Vec<usize> = (0..arms)
+                    .map(|position| {
+                        slots
+                            .iter()
+                            .filter(|s| s.arm == arm && s.position == position)
+                            .count()
+                    })
+                    .collect();
+                assert!(
+                    counts.iter().all(|c| *c == runs / arms),
+                    "{arms} arms: {counts:?}"
+                );
+            }
+        }
+        // Three blocks of six arms would leave half of each arm's positions unvisited.
+        assert_eq!(pilot_runs_per_arm(6), 6);
     }
 
     #[test]
