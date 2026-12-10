@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::autotune::experiment_design::{
-    EXPERIMENT_SCHEMA_VERSION, ExperimentDesign, StoppingRule,
+    AnalysisRefused, Decision, EXPERIMENT_SCHEMA_VERSION, ExperimentDesign, StoppingRule,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,25 +140,32 @@ pub(crate) fn analyse_pairs(
     if effects.iter().any(|value| !value.is_finite()) {
         return Err(Refused::NonFinite);
     }
-    let analysis = design
-        .analyse(&effects, 1, context_drifted)
-        .map_err(|_| Refused::NonFinite)?;
+    let analysis =
+        design
+            .analyse(&effects, 1, context_drifted)
+            .map_err(|refused| match refused {
+                AnalysisRefused::TooFewBlocks => Refused::TooFewPairs,
+                AnalysisRefused::EarlyLookAtFixedN
+                | AnalysisRefused::LooksExhausted
+                | AnalysisRefused::ImpossiblePlan => Refused::InvalidRule,
+            })?;
     let (low, mean, high) = analysis.interval;
     if [low, mean, high].iter().any(|value| !value.is_finite()) {
         return Err(Refused::NonFinite);
     }
-    let useful = design.min_effect_percent;
-    let margin = design.equivalence_margin_percent;
-    let verdict = if low >= useful {
-        Verdict::Improved
-    } else if high <= -useful {
-        Verdict::Regressed
-    } else if low >= -margin && high <= margin {
-        Verdict::Equivalent
-    } else if high < useful && low > -useful {
-        Verdict::NoUsefulEffect
-    } else {
-        Verdict::Inconclusive
+    // The design classifies; this only splits what it leaves uncertain into "no useful effect either way" and
+    // "cannot say", so a replay of the design and of this report never disagree about benefit or harm.
+    let verdict = match analysis.decision {
+        Decision::Beneficial => Verdict::Improved,
+        Decision::Harmful => Verdict::Regressed,
+        Decision::Equivalent => Verdict::Equivalent,
+        Decision::InvalidExperiment => return Err(Refused::ContextDrift),
+        Decision::Uncertain
+            if high < design.min_effect_percent && low > -design.equivalence_margin_percent =>
+        {
+            Verdict::NoUsefulEffect
+        }
+        Decision::Uncertain => Verdict::Inconclusive,
     };
     let encoded = serde_json::to_vec(rule).map_err(|_| Refused::InvalidRule)?;
     Ok(Outcome {
@@ -198,6 +205,21 @@ mod tests {
             comparisons: 1,
             metric: NativeMetric::AverageFps,
         }
+    }
+
+    #[test]
+    fn a_loss_beyond_the_equivalence_margin_is_a_regression_and_an_overlap_is_not_a_winner() {
+        let control = [100.0; 4];
+        let verdict = |candidate: [f64; 4]| {
+            analyse_pairs(&rule(4), &control, &candidate, false)
+                .unwrap()
+                .verdict
+        };
+        // Four percent slower with useful 5 and margin 3: harm, though not as large as a useful gain.
+        assert_eq!(verdict([96.0, 96.1, 95.9, 96.0]), Verdict::Regressed);
+        // Identical pairs have no spread: the interval is the point, and it is judged by the same bounds.
+        assert_eq!(verdict([104.0; 4]), Verdict::NoUsefulEffect);
+        assert_eq!(verdict([90.0, 110.0, 90.0, 110.0]), Verdict::Inconclusive);
     }
 
     #[test]

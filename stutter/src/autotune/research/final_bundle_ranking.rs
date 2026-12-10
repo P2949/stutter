@@ -75,38 +75,48 @@ pub fn front(secondary: &Value) -> Option<(Vec<String>, Vec<&'static str>)> {
     Some((front, axes.iter().map(|axis| axis.0).collect()))
 }
 
-/// The arms of a verified study by their effect against the control, best first; arms without a number are left out.
-pub fn ranking(report: &Value) -> Vec<String> {
-    let mut arms: Vec<(f64, String)> = report["arms"]
+/// The arms of a verified study by their point effect against the control, best first, and whether that order is
+/// proven: each arm's interval lies wholly above the next one's. Arms without a number are left out.
+pub fn ranking(report: &Value) -> (Vec<String>, bool) {
+    let mut arms: Vec<(f64, &Value, String)> = report["arms"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|arm| {
             let mean = arm["mean_effect_percent"].as_f64()?;
-            Some((
-                mean,
-                format!(
-                    "{} {mean}% (interval {}% to {}%)",
-                    arm["source"].as_str()?,
-                    arm["ci_low_percent"],
-                    arm["ci_high_percent"],
-                ),
-            ))
+            let text = format!(
+                "{} {mean}% (interval {}% to {}%)",
+                arm["source"].as_str()?,
+                arm["ci_low_percent"],
+                arm["ci_high_percent"],
+            );
+            Some((mean, arm, text))
         })
         .collect();
     arms.sort_by(|a, b| b.0.total_cmp(&a.0));
-    arms.into_iter().map(|(_, text)| text).collect()
+    let equivalent = |arm: &Value| arm["numeric_verdict"].as_str() == Some("equivalent");
+    let separated = arms.windows(2).all(|pair| {
+        let (above, below) = (pair[0].1, pair[1].1);
+        // Two arms both equivalent to the control differ by less than anything the study set out to resolve.
+        !(equivalent(above) && equivalent(below))
+            && matches!(
+                (above["ci_low_percent"].as_f64(), below["ci_high_percent"].as_f64()),
+                (Some(low), Some(high)) if low > high
+            )
+    });
+    (arms.into_iter().map(|(.., text)| text).collect(), separated)
 }
 
 /// Both views for one study's row, appended under `label`; `qualified` studies only are ranked.
 pub fn describe(out: &mut String, label: &str, row: &Value, qualified: bool) {
-    let ranked = ranking(&row["report"]);
+    let (ranked, separated) = ranking(&row["report"]);
     if qualified && ranked.len() >= 2 {
-        let _ = writeln!(
-            out,
-            "- {label}: ranking by effect against the control: {}.",
-            ranked.join("; ")
-        );
+        let heading = if separated {
+            "ranking by effect against the control"
+        } else {
+            "effects against the control, not separated (no arm is a proven winner)"
+        };
+        let _ = writeln!(out, "- {label}: {heading}: {}.", ranked.join("; "));
     }
     if let Some((best, axes)) = front(&row["secondary"]) {
         let _ = writeln!(
@@ -149,8 +159,16 @@ mod tests {
             { "source": "em", "mean_effect_percent": -1.0, "ci_low_percent": -2.0, "ci_high_percent": 0.0 },
             { "source": "ge", "mean_effect_percent": 3.0, "ci_low_percent": 1.0, "ci_high_percent": 5.0 },
             { "source": "cachy_os", "mean_effect_percent": null } ] } });
-        assert!(ranking(&row["report"])[0].starts_with("ge 3"));
-        assert_eq!(ranking(&row["report"]).len(), 2);
+        let (ranked, separated) = ranking(&row["report"]);
+        assert!(ranked[0].starts_with("ge 3"));
+        assert_eq!(ranked.len(), 2);
+        assert!(separated, "1..5 lies wholly above -2..0");
+        let mut overlapping = row.clone();
+        overlapping["report"]["arms"][0]["ci_high_percent"] = json!(2.0);
+        assert!(!ranking(&overlapping["report"]).1);
+        let mut text = String::new();
+        describe(&mut text, "cpu confirm", &overlapping, true);
+        assert!(text.contains("no arm is a proven winner"), "{text}");
         let mut out = String::new();
         describe(&mut out, "cpu confirm", &row, false);
         assert!(out.is_empty());
