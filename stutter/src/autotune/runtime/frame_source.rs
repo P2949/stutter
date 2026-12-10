@@ -233,7 +233,17 @@ impl AutotuneRuntime {
             return;
         };
         let uid = crate::syscall::geteuid();
-        let Some(launch) = discover(root, uid, &boot_id, proc_root)
+        let launches = match discover(root, uid, &boot_id, proc_root) {
+            Ok(launches) => launches,
+            Err(error) => {
+                log::warn!(
+                    "frame_capture_root_refused path={} err={error:?}",
+                    root.display()
+                );
+                return;
+            }
+        };
+        let Some(launch) = launches
             .into_iter()
             .find(|launch| launch_matches_target(launch, &identity, proc_root))
         else {

@@ -8,11 +8,25 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{frame_source::LiveProcess, proc_view::live_process};
+use super::{
+    frame_source::LiveProcess,
+    proc_view::live_process,
+    session::{ConfinedDir, ConfinementError},
+};
 use crate::game_run::{LaunchRecord, read_launch_record};
 
-/// Capture directories examined per discovery pass.
-const MAX_CAPTURES: usize = 64;
+/// Verified launches one discovery pass returns.
+const MAX_LAUNCHES: usize = 64;
+/// Capture directories one pass will order; a root holding more is refused rather than partly read.
+const MAX_SCANNED: usize = 4096;
+
+/// Why a whole capture root could not be searched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiscoveryError {
+    /// The root exists but is not a private directory of this user's.
+    UnsafeRoot,
+    TooManyCaptures,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchRejection {
@@ -62,26 +76,39 @@ pub fn verify_launch(
     })
 }
 
-/// Every verified launch under `root`, newest first. Rejected directories are skipped, never
-/// guessed at.
-pub fn discover(root: &Path, uid: u32, boot_id: &str, proc_root: &Path) -> Vec<DiscoveredLaunch> {
-    let Ok(entries) = fs::read_dir(root) else {
-        return Vec::new();
-    };
-    let mut dirs: Vec<(std::time::SystemTime, PathBuf)> = entries
-        .flatten()
-        .take(MAX_CAPTURES)
-        .filter_map(|entry| {
-            let meta = fs::symlink_metadata(entry.path()).ok()?;
-            if meta.file_type().is_dir() {
-                Some((meta.modified().ok()?, entry.path()))
-            } else {
-                None
-            }
-        })
-        .collect();
+/// The newest verified launches under `root`, newest first. A rejected directory is skipped, never guessed at; every
+/// directory is ordered before any is dropped, so an old one can never hide a newer launch. A missing root is empty.
+pub fn discover(
+    root: &Path,
+    uid: u32,
+    boot_id: &str,
+    proc_root: &Path,
+) -> Result<Vec<DiscoveredLaunch>, DiscoveryError> {
+    match ConfinedDir::open(root, uid) {
+        Ok(_) => {}
+        Err(ConfinementError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Vec::new());
+        }
+        Err(_) => return Err(DiscoveryError::UnsafeRoot),
+    }
+    let entries = fs::read_dir(root).map_err(|_| DiscoveryError::UnsafeRoot)?;
+    let mut dirs = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        let (true, Ok(modified)) = (meta.file_type().is_dir(), meta.modified()) else {
+            continue;
+        };
+        if dirs.len() == MAX_SCANNED {
+            return Err(DiscoveryError::TooManyCaptures);
+        }
+        dirs.push((modified, entry.path()));
+    }
     dirs.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
-    dirs.into_iter()
+    Ok(dirs
+        .into_iter()
         .filter_map(|(_, dir)| verify_launch(&dir, uid, boot_id, proc_root).ok())
-        .collect()
+        .take(MAX_LAUNCHES)
+        .collect())
 }

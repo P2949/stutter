@@ -97,10 +97,23 @@ pub fn prune_captures(root: &Path, uid: u32, keep: usize) -> std::io::Result<usi
     }
     captures.sort();
     let excess = captures.len().saturating_sub(keep);
+    let mut removed = 0;
     for (_, _, path) in captures.iter().take(excess) {
-        fs::remove_dir_all(path)?;
+        // A launch that is still running keeps its capture however old it is.
+        if !still_running(path, uid) {
+            fs::remove_dir_all(path)?;
+            removed += 1;
+        }
     }
-    Ok(excess)
+    Ok(removed)
+}
+
+fn still_running(dir: &Path, uid: u32) -> bool {
+    read_launch_record(dir, uid).is_ok_and(|record| {
+        read_boot_id().is_ok_and(|boot| boot == record.boot_id)
+            && live_process(Path::new("/proc"), record.pid)
+                .is_some_and(|live| live.start_ticks == record.start_ticks)
+    })
 }
 
 /// `existing` MangoHud configuration plus the capture directory and a log that starts at once.
@@ -173,6 +186,12 @@ pub fn read_launch_record(dir: &Path, uid: u32) -> anyhow::Result<LaunchRecord> 
 /// code, or `128 + signal` when a signal ended it.
 pub fn run(plan: &GameRunPlan, forward_signals: bool) -> anyhow::Result<i32> {
     let uid = crate::syscall::geteuid();
+    // A run that was killed never pruned; the next one does it, before adding its own.
+    if plan.capture_root.exists()
+        && let Err(error) = prune_captures(&plan.capture_root, uid, KEEP_CAPTURES)
+    {
+        log::warn!("game_run_prune_failed err={error}");
+    }
     let (capture_id, dir) = create_capture_dir(&plan.capture_root, uid)?;
     let launch_id = capture_id;
     let mut command = build_command(plan, &dir, &launch_id)?;

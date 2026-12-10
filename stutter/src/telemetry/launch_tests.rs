@@ -96,8 +96,9 @@ fn a_launch_is_trusted_only_after_every_check_passes() {
         LaunchRejection::UnsafeDirectory
     );
     // Discovery returns only the verified one, and ignores a symlinked directory.
+    fs::set_permissions(&base, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     std::os::unix::fs::symlink(&ok, base.join("link")).unwrap();
-    let found = discover(&base, uid(), "boot", &proc_root);
+    let found = discover(&base, uid(), "boot", &proc_root).unwrap();
     assert_eq!(found.len(), 1, "{found:?}");
     fs::remove_dir_all(&base).unwrap();
 }
@@ -448,6 +449,43 @@ fn with_one_renderer_the_producer_is_that_renderer_so_a_sibling_helper_is_not_th
         against(150, 11),
         Attribution::ValidatedDirect,
         "a sibling helper is not the producer's tree"
+    );
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn many_older_captures_cannot_hide_the_newest_launch() {
+    let base = scratch("many");
+    let proc_root = base.join("proc");
+    let root = base.join("captures");
+    fs::create_dir_all(&root).unwrap();
+    fs::set_permissions(&root, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    process(&proc_root, 500, 1, 9);
+    for index in 0..100 {
+        let (id, dir) = crate::game_run::create_capture_dir(&root, uid()).unwrap();
+        // Only the last one made names a live process.
+        crate::game_run::write_record(
+            &dir,
+            &LaunchRecord {
+                launch_id: id,
+                boot_id: "boot".to_owned(),
+                uid: uid(),
+                pid: if index == 99 { 500 } else { 9_999 },
+                start_ticks: 9,
+                argv: Vec::new(),
+                mangohud_requested: true,
+            },
+        )
+        .unwrap();
+    }
+    let found = discover(&root, uid(), "boot", &proc_root).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].record.pid, 500);
+    fs::set_permissions(&root, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    assert!(discover(&root, uid(), "boot", &proc_root).is_err());
+    assert_eq!(
+        discover(&base.join("absent"), uid(), "boot", &proc_root).map(|found| found.len()),
+        Ok(0)
     );
     fs::remove_dir_all(&base).unwrap();
 }
