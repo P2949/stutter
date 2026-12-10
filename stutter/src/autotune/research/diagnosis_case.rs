@@ -350,20 +350,26 @@ pub fn row(
     }
     condition_held(case, setup, window)?;
     condition::contrast(case, setup, &Measured::of(untreated), &Measured::of(window))?;
-    let attributed: Vec<_> = window
-        .events
-        .iter()
-        .filter_map(|event| match event {
-            GuardEvent::Diagnosis { causes, .. } => Some(causes.as_slice()),
-            _ => None,
-        })
-        .flatten()
-        .copied()
-        .collect();
-    let reported: Vec<String> = oracle_causes(&attributed)
-        .into_iter()
-        .map(|cause| name_of(cause).to_owned())
-        .collect();
+    let causes_of = |window: &CaseWindow<'_>| -> Vec<_> {
+        window
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                GuardEvent::Diagnosis { causes, .. } => Some(causes.as_slice()),
+                _ => None,
+            })
+            .flatten()
+            .copied()
+            .collect()
+    };
+    let named = |causes: &[_]| -> Vec<String> {
+        oracle_causes(causes)
+            .into_iter()
+            .map(|cause| name_of(cause).to_owned())
+            .collect()
+    };
+    let attributed = causes_of(window);
+    let reported = named(&attributed);
     let unmapped: std::collections::BTreeSet<String> = attributed
         .iter()
         .filter(|cause| oracle_causes(std::slice::from_ref(*cause)).is_empty())
@@ -380,6 +386,7 @@ pub fn row(
         reported,
         action_proposed,
         unmapped: unmapped.into_iter().collect(),
+        untreated_reported: named(&causes_of(untreated)),
     })
 }
 

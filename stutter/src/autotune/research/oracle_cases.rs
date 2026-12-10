@@ -104,6 +104,9 @@ pub struct DiagnosisRow {
     /// Causes the controller reported that the oracle has no name for: unknown evidence, kept rather than dropped.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unmapped: Vec<String>,
+    /// What the controller reported during the case's untreated attempt: the matched negative of this very case.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub untreated_reported: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,6 +157,12 @@ pub struct Grade {
     pub forbidden_action_proposed: bool,
     /// The injected cause is among those reported, or a negative control reported none.
     pub cause_correct: bool,
+    /// Causes reported that are not the injected one.
+    pub contradictory_causes: Vec<String>,
+    /// What the same study reported without the condition.
+    pub untreated_causes: Vec<String>,
+    /// The injected cause was reported without its condition too, so reporting it with the condition shows nothing.
+    pub reported_without_condition: bool,
 }
 
 fn grade(truth: &TruthRow, row: &DiagnosisRow) -> Grade {
@@ -182,6 +191,17 @@ fn grade(truth: &TruthRow, row: &DiagnosisRow) -> Grade {
             Some(cause) => row.reported.contains(cause),
             None => row.reported.is_empty(),
         },
+        contradictory_causes: row
+            .reported
+            .iter()
+            .filter(|cause| Some(*cause) != truth.injected.as_ref())
+            .cloned()
+            .collect(),
+        untreated_causes: row.untreated_reported.clone(),
+        reported_without_condition: truth
+            .injected
+            .as_ref()
+            .is_some_and(|cause| row.untreated_reported.contains(cause)),
     }
 }
 
@@ -239,7 +259,8 @@ pub fn evaluate(file: &CaseFile) -> Result<Evaluation, &'static str> {
         return Err("OracleDiagnosisForNoCase");
     }
     let summary = summarize(&truths, &diagnoses).map_err(|_| "OracleCasesInconsistent")?;
-    let gate_passed = gate_passes(&truths, &diagnoses).map_err(|_| "OracleCasesInconsistent")?;
+    let gate_passed = gate_passes(&truths, &diagnoses).map_err(|_| "OracleCasesInconsistent")?
+        && !cases.iter().any(|case| case.reported_without_condition);
     Ok(Evaluation {
         positives: summary.positives,
         included: summary.included,

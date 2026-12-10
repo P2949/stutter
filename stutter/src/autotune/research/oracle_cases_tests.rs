@@ -135,6 +135,7 @@ fn truth(id: &str, injected: Option<&str>) -> TruthRow {
 
 fn row(id: &str, at: u64, reported: &[&str], abstained: bool, acted: bool) -> DiagnosisRow {
     DiagnosisRow {
+        untreated_reported: Vec::new(),
         unmapped: Vec::new(),
         case_id: id.into(),
         captured_unix: at,
@@ -288,4 +289,16 @@ fn the_resident_gate_needs_the_children_and_then_the_oracle_never_a_favourable_d
         resident_gate(None, || Err("NoOracleCases")),
         Err("ResidentObservationNotCollected")
     );
+}
+
+#[test]
+fn a_cause_reported_without_its_condition_does_not_count_when_reported_with_it() {
+    let mut f = file();
+    f.diagnoses[0].untreated_reported = vec!["runnable_delay".into()];
+    let evaluation = evaluate(&f).unwrap();
+    assert!(evaluation.cases[0].reported_without_condition);
+    assert!(!evaluation.gate_passed, "{evaluation:?}");
+    // Something else seen without the condition says nothing about this cause.
+    f.diagnoses[0].untreated_reported = vec!["io_pressure".into()];
+    assert!(evaluate(&f).unwrap().gate_passed);
 }
