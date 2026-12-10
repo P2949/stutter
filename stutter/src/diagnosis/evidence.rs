@@ -1,6 +1,9 @@
 //! Diagnosis evidence builders; this module owns supporting evidence and contextual weak candidates.
 
-use std::{cmp::Ordering, collections::BTreeMap};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use super::{
     DiagnosisCandidate, DiagnosisConfig, EvidenceItem, EvidenceKind, StutterCause,
@@ -87,29 +90,33 @@ pub(super) fn push_cpu_frequency_evidence(
     candidates: &mut [DiagnosisCandidate],
     cause: StutterCause,
     events: &[CpuFreqRecord],
+    cluster: &SpikeCluster,
     config: DiagnosisConfig,
 ) {
-    let mut by_cpu: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
-    for event in events {
-        let entry = by_cpu
-            .entry(event.cpu)
-            .or_insert((event.freq_khz, event.freq_khz));
-        entry.0 = entry.0.min(event.freq_khz);
-        entry.1 = entry.1.max(event.freq_khz);
+    // A drop is a later reading below an earlier one, on a CPU the delayed task actually ran on.
+    let anchor = select_anchor(cluster).task;
+    let cpus: BTreeSet<u32> = cluster
+        .points
+        .iter()
+        .filter(|point| point.task == anchor)
+        .map(|point| point.cpu)
+        .collect();
+    let mut ordered: Vec<&CpuFreqRecord> = events
+        .iter()
+        .filter(|event| cpus.contains(&event.cpu))
+        .collect();
+    ordered.sort_by_key(|event| event.timestamp_ns);
+    let mut peaks: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut worst: Option<(u32, u32, u32, f64)> = None;
+    for event in ordered {
+        let peak = peaks.entry(event.cpu).or_insert(event.freq_khz);
+        *peak = (*peak).max(event.freq_khz);
+        let drop = f64::from(*peak - event.freq_khz) / f64::from((*peak).max(1)) * 100.0;
+        if drop >= config.cpu_freq_drop_percent && worst.is_none_or(|found| drop > found.3) {
+            worst = Some((event.cpu, event.freq_khz, *peak, drop));
+        }
     }
-
-    let Some((cpu, (min_freq, max_freq))) = by_cpu
-        .into_iter()
-        .filter(|(_, (_, max_freq))| *max_freq > 0)
-        .map(|(cpu, (min_freq, max_freq))| {
-            let drop_percent =
-                ((max_freq.saturating_sub(min_freq)) as f64 / max_freq as f64) * 100.0;
-            (cpu, (min_freq, max_freq, drop_percent))
-        })
-        .filter(|(_, (_, _, drop_percent))| *drop_percent >= config.cpu_freq_drop_percent)
-        .max_by(|a, b| a.1.2.partial_cmp(&b.1.2).unwrap_or(Ordering::Equal))
-        .map(|(cpu, (min_freq, max_freq, _))| (cpu, (min_freq, max_freq)))
-    else {
+    let Some((cpu, min_freq, max_freq, _)) = worst else {
         return;
     };
 
@@ -134,14 +141,17 @@ pub(super) fn push_migration_evidence(
     candidates: &mut [DiagnosisCandidate],
     cause: StutterCause,
     events: &[MigrationEventRecord],
+    cluster: &SpikeCluster,
     cluster_elapsed_range: Option<(u64, u64)>,
     config: DiagnosisConfig,
 ) {
+    let anchor = select_anchor(cluster).task;
     let Some(event) = events.iter().find(|event| {
-        cluster_elapsed_range.is_none_or(|(min, max)| {
-            event.elapsed_ms >= min.saturating_sub(config.migration_window_ms)
-                && event.elapsed_ms <= max.saturating_add(config.migration_window_ms)
-        })
+        event.tid.as_u32() == anchor
+            && cluster_elapsed_range.is_none_or(|(min, max)| {
+                event.elapsed_ms >= min.saturating_sub(config.migration_window_ms)
+                    && event.elapsed_ms <= max.saturating_add(config.migration_window_ms)
+            })
     }) else {
         return;
     };
@@ -167,10 +177,14 @@ pub(super) fn push_page_fault_evidence(
     candidates: &mut [DiagnosisCandidate],
     cause: StutterCause,
     intervals: &[IntervalRecord],
+    cluster: &SpikeCluster,
     config: DiagnosisConfig,
 ) {
+    let anchor = select_anchor(cluster).task;
     let Some(record) = intervals.iter().find(|record| {
-        record.major_faults.saturating_add(record.minor_faults) >= config.page_fault_delta_threshold
+        record.task == anchor
+            && record.major_faults.saturating_add(record.minor_faults)
+                >= config.page_fault_delta_threshold
     }) else {
         return;
     };

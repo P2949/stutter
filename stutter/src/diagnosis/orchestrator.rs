@@ -163,7 +163,7 @@ pub(crate) fn diagnose_cluster_with_config(
         artifacts
             .gpu_samples
             .iter()
-            .filter(|s| s.elapsed_ms.abs_diff(elapsed) <= 50)
+            .filter(|s| s.elapsed_ms.abs_diff(elapsed) <= config.gpu_sample_window_ms)
             .cloned()
             .collect()
     } else {
@@ -485,7 +485,8 @@ pub(crate) fn diagnose_cluster_with_config(
 
     if let Some(io) = max_io {
         context.saw_significant_block_io = true;
-        let score = (io.duration_ns as f32 / 8_000_000.0).max(0.40);
+        // No floor: one barely significant I/O must not reach the primary-cause score by existing.
+        let score = io.duration_ns as f32 / 8_000_000.0;
         let message = format!(
             "block I/O active (max duration {})",
             format_latency(io.duration_ns)
@@ -534,15 +535,16 @@ pub(crate) fn diagnose_cluster_with_config(
     }
 
     if let Some(cause) = scheduler_candidate_cause(&candidates) {
-        push_cpu_frequency_evidence(&mut candidates, cause, &cpu_freq_events, config);
+        push_cpu_frequency_evidence(&mut candidates, cause, &cpu_freq_events, cluster, config);
         push_migration_evidence(
             &mut candidates,
             cause,
             &migration_events,
+            cluster,
             cluster_elapsed_range,
             config,
         );
-        push_page_fault_evidence(&mut candidates, cause, &interval_records, config);
+        push_page_fault_evidence(&mut candidates, cause, &interval_records, cluster, config);
         push_cpu_perf_evidence(&mut candidates, cause, &interval_records, cluster, config);
         push_runtime_slice_supporting_evidence(
             &mut candidates,

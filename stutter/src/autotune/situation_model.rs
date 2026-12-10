@@ -113,6 +113,8 @@ pub const DIRECT_PRESSURE_WEIGHT: f32 = 0.90;
 
 /// Scheduler-pressure threshold: the diagnosis scheduler threshold calibrated in the v2 study.
 pub(crate) const SCHEDULER_PRESSURE_P99_NS: u64 = 2_000_000;
+/// One or two overlapping events happen in any window; fewer than this is not pressure.
+pub(crate) const MIN_OVERLAP_EVENTS: u64 = 3;
 /// Same trigger the GPU-power provider uses for a busy GPU.
 const GPU_BUSY_PERCENT: u32 = 90;
 
@@ -150,14 +152,20 @@ pub fn direct_pressure_evidence(
     {
         push(PressureKind::Gpu, "gpu_busy_percent", busy.to_string());
     }
-    if let Some(count) = signals.block_io_overlap_count.filter(|count| *count > 0) {
+    if let Some(count) = signals
+        .block_io_overlap_count
+        .filter(|count| *count >= MIN_OVERLAP_EVENTS)
+    {
         push(
             PressureKind::Io,
             "block_io_overlap_count",
             count.to_string(),
         );
     }
-    if let Some(count) = signals.irq_overlap_count.filter(|count| *count > 0) {
+    if let Some(count) = signals
+        .irq_overlap_count
+        .filter(|count| *count >= MIN_OVERLAP_EVENTS)
+    {
         push(PressureKind::Irq, "irq_overlap_count", count.to_string());
     }
     if let Some(events) = signals.swap_activity_events.filter(|events| *events > 0) {
@@ -172,7 +180,10 @@ pub fn direct_pressure_evidence(
             "mem_stall_spike_count",
             spikes.to_string(),
         );
-    } else if let Some(events) = signals.dirty_writeback_events.filter(|events| *events > 0) {
+    } else if let Some(events) = signals
+        .dirty_writeback_events
+        .filter(|events| *events >= MIN_OVERLAP_EVENTS)
+    {
         push(
             PressureKind::Memory,
             "dirty_writeback_events",

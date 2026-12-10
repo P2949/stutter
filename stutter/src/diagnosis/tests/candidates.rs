@@ -420,3 +420,22 @@ fn gpu_fence_candidate_records_explicit_evidence_chains() {
         "GPU candidate should include a DRM fence evidence chain: {diagnosis:#?}"
     );
 }
+
+#[test]
+fn one_barely_significant_block_io_is_not_a_primary_cause() {
+    let config = DiagnosisConfig::default();
+    let cluster = spike_cluster(vec![spike_point(123, TaskClass::Unknown, "worker", 1_000)]);
+    let artifacts = RunArtifacts {
+        block_io_events: vec![BlockIoRecord {
+            timestamp_ns: cluster.points[0].switch_ns,
+            duration_ns: config.block_io_significant_ns,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+
+    let d = diagnose_cluster_with_config(&cluster, &artifacts, 0, config);
+
+    assert_eq!(d.cause, StutterCause::Unknown);
+    assert!(d.primary.is_none());
+}

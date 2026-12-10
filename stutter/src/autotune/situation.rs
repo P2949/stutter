@@ -332,7 +332,11 @@ fn promote_direct_pressure(
 }
 
 fn promote_kind(classification: &mut SituationClassification, kind: SituationKind, weight: f32) {
-    if weight >= classification.confidence
+    // Between two pressures only stronger evidence displaces the one already named, so equal weights keep the
+    // fixed order they are listed in rather than whichever came last.
+    let ties_a_pressure =
+        classification.primary.pressure().is_some() && weight <= classification.confidence;
+    if (weight >= classification.confidence && !ties_a_pressure)
         || matches!(
             classification.primary,
             SituationKind::Unknown | SituationKind::Idle | SituationKind::GameFocused
@@ -624,7 +628,7 @@ mod direct_pressure_tests {
             (
                 FocusGroupKind::Desktop,
                 ObjectiveSignals {
-                    irq_overlap_count: Some(2),
+                    irq_overlap_count: Some(3),
                     ..ObjectiveSignals::default()
                 },
                 SituationKind::IrqPressure,
@@ -668,10 +672,13 @@ mod direct_pressure_tests {
             ObjectiveSignals {
                 runnable_latency_p99_ns: Some(3_000_000),
                 runnable_samples: Some(MINIMUM_RUNNABLE_SAMPLES),
+                irq_overlap_count: Some(1),
+                gpu_busy_percent: Some(96),
                 ..ObjectiveSignals::default()
             },
         );
         let direct = classify_situation(&observation).primary;
+        assert_eq!(direct, SituationKind::GameCpuSchedulerPressure);
         observation.recent_diagnoses = vec![crate::diagnosis::LiveDiagnosisEntry {
             attributed: Default::default(),
             elapsed_ms: 1,
