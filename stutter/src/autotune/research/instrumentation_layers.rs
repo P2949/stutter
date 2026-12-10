@@ -39,9 +39,10 @@ fn classify(path: &str) -> Option<InstrumentationLayer> {
         || name.starts_with("libobs_glcapture")
     {
         Some(InstrumentationLayer::ObsCapture)
-    } else if name.starts_with("libvklayer_")
-        && !name.starts_with("libvklayer_mesa_")
-        && !name.starts_with("libvklayer_steam_")
+    } else if name.starts_with("libstutter_present_layer")
+        || (name.starts_with("libvklayer_")
+            && !name.starts_with("libvklayer_mesa_")
+            && !name.starts_with("libvklayer_steam_"))
     {
         Some(InstrumentationLayer::UnknownVulkanLayer)
     } else {
@@ -75,6 +76,7 @@ mod tests {
             ("/x/libVkLayer_obs_vkcapture.so", Some(ObsCapture)),
             ("/x/libobs_glcapture.so", Some(ObsCapture)),
             ("/x/libVkLayer_something.so", Some(UnknownVulkanLayer)),
+            ("/x/libstutter_present_layer.so", Some(UnknownVulkanLayer)),
             ("/x/libVkLayer_MESA_device_select.so", None),
             ("/x/libVkLayer_steam_overlay.so", None),
             ("/x/libvulkan_radeon.so", None),

@@ -59,7 +59,8 @@ static void connect_once(void) {
     struct sockaddr_un addr = {.sun_family = AF_UNIX};
     if (strlen(path) >= sizeof addr.sun_path) { failed = 1; return; }
     strcpy(addr.sun_path, path);
-    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    /* Non-blocking from the start: a listener with a full backlog must not stall a present under the lock. */
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd < 0) { failed = 1; return; }
     if (connect(fd, (struct sockaddr *)&addr, sizeof addr) != 0) { close(fd); failed = 1; return; }
     sock = fd;
@@ -81,7 +82,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL layer_present(VkQueue queue, const VkPrese
         send_line(line, (size_t)n);
     }
     pthread_mutex_unlock(&lock);
-    return next_present(queue, info);
+    return next_present ? next_present(queue, info) : VK_ERROR_INITIALIZATION_FAILED;
 }
 
 static VkLayerInstanceCreateInfo *find_instance_link(const VkInstanceCreateInfo *ci) {
@@ -105,6 +106,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL layer_create_instance(const VkInstanceCrea
     next_gipa = link->u.pLayerInfo->pfnNextGetInstanceProcAddr;
     link->u.pLayerInfo = link->u.pLayerInfo->pNext;
     PFN_vkCreateInstance create = (PFN_vkCreateInstance)next_gipa(NULL, "vkCreateInstance");
+    if (!create) return VK_ERROR_INITIALIZATION_FAILED;
     return create(ci, alloc, instance);
 }
 
@@ -116,13 +118,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL layer_create_device(VkPhysicalDevice pd, c
     next_gdpa = link->u.pLayerInfo->pfnNextGetDeviceProcAddr;
     link->u.pLayerInfo = link->u.pLayerInfo->pNext;
     PFN_vkCreateDevice create = (PFN_vkCreateDevice)gipa(NULL, "vkCreateDevice");
+    if (!create || !next_gdpa) return VK_ERROR_INITIALIZATION_FAILED;
     VkResult r = create(pd, ci, alloc, device);
     if (r == VK_SUCCESS) next_present = (PFN_vkQueuePresentKHR)next_gdpa(*device, "vkQueuePresentKHR");
     return r;
 }
 
 EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL stutter_layer_gdpa(VkDevice device, const char *name) {
-    if (!strcmp(name, "vkQueuePresentKHR")) return (PFN_vkVoidFunction)layer_present;
+    /* Offered only where the driver below offers it, so a device without a swapchain sees no present entry. */
+    if (!strcmp(name, "vkQueuePresentKHR") && next_present) return (PFN_vkVoidFunction)layer_present;
     if (!strcmp(name, "vkCreateDevice")) return (PFN_vkVoidFunction)layer_create_device;
     return next_gdpa ? next_gdpa(device, name) : NULL;
 }
