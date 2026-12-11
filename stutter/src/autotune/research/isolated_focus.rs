@@ -143,7 +143,9 @@ fn x11_game_is_focused(
         .ok_or("IsolatedFocusUnreadable")?;
     let properties = query(&["-id", &window, "_NET_WM_PID"], &env)?;
     match parse_x11_window_properties(&properties).pid {
-        Some(pid) if pid == game_pid => Ok(()),
+        // `_NET_WM_PID` is whatever the client wrote. Naming another process disqualifies; naming
+        // the game proves nothing until the server itself says who owns the window.
+        Some(pid) if pid == game_pid => Err("IsolatedFocusClientAsserted"),
         Some(_) => Err("GameNotFocusedInTheIsolatedSession"),
         None => Err("IsolatedFocusUnattributed"),
     }

@@ -201,27 +201,22 @@ fn a_press_without_focus_at_injection_time_is_not_made_and_held_keys_are_release
     assert_eq!(helper.injector.log, [(Key::W, true), (Key::W, false)]);
 }
 
-/// The same session probe the campaign checks with, asked by the helper at each press: when focus moves between two
-/// presses, the second is never made and the first key is released.
+/// The same session probe the campaign checks with, asked by the helper at each press. An X11 window naming the game's
+/// pid is only the client's claim, so no key is ever pressed on it.
 #[test]
-fn a_session_probe_stops_a_press_once_focus_has_moved_off_the_game() {
+fn an_x11_clients_claim_of_focus_presses_no_key() {
     use std::os::unix::fs::PermissionsExt;
 
     use crate::autotune::research::scripted_input::isolated_seat::isolated_focus::Probe;
     let dir = tempfile::tempdir().unwrap();
-    let asked = dir.path().join("asked");
     let xprop = dir.path().join("xprop");
     std::fs::write(
         &xprop,
-        format!(
-            "#!/bin/sh\n\
+        "#!/bin/sh\n\
              case \"$1\" in\n\
              -root) echo '_NET_ACTIVE_WINDOW(WINDOW): window id # 0x2a' ;;\n\
-             *) if [ -e '{asked}' ]; then pid=200; else pid=100; : > '{asked}'; fi\n\
-             echo \"_NET_WM_PID(CARDINAL) = $pid\" ;;\n\
+             *) echo '_NET_WM_PID(CARDINAL) = 100' ;;\n\
              esac\n",
-            asked = asked.display()
-        ),
     )
     .unwrap();
     std::fs::set_permissions(&xprop, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -235,7 +230,7 @@ fn a_session_probe_stops_a_press_once_focus_has_moved_off_the_game() {
     let mut acks = Vec::new();
     let served = helper.serve(&mut Cursor::new(bytes), &mut acks);
     assert_eq!(served.stopped, Some("InjectionWithoutFocus"));
-    assert_eq!(served.injected, 1);
+    assert_eq!(served.injected, 0);
     assert!(served.all_released);
-    assert_eq!(helper.injector.log, [(Key::W, true), (Key::W, false)]);
+    assert!(helper.injector.log.is_empty());
 }

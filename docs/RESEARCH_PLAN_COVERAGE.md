@@ -541,7 +541,8 @@ accepted.
   since, and the replay requires it to chain from that start cursor and finish at the end cursor. Older studies without
   a start cursor are replayed as before.
 - Focus can now be checked in an isolated X11 session of any desktop (`xprop`, its own display, never the live one). It
-  relies on the window's stated `_NET_WM_PID`. GNOME and KDE Wayland sessions have no query this project can use and
+  relies on the window's stated `_NET_WM_PID`, which the client writes: since 2026-12-11 it can only disqualify focus, and X11
+  focus is never accepted until server-side ownership (XRes) is implemented. GNOME and KDE Wayland sessions have no query this project can use and
   remain unsupported.
 - Graphics translation DLLs are compared wherever they were loaded from, including a game's own folder.
 

@@ -144,7 +144,7 @@ fn a_hyprland_session_is_asked_through_its_own_instance_and_only_the_games_pid_p
 
 /// An X11 session is asked for its active window and then that window's own pid, with only its display named.
 #[test]
-fn an_x11_session_passes_only_when_the_active_windows_pid_is_the_games() {
+fn an_x11_clients_own_claim_of_the_games_pid_is_not_focus() {
     use std::ffi::OsStr;
     let answering = |active: &str, pid: &str| {
         let mut calls = Vec::new();
@@ -164,7 +164,7 @@ fn an_x11_session_passes_only_when_the_active_windows_pid_is_the_games() {
         (result, calls)
     };
     let (good, calls) = answering("0x2a", "_NET_WM_PID(CARDINAL) = 100");
-    assert_eq!(good, Ok(()));
+    assert_eq!(good, Err("IsolatedFocusClientAsserted"));
     assert_eq!(
         calls,
         [

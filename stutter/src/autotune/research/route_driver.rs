@@ -396,7 +396,15 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
             let step = &self.route[state.cursor];
             let end = state.phase_started + u64::from(step.seconds);
             if now < end {
-                if let Err(code) = self.input.tick((now - state.phase_started) * 1000) {
+                // Held within the current whole second: never behind the session clock, and never past
+                // it, so the closing tick below cannot step back.
+                let whole_ms = (now - state.phase_started) * 1000;
+                let started = state.started.unwrap_or(state.phase_started);
+                let since_phase_ms = (self.millis)()
+                    .saturating_sub(state.origin_ms)
+                    .saturating_sub((state.phase_started - started) * 1000)
+                    .clamp(whole_ms, whole_ms + 999);
+                if let Err(code) = self.input.tick(since_phase_ms) {
                     return self.fail(code);
                 }
                 return LongProgress::Running;
