@@ -100,24 +100,39 @@ pub(super) fn produces(id: &str) -> bool {
     PRODUCED.iter().any(|produced| produced.0 == id)
 }
 
-/// Write the campaign's observations record and its evidence artifacts from the children's raw windows.
-pub fn produce(campaign: &File, uid: u32, campaign_sha256: &str) -> anyhow::Result<()> {
+/// The raw windows of every child of a campaign, each child's file digest and the span they cover.
+struct Raw {
+    windows: Vec<Value>,
+    sources: Vec<(String, String)>,
+    start: u64,
+    end: u64,
+}
+
+fn every_attempt(windows: &[Value], counter: &str) -> bool {
+    windows
+        .iter()
+        .all(|w| w[counter].as_u64().unwrap_or(0) >= MIN_SAMPLES)
+}
+
+/// `None` when the campaign kept no window with an observation interval.
+fn raw(campaign: &File, uid: u32) -> anyhow::Result<Option<Raw>> {
     let Ok(studies) =
         crate::syscall::openat_dir_nofollow(campaign.as_fd(), "studies").map(File::from)
     else {
-        return Ok(());
+        return Ok(None);
     };
-    let names: Vec<String> = std::fs::read_dir(format!(
+    let mut names: Vec<String> = std::fs::read_dir(format!(
         "/proc/self/fd/{}",
         std::os::fd::AsRawFd::as_raw_fd(&studies)
     ))?
     .flatten()
     .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
     .collect();
+    names.sort();
     let mut windows: Vec<Value> = Vec::new();
     // The raw window files the observations stand on, by child and digest: the evidence names each, so it can be
     // reopened and checked against exactly what was read.
-    let mut sources: Vec<Value> = Vec::new();
+    let mut sources = Vec::new();
     for name in names {
         let Ok(child) = crate::syscall::openat_dir_nofollow(studies.as_fd(), &name).map(File::from)
         else {
@@ -131,39 +146,79 @@ pub fn produce(campaign: &File, uid: u32, campaign_sha256: &str) -> anyhow::Resu
             Err(error) if is_absent(&error) => continue,
             Err(_) => anyhow::bail!("CrosswalkChildWindowsUnreadable"),
         };
-        sources.push(json!({ "child": name, "sha256": stutter_core::hash::sha256_hex(&bytes) }));
+        sources.push((name, stutter_core::hash::sha256_hex(&bytes)));
         windows.extend(rows);
     }
-    if windows.is_empty() {
-        return Ok(());
-    }
-    let (start, end) = (
-        windows
-            .iter()
-            .filter_map(|w| w["started_unix"].as_u64())
-            .min(),
-        windows
-            .iter()
-            .filter_map(|w| w["ended_unix"].as_u64())
-            .max(),
-    );
-    let (Some(start), Some(end)) = (start, end) else {
+    let start = windows
+        .iter()
+        .filter_map(|w| w["started_unix"].as_u64())
+        .min();
+    let end = windows
+        .iter()
+        .filter_map(|w| w["ended_unix"].as_u64())
+        .max();
+    Ok(match (start, end) {
+        (Some(start), Some(end)) if start < end => Some(Raw {
+            windows,
+            sources,
+            start,
+            end,
+        }),
+        _ => None,
+    })
+}
+
+/// What an observation artifact claims about its dossier.
+pub(super) struct Claim<'a> {
+    pub dossier: &'a str,
+    pub provider: &'a str,
+    pub source_quality: &'a str,
+    pub start: u64,
+    pub end: u64,
+    pub sources: Vec<(String, String)>,
+}
+
+/// Whether the campaign's raw windows, read again now, produce exactly this claim: the provider
+/// and quality the dossier is fed by, the floor met in every window, the interval they span and
+/// every child that kept windows, none left out.
+pub(super) fn replays(campaign: &File, uid: u32, mut claim: Claim<'_>) -> bool {
+    let Some((_, provider, counter)) = PRODUCED.iter().find(|row| row.0 == claim.dossier) else {
+        return false;
+    };
+    let Ok(Some(raw)) = raw(campaign, uid) else {
+        return false;
+    };
+    claim.sources.sort();
+    claim.provider == *provider
+        && claim.source_quality == source_quality(provider)
+        && every_attempt(&raw.windows, counter)
+        && (claim.start, claim.end) == (raw.start, raw.end)
+        && claim.sources == raw.sources
+}
+
+/// Write the campaign's observations record and its evidence artifacts from the children's raw windows.
+pub fn produce(campaign: &File, uid: u32, campaign_sha256: &str) -> anyhow::Result<()> {
+    let Some(Raw {
+        windows,
+        sources,
+        start,
+        end,
+    }) = raw(campaign, uid)?
+    else {
         return Ok(());
     };
-    if start >= end {
-        return Ok(());
-    }
     let mut rows = Vec::new();
     for (id, provider, counter) in PRODUCED {
-        let every_attempt = windows
-            .iter()
-            .all(|w| w[counter].as_u64().unwrap_or(0) >= MIN_SAMPLES);
-        if !every_attempt {
+        if !every_attempt(&windows, counter) {
             continue;
         }
         let artifact = serde_json::to_vec(&json!({
             "schema": 1, "dossier": id, "campaign_sha256": campaign_sha256, "provider": provider,
-            "source_quality": source_quality(provider), "start_unix": start, "end_unix": end, "sources": sources,
+            "source_quality": source_quality(provider), "start_unix": start, "end_unix": end,
+            "sources": sources
+                .iter()
+                .map(|(child, sha256)| json!({ "child": child, "sha256": sha256 }))
+                .collect::<Vec<_>>(),
         }))?;
         let digest = stutter_core::hash::sha256_hex(&artifact);
         write_once(campaign, &file_name(&digest), &artifact)?;

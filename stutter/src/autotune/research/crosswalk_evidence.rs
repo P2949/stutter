@@ -40,14 +40,6 @@ pub fn file_name(digest: &str) -> String {
     format!("crosswalk-evidence-{digest}.json")
 }
 
-/// A study directory's name: the first 16 hex of its study digest.
-fn is_child_name(text: &str) -> bool {
-    text.len() == 16
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
 fn is_digest(text: &str) -> bool {
     text.len() == 64
         && text
@@ -81,46 +73,25 @@ pub fn verified(
             return Err(INVALID);
         }
         let artifact: Artifact = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
-        if artifact.schema != 1
-            || artifact.dossier != id
-            || artifact.campaign_sha256 != campaign
-            || artifact.provider.is_empty()
-            || artifact.provider.len() > 64
-            || !matches!(
-                artifact.source_quality.as_str(),
-                "direct" | "derived" | "inventory"
-            )
-            || artifact.start_unix >= artifact.end_unix
-            || artifact.sources.is_empty()
-        {
+        if artifact.schema != 1 || artifact.dossier != id || artifact.campaign_sha256 != campaign {
             return Err(INVALID);
         }
-        // Every raw window file the artifact names must reopen and hash to what it says: an observation stands on the
-        // children's own immutable records, not on a claim about them.
-        let studies =
-            crate::syscall::openat_dir_nofollow(std::os::fd::AsFd::as_fd(study), "studies")
-                .map(std::fs::File::from)
-                .map_err(|_| INVALID)?;
-        for source in &artifact.sources {
-            if !is_child_name(&source.child) || !is_digest(&source.sha256) {
-                return Err(INVALID);
-            }
-            let child = crate::syscall::openat_dir_nofollow(
-                std::os::fd::AsFd::as_fd(&studies),
-                &source.child,
-            )
-            .map(std::fs::File::from)
-            .map_err(|_| INVALID)?;
-            // The manifest digest covers every chunk digest, and reading checks each chunk against it.
-            let (_, windows) = super::resident_observer::archive::read(
-                &child,
-                super::resident_observer::WINDOWS_FILE,
-                uid,
-            )
-            .map_err(|_| INVALID)?;
-            if stutter_core::hash::sha256_hex(&windows) != source.sha256 {
-                return Err(INVALID);
-            }
+        // The claim is recomputed from the children's own immutable windows, not taken from the
+        // artifact: a self-consistent artifact for a dossier no window ever fed is refused.
+        let claim = super::crosswalk_producer::Claim {
+            dossier: id,
+            provider: &artifact.provider,
+            source_quality: &artifact.source_quality,
+            start: artifact.start_unix,
+            end: artifact.end_unix,
+            sources: artifact
+                .sources
+                .iter()
+                .map(|source| (source.child.clone(), source.sha256.clone()))
+                .collect(),
+        };
+        if !super::crosswalk_producer::replays(study, uid, claim) {
+            return Err(INVALID);
         }
         let mut row = json!({
             "id": id, "evidence_sha256": digest,

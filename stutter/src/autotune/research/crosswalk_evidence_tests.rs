@@ -11,7 +11,8 @@ struct Study {
 }
 
 /// The raw window file of the one child the fixtures' evidence stands on.
-const WINDOWS: &[u8] = b"[{\"attempt\":0}]";
+const WINDOWS: &[u8] =
+    b"[{\"attempt\":0,\"started_unix\":100,\"ended_unix\":200,\"owner_gamemode_samples\":50}]";
 const CHILD: &str = "0123456789abcdef";
 
 fn study() -> Study {
@@ -53,7 +54,7 @@ fn manifest() -> Vec<u8> {
 
 fn artifact(dossier: &str) -> Value {
     json!({
-        "schema": 1, "dossier": dossier, "campaign_sha256": CAMPAIGN, "provider": "psi",
+        "schema": 1, "dossier": dossier, "campaign_sha256": CAMPAIGN, "provider": "gamemode-dbus-owner-state",
         "source_quality": "direct", "start_unix": 100, "end_unix": 200,
         "sources": [{ "child": CHILD, "sha256": stutter_core::hash::sha256_hex(&manifest()) }],
     })
@@ -82,7 +83,7 @@ fn an_observation_stands_only_when_its_evidence_reopens_and_matches_the_campaign
     let study = study();
     let digest = store(&study, &artifact("5.1"));
     let ok = check(&study, &record("5.1", &digest)).unwrap();
-    assert_eq!(ok["rows"][0]["provider"], "psi");
+    assert_eq!(ok["rows"][0]["provider"], "gamemode-dbus-owner-state");
     assert_eq!(
         observations_from(Some(&ok)).unwrap().get("5.1"),
         Some(&digest)
@@ -175,4 +176,30 @@ fn a_malformed_or_repeated_record_is_an_integrity_failure_not_zero_observations(
     let path = study.dir.path().join(file_name(&digest));
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
     assert_eq!(check(&study, &record("5.1", &digest)), Err(INVALID));
+}
+
+/// A self-consistent artifact is not enough: what it claims must follow from the raw windows.
+#[test]
+fn a_claim_the_raw_windows_do_not_support_is_refused() {
+    let study = study();
+    for edit in [
+        (|v: &mut Value| {
+            v["dossier"] = "5.22".into();
+            v["provider"] = "psi-interval-records".into();
+        }) as fn(&mut Value),
+        |v| v["provider"] = "psi-interval-records".into(),
+        |v| v["source_quality"] = "inventory".into(),
+        |v| v["start_unix"] = 99.into(),
+        |v| v["end_unix"] = 201.into(),
+    ] {
+        let mut bad = artifact("5.1");
+        edit(&mut bad);
+        let dossier = bad["dossier"].as_str().unwrap().to_owned();
+        let digest = store(&study, &bad);
+        assert_eq!(
+            check(&study, &record(&dossier, &digest)),
+            Err(INVALID),
+            "{bad}"
+        );
+    }
 }
