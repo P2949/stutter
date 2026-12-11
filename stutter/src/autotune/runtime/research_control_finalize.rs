@@ -284,6 +284,26 @@ impl ResearchCoordinator {
         }
     }
 
+    /// A failure is logged: the report then compares with the host as it is when read.
+    fn seal_end_hardware(&self, uid: u32) {
+        let (Some(study), Some(active)) = (self.study_dir.as_deref(), self.active.as_ref()) else {
+            return;
+        };
+        let outcome = std::fs::File::open(study)
+            .map_err(anyhow::Error::from)
+            .and_then(|study| {
+                crate::autotune::research::host_hardware::record_final(
+                    &crate::autotune::research::host_hardware::Roots::system(),
+                    &study,
+                    uid,
+                    &active.intent_sha256,
+                )
+            });
+        if let Err(error) = outcome {
+            log::warn!("final hardware identity was not recorded: {error:#}");
+        }
+    }
+
     /// Called on the existing research-management worker, with the action slot reserved.
     /// Assemble the fault matrix from the campaign's own records; a failure is logged and leaves the gate without it.
     fn assemble_fault_matrix(&self, now: u64) {
@@ -379,6 +399,7 @@ impl ResearchCoordinator {
                 .ok_or_else(|| anyhow::anyhow!("campaign study unavailable"))?;
             // The fault matrix is put together here from the campaign's own records, before the decision that reads it.
             self.assemble_fault_matrix(now);
+            self.seal_end_hardware(uid);
             // The protected-state seal is part of this durable preterminal step: written once, here, while the lease is
             // still held, before the evidence that reads it and bound by digest into the decision below.
             let intent_for_seal = self

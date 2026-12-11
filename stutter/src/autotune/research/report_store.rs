@@ -31,7 +31,7 @@ pub(crate) fn baseline_name(kind: &str, campaign: &str) -> anyhow::Result<String
     anyhow::ensure!(
         matches!(
             kind,
-            "host-hardware" | "protected-state" | "protected-state-final"
+            "host-hardware" | "host-hardware-final" | "protected-state" | "protected-state-final"
         ),
         "invalid baseline kind"
     );

@@ -183,7 +183,26 @@ pub fn record_baseline(
     write_new(study_dir, &file, &serde_json::to_vec_pretty(&hardware)?)
 }
 
-/// The hardware now against the recorded baseline, or why not (`HostHardwareNotRecorded`).
+/// Seal the identity the campaign ended on, once, when it has a baseline to be compared with: a
+/// report read later is then about the run, not about whatever the host has since become.
+pub fn record_final(
+    roots: &Roots,
+    study_dir: &File,
+    uid: u32,
+    campaign: &str,
+) -> anyhow::Result<()> {
+    let before = super::report_store::baseline_name("host-hardware", campaign)?;
+    let file = super::report_store::baseline_name("host-hardware-final", campaign)?;
+    if read_private(study_dir, &before, uid).is_err() || read_private(study_dir, &file, uid).is_ok()
+    {
+        return Ok(());
+    }
+    let hardware = capture(roots).map_err(|reason| anyhow::anyhow!(reason))?;
+    write_new(study_dir, &file, &serde_json::to_vec_pretty(&hardware)?)
+}
+
+/// The recorded baseline against the hardware the campaign ended on, or against the hardware now
+/// while it has not ended; or why not (`HostHardwareNotRecorded`).
 pub fn status(
     roots: &Roots,
     study_dir: &File,
@@ -196,7 +215,23 @@ pub fn status(
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .ok_or("HostHardwareNotRecorded")?;
-    compare(&before, &capture(roots)?)
+    let end = super::report_store::baseline_name("host-hardware-final", campaign)
+        .map_err(|_| "CampaignIdentityInvalid")?;
+    match read_private(study_dir, &end, uid) {
+        Ok(bytes) => compare(
+            &before,
+            &serde_json::from_slice::<Hardware>(&bytes).map_err(|_| "HostHardwareNotRecorded")?,
+        ),
+        // Only a record that is not there stands for "not ended"; a damaged one proves nothing.
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            compare(&before, &capture(roots)?)
+        }
+        Err(_) => Err("HostHardwareNotRecorded"),
+    }
 }
 
 #[cfg(test)]

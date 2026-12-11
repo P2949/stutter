@@ -204,3 +204,19 @@ fn a_gpu_whose_identity_cannot_be_read_is_recorded_not_omitted() {
     assert_eq!(hardware.gpus[0].vendor, "unknown");
     assert_eq!(hardware.gpus[0].driver, "amdgpu");
 }
+
+#[test]
+fn a_finished_campaign_is_judged_by_the_hardware_it_ended_on() {
+    let f = fake();
+    let study = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(study.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let dir = File::open(study.path()).unwrap();
+    let uid = crate::syscall::geteuid();
+    let campaign = "c".repeat(64);
+    record_baseline(&f.roots, &dir, uid, &campaign).unwrap();
+    record_final(&f.roots, &dir, uid, &campaign).unwrap();
+    // A later kernel says nothing about the finished run.
+    write(&f.roots.proc.join("sys/kernel/osrelease"), "6.19.0\n");
+    record_final(&f.roots, &dir, uid, &campaign).unwrap();
+    assert_eq!(status(&f.roots, &dir, uid, &campaign), Ok(()));
+}
