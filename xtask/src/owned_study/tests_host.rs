@@ -102,9 +102,9 @@ fn a_process_that_disappears_or_is_reused_mid_read_is_skipped() {
         .expect("a pid directory with nothing in it: exited between listing and reading");
     add(&root, 51, "cargo", "cargo build");
     assert_eq!(inspect(&root, 1), HostState::Safe);
-    // A garbled stat has no start time to compare: treated as a vanished process, not as a game.
+    // A garbled stat identifies no process, so it is not shown to be gone.
     fs::write(root.join("51/stat"), "garbage").expect("stat");
-    assert_eq!(inspect(&root, 1), HostState::Safe);
+    assert!(matches!(inspect(&root, 1), HostState::Incomplete(_)));
 }
 
 #[test]

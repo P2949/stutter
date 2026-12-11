@@ -348,6 +348,10 @@ struct Prepared {
 /// Everything a capture needs: the verified study, the authorized runner and a host built from
 /// the frozen facts. Blocks (and exits) with the shared exit codes when a resource is missing.
 fn prepare(root: &Path, explicit: Option<PathBuf>) -> anyhow::Result<Prepared> {
+    // The captures run stressors, so nothing starts beside a game.
+    if let Err(reason) = crate::owned_study::host::require_idle_host() {
+        blocked(EXIT_BLOCKED_RESOURCE, &format!("{reason:#}"));
+    }
     let (study, mut header, config) = open(root, explicit)?;
     let bytes = fs::read(study.0.join("config.toml"))?;
     ensure!(

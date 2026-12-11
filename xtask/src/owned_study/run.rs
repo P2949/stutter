@@ -142,6 +142,36 @@ fn stop_reason(state: &HostState) -> Option<String> {
     }
 }
 
+/// Runs the compile while looking at the host every two seconds: a game that starts stops both
+/// the compile and the pressure beside it.
+fn run_watched(
+    command: Command,
+    mut policy: ExecutionPolicy,
+    host: &dyn Fn() -> HostState,
+    pressure: &AtomicBool,
+) -> (anyhow::Result<supervisor::Supervised>, Option<String>) {
+    let abort = Arc::new(AtomicBool::new(false));
+    policy.cancel = Some(abort.clone());
+    let compile = thread::spawn(move || supervisor::run(command, &policy));
+    let (mut stopped, mut ticks) = (None, 0u32);
+    while !compile.is_finished() {
+        ticks += 1;
+        if stopped.is_none()
+            && ticks.is_multiple_of(20)
+            && let Some(why) = stop_reason(&host())
+        {
+            abort.store(true, Ordering::SeqCst);
+            pressure.store(true, Ordering::SeqCst);
+            stopped = Some(why);
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    let compiled = compile
+        .join()
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("the compile thread panicked")));
+    (compiled, stopped)
+}
+
 pub struct RealRunner<'a> {
     pub manifest: &'a Manifest,
     pub identity_path: &'a Path,
@@ -219,9 +249,12 @@ impl SlotRunner for RealRunner<'_> {
             .diagnostics
             .then(diagnostics::psi_cpu_some_total_us)
             .flatten();
-        let compiled = match &setup_stop {
-            None => Some(supervisor::run(compile_command, &policy)),
-            Some(_) => None,
+        let (compiled, stopped_during) = match &setup_stop {
+            None => {
+                let (compiled, why) = run_watched(compile_command, policy, self.host, &cancel);
+                (Some(compiled), why)
+            }
+            Some(_) => (None, None),
         };
         let psi_after = manifest
             .diagnostics
@@ -235,7 +268,7 @@ impl SlotRunner for RealRunner<'_> {
             return Ok(Err(format!("stopped before the compile: {why}")));
         }
         let compiled = compiled.context("the compile did not start")??;
-        if let Some(why) = stop_reason(&(self.host)()) {
+        if let Some(why) = stopped_during.or_else(|| stop_reason(&(self.host)())) {
             return Ok(Err(format!("the host became unsafe during the arm: {why}")));
         }
         if !matches!(compiled.outcome, Outcome::Exited(status) if status.success()) {

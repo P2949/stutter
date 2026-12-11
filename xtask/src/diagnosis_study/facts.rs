@@ -3,6 +3,8 @@
 //! number of I/Os that makes the fixed-work target last long enough to be measured.
 use std::{fs, path::Path, time::Duration};
 
+use anyhow::Context;
+
 use super::store::Frozen;
 use crate::validation_campaign::{
     host_factory::{flow_plan, msi_irq_names, probe_irq, read_interrupts},
@@ -54,13 +56,14 @@ pub fn choose_traffic_cpus(allowed: &[u32], excluded: &[u32], want: usize) -> Ve
         .collect()
 }
 
-fn siblings_of(cpu: u32) -> Vec<u32> {
-    fs::read_to_string(format!(
-        "/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list"
-    ))
-    .ok()
-    .and_then(|list| parse_cpu_list(&list))
-    .unwrap_or_else(|| vec![cpu])
+/// The CPUs sharing a core with `cpu`, itself included. Unreadable is an error: a CPU assumed
+/// to have no sibling would share a core with the load that is meant to stay away from it.
+pub fn smt_siblings(cpu: u32) -> anyhow::Result<Vec<u32>> {
+    let path = format!("/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list");
+    let list = fs::read_to_string(&path).with_context(|| format!("read {path}"))?;
+    parse_cpu_list(&list)
+        .filter(|cpus| cpus.contains(&cpu))
+        .with_context(|| format!("{path} does not list CPU {cpu}"))
 }
 
 /// Fixed-work size from an unloaded I/O rate, so the control run lasts about 20 s.
@@ -182,7 +185,7 @@ pub fn freeze_missing(frozen: &mut Frozen, scratch: &Path) -> Result<(), String>
         let allowed = allowed_cpus().ok_or("the permitted CPU list is unreadable")?;
         let mut excluded = Vec::new();
         for cpu in [frozen.study_cpu, frozen.irq_cpu].into_iter().flatten() {
-            excluded.extend(siblings_of(cpu));
+            excluded.extend(smt_siblings(cpu).map_err(|error| format!("{error:#}"))?);
         }
         frozen.traffic_cpus = choose_traffic_cpus(&allowed, &excluded, 3);
         if frozen.traffic_cpus.is_empty() {

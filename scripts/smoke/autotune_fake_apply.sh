@@ -23,7 +23,13 @@ ITERATION=0
 run_test() {
     local test_name="$1"
     echo "== iteration=${ITERATION} test=${test_name} ==" | tee -a "${LOG_FILE}"
-    cargo test -p stutter "${test_name}" -- --nocapture 2>&1 | tee -a "${LOG_FILE}"
+    local output="${OUT_DIR}/last-test.log"
+    cargo test -p stutter "${test_name}" -- --nocapture 2>&1 | tee "${output}" | tee -a "${LOG_FILE}"
+    # A filter that matches nothing also exits 0, so a test must be seen to pass.
+    if ! grep -Eq '^test result: ok\. [1-9][0-9]* passed' "${output}"; then
+        echo "no test passed for ${test_name}" >&2
+        exit 1
+    fi
 }
 
 while (( SECONDS < DEADLINE )); do
@@ -39,9 +45,6 @@ while (( SECONDS < DEADLINE )); do
     run_test journal_clean_state_does_nothing
     run_test rollback_failure_enters_faulted
 done
-
-grep -F "fake_action_slow_apply_still_verifies_and_returns_rollback_token" "${LOG_FILE}" >/dev/null
-grep -F "rollback_failure_enters_faulted" "${LOG_FILE}" >/dev/null
 
 echo "autotune fake apply smoke passed"
 echo "iterations=${ITERATION}"

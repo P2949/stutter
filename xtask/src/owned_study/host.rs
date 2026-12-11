@@ -59,7 +59,14 @@ fn inspect_process(dir: &Path) -> io::Result<Seen> {
                 String::from_utf8_lossy(&before),
                 String::from_utf8_lossy(&after),
             );
-            if start_ticks(&a).is_none() || start_ticks(&a) != start_ticks(&b) {
+            // A stat that cannot be parsed identifies nothing: that is not the same as gone.
+            let (Some(a), Some(b)) = (start_ticks(&a), start_ticks(&b)) else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unreadable stat",
+                ));
+            };
+            if a != b {
                 return Ok(Seen::Vanished);
             }
         }

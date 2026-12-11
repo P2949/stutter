@@ -90,23 +90,6 @@ fn pick_cpus() -> anyhow::Result<(u32, u32)> {
             None => cpus.push(part.parse()?),
         }
     }
-    let siblings = |cpu: u32| -> Vec<u32> {
-        fs::read_to_string(format!(
-            "/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list"
-        ))
-        .map(|text| {
-            text.trim()
-                .split(',')
-                .flat_map(|part| match part.split_once('-') {
-                    Some((low, high)) => {
-                        (low.parse().unwrap_or(0)..=high.parse().unwrap_or(0)).collect::<Vec<_>>()
-                    }
-                    None => vec![part.parse().unwrap_or(u32::MAX)],
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-    };
     // Skip CPU 0 when possible: it commonly takes interrupts and housekeeping.
     let preferred: Vec<u32> = cpus.iter().copied().filter(|cpu| *cpu != 0).collect();
     let pool = if preferred.len() >= 2 {
@@ -115,10 +98,11 @@ fn pick_cpus() -> anyhow::Result<(u32, u32)> {
         cpus
     };
     let first = *pool.first().context("no CPU available")?;
+    let beside_first = crate::diagnosis_study::facts::smt_siblings(first)?;
     let second = pool
         .iter()
         .copied()
-        .find(|cpu| *cpu != first && !siblings(first).contains(cpu))
+        .find(|cpu| *cpu != first && !beside_first.contains(cpu))
         .context("the allowed CPU set has no second core")?;
     Ok((first, second))
 }
