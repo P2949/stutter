@@ -1,6 +1,7 @@
 //! Report regression tests split out of `report::mod` to keep production module size bounded.
 
 mod foreground_focus;
+mod pressure_windows;
 mod quality_pressure;
 mod rendering_frame;
 

@@ -51,6 +51,7 @@ fn runtime_preserves_selected_focus_membership_and_configured_root_precedence() 
                 elapsed_ms: 1_000,
                 task: pid,
                 process_pid: Some(pid),
+                process_start_ticks: Some(100),
                 class: TaskClass::Game,
                 samples: 1_000,
                 max_ns: 1_000_000,

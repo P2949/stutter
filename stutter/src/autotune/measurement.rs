@@ -310,21 +310,11 @@ mod tests {
             spikiest_cpu_spikes: 0,
             major_faults: 0,
             minor_faults: 0,
-            cpu_psi_some: 0.0,
-            mem_psi_some: 0.0,
-            mem_psi_full: 0.0,
-            mem_psi_delta_us: 0,
-            mem_psi_spike: false,
             psi_read: true,
             cpu_psi_read: true,
             io_psi_read: true,
-            swapped_pages: None,
-            io_psi_some: 0.0,
-            io_psi_full: 0.0,
             percentile_scope: "all".to_owned(),
-            histogram: Vec::new(),
-            drop_counters: DropCountersSnapshot::default(),
-            cpu_perf: None,
+            ..IntervalRecord::default()
         }
     }
 
