@@ -42,9 +42,10 @@ BDEPEND="
 	llvm-core/llvm
 "
 
+# The eBPF object needs the nightly toolchain pinned in rust-toolchain.toml. No
+# stable compiler is coerced into acting as one: the build fails without it.
 src_compile() {
-	export RUSTC_BOOTSTRAP=1
-	RUSTUP_TOOLCHAIN=nightly-2026-06-06 cargo_src_compile -p stutter
+	cargo_src_compile --locked -p stutter
 }
 
 src_unpack() {

@@ -15,22 +15,37 @@ makedepends=('git' 'rustup' 'clang' 'llvm')
 optdepends=('systemd: service units')
 provides=('stutter')
 conflicts=('stutter')
-source=('git+https://github.com/P2949/stutter.git')
+# The exact reviewed source; update it together with pkgver.
+_commit=1bcc02507eaed80dce20b0ecced4cd3b0680d01f
+source=("git+https://github.com/P2949/stutter.git#commit=$_commit")
+# makepkg cannot checksum a git checkout; the commit above identifies the content.
 sha256sums=('SKIP')
 
 pkgver() {
 	cd "$srcdir/stutter"
-	git describe --tags --long 2>/dev/null | sed 's/^v//;s/-/./g' || git rev-parse --short HEAD
+	local described
+	if described=$(git describe --tags --long 2>/dev/null); then
+		printf '%s\n' "$described" | sed 's/^v//;s/-/./g'
+	else
+		printf '0.2.0.r%s.g%s\n' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+	fi
 }
 
 build() {
 	cd "$srcdir/stutter"
-	RUSTUP_TOOLCHAIN=nightly-2026-06-06 cargo build --release -p stutter
+	RUSTUP_TOOLCHAIN=nightly-2026-06-06 cargo build --release --locked -p stutter
 }
 
 package() {
 	cd "$srcdir/stutter"
 	install -Dm0755 target/release/stutter "$pkgdir/usr/bin/stutter"
+	# The object the binary embeds, shipped beside it as in the release tarball.
+	local objects=(target/release/build/stutter-*/out/stutter)
+	if [[ ${#objects[@]} -ne 1 || ! -f ${objects[0]} ]]; then
+		error "expected exactly one built eBPF object; clean the build directory"
+		return 1
+	fi
+	install -Dm0644 "${objects[0]}" "$pkgdir/usr/lib/stutter/stutter.bpf.o"
 	install -Dm0644 packaging/systemd/stutter-agent.service "$pkgdir/usr/lib/systemd/system/stutter-agent.service"
 	install -Dm0644 packaging/systemd/stutter-autotune-observe.service "$pkgdir/usr/lib/systemd/system/stutter-autotune-observe.service"
 	install -Dm0644 packaging/systemd/stutter-autotune-low-risk.service "$pkgdir/usr/lib/systemd/system/stutter-autotune-low-risk.service"

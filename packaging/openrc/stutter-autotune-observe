@@ -29,6 +29,24 @@ start_pre() {
 		eerror "set only one of stutter_watch_process or stutter_tree_pid"
 		return 64
 	fi
+	# These values are joined into one command line, so each must be a single plain word.
+	local value
+	for value in "${stutter_preset}" "${stutter_focus_source}" "${stutter_watch_process:-x}"; do
+		case "${value}" in
+			*[!A-Za-z0-9._+-]*|-*)
+				eerror "unsupported characters in a service setting: ${value}"
+				return 64
+				;;
+		esac
+	done
+	for value in "${stutter_summary_ms}" "${stutter_tree_pid:-1}"; do
+		case "${value}" in
+			''|*[!0-9]*)
+				eerror "expected a number in a service setting: ${value}"
+				return 64
+				;;
+		esac
+	done
 	checkpath --directory --mode 0755 "${stutter_home}"
 	checkpath --directory --mode 0755 /run
 }
