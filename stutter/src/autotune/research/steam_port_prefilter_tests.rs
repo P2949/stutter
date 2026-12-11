@@ -318,7 +318,8 @@ fn a_restarted_port_over_the_same_state_stays_stopped_until_that_incident_is_ack
     )
     .unwrap();
     std::fs::set_permissions(&ack, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
-    assert!(!restarted.health_blocked());
+    // The guard alone: the port's whole health answer also reads this host's live pressure and thermals.
+    assert!(!restarted.gpu.as_ref().is_some_and(|guard| guard.blocked()));
 }
 
 #[test]

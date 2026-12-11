@@ -399,6 +399,10 @@ pub fn row(
         unmapped: unmapped.into_iter().collect(),
         untreated_reported: named(&causes_of(untreated)),
         basis,
+        gate: format!(
+            "evaluations={} authorized_offers={} lost={} events_truncated={}",
+            window.evaluations, window.candidates, window.lost_events, window.truncated
+        ),
     })
 }
 
