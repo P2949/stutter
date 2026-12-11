@@ -104,3 +104,20 @@ async fn autotune_start_requires_target_selector() {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert!(state.active_autotune.lock().await.is_none());
 }
+
+#[tokio::test]
+async fn autotune_start_refuses_caller_selected_files() {
+    let state = Arc::new(test_agent_state("127.0.0.1:0".parse().unwrap(), None));
+    for field in ["config", "profiles", "decision_log", "mangohud_log"] {
+        let request: AutotuneStartRequest = serde_json::from_value(serde_json::json!({
+            "mode": "observe", "auto_focus": true, field: "/etc/passwd",
+        }))
+        .unwrap();
+        let response =
+            autotune_start_handler(State(state.clone()), HeaderMap::new(), Json(request))
+                .await
+                .into_response();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{field}");
+        assert!(state.active_autotune.lock().await.is_none());
+    }
+}

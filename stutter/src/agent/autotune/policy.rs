@@ -126,6 +126,23 @@ pub(crate) fn validate_autotune_start_limits(
         anyhow::bail!("remote autotune system-wide apply is disabled by default");
     }
 
+    // The agent reads and writes files as itself, so a remote caller never names one.
+    let named_paths = [
+        ("config", request.config.is_some()),
+        ("profiles", request.profiles.is_some()),
+        ("decision_log", request.decision_log.is_some()),
+        ("mangohud_log", request.mangohud_log.is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(field, present)| present.then_some(field))
+    .collect::<Vec<_>>();
+    if !named_paths.is_empty() {
+        anyhow::bail!(
+            "remote autotune does not accept caller-selected files: {}",
+            named_paths.join(", ")
+        );
+    }
+
     let requested_target_count =
         usize::from(request.watch_process.is_some()) + usize::from(request.tree_pid.is_some());
 
