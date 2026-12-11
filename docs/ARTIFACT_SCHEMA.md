@@ -322,8 +322,15 @@ Consistency rules:
 
 - The number of records should match `session.json` field
   `interval_record_count`.
-- `percentile_scope` describes whether percentile values are exact,
-  histogram-estimated, or based on capped samples.
+- `percentile_scope` is `exact` while every sample was stored, and `histogram`
+  once the raw sample store was full. A `histogram` p95/p99 is the upper bound
+  of its bucket (the observed maximum for the open last bucket), so it can read
+  higher than the exact value. Counts, maximum, tail thresholds and the
+  histogram itself include every sample either way, and the controller's
+  objectives are computed from those, not from the truncated raw store.
+- A latency sample covers a wakeup up to the switch-in that follows it. Time a
+  task spends runnable after being preempted, without a new wakeup, is not
+  measured, so these values are not total run-queue wait.
 
 ### `spike_events.json`
 
