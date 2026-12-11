@@ -66,9 +66,17 @@ fn hidden_candidate(proc_root: &Path, pid: u32, uid: u32, study_compat_data: &Pa
             == Some(uid)
     });
     let wanted = study_compat_data.as_os_str().as_encoded_bytes();
-    ours && std::fs::read(dir.join("cmdline")).is_ok_and(|line| {
-        !wanted.is_empty() && line.windows(wanted.len()).any(|part| part == wanted)
-    })
+    // An argument that is the study path or lies under it, alone or as the value of an option.
+    let under = |argument: &[u8]| {
+        argument
+            .strip_prefix(wanted)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(b"/"))
+    };
+    ours && !wanted.is_empty()
+        && std::fs::read(dir.join("cmdline")).is_ok_and(|line| {
+            line.split(|&byte| byte == 0)
+                .any(|argument| under(argument) || argument.split(|&byte| byte == b'=').any(under))
+        })
 }
 
 enum Environ {
@@ -368,6 +376,8 @@ mod hidden_process_tests {
         for (pid, uid, line) in [
             ("100", user, "wine\0/studies/prefix-a/pfx/game.exe\0"),
             ("101", user, "editor\0/elsewhere\0"),
+            // A name that merely begins like the study path is another directory.
+            ("103", user, "editor\0/studies/prefix-abc/notes\0"),
             ("102", user + 1, "wine\0/studies/prefix-a/pfx/game.exe\0"),
         ] {
             let dir = proc.path().join(pid);
