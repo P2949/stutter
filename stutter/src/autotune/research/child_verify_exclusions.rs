@@ -25,7 +25,7 @@ pub(super) fn unsupported_exclusions(
         &super::child_study::plan(parent)?,
         &dispositions,
         &super::child_ledger::read_attempts(campaign, uid, parent)?,
-        parent.max_attempts,
+        scientific_attempts(parent)?,
         u32::try_from(parent.tools.len())?,
     ));
     let excluded: Vec<_> = dispositions
@@ -95,6 +95,12 @@ fn owed_controls(studies: &[Disposition]) -> Vec<String> {
         .collect()
 }
 
+/// The attempts the scientific runner starts with: the intent's allowance less what the dedicated fault and
+/// cancellation obligations reserve, exactly as the production funnel initializes it.
+fn scientific_attempts(parent: &ResearchIntentV1) -> anyhow::Result<u32> {
+    Ok(super::fault_matrix::ObligationPlanV1::for_intent(parent)?.scientific_attempt_limit(parent))
+}
+
 /// Studies recorded as deferred for budget although the attempts left when their turn came covered the most they could
 /// ever need. Decisions are recorded in plan order, so what was left is what the earlier studies had not used.
 fn affordable_deferrals(
@@ -134,6 +140,38 @@ mod tests {
         BTreeMap, ChildStudy, Disposition, Stage, StudyResult, affordable_deferrals, owed_controls,
     };
     use crate::autotune::research::{ResearchAction, child_study::Profile};
+
+    #[test]
+    fn the_attempts_left_for_a_deferral_exclude_what_the_dedicated_obligations_reserve() {
+        let mut intent = crate::autotune::research::tests::intent();
+        // A long unit with a scene gives the dedicated slots something to reserve.
+        intent.max_attempts = 200;
+        intent.max_evidence_bytes = 256 * 1024 * 1024;
+        intent.max_active_seconds = 28_000;
+        intent.deadline_unix_seconds = intent.issued_unix_seconds + 40_000;
+        intent.long_attempt_seconds = Some(1_800);
+        intent.long_work_unit = Some(crate::autotune::research::long_session::LongWorkUnit {
+            id: "fixture".into(),
+            duration_seconds: 1_200,
+            definition_sha256: "1".repeat(64),
+            route_sha256: "2".repeat(64),
+            script_sha256: "3".repeat(64),
+            helper_sha256: None,
+            destination_sha256: None,
+            scene: Some(crate::autotune::research::scene_witness::SceneContract {
+                provider: "fixture".into(),
+                scene_sha256: "4".repeat(64),
+                route_markers: vec!["start".into()],
+                load_deadline_seconds: 60,
+                max_silence_seconds: 5,
+            }),
+        });
+        let plan =
+            crate::autotune::research::fault_matrix::ObligationPlanV1::for_intent(&intent).unwrap();
+        let allowance = super::scientific_attempts(&intent).unwrap();
+        assert_eq!(allowance, intent.max_attempts - plan.reserved_attempts);
+        assert!(plan.reserved_attempts > 0 && allowance < intent.max_attempts);
+    }
 
     #[test]
     fn a_study_the_remaining_attempts_covered_was_not_deferred_for_budget() {

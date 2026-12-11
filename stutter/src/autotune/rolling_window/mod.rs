@@ -290,7 +290,10 @@ impl RollingWindow {
         self.prune_to(elapsed_ms);
     }
 
+    /// Drop what is older than the window ending at `now_elapsed_ms`. The window never moves back: it ends at the newest
+    /// observation held, so a late arrival is dropped with the rest of what that window has passed.
     pub fn prune_to(&mut self, now_elapsed_ms: u64) {
+        let now_elapsed_ms = now_elapsed_ms.max(self.latest_elapsed_ms().unwrap_or(0));
         let start_ms = self.window_start_ms_for(now_elapsed_ms);
 
         drain_front_before_elapsed(&mut self.intervals, start_ms, |record| record.elapsed_ms);

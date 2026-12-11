@@ -136,11 +136,13 @@ impl ServiceTargets {
                     state.nice_records.is_empty() && state.ionice_records.is_empty(),
                     "bounded_service_unexpected_profile_actions"
                 );
+                nonempty(state.affinity_records.len())?;
                 for record in state.affinity_records {
                     self.task(Path::new("/proc"), record.tid.as_u32())?;
                 }
             }
             RollbackToken::CgroupRestore { records, .. } => {
+                nonempty(records.len())?;
                 for record in records {
                     // Automatic recovery restores only what Stutter demonstrably still owns, so a
                     // token that cannot name the placement it applied is refused up front.
@@ -276,6 +278,12 @@ mod tests {
     }
 }
 
+/// A task-scoped transaction that names no task would be committed, and later reported applied, for nothing.
+fn nonempty(tasks: usize) -> anyhow::Result<()> {
+    ensure!(tasks > 0, "bounded_service_prepared_population_empty");
+    Ok(())
+}
+
 /// A task that vanished is process-tree churn, not a fault: nothing has been mutated for it, so
 /// the candidate is stale and is abandoned. A live task that cannot be read is a real error.
 fn read_task_file(root: &Path, name: &str, tid: u32) -> anyhow::Result<String> {
@@ -296,6 +304,12 @@ fn read_task_file(root: &Path, name: &str, tid: u32) -> anyhow::Result<String> {
 #[cfg(test)]
 mod churn_tests {
     use super::*;
+
+    #[test]
+    fn a_prepared_transaction_that_names_no_task_is_refused() {
+        assert!(nonempty(0).is_err());
+        assert!(nonempty(1).is_ok());
+    }
 
     #[test]
     fn a_vanished_task_is_a_stale_target_and_a_foreign_one_is_still_denied() {

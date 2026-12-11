@@ -19,6 +19,30 @@ fn push_frames_accepts_out_of_order_arrival_before_front_pop_pruning() {
 }
 
 #[test]
+fn an_observation_older_than_the_window_that_has_passed_is_not_kept() {
+    let mut window = RollingWindow::new(Duration::from_secs(10));
+    window.push_frame(frame(20_000, 16.0));
+    // 9 s behind the newest is still inside its window; 15 s behind is not, on any stream.
+    window.push_frame(frame(11_000, 16.0));
+    window.push_frame(frame(5_000, 16.0));
+    window.push_interval(interval(4_000, 10));
+    window.push_diagnosis(diagnosis(3_000, StutterCause::Unknown));
+    window.push_irq_event(irq_event(2_000, 1_000_000));
+
+    assert_eq!(
+        window
+            .frames
+            .iter()
+            .map(|f| f.elapsed_ms)
+            .collect::<Vec<_>>(),
+        vec![11_000, 20_000]
+    );
+    assert!(window.intervals.is_empty());
+    assert!(window.diagnoses.is_empty());
+    assert!(window.irq_events.is_empty());
+}
+
+#[test]
 fn push_diagnoses_accepts_out_of_order_arrival_before_front_pop_pruning() {
     let mut window = RollingWindow::new(Duration::from_secs(10));
     window.push_diagnosis(diagnosis(20_000, StutterCause::Unknown));
