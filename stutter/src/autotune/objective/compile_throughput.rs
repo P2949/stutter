@@ -104,6 +104,20 @@ pub(super) fn compare(
                 .to_owned(),
         };
     }
+    // The memory-pressure guardrail is required: a window that observed none cannot show the change did no harm there.
+    if [input.baseline_signals, input.candidate_signals]
+        .iter()
+        .any(|signals| {
+            signals.memory_pressure_some_avg10_percent.is_none()
+                || signals.signal_quality.memory_pressure.is_missing()
+        })
+    {
+        return ExperimentResult::Inconclusive {
+            reason:
+                "memory pressure guardrail not observed in both windows of the compile comparison"
+                    .to_owned(),
+        };
+    }
     if [input.baseline_signals, input.candidate_signals]
         .iter()
         .any(|signals| {

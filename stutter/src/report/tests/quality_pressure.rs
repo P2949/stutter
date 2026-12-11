@@ -694,3 +694,14 @@ fn a_measured_zero_pressure_is_told_from_a_channel_never_read() {
     assert_eq!(none.max_mem_some, None);
     assert_eq!(none.windows[0].mem_some, None);
 }
+
+#[test]
+fn a_correlation_window_reaches_back_to_elapsed_zero() {
+    let session = minimal_session_for_report_test();
+    let frame = FrameEvent {
+        elapsed_ms: 0,
+        frametime_ms: 40.0,
+    };
+    let windows = analysis::compute_correlation_windows(&session, &[], &[frame], 5_000_000);
+    assert_eq!(windows.windows_ms, vec![(0, 2_000)]);
+}

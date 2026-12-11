@@ -261,8 +261,6 @@ pub(crate) fn compute_correlation_windows(
     cluster_window_ns: u64,
 ) -> session_io::CorrelationWindows {
     let mut windows = session_io::CorrelationWindows::default();
-    let padding_ms = (cluster_window_ns / 1_000_000).max(1);
-
     for cluster in clusters {
         let min_ns = cluster.min_switch_ns.saturating_sub(cluster_window_ns);
         let max_ns = cluster.max_switch_ns.saturating_add(cluster_window_ns);
@@ -270,10 +268,9 @@ pub(crate) fn compute_correlation_windows(
 
         if let Some((min_e, max_e)) = cluster_elapsed_range(cluster) {
             // Padding for SCX (2000ms), CPU freq (50ms), GPU (50ms), intervals (1000ms)
-            windows.windows_ms.push((
-                min_e.saturating_sub(2000).max(padding_ms),
-                max_e.saturating_add(2000).max(padding_ms),
-            ));
+            windows
+                .windows_ms
+                .push((min_e.saturating_sub(2000), max_e.saturating_add(2000)));
         }
     }
 
@@ -286,8 +283,8 @@ pub(crate) fn compute_correlation_windows(
             ));
         }
         windows.windows_ms.push((
-            frame.elapsed_ms.saturating_sub(2000).max(padding_ms),
-            frame.elapsed_ms.saturating_add(2000).max(padding_ms),
+            frame.elapsed_ms.saturating_sub(2000),
+            frame.elapsed_ms.saturating_add(2000),
         ));
     }
 

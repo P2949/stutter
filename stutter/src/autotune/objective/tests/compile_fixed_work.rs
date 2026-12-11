@@ -12,7 +12,38 @@ pub(super) fn fixed_work(score: &WindowScore, duration_ns: u64, id: &str) -> Obj
         ..ObjectiveSignals::from_window_score(score)
     };
     signals.signal_quality.compile_throughput = ObjectiveSignalQuality::Direct;
+    // The memory-pressure guardrail is observed in every window of a complete comparison.
+    signals.memory_pressure_some_avg10_percent = Some(1.0);
+    signals.signal_quality.memory_pressure = ObjectiveSignalQuality::Direct;
     signals
+}
+
+#[test]
+fn a_compile_comparison_without_the_memory_pressure_guardrail_in_both_windows_is_inconclusive() {
+    let baseline = score(1_000, 12.0, 1);
+    let candidate = score(1_200, 12.0, 1);
+    for unobserved in ["baseline", "candidate"] {
+        let mut base = fixed_work(&baseline, 31_400_000_000, "baseline");
+        let mut cand = fixed_work(&candidate, 28_000_000_000, "candidate");
+        let missing = if unobserved == "baseline" {
+            &mut base
+        } else {
+            &mut cand
+        };
+        missing.memory_pressure_some_avg10_percent = None;
+        missing.signal_quality.memory_pressure = ObjectiveSignalQuality::Missing;
+        let result = compare(
+            ObjectiveKind::CompileThroughputWithForegroundProtection,
+            &baseline,
+            &candidate,
+            &base,
+            &cand,
+        );
+        assert!(
+            matches!(result, ExperimentResult::Inconclusive { .. }),
+            "{unobserved}: {result:?}"
+        );
+    }
 }
 
 #[test]
