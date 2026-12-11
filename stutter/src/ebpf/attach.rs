@@ -277,14 +277,28 @@ pub(crate) fn attach_software_perf_event(
 
     program.load()?;
 
+    // Transactional: a partial per-CPU attachment would silently report
+    // incomplete fault coverage as complete, so any failure detaches every
+    // link made so far and the probe is reported as not attached.
+    let mut attached = Vec::new();
     for cpu in online_cpus().map_err(|e| anyhow::anyhow!("{}: {}", e.0, e.1))? {
         let sw_event = probe.software_event();
-        program.attach(
+        match program.attach(
             aya::programs::perf_event::PerfEventConfig::Software(sw_event),
             aya::programs::perf_event::PerfEventScope::AllProcessesOneCpu { cpu },
             aya::programs::perf_event::SamplePolicy::Period(1),
             true, // inherit
-        )?;
+        ) {
+            Ok(link) => attached.push(link),
+            Err(e) => {
+                for link in attached {
+                    let _ = program.detach(link);
+                }
+                return Err(anyhow::anyhow!(
+                    "fault perf attach failed on cpu {cpu}; partial coverage rolled back: {e}"
+                ));
+            }
+        }
     }
 
     Ok(())
