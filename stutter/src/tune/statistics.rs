@@ -2,7 +2,9 @@ use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_BOOTSTRAP_ITERATIONS: usize = 2_000;
 pub const DEFAULT_CONFIDENCE_LEVEL: f64 = 0.95;
-pub const MIN_FORMAL_SAMPLES_PER_SIDE: usize = 3;
+/// Below four runs a side no two-sided comparison can reach 5% significance: with three a side the
+/// most extreme of the 20 possible assignments still has probability 2/20.
+pub const MIN_FORMAL_SAMPLES_PER_SIDE: usize = 4;
 pub const RECOMMENDED_FORMAL_SAMPLES_PER_SIDE: usize = 5;
 pub const HIGH_NOISE_RATIO: f64 = 0.25;
 

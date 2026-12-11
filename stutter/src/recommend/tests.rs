@@ -298,6 +298,7 @@ fn write_tune(dir: &Path, confidence: RankingConfidence, best_score: u64) {
             candidate_with_iteration("best", 1, best_score),
             candidate_with_iteration("best", 2, best_score),
             candidate_with_iteration("best", 3, best_score),
+            candidate_with_iteration("best", 4, best_score),
         ],
     );
 }
@@ -317,7 +318,7 @@ fn write_tune_with_candidates(
         workload_label: None,
         route_label: None,
         profiles_path: PathBuf::from("profiles.toml"),
-        runs: 3,
+        runs: 4,
         epoch_seconds: 60,
         warmup_seconds: 10,
         restore_policy: "restore-after-each".to_owned(),
@@ -334,8 +335,8 @@ fn write_tune_with_candidates(
             profiles: vec!["best".to_owned(), "other".to_owned()],
         }],
         profile_stats: vec![
-            stat("best", best_score, 3),
-            stat("other", best_score + 100, 3),
+            stat("best", best_score, 4),
+            stat("other", best_score + 100, 4),
         ],
         ranking_confidence: confidence,
         ranking_notes: Vec::new(),
@@ -477,8 +478,23 @@ fn best_worse_than_baseline_gives_no_recommendation() {
 }
 
 #[test]
+fn three_runs_a_side_are_too_few_for_a_recommendation() {
+    let baselines = write_repeated_baselines("three-a-side-baseline", &[2, 2, 2]);
+    let tune = temp_dir("three-a-side-tune");
+    write_tune(&tune, RankingConfidence::High, 100);
+
+    let rec = build_baseline_tune_recommendation_for_baselines(&baselines, &tune).unwrap();
+
+    assert_eq!(rec.verdict, TuneRecommendationVerdict::NeedsRetest);
+    for baseline in baselines {
+        fs::remove_dir_all(baseline).ok();
+    }
+    fs::remove_dir_all(tune).ok();
+}
+
+#[test]
 fn best_more_than_five_percent_better_gives_recommended_with_repeated_baselines() {
-    let baselines = write_repeated_baselines("better-baseline", &[2, 2, 2]);
+    let baselines = write_repeated_baselines("better-baseline", &[2, 2, 2, 2]);
     let tune = temp_dir("better-tune");
     write_tune(&tune, RankingConfidence::High, 100);
 
@@ -486,7 +502,7 @@ fn best_more_than_five_percent_better_gives_recommended_with_repeated_baselines(
 
     assert_eq!(rec.verdict, TuneRecommendationVerdict::Recommended);
     assert_eq!(rec.score_delta_abs, Some(100));
-    assert_eq!(rec.baseline_valid_runs, 3);
+    assert_eq!(rec.baseline_valid_runs, 4);
     assert!(
         rec.formal_metrics
             .iter()

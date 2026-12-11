@@ -9,7 +9,7 @@ use crate::tune::{
 fn stat(profile: &str, median: u64) -> TuneProfileStats {
     TuneProfileStats {
         profile: profile.to_owned(),
-        valid_runs: 3,
+        valid_runs: 4,
         invalid_runs: 0,
         median_diagnostic_raw_score_total: median,
         iqr_diagnostic_raw_score_total: 0,
@@ -102,6 +102,19 @@ const EXPECTED_FORMAL_METRICS: &[&str] = &[
 
 mod self_comparison;
 
+/// Repeats each profile's third run as a fourth, the smallest sample a verdict may rest on.
+fn four_runs(mut candidates: Vec<TuneCandidateSummary>) -> Vec<TuneCandidateSummary> {
+    let fourth = candidates
+        .iter()
+        .filter(|candidate| candidate.iteration == 3);
+    let fourth: Vec<_> = fourth.cloned().collect();
+    candidates.extend(fourth.into_iter().map(|mut candidate| {
+        candidate.iteration = 4;
+        candidate
+    }));
+    candidates
+}
+
 fn summary(confidence: RankingConfidence) -> TuneSummary {
     TuneSummary {
         schema_version: 1,
@@ -111,7 +124,7 @@ fn summary(confidence: RankingConfidence) -> TuneSummary {
         workload_label: None,
         route_label: None,
         profiles_path: PathBuf::from("profiles.toml"),
-        runs: 3,
+        runs: 4,
         epoch_seconds: 120,
         warmup_seconds: 30,
         restore_policy: "restore-after-each".to_owned(),
@@ -131,7 +144,7 @@ fn summary(confidence: RankingConfidence) -> TuneSummary {
         ranking_confidence: confidence,
         ranking_notes: Vec::new(),
         comparability_warnings: Vec::new(),
-        candidates: vec![
+        candidates: four_runs(vec![
             candidate_with_metrics(
                 "best",
                 CandidateMetricFixture {
@@ -249,7 +262,7 @@ fn summary(confidence: RankingConfidence) -> TuneSummary {
                     max_latency_ns: 1_500_000,
                 },
             ),
-        ],
+        ]),
     }
 }
 
@@ -411,7 +424,7 @@ fn recommendation_includes_profile_plan_coverage_section() {
 #[test]
 fn formal_ab_metrics_cover_all_key_tune_candidate_metrics() {
     let mut summary = summary(RankingConfidence::High);
-    summary.candidates = vec![
+    summary.candidates = four_runs(vec![
         candidate_with_metrics(
             "best",
             CandidateMetricFixture {
@@ -490,7 +503,7 @@ fn formal_ab_metrics_cover_all_key_tune_candidate_metrics() {
                 max_latency_ns: 10_000_000,
             },
         ),
-    ];
+    ]);
 
     let rec = build_tune_recommendation(&summary, Some("baseline"));
     let metrics = &rec.comparison_metrics.as_ref().unwrap().formal_metrics;
@@ -524,7 +537,7 @@ fn formal_ab_metrics_cover_all_key_tune_candidate_metrics() {
 fn recommendation_comparison_includes_effect_size_and_noise_ratio() {
     let best = TuneProfileStats {
         profile: "best".to_owned(),
-        valid_runs: 3,
+        valid_runs: 4,
         invalid_runs: 0,
         median_diagnostic_raw_score_total: 100,
         iqr_diagnostic_raw_score_total: 10,
@@ -557,7 +570,7 @@ fn recommendation_comparison_includes_effect_size_and_noise_ratio() {
 #[test]
 fn tune_recommendation_html_exposes_ab_uncertainty_charts_and_metrics() {
     let mut summary = summary(RankingConfidence::High);
-    summary.candidates = vec![
+    summary.candidates = four_runs(vec![
         candidate_with_metrics(
             "best",
             CandidateMetricFixture {
@@ -636,7 +649,7 @@ fn tune_recommendation_html_exposes_ab_uncertainty_charts_and_metrics() {
                 max_latency_ns: 10_000_000,
             },
         ),
-    ];
+    ]);
 
     let rec = build_tune_recommendation(&summary, Some("baseline"));
     let html = crate::tune::recommendation_html::render_tune_recommendation_html(&rec);

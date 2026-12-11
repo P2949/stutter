@@ -194,6 +194,7 @@ fn baseline_recommendation_formal_metrics_cover_all_key_metrics() {
         (4, 8_000_000, vec![17.0, 34.0, 51.0]),
         (5, 9_000_000, vec![18.0, 52.0, 53.0]),
         (6, 10_000_000, vec![55.0, 56.0, 57.0]),
+        (6, 10_000_000, vec![55.0, 56.0, 57.0]),
     ];
     let baselines = baseline_inputs
         .iter()
@@ -249,6 +250,19 @@ fn baseline_recommendation_formal_metrics_cover_all_key_metrics() {
                     frame_over_50ms: 0,
                 },
             ),
+            candidate_with_metrics(
+                "best",
+                CandidateMetricFixture {
+                    iteration: 4,
+                    diagnostic_raw_score_total: 120,
+                    over_5ms: 3,
+                    max_latency_ns: 3_000_000,
+                    frame_p99_ms: 14.0,
+                    frame_over_16ms: 2,
+                    frame_over_33ms: 1,
+                    frame_over_50ms: 0,
+                },
+            ),
         ],
     );
 
@@ -283,15 +297,15 @@ fn baseline_recommendation_formal_metrics_cover_all_key_metrics() {
     assert!(rec.frame_p99_noise_ratio.is_some());
     let metadata = rec.confidence_metadata.as_ref().unwrap();
     assert_eq!(metadata.ranking_confidence, RankingConfidence::High);
-    assert_eq!(metadata.tune_runs, 3);
-    assert_eq!(metadata.baseline_valid_runs, 3);
+    assert_eq!(metadata.tune_runs, 4);
+    assert_eq!(metadata.baseline_valid_runs, 4);
 
     let markdown = super::super::render::render_baseline_tune_recommendation_markdown(&rec);
     assert!(markdown.contains("Score effect size:"));
     assert!(markdown.contains("Score noise ratio:"));
     assert!(markdown.contains("Over 5ms effect size:"));
     assert!(markdown.contains("Frame p99 effect size:"));
-    assert!(markdown.contains("Tune runs: 3 configured"));
+    assert!(markdown.contains("Tune runs: 4 configured"));
 
     let html = super::super::render::render_baseline_tune_recommendation_html(&rec);
     assert!(html.contains("Unified comparison metrics"));
@@ -485,7 +499,7 @@ fn frame_p99_metrics_are_captured_structured() {
         workload_label: None,
         route_label: None,
         profiles_path: PathBuf::from("profiles.toml"),
-        runs: 3,
+        runs: 4,
         epoch_seconds: 60,
         warmup_seconds: 10,
         restore_policy: "restore-after-each".to_owned(),
@@ -496,7 +510,7 @@ fn frame_p99_metrics_are_captured_structured() {
         candidate_order: vec![],
         profile_stats: vec![TuneProfileStats {
             profile: "best".to_owned(),
-            valid_runs: 3,
+            valid_runs: 4,
             invalid_runs: 0,
             median_diagnostic_raw_score_total: 100,
             iqr_diagnostic_raw_score_total: 0,
