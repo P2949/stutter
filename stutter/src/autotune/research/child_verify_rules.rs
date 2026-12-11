@@ -325,6 +325,50 @@ pub(super) fn missing_children(
 
 /// Studies the ledger decided after running them, whose directory is absent: a subset of valid
 /// children must not stand for the whole recorded funnel.
+/// A study with no directory stands on the controller's ledger line alone, so "no authorized
+/// build was eligible" is decided again from the campaign's own sealed runs and frozen rules.
+pub(super) fn unsupported_exclusions(
+    campaign: &File,
+    uid: u32,
+    parent: &ResearchIntentV1,
+) -> anyhow::Result<Vec<String>> {
+    use super::{
+        child_study::{Stage, StudyResult},
+        funnel_driver::{NoEligibleSource, production_inputs},
+    };
+    let excluded: Vec<_> = super::child_ledger::read_dispositions(campaign, uid, parent)?
+        .into_iter()
+        .filter(|study| {
+            study.result == Some(StudyResult::Blocked)
+                && study.reason == "BlockedNoEligibleSource"
+                && !matches!(study.stage, Stage::Init | Stage::Screen)
+        })
+        .collect();
+    if excluded.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rules = super::child_ledger::read_rules(campaign, uid, parent)?;
+    let mut select = production_inputs(
+        campaign.try_clone()?,
+        parent.clone(),
+        std::sync::Arc::new(std::sync::Mutex::new(rules)),
+    );
+    let planned = super::child_study::plan(parent)?;
+    Ok(excluded
+        .into_iter()
+        .filter(|decided| {
+            !planned
+                .iter()
+                .find(|study| study.study_sha256 == decided.study_sha256)
+                .is_some_and(|study| {
+                    select(study)
+                        .is_err_and(|error| error.downcast_ref::<NoEligibleSource>().is_some())
+                })
+        })
+        .map(|study| study.study_sha256[..16].to_owned())
+        .collect())
+}
+
 /// The receipts an action child recorded in its study directory, if any.
 pub(super) fn action_receipts(studies: &File, name: &str, uid: u32) -> Option<serde_json::Value> {
     study_file(studies, name, uid, "action-receipts.json")

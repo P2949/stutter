@@ -94,6 +94,10 @@ pub struct ChildrenVerification {
     /// The cumulative budget replay found a problem (`campaign_budget::replay`); absent when it is clean.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub budget_problem: Option<String>,
+    /// Studies recorded as having no eligible build, with no directory, where selecting again
+    /// from the sealed screen and pilot runs does not reach that finding.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unsupported_exclusions: Vec<String>,
 }
 
 impl ChildrenVerification {
@@ -129,6 +133,7 @@ impl ChildrenVerification {
         !self.children.is_empty()
             && self.missing.is_empty()
             && self.budget_problem.is_none()
+            && self.unsupported_exclusions.is_empty()
             && self
                 .children
                 .iter()
@@ -319,6 +324,9 @@ pub fn verify_children(
                 children: Vec::new(),
                 missing: missing_children(campaign, uid, parent, &[])?,
                 budget_problem: None,
+                unsupported_exclusions: super::child_verify_rules::unsupported_exclusions(
+                    campaign, uid, parent,
+                )?,
             });
         }
         Err(error) => return Err(error.into()),
@@ -453,6 +461,9 @@ pub fn verify_children(
     let present: Vec<String> = children.iter().map(|child| child.study.clone()).collect();
     Ok(ChildrenVerification {
         missing: missing_children(campaign, uid, parent, &present)?,
+        unsupported_exclusions: super::child_verify_rules::unsupported_exclusions(
+            campaign, uid, parent,
+        )?,
         budget_problem: super::campaign_budget::replay(&studies, uid, parent, &counts)
             .or_else(|| super::fault_matrix::dedicated_slots::replay(campaign, uid, parent)),
         children,

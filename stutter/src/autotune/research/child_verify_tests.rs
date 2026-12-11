@@ -126,6 +126,7 @@ fn every_planned_holdout_needs_its_own_reconstructed_replication() {
     };
     let mut result = ChildrenVerification {
         budget_problem: None,
+        unsupported_exclusions: Vec::new(),
         children: vec![child(&planned[0])],
         missing: Vec::new(),
     };
@@ -508,6 +509,7 @@ mod telemetry {
     fn summary(children: Vec<ChildVerification>) -> Option<(u32, u32)> {
         ChildrenVerification {
             budget_problem: None,
+            unsupported_exclusions: Vec::new(),
             children,
             missing: Vec::new(),
         }
@@ -629,3 +631,35 @@ mod restoration;
 
 #[path = "child_verify_action_tests.rs"]
 mod action_attribution;
+
+#[test]
+fn an_exclusion_the_sealed_runs_do_not_reproduce_leaves_the_campaign_unverified() {
+    use std::os::unix::fs::PermissionsExt;
+    let parent = parent();
+    let plan = crate::autotune::research::child_study::plan(&parent).unwrap();
+    let feature = study_of(&parent, |stage| matches!(stage, Stage::Pilot));
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let campaign = std::fs::File::open(dir.path()).unwrap();
+    let uid = crate::syscall::geteuid();
+    let mut ledger =
+        crate::autotune::research::child_ledger::open_for_campaign(&campaign, uid, &parent)
+            .unwrap();
+    // No screen ever sealed a run, so nothing shows that no build was eligible.
+    // The ledger decides in plan order: record everything before the first pilot as run and qualified.
+    for study in &plan {
+        use crate::autotune::research::child_study::StudyResult;
+        if study.study_sha256 == feature.study_sha256 {
+            ledger
+                .record(study, StudyResult::Blocked, "BlockedNoEligibleSource")
+                .unwrap();
+            break;
+        }
+        ledger
+            .record_run(study, StudyResult::Qualified, "", study.min_attempts)
+            .unwrap();
+    }
+    let verified = verify_children(&campaign, uid, &parent, &|_| PathBuf::new()).unwrap();
+    assert_eq!(verified.unsupported_exclusions, vec![name(&feature)]);
+    assert!(!verified.all_verified());
+}

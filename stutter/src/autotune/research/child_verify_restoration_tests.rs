@@ -55,6 +55,7 @@ fn child(reconstruction: bool, receipts: bool) -> ChildVerification {
 fn restored(children: Vec<ChildVerification>, planned: &[Disposition]) -> bool {
     ChildrenVerification {
         budget_problem: None,
+        unsupported_exclusions: Vec::new(),
         children,
         missing: Vec::new(),
     }
