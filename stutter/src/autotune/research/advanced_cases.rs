@@ -55,6 +55,21 @@ fn why_no_study(cases: &str) -> &'static str {
     }
 }
 
+fn has_qualifiable_build(factor: ResearchFactor) -> bool {
+    use crate::autotune::research::ProtonSource::{
+        CachyOs, CachyOsV3, Em, Ge, ValveExperimental, ValveStable,
+    };
+    !matches!(
+        feature_proof::backend(factor),
+        Some(feature_proof::Backend::Replacement { .. })
+    ) || [ValveStable, ValveExperimental, CachyOs, CachyOsV3, Ge, Em]
+        .into_iter()
+        .any(|source| {
+            features::factor_env(source, factor, true).is_ok()
+                && feature_proof::source_blocker(source, factor).is_none()
+        })
+}
+
 /// The plan's own cells that are covered by catalog entry, never by running the game.
 const CATALOG_ONLY: [(&str, &str); 5] = [
     (
@@ -132,6 +147,8 @@ pub(crate) fn matrix(studies: &[&Value], response: &Value) -> Value {
                 Some(factor) if feature_proof::backend(factor).is_none() => {
                     "BlockedNoFunctionalWitness"
                 }
+                // A witness exists, but no build both takes the switch and can prove what it did.
+                Some(factor) if !has_qualifiable_build(factor) => "BlockedNoQualifiableBuild",
                 Some(_) => "StudyWithBackendWitness",
             };
             let campaign = factor
@@ -187,6 +204,8 @@ mod tests {
                 .unwrap()
                 .clone()
         };
+        // GE takes the FSR4 switch but cannot prove the upgrade; the others take no switch.
+        assert_eq!(row("CP-FSR-GE")["capability"], "BlockedNoQualifiableBuild");
         let ntsync = row("CP-NTSYNC-GE/CA/C3/EM");
         assert_eq!(ntsync["capability"], "StudyWithBackendWitness");
         assert_eq!(

@@ -56,6 +56,21 @@ fn boot_unix_seconds(proc_root: &Path) -> Option<u64> {
         .find_map(|line| line.strip_prefix("btime ")?.trim().parse().ok())
 }
 
+fn hidden_candidate(proc_root: &Path, pid: u32, uid: u32, study_compat_data: &Path) -> bool {
+    let dir = proc_root.join(pid.to_string());
+    let ours = std::fs::read_to_string(dir.join("status")).is_ok_and(|status| {
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix("Uid:"))
+            .and_then(|line| line.split_whitespace().next()?.parse().ok())
+            == Some(uid)
+    });
+    let wanted = study_compat_data.as_os_str().as_encoded_bytes();
+    ours && std::fs::read(dir.join("cmdline")).is_ok_and(|line| {
+        !wanted.is_empty() && line.windows(wanted.len()).any(|part| part == wanted)
+    })
+}
+
 enum Environ {
     Carries,
     Absent,
@@ -117,6 +132,11 @@ pub fn observe_domain(
             continue; // vanished mid-scan
         };
         if meta.uid() != uid {
+            // A process of this user that made itself non-dumpable is owned by root in `/proc`:
+            // it cannot be attributed, and one naming the study path must not vanish from the count.
+            if hidden_candidate(proc_root, pid, uid, study_compat_data) {
+                view.unattributed += 1;
+            }
             continue;
         }
         let Some((ticks, zombie)) = stat_fields(proc_root, pid) else {
@@ -327,5 +347,40 @@ mod boundary_tests {
         );
         let _ = child.kill();
         let _ = child.wait();
+    }
+}
+
+#[cfg(test)]
+mod hidden_process_tests {
+    use std::path::Path;
+
+    use super::*;
+
+    /// A non-dumpable process of this user shows as another owner in `/proc`; one naming the study
+    /// path in its command line still counts against settlement.
+    #[test]
+    fn a_process_of_ours_that_hides_itself_is_counted_unattributed() {
+        let proc = tempfile::tempdir().unwrap();
+        std::fs::write(proc.path().join("stat"), "btime 1000\n").unwrap();
+        // The directory belongs to the test user, so any other `uid` stands for the study user
+        // whose process the kernel shows under a different owner.
+        let user = crate::syscall::geteuid() + 1;
+        for (pid, uid, line) in [
+            ("100", user, "wine\0/studies/prefix-a/pfx/game.exe\0"),
+            ("101", user, "editor\0/elsewhere\0"),
+            ("102", user + 1, "wine\0/studies/prefix-a/pfx/game.exe\0"),
+        ] {
+            let dir = proc.path().join(pid);
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(
+                dir.join("status"),
+                format!("Uid:\t{uid}\t{uid}\t{uid}\t{uid}\n"),
+            )
+            .unwrap();
+            std::fs::write(dir.join("cmdline"), line).unwrap();
+        }
+        let view = observe_domain(proc.path(), user, Path::new("/studies/prefix-a"), 1, 0).unwrap();
+        assert!(view.owned.is_empty());
+        assert_eq!(view.unattributed, 1);
     }
 }

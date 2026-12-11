@@ -2,7 +2,7 @@
 //! exact condition that would unblock it (PLAN 10). A reason not listed is stated as such, never given a guess.
 
 /// `(this build's code, the plan's name, what must be true before trying again)`.
-const CODES: [(&str, Option<&str>, &str); 74] = [
+const CODES: [(&str, Option<&str>, &str); 75] = [
     (
         "ActionNotIndicated",
         None,
@@ -112,6 +112,11 @@ const CODES: [(&str, Option<&str>, &str); 74] = [
         "BlockedNoFunctionalWitness",
         None,
         "a modelled witness showing the factor's backend in use",
+    ),
+    (
+        "BlockedNoQualifiableBuild",
+        None,
+        "a build that takes the factor's switch and can prove what it did",
     ),
     (
         "BlockedNoSeparateCores",
