@@ -420,21 +420,20 @@ pub(crate) async fn get_session_handler(
         return (StatusCode::BAD_REQUEST, e.to_string()).into_response();
     }
 
-    let path = crate::artifacts::artifact_path(
-        &state.runs_dir.join(&id),
+    let name = crate::artifacts::artifact_path(
+        std::path::Path::new(""),
         crate::artifacts::ArtifactKind::Session,
     );
-    if !path.exists() {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-
-    match std::fs::read_to_string(path) {
+    let Some(name) = name.to_str() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    match read_run_artifact(&state.runs_dir, &id, name).await {
         Ok(json) => (
             [(axum::http::header::CONTENT_TYPE, "application/json")],
             json,
         )
             .into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        Err(status) => status.into_response(),
     }
 }
 
@@ -453,12 +452,7 @@ pub(crate) async fn get_artifact_handler(
         return (StatusCode::BAD_REQUEST, e.to_string()).into_response();
     }
 
-    let path = state.runs_dir.join(&id).join(&name);
-    if !path.exists() {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-
-    match std::fs::read(&path) {
+    match read_run_artifact(&state.runs_dir, &id, &name).await {
         Ok(data) => (
             [(
                 axum::http::header::CONTENT_TYPE,
@@ -467,7 +461,7 @@ pub(crate) async fn get_artifact_handler(
             data,
         )
             .into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        Err(status) => status.into_response(),
     }
 }
 
