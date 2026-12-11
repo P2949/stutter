@@ -113,6 +113,9 @@ impl Escalator {
                 format!("{events} thermal throttle events in the interval"),
             ));
         }
+        // Streaks count samples: two signs of one hypothesis in a sample are still one sample.
+        let mut seen = std::collections::BTreeSet::new();
+        found.retain(|(hypothesis, _)| seen.insert(*hypothesis));
         found
     }
 
@@ -142,5 +145,36 @@ impl Escalator {
             }
         }
         triggered
+    }
+}
+
+#[cfg(test)]
+mod sample_count_tests {
+    use super::*;
+    use crate::autotune::{objective::ObjectiveSignalQuality, sensors::SensorScope};
+
+    fn reading(sensor: &str, key: &str, value: f64) -> SensorReading {
+        SensorReading {
+            sensor: sensor.to_owned(),
+            monotonic_ns: 0,
+            scope: SensorScope::System,
+            quality: ObjectiveSignalQuality::Direct,
+            values: [(key.to_owned(), value)].into_iter().collect(),
+            lost: 0,
+            provenance: String::new(),
+        }
+    }
+
+    #[test]
+    fn two_signs_of_one_hypothesis_in_a_sample_count_once() {
+        let mut escalator = Escalator::new(Thresholds::default());
+        let readings = [
+            reading("psi_system", "memory_some_avg10", 50.0),
+            reading("oom_guard", "high_delta", 1.0),
+        ];
+
+        assert_eq!(escalator.observe(&readings, 1), None);
+        assert_eq!(escalator.observe(&readings, 2), None);
+        assert!(escalator.observe(&readings, 3).is_some());
     }
 }

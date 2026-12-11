@@ -59,11 +59,11 @@ because BPF map capacities are fixed when the object is loaded.
 | Map | Default | Config-file field | CLI field | Increase when | Risk of increasing |
 | --- | ---: | --- | --- | --- | --- |
 | `EVENTS` | `256 KiB` fallback, dynamically sized | `ebpf_sizing.ringbuf_size_kb` | `--ebpf-ringbuf-size-kb` | Ring-buffer reserve drops appear during bursty recordings. | More locked kernel memory. |
-| `WAKEUP_DATA`, `WAKEUP_CONSUMED` | dynamically sized | `ebpf_sizing.wakeup_map_factor` | `--ebpf-wakeup-map-factor` | Wakeup insert/replacement drops appear under target churn. | More locked kernel memory across both wakeup maps. |
+| `WAKEUP_DATA`, `WAKEUP_CONSUMED`, `WAKEUP_SEQ` | dynamically sized | `ebpf_sizing.wakeup_map_factor` | `--ebpf-wakeup-map-factor` | Wakeup insert/replacement drops appear under target churn. | More locked kernel memory across the three wakeup maps. |
 | `TARGET_PIDS` | `1_024` | `ebpf_sizing.target_pids_entries` | none | `target.max_tasks` needs to grow for very large monitored process trees. | Larger target gate and larger derived runnable/fault maps. |
 | `TARGET_CGROUP_IDS` | `64` | `ebpf_sizing.target_cgroup_ids_entries` | none | Native cgroup filtering is enabled and many cgroup ids must be allowed. | Extra locked memory for a currently experimental path. |
 | `TARGET_IRQS` | `64` | `ebpf_sizing.target_irqs_entries` | none | Monitoring many explicit IRQs. | Extra locked memory for the IRQ allowlist. |
-| `RUNNABLE_TASK_CPU` | `target_pids_entries * 64` | `ebpf_sizing.runnable_task_cpu_factor` | none | Runnable CPU-state churn causes incomplete migration/wakeup accounting. | More locked memory in an LRU map keyed by TID. |
+| `RUNNABLE_TASK_CPU` | `target_pids_entries * 64` | `ebpf_sizing.runnable_task_cpu_factor` | none | Runnable CPU-state churn causes incomplete migration/wakeup accounting. | More locked memory in a hash map keyed by TID. |
 | `PREV_FAULTS` | `target_pids_entries * 128` | `ebpf_sizing.prev_faults_factor` | none | Page-fault delta tracking loses state under target churn. | More locked memory in a hash map keyed by TID. |
 | `IRQ_START_TIMES` | `1_024` | `ebpf_sizing.irq_start_entries` | none | IRQ entry/exit pairing drops during high IRQ concurrency. | Extra locked memory for short-lived IRQ correlation records. |
 | `BLOCK_START` | `16_384` | `ebpf_sizing.block_start_entries` | `--ebpf-block-start-entries` | Block I/O start insert drops or fallback-key collisions appear. | More locked memory; stale in-flight block requests retain slots longer. |

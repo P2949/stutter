@@ -123,7 +123,6 @@ impl HwmonReader {
             }
         } else {
             discover_hwmon_root(Path::new("/sys/class/drm"))
-                .or_else(|| discover_hwmon_root(Path::new("/sys/class/hwmon")))
         };
 
         if let Some(root) = root {
@@ -203,23 +202,25 @@ impl HwmonReader {
     }
 }
 
-fn discover_hwmon_root(root: &Path) -> Option<PathBuf> {
-    let entries = fs::read_dir(root).ok()?;
-    for entry in entries.flatten() {
+/// The GPU sensor directory when exactly one device has one. With several there is no telling which
+/// the game uses, so none is chosen; a card or render node has to be named.
+pub(super) fn discover_hwmon_root(root: &Path) -> Option<PathBuf> {
+    let mut found = std::collections::BTreeMap::new();
+    for entry in fs::read_dir(root).ok()?.flatten() {
         let path = entry.path();
-        if path.file_name().and_then(|name| name.to_str()) == Some("hwmon")
-            && let Some(hwmon) = first_hwmon_child(&path)
-        {
-            return Some(hwmon);
-        }
-        if let Some(hwmon) = first_hwmon_child(&path.join("device/hwmon")) {
-            return Some(hwmon);
-        }
-        if path.join("gpu_busy_percent").exists() || path.join("temp1_input").exists() {
-            return Some(path);
+        let sensors = first_hwmon_child(&path.join("device/hwmon")).or_else(|| {
+            (path.join("gpu_busy_percent").exists() || path.join("temp1_input").exists())
+                .then(|| path.clone())
+        });
+        if let Some(sensors) = sensors {
+            // A card and its render node lead to the same directory.
+            let real = fs::canonicalize(&sensors).unwrap_or_else(|_| sensors.clone());
+            found.entry(real).or_insert(sensors);
         }
     }
-    None
+    (found.len() == 1)
+        .then(|| found.into_values().next())
+        .flatten()
 }
 
 pub(super) fn discover_drm_hwmon_root(drm_root: &Path, drm_name: &str) -> Option<PathBuf> {
@@ -287,4 +288,32 @@ fn first_hwmon_child(path: &Path) -> Option<PathBuf> {
         .flatten()
         .map(|entry| entry.path())
         .find(|path| path.join("temp1_input").exists() || path.join("power1_average").exists())
+}
+
+#[cfg(test)]
+mod unique_device_tests {
+    use super::*;
+
+    fn card(root: &Path, name: &str) -> PathBuf {
+        let sensors = root.join(name).join("device/hwmon/hwmon0");
+        fs::create_dir_all(&sensors).unwrap();
+        fs::write(sensors.join("temp1_input"), "40000\n").unwrap();
+        sensors
+    }
+
+    #[test]
+    fn a_sensor_is_chosen_only_when_one_device_has_it() {
+        let root = tempfile::tempdir().unwrap();
+        let first = card(root.path(), "card0");
+        std::os::unix::fs::symlink(root.path().join("card0"), root.path().join("renderD128"))
+            .unwrap();
+        let chosen = discover_hwmon_root(root.path()).unwrap();
+        assert_eq!(
+            fs::canonicalize(chosen).unwrap(),
+            fs::canonicalize(first).unwrap()
+        );
+
+        card(root.path(), "card1");
+        assert_eq!(discover_hwmon_root(root.path()), None);
+    }
 }

@@ -69,6 +69,11 @@ pub(crate) fn build_loader_plan(
                 map_name: "WAKEUP_CONSUMED",
                 entries: map_sizing.wakeup_data_entries,
             },
+            // The per-task sequence must hold as many tasks as the wakeup maps it numbers.
+            MapMaxEntriesOverride {
+                map_name: "WAKEUP_SEQ",
+                entries: map_sizing.wakeup_data_entries,
+            },
             MapMaxEntriesOverride {
                 map_name: "TARGET_PIDS",
                 entries: map_sizing.target_pids_entries,

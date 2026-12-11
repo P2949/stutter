@@ -91,6 +91,7 @@ fn loader_plan_resizes_events_and_wakeup_maps_together() {
     assert_eq!(plan.map_entries("EVENTS"), Some(256 * 1024));
     assert_eq!(plan.map_entries("WAKEUP_DATA"), Some(8192));
     assert_eq!(plan.map_entries("WAKEUP_CONSUMED"), Some(8192));
+    assert_eq!(plan.map_entries("WAKEUP_SEQ"), Some(8192));
 }
 
 #[test]
