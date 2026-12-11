@@ -13,7 +13,7 @@ use super::{
     inspect::COMPLETE_MARKER,
     model::StudyConfig,
     plan::family_passed,
-    promote::link_tree,
+    promote::copy_tree,
     store::{StudyDir, StudyHeader},
 };
 use crate::{
@@ -264,7 +264,7 @@ fn materialize(
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir)?;
     for entry in split.iter().filter(|e| e.part == part) {
-        link_tree(
+        copy_tree(
             &study.calibration().join("fixtures").join(&entry.fixture),
             &dir.join(&entry.fixture),
         )?;

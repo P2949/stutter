@@ -4,22 +4,47 @@
 //! The acceptance-time fixtures are never modified.
 use std::{fs, path::Path};
 
-use anyhow::Context;
+use anyhow::{Context, ensure};
 
 use super::store::{RunRecord, StudyDir};
+use crate::validation_campaign::state::write_atomic;
 
-pub fn link_tree(from: &Path, to: &Path) -> anyhow::Result<()> {
+/// Copies evidence into independent files: a hard link would let a change to one study rewrite
+/// the other. An existing file is never overwritten and must already hold the same bytes.
+pub fn copy_tree(from: &Path, to: &Path) -> anyhow::Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            link_tree(&entry.path(), &target)?;
-        } else if fs::hard_link(entry.path(), &target).is_err() {
-            fs::copy(entry.path(), &target)?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            ensure!(
+                kind.is_file(),
+                "{} is not a regular file",
+                entry.path().display()
+            );
+            copy_immutable(&entry.path(), &target)?;
         }
     }
     Ok(())
+}
+
+pub fn copy_immutable(from: &Path, to: &Path) -> anyhow::Result<()> {
+    let bytes = fs::read(from).with_context(|| format!("read {}", from.display()))?;
+    match fs::read(to) {
+        Ok(existing) => {
+            ensure!(
+                existing == bytes,
+                "{} already exists with different content",
+                to.display()
+            );
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => write_atomic(to, &bytes),
+        Err(error) => Err(error).with_context(|| format!("read {}", to.display())),
+    }
 }
 
 /// Adds the study provenance to a fixture's `[provenance]` table.
@@ -57,10 +82,8 @@ pub fn promote(
     if partial.exists() {
         fs::remove_dir_all(&partial)?;
     }
-    link_tree(&from, &partial)?;
-    // The linked copy of fixture.toml must be a distinct file before it is rewritten.
+    copy_tree(&from, &partial)?;
     let original = fs::read_to_string(from.join("fixture.toml"))?;
-    fs::remove_file(partial.join("fixture.toml"))?;
     let verification = run.metrics["supporting"].to_string();
     let annotated = annotate(
         &original,

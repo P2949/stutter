@@ -5,12 +5,12 @@
 //! identical in both studies.
 use std::fs;
 
-use anyhow::{Context, bail, ensure};
+use anyhow::{bail, ensure};
 
 use super::{
     model::StudyConfig,
     plan::family_passed,
-    promote::link_tree,
+    promote::{copy_immutable, copy_tree},
     store::{Import, Role, RunRecord, StudyDir, StudyHeader},
 };
 use crate::{evidence_bundle::sha256::sha256_hex, validation_campaign::scenarios::model::Family};
@@ -27,6 +27,13 @@ pub fn same_definition(old: &StudyConfig, new: &StudyConfig, family: Family) -> 
         && old.control_spec(a) == new.control_spec(b)
         && old.positive_spec(a) == new.positive_spec(b)
         && (family != Family::Irq || old.irq_traffic == new.irq_traffic)
+}
+
+fn serialized<T: serde::Serialize>(records: &[T]) -> anyhow::Result<Vec<String>> {
+    records
+        .iter()
+        .map(|record| Ok(serde_json::to_string(record)?))
+        .collect()
 }
 
 pub fn import_families(
@@ -57,28 +64,37 @@ pub fn import_families(
         .into_iter()
         .filter(|r| wanted(r.family) && r.role != Role::Mixed)
         .collect();
+    // Repeating an import, or finishing an interrupted one, adds nothing twice.
+    let present = serialized(&into.runs()?)?;
     let mut lines = String::new();
-    for run in &runs {
-        lines.push_str(&serde_json::to_string(run)?);
+    for (run, line) in runs.iter().zip(serialized(&runs)?) {
+        lines.push_str(&line);
         lines.push('\n');
-        into.append_run(run)?;
+        if !present.contains(&line) {
+            into.append_run(run)?;
+        }
     }
-    for decision in decisions.iter().filter(|d| families.contains(&d.family)) {
-        into.append_decision(decision)?;
+    let present = serialized(&into.decisions()?)?;
+    let taken: Vec<_> = decisions
+        .iter()
+        .filter(|d| families.contains(&d.family))
+        .collect();
+    for (decision, line) in taken.iter().zip(serialized(&taken)?) {
         let name = format!("{}-{}.json", decision.family.as_str(), decision.pairs);
-        let source = from.impact().join(&name);
         fs::create_dir_all(into.impact())?;
-        fs::copy(&source, into.impact().join(&name))
-            .with_context(|| format!("copy {}", source.display()))?;
+        copy_immutable(&from.impact().join(&name), &into.impact().join(&name))?;
+        if !present.contains(&line) {
+            into.append_decision(decision)?;
+        }
     }
     for run in runs.iter().filter(|r| r.accepted) {
         let Some(name) = &run.fixture else {
             bail!("run {} is accepted without a fixture", run.seq);
         };
-        link_tree(&from.fixtures().join(name), &into.fixtures().join(name))?;
+        copy_tree(&from.fixtures().join(name), &into.fixtures().join(name))?;
         let promoted = from.calibration().join("fixtures").join(name);
         if promoted.is_dir() {
-            link_tree(&promoted, &into.calibration().join("fixtures").join(name))?;
+            copy_tree(&promoted, &into.calibration().join("fixtures").join(name))?;
         }
     }
     Ok(Import {

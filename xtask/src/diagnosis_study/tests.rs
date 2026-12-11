@@ -587,6 +587,30 @@ mod continuation {
                 .is_file()
         );
         assert!(!into.fixtures().join("real_fx_irq_0").exists());
+        // A repeated import adds nothing and leaves the copies independent of the source.
+        let again = || {
+            import_families(
+                &from,
+                &header,
+                &config,
+                &into,
+                &config,
+                &[Family::Scheduler],
+            )
+        };
+        again().unwrap();
+        assert_eq!(into.runs().unwrap().len(), 1);
+        assert_eq!(into.decisions().unwrap().len(), 1);
+        fs::write(
+            from.fixtures().join("real_fx_scheduler_0/fixture.toml"),
+            "changed",
+        )
+        .unwrap();
+        assert!(again().is_err());
+        assert_ne!(
+            fs::read_to_string(into.fixtures().join("real_fx_scheduler_0/fixture.toml")).unwrap(),
+            "changed"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 }
