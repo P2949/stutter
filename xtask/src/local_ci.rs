@@ -474,6 +474,7 @@ pub fn release_check(
     }
     let object = built_ebpf_object(&messages)
         .context("cargo reported no single eBPF object for this build; refusing to release")?;
+    let head = run_process_capture_stdout(root, "git", &["rev-parse", "HEAD"])?;
     let staging = Staging::create(&destination)?;
     let staging_text = staging.path().to_string_lossy().into_owned();
     let object_text = object.to_string_lossy().into_owned();
@@ -508,6 +509,8 @@ pub fn release_check(
             "--",
             "release-verify",
             &staging_text,
+            "--expect-commit",
+            head.trim(),
         ],
     )?;
     staging.install(&destination)?;

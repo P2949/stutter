@@ -53,6 +53,9 @@ pub struct PackageArgs {
 #[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
 pub struct VerifyArgs {
     pub dir: PathBuf,
+    /// The commit the release must be for, known from outside the release directory.
+    #[arg(long)]
+    pub expect_commit: Option<String>,
     /// Also require every live suite needed by Supported capabilities to have a verified PASS
     /// bundle for exactly this release's commit, supplied with `--acceptance-bundle`. The
     /// committed docs/evidence/index.json is historical and never satisfies this gate.

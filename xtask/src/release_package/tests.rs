@@ -86,6 +86,7 @@ fn package(root: &Path, binary: &Path, object: &Path, out: &Path) -> anyhow::Res
 
 fn verify(dir: &Path, require_acceptance: bool) -> anyhow::Result<()> {
     verify_release(&VerifyArgs {
+        expect_commit: None,
         dir: dir.to_owned(),
         require_acceptance,
         acceptance_bundle: Vec::new(),

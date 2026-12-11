@@ -113,6 +113,14 @@ impl Machine {
                     "bpf_object":{"sha256":sha256_hex(BPF)}});
                 fs::write(out.join("release-manifest.json"), manifest.to_string()).unwrap();
                 fs::write(out.join("stutter-0.1.0-linux-x86_64.tar.gz"), b"tarball").unwrap();
+                fs::write(
+                    out.join("SHA256SUMS"),
+                    format!(
+                        "{}  stutter-0.1.0-linux-x86_64.tar.gz\n",
+                        sha256_hex(b"tarball")
+                    ),
+                )
+                .unwrap();
                 done(0, "", "")
             }
             "release-verify" => {
@@ -199,6 +207,10 @@ impl Shell for Machine {
             program, "gh",
             "a hosted-service call during local verification"
         );
+        if program == "tar" && args.first() == Some(&"-tvzf") {
+            let member = "-rwxr-xr-x u/g 1 2026-01-01 00:00 stutter-0.1.0-linux-x86_64/bin/stutter";
+            return done(0, member, "");
+        }
         if program == "tar" {
             let install = PathBuf::from(arg_after(args, "-C").unwrap());
             fs::create_dir_all(install.join("lib/stutter")).unwrap();

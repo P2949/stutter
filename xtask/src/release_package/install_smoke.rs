@@ -11,7 +11,7 @@ use std::{
 use anyhow::bail;
 use serde_json::Value;
 
-use super::MANIFEST_NAME;
+use super::{MANIFEST_NAME, SUMS_NAME, verify::member_files};
 use crate::validation_campaign::{
     repository::{file_sha256, reports_revision},
     shell::{Shell, SystemShell},
@@ -67,6 +67,7 @@ pub fn smoke(
     package: &Path,
     recording: &Path,
     install: &Path,
+    expect_commit: Option<&str>,
 ) -> Result<SmokeFacts, String> {
     let manifest: Value = fs::read(package.join(MANIFEST_NAME))
         .ok()
@@ -84,9 +85,34 @@ pub fn smoke(
         .iter()
         .filter_map(|c| c.as_str().map(str::to_owned))
         .collect();
-    let _ = fs::remove_dir_all(install);
-    fs::create_dir_all(install).map_err(|e| e.to_string())?;
-    let tarball = format!("stutter-{version}-linux-x86_64.tar.gz");
+    if let Some(expected) = expect_commit
+        && revision != expected
+    {
+        return Err(format!(
+            "the package is for {revision}, not the expected commit {expected}"
+        ));
+    }
+    // Nothing is extracted or run before the archive matches its digest and holds only plain
+    // files under its own directory.
+    let name = format!("stutter-{version}-linux-x86_64");
+    let tarball = format!("{name}.tar.gz");
+    let sums = fs::read_to_string(package.join(SUMS_NAME)).map_err(|e| e.to_string())?;
+    let digest = file_sha256(&package.join(&tarball)).map_err(|e| e.to_string())?;
+    if !sums
+        .lines()
+        .any(|line| line.split_once("  ") == Some((digest.as_str(), tarball.as_str())))
+    {
+        return Err("the tarball does not match SHA256SUMS".to_owned());
+    }
+    let listing = step(
+        shell,
+        "tar",
+        &["-tvzf", &package.join(&tarball).to_string_lossy()],
+        package,
+        "listing the tarball",
+    )?;
+    member_files(&listing, &name).map_err(|e| e.to_string())?;
+    prepare_install(install)?;
     step(
         shell,
         "tar",
@@ -177,6 +203,28 @@ pub fn smoke(
     })
 }
 
+/// Marks a directory this smoke created and may therefore replace.
+const INSTALL_MARKER: &str = ".stutter-install-smoke";
+
+fn prepare_install(install: &Path) -> Result<(), String> {
+    let occupied = match fs::read_dir(install) {
+        Ok(mut entries) => entries.next().is_some(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(format!("install directory: {error}")),
+    };
+    if occupied {
+        if !install.join(INSTALL_MARKER).is_file() {
+            return Err(format!(
+                "{} is not empty and was not made by this smoke; it is left alone",
+                install.display()
+            ));
+        }
+        fs::remove_dir_all(install).map_err(|e| e.to_string())?;
+    }
+    fs::create_dir_all(install).map_err(|e| e.to_string())?;
+    fs::write(install.join(INSTALL_MARKER), "").map_err(|e| e.to_string())
+}
+
 pub fn run(args: &InstallSmokeArgs) -> anyhow::Result<()> {
     let scratch;
     let install = match &args.install {
@@ -190,20 +238,18 @@ pub fn run(args: &InstallSmokeArgs) -> anyhow::Result<()> {
             scratch.as_path()
         }
     };
-    let result = smoke(&SystemShell, &args.package, &args.recording, install);
+    let result = smoke(
+        &SystemShell,
+        &args.package,
+        &args.recording,
+        install,
+        args.expect_commit.as_deref(),
+    );
     if args.install.is_none() {
         let _ = fs::remove_dir_all(install);
     }
     match result {
         Ok(facts) => {
-            if let Some(commit) = &args.expect_commit
-                && facts.revision != *commit
-            {
-                bail!(
-                    "the package is for {}, not the expected commit {commit}",
-                    facts.revision
-                );
-            }
             println!(
                 "install_smoke=PASS version={} revision={} supported={}",
                 facts.version,
@@ -302,6 +348,14 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
+        fs::write(
+            dir.join(SUMS_NAME),
+            format!(
+                "{}  stutter-0.2.0-linux-x86_64.tar.gz\n",
+                file_sha256(&tarball).unwrap()
+            ),
+        )
+        .unwrap();
         let recording = Dir::new("install-recording");
         if spec.recording {
             fs::write(recording.join("session.json"), "{}").unwrap();
@@ -317,6 +371,7 @@ mod tests {
             &package.dir.0,
             &package.recording.0,
             &install.join("x"),
+            None,
         )
     }
 
@@ -380,6 +435,30 @@ mod tests {
     }
 
     #[test]
+    fn a_foreign_directory_and_an_unsafe_archive_are_refused() {
+        let package = package(&spec());
+        let install = Dir::new("install-foreign");
+        fs::write(install.join("keep"), "mine").unwrap();
+        let error = smoke(
+            &SystemShell,
+            &package.dir.0,
+            &package.recording.0,
+            &install.0,
+            None,
+        )
+        .unwrap_err();
+        assert!(error.contains("left alone"), "{error}");
+        assert!(install.join("keep").is_file());
+        for listing in [
+            "lrwxrwxrwx u/g 0 d t name/link",
+            "-rw-r--r-- u/g 1 d t /etc/passwd",
+            "-rw-r--r-- u/g 1 d t name/../escape",
+        ] {
+            assert!(member_files(listing, "name").is_err(), "{listing}");
+        }
+    }
+
+    #[test]
     fn a_package_without_a_manifest_is_refused() {
         let package = package(&spec());
         fs::remove_file(package.dir.join(MANIFEST_NAME)).unwrap();
@@ -389,6 +468,7 @@ mod tests {
             &package.dir.0,
             &package.recording.0,
             &install.join("x"),
+            None,
         )
         .unwrap_err();
         assert!(error.contains("release-manifest.json"));

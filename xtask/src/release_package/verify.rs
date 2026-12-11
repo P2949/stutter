@@ -1,6 +1,6 @@
 //! Independent release verifier: recomputes digests, unpacks the artifacts and checks
 //! them against the manifest, the source archive and the capability registry.
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{collections::BTreeSet, fs, os::unix::fs::DirBuilderExt, path::Path};
 
 use anyhow::{Context, ensure};
 use serde_json::Value;
@@ -9,6 +9,7 @@ use stutter::api::capabilities::{Capability, CapabilityTier, capability_registry
 use super::{
     MANIFEST_NAME, RELEASE_SCHEMA_VERSION, SBOM_NAME, SUMS_NAME, SUPPORT_NAME, VerifyArgs,
     acceptance::check_acceptance, file_sha256, layout_entries, parse_binary_version, run,
+    sbom::cyclonedx_from_lock,
 };
 use crate::evidence_bundle::{is_hex, sha256::sha256_hex};
 
@@ -50,7 +51,8 @@ impl Scratch {
                 .duration_since(std::time::UNIX_EPOCH)?
                 .as_nanos()
         ));
-        fs::create_dir_all(&path)?;
+        // Private and new: nothing planted beforehand is ever unpacked over or executed.
+        fs::DirBuilder::new().mode(0o700).create(&path)?;
         Ok(Self(path))
     }
 }
@@ -60,10 +62,42 @@ impl Drop for Scratch {
     }
 }
 
-fn unpack(archive: &Path, into: &Path) -> anyhow::Result<()> {
+/// The regular files of a `tar -tvzf` listing, relative to `prefix`. Anything but plain files
+/// and directories below `prefix` refuses the whole archive.
+pub(super) fn member_files(listing: &str, prefix: &str) -> anyhow::Result<BTreeSet<String>> {
+    let mut files = BTreeSet::new();
+    for line in listing.lines().filter(|line| !line.trim().is_empty()) {
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        ensure!(fields.len() == 6, "unexpected archive entry: {line}");
+        let (kind, name) = (fields[0].chars().next(), fields[5]);
+        ensure!(
+            matches!(kind, Some('-' | 'd')),
+            "archive entry is not a file or directory: {name}"
+        );
+        let inside = name
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .with_context(|| format!("archive entry outside {prefix}/: {name}"))?;
+        ensure!(
+            !inside.split('/').any(|part| part == ".."),
+            "archive entry escapes its directory: {name}"
+        );
+        if kind == Some('-') {
+            ensure!(
+                files.insert(inside.to_owned()),
+                "archive entry appears twice: {name}"
+            );
+        }
+    }
+    Ok(files)
+}
+
+fn unpack(archive: &Path, into: &Path, prefix: &str) -> anyhow::Result<BTreeSet<String>> {
     fs::create_dir_all(into)?;
-    run(into, "tar", &["-xzf", &archive.to_string_lossy()])?;
-    Ok(())
+    let archive = archive.to_string_lossy();
+    let files = member_files(&run(into, "tar", &["-tvzf", &archive])?, prefix)?;
+    run(into, "tar", &["-xzf", &archive])?;
+    Ok(files)
 }
 
 pub fn verify_release(args: &VerifyArgs) -> anyhow::Result<()> {
@@ -76,6 +110,12 @@ pub fn verify_release(args: &VerifyArgs) -> anyhow::Result<()> {
     let version = manifest["version"].as_str().context("version")?;
     let commit = manifest["git_revision"].as_str().context("git_revision")?;
     ensure!(is_hex(commit, 40), "git_revision is not a full commit id");
+    if let Some(expected) = &args.expect_commit {
+        ensure!(
+            expected == commit,
+            "the release is for {commit}, not the expected commit {expected}"
+        );
+    }
     ensure!(
         is_hex(manifest["cargo_lock_sha256"].as_str().unwrap_or(""), 64),
         "cargo_lock_sha256"
@@ -122,7 +162,11 @@ pub fn verify_release(args: &VerifyArgs) -> anyhow::Result<()> {
 
     // 2. Unpack the source archive and the package.
     let scratch = Scratch::new()?;
-    unpack(&dir.join(&source), &scratch.0.join("source"))?;
+    unpack(
+        &dir.join(&source),
+        &scratch.0.join("source"),
+        &format!("stutter-{version}"),
+    )?;
     let source_root = scratch.0.join("source").join(format!("stutter-{version}"));
     ensure!(
         source_root.join("Cargo.toml").is_file(),
@@ -133,7 +177,11 @@ pub fn verify_release(args: &VerifyArgs) -> anyhow::Result<()> {
             == manifest["cargo_lock_sha256"].as_str().unwrap_or(""),
         "Cargo.lock digest differs between the manifest and the source archive"
     );
-    unpack(&dir.join(&tarball), &scratch.0.join("package"))?;
+    let members = unpack(
+        &dir.join(&tarball),
+        &scratch.0.join("package"),
+        &format!("stutter-{version}-linux-x86_64"),
+    )?;
     let package_root = scratch
         .0
         .join("package")
@@ -153,6 +201,15 @@ pub fn verify_release(args: &VerifyArgs) -> anyhow::Result<()> {
         );
     }
 
+    let listed_files = packaged
+        .iter()
+        .filter_map(|file| file["path"].as_str().map(str::to_owned))
+        .collect::<BTreeSet<_>>();
+    ensure!(
+        members == listed_files,
+        "the package holds {members:?}, the manifest lists {listed_files:?}"
+    );
+
     // 3. Binary and the required eBPF object.
     let binary = package_root.join("bin/stutter");
     ensure!(
@@ -165,7 +222,7 @@ pub fn verify_release(args: &VerifyArgs) -> anyhow::Result<()> {
         &["--version"],
     )?)?;
     ensure!(
-        binary_version == version && commit.starts_with(&git_short),
+        binary_version == version && git_short.len() >= 7 && commit.starts_with(&git_short),
         "packaged binary reports {binary_version} (git {git_short}); manifest says {version} at {commit}"
     );
     let object = fs::read(package_root.join("lib/stutter/stutter.bpf.o"))?;
@@ -206,8 +263,8 @@ pub fn verify_release(args: &VerifyArgs) -> anyhow::Result<()> {
     let sbom: Value = serde_json::from_slice(&fs::read(dir.join(SBOM_NAME))?)?;
     let lock = fs::read_to_string(source_root.join("Cargo.lock"))?;
     ensure!(
-        sbom["components"].as_array().map(Vec::len) == Some(lock.matches("[[package]]").count()),
-        "SBOM does not cover every Cargo.lock package"
+        sbom == serde_json::from_str::<Value>(&cyclonedx_from_lock(&lock, version)?)?,
+        "SBOM does not describe exactly the Cargo.lock packages"
     );
 
     // 6. Optional: external verified acceptance bundles for exactly this commit. The

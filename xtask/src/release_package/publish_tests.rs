@@ -38,6 +38,7 @@ fn package(name: &str) -> (Dir, PublishArgs) {
     let args = PublishArgs {
         dir: root.clone(),
         acceptance_bundle: vec![root.join("bundle")],
+        publish: false,
         notes: root.join("notes.md"),
     };
     (Dir(root), args)
@@ -49,6 +50,7 @@ struct Github {
     /// `None` = no release; otherwise asset name -> sha256 digest.
     release: RefCell<Option<BTreeMap<String, String>>>,
     calls: RefCell<Vec<String>>,
+    draft: std::cell::Cell<bool>,
 }
 
 impl Github {
@@ -58,6 +60,7 @@ impl Github {
             origin_tag: COMMIT.to_owned(),
             release: RefCell::new(None),
             calls: RefCell::new(Vec::new()),
+            draft: std::cell::Cell::new(false),
         }
     }
 
@@ -120,7 +123,7 @@ impl Shell for Github {
                 },
                 Some(assets) => ok(serde_json::json!({
                     "tagName": "v0.1.0",
-                    "isDraft": false,
+                    "isDraft": self.draft.get(),
                     "assets": assets.iter().map(|(name, digest)| serde_json::json!({
                         "name": name, "digest": format!("sha256:{digest}")
                     })).collect::<Vec<_>>(),
@@ -129,6 +132,11 @@ impl Shell for Github {
             },
             ("gh", ["release", "create", rest @ ..]) => {
                 *self.release.borrow_mut() = Some(digests_of(rest));
+                self.draft.set(rest.contains(&"--draft"));
+                ok(String::new())
+            }
+            ("gh", ["release", "edit", _, "--draft=false"]) => {
+                self.draft.set(false);
                 ok(String::new())
             }
             ("gh", ["release", "upload", _, rest @ ..]) => {
@@ -172,6 +180,11 @@ fn a_new_release_is_created_with_exactly_the_six_assets() {
         .cloned()
         .unwrap();
     assert!(create.contains("--verify-tag"), "{create}");
+    assert!(github.draft.get(), "publication needs an explicit request");
+    let mut args = args;
+    args.publish = true;
+    publish(&github, &dir, &args).unwrap();
+    assert!(!github.draft.get());
 }
 
 #[test]

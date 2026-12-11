@@ -238,6 +238,7 @@ impl InstallSmokeRunner {
             &context.dir.0.join("release/package"),
             &recording,
             &context.dir.0.join("release/install"),
+            context.state.release_candidate.as_deref(),
         )?;
         if Some(facts.revision.as_str()) != context.state.release_candidate.as_deref()
             || facts.version != context.manifest.release.version

@@ -54,7 +54,7 @@ These flags should only be passed when the packaging evidence exists.
 ## Release contract (v0.1.0 and later)
 
 `cargo run -p xtask -- release-package --binary BIN --bpf-object OBJ --out DIR` builds,
-from a clean committed tree, the artifacts named below; `release-verify DIR`
+from a clean committed tree, the artifacts named below; `release-verify DIR [--expect-commit SHA]`
 recomputes and checks them independently. `cargo run -p xtask -- release-check [--out DIR]
 [--expected-tag vX.Y.Z]` is the local release gate: it builds `stutter --release`, locates the
 required eBPF object, runs both commands and checks the tag against the crate version. It runs
@@ -101,12 +101,15 @@ exact-RC live acceptance -> release-package -> release-verify --require-acceptan
 
 `cargo run -p xtask -- release-publish DIR --acceptance-bundle BUNDLE... --notes NOTES.md`
 re-runs the independent verification with the external bundles, requires the local and origin
-tag to resolve to the manifest's commit, and only then creates the GitHub Release (non-draft,
+tag to resolve to the manifest's commit, and only then creates the GitHub Release (as a draft,
 attached to the existing tag) with the six assets. It is idempotent: an identical release is a
 no-op, missing assets are uploaded, and an asset whose remote digest differs or a release on
 another tag is a hard failure; nothing is ever overwritten. A historical package must be
 verified and published with the xtask built from its own tag, because verification compares the
 package with the capability registry compiled into the verifier.
+
+`release-publish` creates a draft, reads the assets back and stops; publishing the draft takes
+`--publish`.
 
 `release-publish` is the one optional GitHub adapter: it is publication, not verification, and
 needs `gh` (`nix develop .#publish`). Nothing in release validity, exact-RC acceptance or tagging
@@ -124,5 +127,7 @@ remain the reference for what each step runs.
 `cargo run -p xtask -- release-install-smoke --package DIR --recording RECORDING [--expect-commit SHA]`
 unpacks the packaged tarball and exercises the installed binary on the exact-RC observation
 recording. The expected version, git revision, Supported capability list and eBPF digest come from
-the package's own `release-manifest.json`, not from a validation-campaign manifest. The Core
+the package's own `release-manifest.json`, not from a validation-campaign manifest. Nothing is
+extracted unless the tarball matches `SHA256SUMS` and holds only plain files under its own
+directory, and an existing install directory this command did not create is left alone. The Core
 Validation campaign's install-smoke task runs the same implementation.

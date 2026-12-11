@@ -23,6 +23,9 @@ pub struct PublishArgs {
     /// Exported live-acceptance bundle for exactly this release's commit (repeatable, required).
     #[arg(long = "acceptance-bundle", value_name = "BUNDLE", required = true)]
     pub acceptance_bundle: Vec<PathBuf>,
+    /// Publish the verified draft. Without it the release stays a draft.
+    #[arg(long)]
+    pub publish: bool,
     /// Release notes (Markdown).
     #[arg(long, value_name = "FILE")]
     pub notes: PathBuf,
@@ -67,6 +70,7 @@ pub fn publish_with(
     ensure!(args.notes.is_file(), "release notes file not found");
     verify(&VerifyArgs {
         dir: dir.to_path_buf(),
+        expect_commit: None,
         require_acceptance: true,
         acceptance_bundle: args.acceptance_bundle.clone(),
     })
@@ -100,7 +104,19 @@ pub fn publish_with(
             "asset {name} differs from the verified file"
         );
     }
-    println!("release_published={tag}");
+    if release["isDraft"] != true {
+        println!("release_published={tag}");
+    } else if args.publish {
+        let out = shell.run("gh", &["release", "edit", &tag, "--draft=false"], repo);
+        ensure!(
+            out.ok(),
+            "publishing the draft failed: {}",
+            out.stderr.trim()
+        );
+        println!("release_published={tag}");
+    } else {
+        println!("release_drafted={tag}");
+    }
     Ok(())
 }
 
@@ -203,6 +219,8 @@ fn create(
         "create",
         tag,
         "--verify-tag",
+        // Nothing is public until the uploaded assets have been read back and compared.
+        "--draft",
         "--title",
         &title,
         "--notes-file",
@@ -284,10 +302,6 @@ fn complete(
     ensure!(
         release["tagName"] == tag,
         "the existing release does not target {tag}"
-    );
-    ensure!(
-        release["isDraft"] != true,
-        "the existing release is still a draft; publish or delete it first"
     );
     let mut missing = Vec::new();
     for name in assets {
