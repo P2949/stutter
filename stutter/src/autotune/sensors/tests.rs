@@ -504,7 +504,10 @@ mod oom_guard {
         let mut sensor = OomGuardSensor::unavailable("proc cgroup is unreadable");
         assert!(matches!(sensor.probe(), Availability::Unavailable(_)));
         assert!(sensor.start().is_err());
-        assert!(matches!(sensor.health(), SensorHealth::Failed(_)));
+        assert!(matches!(
+            sensor.health(),
+            crate::autotune::sensors::SensorHealth::Failed(_)
+        ));
     }
 }
 
@@ -575,6 +578,7 @@ mod memory_domains {
         put(&admin.join("0/contexts/nr_contexts"), "1\n");
         put(&admin.join("0/contexts/0/schemes/nr_schemes"), "3\n");
         put(&admin.join("1/state"), "off\n");
+        put(&admin.join("1/contexts/nr_contexts"), "0\n");
         let mut sensor = DamonSensor::new(&base);
         assert_eq!(sensor.probe(), Availability::Available);
         let reading = sensor.sample(1);
@@ -586,6 +590,14 @@ mod memory_domains {
             ),
             (2.0, 1.0, 3.0)
         );
+        // A part that cannot be read fails the sensor instead of counting as nothing.
+        fs::remove_file(admin.join("0/contexts/0/schemes/nr_schemes")).unwrap();
+        assert!(sensor.sample(2).values.is_empty());
+        assert!(matches!(
+            sensor.health(),
+            crate::autotune::sensors::SensorHealth::Failed(_)
+        ));
+        put(&admin.join("0/contexts/0/schemes/nr_schemes"), "3\n");
         // Root-only: the reason is permission denied, not an empty healthy reading.
         fs::set_permissions(admin.join("nr_kdamonds"), fs::Permissions::from_mode(0o000)).unwrap();
         if crate::syscall::geteuid() != 0 {

@@ -189,20 +189,20 @@ impl DamonSensor {
             .parse()
             .map_err(|_| "nr_kdamonds is not a number".to_owned())?;
         let (mut running, mut schemes) = (0, 0);
+        // A count over only the files that could be read would pass for an idle DAMON.
+        let number = |path: PathBuf| -> Result<u64, String> {
+            read_text(&path)?
+                .parse()
+                .map_err(|_| format!("{} is not a number", path.display()))
+        };
         for index in 0..total.min(64) {
             let dir = self.root.join(index.to_string());
-            if read_text(&dir.join("state")).is_ok_and(|state| state == "on") {
+            if read_text(&dir.join("state"))? == "on" {
                 running += 1;
             }
-            let contexts: u64 = read_text(&dir.join("contexts/nr_contexts"))
-                .ok()
-                .and_then(|text| text.parse().ok())
-                .unwrap_or(0);
+            let contexts = number(dir.join("contexts/nr_contexts"))?;
             for context in 0..contexts.min(16) {
-                schemes += read_text(&dir.join(format!("contexts/{context}/schemes/nr_schemes")))
-                    .ok()
-                    .and_then(|text| text.parse::<u64>().ok())
-                    .unwrap_or(0);
+                schemes += number(dir.join(format!("contexts/{context}/schemes/nr_schemes")))?;
             }
         }
         Ok((total, running, schemes))
@@ -282,9 +282,12 @@ impl ResctrlSensor {
             ("l3_rmids", "info/L3_MON/num_rmids"),
             ("mba_closids", "info/MB/num_closids"),
         ] {
-            if let Ok(text) = read_text(&self.root.join(path))
-                && let Ok(value) = text.parse::<f64>()
-            {
+            // Hardware without the feature has no file; a file that cannot be read is not that.
+            let path = self.root.join(path);
+            if path.exists() {
+                let value = read_text(&path)?
+                    .parse::<f64>()
+                    .map_err(|_| format!("{} is not a number", path.display()))?;
                 values.insert(key.to_owned(), value);
             }
         }
