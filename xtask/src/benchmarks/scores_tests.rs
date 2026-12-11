@@ -76,6 +76,10 @@ fn a_prometheus_snapshot_is_bounded_read_only_and_drops_stale_or_non_finite_samp
         "unclosed label set"
     );
     assert!(import_prometheus("# only comments\n", 0, 1).is_err());
+    let quoted =
+        import_prometheus("m{path=\"/a}b,c\"} 1\nfuture 2 20000\n", 10_000, 5_000).unwrap();
+    assert_eq!(quoted.scores.len(), 1);
+    assert_eq!(quoted.scores[0].label, "m{path=\"/a}b,c\"}");
 }
 
 #[test]

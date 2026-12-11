@@ -35,7 +35,7 @@ pub struct Server {
     pub state: StateDir,
     executor: Arc<dyn ActionExecutor>,
     boot: Arc<dyn BootControl>,
-    online_cpus: u32,
+    online_cpus: std::collections::BTreeSet<u32>,
     /// One exclusive action (suite, burst, boot step) at a time.
     busy: Mutex<()>,
     /// Set before cancellation waits for `busy`, so an admitted reboot can still observe it.
@@ -56,8 +56,25 @@ const FRAME_DEADLINE: Duration = Duration::from_secs(10);
 const REJECTION_WRITE_DEADLINE: Duration = Duration::from_millis(250);
 const CANCEL_ADMISSION_DEADLINE: Duration = Duration::from_secs(30);
 
-fn online_cpus() -> u32 {
-    std::thread::available_parallelism().map_or(1, |n| n.get() as u32)
+/// The online CPU IDs. They may be sparse, so neither a count nor a bound names them.
+fn online_cpu_ids() -> std::collections::BTreeSet<u32> {
+    std::fs::read_to_string("/sys/devices/system/cpu/online")
+        .ok()
+        .and_then(|text| parse_cpu_ids(&text))
+        .unwrap_or_default()
+}
+
+fn parse_cpu_ids(list: &str) -> Option<std::collections::BTreeSet<u32>> {
+    let mut ids = std::collections::BTreeSet::new();
+    for range in list.trim().split(',') {
+        let (low, high) = range.split_once('-').unwrap_or((range, range));
+        let (low, high): (u32, u32) = (low.parse().ok()?, high.parse().ok()?);
+        if low > high || high >= 8192 {
+            return None;
+        }
+        ids.extend(low..=high);
+    }
+    Some(ids)
 }
 
 impl Server {
@@ -72,7 +89,7 @@ impl Server {
             state,
             executor,
             boot,
-            online_cpus: online_cpus(),
+            online_cpus: online_cpu_ids(),
             busy: Mutex::new(()),
             cancel_requested: AtomicBool::new(false),
             #[cfg(test)]
@@ -88,11 +105,19 @@ impl Server {
     /// Authorizes and reserves a request before any effect; only authorized outcomes are receipted.
     pub fn handle(&self, peer: PeerCredentials, envelope: Envelope) -> Response {
         let request_id = envelope.request_id.clone();
-        match self
-            .authorization
-            .authorize(&peer, &envelope, self.online_cpus)
-        {
+        let bound = self.online_cpus.last().map_or(0, |last| last + 1);
+        match self.authorization.authorize(&peer, &envelope, bound) {
             Err((code, message)) => Response::rejected(&request_id, code, message),
+            Ok(())
+                if matches!(&envelope.body, Request::ExecuteSchedulerBurst { cpu, .. }
+                    if !self.online_cpus.contains(cpu)) =>
+            {
+                Response::rejected(
+                    &request_id,
+                    ErrorCode::InvalidArgument,
+                    "cpu is not an online cpu",
+                )
+            }
             Ok(()) => {
                 let digest = match serde_json::to_vec(&envelope) {
                     Ok(bytes) => stutter_core::hash::sha256_hex(&bytes),
@@ -599,4 +624,16 @@ fn status_data(authorization: &Authorization, state: &RunnerState, boot: Value) 
         "original_boot_entry": authorization.original_boot_entry,
         "boot": boot,
     })
+}
+
+#[cfg(test)]
+mod cpu_id_tests {
+    use super::parse_cpu_ids;
+
+    #[test]
+    fn sparse_cpu_lists_name_exactly_their_ids() {
+        let ids = parse_cpu_ids("0,2-3,6\n").unwrap();
+        assert_eq!(ids.into_iter().collect::<Vec<_>>(), [0, 2, 3, 6]);
+        assert!(parse_cpu_ids("").is_none() && parse_cpu_ids("3-1").is_none());
+    }
 }

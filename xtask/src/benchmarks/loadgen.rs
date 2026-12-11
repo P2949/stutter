@@ -52,7 +52,8 @@ fn loopback_target(target: &str) -> anyhow::Result<String> {
     ensure!(port != 0, "port 0 is not a service");
     let rest = target
         .strip_prefix("http://")
-        .and_then(|t| t.split_once('/'))
+        .unwrap_or(target)
+        .split_once('/')
         .map_or(String::new(), |(_, path)| format!("/{path}"));
     let host = if host.contains(':') {
         format!("[{host}]")
@@ -116,13 +117,20 @@ pub fn import_wrk2(text: &str, offered_per_second: f64) -> anyhow::Result<LoadRu
             completed = count.parse::<u64>().ok();
         }
         if let Some(rest) = line.strip_prefix("Socket errors:") {
-            errors += rest
-                .split(',')
-                .filter_map(|part| part.split_whitespace().last()?.parse::<u64>().ok())
-                .sum::<u64>();
+            // An unreadable count is an unknown number of errors, not none.
+            for part in rest.split(',') {
+                errors += part
+                    .split_whitespace()
+                    .last()
+                    .and_then(|count| count.parse::<u64>().ok())
+                    .context("a socket error count is unreadable")?;
+            }
         }
         if let Some(rest) = line.strip_prefix("Non-2xx or 3xx responses:") {
-            errors += rest.trim().parse::<u64>().unwrap_or(0);
+            errors += rest
+                .trim()
+                .parse::<u64>()
+                .context("the non-2xx response count is unreadable")?;
         }
         if let ["99.000%", value] = tokens.as_slice() {
             p99 = millis(value);

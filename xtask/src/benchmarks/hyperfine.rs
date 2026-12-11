@@ -36,10 +36,14 @@ pub fn import(json: &[u8]) -> anyhow::Result<Vec<ImportedRuns>> {
                 .collect::<Option<_>>()
                 .context("a timing is missing, negative or not finite")?;
             ensure!(!seconds.is_empty(), "a result has no timed runs");
+            // One exit code per timed run; fewer would let an unreported run pass as clean.
             let all_exited_zero = result
                 .get("exit_codes")
                 .and_then(Value::as_array)
-                .is_some_and(|codes| codes.iter().all(|code| code.as_i64() == Some(0)));
+                .is_some_and(|codes| {
+                    codes.len() == seconds.len()
+                        && codes.iter().all(|code| code.as_i64() == Some(0))
+                });
             Ok(ImportedRuns {
                 tool: "hyperfine".to_owned(),
                 command: result

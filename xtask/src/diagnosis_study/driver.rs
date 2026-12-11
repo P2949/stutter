@@ -185,20 +185,22 @@ fn locate(root: &Path, explicit: Option<PathBuf>) -> anyhow::Result<StudyDir> {
         }));
     }
     let base = root.join(STUDY_ROOT);
-    // The newest study (by creation time, not by name) that has not finished.
-    let mut found: Vec<(u64, PathBuf)> = fs::read_dir(&base)
+    // The newest unfinished study (by creation time, not by name); only when every study has
+    // finished, the newest of those.
+    let mut found: Vec<(bool, u64, PathBuf)> = fs::read_dir(&base)
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
         .filter_map(|path| {
             let header = StudyDir(path.clone()).load_header().ok()?;
-            Some((header.created_unix_ms, path))
+            let unfinished = !path.join(inspect::COMPLETE_MARKER).is_file();
+            Some((unfinished, header.created_unix_ms, path))
         })
         .collect();
     found.sort();
     match found.pop() {
-        Some((_, path)) => Ok(StudyDir(path)),
+        Some((_, _, path)) => Ok(StudyDir(path)),
         None => bail!(
             "no study under {}; run `diagnosis-study init`",
             base.display()

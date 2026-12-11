@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 use crate::process::executable_on_path;
@@ -32,31 +33,38 @@ pub fn manifest_name(text: &str) -> Option<String> {
     })
 }
 
-pub fn steam_titles(steamapps: &Path) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(steamapps) else {
-        return Vec::new();
+/// An absent library has no titles; an unreadable one is an error, never "no match".
+pub fn steam_titles(steamapps: &Path) -> anyhow::Result<Vec<String>> {
+    let entries = match fs::read_dir(steamapps) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error).with_context(|| format!("read {}", steamapps.display())),
     };
-    let mut titles: Vec<String> = entries
-        .filter_map(Result::ok)
-        .filter(|entry| {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            name.starts_with("appmanifest_") && name.ends_with(".acf")
-        })
-        .filter_map(|entry| manifest_name(&fs::read_to_string(entry.path()).ok()?))
-        .filter(|name| {
-            // Runtimes and tools are not games.
+    let mut titles = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let file = entry.file_name();
+        let file = file.to_string_lossy();
+        if !(file.starts_with("appmanifest_") && file.ends_with(".acf")) {
+            continue;
+        }
+        let text = fs::read_to_string(entry.path())
+            .with_context(|| format!("read {}", entry.path().display()))?;
+        // Runtimes and tools are not games.
+        if let Some(name) = manifest_name(&text).filter(|name| {
             !name.starts_with("Proton")
                 && !name.starts_with("Steam Linux Runtime")
                 && !name.starts_with("Steamworks")
-        })
-        .collect();
+        }) {
+            titles.push(name);
+        }
+    }
     titles.sort();
     titles.dedup();
-    titles
+    Ok(titles)
 }
 
-pub fn collect(steamapps: &Path, allowlist: &[String]) -> Inventory {
+pub fn collect(steamapps: &Path, allowlist: &[String]) -> anyhow::Result<Inventory> {
     let controlled_tools = ["vkcube", "mangohud", "glxgears", "gamescope", "vkmark"]
         .into_iter()
         .map(|name| ToolStatus {
@@ -64,7 +72,7 @@ pub fn collect(steamapps: &Path, allowlist: &[String]) -> Inventory {
             path: executable_on_path(name),
         })
         .collect();
-    let titles = steam_titles(steamapps);
+    let titles = steam_titles(steamapps)?;
     let qualifying: Vec<String> = titles
         .iter()
         .filter(|title| allowlist.contains(title))
@@ -75,10 +83,10 @@ pub fn collect(steamapps: &Path, allowlist: &[String]) -> Inventory {
     } else {
         "eligible: run the preregistered comparison on the qualifying titles".to_owned()
     };
-    Inventory {
+    Ok(Inventory {
         controlled_tools,
         steam_titles: titles,
         qualifying_titles: qualifying,
         real_game_disposition,
-    }
+    })
 }

@@ -219,6 +219,34 @@ pub fn import_phoronix(xml: &str) -> anyhow::Result<ImportedScores> {
     })
 }
 
+/// Highest share of failed requests at which two runs are still compared.
+const MAX_ERROR_RATE: f64 = 0.05;
+
+/// The closing brace and the label pairs of a series; braces and commas inside quoted label
+/// values are part of the value.
+fn label_set(text: &str) -> Option<(usize, Vec<&str>)> {
+    let mut labels = Vec::new();
+    let (mut quoted, mut escaped, mut start) = (false, false, 1);
+    for (index, character) in text.char_indices().skip(1) {
+        match character {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            ',' | '}' if !quoted => {
+                if !text[start..index].trim().is_empty() {
+                    labels.push(&text[start..index]);
+                }
+                if character == '}' {
+                    return Some((index, labels));
+                }
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Most series and labels a Prometheus snapshot may carry before it is refused.
 const MAX_SERIES: usize = 10_000;
 const MAX_LABELS: usize = 8;
@@ -242,17 +270,15 @@ pub fn import_prometheus(
         }
         let (series, rest) = match line.find('{') {
             Some(open) => {
-                let close = line[open..]
-                    .find('}')
-                    .map(|i| open + i)
-                    .context("a series has an unclosed label set")?;
-                let labels = &line[open + 1..close];
+                let (close, labels) =
+                    label_set(&line[open..]).context("a series has an unclosed label set")?;
+                let close = open + close;
                 ensure!(
-                    labels.split(',').filter(|l| !l.trim().is_empty()).count() <= MAX_LABELS,
+                    labels.len() <= MAX_LABELS,
                     "a series has more than {MAX_LABELS} labels"
                 );
                 ensure!(
-                    labels.split(',').all(|l| l.len() <= MAX_LABEL_BYTES),
+                    labels.iter().all(|l| l.len() <= MAX_LABEL_BYTES),
                     "a label is longer than {MAX_LABEL_BYTES} bytes"
                 );
                 (line[..close + 1].to_owned(), line[close + 1..].trim())
@@ -270,7 +296,7 @@ pub fn import_prometheus(
             continue;
         }
         if let Some(stamp) = fields.next().and_then(|t| t.parse::<u64>().ok())
-            && now_ms.saturating_sub(stamp) > max_age_ms
+            && (stamp > now_ms || now_ms - stamp > max_age_ms)
         {
             continue;
         }
@@ -340,6 +366,11 @@ pub fn compare_load(
     if rate(candidate) > rate(baseline) {
         return Ok(LoadVerdict::MoreErrors);
     }
+    // Latencies of mostly failing requests do not describe the service.
+    ensure!(
+        rate(baseline) <= MAX_ERROR_RATE,
+        "the error rate exceeds {MAX_ERROR_RATE}: the runs are not comparable"
+    );
     let change = (baseline.p99_ms - candidate.p99_ms) / baseline.p99_ms * 100.0;
     Ok(if change > effect_percent {
         LoadVerdict::CandidateFaster

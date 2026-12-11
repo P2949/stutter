@@ -25,6 +25,12 @@ fn a_plan_is_bounded_loopback_only_and_rate_controlled() {
             .contains(&"http://localhost:3000/health".to_owned())
     );
     assert!(self::plan("[::1]:80", 5, 10, 1).is_ok());
+    assert!(
+        self::plan("127.0.0.1:8080/api", 5, 10, 1)
+            .unwrap()
+            .args
+            .contains(&"http://127.0.0.1:8080/api".to_owned())
+    );
 }
 
 #[test]
@@ -70,6 +76,8 @@ fn wrk2_output_becomes_a_load_run_with_errors_counted_and_p99_in_milliseconds() 
 #[test]
 fn output_without_a_result_is_an_error_not_a_zero_run() {
     assert!(import_wrk2("", 1.0).is_err());
+    let unreadable = OUTPUT.replace("responses: 3", "responses: many");
+    assert!(import_wrk2(&unreadable, 1.0).is_err());
     assert!(import_wrk2("0 requests in 10.00s\n   99.000%    1.00ms\n", 1.0).is_err());
     assert!(import_wrk2("100 requests in 10.00s\n", 1.0).is_err());
 }

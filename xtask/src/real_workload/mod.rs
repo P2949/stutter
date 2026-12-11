@@ -112,7 +112,7 @@ pub fn run(args: &RealWorkloadArgs) -> anyhow::Result<()> {
                     .collect(),
                 None => Vec::new(),
             };
-            let inventory = inventory::collect(&steamapps, &allowed);
+            let inventory = inventory::collect(&steamapps, &allowed)?;
             if inventory.steam_titles.is_empty() && !steamapps.exists() {
                 bail!("{} does not exist; pass --steamapps", steamapps.display());
             }

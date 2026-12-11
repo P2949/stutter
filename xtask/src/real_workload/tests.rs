@@ -201,13 +201,14 @@ fn an_installed_game_without_a_repeatable_benchmark_is_a_blocked_resource() {
         "\"AppState\"\n{\n\t\"name\"\t\t\"Proton Experimental\"\n}\n",
     )
     .unwrap();
-    assert_eq!(steam_titles(&dir), vec!["Some Game".to_owned()]);
+    assert_eq!(steam_titles(&dir).unwrap(), vec!["Some Game".to_owned()]);
     assert!(
         collect(&dir, &[])
+            .unwrap()
             .real_game_disposition
             .starts_with("BlockedResource")
     );
-    let allowed = collect(&dir, &["Some Game".to_owned()]);
+    let allowed = collect(&dir, &["Some Game".to_owned()]).unwrap();
     assert_eq!(allowed.qualifying_titles, vec!["Some Game".to_owned()]);
     assert!(allowed.real_game_disposition.starts_with("eligible"));
     assert_eq!(
