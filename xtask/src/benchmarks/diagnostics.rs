@@ -20,9 +20,18 @@ fn diagnostic(tool: &str, label: String, value: f64, unit: &str) -> Score {
     }
 }
 
-fn done(tool: &str, scores: Vec<Score>) -> anyhow::Result<ImportedScores> {
+fn done(tool: &str, mut scores: Vec<Score>) -> anyhow::Result<ImportedScores> {
     ensure!(!scores.is_empty(), "no {tool} values found");
     ensure!(scores.len() <= MAX_SAMPLES, "too many {tool} values");
+    // Repeated intervals keep every value under a label of its own.
+    let mut seen = std::collections::HashMap::<String, usize>::new();
+    for score in &mut scores {
+        let count = seen.entry(score.label.clone()).or_default();
+        *count += 1;
+        if *count > 1 {
+            score.label = format!("{}#{count}", score.label);
+        }
+    }
     Ok(ImportedScores {
         tool: tool.to_owned(),
         scores,
@@ -496,16 +505,19 @@ const MIN_PERF_RUNNING_PERCENT: f64 = 90.0;
 /// `.running_percent` when that is known; a value is never extrapolated or filled in.
 pub fn import_perf_stat(text: &str) -> anyhow::Result<ImportedScores> {
     let mut scores = Vec::new();
+    let mut malformed = 0_u32;
     for line in text.lines() {
-        if line.starts_with('#') {
+        if line.starts_with('#') || line.trim().is_empty() {
             continue;
         }
         let fields: Vec<&str> = line.split(',').collect();
         if fields.len() < 5 {
+            malformed += 1;
             continue;
         }
         let (value, event) = (fields[0].trim(), fields[2].trim());
         if event.is_empty() {
+            malformed += 1;
             continue;
         }
         let running = fields[4]
@@ -532,6 +544,15 @@ pub fn import_perf_stat(text: &str) -> anyhow::Result<ImportedScores> {
             ensure!(scores.len() < MAX_SAMPLES, "too many events");
             scores.push(diagnostic("perf-stat", event.to_owned(), count, "count"));
         }
+    }
+    // Unreadable lines are reported beside the values, never instead of them.
+    if malformed > 0 && !scores.is_empty() {
+        scores.push(diagnostic(
+            "perf-stat",
+            "malformed_lines".to_owned(),
+            f64::from(malformed),
+            "count",
+        ));
     }
     done("perf-stat", scores)
 }
