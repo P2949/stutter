@@ -8,15 +8,24 @@ use serde_json::Value;
 /// The first component of the absolute paths a copy may keep: the Nix store and kernel interfaces name no one.
 const SYSTEM_ROOTS: [&str; 7] = ["nix", "proc", "sys", "dev", "usr", "etc", "run"];
 
-/// A path starts after whitespace, a quote, `=`, `(` or `[`, so a URL's slashes and `a/b` are not paths.
+/// A path starts after whitespace, a quote or punctuation that introduces a value, so a URL's slashes and `a/b` are not
+/// paths.
 fn starts_path(before: Option<char>) -> bool {
-    before.is_none_or(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '=' | '(' | '['))
+    before.is_none_or(|c| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\'' | '`' | '=' | '(' | '[' | ':' | ',' | ';' | '{' | '<'
+            )
+    })
 }
 
 /// Whether `text` holds an absolute path outside the system roots.
 pub fn unlisted_path(text: &str) -> bool {
     text.char_indices().any(|(at, c)| {
-        if c != '/' || !starts_path(text[..at].chars().next_back()) {
+        // `file:///mnt/x` holds `/mnt/x`, although the slash before it is a slash.
+        let before = &text[..at];
+        if c != '/' || !(starts_path(before.chars().next_back()) || before.ends_with("file://")) {
             return false;
         }
         let rest = &text[at + 1..];

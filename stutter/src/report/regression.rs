@@ -46,6 +46,14 @@ fn ensure_comparable_sessions(baseline: &SessionFile, current: &SessionFile) -> 
             "regression_check_failed: the {name} run lost events"
         );
     }
+    anyhow::ensure!(
+        baseline.core.schema_version == current.core.schema_version
+            && !current
+                .core
+                .schema_version
+                .is_newer_than(crate::recorder::SESSION_SCHEMA_VERSION),
+        "regression_check_failed: the runs' session schemas differ or are newer than this stutter binary"
+    );
     for (field, before, after) in [
         (
             "workload_label",
@@ -68,6 +76,17 @@ fn ensure_comparable_sessions(baseline: &SessionFile, current: &SessionFile) -> 
             "regression_check_failed: {field} differs ({before:?} and {after:?})"
         );
     }
+    Ok(())
+}
+
+fn ensure_quality(name: &str, path: &Path, session: &SessionFile) -> anyhow::Result<()> {
+    let validation = session_io::validate_run_dir_shallow(path)?;
+    let quality = data_quality_summary(session, &validation);
+    anyhow::ensure!(
+        quality.level != DataQualityLevel::Low,
+        "regression_check_failed: the {name} run is of low quality ({})",
+        quality.reasons.join("; ")
+    );
     Ok(())
 }
 
@@ -104,6 +123,8 @@ pub fn check_regression(
     let current = session_io::load_session(path_current)?;
     ensure_distinct(path_baseline, path_current)?;
     ensure_comparable_sessions(&baseline, &current)?;
+    ensure_quality("baseline", path_baseline, &baseline)?;
+    ensure_quality("current", path_current, &current)?;
     let diff = run_diff_summary_from_sessions(
         path_baseline,
         path_current,

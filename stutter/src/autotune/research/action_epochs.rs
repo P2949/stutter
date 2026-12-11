@@ -359,7 +359,7 @@ pub fn pair_ranges(
 }
 
 /// Whether every window of the sealed latency `record` is exactly what its attempt's own epochs (from the raw `windows`
-/// record) and the gate's `receipts` give: the same start, end, population and maximum. A summary that differs from
+/// record) and the gate's `receipts` give: the same start, end, population, maximum, loss and target identity. A summary that differs from
 /// its raw source, or whose attempt kept no epochs, is refused.
 pub fn record_matches_epochs(
     record: &serde_json::Value,
@@ -371,12 +371,15 @@ pub fn record_matches_epochs(
     let pairs = record["pairs"].as_array().ok_or(WHY)?;
     let windows = windows.as_array().ok_or(WHY)?;
     let receipts = receipts.as_array().ok_or(WHY)?;
-    let epochs_of = |process: &super::child_verify::AttemptProcess| -> Option<Vec<Epoch>> {
-        let window = windows.iter().find(|w| {
+    let raw_of = |process: &super::child_verify::AttemptProcess| {
+        windows.iter().find(|w| {
             w["attempt"].as_u64() == Some(u64::from(process.slot))
                 && w["pid"].as_u64() == Some(u64::from(process.pid.as_u32()))
                 && w["start_ticks"].as_u64() == Some(process.start_ticks)
-        })?;
+        })
+    };
+    let epochs_of = |process: &super::child_verify::AttemptProcess| -> Option<Vec<Epoch>> {
+        let window = raw_of(process)?;
         if window["epochs_truncated"] == true {
             return None;
         }
@@ -422,6 +425,19 @@ pub fn record_matches_epochs(
             let Some((buckets, max_ns, _)) = population else {
                 return Err(WHY);
             };
+            let raw = raw_of(process).ok_or(WHY)?;
+            let (Some(lost), Some(invalid), Some(target_changed)) = (
+                raw["lost_events"].as_u64(),
+                raw["invalid_intervals"].as_u64(),
+                raw["target_changed"].as_bool(),
+            ) else {
+                return Err(WHY);
+            };
+            if window["lost"].as_u64() != Some(lost.saturating_add(invalid))
+                || window["same_target"].as_bool() != Some(!target_changed)
+            {
+                return Err(WHY);
+            }
             if window["start_unix"].as_u64() != Some(range.0)
                 || window["end_unix"].as_u64() != Some(range.1)
                 || window["max_ns"].as_u64() != Some(max_ns)

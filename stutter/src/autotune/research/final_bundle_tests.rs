@@ -617,18 +617,27 @@ fn a_long_action_studys_measured_runnable_latency_result_reaches_the_bundle() {
         };
         let tail =
             json!({ "events": 1200, "p95_ns": 1_000_000, "p99_ns": null, "max_ns": 3_000_000 });
+        // A keep is only ever made of a gain the interval shows, so its Off tail is the slower one.
+        let mut off_tail = tail.clone();
+        let mut change = Value::Null;
+        let mut tail = tail;
+        if decision == "keep" {
+            off_tail["p99_ns"] = json!(2_000_000);
+            tail["p99_ns"] = json!(1_000_000);
+            change = json!({ "mean": 50.0, "ci95_low": 50.0, "ci95_high": 50.0 });
+        }
         let measured = (0..4)
             .map(|pair| {
                 json!({
                     "off_slot": pair * 2, "on_slot": pair * 2 + 1, "outcome": outcome,
-                    "off": tail, "on": tail
+                    "off": off_tail, "on": tail
                 })
             })
             .collect::<Vec<_>>();
         json!({ "objective": "game_runnable_latency", "pairs": 4, "improved": improved,
                 "regressed": regressed, "no_effect": no_effect, "unresolved": 0,
                 "inconclusive": inconclusive, "invalid": 0,
-                "percentile_resolution": "histogram_bucket", "p99_change_percent": null,
+                "percentile_resolution": "histogram_bucket", "p99_change_percent": change,
                 "measured": measured, "decision": decision })
     };
     let kept = action(result("keep", 4, 0));

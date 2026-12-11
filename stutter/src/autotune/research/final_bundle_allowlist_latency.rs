@@ -47,7 +47,7 @@ pub(crate) fn action_latency(value: &Value) -> bool {
             && tail(&row["on"])
     });
     let counts_match = value["pairs"].as_u64().is_some_and(|pairs| {
-        pairs >= 3
+        pairs >= crate::autotune::research::action_latency::MIN_PAIRS as u64
             && COUNTS
                 .iter()
                 .try_fold(0u64, |sum, key| sum.checked_add(value[*key].as_u64()?))
@@ -59,13 +59,19 @@ pub(crate) fn action_latency(value: &Value) -> bool {
             })
     });
     let pairs = value["pairs"].as_u64().unwrap_or(0);
-    let keep = value["improved"].as_u64().unwrap_or(0) > pairs / 2
+    let majority = value["improved"].as_u64().unwrap_or(0) > pairs / 2;
+    let shown = value["p99_change_percent"]["ci95_low"]
+        .as_f64()
+        .is_some_and(|low| low >= crate::autotune::objective::DEFAULT_MIN_IMPROVEMENT_PERCENT);
+    let keep = majority
+        && shown
         && value["regressed"] == 0
         && value["unresolved"] == 0
         && value["inconclusive"] == 0
         && value["invalid"] == 0;
     let revert = value["regressed"].as_u64().unwrap_or(0) > pairs / 2;
-    let null = value["regressed"] == 0
+    let null = !majority
+        && value["regressed"] == 0
         && value["unresolved"] == 0
         && value["inconclusive"] == 0
         && value["invalid"] == 0;
@@ -116,4 +122,8 @@ fn tail(value: &Value) -> bool {
             .iter()
             .all(|key| is_or_null(&value[*key], Value::is_u64))
         && value["max_ns"].is_u64()
+        && match (value["p95_ns"].as_u64(), value["p99_ns"].as_u64()) {
+            (Some(p95), Some(p99)) => p95 <= p99,
+            _ => true,
+        }
 }

@@ -167,10 +167,10 @@ fn an_accuracy_claim_that_expires_while_in_use_stops_counting_at_the_next_decisi
     let mut source = source(&root);
     source.bind(PEER, &hello(1, 0)).unwrap();
     let now = feed(&mut source, 0, 1500, 30_000);
-    let short = claim_with(1000, 50_000, &exe_sha(), "present", BOOT, unix_now() + 1).unwrap();
+    let short = claim_with(1000, 50_000, &exe_sha(), "present", BOOT, unix_now() + 3).unwrap();
     source.set_stamp_accuracy(short, unix_now()).unwrap();
     assert_eq!(source.quality_at(now).frame_primary_eligible(), Ok(()));
-    std::thread::sleep(std::time::Duration::from_millis(2_100));
+    std::thread::sleep(std::time::Duration::from_millis(4_100));
     let quality = source.quality_at(now);
     assert!(quality.alignment_uncertainty_ms.is_nan(), "{quality:?}");
     assert_eq!(

@@ -2,7 +2,10 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::history::{AutotuneHistoryEvent, ControllerPhase, read_autotune_history_events};
+use super::{
+    history::{AutotuneHistoryEvent, ControllerPhase, read_autotune_history_events},
+    status::render::normalized_decision,
+};
 
 #[derive(Clone, Debug)]
 pub struct AutotuneReplayHistoryCommandInput {
@@ -83,14 +86,14 @@ pub fn render_replay_timeline(entries: &[ReplayTimelineEntry]) -> String {
 
 fn event_to_timeline_text(event: &AutotuneHistoryEvent) -> Vec<String> {
     let mut out = Vec::new();
-    let decision = event.decision.decision.as_str();
+    let decision = normalized_decision(&event.decision.decision);
     let reason_lower = event.reason.clone().to_ascii_lowercase();
 
     if event.phase == ControllerPhase::Observing && reason_lower.contains("baseline") {
         out.push("observing baseline".to_owned());
     }
 
-    if event.phase == ControllerPhase::Applying || decision == "StartExperiment" {
+    if event.phase == ControllerPhase::Applying || decision == "candidate_started" {
         let candidate = candidate_name(event);
         out.push(format!("candidate {candidate} applied"));
     }
@@ -112,7 +115,7 @@ fn event_to_timeline_text(event: &AutotuneHistoryEvent) -> Vec<String> {
         out.push("kept candidate".to_owned());
     }
 
-    if event.rollback_performed || decision == "Revert" {
+    if event.rollback_performed || decision == "candidate_reverted" {
         out.push("rolled back candidate".to_owned());
     }
 
@@ -146,8 +149,7 @@ fn candidate_name(event: &AutotuneHistoryEvent) -> String {
 }
 
 fn is_improved_event(event: &AutotuneHistoryEvent) -> bool {
-    let decision = event.decision.decision.as_str();
-    if matches!(decision, "Improved" | "KeepCurrent" | "Kept" | "Keep") {
+    if normalized_decision(&event.decision.decision) == "candidate_kept" {
         return true;
     }
 
@@ -156,10 +158,8 @@ fn is_improved_event(event: &AutotuneHistoryEvent) -> bool {
 }
 
 fn is_kept_event(event: &AutotuneHistoryEvent) -> bool {
-    matches!(
-        event.decision.decision.as_str(),
-        "KeepCurrent" | "Kept" | "Keep"
-    ) || event.reason.clone().to_ascii_lowercase().contains("kept")
+    normalized_decision(&event.decision.decision) == "candidate_kept"
+        || event.reason.clone().to_ascii_lowercase().contains("kept")
 }
 
 fn push_deduped_entry(entries: &mut Vec<ReplayTimelineEntry>, entry: ReplayTimelineEntry) {
@@ -294,6 +294,33 @@ mod tests {
             rollback_performed: false,
             reason: reason.to_owned(),
         }
+    }
+
+    #[test]
+    fn the_labels_the_runtime_writes_are_replayed_like_the_older_ones() {
+        let at = |decision: &str| {
+            event(
+                10,
+                ControllerPhase::Cooldown,
+                decision,
+                Some("game-main-suggested"),
+                "decided",
+            )
+        };
+        for (written, older) in [
+            ("candidate_started", "StartExperiment"),
+            ("candidate_kept", "KeepCurrent"),
+            ("candidate_reverted", "Revert"),
+        ] {
+            let (written, older) = (at(written), at(older));
+            assert_eq!(
+                event_to_timeline_text(&written),
+                event_to_timeline_text(&older)
+            );
+            assert_eq!(is_improved_event(&written), is_improved_event(&older));
+            assert_eq!(is_kept_event(&written), is_kept_event(&older));
+        }
+        assert!(is_kept_event(&at("candidate_kept")));
     }
 
     #[test]

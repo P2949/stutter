@@ -195,12 +195,14 @@ impl Sensor for NumaSensor {
 /// How many kdamonds exist and run, and how many schemes are installed by someone. Only counts.
 pub struct DamonSensor {
     root: PathBuf,
+    health: SensorHealth,
 }
 
 impl DamonSensor {
     pub fn new(kernel_mm_root: &Path) -> Self {
         Self {
             root: kernel_mm_root.join("damon/admin/kdamonds"),
+            health: SensorHealth::Healthy,
         }
     }
 
@@ -255,10 +257,14 @@ impl Sensor for DamonSensor {
 
     fn sample(&mut self, monotonic_ns: u64) -> SensorReading {
         let mut values = BTreeMap::new();
-        if let Ok((total, running, schemes)) = self.counts() {
-            values.insert("kdamonds".to_owned(), total as f64);
-            values.insert("kdamonds_running".to_owned(), running as f64);
-            values.insert("schemes_installed".to_owned(), schemes as f64);
+        match self.counts() {
+            Ok((total, running, schemes)) => {
+                values.insert("kdamonds".to_owned(), total as f64);
+                values.insert("kdamonds_running".to_owned(), running as f64);
+                values.insert("schemes_installed".to_owned(), schemes as f64);
+                self.health = SensorHealth::Healthy;
+            }
+            Err(reason) => self.health = SensorHealth::Failed(reason),
         }
         reading(
             "damon_state",
@@ -271,10 +277,7 @@ impl Sensor for DamonSensor {
     }
 
     fn health(&self) -> SensorHealth {
-        match self.counts() {
-            Ok(_) => SensorHealth::Healthy,
-            Err(reason) => SensorHealth::Failed(reason),
-        }
+        self.health.clone()
     }
 
     fn stop(&mut self) {}
@@ -283,12 +286,14 @@ impl Sensor for DamonSensor {
 /// resctrl inventory: closids, rmids and groups. Reports unavailable when it is not mounted.
 pub struct ResctrlSensor {
     root: PathBuf,
+    health: SensorHealth,
 }
 
 impl ResctrlSensor {
     pub fn new(fs_root: &Path) -> Self {
         Self {
             root: fs_root.join("resctrl"),
+            health: SensorHealth::Healthy,
         }
     }
 
@@ -364,10 +369,7 @@ impl Sensor for ResctrlSensor {
     }
 
     fn health(&self) -> SensorHealth {
-        match self.inventory() {
-            Ok(_) => SensorHealth::Healthy,
-            Err(reason) => SensorHealth::Failed(reason),
-        }
+        self.health.clone()
     }
 
     fn stop(&mut self) {}

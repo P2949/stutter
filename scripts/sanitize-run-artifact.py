@@ -259,7 +259,7 @@ class Sanitizer:
 
     def _replace_username_token(self, text: str, username: str) -> str:
         token_re = re.compile(
-            rf"(?<![A-Za-z0-9_.-]){re.escape(username)}(?![A-Za-z0-9_.-])"
+            rf"(?<![A-Za-z0-9]){re.escape(username)}(?![A-Za-z0-9])"
         )
         return token_re.sub("sanitized-user", text)
 

@@ -102,7 +102,12 @@ pub fn suggestion_from_candidate_dry_run_record(
             profile_path,
             max_safety_class,
             reason,
-        );
+        )
+        .map(|mut suggestion| {
+            suggestion.objective = candidate.objective();
+            suggestion.evidence = candidate.evidence().to_vec();
+            suggestion
+        });
     }
 
     let required_mode = required_mode_for_safety_class(&record.safety_class);

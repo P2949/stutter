@@ -159,6 +159,10 @@ fn only_system_roots_may_remain_as_absolute_paths() {
         "path=/srv/data/x",
         "(/opt/private/tool)",
         "/data",
+        "failed:/mnt/games/x",
+        "a,/srv/x",
+        "{/srv/x}",
+        "file:///mnt/games/x",
     ] {
         assert!(unlisted_path(refused), "{refused}");
     }

@@ -83,6 +83,15 @@ fn report_check_detects_regression_from_new_scored_task() {
     let err_msg = format!("{:?}", result.err().unwrap());
     assert!(err_msg.contains("regression_check_failed"));
 
+    // A baseline written under another session schema supports no verdict.
+    let mut older = session_baseline.clone();
+    older.core.schema_version = crate::recorder::ArtifactSchemaVersion::new(1);
+    let file = fs::File::create(baseline_dir.join("session.json")).unwrap();
+    serde_json::to_writer(file, &older).unwrap();
+    let result = report::check_percentile_regression(&baseline_dir, &current_dir, 1e9);
+    let err_msg = format!("{:?}", result.err().unwrap());
+    assert!(err_msg.contains("session schemas differ"), "{err_msg}");
+
     let _ = fs::remove_dir_all(baseline_dir);
     let _ = fs::remove_dir_all(current_dir);
 }
