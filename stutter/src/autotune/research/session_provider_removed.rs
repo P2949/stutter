@@ -24,6 +24,25 @@ impl CommandSession {
 }
 
 impl CommandSession {
+    /// A record of another boot owes no process or group: none survived it, so nothing it names is
+    /// signalled or waited for, and the live session it was bound to is gone with it. Only the ready
+    /// paths can still be there.
+    pub(super) fn take_over_another_boot(
+        &mut self,
+        left: Left,
+        record: RecoveryRecord,
+    ) -> Result<(), &'static str> {
+        self.stuck_paths = left
+            .stuck_paths
+            .into_iter()
+            .filter(|path| remains(path))
+            .collect();
+        self.stuck_paths
+            .extend(recover_ready_paths(left.ready, true));
+        self.record = Some(record);
+        self.persist()
+    }
+
     /// Settle the group a record names through the one durable sequence a live teardown uses, with the complete original
     /// obligations kept in every write: Requested before anything is killed, hierarchically Emptied before the group is removed,
     /// and nothing cleared until the removal is shown. A write that fails stops before the next step. The removed generation is

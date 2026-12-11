@@ -185,7 +185,7 @@ fn a_crash_after_the_start_is_found_by_the_record_it_left_and_settled() {
 }
 
 #[test]
-fn a_record_of_another_boot_authorizes_no_signal() {
+fn a_record_of_another_boot_authorizes_no_signal_and_does_not_block_a_new_session() {
     let dir = tempfile::tempdir().unwrap();
     let record = dir.path().join("s.cleanup.json");
     let uid = crate::syscall::geteuid();
@@ -214,8 +214,8 @@ fn a_record_of_another_boot_authorizes_no_signal() {
     )
     .unwrap()
     .with_record(record.clone());
-    assert!(session.is_err());
-    assert!(record.exists());
+    assert!(session.is_ok());
+    assert!(!record.exists(), "nothing of another boot is still owed");
     assert!(
         readiness::identity_of(other.id()).is_some(),
         "not signalled"

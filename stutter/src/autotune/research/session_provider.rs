@@ -171,6 +171,9 @@ impl CommandSession {
                 {
                     return Err(UNPROVEN);
                 }
+                if boot_id().ok_or(UNPROVEN)? != left.boot_id {
+                    return self.take_over_another_boot(left, record);
+                }
                 if left
                     .binding
                     .as_ref()
@@ -180,10 +183,6 @@ impl CommandSession {
                 }
                 #[cfg(not(test))]
                 if left.binding.is_none() || self.binding.as_ref() != left.binding.as_ref() {
-                    return Err(UNPROVEN);
-                }
-                let here = boot_id().ok_or(UNPROVEN)?;
-                if left.boot_id != here {
                     return Err(UNPROVEN);
                 }
                 let removed_before = self.accept_removed(&left)?;
@@ -615,9 +614,11 @@ impl SessionProvider for CommandSession {
             }
         }
         let group = self.cgroup.as_ref().and_then(LoadCgroup::identity);
+        let mut group_emptied = false;
         if self.settle_cgroup() {
             if group.is_some() {
                 self.removed = group;
+                group_emptied = kernel_contained;
             }
             self.cgroup = None;
         } else {
@@ -650,6 +651,13 @@ impl SessionProvider for CommandSession {
         }
         self.escaped.retain(|identity| readiness::alive(*identity));
         self.stuck_paths.retain(|path| remains(path));
+        // The group held every descendant, so showing it empty and removed answers what an
+        // unnamed descendant or an already reaped leader left open.
+        if group_emptied && self.stuck_paths.is_empty() && self.escaped.is_empty() {
+            self.ownership_unknown = false;
+            self.leftover.clear();
+            proven = Ok(());
+        }
         if proven.is_ok() && !(self.leftover.is_empty() && self.escaped.is_empty()) {
             proven = Err("LongSessionTeardownUnproven");
         }
