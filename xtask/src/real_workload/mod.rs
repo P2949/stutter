@@ -30,7 +30,7 @@ pub struct RealWorkloadArgs {
 pub enum RealWorkloadCommand {
     /// Check a frozen manifest and print its digest.
     Validate { manifest: PathBuf },
-    /// Classify measured pairs by a frozen manifest.
+    /// Classify caller-supplied pairs by a frozen manifest. The result is unqualified.
     Evaluate {
         manifest: PathBuf,
         /// JSON: {"facts": {...}, "pairs": [...]}.
@@ -64,6 +64,25 @@ struct Results {
     pairs: Vec<outcome::PairResult>,
 }
 
+/// What `evaluate` prints. Its facts and pairs come from the caller and are bound to no run, so the
+/// classification is arithmetic over them and never proof of anything.
+#[derive(serde::Serialize)]
+struct Evaluation {
+    qualified: bool,
+    qualification: &'static str,
+    verdict: outcome::Verdict,
+}
+
+fn evaluate(manifest: &Manifest, results: &Results) -> Evaluation {
+    let mut verdict = outcome::classify(manifest, &results.facts, &results.pairs);
+    verdict.engineering_pass = false;
+    Evaluation {
+        qualified: false,
+        qualification: "facts and pairs were supplied by the caller; only a supervised run is evidence",
+        verdict,
+    }
+}
+
 fn read_manifest(path: &Path) -> anyhow::Result<Manifest> {
     let manifest: Manifest = serde_json::from_slice(&fs::read(path)?)
         .with_context(|| format!("{} is not a manifest", path.display()))?;
@@ -95,8 +114,8 @@ pub fn run(args: &RealWorkloadArgs) -> anyhow::Result<()> {
         RealWorkloadCommand::Evaluate { manifest, results } => {
             let manifest = read_manifest(manifest)?;
             let results: Results = serde_json::from_slice(&fs::read(results)?)?;
-            let verdict = outcome::classify(&manifest, &results.facts, &results.pairs);
-            println!("{}", serde_json::to_string_pretty(&verdict)?);
+            let evaluation = evaluate(&manifest, &results);
+            println!("{}", serde_json::to_string_pretty(&evaluation)?);
             Ok(())
         }
         RealWorkloadCommand::Inventory {

@@ -1,4 +1,5 @@
 use super::{
+    Results, evaluate,
     inventory::{collect, manifest_name, steam_titles},
     manifest::*,
     outcome::*,
@@ -173,6 +174,18 @@ fn faults_blocks_and_thin_data_come_first() {
         classify(&manifest(), &facts(), &invalid).outcome,
         Outcome::Inconclusive
     );
+}
+
+#[test]
+fn evaluating_supplied_facts_never_qualifies_them() {
+    let results = Results {
+        facts: facts(),
+        pairs: pairs(6, 100.0, 70.0, 10.0),
+    };
+    let evaluation = evaluate(&manifest(), &results);
+    assert_eq!(evaluation.verdict.outcome, Outcome::PerformancePass);
+    assert!(!evaluation.qualified);
+    assert!(!evaluation.verdict.engineering_pass);
 }
 
 #[test]

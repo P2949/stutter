@@ -57,7 +57,8 @@ reading is context for diagnosis and never triggers a write.
 * `xtask real-workload validate | run | resume | evaluate | inventory`: a frozen, counterbalanced,
   supervised comparison with a preregistered threshold. A run on this repository's controlled vkcube
   workload is under [validation/real-workload](validation/real-workload/controlled-vkcube/README.md);
-  it is an engineering check, not real-game evidence.
+  it is an engineering check, not real-game evidence. `evaluate` only redoes the arithmetic over facts
+  and pairs the caller supplies, and marks its output unqualified.
 * `xtask benchmarks verify | import-hyperfine`: verified external artifacts as evidence, never as authority.
 * `xtask offline-optimization check`: PGO, AutoFDO and BOLT plans are validated, never built or applied.
 * `xtask closeout-report`: the per-tool dispositions, refusing to overstate the ledger.
