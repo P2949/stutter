@@ -82,7 +82,13 @@ pub fn run(args: &RealWorkloadArgs) -> anyhow::Result<()> {
             out,
             stutter_bin,
         } => {
-            let report = run::run(manifest, out, stutter_bin, true)?;
+            let report = run::run_guarded(
+                manifest,
+                out,
+                stutter_bin,
+                true,
+                &crate::owned_study::host::require_idle_host,
+            )?;
             println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(())
         }

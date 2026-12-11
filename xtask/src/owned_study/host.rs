@@ -6,11 +6,16 @@
 use std::{fs, io, path::Path};
 
 const MAX_ENTRIES: usize = 200_000;
-const MARKERS: [&str; 4] = [
+const MARKERS: [&str; 9] = [
     "SteamLaunch AppId",
     "steamapps/common",
     "gamescope",
     "pressure-vessel",
+    "wineserver",
+    "wine-preloader",
+    "wine64-preloader",
+    "lutris-wrapper",
+    "heroic",
 ];
 /// Processes whose command line merely MENTIONS a game (a shell, a grep) are not games.
 const MENTIONERS: [&str; 6] = ["zsh", "bash", "sh", "grep", "pgrep", "xtask"];
@@ -72,6 +77,19 @@ fn inspect_process(dir: &Path) -> io::Result<Seen> {
     } else {
         Seen::Plain
     })
+}
+
+/// Refuses to start load or live work unless this host is verifiably free of games.
+pub fn require_idle_host() -> anyhow::Result<()> {
+    match inspect(Path::new("/proc"), std::process::id()) {
+        HostState::Safe => Ok(()),
+        HostState::Busy(what) => {
+            anyhow::bail!("BLOCKED: a game or launcher is running ({what})")
+        }
+        HostState::Incomplete(what) => {
+            anyhow::bail!("BLOCKED: host inspection is incomplete ({what})")
+        }
+    }
 }
 
 pub fn inspect(proc_root: &Path, own_pid: u32) -> HostState {

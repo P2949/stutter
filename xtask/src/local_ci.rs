@@ -405,6 +405,7 @@ fn run_live_script(root: &Path, script: &str) -> anyhow::Result<()> {
 
 pub fn ci_live(root: &Path) -> anyhow::Result<()> {
     ensure!(cfg!(target_os = "linux"), "the live smokes require Linux");
+    crate::owned_study::host::require_idle_host()?;
     run_process(root, "cargo", &["build", "-p", "stutter"])?;
     run_process(
         root,

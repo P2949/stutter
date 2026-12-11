@@ -216,6 +216,8 @@ fn allowed_cpu() -> anyhow::Result<u32> {
 }
 
 pub fn run(root: &Path, suite: Suite) -> anyhow::Result<()> {
+    // Every suite starts load or changes live state, so none starts beside a game.
+    crate::owned_study::host::require_idle_host()?;
     let (out, stutter_bin, seconds) = match suite {
         Suite::Observation {
             out,

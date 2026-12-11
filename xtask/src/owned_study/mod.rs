@@ -11,7 +11,7 @@ use clap::Subcommand;
 
 mod analyze;
 mod diagnostics;
-mod host;
+pub(crate) mod host;
 mod journal;
 mod manifest;
 mod run;

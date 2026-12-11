@@ -194,11 +194,25 @@ pub struct RunReport {
 /// Runs, or resumes, the manifest's comparison. A slot whose result file exists is not repeated, so
 /// a crash costs at most the interrupted execution, and nothing is ever re-run to chase a result.
 /// `require_gpu_health`: refuse to call a run clean when the kernel log could not be read.
+#[cfg(test)]
 pub fn run(
     manifest_path: &Path,
     out: &Path,
     stutter_bin: &Path,
     require_gpu_health: bool,
+) -> anyhow::Result<RunReport> {
+    run_guarded(manifest_path, out, stutter_bin, require_gpu_health, &|| {
+        Ok(())
+    })
+}
+
+/// `host_idle` is asked before every slot and an error starts nothing further.
+pub fn run_guarded(
+    manifest_path: &Path,
+    out: &Path,
+    stutter_bin: &Path,
+    require_gpu_health: bool,
+    host_idle: &dyn Fn() -> anyhow::Result<()>,
 ) -> anyhow::Result<RunReport> {
     let manifest: Manifest = serde_json::from_slice(&fs::read(manifest_path)?)
         .with_context(|| format!("{} is not a manifest", manifest_path.display()))?;
@@ -272,6 +286,13 @@ pub fn run(
             !require_gpu_health || gpu_faults_since(now_unix()).is_some(),
             "the kernel log cannot be read, so GPU health is unknown; nothing is started"
         );
+        host_idle()?;
+        // The pinned binary is checked for the slot that runs it, not only at the start.
+        ensure!(
+            sha256_hex(&fs::read(stutter_bin).context("read the stutter binary")?)
+                == manifest.binary_sha256,
+            "the stutter binary changed during the study; nothing further is started"
+        );
         let (execution, _) = execute_one(&manifest, stutter_bin, out, slot, &candidate)?;
         publish(&result_path, &serde_json::to_string_pretty(&execution)?)?;
         let fault = !execution.gpu_faults.is_empty();
@@ -341,8 +362,14 @@ pub fn assemble(
                     .collect::<Option<_>>()?,
             })
         })();
+        // A failed or killed run is not a measurement, even if it left frames behind.
+        let completed = |e: &Execution| matches!(e.exit.as_str(), "exited:0" | "ended_by_deadline");
         match row {
-            Some(row) if base.frames > 0 && treat.frames > 0 => pairs.push(row),
+            Some(row)
+                if completed(base) && completed(treat) && base.frames > 0 && treat.frames > 0 =>
+            {
+                pairs.push(row);
+            }
             _ => damaged = true,
         }
     }
