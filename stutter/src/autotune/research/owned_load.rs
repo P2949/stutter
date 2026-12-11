@@ -92,6 +92,9 @@ pub struct LoadRecord {
     pub samples: Vec<LoadSample>,
 }
 
+/// A test fixture cgroup has no kernel directory; a live one always has a generation.
+const FIXTURE_GENERATION: (u64, u64) = if cfg!(test) { (1, 1) } else { (0, 0) };
+
 /// A running load. Dropping it kills and reaps it.
 pub struct OwnedLoad {
     children: Vec<Child>,
@@ -259,9 +262,10 @@ impl OwnedLoad {
             .ok_or("OwnedLoadIdentityUnknown")?;
         let cgroup = LoadCgroup::create()?;
         let parent_cgroup = cgroup.parent_shown();
-        let (cgroup_device, cgroup_inode) = cgroup
-            .identity()
-            .map_or((0, 0), |identity| (identity.device, identity.inode));
+        let (cgroup_device, cgroup_inode) =
+            cgroup.identity().map_or(FIXTURE_GENERATION, |identity| {
+                (identity.device, identity.inode)
+            });
         let mut load = Self {
             children: Vec::with_capacity(workers),
             cgroup,
