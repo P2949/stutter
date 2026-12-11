@@ -95,9 +95,9 @@ pub use model::{
     FocusReportSummary, ForegroundReportSummary, FrameOutlierView, FramePacingSummary,
     GpuEngineActivitySummary, HtmlChartArtifacts, HtmlReportModel, KmsTimingSummary, PressureKind,
     PressurePeakWindow, PressureTimelineCoverage, PressureTimelineSummary, PressureWindow,
-    RegressionMetric, ReportAnalysisJson, RuntimeSliceAnalysisSummary, RuntimeThreadSummary,
-    ScanoutWindowEstimate, SpikeClusterAnalysis, SpikeClusterSource, SpikeDensityBucket,
-    TaskHtmlRow, WaylandPresentationSummary,
+    REPORT_ANALYSIS_SCHEMA_VERSION, RegressionMetric, ReportAnalysisJson,
+    RuntimeSliceAnalysisSummary, RuntimeThreadSummary, ScanoutWindowEstimate, SpikeClusterAnalysis,
+    SpikeClusterSource, SpikeDensityBucket, TaskHtmlRow, WaylandPresentationSummary,
 };
 pub(crate) use model::{
     ReportBuildResult, ReportInputModel, SpikeClusterCandidate, TextReportCorrelationSection,

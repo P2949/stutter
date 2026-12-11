@@ -34,7 +34,10 @@ pub fn build_spike_density(spikes: &[SpikeEvent], bucket_ms: u64) -> Vec<SpikeDe
     let mut buckets: BTreeMap<u64, BucketAccum> = BTreeMap::new();
 
     for spike in spikes {
-        let elapsed_ms = spike.elapsed_ms.unwrap_or(0);
+        // A spike with no time belongs to no bucket; counting it at the start would invent a peak.
+        let Some(elapsed_ms) = spike.elapsed_ms else {
+            continue;
+        };
         let latency_ms = spike.latency_ns as f64 / 1_000_000.0;
 
         let bucket_idx = elapsed_ms / bucket_ms;

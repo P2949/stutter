@@ -196,6 +196,7 @@ pub(crate) fn build_report_analysis_from_input_with_config(
 
     Ok(ReportBuildResult {
         analysis: ReportAnalysisJson {
+            report_schema_version: crate::report::REPORT_ANALYSIS_SCHEMA_VERSION,
             analysis_objective_contracts: crate::autotune::objective::ObjectiveKind::ALL
                 .into_iter()
                 .map(|kind| kind.descriptor())

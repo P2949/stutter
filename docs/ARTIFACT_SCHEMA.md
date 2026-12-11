@@ -876,6 +876,8 @@ Likely downgrade reasons include:
 `stutter report --analysis-json <run-dir>` is the preferred stable machine
 interface. It includes:
 
+- `report_schema_version`: 1; raised when a key is renamed, removed or changes meaning
+- `analysis_objective_contracts` (omitted when empty)
 - `session`
 - `cluster_analysis`
 - `frame_diagnoses`
@@ -888,6 +890,13 @@ interface. It includes:
 - `kms_timing`
 - `drm_fence_timing`
 - `wayland_presentation`
+- `runtime_slices`
+- `diagnosis_thresholds`
+- `cross_gpu_fence`
+- `direct_scanout`
+- `dmabuf_path`
+- `gpu_engine_activity`
+- `display_path_diagnosis`
 
 External automation should prefer this over parsing raw report text. Text
 reports and HTML reports are user-facing and less stable. Raw artifacts are
@@ -1008,6 +1017,11 @@ The command reports frame-pacing, KMS, DRM-fence, Wayland-presentation, and
 scheduler-control deltas. It refuses to frame one run as a high-confidence
 estimate, downgrades confidence for non-comparable runs, and uses cautious
 wording: this is an A/B estimate, not direct photon latency.
+
+### Large integers
+
+Timestamps and durations in nanoseconds are JSON integers that exceed 2^53. Read them with an integer-aware
+parser: JavaScript numbers and `jq` arithmetic round them.
 
 ## Validation Command
 

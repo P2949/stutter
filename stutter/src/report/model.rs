@@ -42,8 +42,13 @@ pub struct RuntimeThreadSummary {
     pub elapsed_ms: u64,
 }
 
+/// Raised when a key of the `--analysis-json` document is renamed, removed or changes meaning.
+pub const REPORT_ANALYSIS_SCHEMA_VERSION: u32 = 1;
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ReportAnalysisJson {
+    /// [`REPORT_ANALYSIS_SCHEMA_VERSION`] of the generator that wrote this document.
+    pub report_schema_version: u32,
     /// Contracts of this report generator, not evidence captured by the run.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub analysis_objective_contracts: Vec<crate::autotune::objective::ObjectiveDescriptor>,

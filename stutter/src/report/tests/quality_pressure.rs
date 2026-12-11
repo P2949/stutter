@@ -543,6 +543,7 @@ fn analysis_json_contains_pressure_timeline() {
     let session = minimal_session_for_report_test();
     let validation = crate::session_io::RunValidationReport::default();
     let analysis = ReportAnalysisJson {
+        report_schema_version: crate::report::REPORT_ANALYSIS_SCHEMA_VERSION,
         analysis_objective_contracts: Vec::new(),
         session: session.clone(),
         cluster_analysis: SpikeClusterAnalysis {
