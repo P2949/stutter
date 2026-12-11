@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use crate::model::ReportModel;
 
@@ -185,17 +188,10 @@ where
         if let Some(current_task) = current_tasks.get(identity) {
             compared_tasks += 1;
             let delta = task_delta(identity.clone(), baseline_task, current_task);
-            if delta.delta_max_ns > 0
-                || delta.delta_p99_ns > 0
-                || delta.delta_p95_ns > 0
-                || delta.delta_over_1ms > 0
-            {
+            let moves = material_moves(&delta);
+            if moves.contains(&Ordering::Greater) {
                 regressions.push(delta);
-            } else if delta.delta_max_ns < 0
-                || delta.delta_p99_ns < 0
-                || delta.delta_p95_ns < 0
-                || delta.delta_over_1ms < 0
-            {
+            } else if moves.contains(&Ordering::Less) {
                 improvements.push(delta);
             }
         }
@@ -300,6 +296,45 @@ fn task_delta<I>(
         current_over_1ms: current.over_1ms,
         delta_over_1ms: current.over_1ms as i64 - baseline.over_1ms as i64,
     }
+}
+
+/// A latency change no larger than this, and no larger than a hundredth of the baseline, is
+/// measurement noise rather than a verdict.
+const NOISE_NS: u64 = 10_000;
+
+/// Which way each metric moved by more than noise: `Greater` is worse.
+fn material_moves<I>(delta: &ReportTaskDelta<I>) -> [Ordering; 4] {
+    let latency = |change: i64, baseline: u64| {
+        if change.unsigned_abs() > (baseline / 100).min(NOISE_NS) {
+            change.cmp(&0)
+        } else {
+            Ordering::Equal
+        }
+    };
+    // Tail counts grow with the length of a run, so the current count is held against the
+    // baseline's rate over the current number of samples.
+    let expected = if delta.baseline_samples == 0 {
+        delta.baseline_over_1ms as f64
+    } else {
+        delta.baseline_over_1ms as f64 * delta.current_samples as f64
+            / delta.baseline_samples as f64
+    };
+    let excess = delta.current_over_1ms as f64 - expected;
+    let tail = if excess.abs() >= 1.0 && excess.abs() > expected / 10.0 {
+        if excess > 0.0 {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        }
+    } else {
+        Ordering::Equal
+    };
+    [
+        latency(delta.delta_max_ns, delta.baseline_max_ns),
+        latency(delta.delta_p99_ns, delta.baseline_p99_ns),
+        latency(delta.delta_p95_ns, delta.baseline_p95_ns),
+        tail,
+    ]
 }
 
 fn compare_regression<I>(
@@ -424,6 +459,35 @@ mod tests {
         assert!(diff.p99_latency_changed);
         assert!(diff.top_culprit_changed);
         assert!(diff.data_quality_changed);
+    }
+
+    #[test]
+    fn noise_and_a_longer_run_are_not_regressions() {
+        let run = |samples, p99, max, over_1ms| {
+            let mut row = task("render", p99, p99, max, true);
+            row.samples = samples;
+            row.over_1ms = over_1ms;
+            vec![row]
+        };
+        // The tail halves and the maximum moves by a nanosecond.
+        let better = diff_report_task_sets(
+            run(1_000, 10_000_000, 10_000_000, 100),
+            run(1_000, 5_000_000, 10_000_001, 50),
+        );
+        assert!(better.regressions.is_empty());
+        assert_eq!(better.improvements.len(), 1);
+        // Twice as long at the same rate: twice the count is the same behaviour.
+        let longer = diff_report_task_sets(
+            run(1_000, 10_000_000, 10_000_000, 100),
+            run(2_000, 10_000_000, 10_000_000, 200),
+        );
+        assert!(longer.regressions.is_empty() && longer.improvements.is_empty());
+        // The same count in half the samples is twice the rate.
+        let worse = diff_report_task_sets(
+            run(2_000, 10_000_000, 10_000_000, 100),
+            run(1_000, 10_000_000, 10_000_000, 100),
+        );
+        assert_eq!(worse.regressions.len(), 1);
     }
 
     #[test]

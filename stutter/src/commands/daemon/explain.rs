@@ -164,6 +164,22 @@ pub fn what_changed_output_from_explain(explain: DaemonExplainOutput) -> DaemonW
     }
 }
 
+/// Without a state file the mode and phase held here are defaults: they say nothing about a service
+/// that writes its state elsewhere, so they are not shown as its own.
+fn push_mode_and_phase(
+    text: &mut String,
+    loaded: bool,
+    mode: crate::daemon::policy::DaemonMode,
+    phase: DaemonPhase,
+) {
+    if loaded {
+        text.push_str(&format!("mode: {mode}\n"));
+        text.push_str(&format!("phase: {}\n", phase.lifecycle_label()));
+    } else {
+        text.push_str("mode: unknown\nphase: unknown\n");
+    }
+}
+
 pub fn render_explain_text(output: &DaemonExplainOutput) -> String {
     let mut text = String::new();
 
@@ -171,11 +187,12 @@ pub fn render_explain_text(output: &DaemonExplainOutput) -> String {
     text.push_str("==============\n");
     text.push_str(&format!("state_loaded: {}\n", output.status.state_loaded));
     text.push_str(&format!("state_path: {}\n", output.status.state_path));
-    text.push_str(&format!("mode: {}\n", output.status.state.mode));
-    text.push_str(&format!(
-        "phase: {}\n",
-        output.status.state.phase.lifecycle_label()
-    ));
+    push_mode_and_phase(
+        &mut text,
+        output.status.state_loaded,
+        output.status.state.mode,
+        output.status.state.phase,
+    );
     text.push_str(&format!(
         "health: {}\n",
         output.status.current_health.state.as_str()
@@ -236,8 +253,7 @@ pub fn render_why_not_optimize_text(output: &DaemonWhyNotOptimizeOutput) -> Stri
     text.push_str("=======================\n");
     text.push_str(&format!("state_loaded: {}\n", output.state_loaded));
     text.push_str(&format!("state_path: {}\n", output.state_path));
-    text.push_str(&format!("mode: {}\n", output.mode));
-    text.push_str(&format!("phase: {}\n", output.phase.lifecycle_label()));
+    push_mode_and_phase(&mut text, output.state_loaded, output.mode, output.phase);
     text.push_str(&format!("health: {}\n", output.health.state.as_str()));
     text.push_str(&format!("watchdog_ok: {}\n", output.watchdog.ok));
     text.push_str(&format!(
@@ -382,8 +398,7 @@ pub fn render_what_changed_text(output: &DaemonWhatChangedOutput) -> String {
     text.push_str("===================\n");
     text.push_str(&format!("state_loaded: {}\n", output.state_loaded));
     text.push_str(&format!("state_path: {}\n", output.state_path));
-    text.push_str(&format!("mode: {}\n", output.mode));
-    text.push_str(&format!("phase: {}\n", output.phase.lifecycle_label()));
+    push_mode_and_phase(&mut text, output.state_loaded, output.mode, output.phase);
     text.push_str(&format!("health: {}\n", output.health.state.as_str()));
     text.push_str(&format!("watchdog_ok: {}\n", output.watchdog.ok));
     text.push_str("changes:\n");
