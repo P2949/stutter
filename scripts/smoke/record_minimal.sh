@@ -28,12 +28,9 @@ trap cleanup EXIT
 
 export RUST_LOG="${RUST_LOG:-info}"
 
-# Ensure stutter is built
+# Always build: an existing binary may be from other source.
+cargo build
 STUTTER_BIN="$(pwd)/target/debug/stutter"
-if [ ! -f "$STUTTER_BIN" ]; then
-    echo "stutter binary not found, building..."
-    cargo build
-fi
 
 # Define the record command
 # Exact CLI names: record, --tree-pid, --duration, --out-dir
@@ -91,15 +88,21 @@ for req in metadata.json session.json; do
         exit 1
     fi
     echo "Validating ${req}..."
-    python3 -c "import json; json.load(open('${ACTUAL_DIR}/${req}'))"
+    jq -e . "${ACTUAL_DIR}/${req}" >/dev/null
 done
+
+# Well-formed but empty means nothing was recorded.
+if ! jq -e '(.tasks | length) > 0' "${ACTUAL_DIR}/session.json" >/dev/null; then
+    echo "FAIL: the session records no task"
+    exit 1
+fi
 
 # Optional NDJSON files (validate only if present)
 for opt in interval.json tree_events.json scx_events.json irq_events.json gpu_samples.json frame_events.json block_io_events.json; do
     if [ -f "${ACTUAL_DIR}/${opt}" ]; then
         echo "Validating ${opt} (NDJSON)..."
         # NDJSON validation: each line must be valid JSON
-        python3 -c "import json; [json.loads(line) for line in open('${ACTUAL_DIR}/${opt}') if line.strip()]"
+        jq -c . "${ACTUAL_DIR}/${opt}" >/dev/null
     fi
 done
 

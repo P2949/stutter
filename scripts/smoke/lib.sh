@@ -32,6 +32,11 @@ run_or_skip_live() {
         return 0
     fi
 
+    # A time limit that was reached means the program ran: its log is not a reason to skip.
+    if [ $status -eq 124 ]; then
+        return 124
+    fi
+
     # Check if failure is due to missing permissions or capabilities for eBPF
     if grep -qiE "permission denied|operation not permitted|failed to load ebpf|capabilities|insufficient" output.log; then
         echo "SKIP: live eBPF smoke requires root/capabilities"

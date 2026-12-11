@@ -35,12 +35,9 @@ trap cleanup EXIT
 
 export RUST_LOG="${RUST_LOG:-info}"
 
-# Verify stutter binary existence
+# Always build: an existing binary may be from other source.
+cargo build
 STUTTER_BIN="$(pwd)/target/debug/stutter"
-if [ ! -f "$STUTTER_BIN" ]; then
-    echo "stutter binary not found, building..."
-    cargo build
-fi
 
 # Define the monitor command
 # Using exact CLI flags: monitor, --tree-pid, --no-record
@@ -52,7 +49,7 @@ echo "Running stutter monitor against tree PID $ROOT_PID for 7 seconds..."
 # We pushd to the output directory so the log is saved there.
 pushd "${OUT_DIR}" > /dev/null
 STATUS=0
-run_or_skip_live timeout 7s "${CMD[@]}" || STATUS=$?
+run_or_skip_live timeout -s INT 7s "${CMD[@]}" || STATUS=$?
 popd > /dev/null
 
 if [ $STATUS -eq 77 ]; then
@@ -67,13 +64,12 @@ elif [ $STATUS -ne 0 ]; then
     exit $STATUS
 fi
 
-# Validate output markers
+# A task line with samples is the monitor's own measurement; banners and headings are not.
 LOG="${OUT_DIR}/output.log"
-# Requirements: output.log must contain at least one of: tree_target_added, tree_target_removed, summary, session
-if grep -qiE "tree_target_added|tree_target_removed|target_added|target_removed|summary|session" "$LOG"; then
-    echo "PASS: Smoke test successful. Found expected markers in $LOG."
+if grep -qE "task=[0-9]+ comm=.* samples=[1-9]" "$LOG"; then
+    echo "PASS: Smoke test successful. Found a sampled task in $LOG."
 else
-    echo "FAIL: Expected markers not found in $LOG."
+    echo "FAIL: No sampled task found in $LOG."
     echo "--- Log Content ---"
     cat "$LOG"
     exit 1
