@@ -115,7 +115,13 @@ pub fn state(contexts: &[Option<ThermalContext>]) -> ThermalState {
             .any(|(low, high)| high - low > MAX_START_SPREAD_MC);
     if drifted {
         ThermalState::Drifted
-    } else if cpu.is_none() || gpu.is_none() {
+    } else if cpu.is_none()
+        || gpu.is_none()
+        || all
+            .iter()
+            .any(|c| c.end.cpu_mc.is_none() || c.end.gpu_mc.is_none())
+    {
+        // A missing end temperature cannot show the attempt did not end limited or drifted.
         ThermalState::Unproven
     } else {
         ThermalState::Consistent

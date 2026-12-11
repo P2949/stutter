@@ -130,3 +130,12 @@ fn a_confirmation_that_drifted_from_its_pilot_is_outside_the_frozen_band() {
     assert!(!pilot.admits(None));
     assert_eq!(band([at(60_000), None]), None);
 }
+
+#[test]
+fn a_missing_end_temperature_leaves_the_study_unproven() {
+    let mut blind_end = context((55_000, 48_000), (60_000, 50_000)).unwrap();
+    blind_end.end.gpu_mc = None;
+    let whole = context((55_000, 48_000), (60_000, 50_000));
+    assert_eq!(state(&[whole, whole]), ThermalState::Consistent);
+    assert_eq!(state(&[whole, Some(blind_end)]), ThermalState::Unproven);
+}
