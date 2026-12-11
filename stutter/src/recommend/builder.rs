@@ -191,6 +191,22 @@ pub fn build_baseline_tune_recommendation_for_baselines_with_options(
             || metric.improvement_delta <= 0.0
     });
 
+    // A better composite score does not buy a worse tail: more slow frames or spikes than the
+    // baseline's median, beyond a small margin, calls for a retest.
+    let worse_tail_metrics: Vec<&str> = formal_metrics
+        .iter()
+        .filter(|metric| metric.metric != "diagnostic_raw_score_total")
+        .filter(|metric| materially_worse(metric))
+        .map(|metric| metric.metric.as_str())
+        .collect();
+    if !worse_tail_metrics.is_empty() {
+        warnings.push(format!(
+            "tuned runs are worse than baseline on: {}",
+            worse_tail_metrics.join(", ")
+        ));
+    }
+    let tail_regression_blocks_recommendation = !worse_tail_metrics.is_empty();
+
     let score_effect_size =
         formal_metric_effect_size(&formal_metrics, "diagnostic_raw_score_total");
     let score_noise_ratio =
@@ -253,6 +269,7 @@ pub fn build_baseline_tune_recommendation_for_baselines_with_options(
         } else if baseline_quality_blocks_recommendation
             || baseline_score_blocks_recommendation
             || formal_score_blocks_recommendation
+            || tail_regression_blocks_recommendation
             || improvement < improvement_threshold
         {
             TuneRecommendationVerdict::NeedsRetest
@@ -501,6 +518,16 @@ fn valid_candidates_for_profile<'a>(
         .iter()
         .filter(|candidate| candidate.profile == profile && candidate.valid)
         .collect()
+}
+
+/// Significantly worse, or worse by more than a twentieth of the baseline median. The largest
+/// single latency is one sample, so only significance counts there.
+pub(super) fn materially_worse(metric: &FormalMetricComparison) -> bool {
+    let worse_by = metric.tuned_median - metric.baseline_median;
+    metric.enough_samples
+        && worse_by > 0.0
+        && (metric.statistically_significant
+            || metric.metric != "max_latency_ns" && worse_by > metric.baseline_median * 0.05)
 }
 
 fn formal_metric_comparisons(

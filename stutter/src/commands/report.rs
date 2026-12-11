@@ -91,6 +91,9 @@ pub fn run_check_command(input: CheckCommandInput) -> anyhow::Result<()> {
         input.max_max_regression_ms,
         input.json,
         input.top,
-        input.filter_class,
+        report::ComparisonScope {
+            filter_class: input.filter_class,
+            allow_removed_tasks: input.allow_removed_tasks,
+        },
     )
 }

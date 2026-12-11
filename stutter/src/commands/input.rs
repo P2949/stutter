@@ -236,6 +236,7 @@ pub struct CheckCommandInput {
     pub json: bool,
     pub top: usize,
     pub filter_class: Option<TaskClass>,
+    pub allow_removed_tasks: bool,
 }
 
 #[derive(Debug)]

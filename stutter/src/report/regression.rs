@@ -22,6 +22,68 @@ pub struct RegressionViolation {
     pub new_task: bool,
 }
 
+/// Which tasks a check compares, and what it may overlook.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ComparisonScope {
+    pub filter_class: Option<TaskClass>,
+    /// A scored baseline task absent from the current run is otherwise a failure: it was not measured.
+    pub allow_removed_tasks: bool,
+}
+
+fn ensure_distinct(baseline: &Path, current: &Path) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        std::fs::canonicalize(baseline)? != std::fs::canonicalize(current)?,
+        "regression_check_failed: baseline and current are the same run"
+    );
+    Ok(())
+}
+
+/// A run that lost events, or measured another workload, says nothing about a regression.
+fn ensure_comparable_sessions(baseline: &SessionFile, current: &SessionFile) -> anyhow::Result<()> {
+    for (name, session) in [("baseline", baseline), ("current", current)] {
+        anyhow::ensure!(
+            session.core.intervals_dropped == 0 && session.core.drop_counters.total() == 0,
+            "regression_check_failed: the {name} run lost events"
+        );
+    }
+    for (field, before, after) in [
+        (
+            "workload_label",
+            &baseline.core.workload_label,
+            &current.core.workload_label,
+        ),
+        (
+            "scenario_name",
+            &baseline.core.scenario_name,
+            &current.core.scenario_name,
+        ),
+        (
+            "route_label",
+            &baseline.core.route_label,
+            &current.core.route_label,
+        ),
+    ] {
+        anyhow::ensure!(
+            before == after,
+            "regression_check_failed: {field} differs ({before:?} and {after:?})"
+        );
+    }
+    Ok(())
+}
+
+fn ensure_population(diff: &RunDiffSummary, allow_removed_tasks: bool) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        diff.compared_tasks > 0,
+        "regression_check_failed: no task was measured in both runs"
+    );
+    let removed = diff.removed_tasks.iter().filter(|task| task.scored).count();
+    anyhow::ensure!(
+        allow_removed_tasks || removed == 0,
+        "regression_check_failed: {removed} scored baseline tasks were not measured in the current run (see --allow-removed-tasks)"
+    );
+    Ok(())
+}
+
 pub fn check_regression(
     path_baseline: &Path,
     path_current: &Path,
@@ -29,9 +91,27 @@ pub fn check_regression(
     max_max_regression_ms: Option<f64>,
     json: bool,
     top: usize,
-    filter_class: Option<TaskClass>,
+    scope: ComparisonScope,
 ) -> anyhow::Result<()> {
-    let diff = build_run_diff_summary(path_baseline, path_current, filter_class)?;
+    anyhow::ensure!(
+        [max_regression_p99_ms, max_max_regression_ms]
+            .into_iter()
+            .flatten()
+            .all(|ms| ms.is_finite() && ms >= 0.0),
+        "regression_check_failed: thresholds must be finite and non-negative"
+    );
+    let baseline = session_io::load_session(path_baseline)?;
+    let current = session_io::load_session(path_current)?;
+    ensure_distinct(path_baseline, path_current)?;
+    ensure_comparable_sessions(&baseline, &current)?;
+    let diff = run_diff_summary_from_sessions(
+        path_baseline,
+        path_current,
+        &baseline,
+        &current,
+        scope.filter_class,
+    );
+    ensure_population(&diff, scope.allow_removed_tasks)?;
     let mut violations = Vec::new();
 
     if let Some(threshold_ms) = max_regression_p99_ms {
@@ -144,6 +224,6 @@ pub fn check_percentile_regression(
         None,
         false,
         10,
-        None,
+        ComparisonScope::default(),
     )
 }

@@ -79,7 +79,9 @@ pub(crate) use analysis::{
 };
 #[cfg(test)]
 pub use diff::render_diff_report;
-pub(crate) use diff::{RunDiffSummary, TaskDeltaSummary, build_run_diff_summary};
+pub(crate) use diff::{
+    RunDiffSummary, TaskDeltaSummary, build_run_diff_summary, run_diff_summary_from_sessions,
+};
 pub use diff::{print_batch_report, print_diff_report};
 #[cfg(test)]
 pub use html::build_html_report_model;
@@ -103,7 +105,9 @@ pub(crate) use model::{
 };
 #[cfg(test)]
 pub use regression::check_percentile_regression;
-pub use regression::{RegressionCheckSummary, RegressionViolation, check_regression};
+pub use regression::{
+    ComparisonScope, RegressionCheckSummary, RegressionViolation, check_regression,
+};
 #[cfg(test)]
 pub(crate) use render::html::render_html_report;
 pub(crate) use render::text::render_check_summary;

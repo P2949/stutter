@@ -5,7 +5,6 @@ use serde::Serialize;
 
 use crate::{
     artifacts::ArtifactSelection,
-    ebpf_loader::DropCountersSnapshot,
     process_tree::{TaskClass, TaskInfo, TaskMap},
     recorder::SessionTask,
     session_events::MonitorEvent,
@@ -222,13 +221,15 @@ fn decide_replay_behavior(artifacts: &session_io::RunArtifacts) -> AutotuneRepla
 
     if is_game_scheduler_pressure_replay(artifacts) {
         return AutotuneReplayDecision {
-            expected_behavior: "suggest_apply_affinity_profile".to_owned(),
-            action: "suggest_or_apply_affinity_profile".to_owned(),
+            expected_behavior: "suggest_affinity_profile".to_owned(),
+            action: "suggest_affinity_profile".to_owned(),
             candidate_profile: Some("game-main-suggested".to_owned()),
-            apply_allowed: true,
+            // Recorded latency is no live target, ownership, health or restoration gate.
+            apply_allowed: false,
             reasons: vec![
                 "game scheduler pressure replay shows runnable latency on game-class tasks"
                     .to_owned(),
+                "offline replay evaluates no live gate, so it cannot allow an apply".to_owned(),
             ],
         };
     }
@@ -402,17 +403,7 @@ fn events_from_artifacts(artifacts: &session_io::RunArtifacts) -> Vec<MonitorEve
         });
     }
 
-    events.push(MonitorEvent::Interval {
-        elapsed_ms: artifacts.session.core.duration_ms,
-        records: Vec::new(),
-        drop_counters: final_drop_counters(&artifacts.session.core.drop_counters),
-    });
-
     events
-}
-
-fn final_drop_counters(drop_counters: &DropCountersSnapshot) -> DropCountersSnapshot {
-    drop_counters.clone()
 }
 
 fn active_targets_from_session_tasks(tasks: &[SessionTask]) -> TaskMap {
@@ -515,7 +506,7 @@ mod tests {
     }
 
     #[test]
-    fn replay_game_scheduler_pressure_suggests_or_applies_affinity_profile() {
+    fn replay_game_scheduler_pressure_only_suggests_an_affinity_profile() {
         let root = replay_fixture_root("game-scheduler-pressure");
         let run_dir = root.join("game_scheduler_pressure");
 
@@ -527,14 +518,15 @@ mod tests {
 
         assert_eq!(
             report.decision.expected_behavior,
-            "suggest_apply_affinity_profile"
+            "suggest_affinity_profile"
         );
-        assert_eq!(report.decision.action, "suggest_or_apply_affinity_profile");
+        assert_eq!(report.decision.action, "suggest_affinity_profile");
         assert_eq!(
             report.decision.candidate_profile.as_deref(),
             Some("game-main-suggested")
         );
-        assert!(report.decision.apply_allowed);
+        assert!(!report.decision.apply_allowed);
+        assert_eq!(report.intervals, report.interval_records);
         assert!(
             report
                 .decision

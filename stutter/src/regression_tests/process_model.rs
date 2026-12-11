@@ -174,7 +174,7 @@ fn classify_task_v1_rules_and_priority_bands() {
             "",
             None,
         ),
-        TaskClass::Game
+        TaskClass::SteamRuntime
     );
 
     assert_eq!(
@@ -254,5 +254,27 @@ fn classify_task_v1_rules_and_priority_bands() {
             None
         ),
         TaskClass::NetworkDaemon
+    );
+}
+
+#[test]
+fn runtime_and_launcher_are_not_games_under_game_paths() {
+    let classify = |comm: &str, exe: &str| {
+        process_tree::classify_task_with_context(comm, comm, "", exe, "/user.slice/steam", None)
+    };
+    assert_eq!(
+        classify(
+            "pv-bwrap",
+            "/s/steamapps/common/SteamLinuxRuntime_sniper/pressure-vessel/bin/pv-bwrap"
+        ),
+        TaskClass::SteamRuntime
+    );
+    assert_eq!(
+        classify("EpicGamesLaunch", "/games/EpicGamesLauncher.exe"),
+        TaskClass::Launcher
+    );
+    assert_eq!(
+        classify("ACOrigins.exe", "/s/steamapps/common/ACO/ACOrigins.exe"),
+        TaskClass::Game
     );
 }

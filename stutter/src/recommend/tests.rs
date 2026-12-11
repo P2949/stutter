@@ -501,3 +501,21 @@ fn best_more_than_five_percent_better_gives_recommended_with_repeated_baselines(
 
 #[path = "tests/validation.rs"]
 mod validation;
+
+mod tail_tests {
+    use super::super::builder::materially_worse;
+    use crate::tune::statistics::compare_lower_is_better_metric;
+
+    #[test]
+    fn a_worse_tail_is_material_and_a_noisy_single_maximum_is_not() {
+        let compare = |metric, base: &[f64], tuned: &[f64]| {
+            materially_worse(&compare_lower_is_better_metric(metric, "u", base, tuned))
+        };
+        let steady = [10.0, 10.0, 10.0, 10.0];
+        assert!(compare("over_5ms", &steady, &[12.0, 12.0, 12.0, 12.0]));
+        assert!(!compare("over_5ms", &steady, &[10.0, 10.0, 10.0, 10.0]));
+        assert!(!compare("over_5ms", &steady, &[8.0, 8.0, 8.0, 8.0]));
+        let noisy = [1.0, 50.0, 90.0, 20.0];
+        assert!(!compare("max_latency_ns", &noisy, &[2.0, 55.0, 95.0, 30.0]));
+    }
+}

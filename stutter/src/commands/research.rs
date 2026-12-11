@@ -57,7 +57,6 @@ pub enum ResearchClientAction {
         study_root: PathBuf,
         test_log: PathBuf,
         binary_sha256: String,
-        physical_cases: Option<PathBuf>,
     },
     /// Read what the Stutter units actually run (binary path and hash, active state) and compare it
     /// with the expected pin; write the receipt into the study directory. Read-only and local.
@@ -358,16 +357,9 @@ pub async fn run(input: ResearchClientInput) -> anyhow::Result<()> {
         study_root,
         test_log,
         binary_sha256,
-        physical_cases,
     } = &input.action
     {
-        return fault_fixtures(
-            study_root,
-            test_log,
-            binary_sha256,
-            physical_cases.as_deref(),
-            uid,
-        );
+        return fault_fixtures(study_root, test_log, binary_sha256, uid);
     }
     if let ResearchClientAction::LoadWorker {
         seconds,
@@ -554,7 +546,6 @@ fn fault_fixtures(
     study_root: &std::path::Path,
     test_log: &std::path::Path,
     binary_sha256: &str,
-    physical_cases: Option<&std::path::Path>,
     uid: u32,
 ) -> anyhow::Result<()> {
     let meta = std::fs::symlink_metadata(study_root)?;
@@ -562,7 +553,11 @@ fn fault_fixtures(
         meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0,
         "untrusted study directory"
     );
-    let log = std::fs::read_to_string(test_log)?;
+    anyhow::ensure!(
+        binary_sha256.len() == 64 && binary_sha256.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "--binary-sha256 must be 64 hexadecimal digits"
+    );
+    let log = read_test_log(test_log)?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs();
@@ -572,15 +567,22 @@ fn fault_fixtures(
         now,
         crate::autotune::research::fault_matrix::fault_fixtures::runner_from_log(&log),
     )?;
-    // A matrix is bound to the campaign whose own records it was assembled from (its intent, boot and obligation plan, and the attempt
-    // each benign case was observed in), and the resident campaign assembles it at finalization. A set of cases an operator joined by
-    // hand names no campaign and cannot be one of its receipts, so it is refused rather than written.
-    anyhow::ensure!(
-        physical_cases.is_none(),
-        "an operator-assembled fault matrix cannot be bound to a campaign; the campaign assembles its own from its probe records"
-    );
     println!("{}", serde_json::to_string_pretty(&cases)?);
     Ok(())
+}
+
+/// A `cargo test` log: a regular file of bounded size.
+fn read_test_log(path: &std::path::Path) -> anyhow::Result<String> {
+    const MAX_LOG: u64 = 32 * 1024 * 1024;
+    let file = File::open(path)?;
+    let meta = file.metadata()?;
+    anyhow::ensure!(
+        meta.is_file() && meta.len() <= MAX_LOG,
+        "test log must be a regular file of at most {MAX_LOG} bytes"
+    );
+    let mut log = String::new();
+    file.take(MAX_LOG).read_to_string(&mut log)?;
+    Ok(log)
 }
 
 #[cfg(test)]

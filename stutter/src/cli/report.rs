@@ -313,6 +313,10 @@ pub(super) struct CheckArgs {
 
     #[arg(long, value_name = "CLASS")]
     pub(super) filter_class: Option<String>,
+
+    /// Pass although some scored baseline tasks were not measured in the current run.
+    #[arg(long)]
+    pub(super) allow_removed_tasks: bool,
 }
 
 #[derive(Args, Debug, Clone)]

@@ -95,6 +95,18 @@ pub fn classify_task_with_context(
         return TaskClass::Service;
     }
 
+    // Container runtimes and launchers live under the same paths and cgroups as the games they
+    // start, so they are named before the broad game match can claim them.
+    if is_steam_runtime_comm(fields.comm)
+        || is_steam_runtime_comm(fields.process_comm)
+        || contains_ignore_ascii(fields.exe_path, "pressure-vessel")
+    {
+        return TaskClass::SteamRuntime;
+    }
+    if is_launcher_comm(fields.comm) || is_launcher_comm(fields.process_comm) {
+        return TaskClass::Launcher;
+    }
+
     // 4. Specialized Threads in Game/Browser (Must come before generic process match)
     let is_game = is_game_exe(fields.exe_path)
         || is_game_comm(fields.process_comm)
@@ -199,14 +211,6 @@ pub fn classify_task_with_context(
 
     if is_game {
         return TaskClass::Game;
-    }
-    if is_steam_runtime_comm(fields.process_comm)
-        || contains_ignore_ascii(fields.exe_path, "pressure-vessel")
-    {
-        return TaskClass::SteamRuntime;
-    }
-    if is_launcher_comm(fields.comm) || is_launcher_comm(fields.process_comm) {
-        return TaskClass::Launcher;
     }
     if is_service_looking_process(fields.process_comm, fields.cgroup_path)
         || contains_ignore_ascii(fields.process_comm, "helper")
@@ -357,7 +361,6 @@ fn is_game_render_comm(comm: &str) -> bool {
 fn is_game_exe(exe_path: &str) -> bool {
     contains_ignore_ascii(exe_path, "steamapps/common")
         || contains_ignore_ascii(exe_path, "/games/")
-        || contains_ignore_ascii(exe_path, "pressure-vessel")
 }
 
 fn is_game_comm(comm: &str) -> bool {
@@ -416,10 +419,9 @@ fn is_steam_runtime_comm(comm: &str) -> bool {
 }
 
 fn is_launcher_comm(comm: &str) -> bool {
-    contains_any_ignore_ascii(
-        comm,
-        &["epicgames", "origin", "uplay", "battle.net", "lutris"],
-    )
+    contains_any_ignore_ascii(comm, &["epicgames", "uplay", "battle.net", "lutris"])
+        // Not a substring: games have "origin" in their own names.
+        || eq_any_ignore_ascii(comm, &["origin", "origin.exe"])
 }
 
 fn is_service_looking_process(comm: &str, cgroup: &str) -> bool {
