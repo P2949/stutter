@@ -129,7 +129,7 @@ impl AutotuneRuntime {
         if let Some(resident) = self.research_resident.as_ref()
             && let Ok(mut observer) = resident.lock()
         {
-            observer.observe_diagnosis(&entry.attributed);
+            observer.observe_diagnosis(&entry.attributed, diagnosis_basis(entry));
         }
     }
 
@@ -307,4 +307,15 @@ impl AutotuneRuntime {
             gate.observe_holdings(active, kept, holdings);
         }
     }
+}
+
+/// A bounded account of what a live diagnosis was anchored on and why: it is kept with every event.
+fn diagnosis_basis(entry: &crate::diagnosis::LiveDiagnosisEntry) -> Vec<String> {
+    const LINES: usize = 4;
+    const CHARS: usize = 160;
+    let anchor = format!("anchor {:?} {}", entry.anchor_class, entry.anchor_comm);
+    std::iter::once(anchor)
+        .chain(entry.evidence.iter().take(LINES).cloned())
+        .map(|line| line.chars().take(CHARS).collect())
+        .collect()
 }

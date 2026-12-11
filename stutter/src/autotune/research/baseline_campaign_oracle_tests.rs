@@ -133,14 +133,18 @@ fn feed(
         observer.observe_decision(Some(target.pid.as_u32()), Some(&Default::default()));
         if shows && treated {
             match case {
-                DiagnosisCase::Contention => observer
-                    .observe_diagnosis(&[crate::diagnosis::StutterCause::GameThreadSchedulerDelay]),
-                DiagnosisCase::GpuSaturated => {
-                    observer.observe_diagnosis(&[crate::diagnosis::StutterCause::GpuBoundCandidate])
-                }
-                DiagnosisCase::BlockIo => {
-                    observer.observe_diagnosis(&[crate::diagnosis::StutterCause::BlockIoCandidate])
-                }
+                DiagnosisCase::Contention => observer.observe_diagnosis(
+                    &[crate::diagnosis::StutterCause::GameThreadSchedulerDelay],
+                    Vec::new(),
+                ),
+                DiagnosisCase::GpuSaturated => observer.observe_diagnosis(
+                    &[crate::diagnosis::StutterCause::GpuBoundCandidate],
+                    Vec::new(),
+                ),
+                DiagnosisCase::BlockIo => observer.observe_diagnosis(
+                    &[crate::diagnosis::StutterCause::BlockIoCandidate],
+                    Vec::new(),
+                ),
                 _ => {}
             }
         }

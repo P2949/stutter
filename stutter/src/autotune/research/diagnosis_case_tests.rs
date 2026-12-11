@@ -23,6 +23,7 @@ fn saw(mut events: Vec<GuardEvent>, causes: &[StutterCause]) -> Vec<GuardEvent> 
     events.push(GuardEvent::Diagnosis {
         at: 1_100,
         causes: causes.to_vec(),
+        basis: vec!["anchor Game game".to_owned()],
     });
     events
 }

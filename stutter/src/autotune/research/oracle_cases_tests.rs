@@ -136,6 +136,7 @@ fn truth(id: &str, injected: Option<&str>) -> TruthRow {
 fn row(id: &str, at: u64, reported: &[&str], abstained: bool, acted: bool) -> DiagnosisRow {
     DiagnosisRow {
         untreated_reported: Vec::new(),
+        basis: Vec::new(),
         unmapped: Vec::new(),
         case_id: id.into(),
         captured_unix: at,
@@ -267,19 +268,28 @@ fn each_case_is_graded_with_what_was_expected_forbidden_and_unknown() {
     };
     let mut gpu = row("c", 2, &["gpu_bound"], false, true);
     gpu.unmapped = vec!["IrqDelayCandidate".into()];
-    let graded = grade(&truth(Some("gpu_bound")), &gpu);
+    let graded = grade(&truth(Some("gpu_bound")), &gpu, "set");
     assert!(graded.cause_correct && graded.expected_action_abstention);
     assert!(
         graded.forbidden_action_proposed,
         "affinity is no answer to a GPU limit"
     );
     assert_eq!(graded.unknown_evidence, ["IrqDelayCandidate"]);
+    assert_eq!(graded.holdout_id, "set");
     let contention = grade(
         &truth(Some("runnable_delay")),
         &row("c", 2, &["runnable_delay"], false, true),
+        "set",
     );
     assert!(!contention.expected_action_abstention && !contention.forbidden_action_proposed);
-    assert!(!grade(&truth(None), &row("c", 2, &["io_pressure"], false, false)).cause_correct);
+    assert!(
+        !grade(
+            &truth(None),
+            &row("c", 2, &["io_pressure"], false, false),
+            "set"
+        )
+        .cause_correct
+    );
 }
 
 #[test]

@@ -89,6 +89,9 @@ pub enum GuardEvent {
     Diagnosis {
         at: u64,
         causes: Vec<crate::diagnosis::StutterCause>,
+        /// The task the diagnosis was anchored on and the evidence it gave for its hypothesis.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        basis: Vec<String>,
     },
     /// One interval event of the runtime, seen at `at`: the over-5-ms count over all its records, as the production
     /// signal builder sums it, and the events its sources dropped.
@@ -125,12 +128,17 @@ impl GuardEvent {
 
 impl super::ResidentObserver {
     /// A live diagnosis while the attempt runs, kept with the raw events for the diagnosis cases.
-    pub fn observe_diagnosis(&mut self, causes: &[crate::diagnosis::StutterCause]) {
+    pub fn observe_diagnosis(
+        &mut self,
+        causes: &[crate::diagnosis::StutterCause],
+        basis: Vec<String>,
+    ) {
         let at = self.now();
         if let Some(running) = self.running.as_mut() {
             running.keep(GuardEvent::Diagnosis {
                 at,
                 causes: causes.to_vec(),
+                basis,
             });
         }
     }

@@ -376,6 +376,17 @@ pub fn row(
         .map(|cause| format!("{cause:?}"))
         .collect();
     let action_proposed = window.candidates > 0;
+    // Repeated diagnoses of one anchor give the same lines; keep each once, within a bound.
+    let basis: std::collections::BTreeSet<&String> = window
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            GuardEvent::Diagnosis { basis, .. } => Some(basis),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let basis: Vec<String> = basis.into_iter().take(32).cloned().collect();
     Ok(DiagnosisRow {
         case_id: case.id().to_owned(),
         captured_unix: window.ended_unix,
@@ -387,6 +398,7 @@ pub fn row(
         action_proposed,
         unmapped: unmapped.into_iter().collect(),
         untreated_reported: named(&causes_of(untreated)),
+        basis,
     })
 }
 

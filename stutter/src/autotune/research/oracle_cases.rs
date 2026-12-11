@@ -107,6 +107,9 @@ pub struct DiagnosisRow {
     /// What the controller reported during the case's untreated attempt: the matched negative of this very case.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub untreated_reported: Vec<String>,
+    /// Anchors and evidence behind what was reported during the treated attempt.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub basis: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,6 +150,10 @@ pub struct Evaluation {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grade {
     pub case_id: String,
+    /// The frozen truth set this case is held out in, which no diagnosis could have seen being chosen.
+    pub holdout_id: String,
+    /// Anchors and evidence behind what was reported; empty when nothing recorded any.
+    pub hypothesis_basis: Vec<String>,
     pub expected_cause: Option<String>,
     pub observed_causes: Vec<String>,
     pub unknown_evidence: Vec<String>,
@@ -165,10 +172,12 @@ pub struct Grade {
     pub reported_without_condition: bool,
 }
 
-fn grade(truth: &TruthRow, row: &DiagnosisRow) -> Grade {
+fn grade(truth: &TruthRow, row: &DiagnosisRow, holdout_id: &str) -> Grade {
     let affinity_allowed = truth.injected.as_deref() == Some(name_of(Cause::RunnableDelay));
     Grade {
         case_id: truth.case_id.clone(),
+        holdout_id: holdout_id.to_owned(),
+        hypothesis_basis: row.basis.clone(),
         expected_cause: truth.injected.clone(),
         observed_causes: row.reported.clone(),
         unknown_evidence: row.unmapped.clone(),
@@ -245,7 +254,7 @@ pub fn evaluate(file: &CaseFile) -> Result<Evaluation, &'static str> {
             reported.insert(cause_of(name).ok_or("OracleUnknownCause")?);
         }
         if let Some(frozen) = file.truths.iter().find(|t| t.case_id == truth.case_id) {
-            cases.push(grade(frozen, row));
+            cases.push(grade(frozen, row, &file.truths_sha256));
         }
         diagnoses.push(OracleDiagnosis {
             asserted_unmapped: row.unmapped.iter().any(|name| name != "Unknown"),
