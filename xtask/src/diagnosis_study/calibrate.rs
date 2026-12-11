@@ -19,7 +19,7 @@ use super::{
 use crate::{
     diagnosis_calibration::{FAMILIES, Fixture, load_corpus, report},
     evidence_bundle::sha256::sha256_hex,
-    validation_campaign::scenarios::model::Family,
+    validation_campaign::{scenarios::model::Family, state::write_atomic},
 };
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -314,11 +314,13 @@ pub fn calibrate(
             }
             split
         }
-        Err(_) => {
+        // Only an absent split may be made: an unreadable one must not be reshuffled.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let split = build_split(&fixtures);
-            fs::write(&split_path, serde_json::to_vec_pretty(&split)?)?;
+            write_atomic(&split_path, &serde_json::to_vec_pretty(&split)?)?;
             split
         }
+        Err(error) => return Err(error).context("read the calibration split"),
     };
     let cal_dir = materialize(study, &split, Part::Calibration, "set-calibration")?;
     let hold_dir = (mode == Mode::Final)

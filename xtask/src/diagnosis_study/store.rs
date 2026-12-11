@@ -145,8 +145,11 @@ impl StudyDir {
 }
 
 pub fn read_ndjson<T: DeserializeOwned>(path: &Path) -> anyhow::Result<Vec<T>> {
-    let Ok(text) = fs::read_to_string(path) else {
-        return Ok(Vec::new());
+    // Only an absent log is an empty one: an unreadable log would restart what already ran.
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
     };
     text.lines()
         .filter(|line| !line.trim().is_empty())

@@ -52,10 +52,15 @@ pub fn promote(
     if to.exists() {
         return Ok(());
     }
-    link_tree(&from, &to)?;
+    // Assembled outside the corpus and renamed in: a failed promotion leaves no half fixture.
+    let partial = study.calibration().join("promoting").join(name);
+    if partial.exists() {
+        fs::remove_dir_all(&partial)?;
+    }
+    link_tree(&from, &partial)?;
     // The linked copy of fixture.toml must be a distinct file before it is rewritten.
     let original = fs::read_to_string(from.join("fixture.toml"))?;
-    fs::remove_file(to.join("fixture.toml"))?;
+    fs::remove_file(partial.join("fixture.toml"))?;
     let verification = run.metrics["supporting"].to_string();
     let annotated = annotate(
         &original,
@@ -67,6 +72,8 @@ pub fn promote(
             ("target_impact_report_sha256", impact_sha256.to_owned()),
         ],
     )?;
-    fs::write(to.join("fixture.toml"), annotated)?;
+    fs::write(partial.join("fixture.toml"), annotated)?;
+    fs::create_dir_all(study.calibration().join("fixtures"))?;
+    fs::rename(&partial, &to)?;
     Ok(())
 }
