@@ -2,7 +2,7 @@
 //! log. Progress is always recomputed from the logs, so a killed run resumes where it stopped.
 use std::{
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -151,7 +151,10 @@ pub fn read_ndjson<T: DeserializeOwned>(path: &Path) -> anyhow::Result<Vec<T>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
     };
-    text.lines()
+    // Each record is written with its newline, so a last line without one was torn by a crash.
+    let whole = &text[..text.rfind('\n').map_or(0, |end| end + 1)];
+    whole
+        .lines()
         .filter(|line| !line.trim().is_empty())
         .map(|line| serde_json::from_str(line).with_context(|| format!("parse {}", path.display())))
         .collect()
@@ -160,9 +163,22 @@ pub fn read_ndjson<T: DeserializeOwned>(path: &Path) -> anyhow::Result<Vec<T>> {
 pub fn append_ndjson<T: Serialize>(path: &Path, record: &T) -> anyhow::Result<()> {
     let mut file = fs::OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .open(path)?;
-    writeln!(file, "{}", serde_json::to_string(record)?)?;
+    // A torn last line would otherwise swallow this record too.
+    let mut held = Vec::new();
+    file.read_to_end(&mut held)?;
+    let whole = held
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map_or(0, |at| at + 1);
+    if whole < held.len() {
+        file.set_len(whole as u64)?;
+    }
+    let mut line = serde_json::to_vec(record)?;
+    line.push(b'\n');
+    file.write_all(&line)?;
     file.sync_all()?;
     Ok(())
 }

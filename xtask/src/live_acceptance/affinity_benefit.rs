@@ -330,6 +330,12 @@ pub(super) fn run(root: &Path, out: &Path, binary: &Path, spec: &Spec) -> anyhow
     let binary = root.join(binary);
     let mut stage = "preflight";
     let result = (|| -> anyhow::Result<Value> {
+        evidence::metadata(
+            root,
+            &out,
+            &binary,
+            evidence::LiveAcceptanceSuite::AffinityBenefit,
+        )?;
         let (a, b) = pick_cpus()?;
         let (c0, c1) = match spec.order {
             Order::BaselineFirst => (a, b),
@@ -427,10 +433,18 @@ pub(super) fn run(root: &Path, out: &Path, binary: &Path, spec: &Spec) -> anyhow
         }
         interrupt(&controller.0);
         let stop_deadline = Instant::now() + Duration::from_secs(15);
-        while controller.0.try_wait()?.is_none() && Instant::now() < stop_deadline {
+        let mut stopped = controller.0.try_wait()?;
+        while stopped.is_none() && Instant::now() < stop_deadline {
             std::thread::sleep(Duration::from_millis(100));
+            stopped = controller.0.try_wait()?;
         }
+        // Dropping kills a controller that is still running, which may leave what it applied.
         drop(controller);
+        let stopped = stopped.context("the controller did not stop on SIGINT and was killed")?;
+        ensure!(
+            stopped.success(),
+            "the controller did not stop cleanly: {stopped}"
+        );
         let event = event.context("the controller recorded no keep/revert comparison in time")?;
         ensure!(
             start_ticks(pid)? == ticks,
@@ -460,7 +474,11 @@ pub(super) fn run(root: &Path, out: &Path, binary: &Path, spec: &Spec) -> anyhow
             "objective_outcome": evidence["decision"]["outcome"],
         }))
     })();
-    let status = if result.is_ok() { "PASS" } else { "FAIL" };
+    let status = match (&result, stage) {
+        (Ok(_), _) => "PASS",
+        (Err(_), "preflight") => "BLOCKED",
+        (Err(_), _) => "FAIL",
+    };
     let body = json!({
         "schema_version": 1,
         "status": status,
@@ -471,7 +489,12 @@ pub(super) fn run(root: &Path, out: &Path, binary: &Path, spec: &Spec) -> anyhow
         "mutation": spec.mutation.as_str(),
         "scope": format!("one matched pair of the {} benefit experiment through the production live controller", spec.mutation.as_str()),
     });
-    fs::write(out.join("result.json"), serde_json::to_vec_pretty(&body)?)?;
+    // Without a recorded environment there is nothing for the shared writer to check against.
+    if out.join("environment.json").exists() {
+        evidence::write_result(&out, evidence::LiveAcceptanceSuite::AffinityBenefit, body)?;
+    } else {
+        fs::write(out.join("result.json"), serde_json::to_vec_pretty(&body)?)?;
+    }
     if let Ok(pair) = &result {
         fs::write(out.join("pair.json"), serde_json::to_vec_pretty(pair)?)?;
     }

@@ -631,3 +631,20 @@ fn a_report_digest_survives_a_write_and_read_of_awkward_floats() {
         assert_eq!(reread.to_string(), printed, "{value}");
     }
 }
+
+#[test]
+fn a_torn_last_record_is_dropped_and_does_not_swallow_the_next() {
+    let path = std::env::temp_dir().join(format!("stutter-torn-{}.ndjson", std::process::id()));
+    std::fs::write(&path, "{\"at\":1}\n{\"at\":").unwrap();
+    let read = || super::store::read_ndjson::<serde_json::Value>(&path);
+    assert_eq!(read().unwrap(), [serde_json::json!({"at": 1})]);
+    super::store::append_ndjson(&path, &serde_json::json!({"at": 2})).unwrap();
+    assert_eq!(
+        read().unwrap(),
+        [serde_json::json!({"at": 1}), serde_json::json!({"at": 2})]
+    );
+    // Damage that is not a torn tail is still an error.
+    std::fs::write(&path, "{\"at\":\n{\"at\":2}\n").unwrap();
+    assert!(read().is_err());
+    std::fs::remove_file(path).unwrap();
+}
