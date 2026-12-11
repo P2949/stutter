@@ -19,6 +19,8 @@ pkgs.testers.runNixOSTest {
 
     repo = os.environ["STUTTER_REPO"]
     machine.wait_for_unit("multi-user.target")
+    # The guest kernel is a receipt, not an assumption: it is printed so a run can be compared with the host kernel.
+    print("guest_kernel=" + machine.succeed("uname -r").strip())
     machine.succeed("mkdir -p /root/repo/target/debug /root/repo/scripts /root/shim")
     machine.copy_from_host(repo + "/scripts/smoke", "/root/repo/scripts/smoke")
     machine.copy_from_host(repo + "/target/release/stutter", "/root/repo/target/debug/stutter")
