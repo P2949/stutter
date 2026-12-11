@@ -365,6 +365,30 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     return parser.parse_args(argv)
 
+def refuse_unsafe_output(input_dir: Path, output_dir: Path) -> None:
+    """Refuse an output whose removal or filling could destroy something else."""
+    protected = [input_dir, Path.cwd().resolve(), Path.home().resolve()]
+    for path in protected:
+        if output_dir == path or output_dir in path.parents:
+            raise SanitizationError(f"--output must not be or contain {path}: {output_dir}")
+    if input_dir in output_dir.parents:
+        raise SanitizationError(f"--output must not lie inside --input: {output_dir}")
+    if not output_dir.exists():
+        return
+    if not output_dir.is_dir():
+        raise SanitizationError(f"--output exists and is not a directory: {output_dir}")
+    produced = set(JSON_OBJECT_FILES) | set(NDJSON_STREAM_FILES) | set(OPTIONAL_TEXT_FILES)
+    foreign = sorted(
+        entry.name
+        for entry in output_dir.iterdir()
+        if entry.name not in produced or entry.is_symlink() or not entry.is_file()
+    )
+    if foreign:
+        raise SanitizationError(
+            f"--output holds files this script did not write ({', '.join(foreign[:5])}): {output_dir}"
+        )
+
+
 def main(argv: list[str]) -> int:
     args = parse_args(argv)
 
@@ -373,6 +397,8 @@ def main(argv: list[str]) -> int:
 
     if not input_dir.is_dir():
         raise SanitizationError(f"--input is not a directory: {input_dir}")
+
+    refuse_unsafe_output(input_dir, output_dir)
 
     if output_dir.exists():
         if not args.force:
@@ -413,6 +439,8 @@ def main(argv: list[str]) -> int:
 
     leaks = find_obvious_leaks(output_dir, sanitizer)
     if leaks:
+        # Output that failed the scan must not be left looking like a sanitized fixture.
+        shutil.rmtree(output_dir)
         formatted = "\n".join(f"  - {leak}" for leak in leaks)
         raise SanitizationError(f"sanitized output still contains obvious private data:\n{formatted}")
 
