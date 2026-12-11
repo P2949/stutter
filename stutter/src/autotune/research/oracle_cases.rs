@@ -119,6 +119,9 @@ pub struct DiagnosisRow {
     /// What was applied to that process and restored, from the attempt's action receipts.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub actions: String,
+    /// The external work the case itself ran (an owned load): its workers, whether all were joined and its cgroup cleaned.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub external_work: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,6 +171,8 @@ pub struct Grade {
     /// The judged process, and what was applied to it and restored; empty when not recorded.
     pub target_identity: String,
     pub action_account: String,
+    /// The owned external work behind the guardrails of this case; empty when none was recorded.
+    pub external_work_guardrail: String,
     pub expected_cause: Option<String>,
     pub observed_causes: Vec<String>,
     pub unknown_evidence: Vec<String>,
@@ -195,6 +200,7 @@ fn grade(truth: &TruthRow, row: &DiagnosisRow, holdout_id: &str) -> Grade {
         gate_account: row.gate.clone(),
         target_identity: row.target.clone(),
         action_account: row.actions.clone(),
+        external_work_guardrail: row.external_work.clone(),
         expected_cause: truth.injected.clone(),
         observed_causes: row.reported.clone(),
         unknown_evidence: row.unmapped.clone(),

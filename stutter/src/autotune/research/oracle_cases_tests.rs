@@ -140,6 +140,7 @@ fn row(id: &str, at: u64, reported: &[&str], abstained: bool, acted: bool) -> Di
         gate: String::new(),
         target: String::new(),
         actions: String::new(),
+        external_work: String::new(),
         unmapped: Vec::new(),
         case_id: id.into(),
         captured_unix: at,

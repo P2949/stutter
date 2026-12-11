@@ -157,7 +157,14 @@ pub fn gate_passes(truths: &[GroundTruth], diagnoses: &[Diagnosis]) -> anyhow::R
             _ => None,
         })
         .collect();
+    // Each distinct positive family needs its own negative control (a GPU-bound or injection-free case), so a positive
+    // family is never judged against a shared or missing negative.
+    let negative_controls = truths
+        .iter()
+        .filter(|t| matches!(t.injected, None | Some(Cause::GpuBound)))
+        .count();
     Ok(causal_hits.len() >= 2
+        && negative_controls >= causal_hits.len()
         && gpu_negative_clean
         && summary.negatives > 0
         && summary.correct_abstentions == summary.negatives
@@ -290,6 +297,12 @@ mod tests {
         wrong_gpu[2] = dx("g", &[RunnableDelay], false, false);
         assert!(!gate_passes(&truths, &wrong_gpu).unwrap());
         assert!(!gate_passes(&truths[..3], &good[..3]).unwrap());
+        // Three distinct positive families against two negatives is not matched.
+        let mut three = truths.clone();
+        three.push(truth("c3", Some(OwnerConflict)));
+        let mut three_good = good.clone();
+        three_good.push(dx("c3", &[OwnerConflict], false, false));
+        assert!(!gate_passes(&three, &three_good).unwrap());
         assert!(score_case(&truths[0], &dx("c1", &[RunnableDelay], true, false)).is_err());
         let mut duplicate = truths.clone();
         duplicate[1].case_id = duplicate[0].case_id.clone();

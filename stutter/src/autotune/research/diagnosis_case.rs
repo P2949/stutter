@@ -406,6 +406,12 @@ pub fn row(
         // The caller knows the attempts and holds their receipts.
         target: String::new(),
         actions: String::new(),
+        external_work: setup.load.as_ref().map_or_else(String::new, |load| {
+            format!(
+                "workers={} all_joined={} cleaned={} parent_cgroup={}",
+                load.workers, load.all_joined, load.cleaned, load.parent_cgroup
+            )
+        }),
     })
 }
 
