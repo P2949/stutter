@@ -324,7 +324,7 @@ pub fn verify_children(
                 children: Vec::new(),
                 missing: missing_children(campaign, uid, parent, &[])?,
                 budget_problem: None,
-                unsupported_exclusions: super::child_verify_rules::unsupported_exclusions(
+                unsupported_exclusions: super::child_verify_exclusions::unsupported_exclusions(
                     campaign, uid, parent,
                 )?,
             });
@@ -461,7 +461,7 @@ pub fn verify_children(
     let present: Vec<String> = children.iter().map(|child| child.study.clone()).collect();
     Ok(ChildrenVerification {
         missing: missing_children(campaign, uid, parent, &present)?,
-        unsupported_exclusions: super::child_verify_rules::unsupported_exclusions(
+        unsupported_exclusions: super::child_verify_exclusions::unsupported_exclusions(
             campaign, uid, parent,
         )?,
         budget_problem: super::campaign_budget::replay(&studies, uid, parent, &counts)

@@ -39,6 +39,7 @@ pub(crate) mod child_runner;
 )]
 pub(crate) mod child_study;
 pub(crate) mod child_verify;
+mod child_verify_exclusions;
 mod child_verify_rules;
 pub(crate) mod confined_read;
 pub(crate) mod control_socket;

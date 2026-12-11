@@ -28,8 +28,8 @@ fn unix_now() -> u64 {
 }
 
 /// The remembered list mappings plus what the arms' own settings files show now, saved back as an
-/// immutable observation. Untrusted remembered mappings (unreadable or contradictory) are not used,
-/// and an arm whose observation contradicts what is known is ignored, never allowed to overwrite it.
+/// immutable observation. Unreadable remembered mappings, and an arm whose observation contradicts
+/// what is known, refuse the whole lookup: nothing is overwritten and nothing is saved.
 fn observed_mappings(
     study_dir: &std::path::Path,
     uid: u32,
