@@ -35,7 +35,7 @@ fn runnable_percentiles_merge_populations_instead_of_averaging_interval_p99s() {
     let signals = window.objective_signals_for_identified_target(
         42,
         Some(100),
-        &std::collections::BTreeSet::from([42]),
+        &std::collections::BTreeMap::from([(42, 100)]),
     );
     assert_eq!(signals.runnable_samples, Some(10_004));
     assert_eq!(signals.runnable_latency_p50_ns, Some(1_000_000));
@@ -77,7 +77,7 @@ fn runnable_includes_game_classes_but_excludes_compositors_and_unrelated_work() 
     let signals = window.objective_signals_for_identified_target(
         42,
         Some(100),
-        &std::collections::BTreeSet::from([42]),
+        &std::collections::BTreeMap::from([(42, 100)]),
     );
     assert_eq!(signals.runnable_samples, Some(500));
     assert_eq!(signals.runnable_latency_p99_ns, Some(1_000_000));
@@ -94,7 +94,7 @@ fn runnable_tail_thresholds_are_strict_and_open_bucket_uses_observed_maximum() {
     let signals = window.objective_signals_for_identified_target(
         42,
         Some(100),
-        &std::collections::BTreeSet::from([42]),
+        &std::collections::BTreeMap::from([(42, 100)]),
     );
     assert_eq!(signals.runnable_over_1ms, Some(3_000));
     assert_eq!(signals.runnable_over_2ms, Some(2_000));
@@ -110,7 +110,7 @@ fn runnable_histogram_aggregation_tracks_window_expiry() {
     let signals = window.objective_signals_for_identified_target(
         42,
         Some(100),
-        &std::collections::BTreeSet::from([42]),
+        &std::collections::BTreeMap::from([(42, 100)]),
     );
     assert_eq!(signals.runnable_samples, Some(2_000));
     assert_eq!(signals.runnable_latency_p99_ns, Some(1_000_000));
@@ -121,7 +121,7 @@ fn runnable_histogram_aggregation_tracks_window_expiry() {
             .objective_signals_for_identified_target(
                 42,
                 Some(100),
-                &std::collections::BTreeSet::from([42])
+                &std::collections::BTreeMap::from([(42, 100)])
             )
             .runnable_samples,
         None
@@ -152,7 +152,7 @@ fn missing_or_corrupt_histogram_invalidates_the_whole_population() {
         let signals = window.objective_signals_for_identified_target(
             42,
             Some(100),
-            &std::collections::BTreeSet::from([42]),
+            &std::collections::BTreeMap::from([(42, 100)]),
         );
         assert_eq!(signals.runnable_samples, None, "case {case}");
         assert_eq!(signals.runnable_latency_p99_ns, None, "case {case}");
@@ -175,7 +175,7 @@ fn runnable_window_population_overflow_is_missing_evidence() {
     let signals = window.objective_signals_for_identified_target(
         42,
         Some(100),
-        &std::collections::BTreeSet::from([42]),
+        &std::collections::BTreeMap::from([(42, 100)]),
     );
     assert_eq!(
         signals.signal_quality.runnable_latency,
@@ -192,7 +192,7 @@ fn runnable_window_population_overflow_is_missing_evidence() {
 #[test]
 fn a_reused_pid_or_a_record_without_a_start_time_is_not_the_target_population() {
     let mut window = RollingWindow::default();
-    let target = std::collections::BTreeSet::from([42]);
+    let target = std::collections::BTreeMap::from([(42, 100)]);
     // An earlier holder of pid 42, the current one, and a record from before start times were kept.
     let mut earlier = record(1_000, TaskClass::Game, 9_000_000, 7);
     earlier.process_start_ticks = Some(50);
@@ -206,9 +206,34 @@ fn a_reused_pid_or_a_record_without_a_start_time_is_not_the_target_population() 
     assert_eq!(signals.runnable_latency_max_ns, Some(1_000_000));
     // A target known only by pid, or by an unknown start, cannot claim any population.
     for signals in [
-        window.objective_signals_for_target(42, &target),
+        window.objective_signals_for_target(42, &std::collections::BTreeSet::from([42])),
         window.objective_signals_for_identified_target(42, None, &target),
     ] {
         assert_eq!(signals.runnable_samples, None);
     }
+}
+
+#[test]
+fn a_descendant_whose_pid_was_reused_after_the_root_started_is_not_the_target_population() {
+    let mut window = RollingWindow::default();
+    // The current descendant is pid 43 started at 120; an earlier holder of 43 started at 110, after the root (100) too.
+    let descendant = |start: u64, samples: u64, elapsed_ms: u64| {
+        let mut record = record(elapsed_ms, TaskClass::GameWorkerThread, 1_000_000, samples);
+        record.task = 43;
+        record.process_pid = Some(43);
+        record.process_start_ticks = Some(start);
+        record
+    };
+    window.push_intervals([
+        record(1_000, TaskClass::Game, 1_000_000, 5),
+        descendant(110, 7, 2_000),
+        descendant(120, 3, 3_000),
+    ]);
+    let members = std::collections::BTreeMap::from([(42, 100), (43, 120)]);
+    let signals = window.objective_signals_for_identified_target(42, Some(100), &members);
+    assert_eq!(signals.runnable_samples, Some(8));
+    // A member whose start time is unknown has no identity at all.
+    let rootless = std::collections::BTreeMap::from([(42, 100)]);
+    let signals = window.objective_signals_for_identified_target(42, Some(100), &rootless);
+    assert_eq!(signals.runnable_samples, Some(5));
 }

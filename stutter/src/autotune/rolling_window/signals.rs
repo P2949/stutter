@@ -17,7 +17,7 @@ const GPU_POWER_LIMIT_LOW_CLOCK_MHZ: u32 = 300;
 
 pub(crate) fn compute_objective_signals(
     window: &RollingWindow,
-    runnable_target: Option<(u32, &BTreeSet<u32>)>,
+    runnable_target: Option<(u32, &BTreeMap<u32, u64>)>,
     root_start_ticks: Option<u64>,
 ) -> ObjectiveSignals {
     let block_io_overlap_count = window
@@ -294,20 +294,16 @@ pub(crate) fn compute_objective_signals(
     };
     signals.set_runnable_latency_from_records(window.intervals().iter().filter(|record| {
         runnable_target.is_some_and(|(root, members)| {
-            // Only a record of the very process counts: the root's own start time, and for its descendants a start no
-            // earlier than the root's, so an earlier holder of a reused pid is not mixed in. A record that states no
-            // start, or a target whose start is unknown, qualifies nothing.
+            // Only a record of the very process counts: every member is an exact (pid, start) identity, so an earlier
+            // holder of a reused pid, root or descendant, is not mixed in. A record that states no start, a member whose
+            // start is unknown and a root whose start is unknown qualify nothing.
             root > 0
-                && record.process_pid.is_some_and(|pid| members.contains(&pid))
                 && root_start_ticks
+                    .is_some_and(|root_start| members.get(&root) == Some(&root_start))
+                && record
+                    .process_pid
                     .zip(record.process_start_ticks)
-                    .is_some_and(|(root_start, start)| {
-                        if record.process_pid == Some(root) {
-                            start == root_start
-                        } else {
-                            start >= root_start
-                        }
-                    })
+                    .is_some_and(|(pid, start)| members.get(&pid) == Some(&start))
         })
     }));
     signals.runnable_target_root_pid = runnable_target.map(|(root, _)| root);

@@ -131,7 +131,7 @@ fn fixed_work_markers_are_reliable_and_survive_target_scoped_window_aggregation(
     let signals = window.objective_signals_for_identified_target(
         42,
         Some(100),
-        &std::collections::BTreeSet::from([42]),
+        &std::collections::BTreeMap::from([(42, 100)]),
     );
     assert_eq!(signals.compile_fixed_work, Some(work));
     assert_eq!(
@@ -143,7 +143,7 @@ fn fixed_work_markers_are_reliable_and_survive_target_scoped_window_aggregation(
             .objective_signals_for_identified_target(
                 99,
                 Some(100),
-                &std::collections::BTreeSet::from([99])
+                &std::collections::BTreeMap::from([(99, 100)])
             )
             .compile_fixed_work,
         None
@@ -154,7 +154,7 @@ fn fixed_work_markers_are_reliable_and_survive_target_scoped_window_aggregation(
             .objective_signals_for_identified_target(
                 42,
                 Some(100),
-                &std::collections::BTreeSet::from([42])
+                &std::collections::BTreeMap::from([(42, 100)])
             )
             .compile_fixed_work,
         None

@@ -3,7 +3,10 @@ mod score;
 mod signals;
 mod utils;
 
-use std::{collections::VecDeque, time::Duration};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    time::Duration,
+};
 
 pub use model::RollingWindowScore;
 use utils::*;
@@ -407,7 +410,8 @@ impl RollingWindow {
         root_pid: u32,
         member_pids: &std::collections::BTreeSet<u32>,
     ) -> ObjectiveSignals {
-        signals::compute_objective_signals(self, Some((root_pid, member_pids)), None)
+        let _ = member_pids;
+        signals::compute_objective_signals(self, Some((root_pid, &BTreeMap::new())), None)
     }
 
     /// The signals for one identified process: `root_start_ticks` is the start time of `root_pid`.
@@ -415,7 +419,7 @@ impl RollingWindow {
         &self,
         root_pid: u32,
         root_start_ticks: Option<u64>,
-        member_pids: &std::collections::BTreeSet<u32>,
+        member_pids: &BTreeMap<u32, u64>,
     ) -> ObjectiveSignals {
         signals::compute_objective_signals(self, Some((root_pid, member_pids)), root_start_ticks)
     }

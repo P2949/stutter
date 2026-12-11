@@ -148,7 +148,7 @@ impl AutotuneObservationBuilder {
                 workload_identity
                     .as_ref()
                     .and_then(|identity| identity.process_starttime_ticks),
-                &runnable_members,
+                &super::tasks::runnable_target_identities(&runnable_members, input.active_tasks),
             ),
             None => input.window.objective_signals(),
         };

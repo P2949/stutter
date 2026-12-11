@@ -42,6 +42,19 @@ pub(crate) fn runnable_target_processes(
     members
 }
 
+/// The exact (pid, start time) identity of every member of the selected process tree whose start time is known; a member
+/// with no known start time has no identity and no record can be shown to be its own.
+pub(crate) fn runnable_target_identities(
+    members: &BTreeSet<u32>,
+    active_tasks: &TaskMap,
+) -> std::collections::BTreeMap<u32, u64> {
+    active_tasks
+        .values()
+        .filter(|task| members.contains(&task.process_id().as_u32()))
+        .filter_map(|task| Some((task.process_id().as_u32(), task.process_starttime_ticks?)))
+        .collect()
+}
+
 pub(crate) fn protected_tasks_from_active_tasks(active_tasks: &TaskMap) -> Vec<ProtectedTask> {
     active_tasks
         .values()
