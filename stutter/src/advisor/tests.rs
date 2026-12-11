@@ -237,6 +237,7 @@ fn irq_candidate_uses_irq_inventory_for_specific_recommendation() {
     let irq_lines = vec![crate::irq_inspect::IrqLine {
         irq: "146".to_owned(),
         counts_by_cpu: vec![0, 10],
+        cpus: Vec::new(),
         total: 10,
         kind: "PCI-MSI".to_owned(),
         name: "524288-edge amdgpu".to_owned(),
@@ -284,6 +285,7 @@ fn irq_candidate_reports_target_affinity_overlap_when_known() {
     let irq_lines = vec![crate::irq_inspect::IrqLine {
         irq: "146".to_owned(),
         counts_by_cpu: vec![0, 0, 10, 0],
+        cpus: Vec::new(),
         total: 10,
         kind: "PCI-MSI".to_owned(),
         name: "amdgpu".to_owned(),
@@ -355,6 +357,7 @@ fn irq_candidate_mentions_affinity_overlap_unavailable_when_no_task_mask_matches
     let irq_lines = vec![crate::irq_inspect::IrqLine {
         irq: "146".to_owned(),
         counts_by_cpu: vec![0, 0, 10, 0],
+        cpus: Vec::new(),
         total: 10,
         kind: "PCI-MSI".to_owned(),
         name: "amdgpu".to_owned(),
@@ -404,6 +407,7 @@ fn analysis_builder_derives_irq_affinity_overlap_from_recorded_task_mask() {
     let irq_lines = vec![IrqLine {
         irq: "146".to_owned(),
         counts_by_cpu: vec![0, 0, 10, 0],
+        cpus: Vec::new(),
         total: 10,
         kind: "PCI-MSI".to_owned(),
         name: "amdgpu".to_owned(),

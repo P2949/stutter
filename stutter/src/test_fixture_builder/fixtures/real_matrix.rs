@@ -308,6 +308,7 @@ pub(in crate::test_fixture_builder) fn real_nvidia_kwin_irq_overlap_fixture()
         irq_lines: vec![crate::irq_inspect::IrqLine {
             irq: "181".to_owned(),
             counts_by_cpu: vec![0, 0, 0, 42],
+            cpus: Vec::new(),
             total: 42,
             kind: "PCI-MSI".to_owned(),
             name: "524288-edge nvidia".to_owned(),

@@ -189,12 +189,8 @@ fn irq_device_label(line: &IrqLine) -> String {
 }
 
 fn least_busy_cpu_in_set(line: &IrqLine, cpus: &BTreeSet<u32>) -> Option<u32> {
-    cpus.iter()
-        .filter_map(|cpu| {
-            line.counts_by_cpu
-                .get(*cpu as usize)
-                .map(|count| (*cpu, *count))
-        })
+    line.cpu_counts()
+        .filter(|(cpu, _)| cpus.contains(cpu))
         .min_by_key(|(_, count)| *count)
         .map(|(cpu, _)| cpu)
 }
@@ -342,7 +338,7 @@ fn candidate_irq_cpus(
         return cpus;
     }
 
-    let from_counts = (0..irq_line.counts_by_cpu.len() as u32).collect::<BTreeSet<_>>();
+    let from_counts: BTreeSet<u32> = irq_line.cpu_counts().map(|(cpu, _)| cpu).collect();
     if !from_counts.is_empty() {
         return from_counts;
     }

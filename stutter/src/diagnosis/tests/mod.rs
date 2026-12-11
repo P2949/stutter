@@ -71,6 +71,7 @@ fn metadata_with_irq_line(irq: u32, name: &str) -> MetadataFile {
                 irq_lines: vec![IrqLine {
                     irq: irq.to_string(),
                     counts_by_cpu: vec![0, 10],
+                    cpus: Vec::new(),
                     total: 10,
                     kind: "PCI-MSI".to_owned(),
                     name: name.to_owned(),

@@ -45,6 +45,7 @@ fn irq_provider_selects_hot_irq_from_structured_telemetry() {
     system_context.inventory.irq_lines = vec![IrqLine {
         irq: "146".to_owned(),
         counts_by_cpu: vec![10_000, 2, 20_000, 30_000],
+        cpus: Vec::new(),
         total: 60_002,
         kind: "PCI-MSI".to_owned(),
         name: "amdgpu".to_owned(),
@@ -109,6 +110,7 @@ fn irq_provider_emits_no_proposal_when_suggested_cpu_mask_is_unrepresentable() {
     system_context.inventory.irq_lines = vec![IrqLine {
         irq: "146".to_owned(),
         counts_by_cpu: Vec::new(),
+        cpus: Vec::new(),
         total: 60_002,
         kind: "PCI-MSI".to_owned(),
         name: "amdgpu".to_owned(),
@@ -264,6 +266,7 @@ fn system_context_with_irq_line(counts_by_cpu: Vec<u64>) -> SystemContextSnapsho
         irq: "146".to_owned(),
         total: counts_by_cpu.iter().sum(),
         counts_by_cpu,
+        cpus: Vec::new(),
         kind: "PCI-MSI".to_owned(),
         name: "amdgpu".to_owned(),
         raw: "146: PCI-MSI amdgpu".to_owned(),

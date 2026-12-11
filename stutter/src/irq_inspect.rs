@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 pub struct IrqLine {
     pub irq: String,
     pub counts_by_cpu: Vec<u64>,
+    /// The CPU of each count column: `/proc/interrupts` has none for an offline CPU. Empty means
+    /// column and CPU number agree.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cpus: Vec<u32>,
     pub total: u64,
     pub kind: String,
     pub name: String,
@@ -102,10 +106,13 @@ pub fn parse_proc_interrupts(input: &str) -> Result<Vec<IrqLine>> {
         .find(|line| !line.trim().is_empty())
         .context("missing /proc/interrupts header")?;
 
-    let cpu_count = header
+    let cpus = header
         .split_whitespace()
-        .filter(|token| token.starts_with("CPU"))
-        .count();
+        .filter_map(|token| token.strip_prefix("CPU"))
+        .map(|id| id.parse::<u32>())
+        .collect::<Result<Vec<_>, _>>()
+        .context("unreadable CPU column in /proc/interrupts")?;
+    let cpu_count = cpus.len();
 
     if cpu_count == 0 {
         anyhow::bail!("could not detect CPU columns in /proc/interrupts");
@@ -162,9 +169,11 @@ pub fn parse_proc_interrupts(input: &str) -> Result<Vec<IrqLine>> {
             String::new()
         };
 
+        let cpus = cpus.iter().take(counts_by_cpu.len()).copied().collect();
         parsed.push(IrqLine {
             irq,
             counts_by_cpu,
+            cpus,
             total,
             kind,
             name,
@@ -173,6 +182,19 @@ pub fn parse_proc_interrupts(input: &str) -> Result<Vec<IrqLine>> {
     }
 
     Ok(parsed)
+}
+
+impl IrqLine {
+    /// Each CPU that has a column, with its count.
+    pub fn cpu_counts(&self) -> impl Iterator<Item = (u32, u64)> + '_ {
+        self.counts_by_cpu
+            .iter()
+            .enumerate()
+            .map(|(column, count)| {
+                let cpu = self.cpus.get(column).copied().unwrap_or(column as u32);
+                (cpu, *count)
+            })
+    }
 }
 
 pub fn is_numeric_irq(irq: &str) -> bool {
@@ -308,6 +330,7 @@ LOC:      11111      22222      33333      44444   Local timer interrupts
         let gpu = IrqLine {
             irq: "146".to_owned(),
             counts_by_cpu: vec![1],
+            cpus: Vec::new(),
             total: 1,
             kind: "PCI-MSI".to_owned(),
             name: "amdgpu".to_owned(),
@@ -335,6 +358,21 @@ LOC:      11111      22222      33333      44444   Local timer interrupts
         assert_eq!(
             classify_irq_device(&storage).default_risk(),
             crate::actions::irq_affinity::IrqAffinityRisk::HighRisk
+        );
+    }
+}
+
+#[cfg(test)]
+mod offline_cpu_tests {
+    use super::parse_proc_interrupts;
+
+    #[test]
+    fn a_column_belongs_to_the_cpu_the_header_names() {
+        let lines =
+            parse_proc_interrupts("  CPU0  CPU2  CPU3\n 40:  5  7  9  PCI-MSI  eth0\n").unwrap();
+        assert_eq!(
+            lines[0].cpu_counts().collect::<Vec<_>>(),
+            [(0, 5), (2, 7), (3, 9)]
         );
     }
 }

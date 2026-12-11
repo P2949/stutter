@@ -299,6 +299,7 @@ pub(super) fn build_fixture_observation(case: &PlannerGoldenCase) -> AutotuneObs
         inventory.irq_lines.push(crate::irq_inspect::IrqLine {
             irq: "146".to_owned(),
             counts_by_cpu: vec![10_000, 2, 20_000, 30_000],
+            cpus: Vec::new(),
             total: 60_002,
             kind: "PCI-MSI".to_owned(),
             name: "amdgpu".to_owned(),
@@ -367,6 +368,7 @@ pub(super) fn build_fixture_observation(case: &PlannerGoldenCase) -> AutotuneObs
             inventory.irq_lines.push(crate::irq_inspect::IrqLine {
                 irq: irq.to_string(),
                 counts_by_cpu: vec![10_000, 2, 20_000, 30_000],
+                cpus: Vec::new(),
                 total: 60_002,
                 kind: "PCI-MSI".to_owned(),
                 name: "amdgpu".to_owned(),
