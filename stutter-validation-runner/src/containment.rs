@@ -151,8 +151,8 @@ impl OwnedCgroup {
     /// fallback. Open descriptors pin this exact cgroup even if a pathname later changes.
     pub fn prepare() -> anyhow::Result<Self> {
         for fd in 0..3 {
-            // SAFETY: F_GETFD only checks the supplied standard descriptor.
             ensure!(
+                // SAFETY: F_GETFD only checks the supplied standard descriptor.
                 unsafe { libc::fcntl(fd, libc::F_GETFD) } != -1,
                 "validation containment requires open standard descriptors"
             );

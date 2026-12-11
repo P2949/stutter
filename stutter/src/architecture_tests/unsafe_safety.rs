@@ -28,6 +28,7 @@ fn scanned_roots() -> Vec<PathBuf> {
         "stutter-core/src",
         "stutter-report/src",
         "xtask/src",
+        "stutter-validation-runner/src",
         "shared",
     ]
     .into_iter()
@@ -354,5 +355,37 @@ fn production_unsafe_stays_inside_wrapper_modules() {
         violations.is_empty(),
         "unsafe wrapper boundary guard failed:\n{}",
         violations.join("\n")
+    );
+}
+
+#[test]
+fn unsafe_inventory_lists_the_exact_count_of_every_file() {
+    let mut files = Vec::new();
+    for root in scanned_roots() {
+        collect_rust_files(root, &mut files);
+    }
+    let actual = files
+        .iter()
+        .map(|path| (relative_to_workspace(path), unsafe_sites(path).len()))
+        .filter(|(_, count)| *count > 0)
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let document = fs::read_to_string(workspace_root().join("docs/UNSAFE_INVENTORY.md"))
+        .expect("the unsafe inventory is readable");
+    let listed = document
+        .lines()
+        .filter_map(|line| {
+            let (path, rest) = line.strip_prefix("| `")?.split_once("` | ")?;
+            let count = rest.split(" |").next()?.parse::<usize>().ok()?;
+            Some((path.to_owned(), count))
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let expected = actual
+        .iter()
+        .map(|(path, count)| format!("| `{path}` | {count} |"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        listed == actual,
+        "docs/UNSAFE_INVENTORY.md differs from the code; the exact rows are:\n{expected}"
     );
 }

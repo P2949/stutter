@@ -117,7 +117,7 @@ fn write_protected(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, Deni
         &binary,
         bytes,
         0o555,
-        Some((unsafe { libc::geteuid() }, unsafe { libc::getegid() })),
+        Some((crate::sys::effective_uid(), crate::sys::effective_gid())),
     )
     .map_err(|error| failure(error.to_string()))?;
     Ok(binary)

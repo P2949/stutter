@@ -294,7 +294,7 @@ pub(crate) fn atomic_symlink(target: &Path, link: &Path) -> io::Result<()> {
         )
     })?)?;
     let directory = open_directory_path(parent)?;
-    validate_campaign_base(&directory, Some((unsafe { libc::geteuid() }, 0)))?;
+    validate_campaign_base(&directory, Some((crate::sys::effective_uid(), 0)))?;
     let temp = CString::new(format!(
         ".stutter-link-{}-{}",
         std::process::id(),

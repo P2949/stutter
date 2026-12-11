@@ -51,8 +51,8 @@ pub fn no_new_privs() -> io::Result<bool> {
 }
 
 pub fn clear_ambient() -> io::Result<()> {
-    // SAFETY: prctl(PR_CAP_AMBIENT, CLEAR_ALL) takes no pointers.
     check(
+        // SAFETY: prctl(PR_CAP_AMBIENT, CLEAR_ALL) takes no pointers.
         unsafe {
             libc::prctl(
                 libc::PR_CAP_AMBIENT,
@@ -68,8 +68,8 @@ pub fn clear_ambient() -> io::Result<()> {
 }
 
 pub fn raise_ambient(capability: u32) -> io::Result<()> {
-    // SAFETY: prctl(PR_CAP_AMBIENT, RAISE, cap) takes only integers.
     check(
+        // SAFETY: prctl(PR_CAP_AMBIENT, RAISE, cap) takes only integers.
         unsafe {
             libc::prctl(
                 libc::PR_CAP_AMBIENT,
@@ -92,8 +92,8 @@ pub fn keep_caps_across_setuid(keep: bool) -> io::Result<()> {
 
 /// Drops `capability` from the bounding set (needs CAP_SETPCAP).
 pub fn drop_bounding(capability: u32) -> io::Result<()> {
-    // SAFETY: prctl(PR_CAPBSET_DROP, cap) takes only integers.
     check(
+        // SAFETY: prctl(PR_CAPBSET_DROP, cap) takes only integers.
         unsafe {
             libc::prctl(
                 libc::PR_CAPBSET_DROP,
@@ -204,6 +204,11 @@ pub fn set_fifo_priority(priority: i32) -> io::Result<()> {
 pub fn effective_uid() -> u32 {
     // SAFETY: geteuid takes no arguments and cannot fail.
     unsafe { libc::geteuid() }
+}
+
+pub fn effective_gid() -> u32 {
+    // SAFETY: getegid takes no arguments and cannot fail.
+    unsafe { libc::getegid() }
 }
 
 /// Writes `0` (the calling process) into the given `cgroup.procs`. Raw syscalls only, so it is

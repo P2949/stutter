@@ -55,7 +55,7 @@ pub fn write_receipt(
         return Err(bad("lifetime out of range"));
     }
     let dir = state_root.join("receipts");
-    let owner = Some((unsafe { libc::geteuid() }, unsafe { libc::getegid() }));
+    let owner = Some((crate::sys::effective_uid(), crate::sys::effective_gid()));
     crate::secure_output::prepare_absolute_directory(&dir, owner, 0o755)?;
     let body = json!({
         "campaign_id": campaign_id,

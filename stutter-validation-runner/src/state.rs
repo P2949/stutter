@@ -112,7 +112,7 @@ impl StateDir {
         }
         let id = format!("{request_id}.json");
         let directory = self.receipts();
-        let owner = Some((unsafe { libc::geteuid() }, unsafe { libc::getegid() }));
+        let owner = Some((crate::sys::effective_uid(), crate::sys::effective_gid()));
         crate::secure_output::prepare_absolute_directory(&directory, owner, 0o700)?;
         if body["digest"] != digest {
             return Err(std::io::Error::new(
@@ -140,7 +140,7 @@ impl StateDir {
             return Ok(RequestReservation::Refused("unsafe request id"));
         }
         let directory = self.receipts();
-        let owner = Some((unsafe { libc::geteuid() }, unsafe { libc::getegid() }));
+        let owner = Some((crate::sys::effective_uid(), crate::sys::effective_gid()));
         crate::secure_output::prepare_absolute_directory(&directory, owner, 0o700)?;
         let intent_path = directory.join(format!("{request_id}.intent.json"));
         let intent = RequestIntent {
@@ -204,6 +204,6 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         path,
         bytes,
         0o600,
-        Some((unsafe { libc::geteuid() }, unsafe { libc::getegid() })),
+        Some((crate::sys::effective_uid(), crate::sys::effective_gid())),
     )
 }
