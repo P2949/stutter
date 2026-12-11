@@ -18,6 +18,10 @@ pub struct IntervalRecord {
     pub class: TaskClass,
     pub comm: String,
     pub process_pid: Option<u32>,
+    /// The start time of that process: a pid alone names every process that ever held it. Absent in older records, which
+    /// therefore cannot stand for one exact process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_start_ticks: Option<u64>,
     pub process_comm: String,
     pub samples: u64,
     pub stored_samples: u64,
@@ -168,6 +172,7 @@ pub fn interval_record_from_snapshot(input: IntervalRecordFromSnapshotInput) -> 
         class: stats.class,
         comm: stats.comm.clone(),
         process_pid: stats.process_pid.map(Pid::as_u32),
+        process_start_ticks: stats.process_starttime_ticks,
         process_comm: stats.process_comm.clone(),
         samples: latency.count,
         stored_samples: latency.stored_samples,

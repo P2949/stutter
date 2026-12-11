@@ -397,15 +397,27 @@ impl RollingWindow {
     }
 
     pub fn objective_signals(&self) -> ObjectiveSignals {
-        signals::compute_objective_signals(self, None)
+        signals::compute_objective_signals(self, None, None)
     }
 
+    /// The signals of a window read for a target known only by pid: its runnable-latency population is empty, as no
+    /// record can then be shown to belong to that process and not to an earlier holder of the pid.
     pub(crate) fn objective_signals_for_target(
         &self,
         root_pid: u32,
         member_pids: &std::collections::BTreeSet<u32>,
     ) -> ObjectiveSignals {
-        signals::compute_objective_signals(self, Some((root_pid, member_pids)))
+        signals::compute_objective_signals(self, Some((root_pid, member_pids)), None)
+    }
+
+    /// The signals for one identified process: `root_start_ticks` is the start time of `root_pid`.
+    pub(crate) fn objective_signals_for_identified_target(
+        &self,
+        root_pid: u32,
+        root_start_ticks: Option<u64>,
+        member_pids: &std::collections::BTreeSet<u32>,
+    ) -> ObjectiveSignals {
+        signals::compute_objective_signals(self, Some((root_pid, member_pids)), root_start_ticks)
     }
 
     pub fn score(&self) -> RollingWindowScore {

@@ -198,6 +198,7 @@ pub(super) fn interval_record(
         class,
         comm: comm.to_owned(),
         process_pid: Some(100),
+        process_start_ticks: None,
         process_comm: "game".into(),
         samples,
         stored_samples: samples,

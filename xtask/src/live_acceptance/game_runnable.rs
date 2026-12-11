@@ -468,6 +468,7 @@ mod tests {
         };
         let mut value = serde_json::to_value(IntervalRecord {
             process_pid: Some(pid),
+            process_start_ticks: Some(70),
             class: TaskClass::Game,
             samples,
             max_ns: latency_ns,

@@ -10,6 +10,7 @@ fn record(elapsed_ms: u64, class: TaskClass, latency_ns: u64, samples: u64) -> I
         elapsed_ms,
         task: 42,
         process_pid: Some(42),
+        process_start_ticks: Some(100),
         class,
         samples,
         histogram: histogram.snapshot(),
@@ -31,7 +32,11 @@ fn runnable_percentiles_merge_populations_instead_of_averaging_interval_p99s() {
     let mut small = record(2_000, TaskClass::GameWorkerThread, 20_000_000, 4);
     small.p99_ns = 20_000_000;
     window.push_intervals([large, small]);
-    let signals = window.objective_signals_for_target(42, &std::collections::BTreeSet::from([42]));
+    let signals = window.objective_signals_for_identified_target(
+        42,
+        Some(100),
+        &std::collections::BTreeSet::from([42]),
+    );
     assert_eq!(signals.runnable_samples, Some(10_004));
     assert_eq!(signals.runnable_latency_p50_ns, Some(1_000_000));
     assert_eq!(signals.runnable_latency_p95_ns, Some(1_000_000));
@@ -69,7 +74,11 @@ fn runnable_includes_game_classes_but_excludes_compositors_and_unrelated_work() 
     ] {
         window.push_interval(record(1_000, class, 100_000_000, 1_000));
     }
-    let signals = window.objective_signals_for_target(42, &std::collections::BTreeSet::from([42]));
+    let signals = window.objective_signals_for_identified_target(
+        42,
+        Some(100),
+        &std::collections::BTreeSet::from([42]),
+    );
     assert_eq!(signals.runnable_samples, Some(500));
     assert_eq!(signals.runnable_latency_p99_ns, Some(1_000_000));
     assert_eq!(signals.runnable_latency_p999_ns, None);
@@ -82,7 +91,11 @@ fn runnable_tail_thresholds_are_strict_and_open_bucket_uses_observed_maximum() {
     for latency in [1_000_000, 2_000_000, 5_000_000, 100_000_000] {
         window.push_interval(record(1_000, TaskClass::Game, latency, 1_000));
     }
-    let signals = window.objective_signals_for_target(42, &std::collections::BTreeSet::from([42]));
+    let signals = window.objective_signals_for_identified_target(
+        42,
+        Some(100),
+        &std::collections::BTreeSet::from([42]),
+    );
     assert_eq!(signals.runnable_over_1ms, Some(3_000));
     assert_eq!(signals.runnable_over_2ms, Some(2_000));
     assert_eq!(signals.runnable_over_5ms, Some(1_000));
@@ -94,14 +107,22 @@ fn runnable_histogram_aggregation_tracks_window_expiry() {
     let mut window = RollingWindow::new(Duration::from_secs(1));
     window.push_interval(record(1_000, TaskClass::Game, 20_000_000, 1_000));
     window.push_interval(record(3_000, TaskClass::Game, 1_000_000, 2_000));
-    let signals = window.objective_signals_for_target(42, &std::collections::BTreeSet::from([42]));
+    let signals = window.objective_signals_for_identified_target(
+        42,
+        Some(100),
+        &std::collections::BTreeSet::from([42]),
+    );
     assert_eq!(signals.runnable_samples, Some(2_000));
     assert_eq!(signals.runnable_latency_p99_ns, Some(1_000_000));
     assert_eq!(signals.runnable_latency_max_ns, Some(1_000_000));
     window.clear();
     assert_eq!(
         window
-            .objective_signals_for_target(42, &std::collections::BTreeSet::from([42]))
+            .objective_signals_for_identified_target(
+                42,
+                Some(100),
+                &std::collections::BTreeSet::from([42])
+            )
             .runnable_samples,
         None
     );
@@ -128,8 +149,11 @@ fn missing_or_corrupt_histogram_invalidates_the_whole_population() {
             }
         }
         window.push_interval(bad);
-        let signals =
-            window.objective_signals_for_target(42, &std::collections::BTreeSet::from([42]));
+        let signals = window.objective_signals_for_identified_target(
+            42,
+            Some(100),
+            &std::collections::BTreeSet::from([42]),
+        );
         assert_eq!(signals.runnable_samples, None, "case {case}");
         assert_eq!(signals.runnable_latency_p99_ns, None, "case {case}");
         assert_eq!(
@@ -148,7 +172,11 @@ fn runnable_window_population_overflow_is_missing_evidence() {
     let mut window = RollingWindow::default();
     window.push_interval(huge);
     window.push_interval(record(2_000, TaskClass::Game, 1_000, 1));
-    let signals = window.objective_signals_for_target(42, &std::collections::BTreeSet::from([42]));
+    let signals = window.objective_signals_for_identified_target(
+        42,
+        Some(100),
+        &std::collections::BTreeSet::from([42]),
+    );
     assert_eq!(
         signals.signal_quality.runnable_latency,
         ObjectiveSignalQuality::Missing
@@ -159,4 +187,28 @@ fn runnable_window_population_overflow_is_missing_evidence() {
             .unwrap()
             .contains("overflow")
     );
+}
+
+#[test]
+fn a_reused_pid_or_a_record_without_a_start_time_is_not_the_target_population() {
+    let mut window = RollingWindow::default();
+    let target = std::collections::BTreeSet::from([42]);
+    // An earlier holder of pid 42, the current one, and a record from before start times were kept.
+    let mut earlier = record(1_000, TaskClass::Game, 9_000_000, 7);
+    earlier.process_start_ticks = Some(50);
+    let current = record(2_000, TaskClass::Game, 1_000_000, 5);
+    let mut legacy = record(3_000, TaskClass::Game, 9_000_000, 3);
+    legacy.process_start_ticks = None;
+    window.push_intervals([earlier, current, legacy]);
+
+    let signals = window.objective_signals_for_identified_target(42, Some(100), &target);
+    assert_eq!(signals.runnable_samples, Some(5));
+    assert_eq!(signals.runnable_latency_max_ns, Some(1_000_000));
+    // A target known only by pid, or by an unknown start, cannot claim any population.
+    for signals in [
+        window.objective_signals_for_target(42, &target),
+        window.objective_signals_for_identified_target(42, None, &target),
+    ] {
+        assert_eq!(signals.runnable_samples, None);
+    }
 }

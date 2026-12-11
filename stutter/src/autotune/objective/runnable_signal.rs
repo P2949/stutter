@@ -234,11 +234,9 @@ pub fn runnable_signals_for_target(
     starttime_ticks: u64,
 ) -> ObjectiveSignals {
     let mut signals = ObjectiveSignals::default();
-    signals.set_runnable_latency_from_records(
-        records
-            .iter()
-            .filter(|record| record.process_pid == Some(root_pid)),
-    );
+    signals.set_runnable_latency_from_records(records.iter().filter(|record| {
+        record.process_pid == Some(root_pid) && record.process_start_ticks == Some(starttime_ticks)
+    }));
     signals.runnable_target_root_pid = Some(root_pid);
     signals.runnable_target_starttime_ticks = Some(starttime_ticks);
     signals
@@ -273,6 +271,7 @@ mod target_signal_tests {
         buckets[0].count = samples;
         IntervalRecord {
             process_pid: Some(pid),
+            process_start_ticks: Some(77),
             class,
             samples,
             max_ns: 1,
@@ -329,6 +328,7 @@ mod target_signal_tests {
             let samples: u64 = snapshot.iter().map(|bucket| bucket.count).sum();
             let interval = IntervalRecord {
                 process_pid: Some(10),
+                process_start_ticks: Some(77),
                 class: TaskClass::Game,
                 samples,
                 max_ns,

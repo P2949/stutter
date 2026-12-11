@@ -137,7 +137,7 @@ pub(super) fn validate(root: &Path, pid: u32, ticks: u64) -> anyhow::Result<Valu
         .filter(|line| !line.trim().is_empty())
     {
         let interval: IntervalRecord = serde_json::from_str(line)?;
-        if interval.process_pid != Some(pid) {
+        if interval.process_pid != Some(pid) || interval.process_start_ticks != Some(ticks) {
             continue;
         }
         interval_count += 1;
@@ -207,6 +207,7 @@ mod tests {
         .unwrap();
         let mut interval = IntervalRecord {
             process_pid: Some(42),
+            process_start_ticks: Some(100),
             samples: 10,
             p99_ns: 1_000,
             ..Default::default()

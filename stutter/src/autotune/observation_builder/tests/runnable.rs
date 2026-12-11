@@ -20,6 +20,7 @@ fn builder_scopes_runnable_histograms_to_the_selected_process_tree() {
             elapsed_ms: 1_000,
             task: pid,
             process_pid: Some(pid),
+            process_start_ticks: Some(u64::from(pid)),
             class: TaskClass::Game,
             samples: 1_000,
             histogram: histogram.snapshot(),

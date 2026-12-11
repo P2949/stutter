@@ -128,7 +128,11 @@ fn fixed_work_markers_are_reliable_and_survive_target_scoped_window_aggregation(
         window.push_workload_progress(record);
     }
     assert_eq!(window.objective_signals().compile_fixed_work, None);
-    let signals = window.objective_signals_for_target(42, &std::collections::BTreeSet::from([42]));
+    let signals = window.objective_signals_for_identified_target(
+        42,
+        Some(100),
+        &std::collections::BTreeSet::from([42]),
+    );
     assert_eq!(signals.compile_fixed_work, Some(work));
     assert_eq!(
         signals.signal_quality.compile_throughput,
@@ -136,14 +140,22 @@ fn fixed_work_markers_are_reliable_and_survive_target_scoped_window_aggregation(
     );
     assert_eq!(
         window
-            .objective_signals_for_target(99, &std::collections::BTreeSet::from([99]))
+            .objective_signals_for_identified_target(
+                99,
+                Some(100),
+                &std::collections::BTreeSet::from([99])
+            )
             .compile_fixed_work,
         None
     );
     window.prune_to(100_000);
     assert_eq!(
         window
-            .objective_signals_for_target(42, &std::collections::BTreeSet::from([42]))
+            .objective_signals_for_identified_target(
+                42,
+                Some(100),
+                &std::collections::BTreeSet::from([42])
+            )
             .compile_fixed_work,
         None
     );

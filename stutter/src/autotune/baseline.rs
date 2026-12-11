@@ -322,6 +322,7 @@ mod tests {
             class,
             comm: format!("task-{task}"),
             process_pid: Some(42),
+            process_start_ticks: None,
             process_comm: "Game.exe".into(),
             samples,
             stored_samples: samples,

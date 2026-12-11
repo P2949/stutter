@@ -143,9 +143,13 @@ impl AutotuneObservationBuilder {
             input.active_tasks,
         );
         let mut objective_signals = match target_root_pid {
-            Some(root) => input
-                .window
-                .objective_signals_for_target(root, &runnable_members),
+            Some(root) => input.window.objective_signals_for_identified_target(
+                root,
+                workload_identity
+                    .as_ref()
+                    .and_then(|identity| identity.process_starttime_ticks),
+                &runnable_members,
+            ),
             None => input.window.objective_signals(),
         };
         objective_signals.runnable_target_starttime_ticks = workload_identity
