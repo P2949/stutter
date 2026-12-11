@@ -145,6 +145,9 @@ pub struct ObjectiveSignals {
     pub irq_worst_overlap_ns: Option<u64>,
     pub irq_hot_irq: Option<u32>,
     pub irq_hot_cpu: Option<u32>,
+    /// All the time the hot IRQ's handlers took over the window, not its single longest run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub irq_hot_total_ns: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub irq_overlap_basis: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

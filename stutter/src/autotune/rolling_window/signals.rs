@@ -65,6 +65,13 @@ pub(crate) fn compute_objective_signals(
             .iter()
             .map(|event| (event.irq, event.duration_ns)),
     );
+    let irq_hot_total_ns = irq_hot.map(|irq| {
+        window
+            .irq_events()
+            .iter()
+            .filter(|event| event.irq == irq)
+            .fold(0u64, |total, event| total.saturating_add(event.duration_ns))
+    });
     let irq_hot_cpu = irq_hot.and_then(|irq| {
         costliest(
             window
@@ -242,6 +249,7 @@ pub(crate) fn compute_objective_signals(
         irq_worst_overlap_ns: has_irq_events.then_some(irq_worst_overlap_ns),
         irq_hot_irq: irq_hot,
         irq_hot_cpu,
+        irq_hot_total_ns,
         irq_overlap_basis,
         irq_overlap_trust,
         thermal_degraded,

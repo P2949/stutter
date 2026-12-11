@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use crate::{
     actions::irq_affinity::{IrqAffinityAction, IrqAffinityEvidence, normalize_affinity},
     autotune::{
-        objective::ObjectiveKind,
+        objective::{ObjectiveKind, ObjectiveSignals},
         observation::{ActiveConfigSnapshot, ActiveTaskSnapshot},
         planning::{
             candidate::{CandidateAction, CandidateEvidence},
@@ -147,7 +147,7 @@ fn observed_irq(input: &CandidateProviderInput<'_>) -> Option<IrqCandidateEviden
         input,
         irq_line,
         &placement,
-        overlap_score(signals.irq_worst_overlap_ns.unwrap_or(0)),
+        overlap_score(hot_overlap_ns(signals)),
     )?;
     let suggested_mask = single_cpu_mask(suggested_cpu)?;
     if normalize_affinity(&suggested_mask) == normalize_affinity(&current_mask) {
@@ -165,7 +165,7 @@ fn observed_irq(input: &CandidateProviderInput<'_>) -> Option<IrqCandidateEviden
         device: irq_device_label(irq_line),
         current_mask,
         suggested_mask,
-        overlap_score: overlap_score(signals.irq_worst_overlap_ns.unwrap_or(0)),
+        overlap_score: overlap_score(hot_overlap_ns(signals)),
         stable_identity,
         known_device_mapping,
         placement_rationale,
@@ -441,8 +441,16 @@ fn single_cpu_mask(cpu: u32) -> Option<String> {
     1_u128.checked_shl(cpu).map(|mask| format!("{mask:x}"))
 }
 
-fn overlap_score(worst_overlap_ns: u64) -> f32 {
-    ((worst_overlap_ns as f32) / 5_000_000.0).clamp(0.0, 1.0)
+/// The hot IRQ's aggregate time; a record without it only has the longest single run.
+fn hot_overlap_ns(signals: &ObjectiveSignals) -> u64 {
+    signals
+        .irq_hot_total_ns
+        .or(signals.irq_worst_overlap_ns)
+        .unwrap_or(0)
+}
+
+fn overlap_score(overlap_ns: u64) -> f32 {
+    ((overlap_ns as f32) / 5_000_000.0).clamp(0.0, 1.0)
 }
 
 fn irq_confidence(input: &CandidateProviderInput<'_>, evidence: &IrqCandidateEvidence) -> f32 {

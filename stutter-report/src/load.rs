@@ -1,5 +1,6 @@
 use std::{
     fs,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -23,12 +24,23 @@ impl ReportLoadRequest {
     }
 }
 
+const MAX_MODEL_BYTES: u64 = 256 * 1024 * 1024;
+
 pub(crate) fn load_json_file<T: DeserializeOwned>(path: &Path) -> Result<T, ReportError> {
-    let file = fs::File::open(path).map_err(|source| ReportError::Load {
+    let failed = |error| ReportError::Load {
         path: path.to_path_buf(),
-        error: source,
-    })?;
-    serde_json::from_reader(file).map_err(|e| ReportError::invalid_model(e.to_string()))
+        error,
+    };
+    // A FIFO or device would block or never end, so only a regular file of bounded size is read.
+    let metadata = fs::metadata(path).map_err(failed)?;
+    if !metadata.is_file() || metadata.len() > MAX_MODEL_BYTES {
+        return Err(ReportError::invalid_model(
+            "report input is not a regular file within the size limit".to_owned(),
+        ));
+    }
+    let file = fs::File::open(path).map_err(failed)?;
+    serde_json::from_reader(file.take(MAX_MODEL_BYTES))
+        .map_err(|e| ReportError::invalid_model(e.to_string()))
 }
 
 /// Load a report model from the requested path.
