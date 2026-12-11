@@ -195,6 +195,7 @@ impl ResearchExport {
                 }
             }
         }
+        let creates = !path.exists();
         let written = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -211,7 +212,11 @@ impl ResearchExport {
                     log::warn!("research export cannot be shared with the controller: {error}");
                 }
                 file.write_all(&line)?;
-                file.sync_data()
+                file.sync_data()?;
+                match path.parent().filter(|_| creates) {
+                    Some(parent) => std::fs::File::open(parent)?.sync_all(),
+                    None => Ok(()),
+                }
             });
         match written {
             Ok(()) => {

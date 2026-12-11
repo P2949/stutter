@@ -75,9 +75,5 @@ pub(crate) fn active_task_snapshots_from_active_tasks(
 }
 pub(crate) fn read_proc_cgroup_path(proc_root: &Path, pid: u32) -> Option<String> {
     let text = fs::read_to_string(proc_root.join(pid.to_string()).join("cgroup")).ok()?;
-    text.lines()
-        .filter_map(|line| line.rsplit_once(':').map(|(_, path)| path.trim()))
-        .filter(|path| !path.is_empty())
-        .max_by_key(|path| path.len())
-        .map(str::to_owned)
+    crate::process::procfs::cgroup_path_of(&text).map(str::to_owned)
 }

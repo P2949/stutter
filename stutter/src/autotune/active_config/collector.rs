@@ -269,10 +269,7 @@ fn read_uclamp(proc_root: &Path, tid: u32) -> Option<UclampValues> {
 
 fn read_cgroup(proc_root: &Path, tid: u32) -> Option<String> {
     let contents = fs::read_to_string(proc_root.join(tid.to_string()).join("cgroup")).ok()?;
-    contents.lines().find_map(|line| {
-        let (_, path) = line.rsplit_once(':')?;
-        Some(path.trim().to_owned())
-    })
+    crate::process::procfs::cgroup_path_of(&contents).map(str::to_owned)
 }
 
 fn stat_fields_after_comm(contents: &str) -> Option<Vec<&str>> {

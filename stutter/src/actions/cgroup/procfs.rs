@@ -113,11 +113,7 @@ pub(super) fn read_proc_cgroup_path_at(proc_root: &Path, tid: u32) -> anyhow::Re
     let contents = fs::read_to_string(&cgroup_path)
         .with_context(|| format!("failed to read {}", cgroup_path.display()))?;
 
-    let path = contents
-        .lines()
-        .filter_map(|line| line.rsplit_once(':').map(|(_, path)| path.trim()))
-        .filter(|path| !path.is_empty())
-        .max_by_key(|path| path.len())
+    let path = crate::process::procfs::cgroup_path_of(&contents)
         .context("proc cgroup file did not contain a cgroup v2 path")?;
 
     normalize_cgroup_path(Path::new(path))

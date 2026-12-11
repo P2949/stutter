@@ -235,13 +235,24 @@ fn read_proc_cgroup_path_at(
         }
     };
 
+    cgroup_path_of(&contents).unwrap_or("").to_owned()
+}
+
+/// The cgroup path in the text of `/proc/<pid>/cgroup`: the unified (`0::`) entry, else the
+/// longest of the others. A line is `id:controllers:path`, and the path may itself hold colons.
+pub(crate) fn cgroup_path_of(contents: &str) -> Option<&str> {
     contents
         .lines()
-        .filter_map(|line| line.rsplit_once(':').map(|(_, path)| path.trim()))
-        .filter(|path| !path.is_empty())
-        .max_by_key(|path| path.len())
-        .unwrap_or("")
-        .to_owned()
+        .find_map(|line| line.strip_prefix("0::"))
+        .map(str::trim)
+        .filter(|path| !path.is_empty() && *path != "/")
+        .or_else(|| {
+            contents
+                .lines()
+                .filter_map(|line| line.splitn(3, ':').nth(2).map(str::trim))
+                .filter(|path| !path.is_empty())
+                .max_by_key(|path| path.len())
+        })
 }
 
 fn exe_metadata_at(proc_root: &Path, pid: u32) -> Option<fs::Metadata> {
@@ -339,4 +350,22 @@ pub fn task_comm_at(proc_root: &Path, pid: u32, tid: u32) -> Option<String> {
         .ok()
         .map(|comm| comm.trim().to_owned())
         .filter(|comm| !comm.is_empty())
+}
+
+#[cfg(test)]
+mod cgroup_path_tests {
+    use super::cgroup_path_of;
+
+    #[test]
+    fn the_unified_entry_wins_and_colons_stay_in_the_path() {
+        let text =
+            "1:name=systemd:/a/much/longer/legacy/path\n0::/user.slice/dbus-:1.2-x.service\n";
+        assert_eq!(
+            cgroup_path_of(text),
+            Some("/user.slice/dbus-:1.2-x.service")
+        );
+        assert_eq!(cgroup_path_of("4:cpu:/a:b\n"), Some("/a:b"));
+        assert_eq!(cgroup_path_of("0::/\n"), Some("/"));
+        assert_eq!(cgroup_path_of(""), None);
+    }
 }
