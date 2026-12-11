@@ -49,6 +49,26 @@ fn load_autotune_status_prefers_daemon_state_snapshot_when_present() {
     );
     assert_eq!(status.active_profile, None);
     assert_eq!(status.history_path, daemon_state_path);
+    assert!(status.kept_actions.is_empty());
+
+    // Only what the ledger holds is in place.
+    crate::autotune::kept_ledger::record_kept(
+        &dir.join("kept-actions.json"),
+        serde_json::from_value(serde_json::json!({
+            "boot_id": stutter_core::boot::current_boot_id().unwrap(),
+            "experiment_id": "experiment-1",
+            "action_id": "cpu-affinity-profile:game",
+            "candidate": "game-ccx",
+            "rollback_token": { "kind": "cpu-affinity-restore-file", "restore_path": "/tmp/restore.json", "affected_tasks": 1 },
+            "kept_unix_nanos": 7
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let kept = load_autotune_status(&history_path).unwrap().kept_actions;
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].candidate_name, "game-ccx");
+    assert_eq!(kept[0].action_kind, "cpu_affinity_profile");
 
     fs::remove_dir_all(dir).ok();
 }

@@ -5,11 +5,15 @@ use anyhow::Context;
 use super::{
     daemon::status_from_daemon_state,
     history::status_from_history_events,
-    model::{AutotuneStatus, AutotuneStatusCommandInput},
+    model::{AutotuneStatus, AutotuneStatusCommandInput, StatusKeptAction},
     render::render_autotune_status_text,
 };
 use crate::{
-    autotune::history::{default_autotune_history_path, read_autotune_history_events},
+    autotune::{
+        history::{default_autotune_history_path, read_autotune_history_events},
+        kept_ledger::{kept_ledger_path, read_kept_ledger},
+        runtime::daemon_state::daemon_profile_action_kind_and_safety_class,
+    },
     daemon::{
         state::{default_daemon_state_snapshot_path, load_daemon_state},
         state_writer::snapshot_writer,
@@ -51,6 +55,7 @@ pub fn load_autotune_status(history_path: &Path) -> anyhow::Result<AutotuneStatu
         let exited = snapshot_writer(&daemon_state_path)
             .is_some_and(|writer| writer.has_exited(Path::new("/proc")));
         let mut status = status_from_daemon_state(daemon_state_path, &state);
+        status.kept_actions = kept_actions_from_ledger(&kept_ledger_path(history_path))?;
         if stale {
             status.phase = format!("{} (stale: written before this boot)", status.phase);
         } else if exited {
@@ -64,6 +69,26 @@ pub fn load_autotune_status(history_path: &Path) -> anyhow::Result<AutotuneStatu
         history_path.to_path_buf(),
         &events,
     ))
+}
+
+/// What is in place now is what the ledger holds: the snapshot's candidate memory also lists
+/// results that have since been released.
+fn kept_actions_from_ledger(path: &Path) -> anyhow::Result<Vec<StatusKeptAction>> {
+    let entries = read_kept_ledger(path)?.entries;
+    Ok(entries
+        .into_iter()
+        .map(|entry| {
+            let (action_kind, derived_class) =
+                daemon_profile_action_kind_and_safety_class(entry.action_id.as_str());
+            StatusKeptAction {
+                candidate_name: entry.candidate,
+                action_id: entry.action_id,
+                action_kind,
+                safety_class: format!("{:?}", entry.safety_class.unwrap_or(derived_class)),
+                kept_unix_nanos: entry.kept_unix_nanos,
+            }
+        })
+        .collect())
 }
 
 /// A snapshot older than the running kernel describes a daemon that no longer exists.
