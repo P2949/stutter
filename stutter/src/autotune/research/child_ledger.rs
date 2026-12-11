@@ -581,6 +581,25 @@ pub fn read_dispositions(
     }
 }
 
+/// Attempts each recorded study consumed (none without a ledger).
+pub(super) fn read_attempts(
+    campaign: &File,
+    uid: u32,
+    intent: &super::ResearchIntentV1,
+) -> anyhow::Result<BTreeMap<String, u32>> {
+    match open_ledger(campaign, uid, intent, false) {
+        Ok(ledger) => Ok(ledger.attempts),
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            Ok(BTreeMap::new())
+        }
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg(test)]
 #[path = "child_ledger_tests.rs"]
 mod tests;

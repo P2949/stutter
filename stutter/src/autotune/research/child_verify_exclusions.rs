@@ -1,12 +1,12 @@
 //! "No authorized build was eligible" and "pressure control not needed" leave no study directory, so
 //! each is decided again from the campaign's own sealed runs and recorded results.
 
-use std::fs::File;
+use std::{collections::BTreeMap, fs::File};
 
 use super::{
     ResearchIntentV1,
     child_ledger::Disposition,
-    child_study::{Stage, StudyResult},
+    child_study::{ChildStudy, Stage, StudyResult},
 };
 
 /// Studies the ledger decided after running them, whose directory is absent: a subset of valid
@@ -20,7 +20,14 @@ pub(super) fn unsupported_exclusions(
 ) -> anyhow::Result<Vec<String>> {
     use super::funnel_driver::{NoEligibleSource, production_inputs};
     let dispositions = super::child_ledger::read_dispositions(campaign, uid, parent)?;
-    let owed = owed_controls(&dispositions);
+    let mut owed = owed_controls(&dispositions);
+    owed.extend(affordable_deferrals(
+        &super::child_study::plan(parent)?,
+        &dispositions,
+        &super::child_ledger::read_attempts(campaign, uid, parent)?,
+        parent.max_attempts,
+        u32::try_from(parent.tools.len())?,
+    ));
     let excluded: Vec<_> = dispositions
         .into_iter()
         .filter(|study| {
@@ -88,10 +95,76 @@ fn owed_controls(studies: &[Disposition]) -> Vec<String> {
         .collect()
 }
 
+/// Studies recorded as deferred for budget although the attempts left when their turn came covered the most they could
+/// ever need. Decisions are recorded in plan order, so what was left is what the earlier studies had not used.
+fn affordable_deferrals(
+    plan: &[ChildStudy],
+    studies: &[Disposition],
+    attempts: &BTreeMap<String, u32>,
+    max_attempts: u32,
+    tools: u32,
+) -> Vec<String> {
+    let mut left = max_attempts;
+    let mut affordable = Vec::new();
+    for study in studies {
+        if study.result == Some(StudyResult::DeferredBudget)
+            && study.reason == "DeferredBudget"
+            && let Some(planned) = plan.iter().find(|p| p.study_sha256 == study.study_sha256)
+        {
+            // A pilot runs every arm that survived screening; at most that is every tool.
+            let most = match study.stage {
+                Stage::Pilot => (1..=tools)
+                    .map(super::pilot_rule::pilot_attempts)
+                    .max()
+                    .unwrap_or(planned.min_attempts),
+                _ => planned.min_attempts,
+            };
+            if most.max(planned.min_attempts) <= left {
+                affordable.push(study.study_sha256[..16].to_owned());
+            }
+        }
+        left = left.saturating_sub(attempts.get(&study.study_sha256).copied().unwrap_or(0));
+    }
+    affordable
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Disposition, Stage, StudyResult, owed_controls};
+    use super::{
+        BTreeMap, ChildStudy, Disposition, Stage, StudyResult, affordable_deferrals, owed_controls,
+    };
     use crate::autotune::research::{ResearchAction, child_study::Profile};
+
+    #[test]
+    fn a_study_the_remaining_attempts_covered_was_not_deferred_for_budget() {
+        let row = |digest: &str, result, reason: &str| Disposition {
+            study_sha256: digest.repeat(64),
+            profile: Profile::Cpu,
+            stage: Stage::Action(ResearchAction::CpuAffinityProfile),
+            result: Some(result),
+            reason: reason.into(),
+        };
+        let plan: Vec<ChildStudy> = ["a", "b"]
+            .iter()
+            .map(|digest| ChildStudy {
+                study_sha256: digest.repeat(64),
+                profile: Profile::Cpu,
+                stage: Stage::Action(ResearchAction::CpuAffinityProfile),
+                min_attempts: 8,
+                depends_on: Vec::new(),
+            })
+            .collect();
+        let studies = [
+            row("a", StudyResult::Qualified, "Qualified"),
+            row("b", StudyResult::DeferredBudget, "DeferredBudget"),
+        ];
+        let spent = BTreeMap::from([("a".repeat(64), 8)]);
+        assert!(affordable_deferrals(&plan, &studies, &spent, 15, 3).is_empty());
+        assert_eq!(
+            affordable_deferrals(&plan, &studies, &spent, 16, 3),
+            vec!["b".repeat(16)]
+        );
+    }
 
     #[test]
     fn a_control_the_results_owe_was_not_unneeded() {
