@@ -403,6 +403,9 @@ pub fn row(
             "evaluations={} authorized_offers={} lost={} events_truncated={}",
             window.evaluations, window.candidates, window.lost_events, window.truncated
         ),
+        // The caller knows the attempts and holds their receipts.
+        target: String::new(),
+        actions: String::new(),
     })
 }
 

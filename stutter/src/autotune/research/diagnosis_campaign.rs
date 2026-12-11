@@ -165,10 +165,57 @@ pub fn derive(
     };
     match (off.view(), on.view()) {
         (Ok(off), Ok(on)) => Derived {
-            row: row(case, setup, &off, &on),
+            row: row(case, setup, &off, &on).map(|mut row| {
+                row.target = format!(
+                    "pid={} start_ticks={}",
+                    treated.pid.as_u32(),
+                    treated.start_ticks
+                );
+                row.actions = action_account(study, uid, treated);
+                row
+            }),
             measured: Some([Measured::of(&off), Measured::of(&on)]),
         },
         (Err(why), _) | (_, Err(why)) => none(why),
+    }
+}
+
+/// What the attempt's receipts say was applied to its process and restored: `none` for a study without receipts, as a
+/// diagnosis study applies nothing, and `unreadable` where a receipt file is there but cannot be read.
+fn action_account(study: &File, uid: u32, process: &AttemptProcess) -> String {
+    const RECEIPTS: &str = "action-receipts.json";
+    if crate::syscall::openat_nofollow(study.as_fd(), RECEIPTS)
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    {
+        return "none".to_owned();
+    }
+    let Some(receipts) = read_private(study, RECEIPTS, uid)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Vec<Value>>(&bytes).ok())
+    else {
+        return "unreadable".to_owned();
+    };
+    let lines: Vec<String> = receipts
+        .iter()
+        .filter(|receipt| {
+            receipt["pid"].as_u64() == Some(u64::from(process.pid.as_u32()))
+                && receipt["start_ticks"].as_u64() == Some(process.start_ticks)
+        })
+        .map(|receipt| {
+            format!(
+                "{} from {} to {} restored {}",
+                receipt["action"], receipt["original"], receipt["applied"], receipt["restored"]
+            )
+            .chars()
+            .take(320)
+            .collect()
+        })
+        .take(8)
+        .collect();
+    if lines.is_empty() {
+        "none".to_owned()
+    } else {
+        lines.join("; ")
     }
 }
 

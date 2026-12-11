@@ -71,6 +71,9 @@ pub struct LoadRecord {
     /// The CPUs the game was allowed to run on when the workers were placed on them (`Cpus_allowed_list`).
     #[serde(default)]
     pub target_cpus: String,
+    /// The cgroup of the campaign process, under which the load's own cgroup was made.
+    #[serde(default)]
+    pub parent_cgroup: String,
     pub started_unix: u64,
     pub stopped_unix: u64,
     /// Every worker process was killed and reaped: the load is over, not merely asked to stop.
@@ -248,9 +251,11 @@ impl OwnedLoad {
         let pid = std::process::id();
         let start_ticks = crate::process_tree::process_starttime_at(Path::new("/proc"), pid)
             .ok_or("OwnedLoadIdentityUnknown")?;
+        let cgroup = LoadCgroup::create()?;
+        let parent_cgroup = cgroup.parent_shown();
         let mut load = Self {
             children: Vec::with_capacity(workers),
-            cgroup: LoadCgroup::create()?,
+            cgroup,
             record: LoadRecord {
                 pid: stutter_core::ids::Pid::new(pid),
                 start_ticks,
@@ -258,6 +263,7 @@ impl OwnedLoad {
                 workers: u32::try_from(workers).map_err(|_| "OwnedLoadSizeRefused")?,
                 processes: Vec::with_capacity(workers),
                 target_cpus: String::new(),
+                parent_cgroup,
                 started_unix: now_unix,
                 stopped_unix: 0,
                 all_joined: false,

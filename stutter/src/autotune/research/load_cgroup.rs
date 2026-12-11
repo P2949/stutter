@@ -139,6 +139,19 @@ impl LoadCgroup {
         }
     }
 
+    /// The parent as `/proc/<pid>/cgroup` shows it; empty when there is none to show.
+    pub(crate) fn parent_shown(&self) -> String {
+        match self {
+            Self::Delegated { dir, .. } => dir
+                .parent()
+                .and_then(|parent| parent.strip_prefix("/sys/fs/cgroup").ok())
+                .map_or_else(String::new, |parent| format!("/{}", parent.display())),
+            Self::Removed => String::new(),
+            #[cfg(test)]
+            Self::Fixture => "/fixture".to_owned(),
+        }
+    }
+
     /// Check the exact kernel membership after spawn before admitting the worker.
     pub(crate) fn verify_member(&self, pid: u32) -> Result<String, &'static str> {
         match self {

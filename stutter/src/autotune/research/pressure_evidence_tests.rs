@@ -100,6 +100,7 @@ fn good() -> PressureControlEvidence {
                 })
                 .collect(),
             target_cpus: "0-11".into(),
+            parent_cgroup: "/app.slice".into(),
             started_unix: 1_000,
             stopped_unix: 1_300,
             all_joined: true,
@@ -148,6 +149,13 @@ fn a_load_that_never_ended_or_was_not_joined_or_a_window_outside_it_cannot_stand
         attests(&|e| e.load.all_joined = false),
         Ok(Err("PressureNotOwnedByCampaign"))
     );
+    // Nor is one whose cgroup was made somewhere else than under the campaign's own, or that does not say where.
+    for parent in ["/other.slice", ""] {
+        assert_eq!(
+            attests(&|e| e.load.parent_cgroup = parent.into()),
+            Ok(Err("PressureNotOwnedByCampaign"))
+        );
+    }
     // A load with no end cannot contain the window counted under it.
     assert_eq!(
         derived(&|e| e.load.stopped_unix = e.load.started_unix).err(),

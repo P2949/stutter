@@ -113,6 +113,12 @@ pub struct DiagnosisRow {
     /// What the planner's policy gate did during the treated attempt, and what its sources lost.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub gate: String,
+    /// The process of the treated attempt.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub target: String,
+    /// What was applied to that process and restored, from the attempt's action receipts.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub actions: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,6 +165,9 @@ pub struct Grade {
     pub hypothesis_basis: Vec<String>,
     /// Planning passes, authorized offers and source loss behind the action columns; empty when not recorded.
     pub gate_account: String,
+    /// The judged process, and what was applied to it and restored; empty when not recorded.
+    pub target_identity: String,
+    pub action_account: String,
     pub expected_cause: Option<String>,
     pub observed_causes: Vec<String>,
     pub unknown_evidence: Vec<String>,
@@ -184,6 +193,8 @@ fn grade(truth: &TruthRow, row: &DiagnosisRow, holdout_id: &str) -> Grade {
         holdout_id: holdout_id.to_owned(),
         hypothesis_basis: row.basis.clone(),
         gate_account: row.gate.clone(),
+        target_identity: row.target.clone(),
+        action_account: row.actions.clone(),
         expected_cause: truth.injected.clone(),
         observed_causes: row.reported.clone(),
         unknown_evidence: row.unmapped.clone(),

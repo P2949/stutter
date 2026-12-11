@@ -138,6 +138,8 @@ fn row(id: &str, at: u64, reported: &[&str], abstained: bool, acted: bool) -> Di
         untreated_reported: Vec::new(),
         basis: Vec::new(),
         gate: String::new(),
+        target: String::new(),
+        actions: String::new(),
         unmapped: Vec::new(),
         case_id: id.into(),
         captured_unix: at,

@@ -129,16 +129,15 @@ fn sampled(load: &LoadRecord) -> bool {
 
 /// Every worker was pinned to a CPU the game could run on, still was when it was stopped, and consumed CPU time there:
 /// processes that merely existed are no competition.
-/// Every worker was in one and the same cgroup made for an owned load.
+/// Every worker was in one and the same cgroup made for an owned load, directly under the one the campaign ran in.
 fn in_own_cgroup(load: &LoadRecord) -> bool {
     use super::owned_load::load_cgroup::PREFIX;
     load.processes.first().is_some_and(|first| {
-        first
-            .cgroup
-            .rsplit('/')
-            .next()
-            .is_some_and(|name| name.starts_with(PREFIX))
-            && load.processes.iter().all(|w| w.cgroup == first.cgroup)
+        first.cgroup.rsplit_once('/').is_some_and(|(parent, name)| {
+            name.starts_with(PREFIX)
+                && !load.parent_cgroup.is_empty()
+                && parent == load.parent_cgroup.trim_end_matches('/')
+        }) && load.processes.iter().all(|w| w.cgroup == first.cgroup)
     })
 }
 
@@ -310,6 +309,7 @@ pub(crate) fn competing_load_for_tests(cpu: u32) -> LoadRecord {
             cpu_ticks: 900,
         }],
         target_cpus: "0-7".into(),
+        parent_cgroup: "/app.slice".into(),
         started_unix: 1_000,
         stopped_unix: 1_300,
         all_joined: true,
