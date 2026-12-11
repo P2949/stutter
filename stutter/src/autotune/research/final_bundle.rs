@@ -581,7 +581,7 @@ pub(crate) fn verify_written(
         dir.as_fd(),
         &name.replacen("bundle-", "export-", 1),
     )?);
-    feature::export::verify(&export, uid, &feature::export::Local::here())
+    feature::export::verify(&export, uid, &feature::export::Local::here()?)
         .map_err(|error| anyhow::anyhow!("RedactedExportNotVerified: {error:#}"))?;
     Ok(())
 }

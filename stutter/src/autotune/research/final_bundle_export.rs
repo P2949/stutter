@@ -51,43 +51,6 @@ const NUMERIC_IDENTIFIERS: [&str; 14] = [
     "bystander_pid",
 ];
 
-/// The local names that must not appear.
-#[derive(Clone, Debug, Default)]
-pub struct Local {
-    pub user: String,
-    pub host: String,
-}
-
-impl Local {
-    pub(in super::super::super) fn here() -> Self {
-        Self {
-            user: std::env::var("USER").unwrap_or_default(),
-            host: std::fs::read_to_string("/proc/sys/kernel/hostname")
-                .map(|name| name.trim().to_owned())
-                .unwrap_or_default(),
-        }
-    }
-}
-
-/// A dot ends a word: a unit instance or a file is named `account.service`.
-fn in_name(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
-}
-
-/// Where `name` stands as a whole word in `text`. Names shorter than three bytes are not words to look for.
-fn words<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = usize> + 'a {
-    let bytes = text.as_bytes();
-    (name.len() >= 3)
-        .then(|| text.match_indices(name))
-        .into_iter()
-        .flatten()
-        .filter_map(move |(at, _)| {
-            let end = at + name.len();
-            ((at == 0 || !in_name(bytes[at - 1])) && (end == bytes.len() || !in_name(bytes[end])))
-                .then_some(at)
-        })
-}
-
 /// A path ends where a quote, space or closing bracket does.
 pub(super) fn ends_path(c: char) -> bool {
     c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ')' | ']' | '}' | ',' | ';')
@@ -120,45 +83,10 @@ fn paths(text: &str) -> String {
     out
 }
 
-/// A SteamID64: seventeen digits in the individual-account range, standing alone.
-fn steam_ids(text: &str) -> Vec<usize> {
-    let bytes = text.as_bytes();
-    text.match_indices("7656119")
-        .map(|(at, _)| at)
-        .filter(|at| {
-            let end = at + 17;
-            end <= bytes.len()
-                && bytes[*at..end].iter().all(u8::is_ascii_digit)
-                && (*at == 0 || !bytes[at - 1].is_ascii_alphanumeric())
-                && bytes.get(end).is_none_or(|b| !b.is_ascii_alphanumeric())
-        })
-        .collect()
-}
-
-fn emails(text: &str) -> Vec<(usize, usize)> {
-    let local = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-');
-    text.match_indices('@')
-        .filter_map(|(at, _)| {
-            let start = text[..at]
-                .char_indices()
-                .rev()
-                .take_while(|(_, c)| local(*c))
-                .last()
-                .map(|(index, _)| index)?;
-            let domain: String = text[at + 1..].chars().take_while(|c| local(*c)).collect();
-            let domain = domain.trim_end_matches('.');
-            let top = domain.rsplit_once('.')?.1;
-            // A unit instance such as `name@user.service` is not an address.
-            (top.len() >= 2
-                && top.chars().all(|c| c.is_ascii_alphabetic())
-                && !matches!(
-                    top,
-                    "service" | "scope" | "slice" | "socket" | "target" | "mount"
-                ))
-            .then_some((start, at + 1 + domain.len()))
-        })
-        .collect()
-}
+#[path = "final_bundle_export_identity.rs"]
+mod identity;
+pub use identity::Local;
+use identity::{emails, steam_account_dirs, steam_ids, words};
 
 pub fn redact_text(text: &str, local: &Local) -> String {
     let mut out = paths(text);
@@ -167,6 +95,9 @@ pub fn redact_text(text: &str, local: &Local) -> String {
     }
     for at in steam_ids(&out).into_iter().rev() {
         out.replace_range(at..at + 17, "<STEAMID>");
+    }
+    for (start, end) in steam_account_dirs(&out).into_iter().rev() {
+        out.replace_range(start..end, "<STEAMACCOUNT>");
     }
     for (name, placeholder) in [(&local.user, "<USER>"), (&local.host, "<HOST>")] {
         let found: Vec<usize> = words(&out, name).collect();
@@ -356,7 +287,7 @@ pub fn findings(text: &str, local: &Local) -> BTreeSet<&'static str> {
     if !emails(text).is_empty() {
         found.insert("email address");
     }
-    if !steam_ids(text).is_empty() {
+    if !steam_ids(text).is_empty() || !steam_account_dirs(text).is_empty() {
         found.insert("Steam account number");
     }
     if super::allowlist::parent_component(text) {
@@ -613,7 +544,7 @@ pub(in super::super::super) fn unwritten_bytes(
     if crate::syscall::openat_dir_nofollow(dir.as_fd(), &name).is_ok() {
         return Ok(0);
     }
-    let (written, _) = planned(files, &Local::here())?;
+    let (written, _) = planned(files, &Local::here()?)?;
     Ok(written.iter().map(|(_, bytes)| bytes.len() as u64).sum())
 }
 
@@ -685,7 +616,8 @@ pub(in super::super::super) fn beside(
     files: &[(&'static str, Vec<u8>)],
     bundle: String,
 ) -> anyhow::Result<String> {
-    write(dir, &bundle, files, &Local::here())
+    Local::here()
+        .and_then(|local| write(dir, &bundle, files, &local))
         .map_err(|error| anyhow::anyhow!("RedactedExportNotMade: {error:#}"))?;
     Ok(bundle)
 }

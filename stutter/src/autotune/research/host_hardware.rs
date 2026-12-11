@@ -85,11 +85,17 @@ fn siblings(sys: &Path) -> Vec<String> {
 }
 
 /// Every DRM card (not its connectors): vendor and device id, and the bound kernel driver's name.
-fn gpus(sys: &Path) -> Vec<Gpu> {
-    let mut cards: Vec<(String, Gpu)> = std::fs::read_dir(sys.join("class/drm"))
+/// A card whose identity cannot be read is recorded as `unknown`, never left out; a host without
+/// the DRM class has no cards.
+fn gpus(sys: &Path) -> Result<Vec<Gpu>, &'static str> {
+    let entries = match std::fs::read_dir(sys.join("class/drm")) {
+        Ok(entries) => entries.collect::<Result<Vec<_>, _>>(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+    .map_err(|_| "HostHardwareUnreadable")?;
+    let mut cards: Vec<(String, Gpu)> = entries
         .into_iter()
-        .flatten()
-        .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
             let digits = name.strip_prefix("card")?;
@@ -97,16 +103,16 @@ fn gpus(sys: &Path) -> Vec<Gpu> {
                 return None;
             }
             let device = entry.path().join("device");
+            let unknown = || "unknown".to_owned();
             let driver = std::fs::read_link(device.join("driver"))
-                .ok()?
-                .file_name()?
-                .to_string_lossy()
-                .into_owned();
+                .ok()
+                .and_then(|link| Some(link.file_name()?.to_string_lossy().into_owned()))
+                .unwrap_or_else(unknown);
             Some((
                 name,
                 Gpu {
-                    vendor: text(&device.join("vendor"))?,
-                    device: text(&device.join("device"))?,
+                    vendor: text(&device.join("vendor")).unwrap_or_else(unknown),
+                    device: text(&device.join("device")).unwrap_or_else(unknown),
                     driver,
                     vbios: text(&device.join("vbios_version")),
                 },
@@ -114,7 +120,7 @@ fn gpus(sys: &Path) -> Vec<Gpu> {
         })
         .collect();
     cards.sort_by(|a, b| a.0.cmp(&b.0));
-    cards.into_iter().map(|(_, gpu)| gpu).collect()
+    Ok(cards.into_iter().map(|(_, gpu)| gpu).collect())
 }
 
 /// Read the host's hardware identity.
@@ -135,7 +141,7 @@ pub fn capture(roots: &Roots) -> Result<Hardware, &'static str> {
         online_cpus,
         smt_active: text(&roots.sys.join("devices/system/cpu/smt/active")).map(|v| v == "1"),
         thread_siblings,
-        gpus: gpus(&roots.sys),
+        gpus: gpus(&roots.sys)?,
     })
 }
 
