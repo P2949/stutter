@@ -572,6 +572,46 @@ mod scene {
         assert_eq!(scene.observations.len(), 4);
     }
 
+    /// A clock that moves between two reads of one poll must not stamp an observation after the
+    /// time the driver was told the poll happened at.
+    #[test]
+    fn one_poll_stamps_its_observations_with_one_time() {
+        let mut done = record(&"a".repeat(64));
+        done.input = Some(crate::autotune::research::long_receipt::fixture_input(1));
+        let (host, clock) = witnessed(
+            vec![
+                loaded(),
+                marker("district"),
+                marker("dock"),
+                SceneEvent::Present {
+                    scene_sha256: contract().scene_sha256,
+                },
+            ],
+            vec![
+                LongProgress::Running,
+                LongProgress::Running,
+                LongProgress::Running,
+                LongProgress::Completed(Box::new(done)),
+            ],
+        );
+        let moving = clock.clone();
+        let mut host = host.with_monotonic_clock(Box::new(move || {
+            use std::sync::atomic::Ordering::SeqCst;
+            // Still while the scene loads, so it is loaded before the route starts; moving at the end.
+            let step = u64::from(moving.load(SeqCst) >= 1_200_000);
+            Some(moving.fetch_add(step, SeqCst))
+        }));
+        host.launch(&slot(), &scened_context()).unwrap();
+        for _ in 0..2 {
+            assert!(matches!(host.poll(), Progress::Running));
+        }
+        clock.store(1_000_000, std::sync::atomic::Ordering::SeqCst);
+        assert!(matches!(host.poll(), Progress::Running));
+        clock.store(1_200_000, std::sync::atomic::Ordering::SeqCst);
+        let outcome = host.poll();
+        assert!(matches!(outcome, Progress::Finished { .. }), "{outcome:?}");
+    }
+
     #[test]
     fn a_scene_bound_route_starts_after_loading_is_confirmed() {
         let (bare, calls) = host(vec![], false);

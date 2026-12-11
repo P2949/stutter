@@ -93,11 +93,9 @@ impl<H: AttemptHost, D: LongSessionDriver> LongAttemptHost<H, D> {
         &mut self,
         unit: &LongWorkUnit,
         process: Option<SessionProcess>,
+        now_ms: u64,
     ) -> Option<&'static str> {
         let contract = unit.scene.as_ref()?;
-        let Some(now_ms) = self.elapsed_ms() else {
-            return Some("LongSessionClockUnavailable");
-        };
         let Some(provider) = self.scene.as_mut() else {
             return Some("LongSceneNeverWitnessed");
         };
@@ -380,7 +378,7 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
             .observe_attempt_elapsed_ms(Some(attempt_elapsed_ms));
         if let Some(code) = self
             .scene_failure
-            .or_else(|| self.watch_scene(&unit, sighted))
+            .or_else(|| self.watch_scene(&unit, sighted, attempt_elapsed_ms))
         {
             self.scene_failure = Some(code);
             let class = match code {
@@ -397,16 +395,15 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
         // exact process. Both clocks still use the same pre-launch attempt origin, so the receipt can
         // retain the setup/loading interval without counting it as route exposure.
         let route_process = if let Some(contract) = unit.scene.as_ref() {
-            let loaded = match (sighted, self.elapsed_ms()) {
-                (Some(process), Some(now_ms)) => super::scene_witness::validate_prefix(
+            let loaded = match sighted {
+                Some(process) => super::scene_witness::validate_prefix(
                     contract,
                     &self.scene_seen,
                     process,
-                    now_ms,
+                    attempt_elapsed_ms,
                 )
                 .map(|witness| witness.is_some()),
-                (None, _) => Ok(false),
-                (_, None) => Err("LongSessionClockUnavailable"),
+                None => Ok(false),
             };
             match loaded {
                 Ok(true) => sighted,
