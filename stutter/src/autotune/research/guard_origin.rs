@@ -134,7 +134,11 @@ pub(super) fn origins_sound(events: &[GuardEvent]) -> bool {
             _ => None,
         })
         .collect();
-    steady(&frames, MAX_UNCERTAINTY_NS) && steady(&gpu, MAX_GPU_UNCERTAINTY_NS)
+    // Rows lost with no later frame to carry the count still make the frame sequence incomplete.
+    let sealed_loss = events
+        .iter()
+        .any(|event| matches!(event, GuardEvent::FrameLoss { lost, .. } if *lost > 0));
+    !sealed_loss && steady(&frames, MAX_UNCERTAINTY_NS) && steady(&gpu, MAX_GPU_UNCERTAINTY_NS)
 }
 
 /// Whether every Frame and GPU origin names exactly the monitor anchor the scheduler timings are on (Audit 34 section 4): the same

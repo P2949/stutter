@@ -84,6 +84,11 @@ impl AutotuneRuntime {
         };
         let outcome = source.poll(proc_root, now, FRAMES_PER_POLL);
         if outcome.gone {
+            seal_withheld_frames(
+                std::mem::take(&mut self.frame_withheld),
+                self.research_resident.as_ref(),
+                self.managed_source.as_ref(),
+            );
             self.managed_source = None;
             self.frame_source = None;
             self.frame_withheld = 0;
@@ -121,7 +126,11 @@ impl AutotuneRuntime {
             // A new epoch (rotation, truncation, replacement) never mixes with the old frames,
             // and what was lost in the old one does not taint the new one. This poll's own losses are the new one's.
             source.begin_epoch_loss_window();
-            self.frame_withheld = 0;
+            seal_withheld_frames(
+                std::mem::take(&mut self.frame_withheld),
+                self.research_resident.as_ref(),
+                Some(&*source),
+            );
         }
         source.record_alignment(uncertainty, aligned.unplaced);
         if aligned.epoch_changed || aligned.invalidate_window {
@@ -380,4 +389,27 @@ pub(super) fn gpu_origin(
         anchor_key: Some(anchor.key()),
         lost_before: 0,
     })
+}
+
+/// What was withheld or unplaced and has no later frame to be counted on is sealed into the attempt's record as a loss, never
+/// dropped with the counter.
+fn seal_withheld_frames(
+    lost: u64,
+    resident: Option<&crate::autotune::research::resident_observer::SharedResident>,
+    source: Option<&ManagedFrameSource>,
+) {
+    let producer = source.and_then(|source| {
+        let status = source.shared_status();
+        let status = status.lock().ok()?;
+        let snapshot = crate::autotune::research::telemetry_observer::SourceSnapshot::of(
+            &status,
+            Instant::now(),
+        );
+        Some((snapshot.producer_pid?, snapshot.producer_start_ticks?))
+    });
+    if let (Some(resident), Some(producer)) = (resident, producer)
+        && let Ok(mut observer) = resident.lock()
+    {
+        observer.seal_frame_loss(lost, producer);
+    }
 }

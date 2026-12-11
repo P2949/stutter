@@ -280,3 +280,11 @@ fn an_origin_is_placed_only_against_the_exact_anchor_it_names() {
     );
     assert_eq!(SourceDescriptor::of(&bound).origin(0), bound);
 }
+
+#[test]
+fn frames_lost_with_no_later_frame_make_the_sequence_incomplete() {
+    let lost = |lost| GuardEvent::FrameLoss { at: 5, lost };
+    assert!(origins_sound(&[frame(1, Some(origin())), lost(0)]));
+    assert!(!origins_sound(&[frame(1, Some(origin())), lost(3)]));
+    assert!(!origins_sound(&[lost(1)]));
+}

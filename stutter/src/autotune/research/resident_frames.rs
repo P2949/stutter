@@ -17,6 +17,17 @@ impl ResidentObserver {
         }
     }
 
+    /// Frames lost with no later frame to carry the count, sealed by the producer's own attempt.
+    pub fn seal_frame_loss(&mut self, lost: u64, producer: (u32, u64)) {
+        let own = |target: ChildTarget| (u32::from(target.pid), target.start_ticks) == producer;
+        let at = self.now();
+        if lost > 0
+            && let Some(running) = self.running.as_mut().filter(|running| own(running.target))
+        {
+            running.keep(GuardEvent::FrameLoss { at, lost });
+        }
+    }
+
     /// A frame event while the attempt runs, held for the foreground frame-tail guard.
     pub fn observe_frame(&mut self, frame: &FrameEvent) {
         self.keep_frame(frame, self.now(), None);

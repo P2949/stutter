@@ -77,6 +77,11 @@ pub enum GuardEvent {
         at: u64,
         event: crate::recorder::BlockIoRecord,
     },
+    /// Frame rows lost with no later valid frame to say so (a source that vanished, a closed epoch): the sequence is incomplete.
+    FrameLoss {
+        at: u64,
+        lost: u64,
+    },
     /// One reading of a worker of the campaign's own load, taken by the observer itself.
     Load {
         at: u64,
@@ -295,6 +300,7 @@ pub(crate) fn guards_over_with_gate_boundaries(
             GuardEvent::Interval { .. }
             | GuardEvent::BlockIo { .. }
             | GuardEvent::Diagnosis { .. }
+            | GuardEvent::FrameLoss { .. }
             | GuardEvent::Load { .. } => {}
         }
     }
