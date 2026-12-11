@@ -18,8 +18,8 @@ use crate::{
     drop_counters::increment_drop_counter,
     maps::{FaultCounters, PREV_FAULTS, RUNNABLE_TASK_CPU, TARGET_PENDING_WAKEUPS},
     runnable_depth::{
-        decrement_target_pending, increment_target_pending, mark_task_runnable, mark_task_running,
-        read_cpu_runnable_depth, remove_runnable_task_if_present,
+        clamped_count, decrement_target_pending, increment_target_pending, mark_task_runnable,
+        mark_task_running, read_cpu_runnable_depth, remove_runnable_task_if_present,
     },
     target_filter::{is_target_pid, valid_cpu},
     trace_offsets::{SCHED_STAT_WAIT_DELAY_OFFSET, SCHED_STAT_WAIT_PID_OFFSET},
@@ -189,7 +189,7 @@ pub(crate) fn try_sched_switch(ctx: TracePointContext) -> u32 {
     decrement_target_pending(target_cpu);
 
     let target_pending_wakeups = if valid_cpu(cpu) {
-        TARGET_PENDING_WAKEUPS.get(cpu).copied().unwrap_or(0)
+        clamped_count(TARGET_PENDING_WAKEUPS.get(cpu).copied().unwrap_or(0))
     } else {
         0
     };

@@ -27,7 +27,7 @@ pub(crate) fn emit_kms_flip_event(
     };
 
     let mut flags = KMS_FLIP_HAS_DONE_NS;
-    if key.crtc_id != 0 {
+    if key.has_crtc != 0 {
         flags |= KMS_FLIP_HAS_CRTC;
     }
     if has_start_ns {

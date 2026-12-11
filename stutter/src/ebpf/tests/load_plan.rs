@@ -243,3 +243,45 @@ fn loader_plan_records_drm_fence_offsets() {
     );
     assert!(plan.drm_fence_offsets.is_some());
 }
+
+#[test]
+fn fence_identity_follows_the_kernel_layout_and_the_completed_signal() {
+    // Captured from 6.18.57: 32-bit identifiers behind two dynamic strings.
+    let format = |name: &str| {
+        crate::drm_fence_tracepoints::parse_tracepoint_format(
+            "dma_fence",
+            name,
+            "\
+field:__data_loc char[] driver;\toffset:8;\tsize:4;\tsigned:0;
+field:__data_loc char[] timeline;\toffset:12;\tsize:4;\tsigned:0;
+field:unsigned int context;\toffset:16;\tsize:4;\tsigned:0;
+field:unsigned int seqno;\toffset:20;\tsize:4;\tsigned:0;
+",
+        )
+    };
+    let mut discovery = fence_discovery();
+    discovery.categories[0].tracepoints = [
+        "dma_fence_enable_signal",
+        "dma_fence_signaled",
+        "dma_fence_wait_end",
+        "dma_fence_wait_start",
+    ]
+    .map(format)
+    .to_vec();
+
+    assert_eq!(
+        discovery
+            .selected_signal()
+            .map(|signal| signal.name.as_str()),
+        Some("dma_fence_signaled")
+    );
+    let offsets = crate::ebpf::tracepoints::drm_fence::drm_fence_tracepoint_offsets(&discovery)
+        .expect("the live layout is usable");
+    assert!(offsets.has_wait_interval && offsets.has_signal);
+    assert_eq!(
+        (offsets.signal_context_offset, offsets.signal_seqno_offset),
+        (16, 20)
+    );
+    assert_eq!(offsets.signal_timeline_offset, 0);
+    assert_eq!(offsets.wait_start_id_size, 4);
+}

@@ -11,7 +11,31 @@ pub(crate) fn read_cpu_runnable_depth(cpu: u32) -> u32 {
     if !valid_cpu(cpu) {
         return 0;
     }
-    CPU_RUNNABLE_DEPTH.get(cpu).copied().unwrap_or(0)
+    clamped_count(CPU_RUNNABLE_DEPTH.get(cpu).copied().unwrap_or(0))
+}
+
+/// A decrement whose increment was never seen wraps below zero; that reads as none.
+#[inline(always)]
+pub(crate) fn clamped_count(raw: u32) -> u32 {
+    if (raw as i32) < 0 { 0 } else { raw }
+}
+
+/// Waker and switching CPUs update the same slot, so the change must be a single atomic add.
+#[inline(always)]
+fn add_to_count(slot: *mut u32, delta: u32) {
+    // `core` offers no atomic types on this target, so this is the BPF atomic add itself.
+    #[cfg(target_arch = "bpf")]
+    unsafe {
+        core::arch::asm!(
+            "lock *(u32 *)({slot} + 0) += {delta}",
+            slot = in(reg) slot,
+            delta = in(reg) u64::from(delta),
+            options(nostack),
+        );
+    }
+    #[cfg(not(target_arch = "bpf"))]
+    unsafe { core::sync::atomic::AtomicU32::from_ptr(slot) }
+        .fetch_add(delta, core::sync::atomic::Ordering::Relaxed);
 }
 
 #[inline(always)]
@@ -20,7 +44,7 @@ pub(crate) fn increment_cpu_runnable_depth(cpu: u32) {
         return;
     }
     if let Some(depth) = CPU_RUNNABLE_DEPTH.get_ptr_mut(cpu) {
-        unsafe { *depth = (*depth).saturating_add(1) };
+        add_to_count(depth, 1);
     }
 }
 
@@ -30,7 +54,7 @@ pub(crate) fn decrement_cpu_runnable_depth(cpu: u32) {
         return;
     }
     if let Some(depth) = CPU_RUNNABLE_DEPTH.get_ptr_mut(cpu) {
-        unsafe { *depth = (*depth).saturating_sub(1) };
+        add_to_count(depth, u32::MAX);
     }
 }
 
@@ -107,8 +131,7 @@ pub(crate) fn increment_target_pending(cpu: u32) {
         return;
     }
     if let Some(depth) = TARGET_PENDING_WAKEUPS.get_ptr_mut(cpu) {
-        // Diagnostic-only increment.
-        unsafe { *depth = (*depth).saturating_add(1) };
+        add_to_count(depth, 1);
     }
 }
 
@@ -117,7 +140,6 @@ pub(crate) fn decrement_target_pending(cpu: u32) {
         return;
     }
     if let Some(depth) = TARGET_PENDING_WAKEUPS.get_ptr_mut(cpu) {
-        // Diagnostic-only decrement.
-        unsafe { *depth = (*depth).saturating_sub(1) };
+        add_to_count(depth, u32::MAX);
     }
 }

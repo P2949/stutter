@@ -112,6 +112,7 @@ fn try_kms_flip_request(
     pipe_offset: u32,
 ) -> u32 {
     let mut key = KmsFlipKey {
+        has_crtc: 0,
         provider: 0,
         card_minor_known: 0,
         card_minor: 0,
@@ -156,6 +157,7 @@ fn try_kms_flip_done(
     let now = unsafe { bpf_ktime_get_ns() };
 
     let mut key = KmsFlipKey {
+        has_crtc: 0,
         provider: 0,
         card_minor_known: 0,
         card_minor: 0,
@@ -317,10 +319,11 @@ fn fill_kms_flip_key(
     let mut crtc_id = 0;
     let mut pipe = 0;
     let has_card_minor = read_optional_u32(ctx, card_minor_offset, &mut card_minor);
-    let _ = read_optional_u32(ctx, crtc_offset, &mut crtc_id);
-    let _ = read_optional_u32(ctx, pipe_offset, &mut pipe);
+    let has_crtc = read_optional_u32(ctx, crtc_offset, &mut crtc_id);
+    let has_pipe = read_optional_u32(ctx, pipe_offset, &mut pipe);
 
-    if crtc_id == 0 && pipe == 0 {
+    // Index 0 is the first CRTC; only a record with neither field identifies no display.
+    if !has_crtc && !has_pipe {
         return false;
     }
 
@@ -330,6 +333,7 @@ fn fill_kms_flip_key(
     key.provider = provider;
     key.card_minor_known = has_card_minor as u32;
     key.card_minor = card_minor;
+    key.has_crtc = has_crtc as u32;
     key.crtc_id = crtc_id;
     key.pipe = pipe;
     true

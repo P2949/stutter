@@ -68,8 +68,8 @@ because BPF map capacities are fixed when the object is loaded.
 | `IRQ_START_TIMES` | `1_024` | `ebpf_sizing.irq_start_entries` | none | IRQ entry/exit pairing drops during high IRQ concurrency. | Extra locked memory for short-lived IRQ correlation records. |
 | `BLOCK_START` | `16_384` | `ebpf_sizing.block_start_entries` | `--ebpf-block-start-entries` | Block I/O start insert drops or fallback-key collisions appear. | More locked memory; stale in-flight block requests retain slots longer. |
 | `KMS_FLIP_STARTS` | `4_096` | `ebpf_sizing.kms_flip_start_entries` | none | KMS request/done matching loses starts under heavy display activity. | More locked memory for display correlation. |
-| `FENCE_WAIT_STARTS` | `4_096` | `ebpf_sizing.drm_fence_wait_start_entries` | `--ebpf-drm-fence-wait-start-entries` | Fence wait intervals lose wait-start records. | More locked memory for fence wait correlation. |
-| `FENCE_SIGNAL_TIMES` | `4_096` | `ebpf_sizing.drm_fence_signal_entries` | `--ebpf-drm-fence-signal-entries` | Wait/signal correlation misses recent signal records. | More locked memory for recent fence signal history. |
+| `FENCE_WAIT_STARTS` | `4_096` | `ebpf_sizing.drm_fence_wait_start_entries` | `--ebpf-drm-fence-wait-start-entries` | The oldest pending waits are evicted and report no duration. | More locked memory for fence wait correlation. |
+| `FENCE_SIGNAL_TIMES` | `4_096` | `ebpf_sizing.drm_fence_signal_entries` | `--ebpf-drm-fence-signal-entries` | The oldest signal records are evicted; only fences with a pending wait are recorded. | More locked memory for recent fence signal history. |
 
 Example:
 

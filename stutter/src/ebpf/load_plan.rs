@@ -411,6 +411,11 @@ fn append_drm_fence_overrides(plan: &mut LoaderPlan, offsets: DrmFenceTracepoint
     );
     push_global(
         plan,
+        "DRM_FENCE_WAIT_START_ID_SIZE",
+        offsets.wait_start_id_size,
+    );
+    push_global(
+        plan,
         "DRM_FENCE_WAIT_DONE_PROVIDER",
         offsets.wait_done_provider,
     );
@@ -419,6 +424,12 @@ fn append_drm_fence_overrides(plan: &mut LoaderPlan, offsets: DrmFenceTracepoint
         "DRM_FENCE_WAIT_DONE_GPU_ROLE",
         offsets.wait_done_gpu_role,
     );
+    push_global(
+        plan,
+        "DRM_FENCE_WAIT_DONE_ID_SIZE",
+        offsets.wait_done_id_size,
+    );
     push_global(plan, "DRM_FENCE_SIGNAL_PROVIDER", offsets.signal_provider);
     push_global(plan, "DRM_FENCE_SIGNAL_GPU_ROLE", offsets.signal_gpu_role);
+    push_global(plan, "DRM_FENCE_SIGNAL_ID_SIZE", offsets.signal_id_size);
 }

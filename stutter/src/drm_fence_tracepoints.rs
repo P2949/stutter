@@ -10,6 +10,7 @@ const CATEGORIES: &[&str] = &[
     "dma_buf",
     "sync_file",
     "drm_sched",
+    "gpu_scheduler",
     "amdgpu",
     "i915",
 ];
@@ -74,7 +75,14 @@ impl DrmFenceTracepointDiscovery {
     }
 
     pub fn selected_signal(&self) -> Option<&DrmFenceTracepointFormat> {
+        // `dma_fence_enable_signal` also says "signal", and only asks for one.
+        if let Some(signaled) = self.find_tracepoint(|name| name.ends_with("signaled")) {
+            return Some(signaled);
+        }
         self.find_tracepoint(|name| {
+            if name.contains("enable") {
+                return false;
+            }
             name.contains("signal")
                 || name.contains("signaled")
                 || (name.contains("job")

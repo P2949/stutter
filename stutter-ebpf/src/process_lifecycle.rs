@@ -5,7 +5,7 @@ use aya_ebpf::{
 use stutter_common::{EVENT_EXEC, ExecEvent};
 
 use crate::{
-    maps::{FaultCounters, PREV_FAULTS},
+    maps::{FaultCounters, PREV_FAULTS, TARGET_PIDS},
     runnable_depth::{decrement_target_pending, remove_runnable_task_if_present},
     target_filter::{is_target_pid, is_target_pid_or_current_cgroup},
     wakeup_data::{self, WakeupData},
@@ -47,6 +47,8 @@ pub(crate) fn try_sched_process_exit(_ctx: TracePointContext) -> u32 {
         decrement_target_pending(old.target_cpu);
     }
     let _ = PREV_FAULTS.remove(tid);
+    // A recycled thread id must not be taken for a target until userspace says so.
+    let _ = TARGET_PIDS.remove(tid);
     0
 }
 

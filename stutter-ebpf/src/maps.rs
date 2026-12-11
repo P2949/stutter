@@ -1,6 +1,6 @@
 use aya_ebpf::{
     macros::map,
-    maps::{Array, HashMap, PerCpuArray, RingBuf},
+    maps::{Array, HashMap, LruHashMap, PerCpuArray, RingBuf},
 };
 use stutter_common::{BPF_DEFAULT_EVENTS_RINGBUF_BYTES, BPF_MAX_TRACKED_CPUS, DROP_COUNTERS_MAX};
 
@@ -53,6 +53,7 @@ pub struct FaultCounters {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct KmsFlipKey {
+    pub has_crtc: u32,
     pub provider: u32,
     pub card_minor_known: u32,
     pub card_minor: u32,
@@ -94,12 +95,12 @@ pub static KMS_FLIP_STARTS: HashMap<KmsFlipKey, u64> =
     HashMap::<KmsFlipKey, u64>::with_max_entries(KMS_FLIP_STARTS_MAP_MAX_ENTRIES, 0);
 
 #[map]
-pub static FENCE_WAIT_STARTS: HashMap<FenceKey, FenceWaitStart> =
-    HashMap::<FenceKey, FenceWaitStart>::with_max_entries(FENCE_WAIT_STARTS_MAP_MAX_ENTRIES, 0);
+pub static FENCE_WAIT_STARTS: LruHashMap<FenceKey, FenceWaitStart> =
+    LruHashMap::<FenceKey, FenceWaitStart>::with_max_entries(FENCE_WAIT_STARTS_MAP_MAX_ENTRIES, 0);
 
 #[map]
-pub static FENCE_SIGNAL_TIMES: HashMap<FenceKey, FenceSignal> =
-    HashMap::<FenceKey, FenceSignal>::with_max_entries(FENCE_SIGNAL_TIMES_MAP_MAX_ENTRIES, 0);
+pub static FENCE_SIGNAL_TIMES: LruHashMap<FenceKey, FenceSignal> =
+    LruHashMap::<FenceKey, FenceSignal>::with_max_entries(FENCE_SIGNAL_TIMES_MAP_MAX_ENTRIES, 0);
 
 #[map]
 pub static DROP_COUNTERS: PerCpuArray<u64> =

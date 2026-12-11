@@ -1,3 +1,5 @@
+// The atomic add in `runnable_depth` is BPF inline assembly; the host build of this crate has none.
+#![cfg_attr(target_arch = "bpf", feature(asm_experimental_arch))]
 #![no_std]
 #![no_main]
 
@@ -56,6 +58,7 @@ mod target_filter;
 mod maps;
 use maps::*;
 mod drm_fence;
+mod fence_offsets;
 mod kms;
 
 // -----------------------------------------------------------------------------

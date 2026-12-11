@@ -37,6 +37,8 @@ pkgs.testers.runNixOSTest {
     machine.succeed("sysctl -w kernel.sched_schedstats=1")
     machine.succeed(f"cd /root && RUST_LOG=info timeout -s INT 60 /root/repo/target/debug/stutter record --tree-pid $(cat churn.pid) --duration 20 --out-dir /root/all {flags} > all.log 2>&1")
     print(machine.succeed("grep -E 'WARN|ERROR' /root/all.log || true"))
+    # The kernel has these tracepoints, so discovery must use them and the verifier must accept the programs.
+    machine.fail("grep -E 'DRM fence tracepoints missing|failed to load|optional_probe_attach_failed' /root/all.log")
     session = json.loads(machine.succeed("cat /root/all/session.json"))
 
     def values(node, key):

@@ -12,9 +12,9 @@ use stutter_common::{
 
 use crate::{
     drop_counters::increment_drop_counter,
+    fence_offsets::*,
     maps::{FENCE_SIGNAL_TIMES, FENCE_WAIT_STARTS, FenceKey, FenceSignal, FenceWaitStart},
-    trace_offsets::*,
-    trace_read::read_optional_u64,
+    trace_read::{read_optional_u32, read_optional_u64},
 };
 
 #[repr(C)]
@@ -41,6 +41,7 @@ pub fn try_drm_fence_wait_start(ctx: TracePointContext) -> u32 {
         unsafe { core::ptr::read_volatile(&raw const DRM_FENCE_WAIT_START_CONTEXT_OFFSET) },
         unsafe { core::ptr::read_volatile(&raw const DRM_FENCE_WAIT_START_SEQNO_OFFSET) },
         unsafe { core::ptr::read_volatile(&raw const DRM_FENCE_WAIT_START_TIMELINE_OFFSET) },
+        unsafe { core::ptr::read_volatile(&raw const DRM_FENCE_WAIT_START_ID_SIZE) },
     ) {
         return 0;
     }
@@ -74,6 +75,7 @@ pub fn try_drm_fence_wait_done(ctx: TracePointContext) -> u32 {
         unsafe { core::ptr::read_volatile(&raw const DRM_FENCE_WAIT_DONE_CONTEXT_OFFSET) },
         unsafe { core::ptr::read_volatile(&raw const DRM_FENCE_WAIT_DONE_SEQNO_OFFSET) },
         unsafe { core::ptr::read_volatile(&raw const DRM_FENCE_WAIT_DONE_TIMELINE_OFFSET) },
+        unsafe { core::ptr::read_volatile(&raw const DRM_FENCE_WAIT_DONE_ID_SIZE) },
     ) {
         return 0;
     }
@@ -183,7 +185,13 @@ pub fn try_drm_fence_signal(ctx: TracePointContext) -> u32 {
         unsafe { core::ptr::read_volatile(&raw const DRM_FENCE_SIGNAL_CONTEXT_OFFSET) },
         unsafe { core::ptr::read_volatile(&raw const DRM_FENCE_SIGNAL_SEQNO_OFFSET) },
         unsafe { core::ptr::read_volatile(&raw const DRM_FENCE_SIGNAL_TIMELINE_OFFSET) },
+        unsafe { core::ptr::read_volatile(&raw const DRM_FENCE_SIGNAL_ID_SIZE) },
     ) {
+        return 0;
+    }
+
+    // The GPU signals thousands of fences a second; only one somebody waits on is evidence.
+    if unsafe { FENCE_WAIT_STARTS.get(identity.key) }.is_none() {
         return 0;
     }
 
@@ -235,12 +243,13 @@ fn fill_fence_identity(
     context_offset: u32,
     seqno_offset: u32,
     timeline_offset: u32,
+    id_size: u32,
 ) -> bool {
     let mut context = 0;
-    let has_context = read_optional_u64(ctx, context_offset, &mut context);
+    let has_context = read_fence_id(ctx, context_offset, id_size, &mut context);
 
     let mut seqno = 0;
-    if !read_optional_u64(ctx, seqno_offset, &mut seqno) {
+    if !read_fence_id(ctx, seqno_offset, id_size, &mut seqno) {
         return false;
     }
 
@@ -269,4 +278,17 @@ fn fill_fence_identity(
     identity.flags = flags;
     identity.timeline_hash = if has_timeline { timeline_hash } else { 0 };
     true
+}
+
+/// A fence context or sequence number, 32 or 64 bits wide as the tracepoint declares it.
+#[inline(always)]
+fn read_fence_id(ctx: &TracePointContext, offset: u32, size: u32, out: &mut u64) -> bool {
+    if size == 4 {
+        let mut value = 0;
+        let read = read_optional_u32(ctx, offset, &mut value);
+        *out = value as u64;
+        read
+    } else {
+        read_optional_u64(ctx, offset, out)
+    }
 }
