@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::{
-    actions::irq_affinity::{IrqAffinityAction, IrqAffinityEvidence},
+    actions::irq_affinity::{IrqAffinityAction, IrqAffinityEvidence, normalize_affinity},
     autotune::{
         objective::ObjectiveKind,
         observation::{ActiveConfigSnapshot, ActiveTaskSnapshot},
@@ -150,7 +150,7 @@ fn observed_irq(input: &CandidateProviderInput<'_>) -> Option<IrqCandidateEviden
         overlap_score(signals.irq_worst_overlap_ns.unwrap_or(0)),
     )?;
     let suggested_mask = single_cpu_mask(suggested_cpu)?;
-    if suggested_mask.trim() == current_mask.trim() {
+    if normalize_affinity(&suggested_mask) == normalize_affinity(&current_mask) {
         return None;
     }
 

@@ -245,6 +245,32 @@ fn irq_provider_rejects_when_only_candidate_cpu_is_protected() {
     assert!(proposals.is_empty());
 }
 
+#[test]
+fn irq_provider_does_not_propose_the_mask_already_in_place() {
+    let mut observation = observation_with_irq_pressure();
+    observation.active_config_snapshot = Some(ActiveConfigSnapshot {
+        irq: ActiveIrqSnapshot {
+            // The kernel's padded spelling of CPU 1 alone, which is the only allowed CPU.
+            per_irq: BTreeMap::from([(146, "00000000,00000002".to_owned())]),
+        },
+        ..ActiveConfigSnapshot::default()
+    });
+    let mut system_context = system_context_with_irq_line(vec![20, 1]);
+    system_context.inventory.irq_default_smp_affinity = Some("2".to_owned());
+
+    let proposals = IrqAffinityProvider.propose(&CandidateProviderInput {
+        observation: &observation,
+        daemon_policy: &policy(),
+        capabilities: &observation.capabilities,
+        system_health: &observation.system_health,
+        system_context: &system_context,
+        controller_state: &ControllerRuntimeState::default(),
+        profiles: &[],
+    });
+
+    assert!(proposals.is_empty());
+}
+
 fn observation_with_irq_pressure() -> AutotuneObservation {
     let mut observation = observation();
     observation.objective_signals.irq_overlap_count = Some(2);
