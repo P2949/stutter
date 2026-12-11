@@ -167,6 +167,24 @@ fn is_ignored(root: &Path, file: &str, name: &str) -> bool {
     })
 }
 
+/// The tests the manifest names that need live resources. They exist but are never run here, so
+/// they are pending physical checks, not evidence.
+pub fn live_pending(manifest: &Manifest, root: &Path) -> BTreeSet<String> {
+    manifest
+        .items
+        .iter()
+        .flat_map(|item| {
+            [
+                (&item.positive_test, &item.positive_file),
+                (&item.negative_test, &item.negative_file),
+            ]
+            .map(|(test, file)| (item, test, file))
+        })
+        .filter(|(_, test, file)| is_ignored(root, file, test))
+        .map(|(item, test, file)| format!("{}: {test} ({file})", item.id))
+        .collect()
+}
+
 /// Runs every non-ignored positive and negative test of every item and requires each to execute
 /// and pass: at least one test matched, none failed. Returns how many distinct tests ran.
 pub fn run_tests(manifest: &Manifest, root: &Path) -> anyhow::Result<usize> {

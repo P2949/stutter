@@ -242,6 +242,9 @@ pub fn run(root: &Path, args: &CloseoutArgs) -> anyhow::Result<()> {
     if args.strict || args.run_tests {
         let ran = subcaps::run_tests(&manifest, root)?;
         eprintln!("note: {ran} subcapability tests were executed and passed");
+        for pending in subcaps::live_pending(&manifest, root) {
+            eprintln!("physical pending, not run: {pending}");
+        }
     }
     match &args.out {
         Some(out) => fs::write(out, &report).with_context(|| format!("write {}", out.display()))?,
