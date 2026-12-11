@@ -11,7 +11,11 @@ use serde::{Deserialize, Serialize};
 use crate::{
     actions::{ActionId, RollbackToken, SafetyClass},
     autotune::{experiment::ExperimentId, planner::PlannerSummary},
-    daemon::{health::SystemHealthSnapshot, policy::DaemonMode},
+    daemon::{
+        health::SystemHealthSnapshot,
+        policy::DaemonMode,
+        state_writer::{SnapshotWriterIdentity, WrittenSnapshot},
+    },
     metadata::SystemMetadata,
 };
 
@@ -521,13 +525,22 @@ pub(crate) fn daemon_profile_stable_hash<'a>(parts: impl IntoIterator<Item = &'a
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DaemonStateSnapshotWriter {
     path: PathBuf,
+    names_writer: bool,
 }
 
 impl DaemonStateSnapshotWriter {
     pub fn new(path: impl AsRef<Path>) -> Self {
         Self {
             path: path.as_ref().to_path_buf(),
+            names_writer: false,
         }
+    }
+
+    /// For the process that keeps the state current: a reader may call the snapshot stale once
+    /// that process is gone. One-shot edits of the file must not claim this.
+    pub fn naming_this_process(mut self) -> Self {
+        self.names_writer = true;
+        self
     }
 
     pub fn default_path() -> PathBuf {
@@ -549,7 +562,14 @@ impl DaemonStateSnapshotWriter {
         }
 
         let (temporary_path, mut file) = create_unique_daemon_state_snapshot_temp_file(&self.path)?;
-        serde_json::to_writer_pretty(&mut file, state).with_context(|| {
+        let snapshot = WrittenSnapshot {
+            state,
+            writer: self
+                .names_writer
+                .then(|| SnapshotWriterIdentity::current(Path::new("/proc")))
+                .flatten(),
+        };
+        serde_json::to_writer_pretty(&mut file, &snapshot).with_context(|| {
             format!(
                 "failed to serialize daemon state snapshot {}",
                 temporary_path.display()

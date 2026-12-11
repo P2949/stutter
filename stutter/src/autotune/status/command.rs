@@ -10,7 +10,10 @@ use super::{
 };
 use crate::{
     autotune::history::{default_autotune_history_path, read_autotune_history_events},
-    daemon::state::{default_daemon_state_snapshot_path, load_daemon_state},
+    daemon::{
+        state::{default_daemon_state_snapshot_path, load_daemon_state},
+        state_writer::snapshot_writer,
+    },
 };
 
 pub fn daemon_state_path_for_history_path(history_path: &Path) -> PathBuf {
@@ -45,9 +48,13 @@ pub fn load_autotune_status(history_path: &Path) -> anyhow::Result<AutotuneStatu
             )
         })?;
         let stale = written_before_this_boot(&daemon_state_path);
+        let exited = snapshot_writer(&daemon_state_path)
+            .is_some_and(|writer| writer.has_exited(Path::new("/proc")));
         let mut status = status_from_daemon_state(daemon_state_path, &state);
         if stale {
             status.phase = format!("{} (stale: written before this boot)", status.phase);
+        } else if exited {
+            status.phase = format!("{} (stale: its writer has exited)", status.phase);
         }
         return Ok(status);
     }

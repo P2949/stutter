@@ -46,6 +46,7 @@ pub(crate) mod safety_acceptance;
 pub(crate) mod soak;
 pub(crate) mod state;
 pub(crate) mod state_builders;
+pub(crate) mod state_writer;
 
 pub(crate) mod store;
 pub(crate) mod testing;

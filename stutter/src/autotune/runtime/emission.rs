@@ -45,6 +45,7 @@ impl AutotuneRuntime {
             failures.push(format!("history: {error:#}"));
         }
         if let Err(error) = crate::daemon::state::DaemonStateSnapshotWriter::new(path)
+            .naming_this_process()
             .write(&self.daemon_state_snapshot())
         {
             failures.push(format!("daemon snapshot: {error:#}"));
