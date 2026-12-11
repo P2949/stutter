@@ -137,9 +137,31 @@ pub fn attributed_risk(
     }
     #[cfg(not(test))]
     {
-        let owners = attribute_irqs(Path::new("/sys/bus/pci/devices"));
-        risk_with_attribution(name_risk, &IrqOwner::of(&owners, irq))
+        risk_with_attribution(name_risk, &host_owner(irq))
     }
+}
+
+/// The owner of `irq` on this host. Planning asks on every pass, so the bounded device scan is kept for a minute; an IRQ
+/// the kept scan does not name is unattributed, which is the cautious answer.
+#[cfg(not(test))]
+fn host_owner(irq: u32) -> IrqOwner {
+    use std::{
+        sync::{Mutex, PoisonError},
+        time::{Duration, Instant},
+    };
+    type Scan = (Instant, BTreeMap<u32, IrqOwner>);
+    static SCAN: Mutex<Option<Scan>> = Mutex::new(None);
+    let mut scan = SCAN.lock().unwrap_or_else(PoisonError::into_inner);
+    if scan
+        .as_ref()
+        .is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(60))
+    {
+        let owners = attribute_irqs(Path::new("/sys/bus/pci/devices"));
+        *scan = Some((Instant::now(), owners));
+    }
+    scan.as_ref().map_or(IrqOwner::Unattributed, |(_, owners)| {
+        IrqOwner::of(owners, irq)
+    })
 }
 
 #[cfg(test)]
