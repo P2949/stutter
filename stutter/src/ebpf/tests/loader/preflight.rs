@@ -147,12 +147,12 @@ fn gates_optional_tracepoint_validation_by_config() {
             "field:int state; offset:99; size:4; signed:1;\nfield:int cpu_id; offset:103; size:4; signed:1;",
         ).unwrap();
 
-    // Create a fake format file with WRONG offset for sched_stat_wait
+    // A sched_stat_wait delay too narrow to read as one is unusable wherever it sits.
     let stat_wait_dir = dir.join("sched/sched_stat_wait");
     fs::create_dir_all(&stat_wait_dir).unwrap();
     fs::write(
             stat_wait_dir.join("format"),
-            "field:pid_t pid; offset:99; size:4; signed:1;\nfield:u64 delay; offset:103; size:8; signed:0;",
+            "field:pid_t pid; offset:99; size:4; signed:1;\nfield:u64 delay; offset:103; size:4; signed:0;",
         ).unwrap();
 
     // Create a fake format file with WRONG offset for IRQ

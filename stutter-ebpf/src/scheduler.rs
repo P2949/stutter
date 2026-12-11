@@ -8,10 +8,9 @@ use stutter_common::{
     EVENT_RUNNABLE_LATENCY, EVENT_STAT_WAIT, MigrationEvent, SchedulerEvent, StatWaitEvent,
     tracepoint_offsets::{
         SCHED_MIGRATE_TASK_DEST_CPU_OFFSET, SCHED_MIGRATE_TASK_ORIG_CPU_OFFSET,
-        SCHED_MIGRATE_TASK_PID_OFFSET, SCHED_STAT_WAIT_DELAY_OFFSET, SCHED_STAT_WAIT_PID_OFFSET,
-        SCHED_SWITCH_NEXT_COMM_OFFSET, SCHED_SWITCH_NEXT_PID_OFFSET, SCHED_SWITCH_NEXT_PRIO_OFFSET,
-        SCHED_SWITCH_PREV_PID_OFFSET, SCHED_SWITCH_PREV_STATE_OFFSET, SCHED_WAKEUP_PID_OFFSET,
-        SCHED_WAKEUP_TARGET_CPU_OFFSET,
+        SCHED_MIGRATE_TASK_PID_OFFSET, SCHED_SWITCH_NEXT_COMM_OFFSET, SCHED_SWITCH_NEXT_PID_OFFSET,
+        SCHED_SWITCH_NEXT_PRIO_OFFSET, SCHED_SWITCH_PREV_PID_OFFSET,
+        SCHED_SWITCH_PREV_STATE_OFFSET, SCHED_WAKEUP_PID_OFFSET, SCHED_WAKEUP_TARGET_CPU_OFFSET,
     },
 };
 
@@ -23,6 +22,7 @@ use crate::{
         read_cpu_runnable_depth, remove_runnable_task_if_present,
     },
     target_filter::{is_target_pid, valid_cpu},
+    trace_offsets::{SCHED_STAT_WAIT_DELAY_OFFSET, SCHED_STAT_WAIT_PID_OFFSET},
     trace_read::{read_comm16, read_i32, read_i64, read_u32, read_u64},
     wakeup_data::{
         self, WAKEUP_CONSUME_CURSOR_INSERT_FAILED, WAKEUP_CONSUME_NONE, WAKEUP_CONSUME_OK,
@@ -297,8 +297,17 @@ pub(crate) fn try_sched_migrate_task(ctx: TracePointContext) -> u32 {
 
 #[inline(always)]
 pub(crate) fn try_sched_stat_wait(ctx: TracePointContext) -> u32 {
+    let (pid_offset, delay_offset) = unsafe {
+        (
+            core::ptr::read_volatile(core::ptr::addr_of!(SCHED_STAT_WAIT_PID_OFFSET)) as usize,
+            core::ptr::read_volatile(core::ptr::addr_of!(SCHED_STAT_WAIT_DELAY_OFFSET)) as usize,
+        )
+    };
+    if pid_offset == 0 || delay_offset == 0 {
+        return 0;
+    }
     let mut pid: i32 = 0;
-    if !read_i32(&ctx, SCHED_STAT_WAIT_PID_OFFSET, &mut pid) {
+    if !read_i32(&ctx, pid_offset, &mut pid) {
         return 1;
     }
     if pid <= 0 {
@@ -311,7 +320,7 @@ pub(crate) fn try_sched_stat_wait(ctx: TracePointContext) -> u32 {
     }
 
     let mut delay: u64 = 0;
-    if !read_u64(&ctx, SCHED_STAT_WAIT_DELAY_OFFSET, &mut delay) {
+    if !read_u64(&ctx, delay_offset, &mut delay) {
         return 1;
     }
 

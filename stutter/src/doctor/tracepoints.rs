@@ -7,12 +7,11 @@ use std::{
 
 use serde::Serialize;
 use stutter_common::tracepoint_offsets::{
-    CPU_FREQUENCY_FIELDS, IRQ_HANDLER_FIELDS, SCHED_MIGRATE_TASK_FIELDS, SCHED_STAT_WAIT_FIELDS,
-    SCHED_SWITCH_FIELDS, SCHED_WAKEUP_FIELDS, TRACEPOINT_CPU_FREQUENCY,
-    TRACEPOINT_IRQ_HANDLER_ENTRY, TRACEPOINT_IRQ_HANDLER_EXIT, TRACEPOINT_SCHED_MIGRATE_TASK,
-    TRACEPOINT_SCHED_PROCESS_EXEC, TRACEPOINT_SCHED_PROCESS_EXIT, TRACEPOINT_SCHED_STAT_WAIT,
-    TRACEPOINT_SCHED_SWITCH, TRACEPOINT_SCHED_WAKEUP, TRACEPOINT_SCHED_WAKEUP_NEW,
-    TracepointFieldSpec, TracepointName,
+    CPU_FREQUENCY_FIELDS, IRQ_HANDLER_FIELDS, SCHED_MIGRATE_TASK_FIELDS, SCHED_SWITCH_FIELDS,
+    SCHED_WAKEUP_FIELDS, TRACEPOINT_CPU_FREQUENCY, TRACEPOINT_IRQ_HANDLER_ENTRY,
+    TRACEPOINT_IRQ_HANDLER_EXIT, TRACEPOINT_SCHED_MIGRATE_TASK, TRACEPOINT_SCHED_PROCESS_EXEC,
+    TRACEPOINT_SCHED_PROCESS_EXIT, TRACEPOINT_SCHED_STAT_WAIT, TRACEPOINT_SCHED_SWITCH,
+    TRACEPOINT_SCHED_WAKEUP, TRACEPOINT_SCHED_WAKEUP_NEW, TracepointFieldSpec, TracepointName,
 };
 
 use super::{DoctorCheck, DoctorInput, DoctorStatus};
@@ -62,7 +61,7 @@ const STUTTER_TRACEPOINT_FORMATS: &[TracepointDumpSpec] = &[
         tracepoint: "sched/sched_stat_wait",
         relative_path: "sched/sched_stat_wait/format",
         validation_name: Some(TRACEPOINT_SCHED_STAT_WAIT),
-        expected_fields: SCHED_STAT_WAIT_FIELDS,
+        expected_fields: &[],
     },
     TracepointDumpSpec {
         tracepoint: "irq/irq_handler_entry",
@@ -338,6 +337,23 @@ fn validate_dumped_tracepoint_format(
     format: &str,
 ) -> TracepointFormatValidationDump {
     let expected_fields = expected_field_dump(spec.expected_fields);
+
+    // Its offsets are read from the format, so there is no fixed layout to compare with.
+    if spec.tracepoint == "sched/sched_stat_wait" {
+        let error = crate::ebpf::tracepoint_format::stat_wait_offsets(format)
+            .err()
+            .map(|error| format!("{error:#}"));
+        return TracepointFormatValidationDump {
+            status: if error.is_none() {
+                "compatible"
+            } else {
+                "mismatch"
+            }
+            .to_owned(),
+            expected_fields,
+            error,
+        };
+    }
 
     let Some(name) = spec.validation_name else {
         return TracepointFormatValidationDump {

@@ -87,6 +87,41 @@ pub(crate) fn validated_tracepoint_field_offset(
     Some(field.offset)
 }
 
+/// Where `sched_stat_wait` keeps the two fields the probe reads. The task name in front of them
+/// changed representation between kernels, so the offsets come from the running kernel's format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StatWaitOffsets {
+    pub(crate) pid_offset: u32,
+    pub(crate) delay_offset: u32,
+}
+
+pub(crate) fn stat_wait_offsets(format: &str) -> anyhow::Result<StatWaitOffsets> {
+    let format = parse_tracepoint_format(PathBuf::from("sched_stat_wait"), format);
+    let offset = |name: &str, size: u32| {
+        let field = format
+            .fields
+            .get(name)
+            .with_context(|| format!("sched_stat_wait has no field `{name}`"))?;
+        anyhow::ensure!(
+            field.size == size && field.offset != 0,
+            "sched_stat_wait field `{name}` has offset {} and size {}, expected size {size}",
+            field.offset,
+            field.size
+        );
+        Ok(field.offset)
+    };
+    Ok(StatWaitOffsets {
+        pid_offset: offset("pid", 4)?,
+        delay_offset: offset("delay", 8)?,
+    })
+}
+
+pub(crate) fn stat_wait_offsets_at(path: &Path) -> anyhow::Result<StatWaitOffsets> {
+    let format = fs::read_to_string(path)
+        .with_context(|| format!("failed to read tracepoint format {}", path.display()))?;
+    stat_wait_offsets(&format).with_context(|| path.display().to_string())
+}
+
 pub(crate) fn parse_tracepoint_format_at(path: &Path) -> anyhow::Result<TracepointFormat> {
     let contents = fs::read_to_string(path)
         .with_context(|| format!("failed to read tracepoint format {}", path.display()))?;

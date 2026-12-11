@@ -57,13 +57,6 @@ fn shared_tracepoint_offset_tables_expose_reader_offsets() {
         ],
     );
     assert_eq!(
-        offsets::SCHED_STAT_WAIT_FIELDS,
-        &[
-            TracepointFieldSpec::new("pid", offsets::SCHED_STAT_WAIT_PID_OFFSET),
-            TracepointFieldSpec::new("delay", offsets::SCHED_STAT_WAIT_DELAY_OFFSET),
-        ],
-    );
-    assert_eq!(
         offsets::IRQ_HANDLER_FIELDS,
         &[TracepointFieldSpec::new(
             "irq",

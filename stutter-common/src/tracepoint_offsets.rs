@@ -84,9 +84,6 @@ pub const SCHED_MIGRATE_TASK_DEST_CPU_OFFSET: usize = 24;
 pub const CPU_FREQUENCY_STATE_OFFSET: usize = 8;
 pub const CPU_FREQUENCY_CPU_ID_OFFSET: usize = 12;
 
-pub const SCHED_STAT_WAIT_PID_OFFSET: usize = 8;
-pub const SCHED_STAT_WAIT_DELAY_OFFSET: usize = 16;
-
 pub const IRQ_HANDLER_IRQ_OFFSET: usize = 8;
 
 #[cfg(feature = "user")]
@@ -116,12 +113,6 @@ pub const SCHED_MIGRATE_TASK_FIELDS: &[TracepointFieldSpec] = &[
 pub const CPU_FREQUENCY_FIELDS: &[TracepointFieldSpec] = &[
     TracepointFieldSpec::new("state", CPU_FREQUENCY_STATE_OFFSET),
     TracepointFieldSpec::new("cpu_id", CPU_FREQUENCY_CPU_ID_OFFSET),
-];
-
-#[cfg(feature = "user")]
-pub const SCHED_STAT_WAIT_FIELDS: &[TracepointFieldSpec] = &[
-    TracepointFieldSpec::new("pid", SCHED_STAT_WAIT_PID_OFFSET),
-    TracepointFieldSpec::new("delay", SCHED_STAT_WAIT_DELAY_OFFSET),
 ];
 
 #[cfg(feature = "user")]

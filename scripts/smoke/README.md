@@ -17,3 +17,18 @@ This directory contains smoke tests for validating the `stutter` tool in both bu
 
 - These are **smoke tests**, not benchmarks. They are intended to verify functional correctness and artifact structure, not to measure performance characteristics.
 - Output from live tests is directed to `target/stutter-smoke/` by default.
+
+## Live tests in a VM
+
+`ebpf_vm.nix` boots a NixOS VM, runs both live smoke scripts as root and records with every optional
+probe requested, so the kernel verifier sees the programs without root on the host. It needs KVM and
+tests the release binary already built in `target/release`:
+
+```sh
+cargo build --release -p stutter
+nix build --impure -f scripts/smoke/ebpf_vm.nix driver -o /tmp/ebpf-vm
+STUTTER_REPO="$PWD" /tmp/ebpf-vm/bin/nixos-test-driver
+```
+
+Probes whose tracepoints the VM's virtual hardware does not have are reported as unavailable, not
+tested.

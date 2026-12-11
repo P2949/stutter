@@ -1,14 +1,14 @@
 use std::path::{Path, PathBuf};
 
 use stutter_common::tracepoint_offsets::{
-    CPU_FREQUENCY_FIELDS, IRQ_HANDLER_FIELDS, SCHED_MIGRATE_TASK_FIELDS, SCHED_STAT_WAIT_FIELDS,
-    SCHED_SWITCH_FIELDS, SCHED_WAKEUP_FIELDS, TRACEPOINT_CPU_FREQUENCY,
-    TRACEPOINT_IRQ_HANDLER_ENTRY, TRACEPOINT_IRQ_HANDLER_EXIT, TRACEPOINT_SCHED_MIGRATE_TASK,
-    TRACEPOINT_SCHED_STAT_WAIT, TRACEPOINT_SCHED_SWITCH, TRACEPOINT_SCHED_WAKEUP,
-    TRACEPOINT_SCHED_WAKEUP_NEW, TracepointFieldSpec, TracepointName,
+    CPU_FREQUENCY_FIELDS, IRQ_HANDLER_FIELDS, SCHED_MIGRATE_TASK_FIELDS, SCHED_SWITCH_FIELDS,
+    SCHED_WAKEUP_FIELDS, TRACEPOINT_CPU_FREQUENCY, TRACEPOINT_IRQ_HANDLER_ENTRY,
+    TRACEPOINT_IRQ_HANDLER_EXIT, TRACEPOINT_SCHED_MIGRATE_TASK, TRACEPOINT_SCHED_SWITCH,
+    TRACEPOINT_SCHED_WAKEUP, TRACEPOINT_SCHED_WAKEUP_NEW, TracepointFieldSpec, TracepointName,
 };
 
 use super::*;
+use crate::ebpf::tracepoint_format::stat_wait_offsets;
 
 struct TracepointFixture {
     name: &'static str,
@@ -49,11 +49,6 @@ const TRACEPOINT_FIXTURE_CASES: &[TracepointFixtureCase] = &[
         relative_path: "power/cpu_frequency/format",
         tracepoint_name: TRACEPOINT_CPU_FREQUENCY,
         expected_fields: CPU_FREQUENCY_FIELDS,
-    },
-    TracepointFixtureCase {
-        relative_path: "sched/sched_stat_wait/format",
-        tracepoint_name: TRACEPOINT_SCHED_STAT_WAIT,
-        expected_fields: SCHED_STAT_WAIT_FIELDS,
     },
     TracepointFixtureCase {
         relative_path: "irq/irq_handler_entry/format",
@@ -120,4 +115,27 @@ fn known_kernel_tracepoint_fixtures_pass_preflight() {
         assert_eq!(report.irq_handler, "ok");
         assert_eq!(report.block_rq, "ok");
     }
+}
+
+#[test]
+fn stat_wait_offsets_come_from_the_kernel_format() {
+    // Captured from 6.18: the task name is a dynamic string, which moves `pid` to 12.
+    let current = "\
+\tfield:__data_loc char[] comm;\toffset:8;\tsize:4;\tsigned:0;
+\tfield:pid_t pid;\toffset:12;\tsize:4;\tsigned:1;
+\tfield:u64 delay;\toffset:16;\tsize:8;\tsigned:0;
+";
+    // The fixed-array layout of older kernels.
+    let older = "\
+\tfield:char comm[16];\toffset:8;\tsize:16;\tsigned:0;
+\tfield:pid_t pid;\toffset:24;\tsize:4;\tsigned:1;
+\tfield:u64 delay;\toffset:32;\tsize:8;\tsigned:0;
+";
+    for (format, pid, delay) in [(current, 12, 16), (older, 24, 32)] {
+        let offsets = stat_wait_offsets(format).unwrap();
+        assert_eq!((offsets.pid_offset, offsets.delay_offset), (pid, delay));
+    }
+    let narrowed = current.replace("size:8", "size:4");
+    assert!(stat_wait_offsets(&narrowed).is_err());
+    assert!(stat_wait_offsets("").is_err());
 }

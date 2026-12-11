@@ -125,6 +125,15 @@ pub(crate) fn build_loader_plan(
 
     append_block_io_overrides(&mut plan, tracepoints);
 
+    if let Some(offsets) = tracepoints.sched_stat_wait_offsets {
+        push_global(&mut plan, "SCHED_STAT_WAIT_PID_OFFSET", offsets.pid_offset);
+        push_global(
+            &mut plan,
+            "SCHED_STAT_WAIT_DELAY_OFFSET",
+            offsets.delay_offset,
+        );
+    }
+
     if let Some(kms_offsets) = kms_provider_tracepoint_offsets(&tracepoints.kms) {
         append_kms_overrides(&mut plan, tracepoints.kms.provider, kms_offsets);
     }

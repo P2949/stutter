@@ -2,12 +2,11 @@ use std::path::Path;
 
 use serde::Serialize;
 use stutter_common::tracepoint_offsets::{
-    CPU_FREQUENCY_FIELDS, IRQ_HANDLER_FIELDS, SCHED_MIGRATE_TASK_FIELDS, SCHED_STAT_WAIT_FIELDS,
-    SCHED_SWITCH_FIELDS, SCHED_WAKEUP_FIELDS, TRACEPOINT_CPU_FREQUENCY,
-    TRACEPOINT_IRQ_HANDLER_ENTRY, TRACEPOINT_IRQ_HANDLER_EXIT, TRACEPOINT_SCHED_MIGRATE_TASK,
-    TRACEPOINT_SCHED_PROCESS_EXEC, TRACEPOINT_SCHED_PROCESS_EXIT, TRACEPOINT_SCHED_STAT_WAIT,
-    TRACEPOINT_SCHED_SWITCH, TRACEPOINT_SCHED_WAKEUP, TRACEPOINT_SCHED_WAKEUP_NEW,
-    TracepointFieldSpec, TracepointName,
+    CPU_FREQUENCY_FIELDS, IRQ_HANDLER_FIELDS, SCHED_MIGRATE_TASK_FIELDS, SCHED_SWITCH_FIELDS,
+    SCHED_WAKEUP_FIELDS, TRACEPOINT_CPU_FREQUENCY, TRACEPOINT_IRQ_HANDLER_ENTRY,
+    TRACEPOINT_IRQ_HANDLER_EXIT, TRACEPOINT_SCHED_MIGRATE_TASK, TRACEPOINT_SCHED_PROCESS_EXEC,
+    TRACEPOINT_SCHED_PROCESS_EXIT, TRACEPOINT_SCHED_SWITCH, TRACEPOINT_SCHED_WAKEUP,
+    TRACEPOINT_SCHED_WAKEUP_NEW, TracepointFieldSpec, TracepointName,
 };
 
 use super::system::{log_system_warnings, push_system_warnings};
@@ -16,8 +15,8 @@ use crate::{
     drm_tracepoints::KmsTracepointAvailability,
     ebpf::{
         tracepoint_format::{
-            validate_optional_tracepoint_format_at, validate_tracepoint_format_at,
-            validate_tracepoint_format_at_named,
+            StatWaitOffsets, stat_wait_offsets_at, validate_optional_tracepoint_format_at,
+            validate_tracepoint_format_at, validate_tracepoint_format_at_named,
         },
         tracepoints::{
             block_io::{BlockIoTracepointOffsets, validate_block_io_tracepoint_offsets},
@@ -38,6 +37,7 @@ pub struct TracepointAvailability {
     pub sched_migrate_task: bool,
     pub cpu_frequency: bool,
     pub sched_stat_wait: bool,
+    pub(crate) sched_stat_wait_offsets: Option<StatWaitOffsets>,
     pub irq_handler: bool,
     pub block_rq: bool,
     pub block_rq_has_rwbs: bool,
@@ -114,10 +114,8 @@ pub fn tracepoint_preflight(
         wants_cpu_freq,
         &mut warnings,
     );
-    let sched_stat_wait = optional_tracepoint_status(
+    let sched_stat_wait = stat_wait_status(
         &events_root.join("sched/sched_stat_wait/format"),
-        SCHED_STAT_WAIT_FIELDS,
-        TRACEPOINT_SCHED_STAT_WAIT,
         wants_stat_wait,
         &mut warnings,
     );
@@ -237,6 +235,26 @@ fn optional_tracepoint_status(
     }
 }
 
+fn stat_wait_status(path: &Path, wanted: bool, warnings: &mut Vec<String>) -> String {
+    if !path.exists() {
+        if wanted {
+            warnings.push("sched_stat_wait tracepoint format is missing".to_owned());
+        }
+        return "missing".to_owned();
+    }
+    match stat_wait_offsets_at(path) {
+        Ok(_) => "ok".to_owned(),
+        Err(error) => {
+            if wanted {
+                warnings.push(tracepoint_compatibility_message(format!(
+                    "sched_stat_wait tracepoint layout is unusable: {error:#}"
+                )));
+            }
+            "mismatch".to_owned()
+        }
+    }
+}
+
 pub(crate) fn sched_wakeup_new_coverage_status(
     sched_wakeup_new_status: &str,
     warnings: &mut Vec<String>,
@@ -320,16 +338,28 @@ pub(crate) fn validate_tracepoint_formats(
     } else {
         false
     };
-    let sched_stat_wait = if config.probes.stat_wait {
-        validate_optional_tracepoint_format_at(
-            &events_root.join("sched/sched_stat_wait/format"),
-            TRACEPOINT_SCHED_STAT_WAIT,
-            SCHED_STAT_WAIT_FIELDS,
-            true,
-        )?
-    } else {
-        false
-    };
+    let mut sched_stat_wait_offsets = None;
+    let stat_wait_format = events_root.join("sched/sched_stat_wait/format");
+    if config.probes.stat_wait && stat_wait_format.exists() {
+        match stat_wait_offsets_at(&stat_wait_format) {
+            Ok(offsets) => sched_stat_wait_offsets = Some(offsets),
+            Err(error) => log::warn!(
+                "optional tracepoint sched_stat_wait is unusable; continuing without it (degraded coverage): {error:#}"
+            ),
+        }
+    } else if config.probes.stat_wait {
+        log::warn!("optional tracepoint format missing: continuing without sched_stat_wait");
+    }
+    let sched_stat_wait = sched_stat_wait_offsets.is_some();
+    // The probe attaches either way; without this the missing evidence would have no explanation.
+    if sched_stat_wait
+        && std::fs::read_to_string("/proc/sys/kernel/sched_schedstats")
+            .is_ok_and(|value| value.trim() == "0")
+    {
+        log::warn!(
+            "kernel.sched_schedstats is 0, so the kernel does not fire sched_stat_wait; stat-wait evidence stays empty until it is enabled"
+        );
+    }
 
     let irq_entry = events_root.join("irq/irq_handler_entry/format");
     let irq_exit = events_root.join("irq/irq_handler_exit/format");
@@ -423,6 +453,7 @@ pub(crate) fn validate_tracepoint_formats(
         sched_migrate_task,
         cpu_frequency,
         sched_stat_wait,
+        sched_stat_wait_offsets,
         irq_handler,
         block_rq,
         block_rq_has_rwbs,

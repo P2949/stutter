@@ -17,6 +17,7 @@ fn attach_test_tracepoints() -> TracepointAvailability {
         sched_migrate_task: true,
         cpu_frequency: false,
         sched_stat_wait: false,
+        sched_stat_wait_offsets: None,
         irq_handler: false,
         block_rq: false,
         block_rq_has_rwbs: false,

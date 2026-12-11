@@ -153,3 +153,8 @@ pub(crate) static mut DRM_FENCE_SIGNAL_PROVIDER: u32 = DRM_FENCE_PROVIDER_DMA_FE
 
 #[unsafe(no_mangle)]
 pub(crate) static mut DRM_FENCE_SIGNAL_GPU_ROLE: u32 = DRM_GPU_ROLE_UNKNOWN;
+
+#[unsafe(no_mangle)]
+pub(crate) static mut SCHED_STAT_WAIT_PID_OFFSET: u32 = 0;
+#[unsafe(no_mangle)]
+pub(crate) static mut SCHED_STAT_WAIT_DELAY_OFFSET: u32 = 0;

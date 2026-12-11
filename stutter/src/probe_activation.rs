@@ -402,6 +402,7 @@ mod tests {
             sched_migrate_task: true,
             cpu_frequency: true,
             sched_stat_wait: true,
+            sched_stat_wait_offsets: None,
             irq_handler: true,
             block_rq: true,
             block_rq_has_rwbs: true,
