@@ -105,12 +105,11 @@ impl Sensor for NumaFaultSensor {
                             degraded = Some(format!("{key} went backwards"));
                         }
                     }
-                    let faults = values.get("numa_hint_faults_delta").copied().unwrap_or(0.0);
-                    let local = values
-                        .get("numa_hint_faults_local_delta")
-                        .copied()
-                        .unwrap_or(0.0);
-                    if faults > 0.0 {
+                    if let (Some(&faults), Some(&local)) = (
+                        values.get("numa_hint_faults_delta"),
+                        values.get("numa_hint_faults_local_delta"),
+                    ) && faults > 0.0
+                    {
                         values.insert("hint_fault_local_ratio".to_owned(), local / faults);
                     }
                 }

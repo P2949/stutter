@@ -4,7 +4,7 @@
 //! are root-only, so an unprivileged read reports `permission denied` as the reason it is
 //! unavailable instead of a healthy empty reading. No address or region detail is read at all.
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -50,8 +50,14 @@ fn reading(
 /// NUMA hit, miss and locality counters summed over nodes, as deltas.
 pub struct NumaSensor {
     node_root: PathBuf,
-    previous: Option<BTreeMap<String, u64>>,
+    previous: Option<NodeTotals>,
     health: SensorHealth,
+}
+
+/// Counters summed over the nodes named here: sums over different nodes cannot be subtracted.
+struct NodeTotals {
+    nodes: BTreeSet<String>,
+    counters: BTreeMap<String, u64>,
 }
 
 impl NumaSensor {
@@ -63,24 +69,32 @@ impl NumaSensor {
         }
     }
 
-    fn totals(&self) -> Option<BTreeMap<String, u64>> {
-        let entries = fs::read_dir(&self.node_root).ok()?;
-        let mut totals: BTreeMap<String, u64> = BTreeMap::new();
-        let mut any = false;
-        for entry in entries.flatten() {
-            let Ok(text) = fs::read_to_string(entry.path().join("numastat")) else {
+    fn totals(&self) -> Option<NodeTotals> {
+        let mut totals = NodeTotals {
+            nodes: BTreeSet::new(),
+            counters: BTreeMap::new(),
+        };
+        for entry in fs::read_dir(&self.node_root).ok()? {
+            let entry = entry.ok()?;
+            let name = entry.file_name().into_string().ok()?;
+            if !name
+                .strip_prefix("node")
+                .is_some_and(|id| id.parse::<u32>().is_ok())
+            {
                 continue;
-            };
-            any = true;
+            }
+            // One unreadable node leaves the sum partial, which is not a total.
+            let text = fs::read_to_string(entry.path().join("numastat")).ok()?;
+            totals.nodes.insert(name);
             for line in text.lines() {
                 if let Some((key, value)) = line.split_once(' ')
                     && let Ok(value) = value.trim().parse::<u64>()
                 {
-                    *totals.entry(key.to_owned()).or_default() += value;
+                    *totals.counters.entry(key.to_owned()).or_default() += value;
                 }
             }
         }
-        any.then_some(totals)
+        (!totals.nodes.is_empty()).then_some(totals)
     }
 }
 
@@ -123,7 +137,11 @@ impl Sensor for NumaSensor {
         let mut lost = 0;
         let mut degraded = None;
         if let Some(now) = self.totals() {
-            if let Some(before) = &self.previous {
+            if let Some(before) = &self.previous
+                && before.nodes != now.nodes
+            {
+                degraded = Some("the set of memory nodes changed".to_owned());
+            } else if let Some(before) = &self.previous {
                 for key in [
                     "numa_hit",
                     "numa_miss",
@@ -131,7 +149,9 @@ impl Sensor for NumaSensor {
                     "local_node",
                     "other_node",
                 ] {
-                    let (Some(&after), Some(&was)) = (now.get(key), before.get(key)) else {
+                    let (Some(&after), Some(&was)) =
+                        (now.counters.get(key), before.counters.get(key))
+                    else {
                         continue;
                     };
                     if after >= was {
@@ -351,4 +371,32 @@ impl Sensor for ResctrlSensor {
     }
 
     fn stop(&mut self) {}
+}
+
+#[cfg(test)]
+mod numa_tests {
+    use super::*;
+
+    fn numastat(system: &Path, node: u32, local: u64) {
+        let dir = system.join(format!("node/node{node}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("numastat"), format!("local_node {local}\n")).unwrap();
+    }
+
+    #[test]
+    fn totals_are_never_subtracted_across_different_nodes() {
+        let system =
+            std::env::temp_dir().join(format!("stutter-numa-hotplug-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&system);
+        numastat(&system, 0, 100);
+        let mut sensor = NumaSensor::new(&system);
+        sensor.start().unwrap();
+        sensor.sample(1);
+        // A node appears with counters of its own: its history is not this interval's traffic.
+        numastat(&system, 1, 5_000);
+        assert!(sensor.sample(2).values.is_empty());
+        numastat(&system, 1, 5_010);
+        assert_eq!(sensor.sample(3).values["local_node_delta"], 10.0);
+        let _ = fs::remove_dir_all(&system);
+    }
 }
