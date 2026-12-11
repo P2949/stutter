@@ -282,6 +282,26 @@ pub enum Mode {
     Final,
 }
 
+/// Claims the one look at the holdout before it is taken: an evaluation that dies afterwards has
+/// still seen it, so it is never offered again.
+fn claim_holdout(calibration: &Path) -> anyhow::Result<()> {
+    let path = calibration.join("holdout-claim.json");
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .with_context(|| {
+            format!(
+                "the holdout was already claimed by an earlier final evaluation ({})",
+                path.display()
+            )
+        })?;
+    std::io::Write::write_all(&mut file, b"{\"claimed\":true}\n")?;
+    file.sync_all()?;
+    fs::File::open(calibration)?.sync_all()?;
+    Ok(())
+}
+
 /// Splits (once), sweeps the parts allowed by `mode` for every family whose impact study
 /// passed and, in the final mode, decides.
 pub fn calibrate(
@@ -322,6 +342,9 @@ pub fn calibrate(
         }
         Err(error) => return Err(error).context("read the calibration split"),
     };
+    if mode == Mode::Final {
+        claim_holdout(&study.calibration())?;
+    }
     let cal_dir = materialize(study, &split, Part::Calibration, "set-calibration")?;
     let hold_dir = (mode == Mode::Final)
         .then(|| materialize(study, &split, Part::Holdout, "set-holdout"))
@@ -388,6 +411,18 @@ pub fn calibrate(
     } else {
         study.calibration().join("calibration-only.json")
     };
-    fs::write(out, serde_json::to_vec_pretty(&result)?)?;
+    write_atomic(&out, &serde_json::to_vec_pretty(&result)?)?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod claim_tests {
+    use super::claim_holdout;
+
+    #[test]
+    fn the_holdout_is_claimed_once() {
+        let dir = crate::evidence_bundle::tests::Dir::new("holdout-claim");
+        claim_holdout(&dir.0).unwrap();
+        assert!(claim_holdout(&dir.0).is_err());
+    }
 }
