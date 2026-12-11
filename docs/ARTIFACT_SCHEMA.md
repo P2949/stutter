@@ -1088,3 +1088,18 @@ Missing run signals remain unavailable. Decision JSON adds optional
 `objective_contract`; historical decisions without it deserialize with None.
 The source snapshot records the declared primary, fallback, guards and maturity;
 actual observation quality is still reported separately on the primary signal.
+
+## Research final bundle and crosswalk evidence
+
+A research campaign's final bundle is a private directory, `bundle-<id>`, holding `manifest.json` and these files,
+each with its digest in the manifest: `campaign-summary.md`, `report.json`, `crosswalk-34.json`,
+`capability-matrix.json`, `proton-comparison.json`, `diagnosis-oracle.json`, `action-transactions.json`,
+`excluded-and-blocked.json`, `source-integrity.json`, `restore-proof.json` and `verify-result.json`. The redacted copy
+beside it, `export-<id>`, holds the same files with private values replaced, `redacted-index.json` and `sha256sums`;
+when it cannot be made safely it holds only `refused.json`, which names files and kinds of finding, never content.
+
+`crosswalk-observations.json` is `{"rows": [{"id", "evidence_sha256"}]}`. Each row names
+`crosswalk-evidence-<sha256>.json`: `schema` (1), `dossier`, `campaign_sha256`, `provider`, `source_quality`
+(`direct` or `inventory`), `start_unix`, `end_unix` and `sources` (`child`, `sha256`). A reader recomputes every
+field from the named children's sealed windows and rejects the whole record if any row differs. Verdict and
+qualification wording is described in `docs/RESEARCH_CHILD_FUNNEL.md`.

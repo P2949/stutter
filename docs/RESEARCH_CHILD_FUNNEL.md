@@ -555,7 +555,7 @@ benefit. That needs a launched game and a controlled GPU load, which the GPU inc
 
 ## Fourteenth audit: bundle crosswalk and gate scope
 
-- The final bundle's `capability-matrix.json` now carries `crosswalk_34`, the 34 Observed/Tested/Excluded/Blocked closure rows built by `crosswalk::build_rows` from the same embedded ledger (an invalid ledger is reported as `CrosswalkInvalid`, never a shorter table).
+- The final bundle then carried `crosswalk_34` inside `capability-matrix.json` (now the separate `crosswalk-34.json`): the 34 Observed/Tested/Excluded/Blocked closure rows built by `crosswalk::build_rows` from the same embedded ledger (an invalid ledger is reported as `CrosswalkInvalid`, never a shorter table).
 - It also carries `gate_scope`: G2–G5, G7, G9 as historical (sealed evidence) and G0, G1, G6, G8 as current-host at verification time, with a note that a later host change never rewrites the historical result. The per-gate verdict itself is unchanged.
 
 ## Fourteenth audit: historical result apart from host gates
@@ -592,7 +592,7 @@ benefit. That needs a launched game and a controlled GPU load, which the GPU inc
 ## Fifteenth audit P3: historical result, scope and crosswalk
 
 - `Verdict.historical_evidence_qualified` is now computed from gates recomputed with `health_blocked = false`, `protected_state = Ok` and an expired control receipt read as fresh, so a later GPU incident, different saves or an old receipt cannot move it (tested); `historical_notes` says the protected-state comparison is still not sealed at finalization. The current-host `final_gate_qualified` and `AbortedHealth` are unchanged.
-- `Verdict.qualification_scope`: `QualifiedEndToEnd`, `QualifiedWithUnobservedFeatures` (FeatureNotObservable), `QualifiedWithExcludedOptionalFeatures` (no eligible source) or `QualifiedWithJustifiedAbstention`.
+- `Verdict.qualification_scope`: `QualifiedEndToEnd`, `QualifiedWithExcludedOptionalFeatures` (no eligible source) or `QualifiedWithJustifiedAbstention`.
 - Crosswalk rows now carry `planned_closure` (the role, not a result), `observed_disposition` (`NotObservedInThisCampaign` unless the campaign supplies a digest of its own evidence via `build_rows_observed`) and `observed_source_sha256`. The bundle supplies none yet, so no row claims an observation.
 - Tests that sealed native results under tiny evidence caps now use realistic caps, because admission counts the archive.
 
@@ -643,7 +643,7 @@ benefit. That needs a launched game and a controlled GPU load, which the GPU inc
 ## Seventeenth audit: admission, crosswalk observations, action campaign
 
 - Active-time admission: the funnel tick decides (as `Blocked / DeferredActiveTime`, never started) any study whose least possible time (`min_attempts` x 60 s for a short attempt, x the work unit's length for a long one) already exceeds the active seconds left (authorization less recorded child spend). The attempt-limit ceiling (`estimated_active_seconds`) is reporting only and never refuses work.
-- Crosswalk: `build_rows_observed` is fed from the campaign's own `crosswalk-observations.json` (the report response carries it; a malformed record, unknown id, bad digest or repeated id makes the whole record unusable). Nothing writes that file yet, so all 34 rows still read `NotObservedInThisCampaign`.
+- Crosswalk: `build_rows_observed` is fed from the campaign's own `crosswalk-observations.json` (the report response carries it; a malformed record, unknown id, bad digest or repeated id makes the whole record unusable). At the time nothing wrote that file; `crosswalk_producer::produce` now does at finalization (see below), for the dossiers it can feed.
 - New production-composed synthetic campaign with an authorized action (`baseline_campaign_action_tests.rs`): screens, pilots, confirmations and holdouts over real native files, then the action study over the long-session host with a real `ActionGate`. The controller never applies the action, so the study is `Unqualified / ActionNotIndicated`; `verify_children` replays every child including the abstention, `actions_restored` accepts it, and removing the abstention record fails replay. The long child's recorded active seconds are set to the witnessed twenty minutes per attempt because the synthetic clock ticks one second per read.
 - Not covered: a qualified action (its `action-latency.json` and `resident-observation.json` must exist before the study ends, which only the physical producers can arrange) and a feature study through `verify_children` in this campaign.
 
@@ -686,8 +686,9 @@ contradicted at verification; a qualified long action study with a collector-bui
 
 `research/crosswalk_evidence.rs`: an observation names a dossier and the SHA-256 of an immutable artifact beside the
 study (`crosswalk-evidence-<sha>.json`). The report reopens each one (no-follow, private, bounded), requires it to
-hash to the digest, to be bound to this campaign and this dossier, to name a provider and a direct or derived source
-quality, and to carry a real interval. A malformed, repeated, unknown, missing, altered or foreign record is the
+hash to the digest, to be bound to this campaign and this dossier, and to claim exactly what the
+campaign's raw windows give when read again: the dossier's provider and source quality, its sample floor in every
+window, the interval they span and every child that kept windows. A malformed, repeated, unknown, missing, altered or foreign record is the
 distinct integrity failure `CrosswalkObservationsInvalid` in the bundle, never an empty observation map.
 
 Finalization: the protected-state seal result is kept, an existing seal is accepted only when well formed, a qualified
