@@ -61,6 +61,11 @@ pub struct IntervalRecord {
     /// "no pressure".
     #[serde(default)]
     pub psi_read: bool,
+    /// The same for the CPU and I/O pressure files, whose zeros are otherwise indistinguishable from no reading.
+    #[serde(default)]
+    pub cpu_psi_read: bool,
+    #[serde(default)]
+    pub io_psi_read: bool,
     #[serde(default)]
     pub io_psi_some: f64,
     #[serde(default)]
@@ -200,6 +205,8 @@ pub fn interval_record_from_snapshot(input: IntervalRecordFromSnapshotInput) -> 
         mem_psi_spike: psi.map(|p| p.mem_stall_spike).unwrap_or(false),
         swapped_pages: psi.and_then(|p| p.swapped_pages_delta),
         psi_read: psi.is_some_and(|p| p.snapshot.mem_read),
+        cpu_psi_read: psi.is_some_and(|p| p.snapshot.cpu_read),
+        io_psi_read: psi.is_some_and(|p| p.snapshot.io_read),
         io_psi_some: psi.map(|p| p.snapshot.io_some_avg10).unwrap_or(0.0),
         io_psi_full: psi.map(|p| p.snapshot.io_full_avg10).unwrap_or(0.0),
         percentile_scope: latency.percentile_scope.clone(),

@@ -15,6 +15,11 @@ pub struct PsiSnapshot {
     /// The memory pressure file was read; without it the memory values are unknown, not zero.
     #[serde(default)]
     pub mem_read: bool,
+    /// The same for the CPU and I/O pressure files.
+    #[serde(default)]
+    pub cpu_read: bool,
+    #[serde(default)]
+    pub io_read: bool,
     /// Pages swapped in and out since boot, `None` when /proc/vmstat could not be read.
     #[serde(default)]
     pub swapped_pages_total: Option<u64>,
@@ -60,6 +65,7 @@ impl PsiReader {
         if let Ok(cpu) = self.read_file("pressure/cpu")
             && let Some(some) = cpu.get("some")
         {
+            snapshot.cpu_read = true;
             snapshot.cpu_some_avg10 = some.avg10;
             snapshot.cpu_some_total_us = some.total;
         }
@@ -79,6 +85,7 @@ impl PsiReader {
         }
 
         if let Ok(io) = self.read_file("pressure/io") {
+            snapshot.io_read = io.contains_key("some");
             if let Some(some) = io.get("some") {
                 snapshot.io_some_avg10 = some.avg10;
                 snapshot.io_some_total_us = some.total;

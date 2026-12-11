@@ -41,20 +41,33 @@ pub(crate) fn build_pressure_timeline(
 
     let mut has_mem_psi = false;
     let mut has_io_psi = false;
+    let mut has_cpu_psi = false;
     let mut has_near_spike_windows = false;
 
     for record in sorted_intervals {
         let near_spike = pressure_window_near_spike(record.elapsed_ms, clusters, cluster_window_ms);
 
         has_near_spike_windows |= near_spike;
-        has_mem_psi |= record.mem_psi_some > 0.0 || record.mem_psi_full > 0.0;
-        has_io_psi |= record.io_psi_some > 0.0 || record.io_psi_full > 0.0;
+        // A channel the interval never read says nothing: its zeros are not measurements, whereas a measured zero is.
+        // A reading is shown by its flag; a positive value shows one too, for records written before the flags.
+        let mem_read = record.psi_read || record.mem_psi_some > 0.0 || record.mem_psi_full > 0.0;
+        let io_read = record.io_psi_read || record.io_psi_some > 0.0 || record.io_psi_full > 0.0;
+        let cpu_read = record.cpu_psi_read || record.cpu_psi_some > 0.0;
+        has_mem_psi |= mem_read;
+        has_io_psi |= io_read;
+        has_cpu_psi |= cpu_read;
 
-        max_cpu_some = max_cpu_some.max(record.cpu_psi_some);
-        max_mem_some = max_mem_some.max(record.mem_psi_some);
-        max_mem_full = max_mem_full.max(record.mem_psi_full);
-        max_io_some = max_io_some.max(record.io_psi_some);
-        max_io_full = max_io_full.max(record.io_psi_full);
+        if cpu_read {
+            max_cpu_some = max_cpu_some.max(record.cpu_psi_some);
+        }
+        if mem_read {
+            max_mem_some = max_mem_some.max(record.mem_psi_some);
+            max_mem_full = max_mem_full.max(record.mem_psi_full);
+        }
+        if io_read {
+            max_io_some = max_io_some.max(record.io_psi_some);
+            max_io_full = max_io_full.max(record.io_psi_full);
+        }
 
         push_pressure_peak_window(
             &mut peak_windows,
@@ -105,10 +118,10 @@ pub(crate) fn build_pressure_timeline(
         windows.push(PressureWindow {
             elapsed_ms: record.elapsed_ms,
             cpu_some: record.cpu_psi_some,
-            mem_some: Some(record.mem_psi_some),
-            mem_full: Some(record.mem_psi_full),
-            io_some: Some(record.io_psi_some),
-            io_full: Some(record.io_psi_full),
+            mem_some: mem_read.then_some(record.mem_psi_some),
+            mem_full: mem_read.then_some(record.mem_psi_full),
+            io_some: io_read.then_some(record.io_psi_some),
+            io_full: io_read.then_some(record.io_psi_full),
             near_spike,
         });
     }
@@ -128,7 +141,7 @@ pub(crate) fn build_pressure_timeline(
 
     let coverage = PressureTimelineCoverage {
         interval_records_loaded: windows.len(),
-        has_cpu_psi: true,
+        has_cpu_psi,
         has_mem_psi,
         has_io_psi,
         has_near_spike_windows,

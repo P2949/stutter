@@ -111,6 +111,9 @@ fn pressure_interval(
         mem_psi_full: mem_full,
         io_psi_some: io_some,
         io_psi_full: io_full,
+        psi_read: true,
+        cpu_psi_read: true,
+        io_psi_read: true,
         percentile_scope: "exact".to_owned(),
         ..Default::default()
     }
