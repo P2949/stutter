@@ -31,9 +31,10 @@ fn merge_trace_reports_selected_layer_and_reason() {
 
     let hwmon = trace_for_field(&effective.merge_trace, "probes.hwmon").unwrap();
     assert_eq!(hwmon.selected_layer, ConfigSource::Cli);
+    // Only one layer named it: a built-in default is not overridden "later".
     assert_eq!(
         hwmon.reason,
-        stutter_config::source::MergeReason::LaterLayerOverride
+        stutter_config::source::MergeReason::LayerValue
     );
 
     let max_tasks = trace_for_field(&effective.merge_trace, "target.max_tasks").unwrap();

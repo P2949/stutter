@@ -44,6 +44,9 @@ struct CoreKey {
     package_id: Option<u32>,
     core_id: Option<u32>,
     numa_node: Option<u32>,
+    /// A CPU whose core is unknown (an offline one has no topology directory) is its own entry:
+    /// grouping them would invent one core out of all of them.
+    unknown_cpu: Option<u32>,
 }
 
 impl TopologyModel {
@@ -145,6 +148,7 @@ fn build_core_infos(cpus: &[CpuInfo]) -> Vec<CoreInfo> {
                 package_id: cpu.package_id,
                 core_id: cpu.core_id,
                 numa_node: cpu.numa_node,
+                unknown_cpu: cpu.core_id.is_none().then_some(cpu.cpu),
             })
             .or_default()
             .push(cpu);
@@ -437,6 +441,19 @@ mod tests {
         assert!(cpu0.is_online);
 
         fs::remove_dir_all(sys_root).ok();
+    }
+
+    #[test]
+    fn cpus_with_no_core_id_are_not_one_core() {
+        let cpu = |cpu| CpuInfo {
+            cpu,
+            core_id: None,
+            package_id: None,
+            numa_node: None,
+            max_mhz: None,
+            is_online: false,
+        };
+        assert_eq!(build_core_infos(&[cpu(2), cpu(3)]).len(), 2);
     }
 
     #[test]

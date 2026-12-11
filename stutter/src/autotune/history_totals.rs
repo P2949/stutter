@@ -56,6 +56,8 @@ pub struct HistoryTotals {
     #[serde(default)]
     recent_applied_ids: VecDeque<String>,
     #[serde(default)]
+    recent_rollback_ids: VecDeque<String>,
+    #[serde(default)]
     pub(crate) covered: Option<Covered>,
 }
 
@@ -103,28 +105,44 @@ fn complete_records(
     Ok((events, offset + end as u64, malformed))
 }
 
+/// The action of an experiment: an action id alone repeats across experiments.
+fn transaction_id(event: &AutotuneHistoryEvent) -> Option<String> {
+    let action = event.action_id.as_ref()?.as_str();
+    Some(match event.experiment_id.as_ref() {
+        Some(experiment) => format!("{}:{action}", experiment.as_str()),
+        None => action.to_owned(),
+    })
+}
+
+/// Adds `id` to the bounded window, saying whether it was new.
+fn remember(window: &mut VecDeque<String>, id: String) -> bool {
+    if window.contains(&id) {
+        return false;
+    }
+    if window.len() == APPLIED_ID_WINDOW {
+        window.pop_front();
+    }
+    window.push_back(id);
+    true
+}
+
 impl HistoryTotals {
     pub(crate) fn fold(&mut self, event: &AutotuneHistoryEvent) {
         self.counted_since_unix_nanos
             .get_or_insert(event.unix_nanos);
-        if event.rollback_performed {
+        // One action of one experiment is rolled back once, however many records mention it.
+        if event.rollback_performed
+            && transaction_id(event).is_none_or(|id| remember(&mut self.recent_rollback_ids, id))
+        {
             self.rollbacks_total = self.rollbacks_total.saturating_add(1);
         }
         if is_blocked_event(event) {
             self.actions_blocked_total = self.actions_blocked_total.saturating_add(1);
         }
         if is_applied_event(event) {
-            let id = event
-                .action_id
-                .as_ref()
-                .map(|action_id| action_id.as_str().to_owned())
-                .unwrap_or_else(|| format!("event:{}", event.unix_nanos));
-            if !self.recent_applied_ids.contains(&id) {
+            let id = transaction_id(event).unwrap_or_else(|| format!("event:{}", event.unix_nanos));
+            if remember(&mut self.recent_applied_ids, id) {
                 self.actions_applied_total = self.actions_applied_total.saturating_add(1);
-                if self.recent_applied_ids.len() == APPLIED_ID_WINDOW {
-                    self.recent_applied_ids.pop_front();
-                }
-                self.recent_applied_ids.push_back(id);
             }
         }
     }

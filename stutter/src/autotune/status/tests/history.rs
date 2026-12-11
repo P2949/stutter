@@ -27,14 +27,18 @@ fn status_from_history_lists_multiple_kept_actions() {
 }
 
 #[test]
-fn empty_history_reports_disabled_status() {
+fn empty_history_reports_an_unknown_status() {
     let status = status_from_history_events(PathBuf::from("/tmp/history.jsonl"), &[]);
 
-    assert_eq!(status.phase, "Disabled");
-    assert_eq!(status.mode, "Observe");
+    assert_eq!(status.phase, "Unknown");
+    assert_eq!(status.mode, "Unknown");
     assert_eq!(status.target, None);
     assert_eq!(status.active_profile, None);
-    assert_eq!(status.last_decision, "no autotune history found");
+    assert!(
+        status
+            .last_decision
+            .starts_with("no autotune history found at ")
+    );
     assert!(!status.rollback_available);
     assert_eq!(status.last_rollback_path, None);
 }

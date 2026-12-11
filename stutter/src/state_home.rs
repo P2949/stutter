@@ -3,10 +3,13 @@
 
 use std::path::PathBuf;
 
-/// `$HOME`, or the working directory without one.
+/// `$HOME`, or the account's home directory without one. Always absolute: a journal placed
+/// relative to the working directory would be lost to the next process.
 #[cfg(not(test))]
 pub(crate) fn state_home() -> PathBuf {
-    std::env::var_os("HOME").map_or_else(|| PathBuf::from("."), PathBuf::from)
+    std::env::home_dir()
+        .filter(|home| home.is_absolute())
+        .unwrap_or_else(|| PathBuf::from("/var/lib/stutter"))
 }
 
 #[cfg(test)]

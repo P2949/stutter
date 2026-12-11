@@ -121,6 +121,15 @@ pub fn validate_daemon_user_config(config: &UserConfigFile) -> Result<()> {
     }
     .validate()?;
 
+    if let Some(allowlist) = config.system_wide_allowlist.as_ref() {
+        allowlist.validate().map_err(|err| anyhow::anyhow!(err))?;
+    }
+    if let Some(poll) = config.foreground_poll_ms
+        && !(50..=60_000).contains(&poll)
+    {
+        anyhow::bail!("foreground_poll_ms must be between 50 and 60000");
+    }
+
     validate_optional_confidence("daemon_min_confidence", config.daemon_min_confidence)?;
     validate_optional_confidence(
         "daemon_min_suggest_confidence",

@@ -44,7 +44,12 @@ pub fn load_autotune_status(history_path: &Path) -> anyhow::Result<AutotuneStatu
                 daemon_state_path.display()
             )
         })?;
-        return Ok(status_from_daemon_state(daemon_state_path, &state));
+        let stale = written_before_this_boot(&daemon_state_path);
+        let mut status = status_from_daemon_state(daemon_state_path, &state);
+        if stale {
+            status.phase = format!("{} (stale: written before this boot)", status.phase);
+        }
+        return Ok(status);
     }
 
     let events = read_autotune_history_events(history_path)?;
@@ -52,4 +57,17 @@ pub fn load_autotune_status(history_path: &Path) -> anyhow::Result<AutotuneStatu
         history_path.to_path_buf(),
         &events,
     ))
+}
+
+/// A snapshot older than the running kernel describes a daemon that no longer exists.
+fn written_before_this_boot(path: &Path) -> bool {
+    let written = std::fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
+    let booted = std::fs::read_to_string("/proc/stat").ok().and_then(|stat| {
+        stat.lines()
+            .find_map(|line| line.strip_prefix("btime ")?.trim().parse::<u64>().ok())
+    });
+    matches!((written, booted), (Some(written), Some(booted)) if written.as_secs() < booted)
 }

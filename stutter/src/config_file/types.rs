@@ -81,6 +81,7 @@ pub struct UserConfigFile {
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct AutotuneConfigFile {
     pub profiles: Option<PathBuf>,
     /// Optional root-worker restriction. It only withholds mutation outside this cgroup;
@@ -152,11 +153,13 @@ pub struct CommunityRulesConfigFile {
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct AgentConfigFile {
     pub autotune_limits: Option<AgentAutotuneLimitsFile>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct AgentAutotuneLimitsFile {
     pub max_active_controllers: Option<usize>,
     pub max_mode: Option<String>,

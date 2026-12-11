@@ -15,15 +15,16 @@ pub fn status_from_history_events(
 ) -> AutotuneStatus {
     let Some(last) = events.last() else {
         return AutotuneStatus {
-            phase: "Disabled".to_owned(),
-            mode: "Observe".to_owned(),
+            // No history here says nothing about a service writing somewhere else.
+            phase: "Unknown".to_owned(),
+            mode: "Unknown".to_owned(),
             target: None,
             focus_group: None,
             current_score: None,
             active_profile: None,
             active_candidate: None,
             kept_actions: Vec::new(),
-            last_decision: "no autotune history found".to_owned(),
+            last_decision: format!("no autotune history found at {}", history_path.display()),
             rollback_available: false,
             last_rollback_path: None,
             cooldown_remaining_seconds: None,
@@ -133,10 +134,8 @@ fn active_candidate_from_events(events: &[AutotuneHistoryEvent]) -> Option<Strin
             return None;
         }
 
-        if matches!(
-            decision.as_str(),
-            "candidate_started" | "candidate_applied" | "suggested"
-        ) && let Some(candidate_name) = event.decision.candidate_name.as_ref()
+        if matches!(decision.as_str(), "candidate_started" | "candidate_applied")
+            && let Some(candidate_name) = event.decision.candidate_name.as_ref()
         {
             return Some(candidate_name.clone());
         }

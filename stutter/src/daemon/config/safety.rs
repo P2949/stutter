@@ -54,6 +54,7 @@ pub(crate) fn safety_classes_up_to(max: SafetyClass) -> BTreeSet<SafetyClass> {
     .collect()
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
 pub struct DaemonSystemWideAllowlistConfig {
     pub cpu_policies: BTreeSet<String>,
     pub gpu_cards: BTreeSet<String>,
@@ -80,11 +81,52 @@ impl DaemonSystemWideAllowlistConfig {
             })
     }
 
-    pub fn allows_irq_device(&self, device: &str) -> bool {
-        let device = device.to_ascii_lowercase();
-        self.irq_devices
+    /// `hint` is the kernel's comma-separated action list for one IRQ line. Moving the line moves
+    /// every action on it, so each one must be named: whole, by a `:` separated part, or by a
+    /// trailing `*` prefix.
+    pub fn allows_irq_device(&self, hint: &str) -> bool {
+        let hint = hint.to_ascii_lowercase();
+        hint.split(',').all(|action| {
+            let action = action.trim();
+            !action.is_empty()
+                && self.irq_devices.iter().any(|allowed| {
+                    let allowed = allowed.to_ascii_lowercase();
+                    std::iter::once(action)
+                        .chain(action.split(':'))
+                        .any(|name| wildcard_match(&allowed, name))
+                })
+        })
+    }
+
+    /// Rejects entries that name nothing: they are typos, never a restriction.
+    pub fn validate(&self) -> Result<(), String> {
+        for (field, entries) in [
+            ("cpu_policies", &self.cpu_policies),
+            ("gpu_cards", &self.gpu_cards),
+            ("gpu_pci_ids", &self.gpu_pci_ids),
+            ("irq_devices", &self.irq_devices),
+            ("vm_knobs", &self.vm_knobs),
+            ("operations", &self.operations),
+        ] {
+            if let Some(bad) = entries
+                .iter()
+                .find(|entry| entry.is_empty() || entry.trim() != entry.as_str())
+            {
+                return Err(format!(
+                    "system_wide_allowlist.{field} entry {bad:?} is empty or padded"
+                ));
+            }
+        }
+        if let Some(bad) = self
+            .vm_knobs
             .iter()
-            .any(|allowed| device.contains(&allowed.to_ascii_lowercase()))
+            .find(|knob| normalize_vm_knob_text(knob).trim_matches('/').is_empty())
+        {
+            return Err(format!(
+                "system_wide_allowlist.vm_knobs entry {bad:?} names no knob"
+            ));
+        }
+        Ok(())
     }
 
     pub fn allows_vm_knob(&self, path: &Path) -> bool {

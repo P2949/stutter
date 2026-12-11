@@ -95,6 +95,18 @@ pub fn parse_user_config_toml_versioned(
         });
     }
 
+    // A misspelt daemon restriction that is merely ignored leaves the daemon less restricted.
+    if let Some(key) = raw.flattened.as_table().and_then(|table| {
+        table
+            .keys()
+            .find(|key| key.starts_with("daemon_") && !known_top_level_user_config_field(key))
+    }) {
+        return Err(ConfigError::InvalidValue {
+            field: key.clone(),
+            message: "unknown daemon setting".to_owned(),
+        });
+    }
+
     let file = toml::from_str::<UserConfigFile>(contents)
         .map_err(|err| ConfigError::InvalidUserConfigToml(anyhow::Error::new(err)))?;
 
@@ -223,6 +235,7 @@ pub(super) fn known_top_level_user_config_field(field: &str) -> bool {
             | "summary_period_ms"
             | "spike_us"
             | "spike_threshold_ns"
+            | "live_diagnosis_cluster_window_ms"
             | "hwmon"
             | "cpu_freq"
             | "no_cpu_freq"

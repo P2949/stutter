@@ -106,12 +106,14 @@ pub struct DaemonWorkloadPolicyConfig {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DaemonWorkloadPolicyConfigFile {
     #[serde(default)]
     pub rules: Vec<WorkloadPolicyRuleConfigFile>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorkloadPolicyRuleConfigFile {
     pub situation: String,
     #[serde(default)]

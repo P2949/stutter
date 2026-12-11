@@ -465,3 +465,29 @@ fn test_agent_autotune_limits_reject_invalid_safety_class() {
     let err_str = err.to_string();
     assert!(err_str.contains("max_safety_class"));
 }
+
+#[test]
+fn misspelt_or_empty_restrictions_are_refused() {
+    for toml in [
+        "[autotune]\nvalidation_workload_cgrop = \"/sys/fs/cgroup/x\"\n",
+        "[system_wide_allowlist]\nirq_device = [\"amdgpu\"]\n",
+        "daemon_denied_action_familes = [\"irq_affinity\"]\n",
+        "[agent.autotune_limits]\nmax_target = 1\n",
+    ] {
+        assert!(parse_user_config_toml(toml).is_err(), "{toml}");
+    }
+    let config = parse_user_config_toml("[system_wide_allowlist]\nirq_devices = [\"\"]\n").unwrap();
+    assert!(validate_daemon_user_config(&config).is_err());
+}
+
+#[test]
+fn irq_allowlist_names_whole_actions_on_the_whole_line() {
+    let config =
+        parse_user_config_toml("[system_wide_allowlist]\nirq_devices = [\"amdgpu\", \"nvme*\"]\n")
+            .unwrap();
+    let allowlist = config.system_wide_allowlist.unwrap();
+    assert!(allowlist.allows_irq_device("amdgpu"));
+    assert!(allowlist.allows_irq_device("nvme0q1"));
+    assert!(!allowlist.allows_irq_device("notamdgpu"));
+    assert!(!allowlist.allows_irq_device("amdgpu,i801_smbus"));
+}

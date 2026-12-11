@@ -115,7 +115,8 @@ fn merge_trace_from_provenance(provenance: &[FieldProvenance]) -> Vec<ConfigMerg
     for entry in provenance {
         let selected_entry = selected.entry(entry.field).or_insert((entry.source, 0));
         selected_entry.0 = entry.source;
-        selected_entry.1 += 1;
+        // A built-in default is not a layer that a later one overrides.
+        selected_entry.1 += usize::from(entry.source != ConfigSource::Default);
     }
 
     selected
