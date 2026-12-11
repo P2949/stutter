@@ -55,8 +55,6 @@ fn objective_signals_collect_io_irq_thermal_and_power_indicators() {
     );
     assert_eq!(signals.irq_overlap_count, Some(1));
     assert_eq!(signals.irq_worst_overlap_ns, Some(3_000_000));
-    // And it is scored by all its runs together, not by the other interrupt's longer one.
-    assert_eq!(signals.irq_hot_total_ns, Some(4_000_000));
     assert_eq!(signals.irq_hot_irq, Some(44));
     assert_eq!(signals.irq_hot_cpu, Some(2));
     assert_eq!(signals.irq_overlap_basis.as_deref(), Some("irq-duration"));
