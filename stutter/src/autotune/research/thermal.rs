@@ -137,7 +137,18 @@ pub struct ThermalBand {
     pub cpu_high_mc: i32,
     pub gpu_low_mc: i32,
     pub gpu_high_mc: i32,
+    /// How far a confirmation's start may sit outside the pilot's own spread: twice what the pilot itself showed, within
+    /// a floor and the hard ceiling, never a guessed constant. A band frozen before this field existed keeps the ceiling.
+    #[serde(default = "default_tolerance_mc")]
+    pub tolerance_mc: i32,
 }
+
+fn default_tolerance_mc() -> i32 {
+    MAX_START_SPREAD_MC
+}
+
+/// The least start-temperature tolerance, so a pilot that happened to start identically does not demand an exact match.
+const MIN_START_TOLERANCE_MC: i32 = 2_000;
 
 /// The band of a pilot's attempts; `None` unless every one recorded both start temperatures.
 pub fn band(contexts: impl IntoIterator<Item = Option<ThermalContext>>) -> Option<ThermalBand> {
@@ -150,11 +161,18 @@ pub fn band(contexts: impl IntoIterator<Item = Option<ThermalContext>>) -> Optio
             cpu_high_mc: cpu,
             gpu_low_mc: gpu,
             gpu_high_mc: gpu,
+            tolerance_mc: MAX_START_SPREAD_MC,
         });
         band.cpu_low_mc = band.cpu_low_mc.min(cpu);
         band.cpu_high_mc = band.cpu_high_mc.max(cpu);
         band.gpu_low_mc = band.gpu_low_mc.min(gpu);
         band.gpu_high_mc = band.gpu_high_mc.max(gpu);
+    }
+    if let Some(band) = found.as_mut() {
+        let observed = (band.cpu_high_mc - band.cpu_low_mc).max(band.gpu_high_mc - band.gpu_low_mc);
+        band.tolerance_mc = observed
+            .saturating_mul(2)
+            .clamp(MIN_START_TOLERANCE_MC, MAX_START_SPREAD_MC);
     }
     found
 }
@@ -164,8 +182,8 @@ impl ThermalBand {
     pub fn admits(&self, context: Option<ThermalContext>) -> bool {
         let inside = |value: Option<i32>, low: i32, high: i32| {
             value.is_some_and(|value| {
-                value >= high.saturating_sub(MAX_START_SPREAD_MC)
-                    && value <= low.saturating_add(MAX_START_SPREAD_MC)
+                value >= high.saturating_sub(self.tolerance_mc)
+                    && value <= low.saturating_add(self.tolerance_mc)
             })
         };
         context.is_some_and(|context| {

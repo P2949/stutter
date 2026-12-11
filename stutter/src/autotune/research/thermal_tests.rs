@@ -125,8 +125,9 @@ fn a_confirmation_that_drifted_from_its_pilot_is_outside_the_frozen_band() {
         })
     };
     let pilot = band([at(60_000), at(62_000)]).unwrap();
-    assert!(pilot.admits(at(61_000)) && pilot.admits(at(70_000)));
-    assert!(!pilot.admits(at(70_001)) && !pilot.admits(at(51_999)));
+    assert_eq!(pilot.tolerance_mc, 4_000);
+    assert!(pilot.admits(at(61_000)) && pilot.admits(at(64_000)));
+    assert!(!pilot.admits(at(64_001)) && !pilot.admits(at(57_999)));
     assert!(!pilot.admits(None));
     assert_eq!(band([at(60_000), None]), None);
 }
@@ -138,4 +139,22 @@ fn a_missing_end_temperature_leaves_the_study_unproven() {
     let whole = context((55_000, 48_000), (60_000, 50_000));
     assert_eq!(state(&[whole, whole]), ThermalState::Consistent);
     assert_eq!(state(&[whole, Some(blind_end)]), ThermalState::Unproven);
+}
+
+#[test]
+fn the_confirmation_tolerance_is_what_the_pilot_itself_showed() {
+    let tight = band([
+        context((55_000, 48_000), (60_000, 50_000)),
+        context((55_500, 48_200), (60_000, 50_000)),
+    ])
+    .unwrap();
+    assert_eq!(tight.tolerance_mc, 2_000);
+    assert!(tight.admits(context((56_000, 48_500), (60_000, 50_000))));
+    assert!(!tight.admits(context((60_000, 48_500), (60_000, 50_000))));
+    let loose = band([
+        context((50_000, 48_000), (60_000, 50_000)),
+        context((58_000, 48_200), (60_000, 50_000)),
+    ])
+    .unwrap();
+    assert_eq!(loose.tolerance_mc, 10_000);
 }
