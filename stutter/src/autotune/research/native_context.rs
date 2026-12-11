@@ -321,7 +321,9 @@ impl NativeContext {
                     && self.upscaling_type.is_some_and(|value| value != 0);
                 let ray_tracing = self.ray_tracing_enabled;
                 let off = |value: Option<i64>| value.is_some_and(|value| value != 0);
+                // Dynamic resolution changes the work from frame to frame: no study's own factor.
                 if ray_tracing == Some(true)
+                    || self.dynamic_resolution == Some(true)
                     || self.software_renderer()
                     || (!upscaled
                         && self.effective_resolution(profile) == EffectiveResolution::Contradicted)
@@ -330,8 +332,12 @@ impl NativeContext {
                 {
                     ProfileConformance::Violates
                 } else if ray_tracing == Some(false)
-                    && (free_frame_generation || self.frame_generation_type == Some(0))
-                    && (free_upscaler || self.upscaling_type == Some(0))
+                    && self.dynamic_resolution == Some(false)
+                    // A factor free to differ must still be reported: silence shows neither side.
+                    && (self.frame_generation_type == Some(0)
+                        || free_frame_generation && self.frame_generation_type.is_some())
+                    && (self.upscaling_type == Some(0)
+                        || free_upscaler && self.upscaling_type.is_some())
                     // The resolution the game rendered at must be shown, not merely not contradicted; an upscaler
                     // study changes the internal resolution on purpose and is judged on its other fields.
                     && (free_upscaler
@@ -571,8 +577,19 @@ mod stage_tests {
             );
             // The upscaler study may report an upscaler; frame generation still has to be off.
             assert_eq!(
-                ctx(false, 0, 1).conformance_in(profile, upscaler),
+                shown(ctx(false, 0, 1), profile).conformance_in(profile, upscaler),
                 ProfileConformance::Conforms
+            );
+            // Dynamic resolution left on or never reported is not a study's own difference.
+            assert_eq!(
+                ctx(false, 0, 1).conformance_in(profile, upscaler),
+                ProfileConformance::Unproven
+            );
+            let mut scaling = shown(ctx(false, 0, 1), profile);
+            scaling.dynamic_resolution = Some(true);
+            assert_eq!(
+                scaling.conformance_in(profile, upscaler),
+                ProfileConformance::Violates
             );
             assert_eq!(
                 ctx(false, 2, 1).conformance_in(profile, upscaler),
