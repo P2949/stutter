@@ -90,6 +90,29 @@ pub fn improvements(
     out
 }
 
+/// The compile itself failing or timing out under an arm is evidence about that arm, unlike a
+/// run the host or the harness interrupted.
+fn arm_failures(records: &[Record], arm: &str) -> usize {
+    records
+        .iter()
+        .filter(|r| {
+            r.arm == arm
+                && r.reason
+                    .as_deref()
+                    .is_some_and(|why| why.starts_with("compile did not succeed"))
+        })
+        .count()
+}
+
+/// Survivors alone cannot show a benefit when the candidate lost more runs than the baseline.
+fn attrition_adjusted(verdict: &'static str, candidate: usize, baseline: usize) -> &'static str {
+    if verdict == "Beneficial" && candidate > baseline {
+        "Inconclusive"
+    } else {
+        verdict
+    }
+}
+
 fn export(
     source: &str,
     rows: &BTreeMap<String, BTreeMap<u32, f64>>,
@@ -128,14 +151,38 @@ pub fn analyze(manifest: &Manifest, dir: &Path) -> anyhow::Result<serde_json::Va
             continue;
         }
         let (low, high) = bootstrap(&values, seed);
+        let measured = verdict(low, high, threshold);
+        let adjusted = attrition_adjusted(
+            measured,
+            arm_failures(&records, name),
+            arm_failures(&records, "baseline"),
+        );
         effects.insert(
             name.clone(),
             serde_json::json!({
                 "blocks": values.len(), "mean_percent": mean(&values), "ci95_percent": [low, high],
-                "verdict": verdict(low, high, threshold),
+                "verdict": adjusted,
+                "reason": (adjusted != measured).then_some("InformativeCandidateAttrition"),
             }),
         );
     }
+    // Every arm's denominator, so that lost runs stay visible next to the surviving pairs.
+    let attrition: serde_json::Map<_, _> = manifest
+        .arms()
+        .iter()
+        .map(|arm| {
+            let of_arm = records.iter().filter(|r| r.arm == arm.name);
+            (
+                arm.name.clone(),
+                serde_json::json!({
+                    "planned": manifest.blocks,
+                    "recorded": of_arm.clone().count(),
+                    "invalid": of_arm.filter(|r| !r.valid).count(),
+                    "compile_failures": arm_failures(&records, &arm.name),
+                }),
+            )
+        })
+        .collect();
     // The ranker sees only the manifest's legal candidates; any other name is dropped on import.
     let space = ConfigSpace {
         dimensions: vec![Dimension {
@@ -176,6 +223,7 @@ pub fn analyze(manifest: &Manifest, dir: &Path) -> anyhow::Result<serde_json::Va
         "valid_slots": records.iter().filter(|r| r.valid).count(),
         "invalid_slots": records.iter().filter(|r| !r.valid).count(),
         "effects": effects,
+        "attrition": attrition,
         "ranking": ranking.as_ref().map(|r| serde_json::json!({
             "candidates": r.candidates, "top1_agrees": r.top1_agrees,
             "holdout_regret": r.holdout_regret, "spearman": r.spearman,

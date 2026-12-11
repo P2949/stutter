@@ -364,9 +364,10 @@ fn an_invalid_slot_and_a_harness_error_are_recorded_not_repeated() {
             _ => done(5),
         }),
     };
-    run_with(&m, &dir, CTX, &safe, &fake).expect("run");
+    let error = run_with(&m, &dir, CTX, &safe, &fake).expect_err("a broken harness stops");
+    assert!(format!("{error}").contains("systemd-run is missing"));
     let records = resume(&dir, &m).expect("verified").records;
-    assert_eq!(records.len(), 30);
+    assert_eq!(records.iter().filter(|r| r.block >= 2).count(), 1);
     assert!(
         records
             .iter()
@@ -385,7 +386,11 @@ fn an_invalid_slot_and_a_harness_error_are_recorded_not_repeated() {
     }));
     let again = Fake::ok();
     run_with(&m, &dir, CTX, &safe, &again).expect("resume");
-    assert_eq!(again.ran.get(), 0, "invalid slots are not retried");
+    assert_eq!(
+        again.ran.get(),
+        30 - records.len(),
+        "recorded slots are not retried"
+    );
 }
 
 #[test]

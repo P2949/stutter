@@ -153,6 +153,9 @@ pub struct RealRunner<'a> {
 
 impl SlotRunner for RealRunner<'_> {
     fn prepare(&self, _slot: &Slot) -> anyhow::Result<()> {
+        preflight_tools(self.manifest, std::env::var_os("PATH"), |name| {
+            std::env::var_os(name)
+        })?;
         self.workspace.verify_unchanged_source()?;
         self.workspace.reset_target()?;
         Ok(())
@@ -285,6 +288,41 @@ impl SlotRunner for RealRunner<'_> {
     }
 }
 
+/// Every external tool the arms need, and the user bus for a scope, before any slot is marked.
+pub fn preflight_tools(
+    manifest: &Manifest,
+    path: Option<std::ffi::OsString>,
+    variable: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> anyhow::Result<()> {
+    let scoped = manifest.arms().iter().any(|arm| {
+        [&arm.compile, &arm.hogs]
+            .iter()
+            .any(|placement| matches!(placement, Placement::ScopeWeight(_)))
+    });
+    let mut tools = vec!["sh", "sed", "stress-ng", "taskset"];
+    if scoped {
+        tools.push("systemd-run");
+    }
+    if manifest.diagnostics {
+        tools.push("perf");
+    }
+    let path = path.context("PATH is not set")?;
+    for tool in tools {
+        ensure!(
+            std::env::split_paths(&path).any(|dir| dir.join(tool).is_file()),
+            "required tool {tool:?} is not on PATH"
+        );
+    }
+    if scoped {
+        let runtime = variable("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
+        ensure!(
+            Path::new(&runtime).join("bus").exists(),
+            "there is no user bus for systemd-run --user"
+        );
+    }
+    Ok(())
+}
+
 /// The resume loop. Verification happens first and strictly: on any failure it returns before a
 /// single process is launched or a single marker written.
 pub fn run_with(
@@ -314,9 +352,12 @@ pub fn run_with(
         }
         runner.prepare(&slot)?;
         journal::begin_slot(&slots, &slot.id)?;
-        let result = runner
-            .run_slot(&slot)
-            .unwrap_or_else(|error| Err(format!("harness error: {error:#}")));
+        let mut harness_failure = None;
+        let result = runner.run_slot(&slot).unwrap_or_else(|error| {
+            let why = format!("harness error: {error:#}");
+            harness_failure = Some(why.clone());
+            Err(why)
+        });
         let (outcome, output) = match result {
             Ok(done) if manifest.output_artifact.is_some() => {
                 match (&reference, done.output_sha256) {
@@ -354,6 +395,10 @@ pub fn run_with(
             "{} valid={} elapsed_ns={:?}",
             record.slot, record.valid, record.elapsed_ns
         );
+        // A broken harness would fail every remaining slot the same way and use up the study.
+        if let Some(why) = harness_failure {
+            bail!("stopping after {}: {why}", record.slot);
+        }
     }
     Ok(())
 }
