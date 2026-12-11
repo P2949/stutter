@@ -1,5 +1,18 @@
 use crate::{TARGET_PIDS_MAX, config_model::MonitorConfig, error::ConfigError};
 
+/// Polling faster than this is a busy loop.
+const MIN_POLL_MS: u64 = 50;
+/// No reporting or clustering window is longer than an hour.
+const MAX_PERIOD_MS: u64 = 3_600_000;
+
+fn require_at_least(field: &'static str, value: u64, min: u64) -> Result<(), ConfigError> {
+    if value < min {
+        invalid(field, value, "is below the lowest accepted value")
+    } else {
+        Ok(())
+    }
+}
+
 pub fn validate_static_config(config: &MonitorConfig) -> Result<(), ConfigError> {
     require_nonzero("timing.summary_period_ms", config.timing.summary_period_ms)?;
     require_nonzero(
@@ -21,9 +34,52 @@ pub fn validate_static_config(config: &MonitorConfig) -> Result<(), ConfigError>
     )?;
     validate_target_max_tasks(config.target.max_tasks)?;
 
-    require_nonzero("focus.foreground_poll_ms", config.focus.foreground_poll_ms)?;
-    require_nonzero("focus.auto_focus_poll_ms", config.focus.auto_focus_poll_ms)?;
-    require_nonzero("watch.poll_ms", config.watch.poll_ms)?;
+    for (field, value) in [
+        ("focus.foreground_poll_ms", config.focus.foreground_poll_ms),
+        ("focus.auto_focus_poll_ms", config.focus.auto_focus_poll_ms),
+        ("watch.poll_ms", config.watch.poll_ms),
+    ] {
+        require_at_least(field, value, MIN_POLL_MS)?;
+    }
+    require_nonzero(
+        "focus.foreground_max_stale_ms",
+        config.focus.foreground_max_stale_ms,
+    )?;
+    require_nonzero(
+        "focus.auto_focus_required_polls",
+        u64::from(config.focus.auto_focus_required_polls),
+    )?;
+    // A NaN threshold compares false with everything and would silently never select.
+    if !(0.0..=1.0).contains(&config.focus.auto_focus_min_confidence) {
+        return invalid(
+            "focus.auto_focus_min_confidence",
+            0,
+            "must be a number from 0 to 1",
+        );
+    }
+    let margin = config.focus.auto_focus_switch_margin;
+    if !(margin.is_finite() && margin >= 0.0) {
+        return invalid(
+            "focus.auto_focus_switch_margin",
+            0,
+            "must be a finite number, zero or more",
+        );
+    }
+    require_at_most(
+        "timing.summary_period_ms",
+        config.timing.summary_period_ms,
+        MAX_PERIOD_MS,
+    )?;
+    require_at_most(
+        "timing.spike_threshold_ns",
+        config.timing.spike_threshold_ns,
+        MAX_PERIOD_MS * 1_000_000,
+    )?;
+    require_at_most(
+        "diagnosis.live_cluster_window_ms",
+        config.diagnosis.live_cluster_window_ms,
+        MAX_PERIOD_MS,
+    )?;
 
     if let Some(threshold_ns) = config.alerts.threshold_ns {
         require_nonzero("alerts.threshold_ns", threshold_ns)?;
@@ -124,6 +180,25 @@ fn invalid<T>(
 mod tests {
     use super::{validate_static_config, validate_target_max_tasks};
     use crate::{TARGET_PIDS_MAX, config_model::MonitorConfig, error::ConfigError};
+
+    #[test]
+    fn focus_thresholds_must_be_numbers_and_polls_not_busy_loops() {
+        for edit in [
+            (|c: &mut MonitorConfig| c.focus.auto_focus_min_confidence = f32::NAN)
+                as fn(&mut MonitorConfig),
+            |c| c.focus.auto_focus_min_confidence = 1.5,
+            |c| c.focus.auto_focus_switch_margin = f32::INFINITY,
+            |c| c.focus.auto_focus_required_polls = 0,
+            |c| c.focus.foreground_poll_ms = 1,
+            |c| c.watch.poll_ms = 1,
+            |c| c.timing.summary_period_ms = u64::MAX,
+        ] {
+            let mut config = MonitorConfig::default();
+            assert!(validate_static_config(&config).is_ok());
+            edit(&mut config);
+            assert!(validate_static_config(&config).is_err());
+        }
+    }
 
     fn valid_static_config() -> MonitorConfig {
         MonitorConfig::default()

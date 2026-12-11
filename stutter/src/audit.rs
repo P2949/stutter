@@ -17,6 +17,9 @@ pub struct AuditCommandInput {
     pub json: bool,
 }
 
+/// The version every written [`AuditEvent`] declares.
+pub const AUDIT_SCHEMA_VERSION: u32 = 1;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuditEvent {
     pub schema_version: u32,

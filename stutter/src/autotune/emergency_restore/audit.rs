@@ -18,7 +18,7 @@ pub(super) fn write_emergency_restore_audit_event(
     message: String,
 ) -> anyhow::Result<()> {
     let event = AuditEvent {
-        schema_version: 1,
+        schema_version: crate::audit::AUDIT_SCHEMA_VERSION,
         unix_nanos: crate::audit::unix_nanos_now(),
         command: "autotune emergency restore".to_owned(),
         action_id: Some(crate::actions::ActionId::new(action_id)),

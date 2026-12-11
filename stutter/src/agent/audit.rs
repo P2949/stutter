@@ -25,7 +25,7 @@ pub(crate) fn audit_agent_event_with_safety(
     message: String,
 ) {
     crate::audit::audit_or_warn(&crate::audit::AuditEvent {
-        schema_version: 1,
+        schema_version: crate::audit::AUDIT_SCHEMA_VERSION,
         unix_nanos: crate::audit::unix_nanos_now(),
         command: "agent".to_owned(),
         action_id: Some(crate::actions::ActionId::new(action_id)),

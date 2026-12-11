@@ -92,6 +92,9 @@ pub fn compare_schedulers(
             Ok(blocks)
         }
     };
+    if baseline == candidate {
+        return Err(CompareRefused::Mismatched("scheduler on both sides"));
+    }
     let (base, cand) = (side(baseline)?, side(candidate)?);
     let first = base.values().next().map(|run| identity(run));
     let reference = base.values().next().copied();

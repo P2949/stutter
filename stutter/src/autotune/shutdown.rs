@@ -504,7 +504,7 @@ fn build_exit_audit_event(
     message: String,
 ) -> AuditEvent {
     AuditEvent {
-        schema_version: 1,
+        schema_version: crate::audit::AUDIT_SCHEMA_VERSION,
         unix_nanos: crate::audit::unix_nanos_now(),
         command: "autotune rollback-on-exit".to_owned(),
         action_id: Some(action.action_id.clone()),

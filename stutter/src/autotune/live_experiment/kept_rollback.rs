@@ -194,7 +194,7 @@ fn write_release_audit(
         .clone()
         .unwrap_or_else(crate::audit::default_audit_log_path);
     let event = AuditEvent {
-        schema_version: 1,
+        schema_version: crate::audit::AUDIT_SCHEMA_VERSION,
         unix_nanos: crate::audit::unix_nanos_now(),
         command: "autotune-kept-release".to_owned(),
         action_id: Some(experiment.action_id()),

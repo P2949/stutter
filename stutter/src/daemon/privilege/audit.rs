@@ -15,7 +15,7 @@ pub fn privileged_operation_audit_event(
     message: impl Into<String>,
 ) -> AuditEvent {
     AuditEvent {
-        schema_version: 1,
+        schema_version: crate::audit::AUDIT_SCHEMA_VERSION,
         unix_nanos: crate::audit::unix_nanos_now(),
         command: "daemon_privilege".to_owned(),
         action_id: Some(crate::actions::ActionId::new(operation.audit_action_id())),
@@ -86,7 +86,7 @@ impl PrivilegeAuditSink {
         append_audit_event_to_path(
             &self.path,
             &AuditEvent {
-                schema_version: 1,
+                schema_version: crate::audit::AUDIT_SCHEMA_VERSION,
                 unix_nanos: crate::audit::unix_nanos_now(),
                 command: "daemon_privilege".to_owned(),
                 action_id: input

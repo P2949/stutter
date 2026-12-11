@@ -529,7 +529,7 @@ fn write_startup_recovery_audit_event(
     message: String,
 ) -> anyhow::Result<()> {
     let event = AuditEvent {
-        schema_version: 1,
+        schema_version: crate::audit::AUDIT_SCHEMA_VERSION,
         unix_nanos: crate::audit::unix_nanos_now(),
         command: "autotune-startup-recovery".to_owned(),
         action_id: Some(action_id.clone()),

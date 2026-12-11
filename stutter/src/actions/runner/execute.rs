@@ -135,7 +135,7 @@ where
     let safety_class = descriptor.safety_class.clone();
 
     let mut audit_event = AuditEvent {
-        schema_version: 1,
+        schema_version: crate::audit::AUDIT_SCHEMA_VERSION,
         unix_nanos: started_unix_nanos,
         command: command.to_owned(),
         action_id: Some(action_id.clone()),

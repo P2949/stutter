@@ -11,6 +11,7 @@ use crate::autotune::{
         read_autotune_history_events,
     },
     planner::PlannerSummary,
+    status::normalized_decision,
 };
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -207,8 +208,13 @@ fn format_planner_evidence(evidence: &[String]) -> String {
 
 fn current_profile_from_events(events: &[AutotuneHistoryEvent]) -> Option<String> {
     for event in events.iter().rev() {
-        if event.rollback_performed {
+        let decision = normalized_decision(&event.decision.decision);
+        if event.rollback_performed || decision == "candidate_reverted" || decision == "restored" {
             return None;
+        }
+        // A suggestion, or an observation outside any experiment, put nothing in place.
+        if decision == "suggested" || (decision == "observed" && event.experiment_id.is_none()) {
+            continue;
         }
 
         if let Some(candidate) = event.decision.candidate_name.as_ref()
@@ -246,26 +252,28 @@ fn latest_baseline_score(events: &[AutotuneHistoryEvent]) -> Option<u64> {
 }
 
 fn latest_candidate_score(events: &[AutotuneHistoryEvent]) -> Option<u64> {
-    for event in events.iter().rev() {
-        if let Some(score) = event.score_after.as_ref() {
-            return Some(score.score.total);
-        }
-
-        if event.observation_summary.diagnostic_raw_score_total > 0 {
-            return Some(event.observation_summary.diagnostic_raw_score_total);
-        }
-    }
-
-    None
+    // Zero is a measured score: an older, worse total never stands in for it.
+    events.last().map(|event| {
+        event.score_after.as_ref().map_or(
+            event.observation_summary.diagnostic_raw_score_total,
+            |score| score.score.total,
+        )
+    })
 }
 
+/// As `current_profile_from_events` reads the history: a revert or restore ends what was in place,
+/// and a suggestion never put anything there to roll back.
 fn rollback_available_from_events(events: &[AutotuneHistoryEvent]) -> bool {
     for event in events.iter().rev() {
-        if event.rollback_performed {
+        let decision = normalized_decision(&event.decision.decision);
+        if event.rollback_performed || decision == "candidate_reverted" || decision == "restored" {
             return false;
         }
-
-        if event.action_id.is_some() && event.decision.rollback_policy.contains("rollback") {
+        if event.action_id.is_some()
+            && event.decision.rollback_policy.contains("rollback")
+            && decision != "suggested"
+            && (decision != "observed" || event.experiment_id.is_some())
+        {
             return true;
         }
     }
@@ -304,10 +312,7 @@ fn decision_in_seconds_from_event(
         return Some(ms_to_ceil_seconds(required_ms.saturating_sub(elapsed_ms)));
     }
 
-    if matches!(event.phase, ControllerPhase::Measuring) {
-        return Some(30);
-    }
-
+    // No deadline was recorded: none is invented.
     None
 }
 
@@ -412,7 +417,7 @@ mod tests {
         }
     }
 
-    fn measuring_event() -> AutotuneHistoryEvent {
+    pub(super) fn measuring_event() -> AutotuneHistoryEvent {
         AutotuneHistoryEvent {
             focus: None,
             schema_version: 1,
@@ -642,5 +647,37 @@ mod tests {
         );
 
         fs::remove_dir_all(dir).ok();
+    }
+}
+
+#[cfg(test)]
+mod derivation_tests {
+    use super::*;
+
+    fn event(decision: &str, experiment: bool, total: u64) -> AutotuneHistoryEvent {
+        let mut event = tests::measuring_event();
+        event.decision.decision = decision.to_owned();
+        if !experiment {
+            event.experiment_id = None;
+        }
+        event.observation_summary.diagnostic_raw_score_total = total;
+        event
+    }
+
+    #[test]
+    fn the_panel_names_only_what_is_in_place_and_keeps_a_zero_score() {
+        let applied = event("candidate_applied", true, 40);
+        assert!(current_profile_from_events(std::slice::from_ref(&applied)).is_some());
+        for suggested in [event("Suggest", true, 40), event("Noop", false, 40)] {
+            assert_eq!(current_profile_from_events(&[suggested]), None);
+        }
+        assert_eq!(
+            current_profile_from_events(&[applied.clone(), event("Reverted", true, 40)]),
+            None
+        );
+        assert_eq!(
+            latest_candidate_score(&[applied, event("Noop", true, 0)]),
+            Some(0)
+        );
     }
 }

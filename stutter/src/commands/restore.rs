@@ -201,7 +201,7 @@ fn restore_profile_state_from_paths_with_audit(
         audit_or_warn_at(
             audit_path,
             &audit::AuditEvent {
-                schema_version: 1,
+                schema_version: crate::audit::AUDIT_SCHEMA_VERSION,
                 unix_nanos: audit::unix_nanos_now(),
                 command: "restore".to_owned(),
                 action_id: Some(crate::actions::ActionId::new("profile-restore")),
@@ -256,7 +256,7 @@ fn audit_restore_failure(audit_path: &Path, restore_path: &Path, error: &anyhow:
     audit_or_warn_at(
         audit_path,
         &audit::AuditEvent {
-            schema_version: 1,
+            schema_version: crate::audit::AUDIT_SCHEMA_VERSION,
             unix_nanos: audit::unix_nanos_now(),
             command: "restore".to_owned(),
             action_id: Some(crate::actions::ActionId::new("profile-restore")),
