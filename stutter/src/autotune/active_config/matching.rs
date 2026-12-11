@@ -1,5 +1,6 @@
 use super::helpers::*;
 use crate::{
+    actions::irq_affinity::normalize_affinity,
     autotune::{
         observation::{ActiveConfigSnapshot, ActiveTaskSnapshot},
         planning::{candidate::CandidateAction, executable_plan::CpuAffinityProfilePlan},
@@ -277,7 +278,10 @@ impl CandidateAction {
             }
             CandidateAction::IrqAffinity { plan } => {
                 match snapshot.irq.per_irq.get(&plan.action.irq) {
-                    Some(current) if current.trim() == plan.action.smp_affinity.trim() => {
+                    Some(current)
+                        if normalize_affinity(current)
+                            == normalize_affinity(&plan.action.smp_affinity) =>
+                    {
                         ActiveConfigMatch::Matches {
                             summary: self.planned_state_summary(),
                         }

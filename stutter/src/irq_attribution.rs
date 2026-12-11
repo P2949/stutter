@@ -60,24 +60,33 @@ pub fn attribute_irqs(pci_root: &Path) -> BTreeMap<u32, IrqOwner> {
             .ok()
             .and_then(|text| u32::from_str_radix(text.trim().trim_start_matches("0x"), 16).ok())
             .map_or(PciClass::Other, PciClass::from_code);
-        let Ok(vectors) = fs::read_dir(device.path().join("msi_irqs")) else {
-            continue;
-        };
-        for vector in vectors.flatten().take(MAX_DEVICES) {
-            let Some(irq) = vector
-                .file_name()
-                .to_str()
-                .and_then(|n| n.parse::<u32>().ok())
-            else {
-                continue;
-            };
-            owners.insert(
-                irq,
-                IrqOwner::Pci {
-                    slot: slot.clone(),
-                    class,
-                },
+        let mut irqs: Vec<u32> = fs::read_dir(device.path().join("msi_irqs"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .take(MAX_DEVICES)
+            .filter_map(|vector| vector.file_name().to_str()?.parse().ok())
+            .collect();
+        // Without MSI vectors the device uses the legacy line named in `irq`; 0 means none.
+        if irqs.is_empty() {
+            irqs.extend(
+                fs::read_to_string(device.path().join("irq"))
+                    .ok()
+                    .and_then(|text| text.trim().parse::<u32>().ok())
+                    .filter(|irq| *irq != 0),
             );
+        }
+        for irq in irqs {
+            let owner = IrqOwner::Pci {
+                slot: slot.clone(),
+                class,
+            };
+            // A shared line is as risky as its riskiest device: storage keeps it.
+            if class == PciClass::Storage {
+                owners.insert(irq, owner);
+            } else {
+                owners.entry(irq).or_insert(owner);
+            }
         }
     }
     owners

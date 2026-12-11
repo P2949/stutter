@@ -2,6 +2,7 @@ mod apply;
 mod model;
 mod sysfs;
 mod validate;
+pub(crate) use sysfs::normalize_affinity;
 
 #[cfg(test)]
 mod tests;

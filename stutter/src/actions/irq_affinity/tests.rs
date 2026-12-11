@@ -411,3 +411,13 @@ impl IrqAffinityAction {
         })
     }
 }
+
+#[test]
+fn masks_compare_by_the_cpus_they_name() {
+    for spelling in ["2", "0002", "00000000,00000002", "0,00000002"] {
+        assert_eq!(normalize_affinity(spelling), "2", "{spelling}");
+    }
+    assert_eq!(normalize_affinity("00000001,00000000"), "100000000");
+    assert_eq!(normalize_affinity("1,0"), "100000000");
+    assert_eq!(normalize_affinity("00000000"), "0");
+}

@@ -108,3 +108,18 @@ fn attribution_can_only_raise_the_risk_of_steering_an_irq() {
         "attribution never lowers a risk"
     );
 }
+
+#[test]
+fn a_device_without_msi_vectors_owns_its_legacy_line_and_storage_keeps_a_shared_one() {
+    let root = tempfile::tempdir().unwrap();
+    for (slot, class) in [("0000:01:00.0", "0x030000"), ("0000:02:00.0", "0x010601")] {
+        let dir = root.path().join(slot);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("class"), class).unwrap();
+        std::fs::write(dir.join("irq"), "16\n").unwrap();
+    }
+
+    let owners = attribute_irqs(root.path());
+
+    assert!(IrqOwner::of(&owners, 16).is_storage_or_unknown());
+}

@@ -50,20 +50,21 @@ pub(super) fn read_irq_device_hint(irq_dir: &Path) -> anyhow::Result<String> {
     .into())
 }
 
-pub(super) fn normalize_affinity(value: &str) -> String {
-    value
+/// A CPU mask in one canonical spelling: `00000000,00000002`, `0002` and `2` name the same CPUs.
+pub(crate) fn normalize_affinity(value: &str) -> String {
+    let digits: String = value
         .trim()
         .split(',')
-        .map(|part| {
-            let trimmed = part.trim_start_matches('0');
-            if trimmed.is_empty() {
-                "0".to_owned()
-            } else {
-                trimmed.to_ascii_lowercase()
-            }
+        .enumerate()
+        .map(|(index, group)| match index {
+            0 => group.to_owned(),
+            _ => format!("{group:0>8}"),
         })
-        .collect::<Vec<_>>()
-        .join(",")
+        .collect();
+    match digits.trim_start_matches('0') {
+        "" => "0".to_owned(),
+        trimmed => trimmed.to_ascii_lowercase(),
+    }
 }
 
 pub(super) fn read_trimmed(path: &Path) -> anyhow::Result<String> {

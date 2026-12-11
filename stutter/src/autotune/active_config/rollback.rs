@@ -145,12 +145,12 @@ pub fn verify_rollback_restored_baseline(
                 .irq
                 .per_irq
                 .get(&plan.action.irq)
-                .map(|value| value.trim().to_owned()),
+                .map(|value| crate::actions::irq_affinity::normalize_affinity(value)),
             post_rollback
                 .irq
                 .per_irq
                 .get(&plan.action.irq)
-                .map(|value| value.trim().to_owned()),
+                .map(|value| crate::actions::irq_affinity::normalize_affinity(value)),
         )
         .unwrap_or_else(|| {
             RollbackVerification::verified(format!("irq rollback restored irq={}", plan.action.irq))
