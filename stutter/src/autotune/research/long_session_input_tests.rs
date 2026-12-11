@@ -164,8 +164,20 @@ fn logind(config: &Path, seat: &str) -> std::path::PathBuf {
     dir
 }
 
+/// The helper of these fixtures is this test process, so its environment is supplied: that of the
+/// game's own session.
+fn own_seat_environment(_pid: u32) -> Option<Vec<u8>> {
+    Some(
+        OWN_SEAT
+            .iter()
+            .flat_map(|(key, value)| format!("{key}={value}\0").into_bytes())
+            .collect(),
+    )
+}
+
 fn driver_on(config: &Path, clock: &Arc<AtomicU64>) -> RouteDriver<SessionInput> {
-    let loaded = load(config, uid()).unwrap();
+    let mut loaded = load(config, uid()).unwrap();
+    loaded.input.helper_environment = own_seat_environment;
     let loaded = crate::autotune::research::route_driver::long_session_input::Loaded {
         input: loaded.input.with_logind_dir(logind(config, "seat7")),
         ..loaded
@@ -644,3 +656,26 @@ mod definition_tests;
 
 #[path = "long_session_config_tests.rs"]
 mod config_tests;
+
+#[test]
+fn a_helper_running_outside_the_games_session_gets_no_key() {
+    let rig = Rig::new();
+    let helper = rig.helper();
+    let clock = Arc::new(AtomicU64::new(100));
+    let mut driver = driver_on(&rig.config(|_| {}), &clock);
+    // The live session's own helper, told the isolated display.
+    driver.input.helper_environment =
+        |_| Some(b"WAYLAND_DISPLAY=wayland-77\0XDG_SESSION_ID=11\0XDG_SEAT=seat0\0".to_vec());
+    let (mut child, process) = game(&OWN_SEAT);
+    rig.focus(process.pid.as_u32());
+    driver.start(&unit_for(&driver)).unwrap();
+    driver.observe_process(Some(process));
+    assert!(matches!(
+        driver.poll(),
+        LongProgress::Failed("SinkHelperNotInTheGameSession")
+    ));
+    drop(driver);
+    assert_eq!(helper.join().unwrap(), Vec::<u8>::new());
+    child.kill().unwrap();
+    child.wait().unwrap();
+}

@@ -289,6 +289,7 @@ pub fn load(path: &Path, uid: u32) -> Result<Loaded, &'static str> {
             uid,
             session,
             focus_probe,
+            helper_environment: proc_environment,
             game_pid: None,
             inner: None,
         },
@@ -358,9 +359,38 @@ pub struct SessionInput {
     focus_probe: Option<Probe>,
     /// Runs the session's processes, when the campaign owns them.
     session: Option<Box<dyn super::session_provider::SessionProvider>>,
+    /// Reads the helper's environment: the kernel's, unless a test supplies its own.
+    helper_environment: fn(u32) -> Option<Vec<u8>>,
     /// The attested game process, once bound.
     game_pid: Option<u32>,
     inner: Option<ScriptedInput<IsolatedSink<SeatSocketSink>>>,
+}
+
+fn proc_environment(pid: u32) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(format!("/proc/{pid}/environ"))
+        .and_then(|file| file.take(MAX_ENVIRON_BYTES).read_to_end(&mut bytes))
+        .ok()?;
+    Some(bytes)
+}
+
+/// Whether the helper runs in the very session, seat and compositor the game was attested in. The
+/// display a sink is bound to is the one it was told, so only the helper's own environment says
+/// where the process behind the socket is.
+fn in_game_session(helper: &[u8], game: &[u8]) -> bool {
+    ["XDG_SESSION_ID", "XDG_SEAT", "WAYLAND_DISPLAY"]
+        .iter()
+        .all(|key| {
+            let of = |environ: &[u8]| {
+                environ.split(|&byte| byte == 0).find_map(|entry| {
+                    entry
+                        .strip_prefix(key.as_bytes())?
+                        .strip_prefix(b"=")
+                        .map(<[u8]>::to_vec)
+                })
+            };
+            of(helper).is_some_and(|value| of(game) == Some(value))
+        })
 }
 
 /// The game's own environment, read from the kernel for exactly this process: the pid must still be the process that was
@@ -470,6 +500,13 @@ impl RouteInput for SessionInput {
             && !sink.helper_pid().is_some_and(|pid| session.owns(pid))
         {
             return Err("LongSessionHelperNotOwned");
+        }
+        if !sink
+            .helper_pid()
+            .and_then(self.helper_environment)
+            .is_some_and(|helper| in_game_session(&helper, &environ))
+        {
+            return Err("SinkHelperNotInTheGameSession");
         }
         let sink = IsolatedSink::new(sink, &seat)?;
         self.game_pid = Some(process.pid.as_u32());

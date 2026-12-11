@@ -38,8 +38,9 @@ fn a_campaign_run_session_refuses_a_helper_it_does_not_own_and_ends_only_when_re
         let calls: Arc<std::sync::Mutex<Vec<&'static str>>> = Default::default();
         let config = rig.config(|_| {});
         let loaded = load(&config, uid()).unwrap();
-        let input = loaded
-            .input
+        let mut loaded_input = loaded.input;
+        loaded_input.helper_environment = own_seat_environment;
+        let input = loaded_input
             .with_logind_dir(logind(&config, "seat7"))
             .with_session(Box::new(Provided {
                 owns_helper,
