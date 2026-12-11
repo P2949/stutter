@@ -142,8 +142,8 @@ pub fn diff_report_models(baseline: &ReportModel, current: &ReportModel) -> Repo
     let top_culprit_changed = baseline.top_culprit != current.top_culprit;
     let data_quality_changed = baseline.data_quality.as_ref().map(|quality| quality.level)
         != current.data_quality.as_ref().map(|quality| quality.level);
-    let changed = baseline.run_id != current.run_id
-        || score_changed
+    // A run id names the run; two runs that measured the same thing have not changed.
+    let changed = score_changed
         || p95_latency_changed
         || p99_latency_changed
         || top_culprit_changed
@@ -426,13 +426,13 @@ mod tests {
     }
 
     #[test]
-    fn diff_reports_change_for_different_models() {
+    fn a_different_run_id_alone_is_not_a_change() {
         let baseline = ReportModel::new().with_run_id(RunId::new("run-001"));
         let current = ReportModel::new().with_run_id(RunId::new("run-002"));
 
         let diff = diff_report_models(&baseline, &current);
 
-        assert!(diff.has_changes());
+        assert!(!diff.has_changes());
     }
 
     #[test]

@@ -80,7 +80,9 @@ mod tests {
         let unchanged = diff_report_models(&model, &model);
         assert!(!unchanged.has_changes());
 
-        let changed = diff_report_models(&ReportModel::new(), &model);
+        let mut scored = model.clone();
+        scored.score = Some(1.0);
+        let changed = diff_report_models(&model, &scored);
         assert!(changed.has_changes());
 
         let text = render_report_model(&model, ReportRenderFormat::Text);

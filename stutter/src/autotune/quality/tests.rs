@@ -315,3 +315,50 @@ fn medium_quality_reason_codes_include_frame_count_mismatch() {
         vec!["frame_count_mismatch".to_owned()]
     );
 }
+
+/// The codes come from the wording, so every condition the evaluator reports is driven here.
+#[test]
+fn every_evaluated_condition_keeps_its_reason_code() {
+    let codes = |change: &dyn Fn(&mut OnlineDataQualityInput<'_>)| {
+        let mut input = high_input();
+        change(&mut input);
+        OnlineDataQuality::evaluate(input).reason_code_strings()
+    };
+    assert_eq!(
+        codes(&|input| input.scored_task_count = 0),
+        ["insufficient_samples"]
+    );
+    assert_eq!(
+        codes(&|input| input.drop_counter_total = u64::MAX),
+        ["drop_counters_high"]
+    );
+    assert_eq!(
+        codes(&|input| input.target_identity_shifted = true),
+        ["workload_changed"]
+    );
+    assert_eq!(
+        codes(&|input| {
+            input.frame_data_required = true;
+            input.frame_count = 0;
+        }),
+        ["frame_data_invalid"]
+    );
+    for candidate in [0, 10_000] {
+        assert_eq!(
+            codes(&|input| {
+                input.baseline_frame_count = Some(100);
+                input.candidate_frame_count = Some(candidate);
+            }),
+            ["frame_data_invalid"]
+        );
+    }
+    let baseline = [identity("a")];
+    let candidate = [identity("b")];
+    let mut input = high_input();
+    input.baseline_scored_identity_counts = &baseline;
+    input.candidate_scored_identity_counts = &candidate;
+    assert_eq!(
+        OnlineDataQuality::evaluate(input).reason_code_strings(),
+        ["workload_changed"]
+    );
+}
