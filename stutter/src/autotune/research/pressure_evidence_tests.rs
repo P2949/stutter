@@ -101,6 +101,8 @@ fn good() -> PressureControlEvidence {
                 .collect(),
             target_cpus: "0-11".into(),
             parent_cgroup: "/app.slice".into(),
+            cgroup_device: 1,
+            cgroup_inode: 42,
             started_unix: 1_000,
             stopped_unix: 1_300,
             all_joined: true,
@@ -156,6 +158,11 @@ fn a_load_that_never_ended_or_was_not_joined_or_a_window_outside_it_cannot_stand
             Ok(Err("PressureNotOwnedByCampaign"))
         );
     }
+    // A named directory with no recorded kernel generation is not an identified one.
+    assert_eq!(
+        attests(&|e| e.load.cgroup_inode = 0),
+        Ok(Err("PressureNotOwnedByCampaign"))
+    );
     // A load with no end cannot contain the window counted under it.
     assert_eq!(
         derived(&|e| e.load.stopped_unix = e.load.started_unix).err(),

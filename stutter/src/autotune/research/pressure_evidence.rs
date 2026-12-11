@@ -136,6 +136,8 @@ fn in_own_cgroup(load: &LoadRecord) -> bool {
         first.cgroup.rsplit_once('/').is_some_and(|(parent, name)| {
             name.starts_with(PREFIX)
                 && !load.parent_cgroup.is_empty()
+                // The directory itself was identified by its kernel generation, not only named.
+                && load.cgroup_inode != 0
                 && parent == load.parent_cgroup.trim_end_matches('/')
         }) && load.processes.iter().all(|w| w.cgroup == first.cgroup)
     })
@@ -310,6 +312,8 @@ pub(crate) fn competing_load_for_tests(cpu: u32) -> LoadRecord {
         }],
         target_cpus: "0-7".into(),
         parent_cgroup: "/app.slice".into(),
+        cgroup_device: 1,
+        cgroup_inode: 42,
         started_unix: 1_000,
         stopped_unix: 1_300,
         all_joined: true,

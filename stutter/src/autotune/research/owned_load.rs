@@ -74,6 +74,12 @@ pub struct LoadRecord {
     /// The cgroup of the campaign process, under which the load's own cgroup was made.
     #[serde(default)]
     pub parent_cgroup: String,
+    /// The kernel generation (device, inode) of the load's own cgroup directory when it was made, so a recorded path alone
+    /// cannot stand for it; zero when none was recorded.
+    #[serde(default)]
+    pub cgroup_device: u64,
+    #[serde(default)]
+    pub cgroup_inode: u64,
     pub started_unix: u64,
     pub stopped_unix: u64,
     /// Every worker process was killed and reaped: the load is over, not merely asked to stop.
@@ -253,6 +259,9 @@ impl OwnedLoad {
             .ok_or("OwnedLoadIdentityUnknown")?;
         let cgroup = LoadCgroup::create()?;
         let parent_cgroup = cgroup.parent_shown();
+        let (cgroup_device, cgroup_inode) = cgroup
+            .identity()
+            .map_or((0, 0), |identity| (identity.device, identity.inode));
         let mut load = Self {
             children: Vec::with_capacity(workers),
             cgroup,
@@ -264,6 +273,8 @@ impl OwnedLoad {
                 processes: Vec::with_capacity(workers),
                 target_cpus: String::new(),
                 parent_cgroup,
+                cgroup_device,
+                cgroup_inode,
                 started_unix: now_unix,
                 stopped_unix: 0,
                 all_joined: false,
