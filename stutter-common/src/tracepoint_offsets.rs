@@ -28,6 +28,10 @@ impl<'a> TracepointFieldName<'a> {
 pub struct TracepointFieldSpec {
     pub name: TracepointFieldName<'static>,
     pub offset: usize,
+    /// Exact byte width the fixed-layout reader assumes; 0 means unchecked.
+    pub size: usize,
+    /// Signedness the reader assumes, or `None` when it does not matter.
+    pub signed: Option<bool>,
 }
 
 impl TracepointFieldSpec {
@@ -35,6 +39,16 @@ impl TracepointFieldSpec {
         Self {
             name: TracepointFieldName::new(name),
             offset,
+            size: 0,
+            signed: None,
+        }
+    }
+
+    pub const fn typed(self, size: usize, signed: bool) -> Self {
+        Self {
+            size,
+            signed: Some(signed),
+            ..self
         }
     }
 }
@@ -88,36 +102,36 @@ pub const IRQ_HANDLER_IRQ_OFFSET: usize = 8;
 
 #[cfg(feature = "user")]
 pub const SCHED_WAKEUP_FIELDS: &[TracepointFieldSpec] = &[
-    TracepointFieldSpec::new("pid", SCHED_WAKEUP_PID_OFFSET),
-    TracepointFieldSpec::new("prio", SCHED_WAKEUP_PRIO_OFFSET),
-    TracepointFieldSpec::new("target_cpu", SCHED_WAKEUP_TARGET_CPU_OFFSET),
+    TracepointFieldSpec::new("pid", SCHED_WAKEUP_PID_OFFSET).typed(4, true),
+    TracepointFieldSpec::new("prio", SCHED_WAKEUP_PRIO_OFFSET).typed(4, true),
+    TracepointFieldSpec::new("target_cpu", SCHED_WAKEUP_TARGET_CPU_OFFSET).typed(4, true),
 ];
 
 #[cfg(feature = "user")]
 pub const SCHED_SWITCH_FIELDS: &[TracepointFieldSpec] = &[
-    TracepointFieldSpec::new("prev_pid", SCHED_SWITCH_PREV_PID_OFFSET),
-    TracepointFieldSpec::new("prev_state", SCHED_SWITCH_PREV_STATE_OFFSET),
+    TracepointFieldSpec::new("prev_pid", SCHED_SWITCH_PREV_PID_OFFSET).typed(4, true),
+    TracepointFieldSpec::new("prev_state", SCHED_SWITCH_PREV_STATE_OFFSET).typed(8, true),
     TracepointFieldSpec::new("next_comm", SCHED_SWITCH_NEXT_COMM_OFFSET),
-    TracepointFieldSpec::new("next_pid", SCHED_SWITCH_NEXT_PID_OFFSET),
-    TracepointFieldSpec::new("next_prio", SCHED_SWITCH_NEXT_PRIO_OFFSET),
+    TracepointFieldSpec::new("next_pid", SCHED_SWITCH_NEXT_PID_OFFSET).typed(4, true),
+    TracepointFieldSpec::new("next_prio", SCHED_SWITCH_NEXT_PRIO_OFFSET).typed(4, true),
 ];
 
 #[cfg(feature = "user")]
 pub const SCHED_MIGRATE_TASK_FIELDS: &[TracepointFieldSpec] = &[
-    TracepointFieldSpec::new("pid", SCHED_MIGRATE_TASK_PID_OFFSET),
-    TracepointFieldSpec::new("orig_cpu", SCHED_MIGRATE_TASK_ORIG_CPU_OFFSET),
-    TracepointFieldSpec::new("dest_cpu", SCHED_MIGRATE_TASK_DEST_CPU_OFFSET),
+    TracepointFieldSpec::new("pid", SCHED_MIGRATE_TASK_PID_OFFSET).typed(4, true),
+    TracepointFieldSpec::new("orig_cpu", SCHED_MIGRATE_TASK_ORIG_CPU_OFFSET).typed(4, true),
+    TracepointFieldSpec::new("dest_cpu", SCHED_MIGRATE_TASK_DEST_CPU_OFFSET).typed(4, true),
 ];
 
 #[cfg(feature = "user")]
 pub const CPU_FREQUENCY_FIELDS: &[TracepointFieldSpec] = &[
-    TracepointFieldSpec::new("state", CPU_FREQUENCY_STATE_OFFSET),
-    TracepointFieldSpec::new("cpu_id", CPU_FREQUENCY_CPU_ID_OFFSET),
+    TracepointFieldSpec::new("state", CPU_FREQUENCY_STATE_OFFSET).typed(4, false),
+    TracepointFieldSpec::new("cpu_id", CPU_FREQUENCY_CPU_ID_OFFSET).typed(4, false),
 ];
 
 #[cfg(feature = "user")]
 pub const IRQ_HANDLER_FIELDS: &[TracepointFieldSpec] =
-    &[TracepointFieldSpec::new("irq", IRQ_HANDLER_IRQ_OFFSET)];
+    &[TracepointFieldSpec::new("irq", IRQ_HANDLER_IRQ_OFFSET).typed(4, true)];
 
 pub const BLOCK_RQ_DEV_OFFSET: usize = 8;
 pub const BLOCK_RQ_SECTOR_OFFSET: usize = 16;

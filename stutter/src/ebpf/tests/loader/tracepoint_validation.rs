@@ -23,17 +23,30 @@ field:int next_prio; offset:60; size:4; signed:1;
 fn shared_tracepoint_offset_tables_expose_reader_offsets() {
     use stutter_common::tracepoint_offsets as offsets;
 
+    fn untyped(specs: &[TracepointFieldSpec]) -> Vec<TracepointFieldSpec> {
+        specs
+            .iter()
+            .map(|spec| TracepointFieldSpec::new(spec.name.as_str(), spec.offset))
+            .collect()
+    }
+    assert!(
+        offsets::SCHED_SWITCH_FIELDS
+            .iter()
+            .filter(|spec| spec.name.as_str() != "next_comm")
+            .all(|spec| spec.size != 0)
+    );
+
     assert_eq!(
-        offsets::SCHED_WAKEUP_FIELDS,
-        &[
+        untyped(offsets::SCHED_WAKEUP_FIELDS),
+        [
             TracepointFieldSpec::new("pid", offsets::SCHED_WAKEUP_PID_OFFSET),
             TracepointFieldSpec::new("prio", offsets::SCHED_WAKEUP_PRIO_OFFSET),
             TracepointFieldSpec::new("target_cpu", offsets::SCHED_WAKEUP_TARGET_CPU_OFFSET),
         ],
     );
     assert_eq!(
-        offsets::SCHED_SWITCH_FIELDS,
-        &[
+        untyped(offsets::SCHED_SWITCH_FIELDS),
+        [
             TracepointFieldSpec::new("prev_pid", offsets::SCHED_SWITCH_PREV_PID_OFFSET),
             TracepointFieldSpec::new("prev_state", offsets::SCHED_SWITCH_PREV_STATE_OFFSET),
             TracepointFieldSpec::new("next_comm", offsets::SCHED_SWITCH_NEXT_COMM_OFFSET),
@@ -42,23 +55,23 @@ fn shared_tracepoint_offset_tables_expose_reader_offsets() {
         ],
     );
     assert_eq!(
-        offsets::SCHED_MIGRATE_TASK_FIELDS,
-        &[
+        untyped(offsets::SCHED_MIGRATE_TASK_FIELDS),
+        [
             TracepointFieldSpec::new("pid", offsets::SCHED_MIGRATE_TASK_PID_OFFSET),
             TracepointFieldSpec::new("orig_cpu", offsets::SCHED_MIGRATE_TASK_ORIG_CPU_OFFSET),
             TracepointFieldSpec::new("dest_cpu", offsets::SCHED_MIGRATE_TASK_DEST_CPU_OFFSET),
         ],
     );
     assert_eq!(
-        offsets::CPU_FREQUENCY_FIELDS,
-        &[
+        untyped(offsets::CPU_FREQUENCY_FIELDS),
+        [
             TracepointFieldSpec::new("state", offsets::CPU_FREQUENCY_STATE_OFFSET),
             TracepointFieldSpec::new("cpu_id", offsets::CPU_FREQUENCY_CPU_ID_OFFSET),
         ],
     );
     assert_eq!(
-        offsets::IRQ_HANDLER_FIELDS,
-        &[TracepointFieldSpec::new(
+        untyped(offsets::IRQ_HANDLER_FIELDS),
+        [TracepointFieldSpec::new(
             "irq",
             offsets::IRQ_HANDLER_IRQ_OFFSET
         )],
@@ -195,4 +208,20 @@ fn irq_key_documents_full_u32_irq_cpu_packing_without_overlap_guard() {
     assert!(body.contains("((irq as u64) << 32) | cpu as u64"));
     assert!(!body.contains("cpu >= 65536"));
     assert!(!body.contains("cpu > 65535"));
+}
+
+#[test]
+fn a_field_of_the_wrong_width_or_signedness_is_refused() {
+    let spec = [TracepointFieldSpec::new("state", 8).typed(4, false)];
+    validate_tracepoint_format(
+        "field:unsigned int state; offset:8; size:4; signed:0;",
+        &spec,
+    )
+    .unwrap();
+    let wide = validate_tracepoint_format("field:u64 state; offset:8; size:8; signed:0;", &spec)
+        .unwrap_err();
+    assert!(wide.to_string().contains("8 bytes wide"));
+    let signed = validate_tracepoint_format("field:int state; offset:8; size:4; signed:1;", &spec)
+        .unwrap_err();
+    assert!(signed.to_string().contains("signedness"));
 }

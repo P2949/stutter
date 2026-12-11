@@ -280,6 +280,24 @@ pub(crate) fn validate_tracepoint_format_named(
                 field,
             ));
         }
+        if field_spec.size != 0 && field.size as usize != field_spec.size {
+            anyhow::bail!(
+                "{tracepoint_name_str} tracepoint field `{field_name}` is {} bytes wide but the reader assumes {}: `{}`",
+                field.size,
+                field_spec.size,
+                field.declaration
+            );
+        }
+        if let Some(signed) = field_spec.signed
+            && field.size != 0
+            && field.signed != signed
+            && field_spec.size != 0
+        {
+            anyhow::bail!(
+                "{tracepoint_name_str} tracepoint field `{field_name}` signedness differs from the reader's assumption (signed={signed}): `{}`",
+                field.declaration
+            );
+        }
     }
 
     Ok(())
