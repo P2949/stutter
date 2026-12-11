@@ -10,7 +10,17 @@ run_test() {
   local filter="$2"
 
   echo "--- SAFETY: ${label} (${filter}) ---"
-  RUSTUP_TOOLCHAIN="$TOOLCHAIN" cargo test -p stutter "$filter" --lib
+  local output
+  if ! output=$(RUSTUP_TOOLCHAIN="$TOOLCHAIN" cargo test -p stutter "$filter" --lib); then
+    printf '%s\n' "$output"
+    exit 1
+  fi
+  printf '%s\n' "$output"
+  # A filter that matches no test would otherwise pass its gate.
+  if ! grep -Eq '^test result: ok\. [1-9][0-9]* passed' <<<"$output"; then
+    echo "FAIL ${label}: no test matched '${filter}'" >&2
+    exit 1
+  fi
 }
 
 run_test "planner golden fixtures" "planner_golden_cases"

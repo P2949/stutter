@@ -282,6 +282,31 @@ pub fn ci(root: &Path, only: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A test command that filters by name. A renamed or removed test would leave its gate passing.
+fn names_tests(command: &CommandSpec) -> bool {
+    let mut args = command.args.iter();
+    if command.program != "cargo" || args.next() != Some(&"test") {
+        return false;
+    }
+    while let Some(arg) = args.next() {
+        if *arg == "-p" {
+            args.next();
+        } else if *arg != "--" && !arg.starts_with('-') {
+            return true;
+        }
+    }
+    false
+}
+
+/// The tests that passed, over every test binary of one `cargo test` output.
+fn tests_passed(output: &str) -> usize {
+    output
+        .lines()
+        .filter_map(|line| line.strip_prefix("test result: ok. "))
+        .filter_map(|rest| rest.split_once(" passed")?.0.parse::<usize>().ok())
+        .sum()
+}
+
 fn run_stages(root: &Path, stages: &[&Stage], timeout: std::time::Duration) -> anyhow::Result<()> {
     let deadline = std::time::Instant::now()
         .checked_add(timeout)
@@ -301,7 +326,7 @@ fn run_stages(root: &Path, stages: &[&Stage], timeout: std::time::Duration) -> a
                     .timeout
                     .map_or(remaining, |limit| limit.min(remaining)),
             );
-            crate::process::run_process_with_policy(
+            let output = crate::process::run_process_output(
                 root,
                 command.program,
                 command.args,
@@ -309,6 +334,12 @@ fn run_stages(root: &Path, stages: &[&Stage], timeout: std::time::Duration) -> a
                 &policy,
             )
             .with_context(|| format!("CI stage {} (whole-CI deadline enforced)", stage.name))?;
+            ensure!(
+                !names_tests(command) || tests_passed(&output) > 0,
+                "CI stage {}: `{}` ran no test",
+                stage.name,
+                command.args.join(" ")
+            );
         }
     }
     Ok(())
@@ -512,6 +543,23 @@ pub fn setup(root: &Path) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_filtered_test_command_that_runs_nothing_is_recognised() {
+        assert!(names_tests(&spec(
+            "cargo",
+            &["test", "-p", "x", "--lib", "filter"]
+        )));
+        assert!(names_tests(&spec(
+            "cargo",
+            &["test", "-p", "x", "--", "a::b"]
+        )));
+        assert!(!names_tests(&spec("cargo", &["test", "-p", "x"])));
+        assert!(!names_tests(&spec("cargo", &["clippy", "-p", "x"])));
+        let output = "test result: ok. 0 passed; 0 failed\ntest result: ok. 2 passed; 0 failed\n";
+        assert_eq!(tests_passed(output), 2);
+        assert_eq!(tests_passed("running 0 tests\n"), 0);
+    }
 
     #[test]
     fn a_whole_campaign_deadline_is_shared_across_stages() {

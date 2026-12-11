@@ -37,6 +37,17 @@ pub fn run_process_with_policy(
     extra_env: &[(&str, &str)],
     policy: &ExecutionPolicy,
 ) -> anyhow::Result<()> {
+    run_process_output(root, program, args, extra_env, policy).map(drop)
+}
+
+/// As `run_process_with_policy`, handing back the retained standard output.
+pub fn run_process_output(
+    root: &Path,
+    program: &str,
+    args: &[&str],
+    extra_env: &[(&str, &str)],
+    policy: &ExecutionPolicy,
+) -> anyhow::Result<String> {
     let command_text = format_command(program, args);
     println!("--- STAGE: {command_text} ---");
 
@@ -49,7 +60,9 @@ pub fn run_process_with_policy(
         command.env(key, value);
     }
 
-    check_outcome(&command_text, &supervisor::run(command, policy)?)
+    let run = supervisor::run(command, policy)?;
+    check_outcome(&command_text, &run)?;
+    Ok(run.stdout)
 }
 
 pub fn run_process_capture_stdout(
