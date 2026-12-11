@@ -1117,3 +1117,17 @@ when it cannot be made safely it holds only `refused.json`, which names files an
 (`direct` or `inventory`), `start_unix`, `end_unix` and `sources` (`child`, `sha256`). A reader recomputes every
 field from the named children's sealed windows and rejects the whole record if any row differs. Verdict and
 qualification wording is described in `docs/RESEARCH_CHILD_FUNNEL.md`.
+
+## What a runnable latency covers
+
+A latency sample is the time from a task's wakeup (`sched_wakeup` or `sched_wakeup_new`) to its
+next switch-in. It is not all the time the task spent runnable: a task that is preempted and waits
+to run again without a new wakeup adds no sample for that wait. A low value therefore does not show
+that a task was never kept off a CPU.
+
+`p95` and `p99` are exact while every sample is stored (`percentile_scope` is `exact`). Once
+samples are truncated they are histogram bucket upper bounds (`percentile_scope` is `histogram`),
+or the observed maximum when the percentile falls in the unbounded last bucket. Counts, the
+maximum, the `over_*` thresholds and the histogram itself include every received sample (samples lost
+before userspace are reported by the drop counters), so scoring on them
+is not affected by truncation.
