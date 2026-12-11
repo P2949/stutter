@@ -21,6 +21,17 @@ fn suspend_successes() -> Option<u64> {
         .parse()
         .ok()
 }
+fn refused_authorization(stderr: &str) -> bool {
+    [
+        "Interactive authentication required",
+        "Access denied",
+        "Permission denied",
+        "Operation not permitted",
+        "not authorized",
+    ]
+    .iter()
+    .any(|refusal| stderr.contains(refusal))
+}
 fn unix_ms() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -53,6 +64,11 @@ pub(super) fn run(
             return Err(blocked(
                 "this suite suspends the machine; pass --allow-system-suspend to opt in",
             ));
+        }
+        // Without the kernel's own counter a resume cannot be attributed to a real suspend,
+        // so the machine is not suspended at all.
+        if suspend_successes().is_none() {
+            return Err(blocked("/sys/power/suspend_stats/success is unreadable"));
         }
         evidence::metadata(
             root,
@@ -153,7 +169,8 @@ fn case(
             "candidate is not physically applied before suspend"
         );
         write_json(&out.join("at-suspend.json"), &procfs::value(&at_ready))?;
-        let suspends_before = suspend_successes();
+        let suspends_before =
+            suspend_successes().context("suspend_stats became unreadable before suspend")?;
         let pre = json!({"unix_ms":unix_ms().to_string(),"suspend_stats_success":suspends_before,"controller":ready});
         write_json(&out.join("pre-suspend-receipt.json"), &pre)?;
         if let Some(seconds) = options.rtcwake_seconds {
@@ -188,7 +205,14 @@ fn case(
             // A suite that runs outside the user's login session (a delegated cgroup subtree)
             // is refused interactive authorisation; non-interactive sudo is the same fallback the
             // RTC alarm uses, never a password prompt.
-            .or_else(|_| {
+            // Only a refused request is repeated. A request that timed out, or one after which
+            // the kernel counted a suspend, may already have taken effect.
+            .or_else(|first| {
+                let refusal = fs::read_to_string(out.join("suspend.stderr")).unwrap_or_default();
+                if suspend_successes() != Some(suspends_before) || !refused_authorization(&refusal)
+                {
+                    return Err(first);
+                }
                 let mut sudo = vec!["-n".to_owned(), program.to_owned()];
                 sudo.extend(words.clone());
                 command(Path::new("sudo"), &sudo, out, "suspend-sudo", timeout)
@@ -249,13 +273,12 @@ fn case(
             "independent readback differs after resume"
         );
         write_json(&out.join("restored.json"), &procfs::value(&restored))?;
-        let suspends_after = suspend_successes();
-        if let (Some(before), Some(after)) = (suspends_before, suspends_after) {
-            ensure!(
-                after > before,
-                "kernel suspend_stats did not record a successful suspend"
-            );
-        }
+        let suspends_after =
+            suspend_successes().context("suspend_stats is unreadable after resume")?;
+        ensure!(
+            suspends_after > suspends_before,
+            "kernel suspend_stats did not record a successful suspend"
+        );
         Ok(
             json!({"status":"PASS","processes":3,"tasks":5,"pre_suspend":pre,"resume":handled,
             "kernel_suspend_stats":{"before":suspends_before,"after":suspends_after},

@@ -240,7 +240,11 @@ pub(super) fn run(root: &Path, out: &Path, binary: &Path) -> anyhow::Result<()> 
         );
         let (drm_kms, block_io) = optional_run(&binary, &out);
         stage = "loader";
-        let loader = loader_run(&binary, &out);
+        // A run that could not be set up, was refused privilege or timed out says nothing about
+        // this kernel.
+        let loader = loader_run(&binary, &out)
+            .map_err(|blocked| anyhow::anyhow!("loader run did not complete: {blocked}"))?;
+        stage = "classify";
         let (state, report) = classify(&Observed {
             sections,
             drm_kms,
@@ -252,8 +256,9 @@ pub(super) fn run(root: &Path, out: &Path, binary: &Path) -> anyhow::Result<()> 
     })();
     let status = match (&result, compatibility) {
         (Ok(_), Compatibility::ObservedIncompatible) => "FAIL",
+        (Ok(_), Compatibility::Untested) => "BLOCKED",
         (Ok(_), _) => "PASS",
-        (Err(_), _) if stage == "preflight" => "BLOCKED",
+        (Err(_), _) if matches!(stage, "preflight" | "loader") => "BLOCKED",
         (Err(_), _) => "FAIL",
     };
     let receipt = json!({"schema_version":1,"status":status,"stage":stage,"evidence_kind":"controlled_real",
@@ -297,27 +302,10 @@ fn optional_run(binary: &Path, out: &Path) -> (DrmKms, BlockIo) {
 }
 
 /// One short real record of an owned workload; success needs a valid, drop-free artifact.
-fn loader_run(binary: &Path, out: &Path) -> Result<(), String> {
-    (|| -> anyhow::Result<()> {
-        let ready = out.join("workload-ready.json");
-        let mut child = OwnedChild(
-            Command::new(std::env::current_exe()?)
-                .args(["live-workload", "--seconds", "20", "--ready"])
-                .arg(&ready)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .unprivileged()
-                .spawn()?,
-        );
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !ready.exists() {
-            ensure!(
-                child.0.try_wait()?.is_none() && Instant::now() < deadline,
-                "workload not ready"
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let (pid, ticks) = (child.0.id(), start_ticks(child.0.id())?);
+/// `Err` means the run was blocked; `Ok(Err(_))` means this kernel rejected it.
+fn loader_run(binary: &Path, out: &Path) -> Result<Result<(), String>, String> {
+    let (pid, ticks, _child) = loader_workload(out).map_err(|error| format!("{error:#}"))?;
+    let recorded = (|| -> anyhow::Result<()> {
         let recordings = out.join("recording");
         let mut record = args(&[
             "record",
@@ -341,7 +329,50 @@ fn loader_run(binary: &Path, out: &Path) -> Result<(), String> {
         serde_json::from_slice::<SessionFile>(&fs::read(recording.join("session.json"))?)?;
         Ok(())
     })()
-    .map_err(|error| format!("{error:#}"))
+    .map_err(|error| format!("{error:#}"));
+    match recorded {
+        Err(error) => {
+            let stderr = fs::read_to_string(out.join("record.stderr")).unwrap_or_default();
+            if blocked_not_rejected(&error, &stderr) {
+                Err(error)
+            } else {
+                Ok(Err(error))
+            }
+        }
+        Ok(()) => Ok(Ok(())),
+    }
+}
+
+fn loader_workload(out: &Path) -> anyhow::Result<(u32, u64, OwnedChild)> {
+    let ready = out.join("workload-ready.json");
+    let mut child = OwnedChild(
+        Command::new(std::env::current_exe()?)
+            .args(["live-workload", "--seconds", "20", "--ready"])
+            .arg(&ready)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .unprivileged()
+            .spawn()?,
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ready.exists() {
+        ensure!(
+            child.0.try_wait()?.is_none() && Instant::now() < deadline,
+            "workload not ready"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let pid = child.0.id();
+    Ok((pid, start_ticks(pid)?, child))
+}
+
+/// `EPERM` is missing privilege. The verifier rejects with `EACCES` or `EINVAL`, which stay
+/// a rejection by this kernel.
+fn blocked_not_rejected(error: &str, stderr: &str) -> bool {
+    error.contains("exceeded its deadline")
+        || error.starts_with("start record")
+        || stderr.contains("Operation not permitted")
+        || stderr.contains("EPERM")
 }
 
 #[cfg(test)]
@@ -458,6 +489,19 @@ mod tests {
         );
         // No evidence means Untested, not a guess.
         assert_eq!(state(&[], Ok(())), Compatibility::Untested);
+    }
+
+    #[test]
+    fn privilege_and_deadline_failures_are_not_kernel_rejections() {
+        assert!(blocked_not_rejected("record exceeded its deadline", ""));
+        assert!(blocked_not_rejected(
+            "record exited",
+            "bpf: Operation not permitted"
+        ));
+        assert!(!blocked_not_rejected(
+            "record exited",
+            "verifier: Permission denied"
+        ));
     }
 
     #[test]

@@ -191,6 +191,29 @@ pub(super) fn ensure_workload_alive(workload: &mut OwnedChild) -> anyhow::Result
     Ok(())
 }
 
+/// `(milliseconds, iterations)` as last published by the disposable workload.
+fn read_progress(ready: &Path) -> anyhow::Result<(u64, u64)> {
+    let path = ready.with_extension("progress");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !path.exists() {
+        ensure!(Instant::now() < deadline, "workload published no progress");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    parse_progress(&fs::read_to_string(path)?)
+}
+
+fn parse_progress(text: &str) -> anyhow::Result<(u64, u64)> {
+    let (millis, iterations) = text.split_once(' ').context("workload progress")?;
+    Ok((millis.parse()?, iterations.parse()?))
+}
+
+/// Iterations per second between two published samples.
+fn window_throughput(start: (u64, u64), end: (u64, u64)) -> anyhow::Result<f64> {
+    let millis = end.0.saturating_sub(start.0);
+    ensure!(millis > 0, "the measured window holds no workload progress");
+    Ok(end.1.saturating_sub(start.1) as f64 * 1_000.0 / millis as f64)
+}
+
 /// The workload one profiler configuration is measured against.
 #[derive(Clone, Copy)]
 pub(super) enum Workload<'a> {
@@ -243,7 +266,16 @@ pub(super) fn run_one(
     let (pid, ticks) = (child.0.id(), start_ticks(child.0.id())?);
     let mut last = None;
     let recordings = dir.join("recording");
+    let window_start = match workload {
+        Workload::Disposable { .. } => Some(read_progress(&ready)?),
+        Workload::External(_) => None,
+    };
     let started = Instant::now();
+    if flags.is_none() && window_start.is_some() {
+        // The profiler-disabled baseline is measured over a window of the same length.
+        std::thread::sleep(Duration::from_secs(seconds));
+        ensure_workload_alive(&mut child)?;
+    }
     if let Some(flags) = flags {
         let mut record = args(&[
             "record",
@@ -285,6 +317,10 @@ pub(super) fn run_one(
         ensure_workload_alive(&mut child)?;
     }
     let wall = started.elapsed().as_secs_f64();
+    let window_end = match window_start {
+        Some(start) => Some(window_throughput(start, read_progress(&ready)?)?),
+        None => None,
+    };
     let throughput = match workload {
         Workload::Disposable { .. } => {
             let limit = Instant::now() + Duration::from_secs(workload_seconds + 10);
@@ -292,11 +328,7 @@ pub(super) fn run_one(
                 ensure!(Instant::now() < limit, "workload did not finish");
                 std::thread::sleep(Duration::from_millis(50));
             }
-            let counts: Value = serde_json::from_slice(&fs::read(ready.with_extension("counts"))?)?;
-            counts["busy_iterations"]
-                .as_u64()
-                .context("busy iterations")? as f64
-                / workload_seconds as f64
+            window_end.context("measured window")?
         }
         // Fixed work: throughput is work units over the whole run's elapsed time.
         Workload::External(external) => {
@@ -470,11 +502,18 @@ pub(super) fn run(
                 );
                 continue;
             }
-            cases.push(json!({"name":id,"status":"PASS"}));
+            // A set that lost a round is not comparable with the complete baselines.
+            let status = if refs.len() == rounds as usize {
+                cases.push(json!({"name":id,"status":"PASS"}));
+                "PASS"
+            } else {
+                "DEGRADED"
+            };
             let throughput = series(&refs, |s| Some(s.throughput));
             let median = throughput["median"].as_f64().unwrap_or(0.0);
             let overhead = throughput_overhead_percent(disabled.median, median);
-            configs.push(json!({"id":id,"label":label,"status":"PASS","runs":refs.len(),
+            configs.push(json!({"id":id,"label":label,"status":status,"runs":refs.len(),
+                "reason":degraded.get(id),
                 "workload_throughput_iterations_per_s":throughput,"throughput_overhead_percent_vs_disabled":overhead,
                 "profiler_cpu_percent":series(&refs, |s| s.profiler_cpu_percent),
                 "profiler_rss_kib":series(&refs, |s| s.profiler_rss_kib),
@@ -552,6 +591,15 @@ mod tests {
         assert_eq!(throughput_overhead_percent(100.0, 97.5), Some(2.5));
         assert_eq!(throughput_overhead_percent(0.0, 1.0), None);
         assert!((cpu_percent(250, 10.0, 100.0) - 25.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn throughput_covers_only_the_measured_window() {
+        let start = parse_progress("1000 500").unwrap();
+        let end = parse_progress("3000 4500").unwrap();
+        assert_eq!(window_throughput(start, end).unwrap(), 2_000.0);
+        assert!(window_throughput(start, start).is_err());
+        assert!(parse_progress("1000").is_err());
     }
 
     #[test]

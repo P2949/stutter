@@ -91,8 +91,8 @@ fn bail_unavailable(name: &str, reason: &str) -> anyhow::Result<()> {
     anyhow::bail!("{name}: direct runnable-latency signal unavailable: {reason}")
 }
 
-/// The degraded scenario must be directionally worse on the same objective metric.
-/// Thresholds stay provisional: only the direction is asserted here.
+/// The degraded scenario must be materially worse on the same objective metric. The
+/// thresholds stay provisional and only separate pressure from noise.
 pub(super) fn compare(baseline: &Value, degraded: &Value) -> anyhow::Result<Value> {
     let (b, d) = (
         baseline["runnable_p99_ns"]
@@ -103,8 +103,9 @@ pub(super) fn compare(baseline: &Value, degraded: &Value) -> anyhow::Result<Valu
             .context("degraded p99")?,
     );
     ensure!(
-        d > b,
-        "degraded runnable p99 {d} ns is not worse than baseline {b} ns"
+        d.saturating_mul(2) >= b.saturating_mul(3)
+            && d.saturating_sub(b) >= MINIMUM_DEGRADED_P99_INCREASE_NS,
+        "degraded runnable p99 {d} ns is not materially worse than baseline {b} ns"
     );
     Ok(
         json!({"baseline_p99_ns":b,"degraded_p99_ns":d,"p99_ratio":d as f64 / b as f64,
@@ -192,6 +193,41 @@ pub(super) fn spawn_contenders(
     Ok(children)
 }
 
+/// A degraded scenario counts as pressure only if the tail grows by half and by 100 µs.
+const MINIMUM_DEGRADED_P99_INCREASE_NS: u64 = 100_000;
+
+/// CPU ticks of a live contender; an exited or unreadable one is no pressure at all.
+fn contender_ticks(contender: &mut OwnedChild) -> anyhow::Result<u64> {
+    ensure!(
+        contender.0.try_wait()?.is_none(),
+        "contender exited during the scenario"
+    );
+    let stat = fs::read_to_string(format!("/proc/{}/stat", contender.0.id()))?;
+    let (_, fields) = stat.rsplit_once(')').context("contender stat")?;
+    let mut fields = fields.split_whitespace().skip(11);
+    let mut tick =
+        || -> anyhow::Result<u64> { Ok(fields.next().context("contender CPU time")?.parse()?) };
+    Ok(tick()? + tick()?)
+}
+
+fn wait_for_contenders(
+    dir: &Path,
+    contenders: &mut [OwnedChild],
+    contention: Contention,
+) -> anyhow::Result<Vec<u64>> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    if let Contention::Hogs(count) = contention {
+        for index in 0..count {
+            let ready = dir.join(format!("contender-{index}.json"));
+            while !ready.exists() {
+                ensure!(Instant::now() < deadline, "contender {index} is not ready");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+    contenders.iter_mut().map(contender_ticks).collect()
+}
+
 pub(super) fn run_scenario(
     binary: &Path,
     game: &Path,
@@ -203,7 +239,7 @@ pub(super) fn run_scenario(
 ) -> anyhow::Result<(Scenario, Value)> {
     let dir = out.join(name);
     fs::create_dir(&dir)?;
-    let hogs = spawn_contenders(cpu, seconds, &dir, contention)?;
+    let mut hogs = spawn_contenders(cpu, seconds, &dir, contention)?;
     let ready = dir.join("workload-ready.json");
     let mut child = OwnedChild(
         Command::new("taskset")
@@ -235,6 +271,8 @@ pub(super) fn run_scenario(
     }
     let pid = child.0.id();
     let ticks = start_ticks(pid)?;
+    let ticks_before = wait_for_contenders(&dir, &mut hogs, contention)
+        .with_context(|| format!("{name}: contention was not established"))?;
     let recordings = dir.join("recording");
     let mut record_args = args(&[
         "record",
@@ -263,6 +301,16 @@ pub(super) fn run_scenario(
         child.0.try_wait()?.is_none() && start_ticks(pid)? == ticks,
         "{name}: target identity did not survive recording"
     );
+    for (contender, before) in hogs.iter_mut().zip(ticks_before) {
+        let used = contender_ticks(contender)
+            .with_context(|| format!("{name}: contention did not last the recording"))?
+            .saturating_sub(before);
+        // At least 1% of one CPU (USER_HZ is 100) for the length of the recording.
+        ensure!(
+            used >= seconds,
+            "{name}: a contender used {used} CPU ticks in {seconds} s"
+        );
+    }
     drop(child);
     drop(hogs);
     let recording = evidence::recording_dir(&recordings)?;
@@ -480,6 +528,10 @@ mod tests {
         assert_eq!(comparison["directionally_worse"], true);
         assert!(compare(&high, &low).is_err());
         assert!(compare(&low, &low).is_err());
+        // One tiny delta is noise, not pressure.
+        let (_, barely) =
+            measurements(&scenario("barely", 5_000, 530_000, TaskClass::Game)).unwrap();
+        assert!(compare(&low, &barely).is_err());
         assert!(high["runnable_over_5ms"].as_u64().unwrap() > 0);
     }
 }
