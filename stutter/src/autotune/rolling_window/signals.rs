@@ -1,4 +1,7 @@
-use std::collections::BTreeSet;
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use super::{
     RollingWindow,
@@ -53,6 +56,24 @@ pub(crate) fn compute_objective_signals(
         .count() as u64;
     let irq_worst_overlap_ns = irq_worst_event.map(|event| event.duration_ns).unwrap_or(0);
     let has_irq_events = !window.irq_events().is_empty();
+
+    // The interrupt to move is the one that cost the most over the window, not the one with the
+    // single longest handler run.
+    let irq_hot = costliest(
+        window
+            .irq_events()
+            .iter()
+            .map(|event| (event.irq, event.duration_ns)),
+    );
+    let irq_hot_cpu = irq_hot.and_then(|irq| {
+        costliest(
+            window
+                .irq_events()
+                .iter()
+                .filter(|event| event.irq == irq)
+                .map(|event| (event.cpu, event.duration_ns)),
+        )
+    });
 
     let thermal_samples = window
         .gpu_samples()
@@ -219,8 +240,8 @@ pub(crate) fn compute_objective_signals(
         block_io_overlap_trust,
         irq_overlap_count: has_irq_events.then_some(irq_overlap_count),
         irq_worst_overlap_ns: has_irq_events.then_some(irq_worst_overlap_ns),
-        irq_hot_irq: irq_worst_event.map(|event| event.irq),
-        irq_hot_cpu: irq_worst_event.map(|event| event.cpu),
+        irq_hot_irq: irq_hot,
+        irq_hot_cpu,
         irq_overlap_basis,
         irq_overlap_trust,
         thermal_degraded,
@@ -300,4 +321,18 @@ fn source_quality_for_block_io_basis(basis: Option<&str>) -> ObjectiveSignalQual
         Some(_) => ObjectiveSignalQuality::Approximate,
         None => ObjectiveSignalQuality::Missing,
     }
+}
+
+/// The key whose durations add up to the most, the lowest one on a tie; none without any time.
+fn costliest(events: impl Iterator<Item = (u32, u64)>) -> Option<u32> {
+    let mut totals = BTreeMap::<u32, u64>::new();
+    for (key, duration_ns) in events {
+        let total = totals.entry(key).or_default();
+        *total = total.saturating_add(duration_ns);
+    }
+    totals
+        .into_iter()
+        .filter(|(_, total)| *total > 0)
+        .max_by_key(|(key, total)| (*total, Reverse(*key)))
+        .map(|(key, _)| key)
 }

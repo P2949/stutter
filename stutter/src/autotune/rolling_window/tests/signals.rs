@@ -229,3 +229,23 @@ fn swap_traffic_repeated_on_each_task_record_is_counted_once() {
 
     assert_eq!(window.objective_signals().swap_activity_events, Some(7));
 }
+
+#[test]
+fn the_hot_interrupt_is_the_costliest_over_the_window() {
+    let mut window = RollingWindow::new(Duration::from_secs(30));
+    window.push_interval(interval(1_000, 10));
+    // One long run of interrupt 44, against many shorter runs of interrupt 45.
+    window.push_irq_event(irq_event(1_100, 3_000_000));
+    for at in 0..4 {
+        let mut event = irq_event(1_200 + at, 1_000_000);
+        event.irq = 45;
+        event.cpu = 5;
+        window.push_irq_event(event);
+    }
+
+    let signals = window.objective_signals();
+
+    assert_eq!(signals.irq_hot_irq, Some(45));
+    assert_eq!(signals.irq_hot_cpu, Some(5));
+    assert_eq!(signals.irq_worst_overlap_ns, Some(3_000_000));
+}
