@@ -326,6 +326,13 @@ impl AutotuneRuntime {
 
     /// Ends the current source and its attestation (a later source is a new generation when discovered).
     pub(super) fn retire_frame_source(&mut self) {
+        // Rows withheld or unplaced before this retirement have no later frame to be counted on: they are sealed into the attempt's
+        // record now, never dropped with the counter or reset by the next discovery.
+        seal_withheld_frames(
+            std::mem::take(&mut self.frame_withheld),
+            self.research_resident.as_ref(),
+            self.managed_source.as_ref(),
+        );
         self.managed_source = None;
         self.frame_source = None;
         self.frame_clock = crate::telemetry::frame_clock::FrameClock::default();

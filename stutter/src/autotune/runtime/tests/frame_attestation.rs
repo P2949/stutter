@@ -451,3 +451,35 @@ fn managed_frames_reach_the_receipt_once_and_withheld_ones_are_reported_lost() {
     telemetry.end_attempt();
     assert_eq!(telemetry.take_receipts()[0].frames, placed);
 }
+
+/// Frame rows withheld before a source is retired (a focus change before its next poll) are sealed into the attempt's record
+/// as a loss, not dropped with the counter.
+#[test]
+fn retiring_a_source_seals_the_rows_it_withheld_into_the_attempt_record() {
+    use crate::autotune::research::{
+        action_child::ChildTarget,
+        resident_observer::{ResidentObserver, SharedResident, guard_events::GuardEvent},
+    };
+    let (mut runtime, pid, ticks) = runtime_with_source();
+    let resident: SharedResident =
+        std::sync::Arc::new(std::sync::Mutex::new(ResidentObserver::default()));
+    runtime.set_research_resident(Some(resident.clone()));
+    let target = ChildTarget {
+        pid: pid.into(),
+        start_ticks: ticks,
+        uid: crate::syscall::geteuid(),
+    };
+    resident.lock().unwrap().arm(target, Some(0), 100);
+    runtime.frame_withheld = 3;
+    runtime.retire_frame_source();
+    assert_eq!(runtime.frame_withheld, 0);
+    let windows = resident.lock().unwrap().freeze(200);
+    assert!(
+        windows[0]
+            .guard_events
+            .iter()
+            .any(|event| matches!(event, GuardEvent::FrameLoss { lost: 3, .. })),
+        "{:?}",
+        windows[0].guard_events
+    );
+}
