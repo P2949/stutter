@@ -1,6 +1,9 @@
 #[tokio::main]
-async fn main() -> Result<(), stutter::StutterError> {
+async fn main() -> std::process::ExitCode {
     env_logger::init();
 
-    stutter::run_cli().await
+    match stutter::run_cli().await {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => std::process::ExitCode::from(stutter::report_cli_error(&error)),
+    }
 }

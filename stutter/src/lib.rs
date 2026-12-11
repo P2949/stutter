@@ -109,6 +109,23 @@ where
     run_parsed_cli(cli::parse_app_command_from(args)).await
 }
 
+/// Print a failed command's error for a person and give its exit status: 2 for a usage error,
+/// as the argument parser's own convention has it, 1 for anything that failed while running.
+pub fn report_cli_error(error: &StutterError) -> u8 {
+    match error {
+        StutterError::Command(error) => {
+            if let Some(usage) = error.downcast_ref::<clap::Error>() {
+                // A closed stderr leaves nowhere to report to; the status still says it.
+                let _ = usage.print();
+                return 2;
+            }
+            eprintln!("Error: {error:#}");
+        }
+        other => eprintln!("Error: {other}"),
+    }
+    1
+}
+
 async fn run_parsed_cli(command: anyhow::Result<commands::AppCommand>) -> Result<(), StutterError> {
     let command = match command {
         Ok(command) => command,
@@ -170,3 +187,18 @@ mod test_support;
 #[cfg(test)]
 mod validation_corpus_tests;
 pub(crate) mod workload_progress;
+
+#[cfg(test)]
+mod cli_exit_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_usage_error_exits_two_and_a_failed_command_one() {
+        let usage = run_cli_from(["stutter", "research", "execute"])
+            .await
+            .unwrap_err();
+        assert_eq!(report_cli_error(&usage), 2);
+        let failed = StutterError::Command(anyhow::anyhow!("it failed"));
+        assert_eq!(report_cli_error(&failed), 1);
+    }
+}
