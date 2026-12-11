@@ -326,3 +326,21 @@ fn an_unlisted_file_a_numeric_secret_or_a_climbing_path_is_not_copied() {
     let value: serde_json::Value = serde_json::from_slice(&copy).unwrap();
     assert_eq!(value["arms"][0]["api_secret"], "<SECRET>");
 }
+
+#[test]
+fn account_numbers_and_bearer_values_are_replaced_and_counts_are_kept() {
+    let mut value = json!({
+        "AccountID": 12345678, "steam_id": "12345678", "web_token": "abc", "auth_ticket": "def",
+        "tokens": 0, "launch": "+accountid 12345678", "vdf": "\"AccountID\"\t\"12345678\""
+    });
+    redact_value(&mut value, &local());
+    for key in ["AccountID", "steam_id"] {
+        assert_eq!(value[key], "<STEAMACCOUNT>", "{key}");
+    }
+    assert_eq!(value["web_token"], "<SECRET>");
+    assert_eq!(value["auth_ticket"], "<SECRET>");
+    assert_eq!(value["tokens"], 0);
+    assert!(!value.to_string().contains("12345678"));
+    assert!(findings("accountid=12345678", &local()).contains("Steam account number"));
+    assert!(!findings(&value.to_string(), &local()).contains("Steam account number"));
+}

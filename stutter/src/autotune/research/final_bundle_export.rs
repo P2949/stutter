@@ -25,6 +25,10 @@ const SECRET_KEYS: [&str; 5] = [
     "credential",
     "rollback_token",
 ];
+/// Key names whose text is a bearer value; numbers under them are counts and are kept.
+const SECRET_TEXT_KEYS: [&str; 2] = ["token", "ticket"];
+/// Key names that hold a Steam account number, as text or as a number.
+const ACCOUNT_KEYS: [&str; 4] = ["accountid", "account_id", "steamid", "steam_id"];
 const REPLACED_KEYS: [(&str, &str); 5] = [
     ("boot_id", "<BOOT>"),
     ("session_id", "<SESSION>"),
@@ -177,6 +181,15 @@ pub(super) fn redact_value(value: &mut Value, local: &Local) {
                         *item = Value::Object(projection);
                         continue;
                     }
+                }
+                if (item.is_number() || item.is_string()) && ACCOUNT_KEYS.contains(&lower.as_str())
+                {
+                    *item = "<STEAMACCOUNT>".into();
+                    continue;
+                }
+                if item.is_string() && SECRET_TEXT_KEYS.iter().any(|name| lower.contains(name)) {
+                    *item = "<SECRET>".into();
+                    continue;
                 }
                 if item.is_number() && NUMERIC_IDENTIFIERS.iter().any(|name| lower == *name) {
                     *item = "<ID>".into();

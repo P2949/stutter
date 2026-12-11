@@ -38,16 +38,26 @@ pub(super) fn account_name(passwd: &str, uid: u32) -> Option<&str> {
     })
 }
 
-/// A 32-bit Steam account number, which names the account's `userdata` directory.
+/// A 32-bit Steam account number: it names the account's `userdata` directory, and follows
+/// `accountid` in launch arguments and key-value files.
 pub(super) fn steam_account_dirs(text: &str) -> Vec<(usize, usize)> {
-    const PREFIX: &str = "userdata/";
-    text.match_indices(PREFIX)
-        .filter_map(|(at, _)| {
-            let start = at + PREFIX.len();
+    let lower = text.to_ascii_lowercase();
+    let mut found = Vec::new();
+    for (prefix, separators) in [("userdata/", ""), ("accountid", "=: \t\"'")] {
+        for (at, _) in lower.match_indices(prefix) {
+            let mut start = at + prefix.len();
+            start += text[start..]
+                .bytes()
+                .take_while(|byte| separators.as_bytes().contains(byte))
+                .count();
             let digits = text[start..].bytes().take_while(u8::is_ascii_digit).count();
-            (digits > 0).then_some((start, start + digits))
-        })
-        .collect()
+            if digits > 0 {
+                found.push((start, start + digits));
+            }
+        }
+    }
+    found.sort_unstable();
+    found
 }
 
 /// Dots, dashes and underscores end a word: `account.service`, `host-name_account`.
