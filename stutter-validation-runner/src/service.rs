@@ -163,32 +163,53 @@ pub fn execute(auth: &Authorization, action: BoundedServiceAction) -> Result<Val
                 }
             }
             let binary = pin_authorized_binaries(auth)?;
-            let output = Command::new(&binary)
-                .args([
-                    "service",
-                    "install",
-                    "--mode",
-                    "system-bounded-autotune",
-                    "--controller-user",
-                    &user,
-                    "--unit-dir",
-                    "/run/systemd/system",
-                    "--config-dir",
-                    "/run/stutter-bounded-service-validation",
-                    "--binary",
-                ])
-                .arg(&binary)
-                .env("PATH", ROOT_PATH)
-                .output()
-                .map_err(|error| failure(error.to_string()))?;
-            if !output.status.success() {
-                return Err(failure(format!(
-                    "pinned service install failed: {}",
-                    String::from_utf8_lossy(&output.stderr)
-                )));
+            // Nothing above existed, so anything a failed install leaves is ours to remove;
+            // without the receipt it could never be uninstalled.
+            let installed = (|| -> Result<(), Denial> {
+                let output = Command::new(&binary)
+                    .args([
+                        "service",
+                        "install",
+                        "--mode",
+                        "system-bounded-autotune",
+                        "--controller-user",
+                        &user,
+                        "--unit-dir",
+                        "/run/systemd/system",
+                        "--config-dir",
+                        "/run/stutter-bounded-service-validation",
+                        "--binary",
+                    ])
+                    .arg(&binary)
+                    .env("PATH", ROOT_PATH)
+                    .output()
+                    .map_err(|error| failure(error.to_string()))?;
+                if !output.status.success() {
+                    return Err(failure(format!(
+                        "pinned service install failed: {}",
+                        String::from_utf8_lossy(&output.stderr)
+                    )));
+                }
+                systemctl(&["daemon-reload"])?;
+                ownership::record(auth, &user)
+            })();
+            if let Err(error) = installed {
+                for path in ownership::paths(&user) {
+                    match fs::remove_file(&path) {
+                        Ok(()) => {}
+                        Err(missing) if missing.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(left) => {
+                            return Err(failure(format!(
+                                "install failed and {} could not be removed: {left}: {}",
+                                path.display(),
+                                error.1
+                            )));
+                        }
+                    }
+                }
+                systemctl(&["daemon-reload"])?;
+                return Err(error);
             }
-            systemctl(&["daemon-reload"])?;
-            ownership::record(auth, &user)?;
         }
         BoundedServiceAction::UninstallPinned => {
             systemctl(&["stop", &controller, &worker])?;

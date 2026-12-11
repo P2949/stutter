@@ -117,6 +117,20 @@ fn a_runner_changed_after_planning_is_refused_before_any_install_write() {
 }
 
 #[test]
+fn a_campaign_waiting_to_resume_is_not_replaced() {
+    let f = fixture(|_| {});
+    let plan = plan(&f, me()).unwrap();
+    execute(&plan, false).unwrap();
+    fs::write(
+        plan.current_link.join("boot-state.json"),
+        br#"{"schema_version":1,"campaign_id":"waiting","reboots_used":1,"cancelled":false,"resume_pending":true,"pending_boot_entry":null,"updated_unix_ms":0}"#,
+    )
+    .unwrap();
+    let error = execute(&plan, false).unwrap_err();
+    assert!(error.contains("pending reboot or resume"), "{error}");
+}
+
+#[test]
 fn execution_uses_the_compiled_unit_bytes_even_if_the_checkout_changes_after_planning() {
     let f = fixture(|_| {});
     let plan = plan(&f, me()).unwrap();

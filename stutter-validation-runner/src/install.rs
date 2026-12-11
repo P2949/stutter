@@ -346,6 +346,7 @@ pub fn execute(plan: &InstallPlan, activate: bool) -> Result<(), String> {
     if plan.units.len() != plan.unit_contents.len() {
         return Err("the planned unit list is incomplete".to_owned());
     }
+    refuse_pending_resume(&plan.current_link)?;
     let owner = (crate::sys::effective_uid() == 0).then_some((0, 0));
     let mut destinations: Vec<&Path> = vec![&plan.runner_destination];
     destinations.extend(
@@ -440,6 +441,25 @@ pub fn apply_boot_discovery(
     authorization.original_boot_entry = original;
     authorization.allowed_boot_entries = allowed;
     authorization.validate_shape()
+}
+
+/// A campaign that is about to resume after a reboot is not replaced underneath itself.
+fn refuse_pending_resume(current_link: &Path) -> Result<(), String> {
+    let path = current_link.join("boot-state.json");
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    };
+    let state: crate::state::RunnerState =
+        serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    if state.resume_pending || state.pending_boot_entry.is_some() {
+        return Err(format!(
+            "campaign {} has a pending reboot or resume; finish or cancel it first",
+            state.campaign_id
+        ));
+    }
+    Ok(())
 }
 
 /// Points `link` at `target` atomically and durably.

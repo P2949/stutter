@@ -2,6 +2,10 @@
 use super::*;
 use crate::{model::ServiceOperations, process::verify_target};
 
+fn stopped(active_state: &str) -> bool {
+    matches!(active_state.trim(), "inactive" | "failed")
+}
+
 pub(super) fn config_path(user: &str) -> PathBuf {
     Path::new("/run/stutter-bounded-service-validation")
         .join(format!("autotune-bounded-{user}.toml"))
@@ -38,8 +42,9 @@ pub(super) fn prepare(
     // Configuration changes happen only while both real service actors are stopped.
     for component in [ServiceComponent::Controller, ServiceComponent::Worker] {
         let unit = unit_name(user, component)?;
-        let pid = systemctl(&["show", "--property=MainPID", "--value", &unit])?;
-        if pid.trim() != "0" {
+        // A unit between restarts has no main process but is about to start one.
+        let state = systemctl(&["show", "--property=ActiveState", "--value", &unit])?;
+        if !stopped(&state) {
             return Err(failure(
                 "stop bounded service actors before fixture configuration",
             ));
@@ -158,4 +163,17 @@ fn verify_fixture(auth: &Authorization, pid: u32, ticks: u64) -> Result<FixtureP
     };
     proof.revalidate(auth)?;
     Ok(proof)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stopped;
+
+    #[test]
+    fn only_a_unit_at_rest_is_stopped() {
+        assert!(stopped("inactive\n") && stopped("failed"));
+        for state in ["activating", "active", "deactivating", "reloading", ""] {
+            assert!(!stopped(state), "{state}");
+        }
+    }
 }

@@ -57,9 +57,9 @@ fn unit_info(unit: &str) -> serde_json::Value {
         .and_then(|pid| pid.parse().ok())
         .filter(|pid| *pid != 0);
     let exe = pid.and_then(|pid| fs::read_link(format!("/proc/{pid}/exe")).ok());
-    let digest = exe
-        .as_ref()
-        .and_then(|path| fs::read(path).ok())
+    // The link itself opens the running image even after its path was replaced or removed.
+    let digest = pid
+        .and_then(|pid| fs::read(format!("/proc/{pid}/exe")).ok())
         .map(|bytes| sha256_hex(&bytes));
     let configured = field("ExecStart")
         .and_then(|text| {
