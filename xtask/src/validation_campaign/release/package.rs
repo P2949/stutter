@@ -21,18 +21,43 @@ pub const RC_LIVE_TASKS: [&str; 4] = [
     "rc-recovery",
 ];
 
-/// The newest `stutter-*/out/stutter` under the release build directory, the same object the
-/// release workflow locates.
-pub fn find_ebpf_object(release_build: &Path) -> Option<PathBuf> {
-    fs::read_dir(release_build)
-        .ok()?
-        .filter_map(Result::ok)
-        .filter(|e| e.file_name().to_string_lossy().starts_with("stutter-"))
-        .map(|e| e.path().join("out/stutter"))
-        .filter(|p| p.is_file())
-        .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
-        .max_by_key(|(modified, _)| *modified)
-        .map(|(_, path)| path)
+/// The arguments of the release build, whose messages name the build it made.
+pub const RELEASE_BUILD: &[&str] = &[
+    "build",
+    "-p",
+    "stutter",
+    "--release",
+    "--message-format=json-render-diagnostics",
+];
+
+/// The eBPF object of the stutter build cargo just reported: `stutter` in its build script's
+/// `OUT_DIR`. Other build directories left on disk are never considered, and two reported ones
+/// are ambiguous.
+pub fn built_ebpf_object(cargo_messages: &str) -> Option<PathBuf> {
+    let mut found: Vec<PathBuf> = cargo_messages
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|message| {
+            message["reason"] == "build-script-executed"
+                && message["package_id"]
+                    .as_str()
+                    .is_some_and(is_stutter_package)
+        })
+        .filter_map(|message| Some(Path::new(message["out_dir"].as_str()?).join("stutter")))
+        .collect();
+    found.sort();
+    found.dedup();
+    match found.as_slice() {
+        [object] if object.is_file() => Some(object.clone()),
+        _ => None,
+    }
+}
+
+/// `...#stutter@1.0.0`, or `.../stutter#1.0.0` where the directory carries the name.
+fn is_stutter_package(id: &str) -> bool {
+    id.split_once('#').is_some_and(|(path, version)| {
+        version.starts_with("stutter@") || !version.contains('@') && path.ends_with("/stutter")
+    })
 }
 
 /// Bundle directories are named `<suite>-<short commit>-<timestamp>`; an earlier candidate's
@@ -70,9 +95,7 @@ pub struct ReleasePackageRunner {
 impl TaskRunner for ReleasePackageRunner {
     fn run(&self, context: &RunContext<'_>, _spec: &TaskSpec, _attempt: u32) -> RunnerOutcome {
         let repo = context.repository;
-        let build = self
-            .shell
-            .run("cargo", &["build", "-p", "stutter", "--release"], repo);
+        let build = self.shell.run("cargo", RELEASE_BUILD, repo);
         if !build.ok() {
             return failed(
                 FailureClass::SoftwareDefect,
@@ -80,7 +103,7 @@ impl TaskRunner for ReleasePackageRunner {
                 "the release build failed",
             );
         }
-        let Some(object) = find_ebpf_object(&repo.join("target/release/build")) else {
+        let Some(object) = built_ebpf_object(&build.stdout) else {
             return failed(
                 FailureClass::SoftwareDefect,
                 "ebpf-object",

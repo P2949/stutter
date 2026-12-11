@@ -208,7 +208,12 @@ impl Shell for Machine {
         }
         if program == "cargo" {
             if args.contains(&"--release") {
-                return done(0, "", "");
+                let built = json!({
+                    "reason": "build-script-executed",
+                    "package_id": "path+file:///src/stutter#0.2.0",
+                    "out_dir": world.repo.join("target/release/build/stutter-abc/out"),
+                });
+                return done(0, &built.to_string(), "");
             }
             let head = world.head.borrow().clone();
             for name in ["stutter", "xtask"] {

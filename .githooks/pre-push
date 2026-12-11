@@ -4,7 +4,28 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 # Git exports the repository it is operating on; nothing the gate runs may inherit it (fixtures make their own).
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX
-if [ -n "${IN_NIX_SHELL:-}" ]; then
-  exec cargo run -q -p xtask -- ci
+
+# The gate tests the working tree, so what is pushed must be exactly what is checked out there.
+head=$(git rev-parse HEAD)
+if [ -n "$(git status --porcelain)" ]; then
+  echo "pre-push: the working tree has uncommitted or untracked files; the gate would not test what is pushed" >&2
+  exit 1
 fi
-exec nix develop --command cargo run -q -p xtask -- ci
+# Git names each pushed ref on stdin; a deletion has an all-zero object name.
+while read -r local_ref local_sha _ _; do
+  case $local_sha in
+  *[!0]*) ;;
+  *) continue ;;
+  esac
+  if [ "$(git rev-parse "$local_sha^{commit}")" != "$head" ]; then
+    echo "pre-push: $local_ref is not the checked-out commit; check it out to push it" >&2
+    exit 1
+  fi
+done
+
+if [ -n "${IN_NIX_SHELL:-}" ]; then
+  cargo run -q -p xtask -- ci </dev/null
+else
+  nix develop --command cargo run -q -p xtask -- ci </dev/null
+fi
+echo "pre-push: ci passed for $head"

@@ -8,7 +8,7 @@ use crate::validation_campaign::{
     release::{
         freeze::FreezeRcRunner,
         offline::RcOfflineRunner,
-        package::{find_ebpf_object, is_candidate_bundle, observation_recording},
+        package::{built_ebpf_object, is_candidate_bundle, observation_recording},
         tag::{acceptance_receipt_problem, create_tag},
     },
     repository::{Binaries, reports_revision},
@@ -412,18 +412,31 @@ fn offline_acceptance_needs_a_pass_receipt_for_the_exact_candidate_and_asks_no_h
 }
 
 #[test]
-fn the_ebpf_object_is_the_newest_build_output_and_the_recording_is_found_by_its_session() {
+fn the_ebpf_object_is_the_one_cargo_reported_and_the_recording_is_found_by_its_session() {
     let scratch = Scratch::new("package-find");
     let build = scratch.path().join("build");
     for name in ["stutter-aaa", "other-bbb"] {
         fs::create_dir_all(build.join(name).join("out")).unwrap();
         fs::write(build.join(name).join("out/stutter"), b"\x7fELF").unwrap();
     }
+    let message = |package: &str, dir: &str| {
+        serde_json::json!({
+            "reason": "build-script-executed",
+            "package_id": package,
+            "out_dir": build.join(dir).join("out"),
+        })
+        .to_string()
+    };
+    let ours = message("path+file:///src/stutter#0.2.0", "stutter-aaa");
+    let other = message("registry+x#other@1.0.0", "other-bbb");
     assert_eq!(
-        find_ebpf_object(&build),
+        built_ebpf_object(&format!("{other}\n{ours}\n")),
         Some(build.join("stutter-aaa/out/stutter"))
     );
-    assert_eq!(find_ebpf_object(&scratch.path().join("absent")), None);
+    // A stale directory beside it is not looked for, and two reports are ambiguous.
+    assert_eq!(built_ebpf_object(&other), None);
+    let second = message("path+file:///src/x#stutter@0.2.0", "other-bbb");
+    assert_eq!(built_ebpf_object(&format!("{ours}\n{second}\n")), None);
     let recording = scratch
         .path()
         .join("attempts/rc-live-observation/0001/raw/observe/run");

@@ -3,17 +3,14 @@
 //! Verification is repository-owned and runs on the workstation: this module is the single place
 //! that lists what must pass. Hosted CI, GitHub runners and check-runs play no part in it (see
 //! `local_ci_policy` and docs/LOCAL_VERIFICATION.md).
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::{fs, path::Path, process::Command};
 
-use anyhow::{Context, bail, ensure};
+use anyhow::{Context, ensure};
 
 use crate::{
-    process::{run_process, rustup_toolchain},
+    process::{run_process, run_process_capture_stdout, rustup_toolchain},
     release_output::{Destination, Staging},
+    validation_campaign::release::package::{RELEASE_BUILD, built_ebpf_object},
     workflow::CommandSpec,
 };
 
@@ -425,21 +422,6 @@ fn stutter_version(root: &Path) -> anyhow::Result<String> {
         .context("the stutter package has no version")
 }
 
-fn find_ebpf_object(root: &Path) -> anyhow::Result<PathBuf> {
-    let builds = root.join("target/release/build");
-    for entry in fs::read_dir(&builds).with_context(|| format!("read {}", builds.display()))? {
-        let entry = entry?;
-        let name = entry.file_name();
-        if name.to_string_lossy().starts_with("stutter-") {
-            let candidate = entry.path().join("out/stutter");
-            if candidate.is_file() {
-                return Ok(candidate);
-            }
-        }
-    }
-    bail!("the eBPF object is not in the release build output; refusing to release")
-}
-
 /// Build, package and verify the release locally (the release workflow's whole job).
 ///
 /// The package is built and verified in a staging directory beside the destination and installed
@@ -451,7 +433,7 @@ pub fn release_check(
 ) -> anyhow::Result<()> {
     let destination = Destination::resolve(root, out);
     destination.preflight()?;
-    run_process(root, "cargo", &["build", "-p", "stutter", "--release"])?;
+    let messages = run_process_capture_stdout(root, "cargo", RELEASE_BUILD)?;
     if let Some(tag) = expected_tag {
         let version = stutter_version(root)?;
         ensure!(
@@ -459,7 +441,8 @@ pub fn release_check(
             "tag {tag} does not match crate version v{version}"
         );
     }
-    let object = find_ebpf_object(root)?;
+    let object = built_ebpf_object(&messages)
+        .context("cargo reported no single eBPF object for this build; refusing to release")?;
     let staging = Staging::create(&destination)?;
     let staging_text = staging.path().to_string_lossy().into_owned();
     let object_text = object.to_string_lossy().into_owned();
