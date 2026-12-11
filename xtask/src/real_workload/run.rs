@@ -248,17 +248,32 @@ pub fn run(
             "{} holds a different manifest: a changed manifest is a different study",
             out.display()
         ),
-        Err(_) => fs::write(&frozen, serde_json::to_string_pretty(&manifest)?)?,
+        // Only an absent manifest may be frozen: an unreadable one is never overwritten.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            publish(&frozen, &serde_json::to_string_pretty(&manifest)?)?;
+        }
+        Err(error) => return Err(error).context("read the frozen manifest"),
     }
     let mut executions = Vec::new();
     for slot in 0..manifest.max_pairs * 2 {
         let result_path = out.join(format!("slot-{slot:03}.json"));
-        if let Ok(text) = fs::read_to_string(&result_path) {
-            executions.push(serde_json::from_str::<Execution>(&text)?);
-            continue;
+        match fs::read_to_string(&result_path) {
+            Ok(text) => {
+                executions.push(serde_json::from_str::<Execution>(&text)?);
+                continue;
+            }
+            // A slot that cannot be read may have run: it is not run again.
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(error).with_context(|| format!("read {}", result_path.display()));
+            }
+            Err(_) => {}
         }
+        ensure!(
+            !require_gpu_health || gpu_faults_since(now_unix()).is_some(),
+            "the kernel log cannot be read, so GPU health is unknown; nothing is started"
+        );
         let (execution, _) = execute_one(&manifest, stutter_bin, out, slot, &candidate)?;
-        fs::write(&result_path, serde_json::to_string_pretty(&execution)?)?;
+        publish(&result_path, &serde_json::to_string_pretty(&execution)?)?;
         let fault = !execution.gpu_faults.is_empty();
         executions.push(execution);
         if fault {
@@ -275,6 +290,16 @@ pub fn run(
         executions: executions.len(),
         verdict: report,
     })
+}
+
+/// A record that is either whole or absent.
+fn publish(path: &Path, text: &str) -> anyhow::Result<()> {
+    let partial = path.with_extension("partial");
+    let mut file = fs::File::create(&partial)?;
+    std::io::Write::write_all(&mut file, text.as_bytes())?;
+    file.sync_all()?;
+    fs::rename(&partial, path)?;
+    Ok(())
 }
 
 /// Pairs the executions and classifies them by the frozen manifest.

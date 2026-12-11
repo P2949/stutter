@@ -216,3 +216,19 @@ fn an_installed_game_without_a_repeatable_benchmark_is_a_blocked_resource() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_journal_that_shows_nothing_is_unknown_not_clean() {
+    use super::health::gpu_faults_with;
+    // Without permission journalctl exits zero with an empty log.
+    assert_eq!(gpu_faults_with(1, |_| Some(String::new())), None);
+    assert_eq!(gpu_faults_with(1, |_| None), None);
+    let readable = gpu_faults_with(1, |args| {
+        Some(if args.contains(&"short-unix") {
+            "1700000000.1 host kernel: line\n".to_owned()
+        } else {
+            "amdgpu: GPU reset begin\n".to_owned()
+        })
+    });
+    assert_eq!(readable.map(|faults| faults.len()), Some(1));
+}
