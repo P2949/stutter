@@ -234,10 +234,13 @@ impl SearchPolicy for PairedElimination {
             survivors.truncate(survivors.len().div_ceil(2));
             round_blocks += self.per_round;
         }
+        // Once one survivor is left it has been selected: it is what is proposed from then on.
+        if let [selected] = survivors.as_slice() {
+            return Some((*selected).clone());
+        }
         survivors
             .into_iter()
             .find(|c| means.get(c).is_none_or(|(_, n)| *n < round_blocks))
-            .or_else(|| legal.first())
             .cloned()
     }
 }
@@ -302,8 +305,11 @@ pub fn evaluate_offline(
         .filter_map(true_mean)
         .fold(f64::NEG_INFINITY, f64::max);
     let means = PairedElimination::means(&history);
+    // One lucky block does not make a winner while anything was measured more than once.
+    let floor = means.values().map(|(_, n)| *n).max().unwrap_or(0).min(2);
     let chosen = means
         .iter()
+        .filter(|(_, (_, n))| *n >= floor)
         .max_by(|a, b| (a.1.0 / a.1.1 as f64).total_cmp(&(b.1.0 / b.1.1 as f64)))
         .map(|(candidate, _)| (*candidate).clone());
     let regret = chosen

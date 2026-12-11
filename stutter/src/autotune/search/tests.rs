@@ -153,3 +153,49 @@ fn an_invalid_space_is_refused_before_any_trial() {
         Err(SpaceError::Empty)
     );
 }
+
+/// Tries the first candidate once and the second twice.
+struct Uneven(Vec<usize>);
+
+impl SearchPolicy for Uneven {
+    fn name(&self) -> &'static str {
+        "uneven"
+    }
+
+    fn propose(&mut self, legal: &[Candidate], _history: &[Trial]) -> Option<Candidate> {
+        self.0.pop().map(|index| legal[index].clone())
+    }
+}
+
+#[test]
+fn a_candidate_tried_once_does_not_beat_one_measured_twice() {
+    let space = space();
+    let legal = space.enumerate().unwrap();
+    let dataset: Dataset = [
+        (legal[0].clone(), vec![50.0]),
+        (legal[1].clone(), vec![5.0, 6.0]),
+    ]
+    .into_iter()
+    .collect();
+    let report = evaluate_offline(&mut Uneven(vec![1, 1, 0]), &space, &dataset, 3).unwrap();
+    assert_eq!(report.trials_used, 3);
+    assert_eq!(report.chosen, Some(legal[1].clone()));
+}
+
+#[test]
+fn a_converged_elimination_keeps_proposing_what_it_selected() {
+    let legal = space().enumerate().unwrap();
+    let mut policy = PairedElimination::new(1);
+    let mut history = Vec::new();
+    let mut last = Vec::new();
+    for _ in 0..4 * legal.len() {
+        let candidate = policy.propose(&legal, &history).unwrap();
+        let improvement = if candidate == legal[1] { 9.0 } else { 1.0 };
+        last.push(candidate.clone());
+        history.push(Trial {
+            candidate,
+            improvement,
+        });
+    }
+    assert!(last[last.len() - 3..].iter().all(|c| *c == legal[1]));
+}
