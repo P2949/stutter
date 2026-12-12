@@ -571,9 +571,22 @@ mod telemetry {
         };
         // Enough frames inside the window (10 000 to 10 100).
         assert_eq!(at(json!([[10_050, 3_000]]), false), Some((1, 1)));
-        // Frames split across the window edges still count while inside; those outside do not.
+        // The seconds that share the window's ends hold frames from outside it too, so they are left out; seconds
+        // wholly inside count.
         assert_eq!(
             at(json!([[10_000, 1_200], [10_100, 1_200]]), false),
+            Some((0, 1))
+        );
+        assert_eq!(
+            at(
+                json!([
+                    [10_000, 1_200],
+                    [10_001, 1_200],
+                    [10_099, 1_200],
+                    [10_100, 1_200]
+                ]),
+                false
+            ),
             Some((1, 1))
         );
         // Menu and loading-screen frames before the benchmark began, or after it ended, are not a

@@ -294,3 +294,53 @@ fn real_recordings_with_line_delimited_streams_export_and_the_installed_workload
     rewrite_manifest(&bundle);
     assert!(verify_bundle(&bundle).is_err());
 }
+
+fn leftover_staging(out: &Dir) -> Vec<String> {
+    fs::read_dir(&out.0)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.contains(".partial"))
+        .collect()
+}
+
+#[test]
+fn a_pre_existing_partial_directory_is_never_adopted_or_removed() {
+    let (raw_dir, out) = (raw("live_recovery", "ok"), Dir::new("out"));
+    let unrelated = out.join("bundle.partial");
+    fs::create_dir_all(&unrelated).unwrap();
+    fs::write(unrelated.join("sentinel"), "keep me").unwrap();
+    // Both on success and on a refusal, an unrelated directory of that name stays exactly as it was.
+    let bundle = export(&raw_dir, &out).unwrap();
+    verify_bundle(&bundle).unwrap();
+    assert_eq!(
+        fs::read_to_string(unrelated.join("sentinel")).unwrap(),
+        "keep me"
+    );
+    let (raw_dir, out) = (raw("live_recovery", "ok"), Dir::new("out"));
+    let unrelated = out.join("bundle.partial");
+    fs::create_dir_all(&unrelated).unwrap();
+    fs::write(unrelated.join("sentinel"), "keep me").unwrap();
+    fs::write(raw_dir.join("secret.key"), b"x").unwrap();
+    assert!(export(&raw_dir, &out).is_err());
+    assert_eq!(
+        fs::read_to_string(unrelated.join("sentinel")).unwrap(),
+        "keep me"
+    );
+    assert_eq!(leftover_staging(&out), vec!["bundle.partial".to_owned()]);
+}
+
+#[test]
+fn an_oversized_or_non_regular_input_is_refused_before_it_is_read() {
+    let (raw_dir, out) = (raw("live_recovery", "ok"), Dir::new("out"));
+    let huge = fs::File::create(raw_dir.join("huge.log")).unwrap();
+    huge.set_len(MAX_FILE_BYTES + 1).unwrap();
+    let error = format!("{:#}", export(&raw_dir, &out).unwrap_err());
+    assert!(error.contains("size limit"), "{error}");
+    assert!(
+        leftover_staging(&out).is_empty(),
+        "{:?}",
+        leftover_staging(&out)
+    );
+    assert!(!out.join("bundle").exists());
+}

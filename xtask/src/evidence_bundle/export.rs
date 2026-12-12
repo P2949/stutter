@@ -15,6 +15,44 @@ use super::{
     verify::{forbidden_name, list_files, run_checks},
 };
 
+/// A private, never-before-existing staging directory next to `out`: created exclusively, so a pre-existing path of any
+/// name is never adopted, emptied or removed. Only this directory is cleaned up on failure.
+fn staging_dir(out: &Path) -> anyhow::Result<std::path::PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let name = out
+        .file_name()
+        .context("bundle output has no file name")?
+        .to_string_lossy();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let partial = out.with_file_name(format!(".{name}.partial-{}-{nanos}", std::process::id()));
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&partial)
+        .with_context(|| format!("cannot create the staging directory {}", partial.display()))?;
+    Ok(partial)
+}
+
+/// Read a regular file of at most `max` bytes, deciding by the opened descriptor and never allocating past the bound.
+fn read_bounded(path: &Path, max: u64) -> anyhow::Result<Vec<u8>> {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    ensure!(metadata.is_file(), "not a regular file");
+    ensure!(metadata.len() <= max, "larger than {max} bytes");
+    let mut bytes = Vec::new();
+    file.take(max + 1).read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= max,
+        "grew past {max} bytes while being read"
+    );
+    Ok(bytes)
+}
+
 fn is_log(relative: &str) -> bool {
     ["stdout", "stderr", "log", "txt"]
         .iter()
@@ -73,12 +111,9 @@ pub fn export_bundle(root: &Path, raw: &Path, out: &Path) -> anyhow::Result<()> 
     }
     let kind = EvidenceKind::parse(string_field(&environment, "evidence_kind")?)?;
     let redactor = local_redactor(root, &raw, &environment);
-    let partial = out.with_extension("partial");
-    if partial.exists() {
-        fs::remove_dir_all(&partial)?;
-    }
-    fs::create_dir_all(partial.join("logs"))?;
-    fs::create_dir_all(partial.join("artifacts"))?;
+    let partial = staging_dir(out)?;
+    fs::create_dir(partial.join("logs"))?;
+    fs::create_dir(partial.join("artifacts"))?;
     let built = (|| -> anyhow::Result<()> {
         // 1. Sanitize and stage every regular text file.
         let (mut logs, mut artifacts) = (0_usize, 0_usize);
@@ -92,11 +127,9 @@ pub fn export_bundle(root: &Path, raw: &Path, out: &Path) -> anyhow::Result<()> 
             if relative.starts_with("steamapps/") || relative.contains("/steamapps/") {
                 continue;
             }
-            let bytes = fs::read(raw.join(&relative))?;
-            ensure!(
-                bytes.len() as u64 <= MAX_FILE_BYTES,
-                "{relative} exceeds the bundle size limit"
-            );
+            let bytes = read_bounded(&raw.join(&relative), MAX_FILE_BYTES).with_context(|| {
+                format!("{relative} exceeds the bundle size limit or cannot be read")
+            })?;
             let text = String::from_utf8(bytes)
                 .ok()
                 .filter(|text| !text.contains('\0'))

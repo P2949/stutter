@@ -212,6 +212,11 @@ pub(crate) fn is_game_frame_pacing_class(class: TaskClass) -> bool {
     )
 }
 
+/// Where a frame sits on the monotonic clock, or `None` when its elapsed time does not fit it.
+fn frame_monotonic_ns(start_ns: u64, elapsed_ms: u64) -> Option<u64> {
+    start_ns.checked_add(elapsed_ms.checked_mul(1_000_000)?)
+}
+
 pub(crate) fn perform_frame_diagnosis(
     session: &SessionFile,
     frame_spikes: &[FrameEvent],
@@ -222,7 +227,11 @@ pub(crate) fn perform_frame_diagnosis(
     let mut diagnoses = Vec::new();
     for frame in frame_spikes {
         let frame_monotonic_ns = if let Some(start_ns) = session.core.monotonic_start_ns {
-            start_ns + (frame.elapsed_ms * 1_000_000)
+            // A timestamp that overflows is not a place on the clock: no correlation is invented for it.
+            let Some(ns) = frame_monotonic_ns(start_ns, frame.elapsed_ms) else {
+                continue;
+            };
+            ns
         } else {
             0
         };
@@ -275,8 +284,9 @@ pub(crate) fn compute_correlation_windows(
     }
 
     for frame in frame_spikes {
-        if let Some(start_ns) = session.core.monotonic_start_ns {
-            let frame_ns = start_ns + (frame.elapsed_ms * 1_000_000);
+        if let Some(start_ns) = session.core.monotonic_start_ns
+            && let Some(frame_ns) = frame_monotonic_ns(start_ns, frame.elapsed_ms)
+        {
             windows.windows_ns.push((
                 frame_ns.saturating_sub(cluster_window_ns),
                 frame_ns.saturating_add(cluster_window_ns),
@@ -289,4 +299,17 @@ pub(crate) fn compute_correlation_windows(
     }
 
     windows
+}
+
+#[cfg(test)]
+mod timestamp_tests {
+    use super::frame_monotonic_ns;
+
+    #[test]
+    fn a_timestamp_that_overflows_is_not_a_place_on_the_clock() {
+        assert_eq!(frame_monotonic_ns(1_000, 2), Some(2_001_000));
+        assert_eq!(frame_monotonic_ns(0, 0), Some(0));
+        assert_eq!(frame_monotonic_ns(0, u64::MAX), None);
+        assert_eq!(frame_monotonic_ns(u64::MAX, 1), None);
+    }
 }

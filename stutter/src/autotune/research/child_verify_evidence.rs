@@ -2,21 +2,42 @@ use super::*;
 
 /// The frames a receipt counted inside the attempt's native benchmark window. A receipt whose frame
 /// buckets were truncated, or that has none, counts none: it cannot show how many were in the window.
+///
+/// The buckets are whole seconds while the window's ends are not, so the first and last second share frames from
+/// outside the window and are left out: only seconds wholly inside count, never more than the window held. A malformed,
+/// duplicated or unordered bucket list is not evidence at all and counts none; nothing is salvaged from it.
 pub(super) fn frames_in_window(receipt: &serde_json::Value, process: &AttemptProcess) -> u64 {
     if receipt["frame_seconds_truncated"] != false {
         return 0;
     }
-    receipt["frame_seconds"]
-        .as_array()
-        .map(|buckets| {
-            buckets
-                .iter()
-                .filter_map(|bucket| Some((bucket[0].as_u64()?, bucket[1].as_u64()?)))
-                .filter(|(second, _)| {
-                    (process.started_unix..=process.completed_unix).contains(second)
-                })
-                .fold(0u64, |total, (_, count)| total.saturating_add(count))
-        })
+    let Some(buckets) = receipt["frame_seconds"].as_array() else {
+        return 0;
+    };
+    let mut parsed = Vec::with_capacity(buckets.len());
+    for bucket in buckets {
+        let Some([second, count]) = bucket.as_array().map(Vec::as_slice) else {
+            return 0;
+        };
+        let (serde_json::Value::Number(second), serde_json::Value::Number(count)) = (second, count)
+        else {
+            return 0;
+        };
+        let (Some(second), Some(count)) = (second.as_u64(), count.as_u64()) else {
+            return 0;
+        };
+        if parsed.last().is_some_and(|(last, _)| *last >= second) {
+            return 0;
+        }
+        parsed.push((second, count));
+    }
+    let (first_whole, last_whole) = (
+        process.started_unix.saturating_add(1),
+        process.completed_unix.saturating_sub(1),
+    );
+    parsed
+        .iter()
+        .filter(|(second, _)| (first_whole..=last_whole).contains(second))
+        .try_fold(0u64, |total, (_, count)| total.checked_add(*count))
         .unwrap_or(0)
 }
 
@@ -195,5 +216,78 @@ impl super::child_verify::ChildrenVerification {
             })
             .map(|child| child.study.clone())
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod frame_window_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn process(started_unix: u64, completed_unix: u64) -> AttemptProcess {
+        AttemptProcess {
+            slot: 0,
+            pid: stutter_core::ids::Pid::new(1),
+            start_ticks: 1,
+            uid: 1000,
+            started_unix,
+            completed_unix,
+        }
+    }
+
+    fn receipt(buckets: serde_json::Value) -> serde_json::Value {
+        json!({ "frame_seconds_truncated": false, "frame_seconds": buckets })
+    }
+
+    #[test]
+    fn the_seconds_that_share_the_window_boundary_are_left_out() {
+        let window = process(100, 104);
+        // 100 and 104 straddle the window's ends; only 101..=103 are wholly inside.
+        let counted = frames_in_window(
+            &receipt(json!([
+                [99, 7],
+                [100, 5],
+                [101, 10],
+                [102, 10],
+                [103, 10],
+                [104, 5],
+                [105, 7]
+            ])),
+            &window,
+        );
+        assert_eq!(counted, 30);
+        assert_eq!(
+            frames_in_window(&receipt(json!([[100, 5]])), &process(100, 100)),
+            0
+        );
+    }
+
+    #[test]
+    fn malformed_duplicate_or_unordered_buckets_count_nothing() {
+        let window = process(100, 110);
+        for bad in [
+            json!([[101, 10], [101, 10]]),
+            json!([[103, 10], [102, 10]]),
+            json!([[101, 10], "x"]),
+            json!([[101, 10], [102]]),
+            json!([[101, 10], [102, -1]]),
+            json!([[101, 10], [102, 1.5]]),
+            json!([[101, 10], [102, 3, 4]]),
+            json!([[101, u64::MAX], [102, 1]]),
+        ] {
+            assert_eq!(frames_in_window(&receipt(bad.clone()), &window), 0, "{bad}");
+        }
+        assert_eq!(
+            frames_in_window(
+                &json!({ "frame_seconds_truncated": true, "frame_seconds": [[101, 5]] }),
+                &window
+            ),
+            0
+        );
+        assert_eq!(
+            frames_in_window(&json!({ "frame_seconds_truncated": false }), &window),
+            0
+        );
     }
 }

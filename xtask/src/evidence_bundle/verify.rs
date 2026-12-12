@@ -300,7 +300,8 @@ pub(super) fn run_checks(bundle: &Path) -> anyhow::Result<Vec<(String, bool, Str
         (|| {
             let mut count = 0;
             for file in &files {
-                let text = fs::read_to_string(bundle.join(file)).unwrap_or_default();
+                let text = fs::read_to_string(bundle.join(file))
+                    .with_context(|| format!("cannot read {file} to check it"))?;
                 if file.ends_with(".json") {
                     // Recording streams (`interval.json`, frame correlation, ...) are one JSON
                     // value per line; anything else is a single document.
@@ -392,7 +393,8 @@ pub(super) fn run_checks(bundle: &Path) -> anyhow::Result<Vec<(String, bool, Str
             };
             let mut scanned = 0;
             for file in &files {
-                let text = fs::read_to_string(bundle.join(file)).unwrap_or_default();
+                let text = fs::read_to_string(bundle.join(file))
+                    .with_context(|| format!("cannot read {file} to check it"))?;
                 let findings = privacy::scan(&text, &hashes);
                 ensure!(
                     findings.is_empty(),
