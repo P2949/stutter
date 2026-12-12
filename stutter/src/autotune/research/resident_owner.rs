@@ -137,12 +137,30 @@ fn load_reading(proc: &std::path::Path, at: u64, pid: u32, start_ticks: u64) -> 
         .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))?
         .trim()
         .to_owned();
+    let cgroup = std::fs::read_to_string(proc.join(pid.to_string()).join("cgroup"))
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("0::").map(str::to_owned))
+        .unwrap_or_default();
+    // Test fixtures run their workers in no cgroup of their own; the fixture cgroup stands in for the one a live load has.
+    #[cfg(test)]
+    let cgroup = if cgroup
+        .contains(crate::autotune::research::pressure_control::owned_load::load_cgroup::PREFIX)
+    {
+        cgroup
+    } else {
+        format!(
+            "/fixture/{}0",
+            crate::autotune::research::pressure_control::owned_load::load_cgroup::PREFIX
+        )
+    };
     Some(GuardEvent::Load {
         at,
         pid,
         start_ticks,
         cpu_ticks,
         cpus_allowed,
+        cgroup,
     })
 }
 

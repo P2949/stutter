@@ -89,6 +89,9 @@ pub enum GuardEvent {
         start_ticks: u64,
         cpu_ticks: u64,
         cpus_allowed: String,
+        /// The unified-hierarchy cgroup the observer itself saw the worker in (absent from older records).
+        #[serde(default)]
+        cgroup: String,
     },
     /// A live diagnosis the controller reported, with the causes it may be said to report.
     Diagnosis {

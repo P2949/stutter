@@ -64,9 +64,13 @@ fn observed_competing(
                     start_ticks,
                     cpu_ticks,
                     cpus_allowed,
+                    cgroup,
                 } if *pid == worker.pid.as_u32()
                     && *start_ticks == worker.start_ticks
-                    && (from..=to).contains(at) =>
+                    && (from..=to).contains(at)
+                    // The observer itself saw this very process inside the load's own cgroup, not only the record saying so.
+                    && !cgroup.is_empty()
+                    && *cgroup == worker.cgroup =>
                 {
                     Some((*cpu_ticks, cpus_allowed.as_str()))
                 }
