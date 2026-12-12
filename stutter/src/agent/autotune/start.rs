@@ -16,6 +16,10 @@ use super::{
     *,
 };
 
+/// Which start a controller handle belongs to.
+pub(crate) static NEXT_GENERATION: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(1);
+
 pub(crate) async fn autotune_start_handler(
     State(state): State<Arc<AgentState>>,
     headers: HeaderMap,
@@ -237,7 +241,8 @@ pub(crate) async fn autotune_start_handler(
             tree_pid: request.tree_pid,
             started_unix_nanos,
             stop_tx,
-            join,
+            join: Some(join),
+            generation: NEXT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }
     };
 

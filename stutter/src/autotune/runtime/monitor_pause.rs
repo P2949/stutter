@@ -219,11 +219,14 @@ where
             State::Stopped if unsettled => anyhow::bail!("MonitorStopTimedOut"),
             State::Stopped => return Ok("monitor stopped while paused for a study".to_owned()),
             State::Running(live) => live,
-            State::Starting(live, _) | State::Stopping(live, _) => {
-                return match tokio::time::timeout(limit, live.task).await {
-                    Ok(joined) => joined.unwrap_or_else(|error| Err(error.into())),
-                    Err(_) => anyhow::bail!("MonitorStopTimedOut"),
-                };
+            // A monitor still starting or stopping is settled under the very policy of a running one: it is told to stop,
+            // awaited, aborted if it will not end, and awaited again. Its handle is never merely dropped, which would
+            // detach a task still running and let the session look released.
+            State::Starting(mut live, _) | State::Stopping(mut live, _) => {
+                if let Some(stop) = live.stop.take() {
+                    let _ = stop.send(());
+                }
+                live
             }
         };
         if abort {

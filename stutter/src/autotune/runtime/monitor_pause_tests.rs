@@ -221,3 +221,20 @@ async fn a_monitor_that_closes_its_channel_and_never_ends_is_bounded_aborted_and
         "the hung monitor was dropped by its abort"
     );
 }
+
+#[tokio::test]
+async fn a_session_that_ends_while_the_monitor_is_stopping_aborts_and_settles_it_rather_than_detaching_it()
+ {
+    let (mut monitor, seen, _external) = monitor(Behaviour::HangsAfterClose);
+    assert!(matches!(turn(&mut monitor).await, Some(Some(_))));
+    monitor.begin_pause();
+    // Give the stand-in the turn it needs to receive the stop and hang, then end the session mid-stop.
+    tokio::task::yield_now().await;
+    // Aborted, so it ends as an error and never as a clean stop.
+    assert!(monitor.finish(false).await.is_err());
+    assert_eq!(
+        seen.released.load(Ordering::SeqCst),
+        1,
+        "the hung monitor was aborted, not left running with its handle dropped"
+    );
+}

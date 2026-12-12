@@ -158,6 +158,7 @@ pub(super) fn test_autotune_handle() -> AutotuneControllerHandle {
         tree_pid: None,
         started_unix_nanos: crate::audit::unix_nanos_now(),
         stop_tx,
-        join,
+        join: Some(join),
+        generation: 1,
     }
 }

@@ -25,6 +25,8 @@ pub(crate) use policy::{
 pub(crate) use reap::AutotuneReapStatus;
 pub(crate) use reap::reap_finished_autotune;
 #[cfg(test)]
+pub(crate) use reap::release_generation;
+#[cfg(test)]
 pub(crate) use restore::autotune_restore_authorized;
 pub(crate) use restore::autotune_restore_handler;
 pub(crate) use start::autotune_start_handler;

@@ -53,8 +53,9 @@ async fn completed_autotune_no_longer_blocks_new_session() {
 
     if let Some(handle) = state.active_autotune.lock().await.take() {
         let _ = handle.stop_tx.send(());
-        handle.join.abort();
-        let _ = handle.join.await;
+        let join = handle.join.unwrap();
+        join.abort();
+        let _ = join.await;
     }
 }
 
@@ -95,7 +96,7 @@ async fn autotune_reaper_reports_still_active_without_clearing_handle() {
     );
     let handle = state.active_autotune.lock().await.take().unwrap();
     let _ = handle.stop_tx.send(());
-    let _ = handle.join.await;
+    let _ = handle.join.unwrap().await;
 }
 
 async fn decode_autotune_status(
@@ -117,14 +118,15 @@ fn completed_autotune_handle(mode: &str) -> AutotuneControllerHandle {
         tree_pid: None,
         started_unix_nanos: crate::audit::unix_nanos_now(),
         stop_tx,
-        join: tokio::spawn(async {
+        generation: 1,
+        join: Some(tokio::spawn(async {
             Ok::<crate::autotune::runtime::AutotuneControllerExit, anyhow::Error>(
                 crate::autotune::runtime::AutotuneControllerExit {
                     reason: "completed".to_owned(),
                     last_decision: None,
                 },
             )
-        }),
+        })),
     }
 }
 
@@ -136,7 +138,8 @@ fn panicking_autotune_handle(mode: &str) -> AutotuneControllerHandle {
         tree_pid: None,
         started_unix_nanos: crate::audit::unix_nanos_now(),
         stop_tx,
-        join: tokio::spawn(async {
+        generation: 1,
+        join: Some(tokio::spawn(async {
             let should_panic = true;
             if should_panic {
                 panic!("autotune task panicked");
@@ -147,7 +150,7 @@ fn panicking_autotune_handle(mode: &str) -> AutotuneControllerHandle {
                     last_decision: None,
                 },
             )
-        }),
+        })),
     }
 }
 
@@ -158,7 +161,7 @@ async fn wait_for_finished_autotune(state: &AgentState) {
             .lock()
             .await
             .as_ref()
-            .is_some_and(|handle| handle.join.is_finished());
+            .is_some_and(|handle| handle.join.as_ref().is_some_and(|join| join.is_finished()));
         if finished {
             return;
         }
@@ -167,4 +170,97 @@ async fn wait_for_finished_autotune(state: &AgentState) {
     }
 
     panic!("autotune task did not finish");
+}
+
+fn parked_handle(generation: u64) -> (AutotuneControllerHandle, tokio::sync::oneshot::Sender<()>) {
+    // A controller that ends only when told to, and then takes its time rolling back.
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+    let handle = AutotuneControllerHandle {
+        mode: "observe".to_owned(),
+        watch_process: None,
+        tree_pid: None,
+        started_unix_nanos: crate::audit::unix_nanos_now(),
+        stop_tx,
+        generation,
+        join: Some(tokio::spawn(async move {
+            let _ = stop_rx.await;
+            let _ = release_rx.await;
+            Ok::<crate::autotune::runtime::AutotuneControllerExit, anyhow::Error>(
+                crate::autotune::runtime::AutotuneControllerExit {
+                    reason: "rolled back".to_owned(),
+                    last_decision: None,
+                },
+            )
+        })),
+    };
+    (handle, release_tx)
+}
+
+#[tokio::test]
+async fn a_cancelled_stop_request_still_settles_and_a_start_waits_for_it() {
+    let state = Arc::new(test_agent_state("127.0.0.1:0".parse().unwrap(), None));
+    let (handle, release) = parked_handle(7);
+    *state.active_autotune.lock().await = Some(handle);
+
+    let request = tokio::spawn({
+        let state = state.clone();
+        async move { claim_and_stop(state).await }
+    });
+    // The stop is under way; the HTTP request is then cancelled.
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    request.abort();
+    let _ = request.await;
+
+    // The old controller is still rolling back: the slot is occupied, so nothing new may start, and a second stop does
+    // not claim the join again.
+    {
+        let active = state.active_autotune.lock().await;
+        let handle = active
+            .as_ref()
+            .expect("the slot stays occupied while settling");
+        assert!(handle.join.is_none() && handle.generation == 7);
+    }
+    assert_eq!(
+        reap_finished_autotune(&state).await,
+        AutotuneReapStatus::StillActive
+    );
+
+    release.send(()).unwrap();
+    for _ in 0..200 {
+        if state.active_autotune.lock().await.is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(
+        state.active_autotune.lock().await.is_none(),
+        "the supervisor, not the cancelled request, released the slot"
+    );
+}
+
+#[tokio::test]
+async fn an_old_generations_settlement_never_clears_a_newer_slot() {
+    let state = Arc::new(test_agent_state("127.0.0.1:0".parse().unwrap(), None));
+    let (newer, _release) = parked_handle(9);
+    *state.active_autotune.lock().await = Some(newer);
+    // The older generation (3) finishing late must leave generation 9 alone; so must a generation whose join is still held.
+    crate::agent::autotune::release_generation(&state, 3).await;
+    assert!(state.active_autotune.lock().await.is_some());
+    crate::agent::autotune::release_generation(&state, 9).await;
+    assert!(
+        state.active_autotune.lock().await.is_some(),
+        "a generation that still holds its join is not settled"
+    );
+    let handle = state.active_autotune.lock().await.take().unwrap();
+    let _ = handle.stop_tx.send(());
+    handle.join.unwrap().abort();
+}
+
+async fn claim_and_stop(state: Arc<AgentState>) {
+    let _ = autotune_stop_handler(State(state), HeaderMap::new())
+        .await
+        .into_response();
 }

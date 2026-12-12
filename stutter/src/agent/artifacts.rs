@@ -22,7 +22,32 @@ pub(crate) const AGENT_ARTIFACT_ALLOWLIST: &[&str] = &[
 const MAX_ARTIFACT_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Whole artifacts are held in memory, so few are read at once.
-static ARTIFACT_READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+static ARTIFACT_READS: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore>> =
+    std::sync::LazyLock::new(|| std::sync::Arc::new(tokio::sync::Semaphore::new(2)));
+
+/// Run `job` on the blocking pool under one permit of `limit`. The permit moves into the job, so it is released when
+/// the read has actually finished: a request that is cancelled or dropped meanwhile cannot free it while the read is
+/// still holding its memory, and new requests cannot start more reads than the limit allows.
+async fn bounded_blocking<T: Send + 'static>(
+    limit: &std::sync::Arc<tokio::sync::Semaphore>,
+    job: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, axum::http::StatusCode> {
+    use axum::http::StatusCode;
+    let permit = limit
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        job()
+    })
+    .await
+    .map_err(|error| {
+        log::warn!("blocking artifact job failed: {error}");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })
+}
 
 /// A run artifact: a regular file of bounded size, reached through no symlink below the runs root.
 pub(crate) async fn read_run_artifact(
@@ -30,21 +55,13 @@ pub(crate) async fn read_run_artifact(
     id: &str,
     name: &str,
 ) -> Result<Vec<u8>, axum::http::StatusCode> {
-    use axum::http::StatusCode;
-    let _permit = ARTIFACT_READS
-        .acquire()
-        .await
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let dir = runs_dir.join(id);
     let name = name.to_owned();
     let runs_dir = runs_dir.to_owned();
     let id = id.to_owned();
-    tokio::task::spawn_blocking(move || read_confined(&runs_dir, &id, &name, MAX_ARTIFACT_BYTES))
-        .await
-        .map_err(|error| {
-            log::warn!("artifact read of {} failed: {error}", dir.display());
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?
+    bounded_blocking(&ARTIFACT_READS, move || {
+        read_confined(&runs_dir, &id, &name, MAX_ARTIFACT_BYTES)
+    })
+    .await?
 }
 
 fn read_confined(
@@ -115,5 +132,61 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(root).ok();
+    }
+}
+
+#[cfg(test)]
+mod permit_tests {
+    use std::sync::{Arc, mpsc};
+
+    use tokio::sync::Semaphore;
+
+    use super::bounded_blocking;
+
+    #[tokio::test]
+    async fn a_cancelled_request_does_not_free_the_permit_of_a_read_still_running() {
+        let limit = Arc::new(Semaphore::new(1));
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let task = tokio::spawn({
+            let limit = limit.clone();
+            async move {
+                bounded_blocking(&limit, move || {
+                    started_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                })
+                .await
+            }
+        });
+        tokio::task::spawn_blocking(move || started_rx.recv().unwrap())
+            .await
+            .unwrap();
+        task.abort();
+        let _ = task.await;
+        assert_eq!(limit.available_permits(), 0, "the read is still running");
+        // A second request cannot start while the first read holds the only permit.
+        let second = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            bounded_blocking(&limit, || ()),
+        )
+        .await;
+        assert!(second.is_err(), "no new read may start past the limit");
+        release_tx.send(()).unwrap();
+        let ok = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            bounded_blocking(&limit, || 7),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ok, Ok(7));
+        assert_eq!(limit.available_permits(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_panicking_job_releases_its_permit_once() {
+        let limit = Arc::new(Semaphore::new(1));
+        let result = bounded_blocking(&limit, || -> u8 { panic!("read failed") }).await;
+        assert!(result.is_err());
+        assert_eq!(limit.available_permits(), 1);
     }
 }

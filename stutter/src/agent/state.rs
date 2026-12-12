@@ -24,7 +24,11 @@ pub struct AutotuneControllerHandle {
     pub started_unix_nanos: u128,
     // Stop uses a one-shot cancellation signal; completion and cleanup are observed through join.
     pub stop_tx: oneshot::Sender<()>,
-    pub join: JoinHandle<anyhow::Result<crate::autotune::runtime::AutotuneControllerExit>>,
+    /// `None` once a supervisor has taken the join to settle this generation: the slot stays occupied until then, so a
+    /// new start is refused while the old controller may still be rolling back.
+    pub join: Option<JoinHandle<anyhow::Result<crate::autotune::runtime::AutotuneControllerExit>>>,
+    /// Which start this is; a settling task clears the slot only if it still holds its own generation.
+    pub generation: u64,
 }
 
 pub struct RunHandle {
