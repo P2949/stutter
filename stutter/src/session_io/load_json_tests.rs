@@ -15,6 +15,7 @@ fn a_fifo_is_refused_without_blocking() {
     let dir = dir("fifo");
     let fifo = dir.join("frames.ndjson");
     let c = CString::new(fifo.to_str().unwrap()).unwrap();
+    // SAFETY: `c` is a valid NUL-terminated path that outlives the call; mkfifo only reads it.
     assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
     let error = count_ndjson_file::<FrameEvent>(&fifo).unwrap_err();
     assert!(

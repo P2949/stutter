@@ -1,8 +1,5 @@
 use super::*;
-
-/// The measurement the study's objective needs, built by the evidence collectors from a tail the action shortened
-/// in every pair: with it sealed beside the receipts the same shared judgement that refused the study without it now
-/// qualifies it, and the replay (which recomputes the tail from the populations) agrees with the live outcome.
+/// A sealed latency measurement lets the shared judgement qualify the study, and the replay agrees with it.
 #[test]
 fn a_long_action_study_with_its_sealed_latency_measurement_qualifies_and_replays() {
     use std::os::unix::fs::PermissionsExt;
