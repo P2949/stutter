@@ -113,6 +113,7 @@ pub(crate) mod funnel_driver;
 )]
 pub(crate) mod game_facts;
 pub(crate) mod gate_verdict;
+pub(crate) mod gpu_attempt_marker;
 pub(crate) mod gpu_events;
 pub(crate) mod gpu_health;
 pub(crate) mod gpu_journal_probe;

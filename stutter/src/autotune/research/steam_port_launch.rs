@@ -13,6 +13,22 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
         slot: &AttemptSlot,
         context: &DispatchContextV1,
     ) -> anyhow::Result<()> {
+        let result = self.admit_and_dispatch(slot, context);
+        // Failed before anything external started: release the marker (only a proven pre-dispatch
+        // cancellation is released; a dispatched or ambiguous attempt stays unresolved).
+        if result.is_err()
+            && let Some(guard) = self.gpu.as_mut()
+        {
+            guard.cancel_attempt();
+        }
+        result
+    }
+
+    fn admit_and_dispatch(
+        &mut self,
+        slot: &AttemptSlot,
+        context: &DispatchContextV1,
+    ) -> anyhow::Result<()> {
         LaunchFailure::require(
             self.transient.is_some(),
             Class::Environment,
@@ -52,7 +68,11 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
                 code: "StudyCacheIdentityUnverified",
             })?;
         if let Some(guard) = self.gpu.as_mut() {
-            guard.begin_attempt();
+            LaunchFailure::require(
+                guard.begin_attempt(),
+                Class::Health,
+                "GpuAttemptMarkerNotDurable",
+            )?;
         }
         let begun = if context.intent.initialization {
             self.probe.begin_initialization(slot.arm)
@@ -89,6 +109,13 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
                 .map_or(!self.gpu_required, GpuGuard::admit_now),
             Class::Health,
             "BlockedGpuStability",
+        )?;
+        LaunchFailure::require(
+            self.gpu
+                .as_mut()
+                .map_or(!self.gpu_required, GpuGuard::mark_dispatched),
+            Class::Health,
+            "GpuAttemptMarkerNotDurable",
         )?;
         self.start_unit(dispatch, slot, context)
     }
