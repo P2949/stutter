@@ -31,6 +31,7 @@ pub struct MonitorEventBus {
     dropped: BTreeMap<String, u64>,
     /// The newest conflatable event each full subscriber has not been given, by `(subscriber, kind)`.
     conflated: BTreeMap<(&'static str, &'static str), MonitorEvent>,
+    send_bound: std::time::Duration,
 }
 
 impl MonitorEventBus {
@@ -46,6 +47,7 @@ impl MonitorEventBus {
             subscribers,
             dropped: BTreeMap::new(),
             conflated: BTreeMap::new(),
+            send_bound: RELIABLE_SEND_BOUND,
         }
     }
 
@@ -66,7 +68,7 @@ impl MonitorEventBus {
                 continue;
             };
             self.stamp_consumer_loss(name, &mut event);
-            if tx.send(event).await.is_err() {
+            if !send_bounded(tx, event, self.send_bound).await {
                 self.count_drop(name, kind);
             }
         }
@@ -87,10 +89,10 @@ impl MonitorEventBus {
     async fn emit_reliable(&mut self, event: MonitorEvent) {
         let subscribers = self.subscriber_handles();
         for (name, tx) in subscribers {
-            if let Err(err) = tx.send(event.clone()).await {
+            if !send_bounded(&tx, event.clone(), self.send_bound).await {
                 self.count_drop(name, event.kind());
                 warn!(
-                    "monitor_event_channel_closed subscriber={} event={} err={err}",
+                    "monitor_event_channel_closed subscriber={} event={} (closed or stalled past the bound)",
                     name,
                     event.kind(),
                 );
@@ -101,10 +103,10 @@ impl MonitorEventBus {
     async fn emit_audit_critical(&mut self, event: MonitorEvent) {
         let subscribers = self.subscriber_handles();
         for (name, tx) in subscribers {
-            if let Err(err) = tx.send(event.clone()).await {
+            if !send_bounded(&tx, event.clone(), self.send_bound).await {
                 self.count_drop(name, event.kind());
                 warn!(
-                    "audit_critical_monitor_event_undeliverable subscriber={} event={} err={err}",
+                    "audit_critical_monitor_event_undeliverable subscriber={} event={} (closed or stalled past the bound)",
                     name,
                     event.kind(),
                 );
@@ -116,21 +118,19 @@ impl MonitorEventBus {
         let kind = event.kind();
         let subscribers = self.subscriber_handles();
         for (name, tx) in subscribers {
+            // Anything older still parked for this subscriber is superseded: it is lost, and must never arrive after this event.
+            if self.conflated.remove(&(name, kind)).is_some() {
+                self.count_drop(name, kind);
+            }
             let mut delivered = event.clone();
             self.stamp_consumer_loss(name, &mut delivered);
             match tx.try_send(delivered) {
-                // Anything older that was still parked for this subscriber is superseded and must never arrive after it.
-                Ok(()) => {
-                    self.conflated.remove(&(name, kind));
-                }
+                Ok(()) => {}
+                // Parked, not lost: it is delivered at flush unless a newer event supersedes it.
                 Err(mpsc::error::TrySendError::Full(_)) => {
-                    self.count_drop(name, kind);
                     self.conflated.insert((name, kind), event.clone());
                 }
-                Err(mpsc::error::TrySendError::Closed(_)) => {
-                    self.count_drop(name, kind);
-                    self.conflated.remove(&(name, kind));
-                }
+                Err(mpsc::error::TrySendError::Closed(_)) => self.count_drop(name, kind),
             }
         }
     }
@@ -176,6 +176,21 @@ impl MonitorEventBus {
             .entry(format!("{subscriber}:{kind}"))
             .or_default() += 1;
     }
+}
+
+/// Longest a reliable or audit-critical send may wait on a full subscriber before it is counted undelivered.
+const RELIABLE_SEND_BOUND: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Send and report whether the event was delivered; a closed or stalled subscriber cannot hold the bus.
+async fn send_bounded(
+    tx: &mpsc::Sender<MonitorEvent>,
+    event: MonitorEvent,
+    bound: std::time::Duration,
+) -> bool {
+    matches!(
+        tokio::time::timeout(bound, tx.send(event)).await,
+        Ok(Ok(()))
+    )
 }
 
 pub fn reliability_for_event(event: &MonitorEvent) -> MonitorEventReliability {
@@ -281,7 +296,7 @@ mod tests {
         let (tx, mut rx) = mpsc::channel(1);
         let mut bus = MonitorEventBus::new(Some(tx));
         bus.emit(interval_event(1)).await;
-        // The queue is full: the second is parked and counted lost.
+        // The queue is full: the second is parked, not yet lost.
         bus.emit(interval_event(2)).await;
         assert_eq!(stamped(rx.recv().await), (1, 0, 0));
         // The third is delivered, says one interval was lost, and supersedes the parked second.
@@ -306,7 +321,7 @@ mod tests {
         assert_eq!(stamped(slow_rx.recv().await), (1, 0, 0));
         // Flushing gives only the slow subscriber its parked sample, marked with what it lost.
         bus.flush().await;
-        assert_eq!(stamped(slow_rx.recv().await), (2, 1, 0));
+        assert_eq!(stamped(slow_rx.recv().await), (2, 0, 0));
         assert!(fast_rx.try_recv().is_err());
     }
 
@@ -326,6 +341,29 @@ mod tests {
         bus.flush().await;
 
         assert_eq!(rx.recv().await.unwrap().elapsed_ms(), Some(3));
-        assert_eq!(bus.dropped_counts().get("status_cache:interval"), Some(&2));
+        assert_eq!(bus.dropped_counts().get("status_cache:interval"), Some(&1));
+    }
+
+    #[tokio::test]
+    async fn a_parked_interval_that_is_flushed_is_not_counted_lost() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let mut bus = MonitorEventBus::new(Some(tx));
+        bus.emit(interval_event(1)).await;
+        bus.emit(interval_event(2)).await;
+        assert!(!bus.has_drops());
+        assert_eq!(stamped(rx.recv().await), (1, 0, 0));
+        bus.flush().await;
+        assert_eq!(stamped(rx.recv().await), (2, 0, 0));
+        assert!(!bus.has_drops());
+    }
+
+    #[tokio::test]
+    async fn a_stalled_reliable_subscriber_is_counted_not_awaited_forever() {
+        let (tx, _rx) = mpsc::channel(1);
+        let mut bus = MonitorEventBus::new(Some(tx));
+        bus.send_bound = std::time::Duration::from_millis(20);
+        bus.emit(finished_event("a")).await;
+        bus.emit(finished_event("b")).await;
+        assert_eq!(bus.dropped_counts().get("remote_stream:finished"), Some(&1));
     }
 }
