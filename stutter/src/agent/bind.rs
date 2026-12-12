@@ -61,6 +61,7 @@ pub async fn run_agent(config: AgentConfig) -> anyhow::Result<()> {
     let listen_unix_socket = config.unix_socket.clone();
     let state = Arc::new(AgentState {
         active_run: Mutex::new(None),
+        recording_settling: std::sync::atomic::AtomicBool::new(false),
         active_autotune: Mutex::new(None),
         daemon_state: Mutex::new(initial_daemon_state),
         runs_dir: config.runs_dir,

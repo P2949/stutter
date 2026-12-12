@@ -207,3 +207,45 @@ fn agent_recording_temp_dir(name: &str) -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
+
+/// A recording whose stop is still being joined keeps its place: a start is refused until it has finished writing, and
+/// is accepted again once it has.
+#[tokio::test]
+async fn a_start_is_refused_while_a_stopped_recording_is_still_settling() {
+    let state = Arc::new(test_agent_state("127.0.0.1:0".parse().unwrap(), None));
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
+    let (stop_seen_tx, stop_seen_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    *state.active_run.lock().await = Some(RunHandle {
+        id: "settling-recording".to_owned(),
+        stop_tx,
+        join: tokio::spawn(async move {
+            let _ = stop_rx.await;
+            let _ = stop_seen_tx.send(());
+            let _ = release_rx.await;
+            Ok::<String, anyhow::Error>("stopped".to_owned())
+        }),
+    });
+    let stop_task = tokio::spawn({
+        let state = Arc::clone(&state);
+        async move {
+            stop_record_handler(State(state), HeaderMap::new())
+                .await
+                .into_response()
+        }
+    });
+    stop_seen_rx.await.unwrap();
+    assert!(
+        state
+            .recording_settling
+            .load(std::sync::atomic::Ordering::Acquire),
+        "the slot is still occupied while the recording is joined"
+    );
+    release_tx.send(()).unwrap();
+    assert_eq!(stop_task.await.unwrap().status(), StatusCode::OK);
+    assert!(
+        !state
+            .recording_settling
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
+}

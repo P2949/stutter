@@ -6,6 +6,9 @@ pub struct AgentState {
     // Shared by Axum handlers through `Arc<AgentState>`. Each mutex protects a short-lived
     // request coordination slot; long-running work is owned by the stored task handle.
     pub active_run: Mutex<Option<RunHandle>>,
+    /// Set while a stop is joining a recording whose handle has left `active_run`: a new start is refused until the old
+    /// recording has finished writing, exactly as an autotune generation keeps its slot until it has settled.
+    pub recording_settling: std::sync::atomic::AtomicBool,
     pub active_autotune: Mutex<Option<AutotuneControllerHandle>>,
     pub daemon_state: Mutex<DaemonState>,
     pub runs_dir: PathBuf,

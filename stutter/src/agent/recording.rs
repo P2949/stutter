@@ -69,7 +69,10 @@ pub(crate) async fn start_record_handler(
     reap_finished_recording(&state).await;
 
     let mut active = state.active_run.lock().await;
-    if active.is_some() {
+    let settling = state
+        .recording_settling
+        .load(std::sync::atomic::Ordering::Acquire);
+    if active.is_some() || settling {
         audit_agent_event(
             "remote-record-start",
             false,
@@ -270,12 +273,24 @@ pub(crate) async fn stop_record_handler(
 
     let handle = {
         let mut active = state.active_run.lock().await;
-        active.take()
+        let handle = active.take();
+        if handle.is_some() {
+            state
+                .recording_settling
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+        handle
     };
 
     // The stop is settled by a task of its own: if the HTTP request is dropped (a disconnect or a timeout) the recording
     // is still stopped, joined and audited, never left detached with its handle gone.
-    match tokio::spawn(settle_recording_stop(state, handle)).await {
+    let guard = handle.is_some().then(|| SettlingGuard(Arc::clone(&state)));
+    let settled = async move {
+        let response = settle_recording_stop(state, handle).await;
+        drop(guard);
+        response
+    };
+    match tokio::spawn(settled).await {
         Ok(response) => response,
         Err(error) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -284,6 +299,17 @@ pub(crate) async fn stop_record_handler(
             }),
         )
             .into_response(),
+    }
+}
+
+/// Clears `recording_settling` when the settling task ends, however it ends.
+struct SettlingGuard(Arc<AgentState>);
+
+impl Drop for SettlingGuard {
+    fn drop(&mut self) {
+        self.0
+            .recording_settling
+            .store(false, std::sync::atomic::Ordering::Release);
     }
 }
 

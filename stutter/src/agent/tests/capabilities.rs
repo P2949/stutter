@@ -13,6 +13,7 @@ fn version_response_reports_schema_version() {
 fn capabilities_report_limits_and_artifacts() {
     let state = AgentState {
         active_run: Mutex::new(None),
+        recording_settling: std::sync::atomic::AtomicBool::new(false),
         active_autotune: Mutex::new(None),
         daemon_state: Mutex::new(DaemonState::default()),
         runs_dir: PathBuf::from("."),
@@ -43,6 +44,7 @@ fn capabilities_report_limits_and_artifacts() {
 fn capabilities_report_remote_access_status() {
     let mut state = AgentState {
         active_run: Mutex::new(None),
+        recording_settling: std::sync::atomic::AtomicBool::new(false),
         active_autotune: Mutex::new(None),
         daemon_state: Mutex::new(DaemonState::default()),
         runs_dir: PathBuf::from("."),
@@ -90,6 +92,7 @@ fn capabilities_report_remote_access_status() {
 fn agent_health_monitor_uses_configured_thresholds() {
     let state = AgentState {
         active_run: Mutex::new(None),
+        recording_settling: std::sync::atomic::AtomicBool::new(false),
         active_autotune: Mutex::new(None),
         daemon_state: Mutex::new(DaemonState::default()),
         runs_dir: PathBuf::from("."),

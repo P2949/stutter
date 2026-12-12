@@ -12,6 +12,7 @@ use crate::{
 fn test_agent_state(token: Option<&str>, bind_loopback: bool) -> AgentState {
     AgentState {
         active_run: Mutex::new(None),
+        recording_settling: std::sync::atomic::AtomicBool::new(false),
         active_autotune: Mutex::new(None),
         daemon_state: Mutex::new(DaemonState::default()),
         runs_dir: PathBuf::from("/tmp"),

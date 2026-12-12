@@ -221,6 +221,33 @@ mod permit_tests {
         assert_eq!(limit.available_permits(), 1);
     }
 
+    /// The permit accounts for the bytes, so it outlives the read and is released only when the response body is dropped.
+    #[tokio::test]
+    async fn the_read_permit_is_held_until_the_response_body_is_dropped() {
+        use super::{ArtifactBody, bounded_blocking_held};
+        let limit = Arc::new(Semaphore::new(1));
+        let (bytes, permit) = bounded_blocking_held(&limit, || vec![1_u8, 2, 3])
+            .await
+            .unwrap();
+        let body = ArtifactBody {
+            data: Some(bytes.into()),
+            _permit: permit,
+        };
+        assert_eq!(
+            limit.available_permits(),
+            0,
+            "the body still holds its bytes"
+        );
+        let second = tokio::time::timeout(
+            std::time::Duration::from_millis(50),
+            limit.clone().acquire_owned(),
+        )
+        .await;
+        assert!(second.is_err(), "no further read while a body is alive");
+        drop(body);
+        assert_eq!(limit.available_permits(), 1);
+    }
+
     #[tokio::test]
     async fn a_panicking_job_releases_its_permit_once() {
         let limit = Arc::new(Semaphore::new(1));

@@ -49,6 +49,7 @@ pub(super) fn test_agent_state_custom(
 ) -> AgentState {
     AgentState {
         active_run: Mutex::new(None),
+        recording_settling: std::sync::atomic::AtomicBool::new(false),
         active_autotune: Mutex::new(None),
         daemon_state: Mutex::new(DaemonState::default()),
         runs_dir: std::env::temp_dir(),
@@ -71,6 +72,7 @@ pub(super) fn test_agent_state_custom(
 pub(super) fn test_agent_state(bind: SocketAddr, token: Option<&str>) -> AgentState {
     AgentState {
         active_run: Mutex::new(None),
+        recording_settling: std::sync::atomic::AtomicBool::new(false),
         active_autotune: Mutex::new(None),
         daemon_state: Mutex::new(DaemonState::default()),
         runs_dir: PathBuf::from("."),
