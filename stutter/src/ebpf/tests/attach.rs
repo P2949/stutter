@@ -24,6 +24,7 @@ struct FakeAttachOps {
     fail_programs: BTreeSet<&'static str>,
     tracepoint_calls: Vec<(&'static str, String, String)>,
     perf_calls: Vec<(&'static str, FaultPerfProbe)>,
+    detached: Vec<&'static str>,
 }
 
 impl FakeAttachOps {
@@ -40,6 +41,10 @@ impl FakeAttachOps {
 }
 
 impl AttachOps for FakeAttachOps {
+    fn detach_program(&mut self, program_name: &'static str) {
+        self.detached.push(program_name);
+    }
+
     fn attach_tracepoint(
         &mut self,
         program_name: &'static str,
@@ -393,4 +398,17 @@ fn drm_fence_optional_attach_warning_names_selected_tracepoints() {
             "{tracepoint} warning was not recorded"
         );
     }
+}
+
+#[test]
+fn a_fence_start_is_detached_when_its_done_cannot_attach() {
+    let discovery = fence_discovery();
+    let offsets =
+        crate::ebpf::tracepoints::drm_fence::drm_fence_tracepoint_offsets(&discovery).unwrap();
+    let mut plan =
+        ProbeActivationPlan::from_config(&MonitorConfig::default(), &attach_test_tracepoints())
+            .unwrap();
+    let mut fake = FakeAttachOps::fail_program("drm_fence_wait_done");
+    attach_drm_fence_tracepoints(&mut fake, &mut plan, &discovery, offsets);
+    assert_eq!(fake.detached, vec!["drm_fence_wait_start"]);
 }

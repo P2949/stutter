@@ -91,6 +91,9 @@ pub(crate) trait AttachOps {
         program_name: &'static str,
         probe: FaultPerfProbe,
     ) -> anyhow::Result<()>;
+
+    /// Undo a tracepoint attachment made earlier, so a probe whose halves cannot both attach is not left half-attached.
+    fn detach_program(&mut self, _program_name: &'static str) {}
 }
 
 pub(crate) struct AyaAttachOps<'a> {
@@ -104,6 +107,16 @@ impl<'a> AyaAttachOps<'a> {
 }
 
 impl AttachOps for AyaAttachOps<'_> {
+    fn detach_program(&mut self, program_name: &'static str) {
+        if let Some(Ok(program)) = self
+            .ebpf
+            .program_mut(program_name)
+            .map(<&mut TracePoint>::try_from)
+        {
+            let _ = program.unload();
+        }
+    }
+
     fn attach_tracepoint(
         &mut self,
         program_name: &'static str,
@@ -164,11 +177,15 @@ pub(crate) fn attach_kms_tracepoints(
         KmsTracepointProvider::Mixed | KmsTracepointProvider::Unavailable => return,
     };
 
-    if let Some(request) = selected_request_format(kms) {
-        attach_optional_kms_tracepoint(ops, activation_plan, request_program, request);
-    }
+    let requested = selected_request_format(kms).map(|request| {
+        attach_optional_kms_tracepoint(ops, activation_plan, request_program, request)
+    });
     if let Some(done) = kms.pageflip_done.as_ref() {
-        attach_optional_kms_tracepoint(ops, activation_plan, done_program, done);
+        let attached = attach_optional_kms_tracepoint(ops, activation_plan, done_program, done);
+        // A request that cannot be paired with its completion is not a flip timing: do not leave it attached.
+        if !attached && requested == Some(true) {
+            ops.detach_program(request_program);
+        }
     }
     if let (Some(program), Some(vblank)) = (vblank_program, kms.vblank_event.as_ref()) {
         attach_optional_kms_tracepoint(ops, activation_plan, program, vblank);
@@ -180,7 +197,7 @@ fn attach_optional_kms_tracepoint(
     activation_plan: &mut ProbeActivationPlan,
     program_name: &'static str,
     tracepoint: &DrmTracepointFormat,
-) {
+) -> bool {
     if let Err(err) = ops.attach_tracepoint(program_name, &tracepoint.category, &tracepoint.name) {
         activation_plan.push_tracepoint_attach_warning(
             ProbeKey::KmsPageflipTiming,
@@ -196,7 +213,9 @@ fn attach_optional_kms_tracepoint(
             tracepoint.ref_name(),
             err.source()
         );
+        return false;
     }
+    true
 }
 
 pub(crate) fn attach_drm_fence_tracepoints(
@@ -206,16 +225,25 @@ pub(crate) fn attach_drm_fence_tracepoints(
     offsets: DrmFenceTracepointOffsets,
 ) {
     if offsets.has_wait_interval {
-        if let Some(start) = discovery.selected_wait_start() {
+        let started = discovery.selected_wait_start().map(|start| {
             attach_optional_drm_fence_tracepoint(
                 ops,
                 activation_plan,
                 "drm_fence_wait_start",
                 start,
-            );
-        }
+            )
+        });
         if let Some(done) = discovery.selected_wait_done() {
-            attach_optional_drm_fence_tracepoint(ops, activation_plan, "drm_fence_wait_done", done);
+            let attached = attach_optional_drm_fence_tracepoint(
+                ops,
+                activation_plan,
+                "drm_fence_wait_done",
+                done,
+            );
+            // A start that cannot be paired with its done is not a latency measurement: do not leave it attached.
+            if !attached && started == Some(true) {
+                ops.detach_program("drm_fence_wait_start");
+            }
         }
     }
     if offsets.has_signal
@@ -230,7 +258,7 @@ fn attach_optional_drm_fence_tracepoint(
     activation_plan: &mut ProbeActivationPlan,
     program_name: &'static str,
     tracepoint: &DrmFenceTracepointFormat,
-) {
+) -> bool {
     if let Err(err) = ops.attach_tracepoint(program_name, &tracepoint.category, &tracepoint.name) {
         activation_plan.push_tracepoint_attach_warning(
             ProbeKey::DrmFenceLatency,
@@ -247,7 +275,9 @@ fn attach_optional_drm_fence_tracepoint(
             tracepoint.name,
             err.source()
         );
+        return false;
     }
+    true
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
