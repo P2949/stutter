@@ -73,7 +73,8 @@ fn read(path: &Path) -> Option<String> {
         .take(8192)
         .read_to_string(&mut text)
         .ok()?;
-    let text = text.trim().to_owned();
+    // Some sysfs files (pp_od_clk_voltage) are NUL-padded; the padding is not content.
+    let text = text.replace('\0', "").trim().to_owned();
     (!text.is_empty()).then_some(text)
 }
 
@@ -375,8 +376,13 @@ pub fn verify(
 pub fn sole_amd_device(drm_root: &Path) -> Option<PathBuf> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(drm_root).ok()?.flatten() {
-        let name = entry.file_name().into_string().ok()?;
-        let digits = name.strip_prefix("card")?;
+        // Entries such as `version`, `renderD128` or `card1-DP-1` are not cards: skip them, never give up.
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Some(digits) = name.strip_prefix("card") else {
+            continue;
+        };
         if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
             continue;
         }
