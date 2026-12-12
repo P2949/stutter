@@ -178,6 +178,37 @@ pub fn band(contexts: impl IntoIterator<Item = Option<ThermalContext>>) -> Optio
 }
 
 impl ThermalBand {
+    /// The band is ordered, plausible, and carries the tolerance its own spread derives, not an edited one.
+    pub fn is_derived(&self) -> bool {
+        self.is_ordered() && self.tolerance_mc == self.derived_tolerance_mc()
+    }
+
+    /// A band frozen before the tolerance was bound: ordered, with the ceiling it was given.
+    pub fn is_legacy(&self) -> bool {
+        self.is_ordered() && self.tolerance_mc == MAX_START_SPREAD_MC
+    }
+
+    fn is_ordered(&self) -> bool {
+        const RANGE: std::ops::RangeInclusive<i32> = -50_000..=200_000;
+        self.cpu_low_mc <= self.cpu_high_mc
+            && self.gpu_low_mc <= self.gpu_high_mc
+            && [
+                self.cpu_low_mc,
+                self.cpu_high_mc,
+                self.gpu_low_mc,
+                self.gpu_high_mc,
+            ]
+            .iter()
+            .all(|value| RANGE.contains(value))
+    }
+
+    fn derived_tolerance_mc(&self) -> i32 {
+        let observed = (self.cpu_high_mc - self.cpu_low_mc).max(self.gpu_high_mc - self.gpu_low_mc);
+        observed
+            .saturating_mul(2)
+            .clamp(MIN_START_TOLERANCE_MC, MAX_START_SPREAD_MC)
+    }
+
     /// Whether an attempt started within the spread of every pilot start.
     pub fn admits(&self, context: Option<ThermalContext>) -> bool {
         let inside = |value: Option<i32>, low: i32, high: i32| {

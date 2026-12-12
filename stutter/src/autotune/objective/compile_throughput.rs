@@ -109,12 +109,12 @@ pub(super) fn compare(
         .iter()
         .any(|signals| {
             signals.memory_pressure_some_avg10_percent.is_none()
-                || signals.signal_quality.memory_pressure.is_missing()
+                || signals.signal_quality.memory_pressure != ObjectiveSignalQuality::Direct
         })
     {
         return ExperimentResult::Inconclusive {
             reason:
-                "memory pressure guardrail not observed in both windows of the compile comparison"
+                "memory pressure guardrail not directly observed in both windows of the compile comparison"
                     .to_owned(),
         };
     }

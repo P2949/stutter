@@ -66,16 +66,28 @@ pub enum PilotRefusal {
 }
 
 impl FrozenConfirmationRule {
+    /// The digest of the current encoding. A rule with a thermal band is `v2`, which also binds the band's tolerance;
+    /// a rule without one has nothing more to bind and keeps the `v1` encoding.
     fn digest(&self) -> String {
+        self.digest_encoded(self.thermal_band.is_some())
+    }
+
+    fn digest_encoded(&self, with_tolerance: bool) -> String {
         let band = self.thermal_band.map_or_else(String::new, |band| {
+            let tolerance = if with_tolerance {
+                format!(":tolerance:{}", band.tolerance_mc)
+            } else {
+                String::new()
+            };
             format!(
-                ":thermal:{}:{}:{}:{}",
+                ":thermal:{}:{}:{}:{}{tolerance}",
                 band.cpu_low_mc, band.cpu_high_mc, band.gpu_low_mc, band.gpu_high_mc
             )
         });
+        let version = if with_tolerance { "v2" } else { "v1" };
         stutter_core::hash::sha256_hex(
             format!(
-                "pilot-rule-v1:{}:{}:{}:{}{}{band}",
+                "pilot-rule-{version}:{}:{}:{}:{}{}{band}",
                 self.pilot_runs,
                 self.pilot_cv_bp,
                 self.min_effect_bp,
@@ -84,6 +96,16 @@ impl FrozenConfirmationRule {
             )
             .as_bytes(),
         )
+    }
+
+    /// The digest matches the current encoding, or the legacy one for a band frozen before its tolerance was bound.
+    /// A legacy band can only carry the ceiling tolerance it was frozen with.
+    fn digest_matches(&self) -> bool {
+        if self.rule_sha256 == self.digest() {
+            return self.thermal_band.is_none_or(|band| band.is_derived());
+        }
+        self.rule_sha256 == self.digest_encoded(false)
+            && self.thermal_band.is_none_or(|band| band.is_legacy())
     }
 
     /// The same rule with the pilot's thermal band; the digest binds it.
@@ -111,7 +133,7 @@ impl FrozenConfirmationRule {
             && self.pilot_cv_bp <= MAX_CV_BP
             && self.min_effect_bp == min_effect
             && self.equivalence_margin_bp == min_effect / 2
-            && self.rule_sha256 == self.digest()
+            && self.digest_matches()
     }
 }
 
@@ -127,10 +149,15 @@ pub fn freeze(pilot_fps: &[f64]) -> Result<FrozenConfirmationRule, PilotRefusal>
     let mean = pilot_fps.iter().sum::<f64>() / n;
     let variance = pilot_fps.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0);
     // Rounded up so the rule is never finer than the pilot supports.
-    let cv_bp = (variance.sqrt() / mean * 10_000.0).ceil() as u32;
-    if cv_bp > MAX_CV_BP {
+    let cv = variance.sqrt() / mean * 10_000.0;
+    // Overflow or a degenerate mean must not become a precise-looking zero through the float-to-integer cast.
+    if !mean.is_finite() || !variance.is_finite() || !cv.is_finite() {
+        return Err(PilotRefusal::InvalidMeasurement);
+    }
+    if cv.ceil() > f64::from(MAX_CV_BP) {
         return Err(PilotRefusal::TooNoisy);
     }
+    let cv_bp = cv.ceil() as u32;
     let min_effect = cv_bp.saturating_mul(EFFECT_OVER_CV).max(EFFECT_FLOOR_BP);
     let mut rule = FrozenConfirmationRule {
         pilot_runs: pilot_fps.len() as u32,
@@ -331,5 +358,83 @@ mod tests {
         let mut wrong_digest = rule;
         wrong_digest.rule_sha256 = "0".repeat(64);
         assert!(!wrong_digest.is_consistent());
+    }
+
+    fn band() -> super::super::thermal::ThermalBand {
+        super::super::thermal::ThermalBand {
+            cpu_low_mc: 50_000,
+            cpu_high_mc: 52_000,
+            gpu_low_mc: 40_000,
+            gpu_high_mc: 41_000,
+            tolerance_mc: 4_000,
+        }
+    }
+
+    fn rule_with(band: super::super::thermal::ThermalBand) -> FrozenConfirmationRule {
+        freeze(&[70.0, 73.0, 67.0])
+            .unwrap()
+            .with_thermal_band(Some(band))
+    }
+
+    #[test]
+    fn the_thermal_tolerance_is_bound_by_the_digest() {
+        let rule = rule_with(band());
+        assert!(rule.is_consistent());
+        let mut looser = rule.clone();
+        looser.thermal_band = Some(super::super::thermal::ThermalBand {
+            tolerance_mc: 10_000,
+            ..band()
+        });
+        assert!(
+            !looser.is_consistent(),
+            "a changed tolerance under the old digest"
+        );
+        let mut redigested = looser.clone();
+        redigested.rule_sha256 = redigested.digest();
+        assert!(
+            !redigested.is_consistent(),
+            "a tolerance its spread does not derive"
+        );
+        assert_ne!(rule.rule_sha256, redigested.rule_sha256);
+        let reversed = super::super::thermal::ThermalBand {
+            cpu_low_mc: 60_000,
+            ..band()
+        };
+        assert!(!rule_with(reversed).is_consistent());
+        let absurd = super::super::thermal::ThermalBand {
+            gpu_high_mc: 900_000,
+            tolerance_mc: 10_000,
+            ..band()
+        };
+        assert!(!rule_with(absurd).is_consistent());
+    }
+
+    #[test]
+    fn a_band_frozen_before_the_tolerance_was_bound_stays_legacy() {
+        let legacy = super::super::thermal::ThermalBand {
+            tolerance_mc: super::super::thermal::MAX_START_SPREAD_MC,
+            ..band()
+        };
+        let mut rule = rule_with(legacy);
+        rule.rule_sha256 = rule.digest_encoded(false);
+        assert!(rule.is_consistent());
+        assert_ne!(rule.rule_sha256, rule.digest());
+        // The legacy digest cannot vouch for a tolerance it never bound.
+        let mut forged = rule_with(band());
+        forged.rule_sha256 = forged.digest_encoded(false);
+        assert!(!forged.is_consistent());
+    }
+
+    #[test]
+    fn a_pilot_whose_spread_overflows_is_refused_not_zero() {
+        assert_eq!(
+            freeze(&[f64::MAX, f64::MAX, f64::MAX]),
+            Err(PilotRefusal::InvalidMeasurement)
+        );
+        assert_eq!(
+            freeze(&[1e308, 1e-300, 1e308]),
+            Err(PilotRefusal::InvalidMeasurement)
+        );
+        assert!(freeze(&[70.0, 70.0, 70.0]).is_ok());
     }
 }

@@ -155,17 +155,27 @@ pub fn paired_interval(improvements: &[f64], confidence: f64) -> Option<Interval
     let variance = improvements.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n as f64 - 1.0);
     let critical = t_quantile(1.0 - (1.0 - confidence) / 2.0, (n - 1) as f64)?;
     let half = critical * (variance / n as f64).sqrt();
-    Some(Interval {
-        mean,
-        low: mean - half,
-        high: mean + half,
-        blocks: n,
-        confidence,
-    })
+    let (low, high) = (mean - half, mean + half);
+    // Finite inputs can still overflow; an interval with a non-finite part is no interval.
+    [mean, variance, half, low, high]
+        .iter()
+        .all(|value| value.is_finite())
+        .then_some(Interval {
+            mean,
+            low,
+            high,
+            blocks: n,
+            confidence,
+        })
 }
 
 /// The per-look confidence of a Bonferroni-adjusted sequential design: the total error budget
 /// `alpha` is divided over `looks`, so inspecting the data at every look never inflates it.
 pub fn bonferroni_confidence(alpha: f64, looks: u32) -> Option<f64> {
-    (alpha > 0.0 && alpha < 1.0 && looks >= 1).then(|| 1.0 - alpha / f64::from(looks))
+    if !(alpha > 0.0 && alpha < 1.0 && looks >= 1) {
+        return None;
+    }
+    // A budget so small that the adjusted confidence rounds to 1 cannot be evaluated as a quantile.
+    let confidence = 1.0 - alpha / f64::from(looks);
+    (confidence > 0.0 && confidence < 1.0).then_some(confidence)
 }

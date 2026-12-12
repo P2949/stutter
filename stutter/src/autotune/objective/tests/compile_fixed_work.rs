@@ -230,3 +230,41 @@ fn faster_compile_rejects_foreground_power_thermal_and_memory_regressions() {
         );
     }
 }
+
+#[test]
+fn a_derived_or_approximate_memory_pressure_does_not_satisfy_the_guardrail() {
+    let baseline = score(1_000, 12.0, 1);
+    let candidate = score(1_200, 12.0, 1);
+    for quality in [
+        ObjectiveSignalQuality::Derived,
+        ObjectiveSignalQuality::Approximate,
+    ] {
+        let base = fixed_work(&baseline, 31_400_000_000, "baseline");
+        let mut cand = fixed_work(&candidate, 28_000_000_000, "candidate");
+        cand.signal_quality.memory_pressure = quality;
+        let result = compare(
+            ObjectiveKind::CompileThroughputWithForegroundProtection,
+            &baseline,
+            &candidate,
+            &base,
+            &cand,
+        );
+        assert!(
+            matches!(result, ExperimentResult::Inconclusive { .. }),
+            "{quality:?}: {result:?}"
+        );
+    }
+    let mut out_of_range = fixed_work(&candidate, 28_000_000_000, "candidate");
+    out_of_range.memory_pressure_some_avg10_percent = Some(f32::NAN);
+    let result = compare(
+        ObjectiveKind::CompileThroughputWithForegroundProtection,
+        &baseline,
+        &candidate,
+        &fixed_work(&baseline, 31_400_000_000, "baseline"),
+        &out_of_range,
+    );
+    assert!(
+        matches!(result, ExperimentResult::Inconclusive { .. }),
+        "{result:?}"
+    );
+}

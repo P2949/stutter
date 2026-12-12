@@ -427,3 +427,20 @@ fn a_confidence_outside_the_unit_interval_is_refused_and_far_tails_are_exact() {
     }
     assert_eq!(t_quantile(0.5, 7.0).map(|t| t.abs() < 1e-12), Some(true));
 }
+
+#[test]
+fn extreme_finite_inputs_never_produce_a_nonfinite_interval() {
+    assert!(paired_interval(&[f64::MAX, f64::MAX], 0.95).is_none());
+    assert!(paired_interval(&[f64::MAX, -f64::MAX, f64::MAX], 0.95).is_none());
+    assert!(paired_interval(&[f64::MIN_POSITIVE, f64::MIN_POSITIVE], 0.95).is_some());
+    let identical = paired_interval(&[2.0, 2.0, 2.0], 0.95).unwrap();
+    assert_eq!((identical.low, identical.high), (2.0, 2.0));
+}
+
+#[test]
+fn a_budget_too_small_to_represent_is_refused() {
+    assert!(bonferroni_confidence(1e-300, 1).is_none());
+    assert!(bonferroni_confidence(f64::MIN_POSITIVE, 3).is_none());
+    assert!(bonferroni_confidence(0.05, 0).is_none());
+    assert_eq!(bonferroni_confidence(0.05, 5), Some(0.99));
+}

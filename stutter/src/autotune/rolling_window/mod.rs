@@ -39,6 +39,9 @@ pub struct RollingWindow {
     workload_progress: VecDeque<crate::workload_progress::WorkloadProgressRecord>,
     dropped_invalid_frames: u64,
     frame_stream: Option<crate::telemetry::quality::StreamQuality>,
+    /// The newest instant this window has been read at since it was last cleared. It is kept apart from what is
+    /// retained, so that forward pruning cannot let a late row revive a window that has already passed.
+    high_water_ms: u64,
 }
 
 impl RollingWindow {
@@ -58,6 +61,7 @@ impl RollingWindow {
             workload_progress: VecDeque::new(),
             dropped_invalid_frames: 0,
             frame_stream: None,
+            high_water_ms: 0,
         }
     }
 
@@ -102,7 +106,7 @@ impl RollingWindow {
     /// Account one interval's loss, whether or not it carried any task record.
     pub fn push_interval_loss(&mut self, elapsed_ms: u64, lost: u64) {
         if lost > 0 {
-            self.interval_losses.push_back((elapsed_ms, lost));
+            push_sorted_by_elapsed(&mut self.interval_losses, (elapsed_ms, lost), |loss| loss.0);
         }
         self.prune_to(
             self.latest_elapsed_ms()
@@ -112,7 +116,9 @@ impl RollingWindow {
     }
 
     pub(crate) fn push_cpu_throttle(&mut self, elapsed_ms: u64, total: u64) {
-        self.cpu_throttle.push_back((elapsed_ms, total));
+        push_sorted_by_elapsed(&mut self.cpu_throttle, (elapsed_ms, total), |reading| {
+            reading.0
+        });
         self.prune_to(
             self.latest_elapsed_ms()
                 .unwrap_or(elapsed_ms)
@@ -168,6 +174,8 @@ impl RollingWindow {
             && self.cpu_freq_events.is_empty()
             && self.foreground_events.is_empty()
             && self.workload_progress.is_empty()
+            && self.interval_losses.is_empty()
+            && self.cpu_throttle.is_empty()
     }
 
     /// Drops the frames and the stream attestation, for a source that ended or began a new epoch.
@@ -187,6 +195,8 @@ impl RollingWindow {
         self.cpu_freq_events.clear();
         self.foreground_events.clear();
         self.workload_progress.clear();
+        self.cpu_throttle.clear();
+        self.high_water_ms = 0;
         self.dropped_invalid_frames = 0;
         // Trust belongs to the data it described: a cleared window attests nothing.
         self.frame_stream = None;
@@ -205,6 +215,8 @@ impl RollingWindow {
             self.workload_progress
                 .back()
                 .map(|record| record.elapsed_ms),
+            self.interval_losses.back().map(|loss| loss.0),
+            self.cpu_throttle.back().map(|reading| reading.0),
         ]
         .into_iter()
         .flatten()
@@ -296,7 +308,10 @@ impl RollingWindow {
     /// Drop what is older than the window ending at `now_elapsed_ms`. The window never moves back: it ends at the newest
     /// observation held, so a late arrival is dropped with the rest of what that window has passed.
     pub fn prune_to(&mut self, now_elapsed_ms: u64) {
-        let now_elapsed_ms = now_elapsed_ms.max(self.latest_elapsed_ms().unwrap_or(0));
+        let now_elapsed_ms = now_elapsed_ms
+            .max(self.latest_elapsed_ms().unwrap_or(0))
+            .max(self.high_water_ms);
+        self.high_water_ms = now_elapsed_ms;
         let start_ms = self.window_start_ms_for(now_elapsed_ms);
 
         drain_front_before_elapsed(&mut self.intervals, start_ms, |record| record.elapsed_ms);
