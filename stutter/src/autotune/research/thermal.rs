@@ -22,6 +22,12 @@ pub const GPU_CEILING_MC: i32 = 100_000;
 pub struct ThermalReading {
     pub cpu_mc: Option<i32>,
     pub gpu_mc: Option<i32>,
+    /// Which hwmon device and channel the CPU reading came from (a digest of driver name, device path and channel), so
+    /// readings from different sensors are never read as one series. Absent from older records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_sensor: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_sensor: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,22 +60,63 @@ pub fn read_limits(hwmon_root: &Path) -> ThermalReading {
     read_file(hwmon_root, "temp1_crit")
 }
 
+/// A digest of the driver, the physical device and the channel a reading came from.
+fn sensor_identity(dir: &Path, name: &str, file: &str) -> u64 {
+    let device = std::fs::canonicalize(dir.join("device")).unwrap_or_default();
+    let channel = file.split('_').next().unwrap_or(file);
+    let label = std::fs::read_to_string(dir.join(format!("{channel}_label"))).unwrap_or_default();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in name
+        .bytes()
+        .chain([0])
+        .chain(device.to_string_lossy().bytes())
+        .chain([0])
+        .chain(channel.bytes())
+        .chain([0])
+        .chain(label.trim().bytes())
+    {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+/// One class's reading: with more than one matching device the sensor is ambiguous, so the reading is unknown rather
+/// than whichever directory the filesystem listed first.
+fn pick(found: &mut Vec<(i32, u64)>) -> (Option<i32>, Option<u64>) {
+    found.sort_unstable_by_key(|(_, id)| *id);
+    found.dedup_by_key(|(_, id)| *id);
+    match found.as_slice() {
+        [(value, id)] => (Some(*value), Some(*id)),
+        _ => (None, None),
+    }
+}
+
 fn read_file(hwmon_root: &Path, file: &str) -> ThermalReading {
     let mut reading = ThermalReading::default();
     let Ok(entries) = std::fs::read_dir(hwmon_root) else {
         return reading;
     };
+    let (mut cpu, mut gpu) = (Vec::new(), Vec::new());
     for entry in entries.flatten() {
         let dir = entry.path();
         let Ok(name) = std::fs::read_to_string(dir.join("name")) else {
             continue;
         };
-        match name.trim() {
-            "coretemp" | "k10temp" => reading.cpu_mc = reading.cpu_mc.or(temperature(&dir, file)),
-            "amdgpu" => reading.gpu_mc = reading.gpu_mc.or(temperature(&dir, file)),
-            _ => {}
+        let name = name.trim();
+        let target = match name {
+            "coretemp" | "k10temp" => &mut cpu,
+            "amdgpu" => &mut gpu,
+            _ => continue,
+        };
+        // A device that exists but cannot be read still makes the class ambiguous only if it reads; an unreadable one
+        // contributes nothing.
+        if let Some(value) = temperature(&dir, file) {
+            target.push((value, sensor_identity(&dir, name, file)));
         }
     }
+    (reading.cpu_mc, reading.cpu_sensor) = pick(&mut cpu);
+    (reading.gpu_mc, reading.gpu_sensor) = pick(&mut gpu);
     reading
 }
 
@@ -97,6 +144,16 @@ pub fn state(contexts: &[Option<ThermalContext>]) -> ThermalState {
         let temps = temps?;
         Some((*temps.iter().min()?, *temps.iter().max()?))
     };
+    // Readings from different devices or channels are not one series, whatever their values.
+    let one_sensor = |id: fn(&ThermalReading) -> Option<u64>| {
+        let mut seen = all
+            .iter()
+            .flat_map(|c| [id(&c.start), id(&c.end), id(&c.limit)])
+            .flatten();
+        seen.next()
+            .is_none_or(|first| seen.all(|other| other == first))
+    };
+    let sensors_changed = !one_sensor(|r| r.cpu_sensor) || !one_sensor(|r| r.gpu_sensor);
     let ended_limited = all.iter().any(|c| {
         let ceiling =
             |limit: Option<i32>, fallback: i32| limit.map_or(fallback, |l| l - LIMIT_MARGIN_MC);
@@ -109,6 +166,7 @@ pub fn state(contexts: &[Option<ThermalContext>]) -> ThermalState {
     });
     let (cpu, gpu) = (spread(|r| r.cpu_mc), spread(|r| r.gpu_mc));
     let drifted = ended_limited
+        || sensors_changed
         || [cpu, gpu]
             .into_iter()
             .flatten()
@@ -241,6 +299,7 @@ impl ThermalContext {
         let at = |cpu, gpu| ThermalReading {
             cpu_mc: Some(cpu),
             gpu_mc: Some(gpu),
+            ..Default::default()
         };
         Some(Self {
             start: at(55_000, 48_000),

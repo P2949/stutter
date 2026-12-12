@@ -166,6 +166,7 @@ fn attempts_must_share_a_thermal_context_to_be_one_comparison() {
     let reading = |cpu, gpu| ThermalReading {
         cpu_mc: Some(cpu),
         gpu_mc: Some(gpu),
+        ..Default::default()
     };
     let evidence =
         |start_of: &dyn Fn(u32) -> i32, end_cpu: i32| -> BTreeMap<u32, AttemptEvidenceV1> {

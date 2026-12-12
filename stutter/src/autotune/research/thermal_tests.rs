@@ -4,6 +4,7 @@ fn reading(cpu: i32, gpu: i32) -> ThermalReading {
     ThermalReading {
         cpu_mc: Some(cpu),
         gpu_mc: Some(gpu),
+        ..Default::default()
     }
 }
 
@@ -28,7 +29,8 @@ fn the_cpu_package_and_gpu_edge_are_read_from_hwmon_and_a_bad_reading_is_unknown
     hwmon(root.path(), 0, "nvme", "41000");
     hwmon(root.path(), 1, "coretemp", "52000");
     hwmon(root.path(), 2, "amdgpu", "47000");
-    assert_eq!(read(root.path()), reading(52_000, 47_000));
+    let got = read(root.path());
+    assert_eq!((got.cpu_mc, got.gpu_mc), (Some(52_000), Some(47_000)));
     // A sensor that reports nonsense is unknown, never a temperature.
     hwmon(root.path(), 2, "amdgpu", "-5");
     assert_eq!(read(root.path()).gpu_mc, None);
@@ -72,6 +74,7 @@ fn a_hot_start_a_throttled_end_or_a_missing_record_is_not_one_comparison() {
         start: ThermalReading {
             cpu_mc: Some(50_000),
             gpu_mc: None,
+            ..Default::default()
         },
         end: reading(60_000, 60_000),
     });
@@ -87,6 +90,7 @@ fn the_ceiling_comes_from_the_sensors_own_critical_temperature() {
             limit: ThermalReading {
                 cpu_mc: Some(cpu_crit),
                 gpu_mc: Some(110_000),
+                ..Default::default()
             },
         })
     };
@@ -108,7 +112,8 @@ fn the_real_limits_are_read_from_temp1_crit() {
     hwmon(root.path(), 2, "amdgpu", "47000");
     std::fs::write(root.path().join("hwmon1/temp1_crit"), "100000\n").unwrap();
     std::fs::write(root.path().join("hwmon2/temp1_crit"), "110000\n").unwrap();
-    assert_eq!(read_limits(root.path()), reading(100_000, 110_000));
+    let got = read_limits(root.path());
+    assert_eq!((got.cpu_mc, got.gpu_mc), (Some(100_000), Some(110_000)));
 }
 
 #[test]
@@ -117,6 +122,7 @@ fn a_confirmation_that_drifted_from_its_pilot_is_outside_the_frozen_band() {
         let start = ThermalReading {
             cpu_mc: Some(cpu),
             gpu_mc: Some(55_000),
+            ..Default::default()
         };
         Some(ThermalContext {
             start,
@@ -157,4 +163,59 @@ fn the_confirmation_tolerance_is_what_the_pilot_itself_showed() {
     ])
     .unwrap();
     assert_eq!(loose.tolerance_mc, 10_000);
+}
+
+fn named_hwmon(root: &std::path::Path, dir: &str, name: &str, temp: &str) {
+    let path = root.join(dir);
+    std::fs::create_dir_all(&path).unwrap();
+    std::fs::write(path.join("name"), name).unwrap();
+    std::fs::write(path.join("temp1_input"), temp).unwrap();
+}
+
+#[test]
+fn a_reading_carries_the_identity_of_its_sensor() {
+    let root = tempfile::tempdir().unwrap();
+    named_hwmon(root.path(), "hwmon1", "coretemp\n", "50000\n");
+    named_hwmon(root.path(), "hwmon5", "amdgpu\n", "45000\n");
+    let reading = read(root.path());
+    assert_eq!(
+        (reading.cpu_mc, reading.gpu_mc),
+        (Some(50_000), Some(45_000))
+    );
+    assert!(reading.cpu_sensor.is_some() && reading.gpu_sensor.is_some());
+    assert_ne!(reading.cpu_sensor, reading.gpu_sensor);
+    assert_eq!(read(root.path()), reading, "identity is deterministic");
+}
+
+#[test]
+fn two_gpus_make_the_gpu_reading_unknown_not_the_first_listed() {
+    let root = tempfile::tempdir().unwrap();
+    named_hwmon(root.path(), "hwmon1", "coretemp\n", "50000\n");
+    named_hwmon(root.path(), "hwmon5", "amdgpu\n", "45000\n");
+    named_hwmon(root.path(), "hwmon6", "amdgpu\n", "47000\n");
+    // Distinct devices need distinct identities: give each a different channel label.
+    std::fs::write(root.path().join("hwmon6/temp1_label"), "junction").unwrap();
+    let reading = read(root.path());
+    assert_eq!(reading.gpu_mc, None);
+    assert_eq!(reading.gpu_sensor, None);
+    assert_eq!(reading.cpu_mc, Some(50_000));
+}
+
+#[test]
+fn readings_from_different_sensors_are_drift_even_with_equal_values() {
+    let tagged = |sensor| {
+        let mut r = reading(55_000, 50_000);
+        r.cpu_sensor = Some(sensor);
+        r.gpu_sensor = Some(9);
+        r
+    };
+    let context = |cpu_sensor| {
+        Some(ThermalContext {
+            start: tagged(cpu_sensor),
+            end: tagged(cpu_sensor),
+            limit: ThermalReading::default(),
+        })
+    };
+    assert_eq!(state(&[context(1), context(1)]), ThermalState::Consistent);
+    assert_eq!(state(&[context(1), context(2)]), ThermalState::Drifted);
 }
