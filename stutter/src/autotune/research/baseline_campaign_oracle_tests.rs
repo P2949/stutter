@@ -80,6 +80,7 @@ fn feed(
         let record = IntervalRecord {
             elapsed_ms: at * 1_000,
             process_pid: Some(target.pid.as_u32()),
+            process_start_ticks: Some(target.start_ticks),
             class: TaskClass::Game,
             samples: 400,
             max_ns: delay,

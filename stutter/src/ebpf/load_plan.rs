@@ -111,6 +111,10 @@ pub(crate) fn build_loader_plan(
                 entries: map_sizing.drm_fence_wait_start_entries,
             },
             MapMaxEntriesOverride {
+                map_name: "FENCE_WAITERS",
+                entries: map_sizing.drm_fence_wait_start_entries,
+            },
+            MapMaxEntriesOverride {
                 map_name: "FENCE_SIGNAL_TIMES",
                 entries: map_sizing.drm_fence_signal_entries,
             },

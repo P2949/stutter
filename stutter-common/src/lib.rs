@@ -122,6 +122,15 @@ pub const DROP_CPU_ACCOUNTING_UNTRACKED: u32 = 8;
 /// A block I/O request produced key 0, which is reserved as "untrackable".
 pub const DROP_BLOCK_ZERO_KEY: u32 = 9;
 pub const DROP_DRM_FENCE_MISSING_START: u32 = 10;
+/// Recording a KMS page-flip start failed (map full), so that flip has no duration.
+pub const DROP_KMS_FLIP_START_INSERT_FAILED: u32 = 11;
+/// Recording a DRM fence wait start, waiter count or signal time failed, so that wait is unmeasured.
+pub const DROP_DRM_FENCE_INSERT_FAILED: u32 = 12;
+/// Recording a per-task fault counter failed (map full), so that task's fault counts are incomplete.
+pub const DROP_PROCESS_LIFECYCLE_INSERT_FAILED: u32 = 13;
+/// A fence wait start replaced a live one for the same waiter, or a done had no waiter count to release: the wait
+/// pairing for that fence is ambiguous.
+pub const DROP_DRM_FENCE_AMBIGUOUS_WAITER: u32 = 14;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DropCounterMetadata {
@@ -142,7 +151,7 @@ pub struct DropCounterMetadata {
 /// slot consumes one `u64` per possible CPU plus kernel map metadata. The cost is
 /// small compared with the wakeup maps and ring buffer, but the ABI count still
 /// needs to stay exact.
-pub const DROP_COUNTERS_MAX: u32 = 11;
+pub const DROP_COUNTERS_MAX: u32 = 15;
 
 pub const DROP_COUNTER_METADATA: [DropCounterMetadata; DROP_COUNTERS_MAX as usize] = [
     DropCounterMetadata {
@@ -210,6 +219,30 @@ pub const DROP_COUNTER_METADATA: [DropCounterMetadata; DROP_COUNTERS_MAX as usiz
         constant_name: "DROP_DRM_FENCE_MISSING_START",
         field_name: "drm_fence_missing_start",
         label: "DRM fence missing wait start",
+    },
+    DropCounterMetadata {
+        index: DROP_KMS_FLIP_START_INSERT_FAILED,
+        constant_name: "DROP_KMS_FLIP_START_INSERT_FAILED",
+        field_name: "kms_flip_start_insert_failed",
+        label: "KMS flip start insert failed",
+    },
+    DropCounterMetadata {
+        index: DROP_DRM_FENCE_INSERT_FAILED,
+        constant_name: "DROP_DRM_FENCE_INSERT_FAILED",
+        field_name: "drm_fence_insert_failed",
+        label: "DRM fence record insert failed",
+    },
+    DropCounterMetadata {
+        index: DROP_PROCESS_LIFECYCLE_INSERT_FAILED,
+        constant_name: "DROP_PROCESS_LIFECYCLE_INSERT_FAILED",
+        field_name: "process_lifecycle_insert_failed",
+        label: "process lifecycle target insert failed",
+    },
+    DropCounterMetadata {
+        index: DROP_DRM_FENCE_AMBIGUOUS_WAITER,
+        constant_name: "DROP_DRM_FENCE_AMBIGUOUS_WAITER",
+        field_name: "drm_fence_ambiguous_waiter",
+        label: "DRM fence ambiguous waiter",
     },
 ];
 

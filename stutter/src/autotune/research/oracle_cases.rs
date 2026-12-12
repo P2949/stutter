@@ -295,11 +295,10 @@ pub fn evaluate(file: &CaseFile) -> Result<Evaluation, &'static str> {
         && !cases.iter().any(|case| case.reported_without_condition)
         // A case that ran external work passes only if that work was joined and its cgroup cleaned: otherwise the control may have
         // left load behind and its guardrail is unqualified.
-        && file.diagnoses.iter().all(|row| {
-            row.external_work.is_empty()
-                || (row.external_work.contains("all_joined=true")
-                    && row.external_work.contains("cleaned=true"))
-        });
+        && file
+            .diagnoses
+            .iter()
+            .all(|row| external_work_qualified(&row.case_id, &row.external_work));
     Ok(Evaluation {
         positives: summary.positives,
         included: summary.included,
@@ -310,6 +309,31 @@ pub fn evaluate(file: &CaseFile) -> Result<Evaluation, &'static str> {
         gate_passed,
         cases,
     })
+}
+
+/// The cases whose condition is external work: without a typed record of it, their control cannot be qualified.
+const LOAD_CASES: [&str; 3] = ["D1", "D3", "P6-IO"];
+
+/// Whether a row's external-work record qualifies it. A case that is its own load must carry a well-formed record of
+/// at least one worker, all joined and the cgroup cleaned; any other case may carry none, but one it does carry is held
+/// to the same format and result. The record is parsed field by field, never searched for substrings.
+fn external_work_qualified(case_id: &str, work: &str) -> bool {
+    if work.is_empty() {
+        return !LOAD_CASES.contains(&case_id);
+    }
+    let fields: Vec<&str> = work.split(' ').collect();
+    let [workers, joined, cleaned, cgroup] = fields.as_slice() else {
+        return false;
+    };
+    let workers = workers
+        .strip_prefix("workers=")
+        .and_then(|n| n.parse::<u32>().ok());
+    workers.is_some_and(|n| n > 0)
+        && *joined == "all_joined=true"
+        && *cleaned == "cleaned=true"
+        && cgroup
+            .strip_prefix("parent_cgroup=")
+            .is_some_and(|path| !path.is_empty())
 }
 
 /// The ground truth, frozen and written BEFORE any case is run: a file of its own that nothing later edits.

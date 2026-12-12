@@ -411,3 +411,25 @@ fn a_load_that_was_not_seen_competing_through_the_stretch_is_not_owned() {
         );
     }
 }
+
+#[test]
+fn a_duplicated_worker_or_a_cgroup_with_no_device_is_not_an_owned_load() {
+    let attests = |edit: &dyn Fn(&mut PressureControlEvidence)| {
+        let mut bad = good();
+        edit(&mut bad);
+        reconstruct(&bad).map(|receipt| attested(&receipt, &"aa".repeat(32), NOW))
+    };
+    // One process counted as two workers: its readings are reused as another's.
+    assert_eq!(
+        attests(&|e| {
+            let copy = e.load.processes[0].clone();
+            e.load.processes[1] = copy;
+        }),
+        Ok(Err("PressureNotOwnedByCampaign"))
+    );
+    // A directory recorded without the device of its kernel generation is not an identified one.
+    assert_eq!(
+        attests(&|e| e.load.cgroup_device = 0),
+        Ok(Err("PressureNotOwnedByCampaign"))
+    );
+}

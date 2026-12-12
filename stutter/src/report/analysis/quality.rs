@@ -58,6 +58,8 @@ pub(crate) fn data_quality_summary(
         .iter()
         .any(|warning| warning.starts_with("DRM fence "))
         || session.core.drop_counters.drm_fence_missing_start > 0
+        || session.core.drop_counters.drm_fence_insert_failed > 0
+        || session.core.drop_counters.drm_fence_ambiguous_waiter > 0
     {
         level = downgrade_quality(level, DataQualityLevel::Medium);
         reasons.push("DRM fence latency evidence is degraded or incomplete".to_owned());

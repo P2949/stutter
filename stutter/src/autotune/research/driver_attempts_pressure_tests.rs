@@ -154,6 +154,7 @@ fn window() -> Vec<AttemptResident> {
             elapsed_ms: source_ms,
             scheduler_timing: Some(timing),
             process_pid: Some(PID),
+            process_start_ticks: Some(TICKS),
             class: TaskClass::Game,
             samples: 100,
             max_ns: delay,
@@ -539,6 +540,7 @@ fn quiet_pair() -> Vec<AttemptResident> {
             let record = IntervalRecord {
                 elapsed_ms: at * 1_000,
                 process_pid: Some(PID),
+                process_start_ticks: Some(TICKS),
                 class: TaskClass::Game,
                 samples: 100,
                 max_ns: 100_000,

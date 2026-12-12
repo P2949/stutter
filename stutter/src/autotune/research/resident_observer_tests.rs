@@ -22,6 +22,7 @@ fn interval(pid: u32, class: TaskClass, events: u64, delay_ns: u64) -> IntervalR
     IntervalRecord {
         psi_read: true,
         process_pid: Some(pid),
+        process_start_ticks: Some(99),
         class,
         samples: events,
         max_ns: delay_ns,

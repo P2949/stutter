@@ -11,7 +11,7 @@ or `stutter/src/ebpf/maps.rs`.
 | --- | --- | ---: | --- | --- | --- |
 | `BPF_MAX_TRACKED_CPUS` | `stutter-common/src/lib.rs` | `16_384` | CPU-indexed BPF arrays used for runnable-depth and pending-wakeup accounting. | One slot per tracked CPU for each CPU-indexed array, plus kernel map metadata. | Do not lower below the highest CPU id expected on supported systems. The eBPF object asserts this stays at least `1024`. Out-of-range CPUs are skipped and counted with `DROP_CPU_ACCOUNTING_UNTRACKED`. |
 | `BPF_DEFAULT_EVENTS_RINGBUF_BYTES` | `stutter-common/src/lib.rs` | `256 KiB` | Fallback `EVENTS` ring-buffer size baked into the BPF object. | Locked kernel memory equal to the ring-buffer byte size, rounded by kernel/page constraints. | Prefer userspace auto-sizing or `--ringbuf-size-kb`; change the fallback only for loader-bypass scenarios. Keep it inside the userspace clamp. |
-| `DROP_COUNTERS_MAX` | `stutter-common/src/lib.rs` | `11` | Number of slots in the shared per-CPU drop-counter ABI. | One `u64` per counter slot per possible CPU, plus kernel map metadata. | Must match `DROP_COUNTER_METADATA.len()` and be greater than the highest `DROP_*` index. Increment it whenever a new drop reason is added. |
+| `DROP_COUNTERS_MAX` | `stutter-common/src/lib.rs` | `15` | Number of slots in the shared per-CPU drop-counter ABI. | One `u64` per counter slot per possible CPU, plus kernel map metadata. | Must match `DROP_COUNTER_METADATA.len()` and be greater than the highest `DROP_*` index. Increment it whenever a new drop reason is added. |
 
 Drop-counter labels and serialized field names live in
 `stutter_common::DROP_COUNTER_METADATA`. The metadata array is deliberately the
@@ -69,6 +69,7 @@ because BPF map capacities are fixed when the object is loaded.
 | `BLOCK_START` | `16_384` | `ebpf_sizing.block_start_entries` | `--ebpf-block-start-entries` | Block I/O start insert drops or fallback-key collisions appear. | More locked memory; stale in-flight block requests retain slots longer. |
 | `KMS_FLIP_STARTS` | `4_096` | `ebpf_sizing.kms_flip_start_entries` | none | KMS request/done matching loses starts under heavy display activity. | More locked memory for display correlation. |
 | `FENCE_WAIT_STARTS` | `4_096` | `ebpf_sizing.drm_fence_wait_start_entries` | `--ebpf-drm-fence-wait-start-entries` | The oldest pending waits are evicted and report no duration. | More locked memory for fence wait correlation. |
+| `FENCE_WAITERS` | `4_096` (shares `FENCE_WAIT_STARTS`) | `ebpf_sizing.drm_fence_wait_start_entries` | `--ebpf-drm-fence-wait-start-entries` | Per-fence waiter counts; an evicted count makes the fence's later waits ambiguous (`DROP_DRM_FENCE_AMBIGUOUS_WAITER`) and its signal unrecorded. | Same sizing knob as `FENCE_WAIT_STARTS`. |
 | `FENCE_SIGNAL_TIMES` | `4_096` | `ebpf_sizing.drm_fence_signal_entries` | `--ebpf-drm-fence-signal-entries` | The oldest signal records are evicted; only fences with a pending wait are recorded. | More locked memory for recent fence signal history. |
 
 Example:

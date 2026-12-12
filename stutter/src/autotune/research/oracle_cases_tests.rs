@@ -328,3 +328,33 @@ fn a_cause_reported_without_its_condition_does_not_count_when_reported_with_it()
     f.diagnoses[0].untreated_reported = vec!["io_pressure".into()];
     assert!(evaluate(&f).unwrap().gate_passed);
 }
+
+#[test]
+fn external_work_is_a_typed_record_not_a_substring_and_a_load_case_must_carry_one() {
+    let good = "workers=3 all_joined=true cleaned=true parent_cgroup=/x";
+    assert!(external_work_qualified("D1", good));
+    assert!(external_work_qualified("P6-IO", good));
+    // A case that is its own load, with no record, or a malformed or misleading one, is unqualified.
+    assert!(!external_work_qualified("D1", ""));
+    assert!(!external_work_qualified("D3", ""));
+    assert!(!external_work_qualified("P6-IO", ""));
+    for bad in [
+        "all_joined=true cleaned=true",
+        "workers=0 all_joined=true cleaned=true parent_cgroup=/x",
+        "workers=x all_joined=true cleaned=true parent_cgroup=/x",
+        "workers=3 all_joined=false cleaned=true parent_cgroup=/x",
+        "workers=3 all_joined=true cleaned=false parent_cgroup=/x",
+        "workers=3 all_joined=true cleaned=true parent_cgroup=",
+        "workers=3 all_joined=true cleaned=true",
+        "workers=3 cleaned=true all_joined=true parent_cgroup=/x",
+        "note: all_joined=true cleaned=true workers=3 parent_cgroup=/x",
+        "workers=3 all_joined=true cleaned=true parent_cgroup=/x all_joined=false",
+    ] {
+        assert!(!external_work_qualified("D1", bad), "{bad}");
+        assert!(!external_work_qualified("D0", bad), "{bad}");
+    }
+    // A no-load case may carry none.
+    assert!(external_work_qualified("D0", ""));
+    assert!(external_work_qualified("D2", ""));
+    assert!(external_work_qualified("D5", ""));
+}

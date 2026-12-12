@@ -196,6 +196,7 @@ fn every_attempts_observed_window_is_kept_beside_the_study_as_raw_counters() {
                     &[IntervalRecord {
                         psi_read: true,
                         process_pid: Some(process.pid.as_u32()),
+                        process_start_ticks: Some(process.start_ticks),
                         class: TaskClass::Game,
                         samples: 50,
                         max_ns: 700_000,
@@ -287,6 +288,7 @@ fn the_sealed_resident_observation_is_derived_only_when_every_attempt_verifies()
                     &[IntervalRecord {
                         psi_read: true,
                         process_pid: Some(target.pid.as_u32()),
+                        process_start_ticks: Some(target.start_ticks),
                         class: TaskClass::Game,
                         samples: 50,
                         max_ns: 700_000,
@@ -435,6 +437,7 @@ fn the_latency_record_is_derived_from_the_runtimes_own_events_and_decides_throug
                         elapsed_ms: source_ms,
                         scheduler_timing: Some(timing),
                         process_pid: Some(process.pid.as_u32()),
+                        process_start_ticks: Some(process.start_ticks),
                         class: TaskClass::Game,
                         samples: 500,
                         max_ns: tail,
@@ -664,6 +667,7 @@ fn a_justified_abstention_stands_on_the_planner_observation_the_runtime_derived_
                         &[crate::metrics::IntervalRecord {
                             psi_read: true,
                             process_pid: Some(target.pid.as_u32()),
+                            process_start_ticks: Some(target.start_ticks),
                             class: crate::process_tree::TaskClass::Game,
                             samples: 10,
                             max_ns: 500_000,

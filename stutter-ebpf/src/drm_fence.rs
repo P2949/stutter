@@ -6,14 +6,17 @@ use stutter_common::{
     DRM_FENCE_EVENT_SIGNAL, DRM_FENCE_EVENT_WAIT_DONE, DRM_FENCE_EVENT_WAIT_INTERVAL,
     DRM_FENCE_HAS_CONTEXT, DRM_FENCE_HAS_DURATION, DRM_FENCE_HAS_PID, DRM_FENCE_HAS_SEQNO,
     DRM_FENCE_HAS_TIMELINE, DRM_FENCE_IS_EXPORTER_SIDE, DRM_FENCE_IS_IMPORTER_SIDE,
-    DRM_FENCE_WAIT_DONE_WITHOUT_START, DROP_DRM_FENCE_MISSING_START, DrmFenceEvent,
-    EVENT_DRM_FENCE,
+    DRM_FENCE_WAIT_DONE_WITHOUT_START, DROP_DRM_FENCE_AMBIGUOUS_WAITER,
+    DROP_DRM_FENCE_INSERT_FAILED, DROP_DRM_FENCE_MISSING_START, DrmFenceEvent, EVENT_DRM_FENCE,
 };
 
 use crate::{
     drop_counters::increment_drop_counter,
     fence_offsets::*,
-    maps::{FENCE_SIGNAL_TIMES, FENCE_WAIT_STARTS, FenceKey, FenceSignal, FenceWaitStart},
+    maps::{
+        FENCE_SIGNAL_TIMES, FENCE_WAIT_STARTS, FENCE_WAITERS, FenceKey, FenceSignal, FenceWaitKey,
+        FenceWaitStart,
+    },
     trace_read::{read_optional_u32, read_optional_u64},
 };
 
@@ -54,7 +57,27 @@ pub fn try_drm_fence_wait_start(ctx: TracePointContext) -> u32 {
         provider: unsafe { core::ptr::read_volatile(&raw const DRM_FENCE_WAIT_START_PROVIDER) },
         gpu_role: unsafe { core::ptr::read_volatile(&raw const DRM_FENCE_WAIT_START_GPU_ROLE) },
     };
-    let _ = FENCE_WAIT_STARTS.insert(identity.key, start, 0);
+    let waiter = FenceWaitKey {
+        context: identity.key.context,
+        seqno: identity.key.seqno,
+        tid: start.tid,
+        _pad: 0,
+    };
+    // A wait starts once per thread and fence. A second start for the same waiter replaces a live one: which of the two
+    // the next done belongs to is not known, so the pairing is counted as ambiguous.
+    let waiting = unsafe { FENCE_WAITERS.get(identity.key).copied() }.unwrap_or(0);
+    if unsafe { FENCE_WAIT_STARTS.get(waiter) }.is_some() {
+        increment_drop_counter(DROP_DRM_FENCE_AMBIGUOUS_WAITER);
+    } else if FENCE_WAITERS
+        .insert(identity.key, waiting.saturating_add(1), 0)
+        .is_err()
+    {
+        increment_drop_counter(DROP_DRM_FENCE_INSERT_FAILED);
+        return 0;
+    }
+    if FENCE_WAIT_STARTS.insert(waiter, start, 0).is_err() {
+        increment_drop_counter(DROP_DRM_FENCE_INSERT_FAILED);
+    }
 
     0
 }
@@ -81,10 +104,32 @@ pub fn try_drm_fence_wait_done(ctx: TracePointContext) -> u32 {
     }
 
     let now = unsafe { bpf_ktime_get_ns() };
-    let start = unsafe { FENCE_WAIT_STARTS.get(identity.key).copied() };
-    let _ = FENCE_WAIT_STARTS.remove(identity.key);
+    let tid = (bpf_get_current_pid_tgid() & 0xffff_ffff) as u32;
+    let waiter = FenceWaitKey {
+        context: identity.key.context,
+        seqno: identity.key.seqno,
+        tid,
+        _pad: 0,
+    };
+    let start = unsafe { FENCE_WAIT_STARTS.get(waiter).copied() };
+    let _ = FENCE_WAIT_STARTS.remove(waiter);
+    // The signal time is shared by every waiter of the fence: it is read for each, and released with the last one.
     let signal = unsafe { FENCE_SIGNAL_TIMES.get(identity.key).copied() };
-    let _ = FENCE_SIGNAL_TIMES.remove(identity.key);
+    if start.is_some() {
+        match unsafe { FENCE_WAITERS.get(identity.key).copied() } {
+            Some(waiting) if waiting > 1 => {
+                if FENCE_WAITERS.insert(identity.key, waiting - 1, 0).is_err() {
+                    increment_drop_counter(DROP_DRM_FENCE_INSERT_FAILED);
+                }
+            }
+            Some(_) => {
+                let _ = FENCE_WAITERS.remove(identity.key);
+                let _ = FENCE_SIGNAL_TIMES.remove(identity.key);
+            }
+            // A start with no waiter count: the count was evicted, so which waiters remain is not known.
+            None => increment_drop_counter(DROP_DRM_FENCE_AMBIGUOUS_WAITER),
+        }
+    }
 
     let (
         event_kind,
@@ -191,22 +236,27 @@ pub fn try_drm_fence_signal(ctx: TracePointContext) -> u32 {
     }
 
     // The GPU signals thousands of fences a second; only one somebody waits on is evidence.
-    if unsafe { FENCE_WAIT_STARTS.get(identity.key) }.is_none() {
+    if unsafe { FENCE_WAITERS.get(identity.key) }.is_none() {
         return 0;
     }
 
     let now = unsafe { bpf_ktime_get_ns() };
     let provider = unsafe { core::ptr::read_volatile(&raw const DRM_FENCE_SIGNAL_PROVIDER) };
     let gpu_role = unsafe { core::ptr::read_volatile(&raw const DRM_FENCE_SIGNAL_GPU_ROLE) };
-    let _ = FENCE_SIGNAL_TIMES.insert(
-        identity.key,
-        FenceSignal {
-            ts: now,
-            provider,
-            gpu_role,
-        },
-        0,
-    );
+    if FENCE_SIGNAL_TIMES
+        .insert(
+            identity.key,
+            FenceSignal {
+                ts: now,
+                provider,
+                gpu_role,
+            },
+            0,
+        )
+        .is_err()
+    {
+        increment_drop_counter(DROP_DRM_FENCE_INSERT_FAILED);
+    }
 
     emit_ringbuf_event!(
         DrmFenceEvent,

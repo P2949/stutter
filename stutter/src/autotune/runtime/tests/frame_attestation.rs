@@ -483,3 +483,38 @@ fn retiring_a_source_seals_the_rows_it_withheld_into_the_attempt_record() {
         windows[0].guard_events
     );
 }
+
+/// The same owed loss at a phase boundary: `clear_measurement_window` seals it into the attempt that incurred it before
+/// the window resets, so it neither vanishes nor lands in the next attempt.
+#[test]
+fn a_phase_boundary_seals_the_rows_the_ending_phase_owes_into_its_own_attempt() {
+    use crate::autotune::research::{
+        action_child::ChildTarget,
+        resident_observer::{ResidentObserver, SharedResident, guard_events::GuardEvent},
+    };
+    let (mut runtime, pid, ticks) = runtime_with_source();
+    let resident: SharedResident =
+        std::sync::Arc::new(std::sync::Mutex::new(ResidentObserver::default()));
+    runtime.set_research_resident(Some(resident.clone()));
+    let target = ChildTarget {
+        pid: pid.into(),
+        start_ticks: ticks,
+        uid: crate::syscall::geteuid(),
+    };
+    resident.lock().unwrap().arm(target, Some(0), 100);
+    runtime.frame_withheld = 4;
+    runtime.clear_measurement_window();
+    assert_eq!(runtime.frame_withheld, 0);
+    // A second boundary owes nothing more: no double count.
+    runtime.clear_measurement_window();
+    let windows = resident.lock().unwrap().freeze(200);
+    let sealed: u64 = windows[0]
+        .guard_events
+        .iter()
+        .filter_map(|event| match event {
+            GuardEvent::FrameLoss { lost, .. } => Some(*lost),
+            _ => None,
+        })
+        .sum();
+    assert_eq!(sealed, 4, "{:?}", windows[0].guard_events);
+}

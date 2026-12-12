@@ -1,10 +1,11 @@
 use aya_ebpf::{helpers::bpf_ktime_get_ns, programs::TracePointContext};
 use stutter_common::{
-    KMS_FLIP_EVENT_PAGEFLIP_DONE, KMS_FLIP_EVENT_VBLANK, KMS_FLIP_PROVIDER_AMDGPU,
-    KMS_FLIP_PROVIDER_DRM, KMS_FLIP_PROVIDER_I915,
+    DROP_KMS_FLIP_START_INSERT_FAILED, KMS_FLIP_EVENT_PAGEFLIP_DONE, KMS_FLIP_EVENT_VBLANK,
+    KMS_FLIP_PROVIDER_AMDGPU, KMS_FLIP_PROVIDER_DRM, KMS_FLIP_PROVIDER_I915,
 };
 
 use crate::{
+    drop_counters::increment_drop_counter,
     kms_emit::emit_kms_flip_event,
     maps::{KMS_FLIP_STARTS, KmsFlipKey},
     trace_offsets::*,
@@ -139,7 +140,9 @@ fn try_kms_flip_request(
     }
 
     let now = unsafe { bpf_ktime_get_ns() };
-    let _ = KMS_FLIP_STARTS.insert(key, now, 0);
+    if KMS_FLIP_STARTS.insert(key, now, 0).is_err() {
+        increment_drop_counter(DROP_KMS_FLIP_START_INSERT_FAILED);
+    }
 
     0
 }

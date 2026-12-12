@@ -101,6 +101,7 @@ pub(super) fn fixture_window(
                 elapsed_ms: elapsed,
                 scheduler_timing: Some(timing),
                 process_pid: Some(target.pid.as_u32()),
+                process_start_ticks: Some(target.start_ticks),
                 class: TaskClass::Game,
                 samples: 500,
                 max_ns: tail_ns,

@@ -72,6 +72,7 @@ fn a_twenty_minute_admitted_rate_window_streams_seals_and_replays_without_loss()
     histogram.record(2_000_000);
     let mut interval = IntervalRecord {
         process_pid: Some(pid),
+        process_start_ticks: Some(start_ticks),
         class: TaskClass::Game,
         samples: 1,
         max_ns: 2_000_000,

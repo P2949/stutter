@@ -136,11 +136,25 @@ fn in_own_cgroup(load: &LoadRecord) -> bool {
         first.cgroup.rsplit_once('/').is_some_and(|(parent, name)| {
             name.starts_with(PREFIX)
                 && !load.parent_cgroup.is_empty()
-                // The directory itself was identified by its kernel generation, not only named.
+                // The directory itself was identified by its kernel generation (device and inode), not only named.
                 && load.cgroup_inode != 0
+                && load.cgroup_device != 0
                 && parent == load.parent_cgroup.trim_end_matches('/')
         }) && load.processes.iter().all(|w| w.cgroup == first.cgroup)
     })
+}
+
+/// Every worker is its own process: no pid or (pid, start) pair appears twice, so one process's readings are not counted
+/// as several workers' work.
+fn distinct_workers(load: &LoadRecord) -> bool {
+    let pids: std::collections::BTreeSet<_> =
+        load.processes.iter().map(|w| w.pid.as_u32()).collect();
+    let pairs: std::collections::BTreeSet<_> = load
+        .processes
+        .iter()
+        .map(|w| (w.pid.as_u32(), w.start_ticks))
+        .collect();
+    pids.len() == load.processes.len() && pairs.len() == load.processes.len()
 }
 
 fn placed(load: &LoadRecord) -> bool {
@@ -176,6 +190,7 @@ pub fn reconstruct(
             .processes
             .iter()
             .all(|worker| worker.pid != load.pid && worker.pid.as_u32() != 0 && worker.start_ticks != 0)
+        && distinct_workers(load)
         && placed(load)
         && sampled(load)
         && in_own_cgroup(load);

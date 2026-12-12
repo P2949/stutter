@@ -2,9 +2,10 @@ use aya_ebpf::{
     helpers::bpf_get_current_pid_tgid,
     programs::{PerfEventContext, TracePointContext},
 };
-use stutter_common::{EVENT_EXEC, ExecEvent};
+use stutter_common::{DROP_PROCESS_LIFECYCLE_INSERT_FAILED, EVENT_EXEC, ExecEvent};
 
 use crate::{
+    drop_counters::increment_drop_counter,
     maps::{FaultCounters, PREV_FAULTS, TARGET_PIDS},
     runnable_depth::{decrement_target_pending, remove_runnable_task_if_present},
     target_filter::{is_target_pid, is_target_pid_or_current_cgroup},
@@ -59,7 +60,12 @@ pub(crate) fn try_major_fault(_ctx: PerfEventContext) -> u32 {
         if let Some(counters) = PREV_FAULTS.get_ptr_mut(tid) {
             unsafe { (*counters).maj += 1 };
         } else {
-            let _ = PREV_FAULTS.insert(tid, FaultCounters { maj: 1, min: 0 }, 0);
+            if PREV_FAULTS
+                .insert(tid, FaultCounters { maj: 1, min: 0 }, 0)
+                .is_err()
+            {
+                increment_drop_counter(DROP_PROCESS_LIFECYCLE_INSERT_FAILED);
+            }
         }
     }
     0
@@ -72,7 +78,12 @@ pub(crate) fn try_minor_fault(_ctx: PerfEventContext) -> u32 {
         if let Some(counters) = PREV_FAULTS.get_ptr_mut(tid) {
             unsafe { (*counters).min += 1 };
         } else {
-            let _ = PREV_FAULTS.insert(tid, FaultCounters { maj: 0, min: 1 }, 0);
+            if PREV_FAULTS
+                .insert(tid, FaultCounters { maj: 0, min: 1 }, 0)
+                .is_err()
+            {
+                increment_drop_counter(DROP_PROCESS_LIFECYCLE_INSERT_FAILED);
+            }
         }
     }
     0

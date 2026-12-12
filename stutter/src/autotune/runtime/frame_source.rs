@@ -174,6 +174,7 @@ impl AutotuneRuntime {
         let now_unix = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_secs());
+        let unplaced_owed = aligned.unplaced;
         let mut newest_mapped = None;
         let mut first = true;
         for (epoch, event) in aligned.frames {
@@ -209,6 +210,11 @@ impl AutotuneRuntime {
                 }
             }
             self.controller.window.push_frame(event);
+        }
+        // A poll that placed rows but delivered no frame to carry them (only unplaced rows) still owes that loss: it is held
+        // for the next frame or sealed at the next boundary, never dropped with the poll.
+        if first && origin.is_some() {
+            self.frame_withheld = self.frame_withheld.saturating_add(unplaced_owed);
         }
         // Frame age is measured on the controller's clock from the frame's mapped time, never
         // from when it was read: an old backlog read now is old. It is only claimed when the
@@ -294,8 +300,14 @@ impl AutotuneRuntime {
     /// Ends a measurement phase: clears the window and discards the frames already waiting in the
     /// source, so nothing produced before the boundary is scored in the next phase.
     pub(super) fn clear_measurement_window(&mut self) {
+        // What this phase owes is sealed into its own attempt before the boundary, not zeroed with the window: it must
+        // not vanish, and it must not be charged to the next attempt.
+        seal_withheld_frames(
+            std::mem::take(&mut self.frame_withheld),
+            self.research_resident.as_ref(),
+            self.managed_source.as_ref(),
+        );
         self.controller.window.clear();
-        self.frame_withheld = 0;
         if let Some(source) = self.managed_source.as_mut() {
             source.discard_pending(Path::new("/proc"), Instant::now());
         }

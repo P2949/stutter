@@ -256,7 +256,15 @@ impl ResidentObserver {
         let mut pressure_read = false;
         for record in records.iter().filter(|r| is_primary_game_class(r.class)) {
             match record.process_pid {
-                Some(pid) if pid == running.target.pid.as_u32() => {}
+                Some(pid) if pid == running.target.pid.as_u32() => {
+                    // The pid alone is not the process: a row of the same pid under another start time, or with none, is
+                    // an earlier holder of the pid or an unauthenticated one. It is never attributed to the target, and
+                    // the window is no longer known to be the target's.
+                    if record.process_start_ticks != Some(running.target.start_ticks) {
+                        running.target_changed = true;
+                        continue;
+                    }
+                }
                 Some(_) => {
                     running.target_changed = true;
                     continue;
@@ -297,6 +305,7 @@ impl ResidentObserver {
                 records.iter().filter(|record| {
                     is_primary_game_class(record.class)
                         && record.process_pid == Some(running.target.pid.as_u32())
+                        && record.process_start_ticks == Some(running.target.start_ticks)
                 }),
             );
             if running.epochs.len() < MAX_EPOCHS {

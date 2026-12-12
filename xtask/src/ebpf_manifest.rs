@@ -14,6 +14,7 @@ const MAP_NAMES: &[&str] = &[
     "DROP_COUNTERS",
     "EVENTS",
     "FENCE_SIGNAL_TIMES",
+    "FENCE_WAITERS",
     "FENCE_WAIT_STARTS",
     "IRQ_START_TIMES",
     "KMS_FLIP_STARTS",

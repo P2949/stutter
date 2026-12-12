@@ -75,6 +75,10 @@ fn recording_serializes_sorted_tasks_schema_histogram_spikes_and_drop_counters()
         cpu_accounting_untracked: 0,
         block_zero_keys: 0,
         drm_fence_missing_start: 0,
+        kms_flip_start_insert_failed: 0,
+        drm_fence_insert_failed: 0,
+        process_lifecycle_insert_failed: 0,
+        drm_fence_ambiguous_waiter: 0,
         consumer_lost_intervals: 0,
         consumer_lost_frames: 0,
     };

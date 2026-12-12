@@ -85,6 +85,7 @@ pub(in super::super) fn loaded_attempt_continues(route: &mut Route) -> bool {
     let record = IntervalRecord {
         elapsed_ms: now * 1_000,
         process_pid: Some(process.pid.as_u32()),
+        process_start_ticks: Some(process.start_ticks),
         class: TaskClass::Game,
         samples: 200,
         max_ns: delay,

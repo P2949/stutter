@@ -347,6 +347,7 @@ fn six_arms_at_a_long_attempts_evidence_volume_stay_whole_and_inside_the_budget(
         let record = IntervalRecord {
             psi_read: true,
             process_pid: Some(target.pid.as_u32()),
+            process_start_ticks: Some(target.start_ticks),
             class: TaskClass::Game,
             samples: 50,
             max_ns: 700_000,

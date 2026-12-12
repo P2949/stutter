@@ -204,6 +204,7 @@ mod research_action_gate {
             }
             IntervalRecord {
                 process_pid: Some(pid),
+                process_start_ticks: Some(identity.start_ticks),
                 class: TaskClass::Game,
                 samples: events,
                 max_ns: 500_000,
@@ -273,6 +274,7 @@ mod research_action_gate {
                 elapsed_ms: second * 1_000,
                 psi_read: true,
                 process_pid: Some(pid),
+                process_start_ticks: Some(identity.start_ticks),
                 class: TaskClass::Game,
                 samples: 50,
                 max_ns: 400_000,

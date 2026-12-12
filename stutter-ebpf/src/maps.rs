@@ -68,6 +68,17 @@ pub struct FenceKey {
     pub seqno: u64,
 }
 
+/// One waiter on one fence: the wait start and done tracepoints run in the waiting thread, so the thread id tells two
+/// waiters of the same fence apart.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FenceWaitKey {
+    pub context: u64,
+    pub seqno: u64,
+    pub tid: u32,
+    pub _pad: u32,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct FenceWaitStart {
@@ -95,8 +106,17 @@ pub static KMS_FLIP_STARTS: HashMap<KmsFlipKey, u64> =
     HashMap::<KmsFlipKey, u64>::with_max_entries(KMS_FLIP_STARTS_MAP_MAX_ENTRIES, 0);
 
 #[map]
-pub static FENCE_WAIT_STARTS: LruHashMap<FenceKey, FenceWaitStart> =
-    LruHashMap::<FenceKey, FenceWaitStart>::with_max_entries(FENCE_WAIT_STARTS_MAP_MAX_ENTRIES, 0);
+pub static FENCE_WAIT_STARTS: LruHashMap<FenceWaitKey, FenceWaitStart> =
+    LruHashMap::<FenceWaitKey, FenceWaitStart>::with_max_entries(
+        FENCE_WAIT_STARTS_MAP_MAX_ENTRIES,
+        0,
+    );
+
+/// How many waiters a fence has now, so its signal is recorded while anyone waits and its signal record is released
+/// only when the last waiter is done.
+#[map]
+pub static FENCE_WAITERS: LruHashMap<FenceKey, u32> =
+    LruHashMap::<FenceKey, u32>::with_max_entries(FENCE_WAIT_STARTS_MAP_MAX_ENTRIES, 0);
 
 #[map]
 pub static FENCE_SIGNAL_TIMES: LruHashMap<FenceKey, FenceSignal> =
