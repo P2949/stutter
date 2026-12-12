@@ -213,6 +213,7 @@ fn a_self_consistent_chain_cannot_reorder_decisions_or_bypass_prerequisites() {
         reason: String::new(),
         attempts_used: plan[1].min_attempts,
         rule: None,
+        facts: None,
         prev_sha256: GENESIS.into(),
     };
     write_new(
@@ -254,6 +255,7 @@ fn a_self_consistent_chain_cannot_reorder_decisions_or_bypass_prerequisites() {
             } else {
                 None
             },
+            facts: None,
             prev_sha256: previous,
         };
         let bytes = serde_json::to_vec(&record).unwrap();
@@ -272,7 +274,14 @@ fn qualification_requires_attempts_and_a_valid_pilot_rule() {
     assert!(ledger.record(&plan[0], StudyResult::Qualified, "").is_err());
     for study in &plan[..2] {
         ledger
-            .record_run(study, StudyResult::Qualified, "", study.min_attempts)
+            .record_run_with_rule(
+                study,
+                StudyResult::Qualified,
+                "",
+                study.min_attempts,
+                (study.stage == Stage::Pilot)
+                    .then(|| super::super::pilot_rule::freeze(&[70.0, 73.0, 67.0]).unwrap()),
+            )
             .unwrap();
     }
     let pilot = &plan[2];
@@ -495,4 +504,75 @@ fn an_optional_study_may_not_use_the_evidence_bytes_the_mandatory_studies_still_
     assert!(!would_consume_the_evidence_reserve(
         optional, None, mandatory, false
     ));
+}
+
+/// Facts for a study with `remaining` seconds left, every attempt taking `per_attempt` seconds at the least and most.
+fn facts_with(
+    remaining: u64,
+    floor: u64,
+    exempt: bool,
+) -> super::super::decision_facts::DecisionFactsV1 {
+    super::super::decision_facts::DecisionFactsV1 {
+        remaining_seconds: remaining,
+        pilot_arms: 2,
+        short_min: 60,
+        long_min: 1_200,
+        short_max: 600,
+        long_max: 1_800,
+        mandatory_floor_seconds: floor,
+        exempt,
+        bytes: None,
+        mandatory_attempts: 0,
+    }
+}
+
+#[test]
+fn a_resource_deferral_is_recorded_with_facts_that_must_replay_it() {
+    let plan = studies();
+    let optional = plan
+        .iter()
+        .find(|study| !study.is_mandatory())
+        .expect("the fixture plans an optional study")
+        .clone();
+    let (root, handle) = dir();
+    let mut ledger = ChildLedger::open(handle, crate::syscall::geteuid(), plan.clone()).unwrap();
+    // Record every study before it so the optional one is next in plan order, as the producer would.
+    for study in plan
+        .iter()
+        .take_while(|s| s.study_sha256 != optional.study_sha256)
+    {
+        ledger
+            .record_run_with_rule(
+                study,
+                StudyResult::Qualified,
+                "",
+                study.min_attempts,
+                (study.stage == Stage::Pilot)
+                    .then(|| super::super::pilot_rule::freeze(&[70.0, 73.0, 67.0]).unwrap()),
+            )
+            .unwrap();
+    }
+    // Facts that do not support the reason are refused, so a false deferral cannot be written.
+    ledger.facts_sink().lock().unwrap().insert(
+        optional.study_sha256.clone(),
+        facts_with(u64::MAX / 2, 0, false),
+    );
+    assert!(
+        ledger
+            .record(&optional, StudyResult::Blocked, "DeferredMandatoryReserve")
+            .is_err()
+    );
+    // Facts that do support it are bound into the record and survive a reopen.
+    ledger
+        .facts_sink()
+        .lock()
+        .unwrap()
+        .insert(optional.study_sha256.clone(), facts_with(0, 10_000, false));
+    ledger
+        .record(&optional, StudyResult::Blocked, "DeferredMandatoryReserve")
+        .unwrap();
+    assert!(ledger.facts_of(&optional.study_sha256).is_some());
+    drop(ledger);
+    let reopened = reopen(&root, plan).unwrap();
+    assert!(reopened.facts_of(&optional.study_sha256).is_some());
 }

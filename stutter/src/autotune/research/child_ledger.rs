@@ -31,6 +31,9 @@ struct Record {
     /// The confirmation rule a qualified pilot froze (digest-bound; absent for other studies).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rule: Option<FrozenConfirmationRule>,
+    /// What a resource deferral was decided from (absent for other decisions and for records from before it existed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    facts: Option<super::decision_facts::DecisionFactsV1>,
     /// SHA-256 of the previous record's bytes (all zeros for the first).
     prev_sha256: String,
 }
@@ -113,6 +116,11 @@ pub struct ChildLedger {
     /// Attempts the recorded studies consumed, so the budget survives a restart.
     spent: u32,
     max_attempts: Option<u32>,
+    /// Facts a producer noted for the study it is about to defer, taken into the record when it is written.
+    facts_sink:
+        std::sync::Arc<std::sync::Mutex<BTreeMap<String, super::decision_facts::DecisionFactsV1>>>,
+    /// Facts recorded with decisions already made.
+    facts: BTreeMap<String, super::decision_facts::DecisionFactsV1>,
 }
 
 fn name(seq: u32) -> String {
@@ -164,6 +172,8 @@ impl ChildLedger {
             next_seq: 0,
             spent: 0,
             max_attempts,
+            facts_sink: Default::default(),
+            facts: BTreeMap::new(),
         };
         for (expected, seq) in seqs.into_iter().enumerate() {
             anyhow::ensure!(seq as usize == expected, "gap in the ledger");
@@ -181,6 +191,20 @@ impl ChildLedger {
                 "ledger names a study that is not in the plan"
             );
             validate_next(&ledger.plan, &ledger.results, &record)?;
+            if let Some(facts) = record.facts.clone() {
+                let study = ledger
+                    .plan
+                    .iter()
+                    .find(|study| study.study_sha256 == record.study_sha256)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("ledger names a study that is not in the plan")
+                    })?;
+                anyhow::ensure!(
+                    facts.replays(study, &record.reason),
+                    "a deferral contradicts the facts recorded with it"
+                );
+                ledger.facts.insert(record.study_sha256.clone(), facts);
+            }
             ledger
                 .attempts
                 .insert(record.study_sha256.clone(), record.attempts_used);
@@ -213,6 +237,23 @@ impl ChildLedger {
         reason: &str,
     ) -> anyhow::Result<()> {
         self.record_run(study, result, reason, 0)
+    }
+
+    /// Where a producer notes the facts of a deferral it is about to return, keyed by the study's digest.
+    pub(crate) fn facts_sink(
+        &self,
+    ) -> std::sync::Arc<std::sync::Mutex<BTreeMap<String, super::decision_facts::DecisionFactsV1>>>
+    {
+        self.facts_sink.clone()
+    }
+
+    /// The facts recorded with a study's deferral, if it has any (older records carry none).
+    #[cfg(test)]
+    pub(crate) fn facts_of(
+        &self,
+        study_sha256: &str,
+    ) -> Option<&super::decision_facts::DecisionFactsV1> {
+        self.facts.get(study_sha256)
     }
 
     /// Attempts the recorded studies have consumed so far.
@@ -272,6 +313,21 @@ impl ChildLedger {
             !self.results.contains_key(&study.study_sha256),
             "study already has a decision"
         );
+        // A resource deferral carries the facts its producer noted, and they must replay it before it is written.
+        let facts = if super::decision_facts::REPLAYABLE_REASONS.contains(&reason) {
+            self.facts_sink
+                .lock()
+                .ok()
+                .and_then(|mut sink| sink.remove(&study.study_sha256))
+        } else {
+            None
+        };
+        if let Some(facts) = facts.as_ref() {
+            anyhow::ensure!(
+                facts.replays(study, reason),
+                "a deferral contradicts the facts it was decided from"
+            );
+        }
         let record = Record {
             seq: self.next_seq,
             study_sha256: study.study_sha256.clone(),
@@ -279,6 +335,7 @@ impl ChildLedger {
             reason: reason.chars().take(64).collect(),
             attempts_used,
             rule: rule.clone(),
+            facts,
             prev_sha256: self.tip.clone(),
         };
         validate_next(&self.plan, &self.results, &record)?;
@@ -290,6 +347,9 @@ impl ChildLedger {
         self.spent = spent;
         self.attempts
             .insert(record.study_sha256.clone(), attempts_used);
+        if let Some(facts) = record.facts.clone() {
+            self.facts.insert(record.study_sha256.clone(), facts);
+        }
         if let Some(rule) = rule {
             self.rules.insert(study.study_sha256.clone(), rule);
         }

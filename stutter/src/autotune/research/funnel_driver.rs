@@ -507,6 +507,7 @@ impl FunnelDriver {
             .copied()
             .filter(|action| self.runner.ledger().pressure_control_needed(*action))
             .collect();
+        let sink = self.runner.ledger().facts_sink();
         let combined = |study: &ChildStudy| {
             let control = matches!(study.stage, super::child_study::Stage::PressureControl(_));
             if let super::child_study::Stage::PressureControl(action) = study.stage
@@ -514,7 +515,7 @@ impl FunnelDriver {
             {
                 return Some("PressureControlNotNeeded");
             }
-            blocker(study)
+            let reason = blocker(study)
                 .or_else(|| selection.and_then(|select| select(study)))
                 .or_else(|| {
                     (super::child_study::time_feasibility(study, facts)
@@ -540,7 +541,25 @@ impl FunnelDriver {
                         control || required.as_deref() == Some(study.study_sha256.as_str()),
                     )
                     .then_some("DeferredEvidenceReserve")
-                })
+                });
+            // A resource deferral is recorded with the facts it was decided from, so a verifier can recompute it.
+            if let Some(reason) = reason
+                && super::decision_facts::REPLAYABLE_REASONS.contains(&reason)
+                && let Ok(mut sink) = sink.lock()
+            {
+                let exempt = control || required.as_deref() == Some(study.study_sha256.as_str());
+                sink.insert(
+                    study.study_sha256.clone(),
+                    super::decision_facts::DecisionFactsV1::capture(
+                        facts,
+                        mandatory_floor,
+                        exempt,
+                        bytes,
+                        mandatory_attempts,
+                    ),
+                );
+            }
+            reason
         };
         let step =
             self.runner

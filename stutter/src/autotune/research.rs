@@ -59,6 +59,7 @@ pub(crate) mod crosswalk_producer;
     reason = "P2's unprivileged verifier remains inactive until the owned Steam launcher is qualified"
 )]
 pub(crate) mod cyberpunk;
+pub(crate) mod decision_facts;
 pub(crate) mod deploy_receipt;
 #[cfg(feature = "wayland-probe")]
 pub(crate) mod desktop_idle;
