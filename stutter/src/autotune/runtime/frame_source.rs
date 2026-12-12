@@ -205,8 +205,12 @@ impl AutotuneRuntime {
                     snapshot.as_ref(),
                 ) {
                     let age_ms = monitor_now.map_or(0, |now| now.saturating_sub(event.elapsed_ms));
-                    observer
-                        .count_sourced_frame_at(now_unix.saturating_sub(age_ms / 1000), snapshot);
+                    // Rounded up, so the projected second is never later than the frame's true second: an error can only drop a
+                    // boundary frame, never admit one from outside the measured window.
+                    observer.count_sourced_frame_at(
+                        now_unix.saturating_sub(age_ms.div_ceil(1000)),
+                        snapshot,
+                    );
                 }
             }
             self.controller.window.push_frame(event);
