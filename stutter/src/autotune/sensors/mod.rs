@@ -7,6 +7,8 @@
 mod block_io;
 mod cpu_idle;
 mod cpu_power;
+#[cfg(test)]
+mod cpu_power_throttle_tests;
 mod escalation;
 #[cfg(test)]
 mod guard_tests;

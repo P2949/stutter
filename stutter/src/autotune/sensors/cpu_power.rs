@@ -30,8 +30,15 @@ pub struct CpuPowerSensor {
     system_root: PathBuf,
     /// `/sys/class`.
     class_root: PathBuf,
-    previous_throttle: Option<u64>,
+    previous_throttle: Option<ThrottleSet>,
     health: SensorHealth,
+}
+
+/// One reading of the throttle counters and the exact set of counters it summed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ThrottleSet {
+    identity: Vec<String>,
+    total: u64,
 }
 
 impl CpuPowerSensor {
@@ -64,23 +71,54 @@ impl CpuPowerSensor {
         policies
     }
 
-    /// Sum of core and package throttle counters over every CPU that exposes them.
-    fn throttle_total(&self) -> Option<u64> {
+    /// The throttle counters of every CPU that exposes them, each counted once for the scope it measures: a package
+    /// counter is shared by every CPU of its package and a core counter by every thread of its core, so summing per
+    /// CPU would count one counter many times. `None` when nothing is readable or any counter that exists cannot be
+    /// read (a partial set is not comparable with another reading).
+    fn throttle_set(&self) -> Option<ThrottleSet> {
         let entries = fs::read_dir(self.system_root.join("cpu")).ok()?;
-        let mut total = None;
+        let mut counters: BTreeMap<String, u64> = BTreeMap::new();
         for entry in entries.flatten() {
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
             if !name.starts_with("cpu") || !name[3..].bytes().all(|byte| byte.is_ascii_digit()) {
                 continue;
             }
-            for file in ["core_throttle_count", "package_throttle_count"] {
-                if let Some(count) = read_u64(&entry.path().join("thermal_throttle").join(file)) {
-                    total = Some(total.unwrap_or(0u64).saturating_add(count));
+            let cpu = entry.path();
+            let topology = |file: &str| read_text(&cpu.join("topology").join(file));
+            let package = topology("physical_package_id");
+            let core = topology("core_id");
+            for (file, scope) in [
+                ("core_throttle_count", "core"),
+                ("package_throttle_count", "package"),
+            ] {
+                let path = cpu.join("thermal_throttle").join(file);
+                if !path.exists() {
+                    continue;
+                }
+                let count = read_u64(&path)?;
+                let key = match (scope, &package, &core) {
+                    ("package", Some(package), _) => format!("package{package}"),
+                    ("core", Some(package), Some(core)) => format!("package{package}/core{core}"),
+                    _ => format!("{name}/{scope}"),
+                };
+                // Threads of one core report one value; a disagreement is not one counter.
+                if counters
+                    .insert(key, count)
+                    .is_some_and(|seen| seen != count)
+                {
+                    return None;
                 }
             }
         }
-        total
+        let mut total: u64 = 0;
+        for count in counters.values() {
+            total = total.checked_add(*count)?;
+        }
+        (!counters.is_empty()).then(|| ThrottleSet {
+            identity: counters.keys().cloned().collect(),
+            total,
+        })
     }
 
     fn on_ac(&self) -> Option<bool> {
@@ -178,19 +216,33 @@ impl Sensor for CpuPowerSensor {
         if let Some(on_ac) = self.on_ac() {
             values.insert("on_ac".to_owned(), if on_ac { 1.0 } else { 0.0 });
         }
-        match (self.throttle_total(), self.previous_throttle) {
-            (Some(now), Some(before)) if now >= before => {
-                values.insert("throttle_events_delta".to_owned(), (now - before) as f64);
+        // A delta needs two readings of the very same counter set with no step back; a changed set, a reset or an
+        // unreadable read rebaselines, so a gap is never bridged into a favourable or spurious delta.
+        match (self.throttle_set(), self.previous_throttle.take()) {
+            (Some(now), Some(before))
+                if now.identity == before.identity && now.total >= before.total =>
+            {
+                values.insert(
+                    "throttle_events_delta".to_owned(),
+                    (now.total - before.total) as f64,
+                );
                 self.previous_throttle = Some(now);
             }
-            (Some(now), Some(_)) => {
-                // A counter that went backwards was reset: no delta, counted as loss.
+            (Some(now), Some(before)) => {
                 lost += 1;
-                degraded = Some("a throttle counter went backwards".to_owned());
+                degraded = Some(if now.identity == before.identity {
+                    "a throttle counter went backwards".to_owned()
+                } else {
+                    "the set of throttle counters changed".to_owned()
+                });
                 self.previous_throttle = Some(now);
             }
             (Some(now), None) => self.previous_throttle = Some(now),
-            (None, _) => {}
+            (None, Some(_)) => {
+                lost += 1;
+                degraded = Some("the throttle counters could not be read completely".to_owned());
+            }
+            (None, None) => {}
         }
         self.health = degraded.map_or(SensorHealth::Healthy, SensorHealth::Degraded);
         let provenance = combos

@@ -128,32 +128,82 @@ pub fn write(dir: &File, uid: u32, files: &[(String, Vec<u8>)]) -> anyhow::Resul
     Ok(())
 }
 
-/// The rows of the archive named `manifest`, and the manifest's own bytes (its digest covers every chunk's digest). An
-/// absent manifest is the usual not-found error.
-pub fn read(dir: &File, manifest: &str, uid: u32) -> anyhow::Result<(Vec<Value>, Vec<u8>)> {
+/// The most raw bytes one archive may declare in total, whatever way it is read: the manifest's own sizes are summed
+/// with checked arithmetic before any chunk is opened.
+pub const MAX_ARCHIVE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// The most raw bytes `read` will materialize as one decoded value. A decoded JSON value is many times its text, so a
+/// larger archive is walked one chunk at a time with `for_each_chunk` instead of being held whole.
+pub const MAX_MATERIALIZED_BYTES: u64 = 128 * 1024 * 1024;
+
+/// The manifest named `manifest`, validated: its schema, its chunk count and names, each declared size, and the
+/// declared total, before any chunk is read or allocated.
+fn load_manifest(dir: &File, manifest: &str, uid: u32) -> anyhow::Result<(Manifest, Vec<u8>, u64)> {
     let bytes = read_private(dir, manifest, uid)?;
     let index: Manifest = serde_json::from_slice(&bytes)?;
     anyhow::ensure!(
         index.schema == 2 && index.chunks.len() <= MAX_CHUNKS,
         "unsupported archive manifest"
     );
-    let mut rows = Vec::with_capacity(index.chunks.len());
+    let mut declared: u64 = 0;
     for (position, chunk) in index.chunks.iter().enumerate() {
         anyhow::ensure!(
             chunk.file == chunk_name(manifest, position),
             "archive manifest names an unexpected file"
         );
-        // A chunk the manifest names but cannot be read is damage, never mistaken for an absent archive.
-        let data = read_private_bounded(dir, &chunk.file, uid, MAX_CHUNK_BYTES)
-            .map_err(|error| anyhow::anyhow!("archive chunk {}: {error:#}", chunk.file))?;
         anyhow::ensure!(
-            data.len() as u64 == chunk.bytes
-                && stutter_core::hash::sha256_hex(&data) == chunk.sha256,
-            "archive chunk {} is not what the manifest records",
+            chunk.bytes <= MAX_CHUNK_BYTES,
+            "archive chunk {} declares more than the chunk bound",
             chunk.file
         );
-        rows.push(serde_json::from_slice(&data)?);
+        declared = declared
+            .checked_add(chunk.bytes)
+            .filter(|total| *total <= MAX_ARCHIVE_BYTES)
+            .ok_or_else(|| anyhow::anyhow!("archive declares more than the archive bound"))?;
     }
+    Ok((index, bytes, declared))
+}
+
+/// One chunk, read and verified against the manifest, then decoded.
+fn read_chunk(dir: &File, chunk: &Chunk, uid: u32) -> anyhow::Result<Value> {
+    // A chunk the manifest names but cannot be read is damage, never mistaken for an absent archive.
+    let data = read_private_bounded(dir, &chunk.file, uid, MAX_CHUNK_BYTES)
+        .map_err(|error| anyhow::anyhow!("archive chunk {}: {error:#}", chunk.file))?;
+    anyhow::ensure!(
+        data.len() as u64 == chunk.bytes && stutter_core::hash::sha256_hex(&data) == chunk.sha256,
+        "archive chunk {} is not what the manifest records",
+        chunk.file
+    );
+    Ok(serde_json::from_slice(&data)?)
+}
+
+/// Visit each verified chunk in order, holding only one decoded chunk at a time; returns the manifest's own bytes. The
+/// replay readers that can fold a chunk and let it go use this instead of `read`.
+pub fn for_each_chunk(
+    dir: &File,
+    manifest: &str,
+    uid: u32,
+    max_declared: u64,
+    mut visit: impl FnMut(usize, Value) -> anyhow::Result<()>,
+) -> anyhow::Result<Vec<u8>> {
+    let (index, bytes, declared) = load_manifest(dir, manifest, uid)?;
+    anyhow::ensure!(
+        declared <= max_declared,
+        "archive is too large to hold whole; walk it with for_each_chunk"
+    );
+    for (position, chunk) in index.chunks.iter().enumerate() {
+        visit(position, read_chunk(dir, chunk, uid)?)?;
+    }
+    Ok(bytes)
+}
+
+/// The rows of the archive named `manifest`, and the manifest's own bytes (its digest covers every chunk's digest). An
+/// absent manifest is the usual not-found error. The whole archive is held, so its declared size is bounded first.
+pub fn read(dir: &File, manifest: &str, uid: u32) -> anyhow::Result<(Vec<Value>, Vec<u8>)> {
+    let mut rows = Vec::new();
+    let bytes = for_each_chunk(dir, manifest, uid, MAX_MATERIALIZED_BYTES, |_, row| {
+        rows.push(row);
+        Ok(())
+    })?;
     Ok((rows, bytes))
 }
 

@@ -148,3 +148,97 @@ fn a_manifest_over_written_chunks_is_the_very_manifest_over_their_bytes_and_hold
     );
     assert!(huge.is_err());
 }
+
+#[test]
+fn an_archive_declaring_more_than_the_bound_is_refused_before_any_chunk_is_read() {
+    let (tmp, dir) = private_dir();
+    let uid = crate::syscall::geteuid();
+    // Individually valid chunk sizes whose sum is over the bound; no chunk file exists at all.
+    let chunks: Vec<Chunk> = (0..(MAX_ARCHIVE_BYTES / MAX_CHUNK_BYTES + 1) as usize)
+        .map(|index| Chunk {
+            file: chunk_name(NAME, index),
+            bytes: MAX_CHUNK_BYTES,
+            sha256: "0".repeat(64),
+        })
+        .collect();
+    let manifest = serde_json::to_vec(&Manifest { schema: 2, chunks }).unwrap();
+    write_new_bounded(&dir, NAME, &manifest, MANIFEST_MAX).unwrap();
+    let error = read(&dir, NAME, uid).unwrap_err();
+    assert!(format!("{error:#}").contains("archive bound"), "{error:#}");
+    drop(tmp);
+}
+
+#[test]
+fn a_duplicate_or_misnamed_manifest_entry_is_refused() {
+    let (_tmp, dir) = private_dir();
+    let uid = crate::syscall::geteuid();
+    let chunk = |file: String| Chunk {
+        file,
+        bytes: 2,
+        sha256: stutter_core::hash::sha256_hex(b"{}"),
+    };
+    let manifest = serde_json::to_vec(&Manifest {
+        schema: 2,
+        chunks: vec![chunk(chunk_name(NAME, 0)), chunk(chunk_name(NAME, 0))],
+    })
+    .unwrap();
+    write_new_bounded(&dir, NAME, &manifest, MANIFEST_MAX).unwrap();
+    assert!(read(&dir, NAME, uid).is_err());
+}
+
+#[test]
+fn streaming_visits_one_verified_chunk_at_a_time_and_stops_on_damage() {
+    let (tmp, dir) = private_dir();
+    let uid = crate::syscall::geteuid();
+    let rows = long_study_rows();
+    write(&dir, uid, &encode(NAME, &rows).unwrap()).unwrap();
+    let mut seen = 0;
+    for_each_chunk(&dir, NAME, uid, MAX_ARCHIVE_BYTES, |position, row| {
+        assert_eq!(row, rows[position]);
+        seen += 1;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(seen, rows.len());
+    std::fs::remove_file(tmp.path().join("resident-windows.005.json")).unwrap();
+    let mut visited = 0;
+    assert!(
+        for_each_chunk(&dir, NAME, uid, MAX_ARCHIVE_BYTES, |_, _| {
+            visited += 1;
+            Ok(())
+        })
+        .is_err()
+    );
+    assert_eq!(
+        visited, 5,
+        "chunks before the damage were verified, none after"
+    );
+}
+
+#[test]
+fn an_archive_too_large_to_hold_whole_is_refused_by_read_but_can_be_walked() {
+    let (_tmp, dir) = private_dir();
+    let uid = crate::syscall::geteuid();
+    // Declared sizes only: under the archive bound, over what `read` will materialize.
+    let count = (MAX_MATERIALIZED_BYTES / MAX_CHUNK_BYTES + 1) as usize;
+    let chunks: Vec<Chunk> = (0..count)
+        .map(|index| Chunk {
+            file: chunk_name(NAME, index),
+            bytes: MAX_CHUNK_BYTES,
+            sha256: "0".repeat(64),
+        })
+        .collect();
+    let manifest = serde_json::to_vec(&Manifest { schema: 2, chunks }).unwrap();
+    write_new_bounded(&dir, NAME, &manifest, MANIFEST_MAX).unwrap();
+    let error = read(&dir, NAME, uid).unwrap_err();
+    assert!(
+        format!("{error:#}").contains("too large to hold"),
+        "{error:#}"
+    );
+    // Walking it reads the first chunk, which does not exist: damage, not a bound refusal.
+    let walked = for_each_chunk(&dir, NAME, uid, MAX_ARCHIVE_BYTES, |_, _| Ok(())).unwrap_err();
+    assert!(
+        format!("{walked:#}").contains("archive chunk"),
+        "{walked:#}"
+    );
+}
