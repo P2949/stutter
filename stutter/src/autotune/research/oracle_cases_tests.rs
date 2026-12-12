@@ -189,6 +189,18 @@ fn a_frozen_matched_case_file_is_scored_and_can_pass_the_gate() {
 }
 
 #[test]
+fn a_case_whose_external_work_was_not_joined_and_cleaned_does_not_pass_the_gate() {
+    let mut left_behind = file();
+    left_behind.diagnoses[0].external_work =
+        "workers=3 all_joined=true cleaned=false parent_cgroup=/x".into();
+    assert!(!evaluate(&left_behind).unwrap().gate_passed);
+    let mut whole = file();
+    whole.diagnoses[0].external_work =
+        "workers=3 all_joined=true cleaned=true parent_cgroup=/x".into();
+    assert!(evaluate(&whole).unwrap().gate_passed);
+}
+
+#[test]
 fn ground_truth_must_be_frozen_first_and_the_cases_must_match_one_to_one() {
     let refused = |edit: &dyn Fn(&mut CaseFile), expected: &'static str| {
         let mut bad = file();

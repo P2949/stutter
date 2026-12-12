@@ -292,7 +292,14 @@ pub fn evaluate(file: &CaseFile) -> Result<Evaluation, &'static str> {
     }
     let summary = summarize(&truths, &diagnoses).map_err(|_| "OracleCasesInconsistent")?;
     let gate_passed = gate_passes(&truths, &diagnoses).map_err(|_| "OracleCasesInconsistent")?
-        && !cases.iter().any(|case| case.reported_without_condition);
+        && !cases.iter().any(|case| case.reported_without_condition)
+        // A case that ran external work passes only if that work was joined and its cgroup cleaned: otherwise the control may have
+        // left load behind and its guardrail is unqualified.
+        && file.diagnoses.iter().all(|row| {
+            row.external_work.is_empty()
+                || (row.external_work.contains("all_joined=true")
+                    && row.external_work.contains("cleaned=true"))
+        });
     Ok(Evaluation {
         positives: summary.positives,
         included: summary.included,
