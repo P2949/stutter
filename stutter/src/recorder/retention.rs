@@ -62,7 +62,20 @@ pub fn apply_recording_retention(
         return Ok(RecordingRetentionSummary::default());
     }
 
-    let protected_path = protected_path.and_then(|path| path.canonicalize().ok());
+    // A protected recording whose path cannot be resolved cannot be proven distinct from any run, so nothing is pruned.
+    let protected_path = match protected_path {
+        Some(path) => match path.canonicalize() {
+            Ok(path) => Some(path),
+            Err(error) => {
+                log::warn!(
+                    "recording retention skipped: protected path {} is unresolvable: {error}",
+                    path.display()
+                );
+                return Ok(RecordingRetentionSummary::default());
+            }
+        },
+        None => None,
+    };
     let mut runs = discover_retention_runs(root)?;
     let scanned_runs = runs.len();
     let mut deleted_runs = 0usize;
@@ -300,6 +313,25 @@ mod tests {
         fs::write(path.join("session.json"), b"{}\n").unwrap();
         fs::write(path.join("payload.bin"), vec![b'x'; bytes]).unwrap();
         path
+    }
+
+    #[test]
+    fn an_unresolvable_protected_path_prunes_nothing() {
+        let root = temp_dir("unresolvable");
+        let old = make_run(&root, "1000000000_000000000_old", 10);
+        let summary = apply_recording_retention(
+            &root,
+            &RecordingRetentionPolicy {
+                max_run_count: Some(0),
+                ..RecordingRetentionPolicy::default()
+            },
+            Some(&root.join("gone")),
+            SystemTime::now(),
+        )
+        .unwrap();
+        assert_eq!(summary.deleted_runs, 0);
+        assert!(old.exists());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

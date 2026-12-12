@@ -101,11 +101,38 @@ pub(crate) fn pin_authorized_binaries(auth: &Authorization) -> Result<PathBuf, D
 }
 
 fn read_authorized(path: &Path, expected: &str, what: &str) -> Result<Vec<u8>, Denial> {
-    let bytes = fs::read(path).map_err(|error| failure(error.to_string()))?;
+    let bytes = read_regular_bounded(path).map_err(|error| failure(error.to_string()))?;
     if sha256_hex(&bytes) != expected {
         return Err(failure(format!(
             "service source {what} differs from root authorization"
         )));
+    }
+    Ok(bytes)
+}
+
+/// The most a service source file may be (a release binary or unit text), so a hostile or wrong path cannot exhaust memory.
+const MAX_SOURCE_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Read a regular file without following a FIFO or device into a blocking or unbounded read.
+fn read_regular_bounded(path: &Path) -> std::io::Result<Vec<u8>> {
+    use std::{io::Read as _, os::unix::fs::OpenOptionsExt as _};
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > MAX_SOURCE_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "service source is not a regular file within the size bound",
+        ));
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
+    file.take(MAX_SOURCE_BYTES + 1).read_to_end(&mut bytes)?;
+    if u64::try_from(bytes.len()).is_ok_and(|len| len > MAX_SOURCE_BYTES) {
+        return Err(std::io::Error::other(
+            "service source grew past the size bound",
+        ));
     }
     Ok(bytes)
 }
@@ -429,6 +456,24 @@ fn process_snapshot(properties: &str, pinned: Option<&Path>, expected_sha256: &s
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_source_must_be_a_regular_file_within_the_bound() {
+        let dir = std::env::temp_dir().join(format!("stutter-vr-src-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("ok");
+        std::fs::write(&file, b"abc").unwrap();
+        assert_eq!(read_regular_bounded(&file).unwrap(), b"abc");
+        assert!(
+            read_regular_bounded(&dir).is_err(),
+            "a directory is not a source"
+        );
+        assert!(
+            read_regular_bounded(Path::new("/dev/zero")).is_err(),
+            "a device is not a source"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn service_targets_come_only_from_the_authorized_non_root_account() {
         let passwd = "root:x:0:0::/root:/bin/sh\ndesktop:x:1000:100::/home/desktop:/bin/sh\n";
