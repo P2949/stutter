@@ -27,6 +27,10 @@ pub trait AttemptHost {
         _contract: Option<crate::autotune::research::managed_capture::InstrumentationContractV1>,
     ) {
     }
+    /// The temperature band the running study's frozen confirmation rule holds its attempts to (`None`: no band to hold).
+    /// A host that can read its sensors starts no attempt until the machine is inside it and steady.
+    fn set_thermal_band(&mut self, _band: Option<crate::autotune::research::thermal::ThermalBand>) {
+    }
     /// The treatment of every attempt of the running study, in schedule order (`None` for a study
     /// whose attempts are the Proton arms). A factor is applied only to attempts treated `On`.
     fn set_treatments(&mut self, _treatments: Option<Vec<super::super::Treatment>>) {}

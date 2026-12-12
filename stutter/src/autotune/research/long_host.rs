@@ -223,6 +223,9 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
     ) {
         self.inner.set_instrumentation(contract);
     }
+    fn set_thermal_band(&mut self, band: Option<super::thermal::ThermalBand>) {
+        self.inner.set_thermal_band(band);
+    }
     fn set_treatments(&mut self, treatments: Option<Vec<Treatment>>) {
         self.inner.set_treatments(treatments);
     }

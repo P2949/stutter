@@ -293,6 +293,8 @@ impl DriverStudyAttempts {
         };
         self.host.set_enabled_factors(&factors);
         self.host.set_instrumentation(intent.instrumentation);
+        self.host
+            .set_thermal_band(inputs.rule.as_ref().and_then(|rule| rule.thermal_band));
         let treatments = super::treatment::treatments_of(&intent)?;
         self.treatment_study = treatments.is_some();
         self.feature_source = inputs.arms.first().copied();

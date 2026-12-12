@@ -111,6 +111,10 @@ pub struct SteamAttemptHost<P: SteamPort> {
     instrumentation: Option<super::managed_capture::InstrumentationContractV1>,
     capture: Option<super::managed_capture::AttemptCaptureV1>,
     capture_bound: bool,
+    /// The band a confirmation holds its attempts to, the wait the host may spend settling into it, and since when the
+    /// current launch has been held back.
+    thermal_gate: Option<super::thermal_admission::ThermalGate>,
+    thermal_held_since: Option<std::time::Instant>,
 }
 
 #[path = "steam_host_init.rs"]
@@ -161,6 +165,34 @@ impl<P: SteamPort> SteamAttemptHost<P> {
         }
     }
 
+    /// Whether the machine is inside the study's frozen band and steady, so the next attempt may start. Without a band there
+    /// is nothing to hold it to; with one, a sensor that cannot be read is not admitted.
+    fn thermal_admits(&mut self) -> bool {
+        use super::thermal_admission::Admission;
+        let Some(gate) = self.thermal_gate.as_mut() else {
+            return true;
+        };
+        let held = self
+            .thermal_held_since
+            .get_or_insert_with(std::time::Instant::now)
+            .elapsed();
+        let admission = gate.observe(
+            super::thermal::read(&self.hwmon_root),
+            super::thermal::read_limits(&self.hwmon_root),
+            held,
+        );
+        if admission == Admission::Admit {
+            self.thermal_held_since = None;
+            gate.reset();
+            return true;
+        }
+        log::debug!(
+            "thermal_admission_not_yet admission={admission:?} held_s={}",
+            held.as_secs()
+        );
+        false
+    }
+
     pub fn new(port: P) -> Self {
         Self {
             port,
@@ -180,6 +212,8 @@ impl<P: SteamPort> SteamAttemptHost<P> {
             instrumentation: None,
             capture: None,
             capture_bound: false,
+            thermal_gate: None,
+            thermal_held_since: None,
         }
     }
 }
@@ -229,7 +263,17 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
     }
 
     fn safe_window(&mut self) -> bool {
-        self.current.is_none() && self.port.safe_window()
+        self.current.is_none() && self.port.safe_window() && self.thermal_admits()
+    }
+
+    fn set_thermal_band(&mut self, band: Option<super::thermal::ThermalBand>) {
+        self.thermal_held_since = None;
+        self.thermal_gate = band.map(|band| {
+            super::thermal_admission::ThermalGate::new(
+                Some(band),
+                super::thermal_admission::SETTLE_BUDGET,
+            )
+        });
     }
 
     fn set_enabled_factors(&mut self, factors: &[super::ResearchFactor]) {

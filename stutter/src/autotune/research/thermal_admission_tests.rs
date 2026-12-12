@@ -1,0 +1,144 @@
+use std::time::Duration;
+
+use super::*;
+
+fn reading(cpu: i32, gpu: i32) -> ThermalReading {
+    ThermalReading {
+        cpu_mc: Some(cpu),
+        gpu_mc: Some(gpu),
+        ..Default::default()
+    }
+}
+
+fn band() -> ThermalBand {
+    ThermalBand {
+        cpu_low_mc: 50_000,
+        cpu_high_mc: 52_000,
+        gpu_low_mc: 45_000,
+        gpu_high_mc: 46_000,
+        tolerance_mc: 4_000,
+    }
+}
+
+fn gate() -> ThermalGate {
+    let budget = StabilizationBudget::new(Duration::from_secs(600), 3, 1_000).unwrap();
+    ThermalGate::new(Some(band()), budget)
+}
+
+const NO_LIMITS: ThermalReading = ThermalReading {
+    cpu_mc: None,
+    gpu_mc: None,
+    cpu_sensor: None,
+    gpu_sensor: None,
+};
+
+fn at(seconds: u64) -> Duration {
+    Duration::from_secs(seconds)
+}
+
+#[test]
+fn a_budget_cannot_be_unbounded_or_trivially_steady() {
+    assert!(StabilizationBudget::new(Duration::ZERO, 3, 1_000).is_none());
+    assert!(StabilizationBudget::new(at(60), 1, 1_000).is_none());
+    assert!(StabilizationBudget::new(at(60), 3, -1).is_none());
+}
+
+#[test]
+fn a_host_inside_the_band_is_admitted_only_once_it_is_steady() {
+    let mut gate = gate();
+    assert_eq!(
+        gate.observe(reading(51_000, 45_500), NO_LIMITS, at(0)),
+        Admission::Wait
+    );
+    assert_eq!(
+        gate.observe(reading(51_200, 45_500), NO_LIMITS, at(5)),
+        Admission::Wait
+    );
+    assert_eq!(
+        gate.observe(reading(51_300, 45_600), NO_LIMITS, at(10)),
+        Admission::Admit
+    );
+}
+
+#[test]
+fn a_hot_host_waits_and_is_admitted_after_it_cools() {
+    let mut gate = gate();
+    for (seconds, cpu) in [(0, 70_000), (30, 64_000), (60, 58_000)] {
+        assert_eq!(
+            gate.observe(reading(cpu, 45_500), NO_LIMITS, at(seconds)),
+            Admission::Wait
+        );
+    }
+    for seconds in [90, 120, 150] {
+        let seen = gate.observe(reading(53_000, 45_500), NO_LIMITS, at(seconds));
+        assert_eq!(
+            seen,
+            if seconds == 150 {
+                Admission::Admit
+            } else {
+                Admission::Wait
+            }
+        );
+    }
+}
+
+#[test]
+fn a_host_that_never_settles_is_deferred_at_the_budget_and_not_before() {
+    let mut gate = gate();
+    assert_eq!(
+        gate.observe(reading(70_000, 45_500), NO_LIMITS, at(599)),
+        Admission::Wait
+    );
+    assert_eq!(
+        gate.observe(reading(70_000, 45_500), NO_LIMITS, at(600)),
+        Admission::Defer(Deferral::DidNotSettle)
+    );
+}
+
+#[test]
+fn an_unreadable_or_missing_sensor_is_never_read_as_cool() {
+    let mut gate = gate();
+    let mut missing = reading(51_000, 45_500);
+    missing.gpu_mc = None;
+    assert_eq!(
+        gate.observe(missing, NO_LIMITS, at(0)),
+        Admission::Defer(Deferral::SensorUnavailable)
+    );
+}
+
+#[test]
+fn a_reading_near_the_sensors_own_critical_limit_is_deferred_not_waited_on() {
+    let mut gate = gate();
+    let limits = reading(100_000, 110_000);
+    assert_eq!(
+        gate.observe(reading(96_000, 45_500), limits, at(0)),
+        Admission::Defer(Deferral::NearCriticalLimit)
+    );
+    // Without a stated limit the fixed ceiling applies.
+    assert_eq!(
+        gate.observe(reading(51_000, 100_000), NO_LIMITS, at(1)),
+        Admission::Defer(Deferral::NearCriticalLimit)
+    );
+}
+
+#[test]
+fn a_host_colder_than_the_band_is_deferred_because_waiting_cannot_warm_it() {
+    let mut gate = gate();
+    assert_eq!(
+        gate.observe(reading(30_000, 45_500), NO_LIMITS, at(0)),
+        Admission::Defer(Deferral::BelowBand)
+    );
+}
+
+#[test]
+fn a_changed_sensor_restarts_steadiness() {
+    let mut gate = gate();
+    let mut first = reading(51_000, 45_500);
+    first.cpu_sensor = Some(1);
+    let mut other = first;
+    other.cpu_sensor = Some(2);
+    assert_eq!(gate.observe(first, NO_LIMITS, at(0)), Admission::Wait);
+    assert_eq!(gate.observe(first, NO_LIMITS, at(5)), Admission::Wait);
+    // A third reading from another sensor is the first of a new series, not the steady third of the old one.
+    assert_eq!(gate.observe(other, NO_LIMITS, at(10)), Admission::Wait);
+}
