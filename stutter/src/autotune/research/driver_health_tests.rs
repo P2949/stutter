@@ -82,7 +82,11 @@ mod production_like {
             slot: &AttemptSlot,
             context: &DispatchContextV1,
         ) -> anyhow::Result<()> {
-            anyhow::ensure!(self.guard.admit_now(), "BlockedGpuStability");
+            anyhow::ensure!(
+                self.guard
+                    .admit_now(&crate::autotune::research::gpu_qualification::tests::envelope()),
+                "BlockedGpuStability"
+            );
             self.guard.begin_attempt();
             self.inner.launch(slot, context)
         }

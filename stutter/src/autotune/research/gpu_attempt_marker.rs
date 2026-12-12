@@ -21,6 +21,7 @@ pub const ACK_STEM: &str = "gpu-attempt-active";
 const TMP_FILE: &str = ".gpu-attempt-active.tmp";
 const SEALED_PREFIX: &str = "gpu-attempt-sealed-";
 const CANCELLED_PREFIX: &str = "gpu-attempt-cancelled-";
+const REVIEWED_PREFIX: &str = "gpu-attempt-reviewed-";
 const MAX_BYTES: u64 = 8 * 1024;
 const SCHEMA: u32 = 1;
 
@@ -79,6 +80,19 @@ pub fn current_boot_id() -> Option<String> {
     let id = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
     let id = id.trim();
     (!id.is_empty() && id.len() <= 64).then(|| id.to_owned())
+}
+
+/// An attempt identity that cannot collide with another attempt, a process that reuses this pid, or an
+/// earlier boot: the time, the pid and 128 bits from the kernel's random source.
+pub fn new_attempt_id(now_unix: u64) -> Option<String> {
+    let mut bytes = [0_u8; 16];
+    File::open("/dev/urandom")
+        .ok()?
+        .read_exact(&mut bytes)
+        .ok()?;
+    let random: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    let id = format!("{now_unix}-{}-{random}", std::process::id());
+    safe_id(&id).then_some(id)
 }
 
 fn safe_id(id: &str) -> bool {
@@ -167,28 +181,93 @@ fn current(dir: &Path, attempt_id: &str) -> Option<Marker> {
     }
 }
 
+/// The only legal transition is `PreDispatch` -> `Dispatched`, in the boot that wrote the marker. A marker
+/// never moves back, never repeats a phase and is never advanced by another boot.
 pub fn set_phase(dir: &Path, attempt_id: &str, phase: Phase) -> std::io::Result<()> {
     let mut marker = current(dir, attempt_id)
         .ok_or_else(|| std::io::Error::other("the active attempt marker is not this attempt's"))?;
+    if marker.phase != Phase::PreDispatch || phase != Phase::Dispatched {
+        return Err(std::io::Error::other("illegal attempt phase transition"));
+    }
+    if current_boot_id().as_deref() != Some(marker.boot_id.as_str()) {
+        return Err(std::io::Error::other(
+            "the attempt marker belongs to another boot",
+        ));
+    }
     marker.phase = phase;
     let tmp = write_tmp(dir, &marker)?;
     fs::rename(&tmp, dir.join(ACTIVE_FILE))?;
     fsync_dir(dir)
 }
 
-fn retire(dir: &Path, attempt_id: &str, prefix: &str) -> std::io::Result<()> {
-    fs::rename(
-        dir.join(ACTIVE_FILE),
-        dir.join(format!("{prefix}{attempt_id}.json")),
-    )?;
+/// Move the active marker to a history name without ever replacing an existing file (a rename would): the
+/// name is created with a hard link, which fails when it exists, and only then is the active name removed.
+fn retire_as(dir: &Path, name: &str) -> std::io::Result<()> {
+    fs::hard_link(dir.join(ACTIVE_FILE), dir.join(name))?;
+    fsync_dir(dir)?;
+    fs::remove_file(dir.join(ACTIVE_FILE))?;
     fsync_dir(dir)
 }
 
-/// Seal after completion, health check and settlement.
+fn retire(dir: &Path, attempt_id: &str, prefix: &str) -> std::io::Result<()> {
+    retire_as(dir, &format!("{prefix}{attempt_id}.json"))
+}
+
+/// Seal after completion, health check and settlement: only a dispatched attempt, in the boot that wrote it.
 pub fn seal(dir: &Path, attempt_id: &str) -> std::io::Result<()> {
-    current(dir, attempt_id)
+    let marker = current(dir, attempt_id)
         .ok_or_else(|| std::io::Error::other("the active attempt marker is not this attempt's"))?;
+    if marker.phase != Phase::Dispatched {
+        return Err(std::io::Error::other("only a dispatched attempt is sealed"));
+    }
+    if current_boot_id().as_deref() != Some(marker.boot_id.as_str()) {
+        return Err(std::io::Error::other(
+            "the attempt marker belongs to another boot",
+        ));
+    }
     retire(dir, attempt_id, SEALED_PREFIX)
+}
+
+/// What retiring an owner-reviewed interrupted attempt did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Retirement {
+    /// Preserved byte for byte as a reviewed record; the active name is free.
+    Retired,
+    /// Nothing to retire.
+    NoMarker,
+    /// Reviewed, but not proven settled: it stays and keeps blocking.
+    NotSettled,
+    /// The marker on disk is not the one that was reviewed.
+    NotTheReviewedMarker,
+}
+
+/// Retire the active marker after the owner reviewed exactly it (`reviewed_hash16`). The marker is
+/// preserved unchanged under a name carrying its attempt id and hash, never replacing anything. It is
+/// retired only when settlement is verified: its boot is not the running boot (every process of an earlier
+/// boot is gone), or the caller proved the same-boot attempt settled. Review alone never settles a
+/// possibly running workload.
+pub fn retire_reviewed(
+    dir: &Path,
+    reviewed_hash16: &str,
+    running_boot: &str,
+    same_boot_settled: bool,
+) -> std::io::Result<Retirement> {
+    let (marker, hash16) = match read_state(dir) {
+        State::Clear => return Ok(Retirement::NoMarker),
+        State::Unreadable => return Ok(Retirement::NotTheReviewedMarker),
+        State::Active { marker, hash16 } => (marker, hash16),
+    };
+    if hash16 != reviewed_hash16 {
+        return Ok(Retirement::NotTheReviewedMarker);
+    }
+    if marker.boot_id == running_boot && !same_boot_settled {
+        return Ok(Retirement::NotSettled);
+    }
+    retire_as(
+        dir,
+        &format!("{REVIEWED_PREFIX}{}-{hash16}.json", marker.attempt_id),
+    )?;
+    Ok(Retirement::Retired)
 }
 
 /// Release a marker only on positive evidence that nothing external started: it is this attempt's,

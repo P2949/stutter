@@ -166,6 +166,8 @@ pub struct ProductionSteamPort<R: ResultProbe> {
     pub probe: R,
     dispatch: Option<(File, DispatchContextV1)>,
     unsettled: bool,
+    /// Settlement of the process tree was proven but the attempt's GPU health could not be settled clean.
+    health_unresolved: bool,
     transient: Option<TransientLauncher>,
     witness: Option<Box<dyn SettlementWitness>>,
     terminator: Option<Box<dyn OwnedTerminator>>,
@@ -206,6 +208,7 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             probe,
             dispatch: None,
             unsettled: false,
+            health_unresolved: false,
             transient: None,
             witness: None,
             terminator: None,
@@ -520,7 +523,10 @@ impl<R: ResultProbe> SteamPort for ProductionSteamPort<R> {
             .stop_deadline
             .get_or_insert_with(|| Instant::now() + self.settle_window);
         self.stop_once();
-        if !self.unsettled {
+        if !self.unsettled && self.health_unresolved {
+            self.stop_deadline = None;
+            StopStep::Unsettled
+        } else if !self.unsettled {
             self.stop_deadline = None;
             StopStep::Settled
         } else if Instant::now() >= deadline {
@@ -543,6 +549,10 @@ impl<R: ResultProbe> SteamPort for ProductionSteamPort<R> {
         anyhow::ensure!(
             !self.unsettled,
             "Cyberpunk process-tree settlement is unverified"
+        );
+        anyhow::ensure!(
+            !self.health_unresolved,
+            "the attempt's GPU health settlement is unresolved"
         );
         Ok(())
     }
@@ -575,8 +585,10 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
         {
             self.unsettled = false;
             // Settled: seal the durable marker only if the health check over the attempt is clean.
-            if let Some(guard) = self.gpu.as_mut() {
-                guard.seal_attempt();
+            if let Some(guard) = self.gpu.as_mut()
+                && guard.seal_attempt() == super::gpu_health::Seal::Unresolved
+            {
+                self.health_unresolved = true;
             }
         }
     }

@@ -67,6 +67,8 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
                 class: Class::Integrity,
                 code: "StudyCacheIdentityUnverified",
             })?;
+        let wanted = gpu_envelope(context);
+        self.health_unresolved = false;
         if let Some(guard) = self.gpu.as_mut() {
             LaunchFailure::require(
                 guard.begin_attempt(),
@@ -106,7 +108,7 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
         LaunchFailure::require(
             self.gpu
                 .as_mut()
-                .map_or(!self.gpu_required, GpuGuard::admit_now),
+                .map_or(!self.gpu_required, |guard| guard.admit_now(&wanted)),
             Class::Health,
             "BlockedGpuStability",
         )?;
@@ -229,5 +231,30 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
         cache.sync_all()?;
         root.sync_all()?;
         Ok(())
+    }
+}
+
+/// The workload this launch would run, in the terms a GPU qualification receipt covers: the game, its build,
+/// the Proton tool and how long one attempt may last. Built from the frozen dispatch context, never from
+/// anything the qualification supplies.
+pub(super) fn gpu_envelope(
+    context: &DispatchContextV1,
+) -> super::super::gpu_qualification::Envelope {
+    let intent = &context.intent;
+    let tool = context
+        .spec
+        .tool_dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .into_iter()
+        .collect();
+    super::super::gpu_qualification::Envelope {
+        game_app_id: intent.app_id,
+        game_build: intent.build_id.to_string(),
+        proton_sources: tool,
+        max_attempt_seconds: intent
+            .long_attempt_seconds
+            .unwrap_or(intent.max_attempt_seconds),
+        long_session: intent.long_attempt_seconds.is_some(),
     }
 }
