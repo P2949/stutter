@@ -441,6 +441,15 @@ pub fn next_study<'a>(
         // first; reaching here means the plan lists a dependent before its prerequisite.
         Err(NotReady::PredecessorPending) => NextStudy::Blocked(study),
         Ok(()) if study.min_attempts <= remaining_attempts => NextStudy::Run(study),
+        // A pilot reserves the worst case (every tool viable); how many arms it really starts with is known only after
+        // its screens, so the executor judges it against its exact balanced schedule instead of deferring it on the reserve.
+        // It is deferred here only when not even the two arms every comparison needs could run.
+        Ok(())
+            if study.stage == Stage::Pilot
+                && super::pilot_rule::pilot_attempts(2) <= remaining_attempts =>
+        {
+            NextStudy::Run(study)
+        }
         Ok(()) => NextStudy::DeferBudget(study),
     }
 }

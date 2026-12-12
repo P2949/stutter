@@ -402,3 +402,57 @@ fn eight_long_attempts_per_action_are_counted_in_time_and_what_cannot_fit_is_nam
         studies.last().unwrap().study_sha256
     );
 }
+
+#[test]
+fn a_pilot_is_not_deferred_on_its_worst_case_reserve_but_other_studies_still_are() {
+    let mut six = intent();
+    for (index, source) in [
+        ProtonSource::ValveStable,
+        ProtonSource::ValveExperimental,
+        ProtonSource::CachyOs,
+        ProtonSource::CachyOsV3,
+        ProtonSource::Ge,
+        ProtonSource::Em,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if !six.tools.iter().any(|tool| tool.source == source) {
+            six.tools.push(ResearchTool {
+                source,
+                identity_sha256: index.to_string().repeat(64),
+            });
+        }
+    }
+    assert_eq!(six.tools.len(), 6);
+    let studies = plan(&six).unwrap();
+    let pilot = studies
+        .iter()
+        .find(|study| study.stage == Stage::Pilot)
+        .unwrap();
+    assert!(pilot.min_attempts > 8, "the reserve is the worst case");
+    let mut results = std::collections::BTreeMap::new();
+    for study in studies
+        .iter()
+        .take_while(|s| s.study_sha256 != pilot.study_sha256)
+    {
+        results.insert(study.study_sha256.clone(), StudyResult::Qualified);
+    }
+    // Eight attempts fit two arms' balanced rotations: the executor, not the reserve, decides.
+    assert!(
+        matches!(next_study(&studies, &results, 8), NextStudy::Run(s) if s.stage == Stage::Pilot)
+    );
+    // A confirmation has no such freedom: it stays deferred when its fixed count does not fit.
+    results.insert(pilot.study_sha256.clone(), StudyResult::Qualified);
+    let next = studies
+        .iter()
+        .find(|s| !results.contains_key(&s.study_sha256))
+        .unwrap();
+    if next.stage != Stage::Pilot && next.min_attempts > 0 {
+        let short = next.min_attempts - 1;
+        assert!(matches!(
+            next_study(&studies, &results, short),
+            NextStudy::DeferBudget(_)
+        ));
+    }
+}
