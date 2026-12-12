@@ -412,3 +412,31 @@ fn a_fence_start_is_detached_when_its_done_cannot_attach() {
     attach_drm_fence_tracepoints(&mut fake, &mut plan, &discovery, offsets);
     assert_eq!(fake.detached, vec!["drm_fence_wait_start"]);
 }
+
+#[test]
+fn a_flip_request_is_detached_when_its_done_cannot_attach() {
+    let mut plan =
+        ProbeActivationPlan::from_config(&MonitorConfig::default(), &attach_test_tracepoints())
+            .unwrap();
+    let format = |name: &str| {
+        crate::drm_tracepoints::parse_drm_tracepoint_format(
+            "drm",
+            name,
+            "field:unsigned int crtc_id;\toffset:8;\tsize:4;\tsigned:0;\n",
+        )
+    };
+    let kms = crate::drm_tracepoints::KmsTracepointAvailability {
+        pageflip_request: Some(format("drm_flip_request")),
+        pageflip_done: Some(format("drm_flip_done")),
+        vblank_event: None,
+        atomic_commit: None,
+        provider: crate::drm_tracepoints::KmsTracepointProvider::GenericDrm,
+        generic_drm: Vec::new(),
+        i915: Vec::new(),
+        amdgpu: Vec::new(),
+        warnings: Vec::new(),
+    };
+    let mut fake = FakeAttachOps::fail_program("drm_flip_done");
+    attach_kms_tracepoints(&mut fake, &mut plan, &kms);
+    assert_eq!(fake.detached, vec!["drm_flip_request"]);
+}
