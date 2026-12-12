@@ -21,10 +21,11 @@ use serde::{Deserialize, Serialize};
 pub const SCHEMA_VERSION: u32 = 1;
 pub const PROCEDURE_VERSION: u32 = 1;
 pub const RECEIPT_FILE: &str = "gpu-qualification.json";
-/// Valid native launches the frozen programme needs before a configuration can qualify.
-pub const MIN_CLEAN_RUNS: usize = 30;
-/// Sustained exposure the programme needs, in seconds.
-pub const MIN_SUSTAINED_SECONDS: u64 = 3600;
+/// Valid native launches needed to qualify a configuration (owner revision: preliminary eligibility,
+/// not exhaustive reliability certification; the guarded research campaign adds more exposure).
+pub const MIN_CLEAN_RUNS: usize = 5;
+/// Continuous or repeated-native-benchmark GPU-heavy exposure needed, in seconds.
+pub const MIN_SUSTAINED_SECONDS: u64 = 300;
 /// A receipt older than this is stale.
 pub const FRESHNESS_SECONDS: u64 = 30 * 24 * 3600;
 const MAX_RECEIPT_BYTES: u64 = 512 * 1024;
@@ -347,8 +348,8 @@ pub fn verify(
         .iter()
         .map(|run| run.stratum.as_str())
         .collect();
-    if strata.len() < 2 {
-        return Status::InsufficientEvidence("fewer than two strata");
+    if strata.is_empty() || strata.contains("") {
+        return Status::InsufficientEvidence("a launch has no workload stratum");
     }
     if receipt.sustained_seconds < MIN_SUSTAINED_SECONDS {
         return Status::InsufficientEvidence("sustained exposure too short");

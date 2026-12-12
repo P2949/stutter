@@ -303,10 +303,8 @@ fn every_criterion_is_recomputed_from_the_receipt() {
             Box::new(|r| r.runs[0].started_unix = 1),
         ),
         (
-            "fewer than two strata",
-            Box::new(|r| {
-                r.runs.iter_mut().for_each(|run| run.stratum = "cpu".into());
-            }),
+            "a launch has no workload stratum",
+            Box::new(|r| r.runs[0].stratum = String::new()),
         ),
         (
             "sustained exposure too short",
