@@ -435,3 +435,62 @@ fn finalization_neither_discards_the_seal_result_nor_completes_without_a_valid_s
     assert!(finalize.contains("qualified && seal_valid"));
     assert!(finalize.contains("a completed campaign needs a valid protected-state seal"));
 }
+
+#[test]
+fn the_seal_carries_both_fingerprints_and_a_replay_refuses_any_substitution() {
+    let world = steam();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let study = std::fs::File::open(dir.path()).unwrap();
+    let uid = crate::syscall::geteuid();
+    let campaign = "ab".repeat(32);
+    record_baseline(&world.steamapps, &study, uid, &campaign).unwrap();
+    seal_unchanged(&world.steamapps, &study, uid, &campaign, 10).unwrap();
+    let seal_name =
+        super::super::report_store::baseline_name("protected-state-final", &campaign).unwrap();
+    let path = dir.path().join(&seal_name);
+    let original: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(original["schema"], 2);
+    assert_eq!(original["campaign"], campaign.as_str());
+    assert!(original["final"]["roots"].is_array());
+    let rewrite = |value: &serde_json::Value| {
+        std::fs::write(&path, serde_json::to_vec(value).unwrap()).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    // A different campaign's name, a different baseline digest, a substituted fingerprint, a missing fingerprint and a
+    // lone boolean each fail on their own.
+    let mut other_campaign = original.clone();
+    other_campaign["campaign"] = "cd".repeat(32).into();
+    let mut other_baseline = original.clone();
+    other_baseline["baseline_sha256"] = "0".repeat(64).into();
+    let mut substituted = original.clone();
+    substituted["final"]["roots"][0]["sha256"] = "f".repeat(64).into();
+    let mut missing = original.clone();
+    missing.as_object_mut().unwrap().remove("final");
+    let mut bare = original.clone();
+    for field in ["final", "baseline_sha256", "campaign"] {
+        bare.as_object_mut().unwrap().remove(field);
+    }
+    for (name, forged) in [
+        ("campaign", other_campaign),
+        ("baseline", other_baseline),
+        ("fingerprint", substituted),
+        ("missing", missing),
+        ("bare", bare),
+    ] {
+        rewrite(&forged);
+        assert_eq!(
+            sealed(&study, uid, &campaign),
+            Err("ProtectedStateNotSealedAtFinalization"),
+            "{name}"
+        );
+    }
+    // A seal from before the fingerprints were carried stays readable as a historical seal.
+    rewrite(&serde_json::json!({ "schema": 1, "unchanged": true, "sealed_unix": 10 }));
+    assert_eq!(sealed(&study, uid, &campaign), Ok(()));
+    // Restored exactly, it replays; a later legitimate change of the saves does not invalidate it.
+    rewrite(&original);
+    std::fs::write(world.saves.join("ManualSave-1/sav.dat"), b"edited later").unwrap();
+    assert_eq!(sealed(&study, uid, &campaign), Ok(()));
+}

@@ -286,7 +286,8 @@ pub fn record_baseline(
 
 /// Seal, once and write-once, that the protected state was unchanged when the campaign was evaluated: a later change
 /// to the player's saves cannot then rewrite what the campaign itself did. Nothing is sealed unless the state is
-/// unchanged right now.
+/// unchanged right now. The seal carries both fingerprints (privacy-safe digests, never contents), the baseline's own
+/// digest and the campaign, so a later verifier recomputes the comparison from the seal and the baseline it names.
 pub fn seal_unchanged(
     steamapps: &Path,
     study_dir: &std::fs::File,
@@ -294,10 +295,24 @@ pub fn seal_unchanged(
     campaign: &str,
     now: u64,
 ) -> Result<(), &'static str> {
-    status(steamapps, study_dir, uid, campaign)?;
+    let baseline_file = super::report_store::baseline_name("protected-state", campaign)
+        .map_err(|_| "CampaignIdentityInvalid")?;
+    let baseline_bytes =
+        read_private(study_dir, &baseline_file, uid).map_err(|_| "ProtectedStateNotRecorded")?;
+    let before: Snapshot =
+        serde_json::from_slice(&baseline_bytes).map_err(|_| "ProtectedStateNotRecorded")?;
+    let after = capture(steamapps)?;
+    compare(&before, &after)?;
     let file = super::report_store::baseline_name("protected-state-final", campaign)
         .map_err(|_| "CampaignIdentityInvalid")?;
-    let record = serde_json::json!({ "schema": 1, "unchanged": true, "sealed_unix": now });
+    let record = serde_json::json!({
+        "schema": 2,
+        "unchanged": true,
+        "sealed_unix": now,
+        "campaign": campaign,
+        "baseline_sha256": stutter_core::hash::sha256_hex(&baseline_bytes),
+        "final": after,
+    });
     match write_new(
         study_dir,
         &file,
@@ -325,17 +340,40 @@ pub fn seal_digest(study_dir: &std::fs::File, uid: u32, campaign: &str) -> Optio
 }
 
 /// Whether the unchanged protected state was sealed at finalization (`seal_unchanged`), whatever the saves look
-/// like now.
+/// like now. A current seal is replayed: it must name this campaign and the baseline on record by its digest, and its
+/// own final fingerprint must compare equal to that baseline, so a boolean alone, a substituted fingerprint or another
+/// campaign's seal is refused. A seal written before the fingerprints were carried (schema 1) remains readable as a
+/// historical seal but cannot be replayed.
 pub fn sealed(study_dir: &std::fs::File, uid: u32, campaign: &str) -> Result<(), &'static str> {
+    const REFUSED: &str = "ProtectedStateNotSealedAtFinalization";
     let file = super::report_store::baseline_name("protected-state-final", campaign)
         .map_err(|_| "CampaignIdentityInvalid")?;
     let value: serde_json::Value = read_private(study_dir, &file, uid)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .ok_or("ProtectedStateNotSealedAtFinalization")?;
-    (value["schema"] == 1 && value["unchanged"] == true)
-        .then_some(())
-        .ok_or("ProtectedStateNotSealedAtFinalization")
+        .ok_or(REFUSED)?;
+    if value["unchanged"] != true {
+        return Err(REFUSED);
+    }
+    match value["schema"].as_u64() {
+        Some(1) => Ok(()),
+        Some(2) => {
+            let baseline_file = super::report_store::baseline_name("protected-state", campaign)
+                .map_err(|_| "CampaignIdentityInvalid")?;
+            let baseline_bytes =
+                read_private(study_dir, &baseline_file, uid).map_err(|_| REFUSED)?;
+            let before: Snapshot = serde_json::from_slice(&baseline_bytes).map_err(|_| REFUSED)?;
+            let after: Snapshot =
+                serde_json::from_value(value["final"].clone()).map_err(|_| REFUSED)?;
+            let bound = value["campaign"] == campaign
+                && value["baseline_sha256"] == stutter_core::hash::sha256_hex(&baseline_bytes)
+                && value["sealed_unix"].is_u64();
+            (bound && compare(&before, &after).is_ok())
+                .then_some(())
+                .ok_or(REFUSED)
+        }
+        _ => Err(REFUSED),
+    }
 }
 
 /// The protected state now against the baseline recorded before the campaign: `Ok` when unchanged, the
