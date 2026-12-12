@@ -119,19 +119,27 @@ pub fn matches_windows(
     const WHY: &str = "ResidentObservationNotFromTheWindows";
     let record: Record = serde_json::from_slice(bytes).map_err(|_| WHY)?;
     let windows = windows.as_array().ok_or(WHY)?;
+    // Exactly one entry, one process and one window per attempt: a duplicate would let the first hide the second.
+    let mut slots: Vec<_> = record.attempts.iter().map(|entry| entry.slot).collect();
+    slots.sort_unstable();
+    if slots.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(WHY);
+    }
     for entry in &record.attempts {
-        let process = processes
-            .iter()
-            .find(|process| process.slot == entry.slot)
-            .ok_or(WHY)?;
-        let window = windows
-            .iter()
-            .find(|w| {
-                w["attempt"].as_u64() == Some(u64::from(entry.slot))
-                    && w["pid"].as_u64() == Some(u64::from(process.pid.as_u32()))
-                    && w["start_ticks"].as_u64() == Some(process.start_ticks)
-            })
-            .ok_or(WHY)?;
+        let mut owners = processes.iter().filter(|p| p.slot == entry.slot);
+        let process = owners.next().ok_or(WHY)?;
+        if owners.next().is_some() {
+            return Err(WHY);
+        }
+        let mut matching = windows.iter().filter(|w| {
+            w["attempt"].as_u64() == Some(u64::from(entry.slot))
+                && w["pid"].as_u64() == Some(u64::from(process.pid.as_u32()))
+                && w["start_ticks"].as_u64() == Some(process.start_ticks)
+        });
+        let window = matching.next().ok_or(WHY)?;
+        if matching.next().is_some() {
+            return Err(WHY);
+        }
         let counted = |name: &str| window[name].as_u64().ok_or(WHY);
         let lost = counted("lost_events")?
             .saturating_add(counted("invalid_intervals")?)
