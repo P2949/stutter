@@ -503,7 +503,7 @@ mod telemetry {
     fn eligible(attempt: u32) -> serde_json::Value {
         json!({ "attempt": attempt, "pid": 100 + attempt, "start_ticks": 5000 + attempt, "uid": 1000,
                 "frame_verdict": "Eligible", "source_bound_to_game": true,
-                "frame_seconds": [[10_050, 3_000]], "frame_seconds_truncated": false })
+                "frames": 3_000, "frame_seconds": [[10_050, 3_000]], "frame_seconds_truncated": false })
     }
 
     fn summary(children: Vec<ChildVerification>) -> Option<(u32, u32)> {
@@ -565,6 +565,9 @@ mod telemetry {
     fn only_frames_inside_the_native_benchmark_window_count_toward_the_floor() {
         let at = |buckets: serde_json::Value, truncated: bool| {
             let mut receipt = eligible(0);
+            receipt["frames"] = json!(buckets.as_array().map_or(0, |all| {
+                all.iter().filter_map(|b| b[1].as_u64()).sum::<u64>()
+            }));
             receipt["frame_seconds"] = buckets;
             receipt["frame_seconds_truncated"] = json!(truncated);
             summary(vec![child(&[0], Some(json!([receipt])))])

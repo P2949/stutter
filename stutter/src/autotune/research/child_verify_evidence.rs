@@ -30,6 +30,14 @@ pub(super) fn frames_in_window(receipt: &serde_json::Value, process: &AttemptPro
         }
         parsed.push((second, count));
     }
+    // An untruncated bucket list accounts for every frame the receipt counted: a total that disagrees is a receipt whose
+    // population was altered or lost rows, and it is not evidence of how many frames the window held.
+    let bucketed = parsed
+        .iter()
+        .try_fold(0u64, |total, (_, count)| total.checked_add(*count));
+    if bucketed.is_none() || receipt["frames"].as_u64() != bucketed {
+        return 0;
+    }
     let (first_whole, last_whole) = (
         process.started_unix.saturating_add(1),
         process.completed_unix.saturating_sub(1),
@@ -237,7 +245,12 @@ mod frame_window_tests {
     }
 
     fn receipt(buckets: serde_json::Value) -> serde_json::Value {
-        json!({ "frame_seconds_truncated": false, "frame_seconds": buckets })
+        let frames: u64 = buckets.as_array().map_or(0, |all| {
+            all.iter()
+                .filter_map(|b| b[1].as_u64())
+                .fold(0u64, u64::saturating_add)
+        });
+        json!({ "frames": frames, "frame_seconds_truncated": false, "frame_seconds": buckets })
     }
 
     #[test]
@@ -289,5 +302,11 @@ mod frame_window_tests {
             frames_in_window(&json!({ "frame_seconds_truncated": false }), &window),
             0
         );
+        // A total the buckets do not add up to (rows lost or invented) counts nothing, either way.
+        for frames in [29, 31] {
+            let mut skewed = receipt(json!([[101, 10], [102, 10], [103, 10]]));
+            skewed["frames"] = json!(frames);
+            assert_eq!(frames_in_window(&skewed, &window), 0, "{frames}");
+        }
     }
 }
