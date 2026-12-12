@@ -139,6 +139,18 @@ impl LoadCgroup {
         }
     }
 
+    /// The (device, inode) of the parent directory the cgroup was made under, read now (the parent outlives the load).
+    pub(crate) fn parent_identity(&self) -> Option<(u64, u64)> {
+        use std::os::unix::fs::MetadataExt;
+        match self {
+            Self::Delegated { dir, .. } => {
+                let metadata = std::fs::metadata(dir.parent()?).ok()?;
+                Some((metadata.dev(), metadata.ino()))
+            }
+            _ => None,
+        }
+    }
+
     /// The parent as `/proc/<pid>/cgroup` shows it; empty when there is none to show.
     pub(crate) fn parent_shown(&self) -> String {
         match self {

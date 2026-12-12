@@ -80,6 +80,12 @@ pub struct LoadRecord {
     pub cgroup_device: u64,
     #[serde(default)]
     pub cgroup_inode: u64,
+    /// The kernel generation of the parent cgroup directory the load's own cgroup was made under, so the parent named by
+    /// path is the directory it was made in; zero when none was recorded.
+    #[serde(default)]
+    pub parent_device: u64,
+    #[serde(default)]
+    pub parent_inode: u64,
     pub started_unix: u64,
     pub stopped_unix: u64,
     /// Every worker process was killed and reaped: the load is over, not merely asked to stop.
@@ -94,6 +100,7 @@ pub struct LoadRecord {
 
 /// A test fixture cgroup has no kernel directory; a live one always has a generation.
 const FIXTURE_GENERATION: (u64, u64) = if cfg!(test) { (1, 1) } else { (0, 0) };
+const FIXTURE_PARENT_GENERATION: (u64, u64) = if cfg!(test) { (2, 2) } else { (0, 0) };
 
 /// A running load. Dropping it kills and reaps it.
 pub struct OwnedLoad {
@@ -266,6 +273,9 @@ impl OwnedLoad {
             cgroup.identity().map_or(FIXTURE_GENERATION, |identity| {
                 (identity.device, identity.inode)
             });
+        let (parent_device, parent_inode) = cgroup
+            .parent_identity()
+            .unwrap_or(FIXTURE_PARENT_GENERATION);
         let mut load = Self {
             children: Vec::with_capacity(workers),
             cgroup,
@@ -279,6 +289,8 @@ impl OwnedLoad {
                 parent_cgroup,
                 cgroup_device,
                 cgroup_inode,
+                parent_device,
+                parent_inode,
                 started_unix: now_unix,
                 stopped_unix: 0,
                 all_joined: false,

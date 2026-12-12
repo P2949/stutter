@@ -139,6 +139,10 @@ fn in_own_cgroup(load: &LoadRecord) -> bool {
                 // The directory itself was identified by its kernel generation (device and inode), not only named.
                 && load.cgroup_inode != 0
                 && load.cgroup_device != 0
+                // And it was made under a directory with a generation of its own, not itself.
+                && load.parent_inode != 0
+                && load.parent_device != 0
+                && (load.parent_device, load.parent_inode) != (load.cgroup_device, load.cgroup_inode)
                 && parent == load.parent_cgroup.trim_end_matches('/')
         }) && load.processes.iter().all(|w| w.cgroup == first.cgroup)
     })
@@ -329,6 +333,8 @@ pub(crate) fn competing_load_for_tests(cpu: u32) -> LoadRecord {
         parent_cgroup: "/app.slice".into(),
         cgroup_device: 1,
         cgroup_inode: 42,
+        parent_device: 7,
+        parent_inode: 8,
         started_unix: 1_000,
         stopped_unix: 1_300,
         all_joined: true,

@@ -103,6 +103,8 @@ fn good() -> PressureControlEvidence {
             parent_cgroup: "/app.slice".into(),
             cgroup_device: 1,
             cgroup_inode: 42,
+            parent_device: 7,
+            parent_inode: 8,
             started_unix: 1_000,
             stopped_unix: 1_300,
             all_joined: true,
@@ -430,6 +432,18 @@ fn a_duplicated_worker_or_a_cgroup_with_no_device_is_not_an_owned_load() {
     // A directory recorded without the device of its kernel generation is not an identified one.
     assert_eq!(
         attests(&|e| e.load.cgroup_device = 0),
+        Ok(Err("PressureNotOwnedByCampaign"))
+    );
+    // A load made with no recorded parent generation, or in its own parent, was not created under the campaign.
+    assert_eq!(
+        attests(&|e| e.load.parent_inode = 0),
+        Ok(Err("PressureNotOwnedByCampaign"))
+    );
+    assert_eq!(
+        attests(&|e| {
+            e.load.parent_device = e.load.cgroup_device;
+            e.load.parent_inode = e.load.cgroup_inode;
+        }),
         Ok(Err("PressureNotOwnedByCampaign"))
     );
 }
