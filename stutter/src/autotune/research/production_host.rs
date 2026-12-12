@@ -200,12 +200,14 @@ fn build_guarded_host(
     // The host configuration names the exact `journalctl`. Without a trusted probe no host is
     // built: a live launch is never possible without the GPU health guard.
     let journalctl = journalctl.ok_or_else(|| anyhow::anyhow!("BlockedGpuHealthProbeMissing"))?;
-    let port = port.with_gpu_reset_probe(
-        Box::new(super::gpu_health::JournalGpuResetProbe::trusted(
-            PathBuf::from(journalctl),
-        )?),
-        study_root_for_health,
-    );
+    let gate = super::gpu_qualification::production_gate(&study_root_for_health);
+    let mut probe = super::gpu_health::JournalGpuResetProbe::trusted(PathBuf::from(journalctl))?;
+    if let Some(bdf) = super::gpu_qualification::sole_amd_bdf() {
+        probe = probe.with_gpu_bdf(bdf);
+    }
+    let port = port
+        .with_gpu_reset_probe(Box::new(probe), study_root_for_health)
+        .with_gpu_qualification(gate);
     // Long attempts are played by a `LongSessionDriver`. With the operator's session file (the environment variable names
     // it) the driver is the isolated-session route driver, which sends nothing until the game's own seat is attested; a
     // file that is named but not valid fails the build of the host rather than falling back. Without one this build has no

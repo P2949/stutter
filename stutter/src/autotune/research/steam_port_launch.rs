@@ -84,7 +84,9 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             "BlockedDiskReserve",
         )?;
         LaunchFailure::require(
-            self.gpu.as_mut().is_none_or(GpuGuard::admit_now),
+            self.gpu
+                .as_mut()
+                .map_or(!self.gpu_required, GpuGuard::admit_now),
             Class::Health,
             "BlockedGpuStability",
         )?;

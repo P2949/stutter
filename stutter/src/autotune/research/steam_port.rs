@@ -170,6 +170,9 @@ pub struct ProductionSteamPort<R: ResultProbe> {
     witness: Option<Box<dyn SettlementWitness>>,
     terminator: Option<Box<dyn OwnedTerminator>>,
     gpu: Option<GpuGuard>,
+    /// A production port refuses to run without a GPU health guard. Only unit-test builds start without
+    /// the requirement (the bypass is a compile-time property of the test build, not a runtime flag).
+    gpu_required: bool,
     /// Free bytes the study filesystem must keep before a launch (`None`: not enforced).
     disk_reserve: Option<(u64, FreeBytes)>,
     /// The campaign directory name (the first 16 hex of the campaign intent digest). A child study's
@@ -207,6 +210,7 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             witness: None,
             terminator: None,
             gpu: None,
+            gpu_required: !cfg!(test),
             disk_reserve: None,
             campaign_dir: None,
             settle_window: Duration::ZERO,
@@ -232,6 +236,13 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
         self
     }
 
+    /// Make the GPU guard mandatory even in a test build (the production default).
+    #[cfg(test)]
+    pub fn require_gpu_guard(mut self) -> Self {
+        self.gpu_required = true;
+        self
+    }
+
     /// Refuse to start a game within a cooldown of a GPU hang or reset, and abort a running attempt
     /// that coincides with one. Without a probe the guard is off.
     pub fn with_gpu_reset_probe(
@@ -240,6 +251,12 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
         state_dir: PathBuf,
     ) -> Self {
         self.gpu = Some(GpuGuard::new(probe, state_dir));
+        self
+    }
+
+    /// Require a valid GPU configuration-qualification receipt for admission (needs the health guard).
+    pub fn with_gpu_qualification(mut self, gate: super::gpu_qualification::Gate) -> Self {
+        self.gpu = self.gpu.take().map(|guard| guard.with_qualification(gate));
         self
     }
 
@@ -398,7 +415,9 @@ impl<R: ResultProbe> SteamPort for ProductionSteamPort<R> {
     }
 
     fn health_blocked(&mut self) -> bool {
-        self.gpu.as_ref().is_some_and(GpuGuard::blocked)
+        self.gpu
+            .as_ref()
+            .map_or(self.gpu_required, GpuGuard::blocked)
             || !crate::daemon::health::SystemHealthMonitor::new(
                 crate::daemon::health::SystemHealthProbeRoot {
                     proc_root: self.proc_root.clone(),
@@ -418,7 +437,10 @@ impl<R: ResultProbe> SteamPort for ProductionSteamPort<R> {
     }
 
     fn safe_window(&mut self) -> bool {
-        let quiet = self.gpu.as_mut().is_none_or(GpuGuard::quiet_for_admission);
+        let quiet = self
+            .gpu
+            .as_mut()
+            .map_or(!self.gpu_required, GpuGuard::quiet_for_admission);
         quiet
             && self.disk_reserve_ok()
             && !self.unsettled

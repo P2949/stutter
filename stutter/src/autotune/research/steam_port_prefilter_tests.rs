@@ -435,3 +435,22 @@ fn the_port_finds_a_whole_campaign_attempt_and_a_child_study_attempt_where_each_
     port.campaign_dir = Some("bbbbbbbbbbbbbbbb".into());
     assert!(port.open_dispatch(&slot, &context).is_err());
 }
+
+/// A production port that was never given a GPU health probe must not admit a launch: an absent
+/// guard is not a quiet GPU (GPU incident review G8).
+#[test]
+fn a_port_without_a_gpu_guard_fails_closed_when_the_guard_is_required() {
+    let client = crate::autotune::research::tests::intent().steam_client;
+    let mut port = ProductionSteamPort::new(
+        "/study/compatdata".into(),
+        "/study".into(),
+        "/a".into(),
+        "/m".into(),
+        client,
+        vec![],
+        QuietProbe,
+    )
+    .require_gpu_guard();
+    assert!(port.health_blocked(), "no guard means health is not proven");
+    assert!(!port.safe_window(), "no guard means no admission");
+}

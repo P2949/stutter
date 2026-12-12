@@ -11,16 +11,10 @@
 use std::{
     io::Read,
     path::{Path, PathBuf},
-    process::{Command, ExitStatus, Stdio},
     time::{Duration, Instant},
 };
 
-/// Kernel messages that mean the GPU hung or was reset (amdgpu).
-const RESET_PATTERN: &str = "amdgpu.*(GPU reset begin|ring [a-z_0-9.]+ timeout|MODE1 reset)";
-const QUERY_TIMEOUT: Duration = Duration::from_secs(4);
-const MAX_OUTPUT: u64 = 64 * 1024;
-const MAX_STDERR: u64 = 8 * 1024;
-const MAX_LINE_HASHES: usize = 256;
+pub use super::gpu_journal_probe::JournalGpuResetProbe;
 
 /// What the kernel journal holds about GPU hangs/resets from some time on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -28,6 +22,8 @@ pub struct ResetScan {
     pub count: u32,
     /// The newest matching event's time, when the journal gave timestamps.
     pub latest_unix: Option<u64>,
+    /// Distinct events behind the lines (reporting only; blocking counts every fresh line).
+    pub event_groups: u32,
     /// SHA-256 of each matching journal line (microsecond timestamps make them unique), so an
     /// event that was already reviewed is recognised exactly and never lost to a time boundary.
     pub line_hashes: Vec<String>,
@@ -44,6 +40,7 @@ impl ResetScan {
         Self {
             count,
             latest_unix,
+            event_groups: count.min(1),
             line_hashes: Vec::new(),
         }
     }
@@ -52,197 +49,6 @@ impl ResetScan {
 /// GPU hang/reset events logged since `since_unix`, inclusive.
 pub trait GpuResetProbe: Send {
     fn resets_since(&mut self, since_unix: u64) -> anyhow::Result<ResetScan>;
-}
-
-pub struct JournalGpuResetProbe {
-    journalctl: PathBuf,
-}
-
-struct Output {
-    status: ExitStatus,
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
-    truncated: bool,
-}
-
-fn stamp_of(line: &[u8]) -> Option<u64> {
-    let token = line.split(|byte| *byte == b' ').next()?;
-    let text = std::str::from_utf8(token).ok()?;
-    let (seconds, micros) = text.split_once('.')?;
-    (!micros.is_empty() && micros.bytes().all(|byte| byte.is_ascii_digit()))
-        .then(|| seconds.parse().ok())
-        .flatten()
-}
-
-impl JournalGpuResetProbe {
-    /// Production constructor: the host configuration supplies the exact store path, which must be
-    /// an existing regular file owned by root that no one else can write. The vetted, resolved
-    /// target is the one that is executed, never the original path.
-    pub fn trusted(journalctl: PathBuf) -> anyhow::Result<Self> {
-        use std::os::unix::fs::MetadataExt;
-        let canonical = std::fs::canonicalize(&journalctl)?;
-        let meta = std::fs::metadata(&canonical)?;
-        anyhow::ensure!(
-            meta.is_file() && meta.uid() == 0 && meta.mode() & 0o022 == 0,
-            "journalctl is not a root-owned, non-writable regular file"
-        );
-        Self::new(canonical)
-    }
-
-    /// `journalctl` must be an absolute path.
-    pub fn new(journalctl: PathBuf) -> anyhow::Result<Self> {
-        anyhow::ensure!(
-            journalctl.is_absolute() && journalctl.is_file(),
-            "journalctl is not an absolute existing file"
-        );
-        Ok(Self { journalctl })
-    }
-
-    fn run(&self, args: &[&str]) -> anyhow::Result<Output> {
-        let mut child = Command::new(&self.journalctl)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        let mut stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("no journal output pipe"))?;
-        let mut stderr = child
-            .stderr
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("no journal error pipe"))?;
-        let out_reader = std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = (&mut stdout).take(MAX_OUTPUT + 1).read_to_end(&mut bytes);
-            bytes
-        });
-        let err_reader = std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = (&mut stderr).take(MAX_STDERR).read_to_end(&mut bytes);
-            bytes
-        });
-        let deadline = Instant::now() + QUERY_TIMEOUT;
-        let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
-            }
-            if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                anyhow::bail!("the kernel journal query timed out");
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        };
-        let mut stdout = out_reader
-            .join()
-            .map_err(|_| anyhow::anyhow!("journal reader failed"))?;
-        let stderr = err_reader
-            .join()
-            .map_err(|_| anyhow::anyhow!("journal error reader failed"))?;
-        let truncated = stdout.len() as u64 > MAX_OUTPUT;
-        stdout.truncate(MAX_OUTPUT as usize);
-        Ok(Output {
-            status,
-            stdout,
-            stderr,
-            truncated,
-        })
-    }
-
-    /// The journal is independently shown to be readable: the current boot's kernel log yields a
-    /// timestamped line and the boot list is non-empty. Without this an empty search proves nothing
-    /// (`journalctl -g` exits 1 both for "no match" and for "no journal files").
-    fn qualify(&self) -> anyhow::Result<()> {
-        let kernel = self.run(&["-k", "-b", "0", "--no-pager", "-o", "short-unix", "-n", "1"])?;
-        anyhow::ensure!(
-            kernel.status.success()
-                && kernel
-                    .stdout
-                    .split(|byte| *byte == b'\n')
-                    .find(|line| !line.is_empty())
-                    .and_then(stamp_of)
-                    .is_some(),
-            "the kernel journal of this boot is not readable"
-        );
-        let boots = self.run(&["--list-boots", "--no-pager"])?;
-        anyhow::ensure!(
-            boots.status.success() && boots.stdout.iter().any(|byte| !byte.is_ascii_whitespace()),
-            "the journal boot list is not readable"
-        );
-        Ok(())
-    }
-}
-
-impl GpuResetProbe for JournalGpuResetProbe {
-    fn resets_since(&mut self, since_unix: u64) -> anyhow::Result<ResetScan> {
-        self.qualify()?;
-        let since = format!("@{since_unix}");
-        // `-k` alone means the current boot only; a reset in an earlier boot must stay visible.
-        let found = self.run(&[
-            "-k",
-            "-b",
-            "all",
-            "--no-pager",
-            "-o",
-            "short-unix",
-            "--since",
-            &since,
-            "-g",
-            RESET_PATTERN,
-        ])?;
-        let note = |bytes: &[u8]| {
-            let text = String::from_utf8_lossy(bytes);
-            let text = text.trim();
-            text.is_empty() || text == "-- No entries --"
-        };
-        if found.status.code() == Some(1) {
-            // Exit 1 is ambiguous. It is an empty result only with nothing on stderr, nothing
-            // unexpected on stdout, and a journal that is still readable afterwards.
-            anyhow::ensure!(
-                note(&found.stderr) && note(&found.stdout),
-                "the journal search failed rather than found nothing"
-            );
-            self.qualify()?;
-            return Ok(ResetScan::quiet());
-        }
-        anyhow::ensure!(
-            found.status.success(),
-            "the kernel journal could not be read"
-        );
-        let mut scan = ResetScan::quiet();
-        let lines: Vec<&[u8]> = found
-            .stdout
-            .split(|byte| *byte == b'\n')
-            .filter(|line| !line.is_empty())
-            .collect();
-        for (index, line) in lines.iter().enumerate() {
-            // A cut-off final line of a truncated capture is not malformed; it is still an event.
-            let partial = found.truncated && index + 1 == lines.len();
-            let stamp = stamp_of(line);
-            anyhow::ensure!(
-                partial || (stamp.is_some() && String::from_utf8_lossy(line).contains("amdgpu")),
-                "the journal output is not a list of amdgpu events"
-            );
-            scan.count = scan.count.saturating_add(1);
-            scan.latest_unix = match (scan.latest_unix, stamp) {
-                (Some(old), Some(new)) => Some(old.max(new)),
-                (old, new) => old.or(new),
-            };
-            if scan.line_hashes.len() < MAX_LINE_HASHES {
-                scan.line_hashes.push(stutter_core::hash::sha256_hex(line));
-            }
-        }
-        // A successful search that printed nothing is not a result either.
-        anyhow::ensure!(
-            scan.count > 0,
-            "the journal search succeeded without output"
-        );
-        // A journal that vanished mid-query could have cut the output short.
-        self.qualify()?;
-        Ok(scan)
-    }
 }
 
 /// The original single-marker file name; still honoured as an incident record.
@@ -280,6 +86,11 @@ pub struct GpuGuard {
     latched: bool,
     unknown_polls: u32,
     pub(super) admission: Option<(Instant, bool)>,
+    /// The separate configuration-qualification gate (GPU-03). Absent only where a caller has not asked
+    /// for it; the production host always supplies one.
+    qualification: Option<super::gpu_qualification::Gate>,
+    /// The configuration fingerprint read when the current attempt began.
+    attempt_config: Option<String>,
 }
 
 struct Incident {
@@ -328,6 +139,8 @@ impl GpuGuard {
             latched: false,
             unknown_polls: 0,
             admission: None,
+            qualification: None,
+            attempt_config: None,
         }
     }
 
@@ -472,6 +285,7 @@ impl GpuGuard {
             "last_event_unix": scan.latest_unix,
             "line_sha256": scan.line_hashes,
             "events": scan.count,
+            "event_groups": scan.event_groups,
             "source": source,
             "acknowledge": "review the kernel journal, then append '<this file name without .json> <first 16 hex of sha256sum of this file>' to gpu-stability-acks (mode 0600)",
         })
@@ -506,9 +320,47 @@ impl GpuGuard {
         }
     }
 
+    /// Require a valid configuration-qualification receipt for admission (separate from the incident
+    /// acknowledgement, which only reviews history).
+    pub fn with_qualification(mut self, gate: super::gpu_qualification::Gate) -> Self {
+        self.qualification = Some(gate);
+        self
+    }
+
+    /// The qualification status now, or `None` when no gate is configured.
+    pub fn qualification_status(&self) -> Option<super::gpu_qualification::Status> {
+        self.qualification
+            .as_ref()
+            .map(|gate| gate.status(unix_now(), None))
+    }
+
+    /// Whether the GPU configuration differs from the one read when the attempt began. Only the stable
+    /// identity is read (a few small files); the receipt and its evidence are not re-hashed on every poll.
+    fn configuration_drifted(&self) -> bool {
+        let Some(gate) = self.qualification.as_ref() else {
+            return false;
+        };
+        match (&self.attempt_config, gate.current_identity()) {
+            (Some(began), Ok(now)) => *began != now.fingerprint(),
+            (None, _) => false,
+            (Some(_), Err(_)) => true,
+        }
+    }
+
+    fn qualified(&self) -> bool {
+        self.qualification
+            .as_ref()
+            .is_none_or(|gate| gate.status(unix_now(), None).is_qualified())
+    }
+
     /// A launch request was just recorded: watch for resets from now on.
     pub fn begin_attempt(&mut self) {
         self.attempt_started_unix = Some(unix_now());
+        self.attempt_config = self
+            .qualification
+            .as_ref()
+            .and_then(|gate| gate.current_identity().ok())
+            .map(|identity| identity.fingerprint());
         self.reset_seen = false;
         self.unknown_polls = 0;
         self.last_poll = None;
@@ -518,6 +370,9 @@ impl GpuGuard {
     /// event after the reviewed ones (across every boot) or an unreadable journal withhold launch.
     pub fn quiet_for_admission(&mut self) -> bool {
         if self.blocked() {
+            return false;
+        }
+        if !self.qualified() {
             return false;
         }
         if let Some((at, quiet)) = self.admission
@@ -531,6 +386,10 @@ impl GpuGuard {
     /// The same decision without the cache: used at the last moment before a launch is sent.
     pub fn admit_now(&mut self) -> bool {
         if self.blocked() {
+            return false;
+        }
+        if !self.qualified() {
+            self.admission = Some((Instant::now(), false));
             return false;
         }
         let (since, reviewed) = self.reviewed();
@@ -567,6 +426,13 @@ impl GpuGuard {
             return false;
         }
         self.last_poll = Some(Instant::now());
+        // Material configuration drift during an attempt ends it like a fault would; no incident is
+        // recorded (nothing was reset), and the next admission re-evaluates the qualification.
+        if self.configuration_drifted() {
+            log::warn!("the GPU configuration changed during an attempt");
+            self.reset_seen = true;
+            return true;
+        }
         match self.probe.resets_since(started.saturating_sub(2)) {
             Ok(scan) if scan.count == 0 => self.unknown_polls = 0,
             Ok(scan) => {
@@ -598,6 +464,8 @@ pub struct HealthReport {
     /// The reason the journal could not be qualified, when it could not.
     pub probe_error: Option<String>,
     pub incidents: Vec<IncidentView>,
+    /// The qualification gate status code, or `not-configured`.
+    pub qualification: &'static str,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -648,6 +516,9 @@ impl GpuGuard {
             recorded_now: found.len() > before,
             probe_error,
             incidents,
+            qualification: self
+                .qualification_status()
+                .map_or("not-configured", |status| status.code()),
         }
     }
 }

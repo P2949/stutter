@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use super::*;
+use super::{super::gpu_journal_probe::MAX_LINE_HASHES, *};
 
 fn script(body: &str) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
@@ -354,6 +354,7 @@ fn lines(hashes: &[&str], latest: u64) -> ResetScan {
     ResetScan {
         count: hashes.len() as u32,
         latest_unix: Some(latest),
+        event_groups: hashes.len() as u32,
         line_hashes: hashes.iter().map(|hash| (*hash).to_owned()).collect(),
     }
 }
@@ -438,6 +439,7 @@ fn a_standalone_inspection_records_an_existing_incident_without_a_campaign_and_d
     let ans = Arc::new(Mutex::new(Ok(ResetScan {
         count: 1,
         latest_unix: Some(100),
+        event_groups: 1,
         line_hashes: vec!["h1".into()],
     })));
     let report = guard(dir.path(), &ans).inspect();
@@ -466,4 +468,61 @@ fn a_standalone_inspection_records_an_existing_incident_without_a_campaign_and_d
     assert_eq!(unverified.state, "unverified");
     assert!(unverified.probe_error.is_some());
     assert!(!unverified.recorded_now);
+}
+
+fn scan_with_bdf(path: PathBuf, bdf: &str) -> anyhow::Result<ResetScan> {
+    let mut probe = JournalGpuResetProbe::new(path).unwrap().with_gpu_bdf(bdf);
+    let mut result = probe.resets_since(0);
+    for _ in 0..50 {
+        if !result
+            .as_ref()
+            .err()
+            .is_some_and(|error| format!("{error:#}").contains("Text file busy"))
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        result = probe.resets_since(0);
+    }
+    result
+}
+
+#[test]
+fn a_ring_reset_failure_and_a_gpu_page_fault_are_counted_and_grouped() {
+    let (_dir, path) = journal(
+        "echo '1700000100.100000 host kernel: amdgpu 0000:03:00.0: amdgpu: Ring gfx_0.0.0 reset failed'; echo '1700000101.200000 host kernel: amdgpu 0000:03:00.0: amdgpu: [gfxhub] page fault (src_id:0 ring:24 vmid:3)'; echo '1700000400.000000 host kernel: amdgpu 0000:03:00.0: amdgpu: device wedged, but recovered through reset'",
+    );
+    let scan = scan_of(path).unwrap();
+    assert_eq!(scan.count, 3);
+    assert_eq!(
+        scan.event_groups, 2,
+        "two lines within seconds are one event"
+    );
+}
+
+#[test]
+fn only_pcie_errors_that_are_uncorrected_and_name_the_gpu_are_counted() {
+    let (_dir, path) = journal(
+        "echo '1700000101.100000 host kernel: pcieport 0000:00:1c.0: AER: Uncorrected (Fatal) error received: 0000:05:00.0'; echo '1700000102.100000 host kernel: pcieport 0000:00:01.0: AER: Uncorrected (Fatal) error received: 0000:03:00.0'",
+    );
+    let scan = scan_with_bdf(path, "0000:03:00.0").unwrap();
+    assert_eq!(
+        scan.count, 1,
+        "only the uncorrected error about the GPU, not the other device"
+    );
+    assert_eq!(scan.latest_unix, Some(1_700_000_102));
+}
+
+#[test]
+fn a_returned_line_that_is_not_a_gpu_event_line_is_refused_not_trusted() {
+    let (_dir, path) = journal(
+        "echo '1700000100.100000 host kernel: pcieport 0000:00:01.0: AER: Corrected error received: 0000:03:00.0'",
+    );
+    // The search never selects a corrected-only line; if one comes back the output is unexpected,
+    // and unexpected output is unknown health, never a clean result.
+    let result = scan_with_bdf(path, "0000:03:00.0");
+    assert!(
+        result.is_err(),
+        "a corrected-only line is not a GPU event list"
+    );
 }
