@@ -413,6 +413,22 @@ fn a_finished_control_is_sealed_from_the_games_epochs_and_the_verdicts_readers_a
         pressure_control::replay(&handle, uid, &parent, &binary),
         Err("PressureLoadNotSeenByTheObserver")
     );
+    // Readings of the very same workers, but in another cgroup than the one the load record names, are not its readings.
+    let moved: Vec<serde_json::Value> = serde_json::from_str(
+        &serde_json::to_string(&observed)
+            .unwrap()
+            .replace("/fixture/", "/elsewhere/"),
+    )
+    .unwrap();
+    crate::autotune::research::resident_observer::archive::rewrite_for_test(
+        &study_dir,
+        events_file,
+        &moved,
+    );
+    assert_eq!(
+        pressure_control::replay(&handle, uid, &parent, &binary),
+        Err("PressureLoadNotSeenByTheObserver")
+    );
     crate::autotune::research::resident_observer::archive::rewrite_for_test(
         &study_dir,
         events_file,
