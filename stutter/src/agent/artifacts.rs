@@ -28,10 +28,22 @@ static ARTIFACT_READS: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore
 /// Run `job` on the blocking pool under one permit of `limit`. The permit moves into the job, so it is released when
 /// the read has actually finished: a request that is cancelled or dropped meanwhile cannot free it while the read is
 /// still holding its memory, and new requests cannot start more reads than the limit allows.
+#[cfg(test)]
 async fn bounded_blocking<T: Send + 'static>(
     limit: &std::sync::Arc<tokio::sync::Semaphore>,
     job: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, axum::http::StatusCode> {
+    bounded_blocking_held(limit, job)
+        .await
+        .map(|(value, _permit)| value)
+}
+
+/// As `bounded_blocking`, but the permit is handed back with the result so the caller can keep it for as long as the
+/// result's memory is still alive.
+async fn bounded_blocking_held<T: Send + 'static>(
+    limit: &std::sync::Arc<tokio::sync::Semaphore>,
+    job: impl FnOnce() -> T + Send + 'static,
+) -> Result<(T, tokio::sync::OwnedSemaphorePermit), axum::http::StatusCode> {
     use axum::http::StatusCode;
     let permit = limit
         .clone()
@@ -39,8 +51,8 @@ async fn bounded_blocking<T: Send + 'static>(
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        job()
+        let value = job();
+        (value, permit)
     })
     .await
     .map_err(|error| {
@@ -50,18 +62,45 @@ async fn bounded_blocking<T: Send + 'static>(
 }
 
 /// A run artifact: a regular file of bounded size, reached through no symlink below the runs root.
+/// The artifact's bytes and the read permit that accounts for them, kept until the response has been sent or dropped.
+pub(crate) struct ArtifactBody {
+    data: Option<axum::body::Bytes>,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+}
+
+impl futures_util::Stream for ArtifactBody {
+    type Item = Result<axum::body::Bytes, std::convert::Infallible>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        std::task::Poll::Ready(self.data.take().map(Ok))
+    }
+}
+
+impl axum::response::IntoResponse for ArtifactBody {
+    fn into_response(self) -> axum::response::Response {
+        axum::body::Body::from_stream(self).into_response()
+    }
+}
+
 pub(crate) async fn read_run_artifact(
     runs_dir: &std::path::Path,
     id: &str,
     name: &str,
-) -> Result<Vec<u8>, axum::http::StatusCode> {
+) -> Result<ArtifactBody, axum::http::StatusCode> {
     let name = name.to_owned();
     let runs_dir = runs_dir.to_owned();
     let id = id.to_owned();
-    bounded_blocking(&ARTIFACT_READS, move || {
+    let (read, permit) = bounded_blocking_held(&ARTIFACT_READS, move || {
         read_confined(&runs_dir, &id, &name, MAX_ARTIFACT_BYTES)
     })
-    .await?
+    .await?;
+    Ok(ArtifactBody {
+        data: Some(read?.into()),
+        _permit: permit,
+    })
 }
 
 fn read_confined(
