@@ -567,20 +567,23 @@ mod tests {
 
     #[test]
     fn a_whole_campaign_deadline_is_shared_across_stages() {
-        const COMMANDS: &[CommandSpec] = &[spec("sh", &["-c", "sleep 0.4"])];
+        // The first stage is short against a generous budget, so a loaded host cannot push the
+        // failure onto it; the second could never finish inside what the first left, and a stage
+        // with an unshared budget would instead run to its own end and the test would not fail.
+        const FIRST: &[CommandSpec] = &[spec("sh", &["-c", "sleep 0.2"])];
+        const SECOND: &[CommandSpec] = &[spec("sh", &["-c", "sleep 60"])];
         let first = Stage {
             name: "first",
-            commands: COMMANDS,
+            commands: FIRST,
         };
         let second = Stage {
             name: "second",
-            commands: COMMANDS,
+            commands: SECOND,
         };
-        // Either command fits on its own; the two together exceed the campaign's budget.
         let result = run_stages(
             Path::new("."),
             &[&first, &second],
-            std::time::Duration::from_millis(650),
+            std::time::Duration::from_secs(3),
         );
         let error = format!("{:#}", result.unwrap_err());
         assert!(error.contains("CI stage second"), "{error}");

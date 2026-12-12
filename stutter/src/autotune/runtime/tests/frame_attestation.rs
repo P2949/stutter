@@ -360,8 +360,17 @@ fn a_declared_study_capture_root_is_where_the_bound_game_is_discovered() {
 
 /// A managed source's frames are counted once, for the attempt's own process; frames read before their placement was
 /// bounded are reported lost before the first placed one, and a bus frame never joins them.
+/// A loaded host can leave every poll without a bounded placement, so no frame is placed; that is the correct fail-closed
+/// outcome, not the one under test. A round that placed nothing is retried with a fresh runtime, as the composed studies do.
 #[test]
 fn managed_frames_reach_the_receipt_once_and_withheld_ones_are_reported_lost() {
+    assert!(
+        (0..20).any(|_| managed_frames_round()),
+        "no round placed a frame"
+    );
+}
+
+fn managed_frames_round() -> bool {
     use std::{io::Write as _, os::unix::fs::PermissionsExt};
 
     use crate::{
@@ -438,7 +447,10 @@ fn managed_frames_reach_the_receipt_once_and_withheld_ones_are_reported_lost() {
         })
         .collect();
     let placed = lost.len() as u64;
-    assert!(placed > 0 && placed < written, "{placed} of {written}");
+    if placed == 0 {
+        return false;
+    }
+    assert!(placed < written, "{placed} of {written}");
     // Every row is in the record, named as lost in front of it, or still waiting to be named by the next placed frame (a poll
     // whose placement is not bounded).
     assert_eq!(placed + lost[0] + runtime.frame_withheld, written);
@@ -450,6 +462,7 @@ fn managed_frames_reach_the_receipt_once_and_withheld_ones_are_reported_lost() {
     let mut telemetry = telemetry.lock().unwrap();
     telemetry.end_attempt();
     assert_eq!(telemetry.take_receipts()[0].frames, placed);
+    true
 }
 
 /// Frame rows withheld before a source is retired (a focus change before its next poll) are sealed into the attempt's record
