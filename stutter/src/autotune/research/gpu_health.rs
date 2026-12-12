@@ -14,6 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use super::gpu_attempt_marker as marker;
 pub use super::gpu_journal_probe::JournalGpuResetProbe;
 
 /// What the kernel journal holds about GPU hangs/resets from some time on.
@@ -91,6 +92,8 @@ pub struct GpuGuard {
     qualification: Option<super::gpu_qualification::Gate>,
     /// The configuration fingerprint read when the current attempt began.
     attempt_config: Option<String>,
+    /// The durable attempt-active marker id for the current attempt, once it is published.
+    attempt_id: Option<String>,
 }
 
 struct Incident {
@@ -108,7 +111,7 @@ fn incident_name(name: &str) -> bool {
 
 /// Read a record the guard trusts: opened without following a symlink, a regular file owned by
 /// this user that nobody else can write, and no larger than `limit`. Anything else is not read.
-fn read_trusted(path: &Path, limit: u64) -> Option<Vec<u8>> {
+pub(super) fn read_trusted(path: &Path, limit: u64) -> Option<Vec<u8>> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -141,6 +144,7 @@ impl GpuGuard {
             admission: None,
             qualification: None,
             attempt_config: None,
+            attempt_id: None,
         }
     }
 
@@ -224,7 +228,7 @@ impl GpuGuard {
 
     /// Whether any incident lacks its own acknowledgement (or the state cannot be read at all).
     pub fn blocked(&self) -> bool {
-        if self.latched {
+        if self.latched || self.marker_blocks() {
             return true;
         }
         let Some(incidents) = self.incidents() else {
@@ -353,9 +357,12 @@ impl GpuGuard {
             .is_none_or(|gate| gate.status(unix_now(), None).is_qualified())
     }
 
-    /// A launch request was just recorded: watch for resets from now on.
-    pub fn begin_attempt(&mut self) {
-        self.attempt_started_unix = Some(unix_now());
+    /// A launch request was just recorded: watch for resets from now on and publish the durable
+    /// attempt-active marker. Returns `false` when the marker could not be made durable (or another
+    /// unresolved attempt exists); the caller must then not launch.
+    pub fn begin_attempt(&mut self) -> bool {
+        let now = unix_now();
+        self.attempt_started_unix = Some(now);
         self.attempt_config = self
             .qualification
             .as_ref()
@@ -364,6 +371,78 @@ impl GpuGuard {
         self.reset_seen = false;
         self.unknown_polls = 0;
         self.last_poll = None;
+        self.attempt_id = None;
+        let Some(boot_id) = marker::current_boot_id() else {
+            return false;
+        };
+        let attempt_id = format!("{now}-{}", std::process::id());
+        let record = marker::Marker::new(
+            attempt_id.clone(),
+            boot_id,
+            now,
+            self.attempt_config.clone(),
+        );
+        if let Err(error) = marker::publish(&self.state_dir, &record) {
+            log::warn!("the GPU attempt marker could not be published: {error}");
+            return false;
+        }
+        self.attempt_id = Some(attempt_id);
+        true
+    }
+
+    /// The external launch is about to be requested: from here the outcome is unknown until sealed.
+    pub fn mark_dispatched(&mut self) -> bool {
+        self.attempt_id.as_deref().is_some_and(|id| {
+            marker::set_phase(&self.state_dir, id, marker::Phase::Dispatched).is_ok()
+        })
+    }
+
+    /// The attempt failed before anything external started: release the marker only with positive
+    /// evidence (same boot, never dispatched). Otherwise it stays unresolved.
+    pub fn cancel_attempt(&mut self) {
+        if let (Some(id), Some(boot)) = (self.attempt_id.take(), marker::current_boot_id()) {
+            let _ = marker::cancel_before_dispatch(&self.state_dir, &id, &boot);
+        }
+    }
+
+    /// Settlement was proven: seal the marker only if the health check over the attempt is clean.
+    /// A fault, an unknown journal or a latched error leaves it unsealed (unresolved).
+    pub fn seal_attempt(&mut self) -> bool {
+        if self.reset_seen || self.latched {
+            return false;
+        }
+        let (Some(id), Some(started)) = (self.attempt_id.clone(), self.attempt_started_unix) else {
+            return false;
+        };
+        match self.probe.resets_since(started.saturating_sub(2)) {
+            Ok(scan) if scan.count == 0 && !self.configuration_drifted() => {
+                let sealed = marker::seal(&self.state_dir, &id).is_ok();
+                if sealed {
+                    self.attempt_id = None;
+                }
+                sealed
+            }
+            _ => false,
+        }
+    }
+
+    /// An active marker that nobody has reviewed withholds every launch (a boot change, a
+    /// controller death or a host lockup never clears it on its own).
+    fn marker_blocks(&self) -> bool {
+        match marker::read_state(&self.state_dir) {
+            marker::State::Clear => false,
+            marker::State::Unreadable => true,
+            // The marker of the attempt this guard is running is expected, not a finding.
+            marker::State::Active { marker, .. }
+                if self.attempt_id.as_deref() == Some(marker.attempt_id.as_str()) =>
+            {
+                false
+            }
+            marker::State::Active { hash16, .. } => !self
+                .acknowledgements()
+                .iter()
+                .any(|(id, hash)| id == marker::ACK_STEM && *hash == hash16),
+        }
     }
 
     /// Admission (cached for a few seconds). No time cooldown: an unacknowledged incident, any GPU
@@ -466,6 +545,8 @@ pub struct HealthReport {
     pub incidents: Vec<IncidentView>,
     /// The qualification gate status code, or `not-configured`.
     pub qualification: &'static str,
+    /// `clear`, `active` (an unsealed attempt marker is on record) or `unreadable`.
+    pub attempt_marker: &'static str,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -519,6 +600,11 @@ impl GpuGuard {
             qualification: self
                 .qualification_status()
                 .map_or("not-configured", |status| status.code()),
+            attempt_marker: match marker::read_state(&self.state_dir) {
+                marker::State::Clear => "clear",
+                marker::State::Active { .. } => "active",
+                marker::State::Unreadable => "unreadable",
+            },
         }
     }
 }

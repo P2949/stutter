@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use super::{super::gpu_journal_probe::MAX_LINE_HASHES, *};
+use super::{super::gpu_journal_probe::MAX_LINE_HASHES, marker, *};
 
 fn script(body: &str) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
@@ -525,4 +525,90 @@ fn a_returned_line_that_is_not_a_gpu_event_line_is_refused_not_trusted() {
         result.is_err(),
         "a corrected-only line is not a GPU event list"
     );
+}
+
+fn marker_ack(dir: &Path) {
+    let marker::State::Active { hash16, .. } = marker::read_state(dir) else {
+        panic!("no active marker");
+    };
+    std::fs::write(
+        dir.join(ACK_FILE),
+        format!("{} {hash16}\n", marker::ACK_STEM),
+    )
+    .unwrap();
+    std::fs::set_permissions(dir.join(ACK_FILE), std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+#[test]
+fn an_unsealed_attempt_marker_survives_a_restart_and_blocks_until_reviewed() {
+    let dir = tempfile::tempdir().unwrap();
+    let ans = answer(0);
+    let mut first = guard(dir.path(), &ans);
+    assert!(first.begin_attempt());
+    assert!(first.mark_dispatched());
+    assert!(
+        !first.blocked(),
+        "the running attempt's own marker is expected"
+    );
+    // Controller death / host lockup / reboot: a new process starts with a clean journal answer.
+    let mut next = guard(dir.path(), &ans);
+    assert!(
+        next.blocked(),
+        "a clean boot alone never clears an unsealed marker"
+    );
+    assert!(!next.quiet_for_admission());
+    assert!(
+        !next.begin_attempt(),
+        "no new launch while one attempt is unresolved"
+    );
+    let report = next.inspect();
+    assert_eq!((report.state, report.attempt_marker), ("blocked", "active"));
+    // The owner's content-bound review clears it.
+    marker_ack(dir.path());
+    assert!(!guard(dir.path(), &ans).blocked());
+}
+
+#[test]
+fn a_clean_settlement_seals_and_leaves_nothing_unresolved() {
+    let dir = tempfile::tempdir().unwrap();
+    let ans = answer(0);
+    let mut g = guard(dir.path(), &ans);
+    assert!(g.begin_attempt() && g.mark_dispatched());
+    assert!(g.seal_attempt());
+    assert!(!guard(dir.path(), &ans).blocked());
+    assert!(
+        g.begin_attempt(),
+        "the next attempt may start after a sealed one"
+    );
+}
+
+#[test]
+fn ambiguous_or_faulted_settlement_does_not_seal() {
+    for answer_for in [
+        Ok(ResetScan::events(1, Some(5))),
+        Err(anyhow::anyhow!("journal unreadable")),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let ans: Answer = Arc::new(Mutex::new(Ok(ResetScan::events(0, None))));
+        let mut g = guard(dir.path(), &ans);
+        assert!(g.begin_attempt() && g.mark_dispatched());
+        *ans.lock().unwrap() = answer_for;
+        assert!(!g.seal_attempt());
+        let clean = answer(0);
+        assert!(guard(dir.path(), &clean).blocked());
+    }
+}
+
+#[test]
+fn only_a_pre_dispatch_failure_releases_the_marker() {
+    let dir = tempfile::tempdir().unwrap();
+    let ans = answer(0);
+    let mut early = guard(dir.path(), &ans);
+    assert!(early.begin_attempt());
+    early.cancel_attempt();
+    assert!(!guard(dir.path(), &ans).blocked());
+    let mut late = guard(dir.path(), &ans);
+    assert!(late.begin_attempt() && late.mark_dispatched());
+    late.cancel_attempt();
+    assert!(guard(dir.path(), &ans).blocked());
 }

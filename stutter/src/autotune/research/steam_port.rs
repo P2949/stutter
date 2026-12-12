@@ -574,6 +574,10 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
                 .unwrap_or(false)
         {
             self.unsettled = false;
+            // Settled: seal the durable marker only if the health check over the attempt is clean.
+            if let Some(guard) = self.gpu.as_mut() {
+                guard.seal_attempt();
+            }
         }
     }
 }
