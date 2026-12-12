@@ -261,7 +261,7 @@ pub(crate) async fn reap_finished_recording(state: &AgentState) -> RecordingReap
 pub(crate) async fn stop_record_handler(
     State(state): State<Arc<AgentState>>,
     headers: HeaderMap,
-) -> impl IntoResponse {
+) -> axum::response::Response {
     if let Err(status) =
         authorize_agent_privileged_operation(&headers, &state, PrivilegedOperation::StopRecording)
     {
@@ -273,6 +273,24 @@ pub(crate) async fn stop_record_handler(
         active.take()
     };
 
+    // The stop is settled by a task of its own: if the HTTP request is dropped (a disconnect or a timeout) the recording
+    // is still stopped, joined and audited, never left detached with its handle gone.
+    match tokio::spawn(settle_recording_stop(state, handle)).await {
+        Ok(response) => response,
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponse {
+                error: format!("recording stop task failed: {error}"),
+            }),
+        )
+            .into_response(),
+    }
+}
+
+async fn settle_recording_stop(
+    state: Arc<AgentState>,
+    handle: Option<RunHandle>,
+) -> axum::response::Response {
     if let Some(handle) = handle {
         let _ = handle.stop_tx.send(());
         let run_id = handle.id.clone();
