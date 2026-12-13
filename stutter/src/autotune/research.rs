@@ -207,6 +207,7 @@ pub(crate) mod profile_mappings;
 pub(crate) mod protected_state;
 pub(crate) mod raw_archive;
 pub(crate) mod replication;
+pub(crate) mod resident_membership;
 pub mod resident_observation;
 pub(crate) mod resident_observer;
 pub(crate) mod route_driver;

@@ -11,6 +11,7 @@ use super::{
     action_child::ChildTarget,
     action_epochs::{Epoch, MAX_EPOCHS},
     child_verify::AttemptProcess,
+    resident_membership::RowMembership,
 };
 use crate::{
     autotune::{objective::runnable_signal::is_primary_game_class, rolling_window::RollingWindow},
@@ -53,6 +54,8 @@ pub struct AttemptResident {
     pub invalid_intervals: u64,
     /// A game process other than the target appeared in the target's intervals.
     pub target_changed: bool,
+    /// The raw primary-class rows of the window by membership: the witness behind `target_changed`.
+    pub membership: RowMembership,
     pub cpu_samples: u64,
     pub gpu_samples: u64,
     /// CPU frequency events the runtime saw while the attempt ran.
@@ -117,6 +120,7 @@ struct Running {
     lost: u64,
     invalid: u64,
     target_changed: bool,
+    membership: RowMembership,
     cpu: u64,
     gpu: u64,
     cpu_freq: u64,
@@ -180,6 +184,7 @@ impl ResidentObserver {
             lost: 0,
             invalid: 0,
             target_changed: false,
+            membership: RowMembership::default(),
             cpu: 0,
             gpu: 0,
             cpu_freq: 0,
@@ -257,19 +262,24 @@ impl ResidentObserver {
         for record in records.iter().filter(|r| is_primary_game_class(r.class)) {
             match record.process_pid {
                 Some(pid) if pid == running.target.pid.as_u32() => {
-                    // The pid alone is not the process: a row of the same pid under another start time, or with none, is
-                    // an earlier holder of the pid or an unauthenticated one. It is never attributed to the target, and
-                    // the window is no longer known to be the target's.
+                    // The pid alone is not the process: a row of the same pid under another start time, or none, is an earlier
+                    // or unauthenticated holder, never attributed to the target; the window is no longer known to be its.
                     if record.process_start_ticks != Some(running.target.start_ticks) {
+                        running.membership.stale_start_rows += 1;
                         running.target_changed = true;
                         continue;
                     }
+                    running.membership.target_rows += 1;
                 }
                 Some(_) => {
+                    running.membership.other_pid_rows += 1;
                     running.target_changed = true;
                     continue;
                 }
-                None => continue,
+                None => {
+                    running.membership.unattributed_rows += 1;
+                    continue;
+                }
             }
             seen = true;
             pressure_read |= record.psi_read;
@@ -478,6 +488,7 @@ impl ResidentObserver {
                 lost_events: running.lost,
                 invalid_intervals: running.invalid,
                 target_changed: running.target_changed,
+                membership: running.membership,
                 cpu_samples: running.cpu,
                 gpu_samples: running.gpu,
                 cpu_freq_samples: running.cpu_freq,
@@ -594,6 +605,7 @@ pub fn window_record(window: &AttemptResident) -> serde_json::Value {
         "histogram": window.histogram, "max_ns": window.max_ns,
         "lost_events": window.lost_events, "invalid_intervals": window.invalid_intervals,
         "target_changed": window.target_changed,
+        "membership": window.membership.record(),
         "epochs": window.epochs, "epochs_truncated": window.epochs_truncated,
         "cpu_samples": window.cpu_samples, "gpu_samples": window.gpu_samples, "cpu_freq_samples": window.cpu_freq_samples,
         "psi_samples": window.psi_samples, "gpu_devices": window.gpu_devices, "gpu_unidentified": window.gpu_unidentified, "renderer_nodes": window.renderer_nodes, "unattributed_intervals": window.unattributed_intervals, "evaluations": window.evaluations,

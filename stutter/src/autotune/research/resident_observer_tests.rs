@@ -506,3 +506,50 @@ fn render_nodes_are_read_from_the_process_descriptor_links() {
         crate::autotune::research::resident_observer::host_probe::render_nodes(root.path(), 77);
     assert_eq!(nodes.into_iter().collect::<Vec<_>>(), ["renderD128"]);
 }
+
+/// Every primary-class row lands in exactly one membership bucket, and the sealed window states the split beside
+/// `target_changed`, so a reader can tell which rows made the window not the target's.
+#[test]
+fn every_primary_row_is_counted_by_membership_and_the_split_is_sealed_in_the_window() {
+    let mut stale = interval(4242, TaskClass::Game, 10, 500_000);
+    stale.process_start_ticks = Some(7);
+    let mut anonymous = interval(4242, TaskClass::Game, 10, 500_000);
+    anonymous.process_pid = None;
+    let window = observe(|o| {
+        o.observe_intervals(
+            &[
+                interval(4242, TaskClass::Game, 10, 500_000),
+                interval(777, TaskClass::Game, 10, 500_000),
+                stale,
+                anonymous,
+                // Not primary-class: counted nowhere.
+                interval(555, TaskClass::Compiler, 10, 500_000),
+            ],
+            0,
+        );
+    });
+    assert!(window.target_changed);
+    // `observe` itself feeds 12 intervals of the target's game and render-thread rows.
+    assert_eq!(
+        window.membership,
+        RowMembership {
+            target_rows: 25,
+            stale_start_rows: 1,
+            other_pid_rows: 1,
+            unattributed_rows: 1,
+        }
+    );
+    let record = window_record(&window);
+    assert_eq!(record["membership"]["target_rows"], 25);
+    assert_eq!(record["membership"]["stale_start_rows"], 1);
+    assert_eq!(record["membership"]["other_pid_rows"], 1);
+    assert_eq!(record["membership"]["unattributed_rows"], 1);
+    // A clean window states no foreign rows.
+    let clean = observe(|_| {});
+    assert!(!clean.target_changed);
+    assert_eq!(clean.membership.target_rows, 24);
+    assert_eq!(
+        clean.membership.stale_start_rows + clean.membership.other_pid_rows,
+        0
+    );
+}
