@@ -34,8 +34,18 @@ struct Record {
     /// What a resource deferral was decided from (absent for other decisions and for records from before it existed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     facts: Option<super::decision_facts::DecisionFactsV1>,
+    /// The record schema: 2 is current and requires a replayable resource deferral to carry its facts; 0 (absent) is a
+    /// record from before they were required, which is legacy and unproven, never silently equal to a proven one.
+    #[serde(default, skip_serializing_if = "is_legacy_version")]
+    version: u8,
     /// SHA-256 of the previous record's bytes (all zeros for the first).
     prev_sha256: String,
+}
+
+const CURRENT_VERSION: u8 = 2;
+
+fn is_legacy_version(version: &u8) -> bool {
+    *version == 0
 }
 
 /// Verify plan order and prerequisites independently of a record's claimed result.
@@ -191,6 +201,12 @@ impl ChildLedger {
                 "ledger names a study that is not in the plan"
             );
             validate_next(&ledger.plan, &ledger.results, &record)?;
+            anyhow::ensure!(
+                record.version < CURRENT_VERSION
+                    || record.facts.is_some()
+                    || !super::decision_facts::REPLAYABLE_REASONS.contains(&record.reason.as_str()),
+                "a current resource deferral carries no facts"
+            );
             if let Some(facts) = record.facts.clone() {
                 let study = ledger
                     .plan
@@ -322,6 +338,10 @@ impl ChildLedger {
         } else {
             None
         };
+        anyhow::ensure!(
+            facts.is_some() || !super::decision_facts::REPLAYABLE_REASONS.contains(&reason),
+            "a resource deferral cannot be recorded without the facts it was decided from"
+        );
         if let Some(facts) = facts.as_ref() {
             anyhow::ensure!(
                 facts.replays(study, reason),
@@ -336,6 +356,7 @@ impl ChildLedger {
             attempts_used,
             rule: rule.clone(),
             facts,
+            version: CURRENT_VERSION,
             prev_sha256: self.tip.clone(),
         };
         validate_next(&self.plan, &self.results, &record)?;

@@ -214,6 +214,7 @@ fn a_self_consistent_chain_cannot_reorder_decisions_or_bypass_prerequisites() {
         attempts_used: plan[1].min_attempts,
         rule: None,
         facts: None,
+        version: 0,
         prev_sha256: GENESIS.into(),
     };
     write_new(
@@ -256,6 +257,7 @@ fn a_self_consistent_chain_cannot_reorder_decisions_or_bypass_prerequisites() {
                 None
             },
             facts: None,
+            version: 0,
             prev_sha256: previous,
         };
         let bytes = serde_json::to_vec(&record).unwrap();
@@ -552,6 +554,12 @@ fn a_resource_deferral_is_recorded_with_facts_that_must_replay_it() {
             )
             .unwrap();
     }
+    // A resource deferral with no recorded facts is not written at all: its reason would be only an assertion.
+    assert!(
+        ledger
+            .record(&optional, StudyResult::Blocked, "DeferredMandatoryReserve")
+            .is_err()
+    );
     // Facts that do not support the reason are refused, so a false deferral cannot be written.
     ledger.facts_sink().lock().unwrap().insert(
         optional.study_sha256.clone(),
