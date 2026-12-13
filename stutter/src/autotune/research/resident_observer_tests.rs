@@ -6,7 +6,7 @@ use crate::{
 
 fn target() -> ChildTarget {
     ChildTarget {
-        pid: stutter_core::ids::Pid::new(4242),
+        pid: stutter_core::ids::Pid::new(4_194_999),
         start_ticks: 99,
         uid: 1000,
     }
@@ -48,8 +48,8 @@ fn observe(window_edit: impl FnOnce(&mut ResidentObserver)) -> AttemptResident {
     for _ in 0..12 {
         observer.observe_intervals(
             &[
-                interval(4242, TaskClass::Game, 100, 500_000),
-                interval(4242, TaskClass::GameRenderThread, 100, 8_000_000),
+                interval(4_194_999, TaskClass::Game, 100, 500_000),
+                interval(4_194_999, TaskClass::GameRenderThread, 100, 8_000_000),
                 interval(9, TaskClass::Compiler, 5_000, 90_000_000),
             ],
             0,
@@ -101,7 +101,7 @@ fn drops_invalid_intervals_a_second_game_process_and_a_thin_window_each_stop_it_
     assert_eq!(lossy.lost_events, 3);
     assert!(verified(&lossy, true).is_err());
     // An interval of the target that is not a canonical population is counted as unusable, never merged.
-    let mut bad = interval(4242, TaskClass::Game, 10, 1_000_000);
+    let mut bad = interval(4_194_999, TaskClass::Game, 10, 1_000_000);
     bad.histogram.pop();
     let invalid = observe(|o| o.observe_intervals(&[bad], 0));
     assert_eq!(invalid.invalid_intervals, 1);
@@ -114,7 +114,7 @@ fn drops_invalid_intervals_a_second_game_process_and_a_thin_window_each_stop_it_
     // Too few samples of any kind is not enough to say the game was watched.
     let mut thin = ResidentObserver::default();
     thin.arm(target(), Some(0), 1_010);
-    thin.observe_intervals(&[interval(4242, TaskClass::Game, 100, 500_000)], 0);
+    thin.observe_intervals(&[interval(4_194_999, TaskClass::Game, 100, 500_000)], 0);
     let window = thin.freeze(1_090).remove(0);
     assert!(verified(&window, false).is_err());
 }
@@ -124,7 +124,7 @@ fn a_window_belongs_to_one_attempt_and_one_process_and_persisted_windows_are_ack
 {
     let mut observer = ResidentObserver::default();
     observer.arm(target(), Some(0), 1_000);
-    observer.observe_intervals(&[interval(4242, TaskClass::Game, 50, 500_000)], 0);
+    observer.observe_intervals(&[interval(4_194_999, TaskClass::Game, 50, 500_000)], 0);
     // The same attempt and process: it continues. Another process: the first window ends and a new one begins.
     observer.arm(target(), Some(0), 1_001);
     let other = ChildTarget {
@@ -144,7 +144,7 @@ fn a_window_belongs_to_one_attempt_and_one_process_and_persisted_windows_are_ack
     assert_eq!(observer.freeze(1_300).len(), 1);
     // Nothing is observed when nothing is armed.
     let mut idle = ResidentObserver::default();
-    idle.observe_intervals(&[interval(4242, TaskClass::Game, 50, 500_000)], 0);
+    idle.observe_intervals(&[interval(4_194_999, TaskClass::Game, 50, 500_000)], 0);
     idle.observe_gpu_sample();
     assert!(idle.freeze(1).is_empty());
 }
@@ -234,15 +234,15 @@ fn the_planners_decisions_about_the_attested_process_are_counted_with_the_author
  {
     let mut observer = ResidentObserver::default();
     // Before anything is attested, and about another process, nothing is counted.
-    observer.observe_decision(Some(4242), None);
+    observer.observe_decision(Some(4_194_999), None);
     observer.arm(target(), Some(0), 1_000);
     observer.observe_decision(Some(9), Some(&offering("cpu_affinity_profile")));
     // A decision without the planner's own summary is not an evaluation of the process.
-    observer.observe_decision(Some(4242), None);
-    observer.observe_decision(Some(4242), Some(&Default::default()));
-    observer.observe_decision(Some(4242), Some(&offering("cpu_affinity_profile")));
-    observer.observe_decision(Some(4242), Some(&offering("cgroup_placement")));
-    observer.observe_decision(Some(4242), Some(&offering("nice_priority")));
+    observer.observe_decision(Some(4_194_999), None);
+    observer.observe_decision(Some(4_194_999), Some(&Default::default()));
+    observer.observe_decision(Some(4_194_999), Some(&offering("cpu_affinity_profile")));
+    observer.observe_decision(Some(4_194_999), Some(&offering("cgroup_placement")));
+    observer.observe_decision(Some(4_194_999), Some(&offering("nice_priority")));
     let window = observer.freeze(1_100).remove(0);
     assert_eq!(
         (
@@ -276,15 +276,21 @@ fn skipped_and_denied_planner_passes_are_not_evaluations_that_found_no_action_in
     observer.arm(target(), Some(0), 1_000);
     // Skipped passes: nothing is counted.
     observer.observe_decision(
-        Some(4242),
+        Some(4_194_999),
         Some(&no_action("observe mode does not suggest or apply")),
     );
-    observer.observe_decision(Some(4242), Some(&no_action("focus is idle or unknown")));
+    observer.observe_decision(
+        Some(4_194_999),
+        Some(&no_action("focus is idle or unknown")),
+    );
     // The planner ran and proposed nothing for the process: an evaluation that found no action indicated.
-    observer.observe_decision(Some(4242), Some(&no_action("no candidate was eligible")));
+    observer.observe_decision(
+        Some(4_194_999),
+        Some(&no_action("no candidate was eligible")),
+    );
     // The planner ran and a capability the action needs was missing: a refusal, kept apart.
     observer.observe_decision(
-        Some(4242),
+        Some(4_194_999),
         Some(&PlannerSummary {
             missing_capabilities: vec!["cpu_affinity".into()],
             ..no_action("no candidate was eligible")
@@ -300,10 +306,10 @@ fn skipped_and_denied_planner_passes_are_not_evaluations_that_found_no_action_in
 fn an_interval_with_no_process_identity_is_counted_as_an_unattributed_owner() {
     let mut observer = ResidentObserver::default();
     observer.arm(target(), Some(0), 1_000);
-    let mut anonymous = interval(4242, TaskClass::Compiler, 50, 1_000_000);
+    let mut anonymous = interval(4_194_999, TaskClass::Compiler, 50, 1_000_000);
     anonymous.process_pid = None;
     observer.observe_intervals(
-        &[interval(4242, TaskClass::Game, 50, 500_000), anonymous],
+        &[interval(4_194_999, TaskClass::Game, 50, 500_000), anonymous],
         0,
     );
     let window = observer.freeze(1_100).remove(0);
@@ -323,7 +329,7 @@ fn each_interval_event_of_the_target_is_kept_as_an_epoch_and_a_window_that_outgr
     for at in [1_010, 1_020, 1_030] {
         observer.observe_intervals_at(
             &[
-                interval(4242, TaskClass::Game, 100, 500_000),
+                interval(4_194_999, TaskClass::Game, 100, 500_000),
                 // Another class is not the game's population.
                 interval(9, TaskClass::Compiler, 5_000, 90_000_000),
             ],
@@ -351,7 +357,7 @@ fn each_interval_event_of_the_target_is_kept_as_an_epoch_and_a_window_that_outgr
     long.arm(target(), Some(0), 1_000);
     for at in 0..=MAX_EPOCHS as u64 {
         long.observe_intervals_at(
-            &[interval(4242, TaskClass::Game, 1, 500_000)],
+            &[interval(4_194_999, TaskClass::Game, 1, 500_000)],
             0,
             1_000 + at,
         );
@@ -381,7 +387,7 @@ fn each_interval_the_game_was_seen_in_looks_at_the_hosts_own_files() {
     let mut observer = ResidentObserver::default().with_host_root(host.path().to_path_buf());
     observer.arm(target(), Some(0), 1_010);
     for _ in 0..12 {
-        observer.observe_intervals(&[interval(4242, TaskClass::Game, 100, 500_000)], 0);
+        observer.observe_intervals(&[interval(4_194_999, TaskClass::Game, 100, 500_000)], 0);
     }
     let window = observer.freeze(1_090).remove(0);
     // Topology and the single node were readable every time; the memory files were never there.
@@ -445,7 +451,7 @@ fn a_daemon_probe_counts_only_when_the_process_table_was_readable() {
 #[test]
 fn unread_pressure_and_an_unnamed_or_second_gpu_are_not_counted_as_evidence() {
     // An interval whose pressure files were not read gives a scheduler sample but no pressure sample.
-    let mut unread = interval(4242, TaskClass::Game, 100, 500_000);
+    let mut unread = interval(4_194_999, TaskClass::Game, 100, 500_000);
     unread.psi_read = false;
     let window = observe(|observer| observer.observe_intervals(&[unread], 0));
     assert_eq!((window.cpu_samples, window.psi_samples), (13, 12));
@@ -476,7 +482,7 @@ fn a_gpu_the_game_did_not_open_is_not_its_renderer() {
     ] {
         let mut observer = ResidentObserver::default().with_render_nodes(nodes);
         observer.arm(target(), Some(0), 1_010);
-        observer.observe_intervals(&[interval(4242, TaskClass::Game, 100, 500_000)], 0);
+        observer.observe_intervals(&[interval(4_194_999, TaskClass::Game, 100, 500_000)], 0);
         observer.observe_gpu(&crate::recorder::GpuSample {
             render_node: Some("renderD128".into()),
             ..Default::default()
@@ -511,14 +517,14 @@ fn render_nodes_are_read_from_the_process_descriptor_links() {
 /// `target_changed`, so a reader can tell which rows made the window not the target's.
 #[test]
 fn every_primary_row_is_counted_by_membership_and_the_split_is_sealed_in_the_window() {
-    let mut stale = interval(4242, TaskClass::Game, 10, 500_000);
+    let mut stale = interval(4_194_999, TaskClass::Game, 10, 500_000);
     stale.process_start_ticks = Some(7);
-    let mut anonymous = interval(4242, TaskClass::Game, 10, 500_000);
+    let mut anonymous = interval(4_194_999, TaskClass::Game, 10, 500_000);
     anonymous.process_pid = None;
     let window = observe(|o| {
         o.observe_intervals(
             &[
-                interval(4242, TaskClass::Game, 10, 500_000),
+                interval(4_194_999, TaskClass::Game, 10, 500_000),
                 interval(777, TaskClass::Game, 10, 500_000),
                 stale,
                 anonymous,

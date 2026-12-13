@@ -25,7 +25,8 @@ use crate::{
 };
 
 const ACTION: ResearchAction = ResearchAction::CpuAffinityProfile;
-const PID: u32 = 4_242;
+// Above the kernel's largest pid (2^22), so no live process or thread of this host can ever carry it.
+const PID: u32 = 4_194_999;
 const TICKS: u64 = 99;
 
 #[derive(Default)]
