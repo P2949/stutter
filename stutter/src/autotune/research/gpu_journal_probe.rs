@@ -224,6 +224,11 @@ impl GpuResetProbe for JournalGpuResetProbe {
             found.status.success(),
             "the kernel journal could not be read"
         );
+        // A search that exits 0 while reporting a damaged, skipped or unreadable journal file did not see everything.
+        anyhow::ensure!(
+            !stderr_reports_a_problem(&found.stderr),
+            "the kernel journal search succeeded but reported a problem reading it"
+        );
         let mut scan = ResetScan::quiet();
         let mut stamps = Vec::new();
         let lines: Vec<&[u8]> = found
@@ -265,4 +270,22 @@ impl GpuResetProbe for JournalGpuResetProbe {
         self.qualify()?;
         Ok(scan)
     }
+}
+
+/// Whether what a successful `journalctl` wrote to stderr says it skipped, ignored or could not read part of the
+/// journal (a corrupted or truncated file, a denied directory). Benign hints do not say any of this.
+pub(in crate::autotune::research) fn stderr_reports_a_problem(stderr: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(stderr).to_lowercase();
+    [
+        "corrupt",
+        "ignoring",
+        "truncat",
+        "unclean",
+        "permission denied",
+        "failed",
+        "cannot",
+        "error",
+    ]
+    .iter()
+    .any(|word| text.contains(word))
 }

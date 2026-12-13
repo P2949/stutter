@@ -661,3 +661,20 @@ fn a_quiet_search_of_a_window_the_journal_does_not_reach_back_to_is_a_gap_not_a_
     // Everything the journal holds (no earlier boundary) has no gap to demand.
     assert_eq!(ask(&mut probe, 0).unwrap().count, 0);
 }
+
+/// A45-05: a search that exits 0 but reports a damaged or skipped journal file is not a clean result.
+#[test]
+fn stderr_that_reports_a_skipped_or_damaged_journal_file_is_a_problem_even_on_success() {
+    use crate::autotune::research::gpu_journal_probe::stderr_reports_a_problem;
+    assert!(!stderr_reports_a_problem(b""));
+    assert!(!stderr_reports_a_problem(
+        b"Hint: You are currently not seeing messages from other users and the system.\n"
+    ));
+    assert!(stderr_reports_a_problem(b"File /var/log/journal/x/system.journal corrupted or uncleanly shut down, renaming and replacing.\n"));
+    assert!(stderr_reports_a_problem(
+        b"Journal file x is truncated, ignoring file.\n"
+    ));
+    assert!(stderr_reports_a_problem(
+        b"Failed to open /var/log/journal: Permission denied\n"
+    ));
+}
