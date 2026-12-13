@@ -117,6 +117,7 @@ pub(crate) mod config;
 pub(crate) mod daemon;
 pub(crate) mod rate_limit;
 pub(crate) mod recording;
+pub(crate) mod recording_stop;
 pub(crate) mod responses;
 pub(crate) mod routes;
 pub(crate) mod server;

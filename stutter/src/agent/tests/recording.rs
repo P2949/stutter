@@ -1,6 +1,7 @@
 //! Recording task lifecycle and reaping tests.
 
 use super::{support::*, *};
+use crate::agent::recording_stop::stop_record_handler;
 
 #[tokio::test]
 async fn finished_recording_is_cleared_by_record_status() {

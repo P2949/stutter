@@ -11,7 +11,10 @@ pub(crate) fn build_agent_router(
         .route("/version", get(version_handler))
         .route("/capabilities", get(capabilities_handler))
         .route("/record/start", post(recording::start_record_handler))
-        .route("/record/stop", post(recording::stop_record_handler))
+        .route(
+            "/record/stop",
+            post(super::recording_stop::stop_record_handler),
+        )
         .route("/record/status", get(recording::status_handler))
         .route("/autotune/status", get(autotune::autotune_status_handler))
         .route("/autotune/start", post(autotune::autotune_start_handler))
