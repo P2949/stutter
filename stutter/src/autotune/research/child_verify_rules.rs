@@ -483,10 +483,17 @@ pub(super) fn resident_status(
             let windows = crate::syscall::openat_dir_nofollow(studies.as_fd(), name)
                 .ok()
                 .and_then(|dir| {
-                    super::resident_observer::archive::read_array(
+                    super::resident_observer::archive::read_where(
                         &File::from(dir),
                         super::resident_observer::WINDOWS_FILE,
                         uid,
+                        |row| {
+                            row["attempt"].as_u64().is_some_and(|attempt| {
+                                processes
+                                    .iter()
+                                    .any(|process| u64::from(process.slot) == attempt)
+                            })
+                        },
                     )
                     .ok()
                 });

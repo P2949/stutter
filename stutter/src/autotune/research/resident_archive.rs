@@ -212,6 +212,24 @@ pub fn read_array(dir: &File, manifest: &str, uid: u32) -> anyhow::Result<Value>
     Ok(Value::Array(read(dir, manifest, uid)?.0))
 }
 
+/// The rows of the archive that `keep` accepts, as one JSON array, decoding one row at a time so rows nobody asked
+/// about are never held. For the replay readers that only ever look at a few attempts' rows.
+pub fn read_where(
+    dir: &File,
+    manifest: &str,
+    uid: u32,
+    keep: impl Fn(&Value) -> bool,
+) -> anyhow::Result<Value> {
+    let mut rows = Vec::new();
+    for_each_chunk(dir, manifest, uid, MAX_ARCHIVE_BYTES, |_, row| {
+        if keep(&row) {
+            rows.push(row);
+        }
+        Ok(())
+    })?;
+    Ok(Value::Array(rows))
+}
+
 #[cfg(test)]
 #[path = "resident_archive_tests.rs"]
 mod tests;

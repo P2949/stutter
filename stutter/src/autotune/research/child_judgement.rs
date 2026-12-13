@@ -338,10 +338,16 @@ pub(super) fn planner_observation_valid(
 ) -> bool {
     let processes = super::child_verify_rules::processes_of(evidence);
     // The observation must stand, and be exactly what the attempts' own raw windows counted.
-    let windows = super::resident_observer::archive::read_array(
+    let slots: Vec<u32> = processes.iter().map(|process| process.slot).collect();
+    let windows = super::resident_observer::archive::read_where(
         dir,
         super::resident_observer::WINDOWS_FILE,
         uid,
+        |row| {
+            row["attempt"]
+                .as_u64()
+                .is_some_and(|a| slots.iter().any(|s| u64::from(*s) == a))
+        },
     )
     .ok();
     read_private(dir, super::planner_observation::FILE, uid).is_ok_and(|bytes| {
@@ -392,22 +398,30 @@ pub(super) fn action_result(
     let read = |name: &str| -> Option<serde_json::Value> {
         serde_json::from_slice(&read_private(dir, name, uid).ok()?).ok()
     };
+    let slots: Vec<u32> = processes.iter().map(|process| process.slot).collect();
+    let of_these_attempts = |row: &serde_json::Value| {
+        row["attempt"]
+            .as_u64()
+            .is_some_and(|attempt| slots.iter().any(|slot| u64::from(*slot) == attempt))
+    };
     let (record, windows, receipts) = (
         serde_json::from_slice::<serde_json::Value>(&bytes).ok()?,
-        super::resident_observer::archive::read_array(
+        super::resident_observer::archive::read_where(
             dir,
             super::resident_observer::WINDOWS_FILE,
             uid,
+            of_these_attempts,
         )
         .ok()?,
         read("action-receipts.json")?,
     );
     super::action_epochs::record_matches_epochs(&record, &windows, &receipts, &processes).ok()?;
     // And the guard facts are what its archived raw events give over those same stretches.
-    let events = super::resident_observer::archive::read_array(
+    let events = super::resident_observer::archive::read_where(
         dir,
         super::resident_observer::guard_events::FILE,
         uid,
+        of_these_attempts,
     )
     .ok()?;
     super::resident_observer::guard_events::record_matches_events(
