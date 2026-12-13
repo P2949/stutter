@@ -215,9 +215,27 @@ pub fn read_where(
     uid: u32,
     keep: impl Fn(&Value) -> bool,
 ) -> anyhow::Result<Value> {
-    let mut rows = Vec::new();
+    read_where_within(dir, manifest, uid, MAX_MATERIALIZED_BYTES, keep)
+}
+
+/// `read_where` with an explicit bound on what is retained: the archive may be walked up to its full declared size, but
+/// the rows kept are never more than `retained_max` bytes, so a predicate that selects nearly everything cannot
+/// materialize the whole archive.
+fn read_where_within(
+    dir: &File,
+    manifest: &str,
+    uid: u32,
+    retained_max: u64,
+    keep: impl Fn(&Value) -> bool,
+) -> anyhow::Result<Value> {
+    let (mut rows, mut retained) = (Vec::new(), 0_u64);
     for_each_chunk(dir, manifest, uid, MAX_ARCHIVE_BYTES, |_, row| {
         if keep(&row) {
+            retained = retained.saturating_add(row.to_string().len() as u64);
+            anyhow::ensure!(
+                retained <= retained_max,
+                "the rows selected from the archive exceed the {retained_max} byte retention bound"
+            );
             rows.push(row);
         }
         Ok(())

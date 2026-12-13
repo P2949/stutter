@@ -242,3 +242,23 @@ fn an_archive_too_large_to_hold_whole_is_refused_by_read_but_can_be_walked() {
         "{walked:#}"
     );
 }
+
+/// A45-12: a predicate that selects nearly everything is refused at the retention bound instead of materializing the
+/// archive; a selective one is unaffected.
+#[test]
+fn a_selection_beyond_the_retention_bound_is_refused_and_a_narrow_one_is_not() {
+    let (_tmp, dir) = private_dir();
+    let uid = crate::syscall::geteuid();
+    let rows = long_study_rows();
+    write(&dir, uid, &encode(NAME, &rows).unwrap()).unwrap();
+    let one = read_where_within(&dir, NAME, uid, 1 << 20, |row| row["attempt"] == 3).unwrap();
+    assert_eq!(one.as_array().map(Vec::len), Some(1));
+    assert!(read_where_within(&dir, NAME, uid, 1 << 20, |_| true).is_err());
+    assert_eq!(
+        read_where(&dir, NAME, uid, |_| true)
+            .unwrap()
+            .as_array()
+            .map(Vec::len),
+        Some(8)
+    );
+}
