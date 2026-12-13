@@ -15,7 +15,10 @@ use std::{
 };
 
 use super::gpu_attempt_marker as marker;
-pub use super::gpu_journal_probe::JournalGpuResetProbe;
+pub use super::{
+    gpu_health_report::{HealthReport, IncidentView},
+    gpu_journal_probe::JournalGpuResetProbe,
+};
 
 /// What the kernel journal holds about GPU hangs/resets from some time on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -605,32 +608,6 @@ pub enum Seal {
     NoAttempt,
     /// The attempt's health could not be settled clean: the marker stays and the attempt is unresolved.
     Unresolved,
-}
-
-/// What a standalone health inspection found.
-#[derive(Debug, serde::Serialize)]
-pub struct HealthReport {
-    /// `blocked` (an unacknowledged incident is on record), `unverified` (the journal could not be
-    /// qualified, so nothing is proven either way) or `clear` (journal readable, nothing
-    /// unacknowledged).
-    pub state: &'static str,
-    /// This inspection wrote a new incident record.
-    pub recorded_now: bool,
-    /// The reason the journal could not be qualified, when it could not.
-    pub probe_error: Option<String>,
-    pub incidents: Vec<IncidentView>,
-    /// The qualification gate status code, or `not-configured`.
-    pub qualification: &'static str,
-    /// `clear`, `active` (an unsealed attempt marker is on record) or `unreadable`.
-    pub attempt_marker: &'static str,
-}
-
-#[derive(Debug, serde::Serialize)]
-pub struct IncidentView {
-    pub file: String,
-    pub acknowledged: bool,
-    /// The exact line to append to `gpu-stability-acks` once the incident has been reviewed.
-    pub acknowledgement_line: String,
 }
 
 impl GpuGuard {
