@@ -22,7 +22,7 @@ fn no_attempt_starts_until_the_machine_is_inside_the_frozen_band_and_steady() {
     };
     let mut host = host(vec![]);
     host.hwmon_root = hwmon.path().to_path_buf();
-    // No band: the previous behaviour, nothing to hold the machine to.
+    // A host nobody installed a gate on admits; the study driver always installs one.
     write("80000", "70000");
     assert!(host.safe_window());
     host.set_thermal_band(Some(band));
@@ -39,7 +39,12 @@ fn no_attempt_starts_until_the_machine_is_inside_the_frozen_band_and_steady() {
     // Unreadable sensors are never read as cool.
     std::fs::remove_dir_all(hwmon.path().join("hwmon1")).unwrap();
     assert!(!host.safe_window());
+    // No band is not no thermal check: unreadable sensors still defer, and readable steady ones are admitted.
     host.set_thermal_band(None);
+    assert!(!host.safe_window());
+    write("51000", "45500");
+    assert!(!host.safe_window());
+    assert!(!host.safe_window());
     assert!(host.safe_window());
 }
 

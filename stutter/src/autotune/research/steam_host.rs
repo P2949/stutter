@@ -167,8 +167,9 @@ impl<P: SteamPort> SteamAttemptHost<P> {
         }
     }
 
-    /// Whether the machine is inside the study's frozen band and steady, so the next attempt may start. Without a band there
-    /// is nothing to hold it to; with one, a sensor that cannot be read is not admitted.
+    /// Whether the machine is readable, away from its limits and steady (inside the study's frozen band when it has one), so
+    /// the next attempt may start. A sensor that cannot be read is never admitted. A host that was never given a gate (no
+    /// study driver installed one) admits.
     fn thermal_admits(&mut self) -> bool {
         use super::thermal_admission::Admission;
         let Some(gate) = self.thermal_gate.as_mut() else {
@@ -292,12 +293,12 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
     fn set_thermal_band(&mut self, band: Option<super::thermal::ThermalBand>) {
         self.thermal_held_since = None;
         self.thermal_terminal = None;
-        self.thermal_gate = band.map(|band| {
-            super::thermal_admission::ThermalGate::new(
-                Some(band),
-                super::thermal_admission::SETTLE_BUDGET,
-            )
-        });
+        // Every real workload gets the basic safe admission (readable sensors, away from the sensors' own limits, steady).
+        // A frozen band, when the study has one, only narrows it; comparison calibration is not a precondition of safety.
+        self.thermal_gate = Some(super::thermal_admission::ThermalGate::new(
+            band,
+            super::thermal_admission::SETTLE_BUDGET,
+        ));
     }
 
     fn set_enabled_factors(&mut self, factors: &[super::ResearchFactor]) {
