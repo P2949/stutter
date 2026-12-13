@@ -134,8 +134,10 @@ fn a_historical_marker_is_never_replaced() {
     seal(dir.path(), "a1").unwrap();
     let sealed = dir.path().join("gpu-attempt-sealed-a1.json");
     let original = std::fs::read(&sealed).unwrap();
-    // The same id attempted again must fail rather than overwrite the history.
-    publish(dir.path(), &marker("a1")).unwrap();
+    // The same id attempted again, as a different record, must fail rather than overwrite the history.
+    let mut again = marker("a1");
+    again.started_unix = 2_000;
+    publish(dir.path(), &again).unwrap();
     set_phase(dir.path(), "a1", Phase::Dispatched).unwrap();
     assert!(seal(dir.path(), "a1").is_err());
     assert_eq!(std::fs::read(&sealed).unwrap(), original);
@@ -200,4 +202,42 @@ fn a_reviewed_marker_is_retired_preserved_and_only_when_settled() {
         retire_reviewed(same.path(), &hash16, &boot(), true).unwrap(),
         Retirement::Retired
     );
+}
+
+#[test]
+fn a_retirement_interrupted_after_the_history_link_completes_on_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    publish(dir.path(), &marker("a1")).unwrap();
+    set_phase(dir.path(), "a1", Phase::Dispatched).unwrap();
+    // The crash: the history name was linked, the active name never removed.
+    fs::hard_link(
+        dir.path().join(ACTIVE_FILE),
+        dir.path().join("gpu-attempt-sealed-a1.json"),
+    )
+    .unwrap();
+    seal(dir.path(), "a1").unwrap();
+    assert_eq!(read_state(dir.path()), State::Clear);
+    assert!(dir.path().join("gpu-attempt-sealed-a1.json").is_file());
+}
+
+#[test]
+fn identical_history_bytes_complete_the_retirement_and_a_different_record_is_never_adopted() {
+    let dir = tempfile::tempdir().unwrap();
+    publish(dir.path(), &marker("a1")).unwrap();
+    set_phase(dir.path(), "a1", Phase::Dispatched).unwrap();
+    let history = dir.path().join("gpu-attempt-sealed-a1.json");
+    // A separate file with the same bytes (a copy, not a link): the same marker.
+    fs::copy(dir.path().join(ACTIVE_FILE), &history).unwrap();
+    seal(dir.path(), "a1").unwrap();
+    assert_eq!(read_state(dir.path()), State::Clear);
+
+    let other = tempfile::tempdir().unwrap();
+    publish(other.path(), &marker("a1")).unwrap();
+    set_phase(other.path(), "a1", Phase::Dispatched).unwrap();
+    let foreign = other.path().join("gpu-attempt-sealed-a1.json");
+    fs::write(&foreign, b"another record entirely").unwrap();
+    assert!(seal(other.path(), "a1").is_err());
+    // Neither the conflicting history nor the active marker was touched.
+    assert_eq!(fs::read(&foreign).unwrap(), b"another record entirely");
+    assert!(matches!(read_state(other.path()), State::Active { .. }));
 }

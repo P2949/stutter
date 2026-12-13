@@ -203,9 +203,32 @@ pub fn set_phase(dir: &Path, attempt_id: &str, phase: Phase) -> std::io::Result<
 /// Move the active marker to a history name without ever replacing an existing file (a rename would): the
 /// name is created with a hard link, which fails when it exists, and only then is the active name removed.
 fn retire_as(dir: &Path, name: &str) -> std::io::Result<()> {
-    fs::hard_link(dir.join(ACTIVE_FILE), dir.join(name))?;
+    let (active, history) = (dir.join(ACTIVE_FILE), dir.join(name));
+    match fs::hard_link(&active, &history) {
+        Ok(()) => {}
+        // A crash after the history link but before the unlink left both names. That is finished work, not a
+        // conflict, but only when the history name is this very marker (same file or identical bytes); anything
+        // else already at that name is never adopted and never replaced.
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            use std::os::unix::fs::MetadataExt;
+            let (a, h) = (
+                fs::symlink_metadata(&active)?,
+                fs::symlink_metadata(&history)?,
+            );
+            let same_file = a.dev() == h.dev() && a.ino() == h.ino();
+            if !same_file
+                && (!h.is_file()
+                    || h.len() > MAX_BYTES
+                    || a.len() > MAX_BYTES
+                    || fs::read(&active)? != fs::read(&history)?)
+            {
+                return Err(error);
+            }
+        }
+        Err(error) => return Err(error),
+    }
     fsync_dir(dir)?;
-    fs::remove_file(dir.join(ACTIVE_FILE))?;
+    fs::remove_file(&active)?;
     fsync_dir(dir)
 }
 
