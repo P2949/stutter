@@ -103,15 +103,21 @@ impl Archived {
                 && entry["start_ticks"].as_u64() == Some(process.start_ticks)
         };
         let find = |name: &str| -> Result<Value, &'static str> {
-            // The first entry that is this attempt's, kept alone; the archive is walked one entry at a time.
+            // This attempt's entry, kept alone; the archive is walked one entry at a time. A second entry for the same
+            // attempt is a conflict, never ignored in favor of the first.
             let mut found: Option<Value> = None;
+            let mut duplicate = false;
             archive::for_each_chunk(study, name, uid, archive::MAX_ARCHIVE_BYTES, |_, entry| {
-                if found.is_none() && of_attempt(&entry) {
-                    found = Some(entry);
+                if of_attempt(&entry) {
+                    duplicate |= found.is_some();
+                    found.get_or_insert(entry);
                 }
                 Ok(())
             })
             .map_err(|_| UNOBSERVED)?;
+            if duplicate {
+                return Err(UNOBSERVED);
+            }
             found.ok_or(UNOBSERVED)
         };
         let window = find(WINDOWS_FILE)?;
