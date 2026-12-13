@@ -66,6 +66,7 @@ design and are checked by the verifier.
 | `stutter/src/syscall/unix_diag/syscall.rs` | 7 |
 | `stutter/src/wayland_probe/ffi.rs` | 1 |
 | `stutter/src/wayland_probe/memfd.rs` | 2 |
+| `xtask/src/evidence_bundle/export.rs` | 1 |
 | `xtask/src/kpi_observation.rs` | 1 |
 | `xtask/src/owned_study/workspace.rs` | 1 |
 | `xtask/src/process/ownership.rs` | 3 |
