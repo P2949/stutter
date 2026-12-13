@@ -137,16 +137,24 @@ async fn settle_recording_stop(
             }
         }
     } else {
-        replace_agent_daemon_state(
-            &state,
-            daemon_state_for_agent_decision(
-                DaemonMode::Observe,
-                DaemonPhase::Disabled,
-                "record_stop_no_active_run",
-                "no active recording run",
-            ),
-        )
-        .await;
+        // A duplicate stop must not publish Disabled over a recording that is being started or settled by someone else: only
+        // when nothing is active and nothing is settling is there a state of this run to publish.
+        let idle = state.active_run.lock().await.is_none()
+            && !state
+                .recording_settling
+                .load(std::sync::atomic::Ordering::Acquire);
+        if idle {
+            replace_agent_daemon_state(
+                &state,
+                daemon_state_for_agent_decision(
+                    DaemonMode::Observe,
+                    DaemonPhase::Disabled,
+                    "record_stop_no_active_run",
+                    "no active recording run",
+                ),
+            )
+            .await;
+        }
 
         (
             StatusCode::OK,

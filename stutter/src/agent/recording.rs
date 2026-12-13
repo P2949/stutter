@@ -195,7 +195,14 @@ pub(crate) async fn reap_finished_recording(state: &AgentState) -> RecordingReap
     let handle = {
         let mut active = state.active_run.lock().await;
         match active.as_ref() {
-            Some(handle) if handle.join.is_finished() => active.take(),
+            Some(handle) if handle.join.is_finished() => {
+                // The reaper owns the settlement from here: a start is refused and a duplicate stop publishes
+                // nothing until the run is joined and its status written, so a newer status is never overwritten.
+                state
+                    .recording_settling
+                    .store(true, std::sync::atomic::Ordering::Release);
+                active.take()
+            }
             Some(_) => return RecordingReapStatus::StillActive,
             None => return RecordingReapStatus::NoActiveRun,
         }
@@ -204,6 +211,7 @@ pub(crate) async fn reap_finished_recording(state: &AgentState) -> RecordingReap
     let Some(handle) = handle else {
         return RecordingReapStatus::NoActiveRun;
     };
+    let _settling = ReapSettling(state);
 
     let run_id = handle.id.clone();
     match handle.join.await {
@@ -557,4 +565,15 @@ pub(crate) fn monitor_config_from_remote_request(
     })?;
 
     Ok(resolved.config)
+}
+
+/// Clears `recording_settling` when a natural reap ends, however it ends.
+struct ReapSettling<'a>(&'a AgentState);
+
+impl Drop for ReapSettling<'_> {
+    fn drop(&mut self) {
+        self.0
+            .recording_settling
+            .store(false, std::sync::atomic::Ordering::Release);
+    }
 }

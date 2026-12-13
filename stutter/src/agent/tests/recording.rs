@@ -250,3 +250,35 @@ async fn a_start_is_refused_while_a_stopped_recording_is_still_settling() {
             .load(std::sync::atomic::Ordering::Acquire)
     );
 }
+
+/// A45-13: a duplicate stop, or one that finds nothing active while another settlement is in flight, never publishes
+/// Disabled over the state that settlement (or a newer recording) owns.
+#[tokio::test]
+async fn a_stop_that_finds_nothing_active_does_not_overwrite_a_settlement_in_flight() {
+    let state = Arc::new(test_agent_state("127.0.0.1:0".parse().unwrap(), None));
+    let before = state.daemon_state.lock().await.clone();
+    state
+        .recording_settling
+        .store(true, std::sync::atomic::Ordering::Release);
+    let response = stop_record_handler(State(Arc::clone(&state)), HeaderMap::new())
+        .await
+        .into_response();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        state
+            .daemon_state
+            .lock()
+            .await
+            .last_decision
+            .as_ref()
+            .map(|d| d.decision.clone()),
+        before.last_decision.as_ref().map(|d| d.decision.clone()),
+        "the state is left to the settlement that owns it"
+    );
+    assert!(
+        state
+            .recording_settling
+            .load(std::sync::atomic::Ordering::Acquire),
+        "a stop that settled nothing does not clear another settlement's flag"
+    );
+}
