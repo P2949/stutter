@@ -43,15 +43,21 @@ fn observed_competing(
     attempt: u32,
 ) -> Result<(), &'static str> {
     const UNSEEN: &str = "PressureLoadNotSeenByTheObserver";
-    let events = archive::read_array(study, guard_events::FILE, uid).map_err(|_| UNSEEN)?;
-    let events: Vec<GuardEvent> = events
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|entry| entry["attempt"].as_u64() == Some(u64::from(attempt)))
-        .filter_map(guard_events::decode_events)
-        .flatten()
-        .collect();
+    // Only this attempt's entries are kept, one entry decoded at a time.
+    let mut events: Vec<GuardEvent> = Vec::new();
+    archive::for_each_chunk(
+        study,
+        guard_events::FILE,
+        uid,
+        archive::MAX_ARCHIVE_BYTES,
+        |_, entry| {
+            if entry["attempt"].as_u64() == Some(u64::from(attempt)) {
+                events.extend(guard_events::decode_events(&entry).into_iter().flatten());
+            }
+            Ok(())
+        },
+    )
+    .map_err(|_| UNSEEN)?;
     let (from, to) = (evidence.loaded.start_unix, evidence.loaded.end_unix);
     for worker in &evidence.load.processes {
         let cpu = worker.assigned_cpu.ok_or(UNSEEN)?.to_string();
@@ -134,18 +140,27 @@ pub fn bound_to_study(
         return Err(WHY);
     }
     observed_competing(study, uid, evidence, attempt.slot)?;
-    let windows = archive::read_array(study, WINDOWS_FILE, uid).map_err(|_| WHY)?;
-    let window = windows
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|window| {
-            window["attempt"].as_u64() == Some(u64::from(attempt.slot))
+    // The first window that is this attempt's, kept alone; the archive is walked one window at a time.
+    let mut found: Option<Value> = None;
+    archive::for_each_chunk(
+        study,
+        WINDOWS_FILE,
+        uid,
+        archive::MAX_ARCHIVE_BYTES,
+        |_, window| {
+            if found.is_none()
+                && window["attempt"].as_u64() == Some(u64::from(attempt.slot))
                 && window["pid"].as_u64() == Some(pid)
                 && window["start_ticks"].as_u64() == Some(start_ticks)
                 && window["uid"].as_u64() == Some(owner)
-        })
-        .ok_or(WHY)?;
+            {
+                found = Some(window);
+            }
+            Ok(())
+        },
+    )
+    .map_err(|_| WHY)?;
+    let window = found.as_ref().ok_or(WHY)?;
     // A window that lost or discarded intervals, or saw another process under the game's number, is not the population.
     if window["lost_events"].as_u64() != Some(0)
         || window["invalid_intervals"].as_u64() != Some(0)
