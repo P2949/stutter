@@ -16,10 +16,18 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
         let result = self.admit_and_dispatch(slot, context);
         // Failed before anything external started: release the marker (only a proven pre-dispatch
         // cancellation is released; a dispatched or ambiguous attempt stays unresolved).
-        if result.is_err()
-            && let Some(guard) = self.gpu.as_mut()
-        {
-            guard.cancel_attempt();
+        if let (Err(error), Some(guard)) = (&result, self.gpu.as_mut()) {
+            // A refusal the manager gave before accepting anything (settled, and not an unresolved transmission) is positive
+            // proof that nothing was requested; anything else keeps a dispatched marker unresolved.
+            if !self.unsettled
+                && error
+                    .downcast_ref::<crate::autotune::research::driver::LaunchUnresolved>()
+                    .is_none()
+            {
+                guard.cancel_proven_undispatched();
+            } else {
+                guard.cancel_attempt();
+            }
         }
         result
     }

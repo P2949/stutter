@@ -241,3 +241,19 @@ fn identical_history_bytes_complete_the_retirement_and_a_different_record_is_nev
     assert_eq!(fs::read(&foreign).unwrap(), b"another record entirely");
     assert!(matches!(read_state(other.path()), State::Active { .. }));
 }
+
+/// A45-07: a dispatched marker is released only by positive proof the launch was never requested, for the same boot and
+/// the exact attempt; the plain pre-dispatch cancellation still refuses it.
+#[test]
+fn a_dispatched_marker_is_released_only_by_proof_that_nothing_was_requested() {
+    let dir = tempfile::tempdir().unwrap();
+    publish(dir.path(), &marker("d1")).unwrap();
+    set_phase(dir.path(), "d1", Phase::Dispatched).unwrap();
+    assert!(!cancel_before_dispatch(dir.path(), "d1", &boot()).unwrap());
+    assert!(matches!(read_state(dir.path()), State::Active { .. }));
+    assert!(!cancel_proven_undispatched(dir.path(), "other", &boot()).unwrap());
+    assert!(!cancel_proven_undispatched(dir.path(), "d1", "boot-b").unwrap());
+    assert!(matches!(read_state(dir.path()), State::Active { .. }));
+    assert!(cancel_proven_undispatched(dir.path(), "d1", &boot()).unwrap());
+    assert_eq!(read_state(dir.path()), State::Clear);
+}

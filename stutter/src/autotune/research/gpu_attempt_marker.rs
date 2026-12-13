@@ -310,6 +310,23 @@ pub fn cancel_before_dispatch(
     }
 }
 
+/// Retire a marker whose launch was proven never to have been requested, even though it had been marked dispatched
+/// (the manager refused before accepting anything). Same boot and the exact attempt only; no other phase or boot is
+/// released, and an ambiguous transmission never reaches this.
+pub fn cancel_proven_undispatched(
+    dir: &Path,
+    attempt_id: &str,
+    boot_id: &str,
+) -> std::io::Result<bool> {
+    match current(dir, attempt_id) {
+        Some(marker) if marker.boot_id == boot_id => {
+            retire(dir, attempt_id, CANCELLED_PREFIX)?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
 #[cfg(test)]
 #[path = "gpu_attempt_marker_tests.rs"]
 mod tests;

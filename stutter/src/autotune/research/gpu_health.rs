@@ -453,6 +453,14 @@ impl GpuGuard {
         }
     }
 
+    /// The launch was refused by the manager before it accepted anything (positive evidence the request was never made):
+    /// release the marker even though it was marked dispatched. An ambiguous transmission must not call this.
+    pub fn cancel_proven_undispatched(&mut self) {
+        if let (Some(id), Some(boot)) = (self.attempt_id.take(), marker::current_boot_id()) {
+            let _ = marker::cancel_proven_undispatched(&self.state_dir, &id, &boot);
+        }
+    }
+
     /// Settlement was proven: seal the marker only if the health check over the attempt is clean.
     /// A fault, an unknown journal or a latched error leaves it unsealed (unresolved), and says so.
     pub fn seal_attempt(&mut self) -> Seal {
