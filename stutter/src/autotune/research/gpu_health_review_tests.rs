@@ -163,3 +163,23 @@ fn a_qualification_is_withdrawn_when_the_journal_later_holds_a_fault() {
         Some("GpuQualificationInsufficient")
     );
 }
+
+#[test]
+fn an_attempt_without_a_readable_configuration_identity_is_refused_not_run_unwatched() {
+    let dir = tempfile::tempdir().unwrap();
+    let ans = answer(0);
+    let (mut g, fx) = qualified_guard(dir.path(), &ans);
+    assert!(g.admit_now(&any_workload()));
+    // The identity becomes unreadable between the admission and the marker: there is no baseline to hold the
+    // attempt to, so no marker is published and nothing dispatches.
+    std::fs::remove_file(fx.device.join("power_dpm_force_performance_level")).unwrap();
+    assert!(!g.begin_attempt());
+    assert!(!dir.path().join(marker::ACTIVE_FILE).exists());
+    // Readable again: the same guard proceeds normally.
+    std::fs::write(
+        fx.device.join("power_dpm_force_performance_level"),
+        "auto\n",
+    )
+    .unwrap();
+    assert!(g.begin_attempt());
+}

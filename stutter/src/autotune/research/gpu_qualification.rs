@@ -645,6 +645,10 @@ impl Gate {
     pub fn current_identity(&self) -> Result<ConfigIdentity, IdentityError> {
         let release = read(Path::new("/proc/sys/kernel/osrelease")).unwrap_or_default();
         let software = self.software.clone().unwrap_or_else(software_identity);
+        // The production identity names the graphics driver; an unreadable driver path must not vanish from it.
+        if self.software.is_none() && !software.contains_key("graphics_driver") {
+            return Err(IdentityError::Missing("graphics driver path"));
+        }
         capture_identity(&self.device, &release, software)
     }
 

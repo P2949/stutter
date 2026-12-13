@@ -361,7 +361,8 @@ impl GpuGuard {
         };
         match (&self.attempt_config, gate.current_identity()) {
             (Some(began), Ok(now)) => *began != now.fingerprint(),
-            (None, _) => false,
+            // An attempt that began without a readable identity has no baseline: it can never be shown unchanged.
+            (None, _) => self.attempt_started_unix.is_some(),
             (Some(_), Err(_)) => true,
         }
     }
@@ -391,6 +392,11 @@ impl GpuGuard {
         self.unknown_polls = 0;
         self.last_poll = None;
         self.attempt_id = None;
+        // With a production qualification gate, no identity means no baseline to hold the attempt to: refuse.
+        if self.qualification.is_some() && self.attempt_config.is_none() {
+            log::warn!("GPU configuration identity unreadable at launch; the attempt is refused");
+            return false;
+        }
         let Some(boot_id) = marker::current_boot_id() else {
             return false;
         };
