@@ -379,11 +379,12 @@ fn read_evidence(dir: &Path, run: &RunRecord) -> Result<Vec<u8>, &'static str> {
         return Err("raw evidence name is not a plain file name");
     }
     let path = dir.join(name);
-    let meta = std::fs::symlink_metadata(&path).map_err(|_| "raw evidence missing")?;
-    if !meta.is_file() || meta.len() > MAX_EVIDENCE_BYTES {
-        return Err("raw evidence is not a bounded regular file");
-    }
-    let bytes = std::fs::read(&path).map_err(|_| "raw evidence unreadable")?;
+    let bytes = match read_regular_bounded(&path, MAX_EVIDENCE_BYTES) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Err("raw evidence missing"),
+        Err(BoundedRead::NotRegular) => return Err("raw evidence is not a bounded regular file"),
+        Err(BoundedRead::Unreadable) => return Err("raw evidence unreadable"),
+    };
     if stutter_core::hash::sha256_hex(&bytes) != run.evidence_sha256 {
         return Err("raw evidence changed");
     }
@@ -654,16 +655,8 @@ impl Gate {
 
     /// The current status. Any read failure is a refusal. `replay` re-reads the kernel journal.
     pub fn status(&self, now_unix: u64, envelope: Option<&Envelope>, replay: Replay<'_>) -> Status {
-        let bytes = match std::fs::metadata(&self.receipt_path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(_) => return Status::Unreadable,
-            Ok(meta) if !meta.is_file() || meta.len() > MAX_RECEIPT_BYTES => {
-                return Status::Unreadable;
-            }
-            Ok(_) => match std::fs::read(&self.receipt_path) {
-                Ok(bytes) => Some(bytes),
-                Err(_) => return Status::Unreadable,
-            },
+        let Ok(bytes) = read_regular_bounded(&self.receipt_path, MAX_RECEIPT_BYTES) else {
+            return Status::Unreadable;
         };
         verify(
             bytes.as_deref(),
@@ -683,3 +676,47 @@ pub(crate) mod tests;
 #[cfg(test)]
 #[path = "gpu_qualification_host_tests.rs"]
 mod host_tests;
+
+/// Why a bounded read of a regular file did not return its bytes.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum BoundedRead {
+    /// A symlink, FIFO, directory, device or a file over the bound.
+    NotRegular,
+    Unreadable,
+}
+
+/// The bytes of a regular file of at most `max`, decided on the opened descriptor (never on a path checked earlier),
+/// without following a final symlink or blocking on a FIFO, and never allocating or reading past the bound. `None`: the
+/// file does not exist.
+pub(super) fn read_regular_bounded(path: &Path, max: u64) -> Result<Option<Vec<u8>>, BoundedRead> {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        // A symlink as the final component is refused by O_NOFOLLOW (ELOOP): not a regular file.
+        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
+            return Err(BoundedRead::NotRegular);
+        }
+        Err(_) => return Err(BoundedRead::Unreadable),
+    };
+    let meta = file.metadata().map_err(|_| BoundedRead::Unreadable)?;
+    if !meta.is_file() || meta.len() > max {
+        return Err(BoundedRead::NotRegular);
+    }
+    let mut bytes = Vec::new();
+    file.take(max + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| BoundedRead::Unreadable)?;
+    if bytes.len() as u64 > max {
+        return Err(BoundedRead::NotRegular);
+    }
+    Ok(Some(bytes))
+}
+
+#[cfg(test)]
+#[path = "gpu_qualification_read_tests.rs"]
+mod read_tests;
