@@ -252,9 +252,8 @@ pub(super) fn gpu_envelope(
         game_app_id: intent.app_id,
         game_build: intent.build_id.to_string(),
         proton_sources: tool,
-        max_attempt_seconds: intent
-            .long_attempt_seconds
-            .unwrap_or(intent.max_attempt_seconds),
-        long_session: intent.long_attempt_seconds.is_some(),
+        // The hard deadline of this very attempt, and the mode its frozen child study runs in.
+        max_attempt_seconds: intent.max_attempt_seconds,
+        long_session: super::super::long_session::runs_long_attempts(intent),
     }
 }

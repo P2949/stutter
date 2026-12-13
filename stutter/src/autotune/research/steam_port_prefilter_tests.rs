@@ -532,7 +532,19 @@ fn the_launch_envelope_is_built_from_the_frozen_dispatch_context() {
         (envelope.max_attempt_seconds, envelope.long_session),
         (600, false)
     );
+    // A parent that authorizes both modes: a short child keeps the short mode and its own deadline, whatever the
+    // parent's long field says; only a child frozen on the long window is a long session.
     context.intent.long_attempt_seconds = Some(3600);
+    context.intent.child_study_sha256 = Some("c".repeat(64));
+    let short = super::launch::gpu_envelope(&context);
+    assert_eq!(
+        (short.max_attempt_seconds, short.long_session),
+        (600, false)
+    );
+    context.intent.max_attempt_seconds = 3600;
     let long = super::launch::gpu_envelope(&context);
     assert_eq!((long.max_attempt_seconds, long.long_session), (3600, true));
+    // A campaign-level intent is never a long session, even with a long window authorized.
+    context.intent.child_study_sha256 = None;
+    assert!(!super::launch::gpu_envelope(&context).long_session);
 }

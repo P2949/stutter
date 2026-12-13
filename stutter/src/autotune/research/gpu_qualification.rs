@@ -369,6 +369,8 @@ pub struct Reconstruction {
     pub sustained_seconds: u64,
     /// The longest single attempt window among the runs, in seconds.
     pub longest_attempt_seconds: u64,
+    /// The longest uninterrupted measured exposure of one continuous-stratum run; zero when none was evidenced.
+    pub continuous_seconds: u64,
 }
 
 fn read_evidence(dir: &Path, run: &RunRecord) -> Result<Vec<u8>, &'static str> {
@@ -394,6 +396,7 @@ pub fn reconstruct(receipt: &Receipt, evidence_dir: &Path) -> Result<Reconstruct
     let mut windows: Vec<(u64, u64)> = Vec::new();
     let mut sustained = 0_u64;
     let mut longest = 0_u64;
+    let mut continuous = 0_u64;
     let mut gpu: Option<String> = None;
     let mut game: Option<String> = None;
     for run in &receipt.runs {
@@ -436,6 +439,11 @@ pub fn reconstruct(receipt: &Receipt, evidence_dir: &Path) -> Result<Reconstruct
             return Err("a benchmark ran longer than the launch window that contains it");
         }
         sustained = sustained.saturating_add(data.time.floor() as u64);
+        // One uninterrupted exposure is a single run of the continuous stratum whose measured render fills its
+        // window; five short benchmarks never add up to one.
+        if run.stratum == CONTINUOUS_STRATUM && data.time >= window as f64 * 0.8 {
+            continuous = continuous.max(data.time.floor() as u64);
+        }
         longest = longest.max(window);
         windows.push((run.started_unix, run.ended_unix));
     }
@@ -447,6 +455,7 @@ pub fn reconstruct(receipt: &Receipt, evidence_dir: &Path) -> Result<Reconstruct
         launches: receipt.runs.len(),
         sustained_seconds: sustained,
         longest_attempt_seconds: longest,
+        continuous_seconds: continuous,
     })
 }
 
@@ -541,18 +550,33 @@ pub fn verify(
     if let Some(wanted) = envelope_now
         && (wanted.game_app_id != receipt.envelope.game_app_id
             || wanted.game_build != receipt.envelope.game_build
-            || wanted.long_session
-            || wanted.max_attempt_seconds == 0
-            || u64::from(wanted.max_attempt_seconds) > facts.longest_attempt_seconds
             || wanted.proton_sources.is_empty()
-            || !wanted
-                .proton_sources
-                .iter()
-                .all(|source| receipt.envelope.proton_sources.contains(source)))
+            || !deadline_covered(wanted, &facts))
     {
         return Status::OutsideEnvelope;
     }
     Status::Qualified
+}
+
+/// The longest hard deadline an ordinary (short) attempt may be given. It is a safety bound, never a claim of
+/// how long the GPU was exposed: the exposure is the native benchmark's own measured render, bounded by the
+/// preliminary evidence and by the per-attempt health checks.
+pub const SHORT_DEADLINE_MAX_SECONDS: u32 = 720;
+/// The stratum of a run that is one uninterrupted exposure rather than a repeated short benchmark.
+pub const CONTINUOUS_STRATUM: &str = "continuous";
+
+/// Whether the requested hard deadline and mode are authorized by the evidence. A short attempt needs only a
+/// bounded, stated deadline. A long session is a separate, progressive authorization: it may run for at most twice
+/// the longest uninterrupted exposure the raw evidence itself proves, so a session never outruns what was observed.
+fn deadline_covered(wanted: &Envelope, facts: &Reconstruction) -> bool {
+    let deadline = u64::from(wanted.max_attempt_seconds);
+    if deadline == 0 {
+        false
+    } else if wanted.long_session {
+        facts.continuous_seconds > 0 && deadline <= facts.continuous_seconds.saturating_mul(2)
+    } else {
+        wanted.max_attempt_seconds <= SHORT_DEADLINE_MAX_SECONDS
+    }
 }
 
 /// The sysfs `device` directory of the one AMD GPU in `drm_root`. More than one, or none, is `None`: an

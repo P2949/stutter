@@ -87,6 +87,14 @@ impl LongWorkUnit {
     }
 }
 
+/// Whether the attempts this intent launches are long sessions: a child study frozen on the long window, whose own
+/// attempt limit is that window. The mode follows the frozen child (a short study of a parent that also authorizes
+/// a long window keeps the short limit, which a long window can never equal), never the parent's capability field.
+pub fn runs_long_attempts(intent: &super::ResearchIntentV1) -> bool {
+    intent.child_study_sha256.is_some()
+        && intent.long_attempt_seconds == Some(intent.max_attempt_seconds)
+}
+
 /// Whether an intent's attempt time limits are a valid closed contract. A long window is authorized
 /// on its own: when set it is a bounded long session that fits the active budget, and only a child
 /// study (never the whole campaign) may run attempts of that length. Every other attempt keeps the

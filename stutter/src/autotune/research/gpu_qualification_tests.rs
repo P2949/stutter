@@ -443,20 +443,18 @@ fn a_workload_outside_the_tested_envelope_is_not_covered() {
         Status::OutsideEnvelope
     );
     assert_eq!(outside(&|e| e.game_app_id = 7), Status::OutsideEnvelope);
+    // A tool the receipt never measured is covered by the authorized envelope, not by the qualification.
     assert_eq!(
         outside(&|e| e.proton_sources = vec!["em".into()]),
-        Status::OutsideEnvelope
+        Status::Qualified
     );
     assert_eq!(
         outside(&|e| e.proton_sources = Vec::new()),
         Status::OutsideEnvelope,
         "no named tool is not a covered tool"
     );
-    // A longer attempt than any qualified run, a soak, or an unstated length is not covered.
-    assert_eq!(
-        outside(&|e| e.max_attempt_seconds = 600),
-        Status::OutsideEnvelope
-    );
+    // A soak without proven continuous exposure, or an unstated deadline, is not covered; an ordinary long deadline is.
+    assert_eq!(outside(&|e| e.max_attempt_seconds = 600), Status::Qualified);
     assert_eq!(outside(&|e| e.long_session = true), Status::OutsideEnvelope);
     assert_eq!(
         outside(&|e| e.max_attempt_seconds = 0),
@@ -643,3 +641,6 @@ fn the_gate_reports_a_missing_receipt_and_refuses_an_oversized_one() {
     std::fs::write(&gate.receipt_path, vec![b'x'; 600 * 1024]).unwrap();
     assert_eq!(gate.status(NOW, None, &mut quiet), Status::Unreadable);
 }
+
+#[path = "gpu_qualification_exposure_tests.rs"]
+mod exposure;
