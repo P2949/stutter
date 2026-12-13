@@ -62,6 +62,26 @@ fn source_identity() -> anyhow::Result<String> {
             && before.len() <= MAX_BINARY_BYTES,
         "Stutter binary is not immutable root-owned code"
     );
+    // The refresh runs every 30 s and the binary is immutable root-owned code under /nix/store, so a digest already
+    // taken of this exact file (device, inode, size, mtime) is reused instead of re-reading and re-hashing it. A
+    // different file or a changed stamp is read and hashed in full.
+    let stamp = (
+        before.dev(),
+        before.ino(),
+        before.len(),
+        before.mtime(),
+        before.mtime_nsec(),
+    );
+    type Stamp = (u64, u64, u64, i64, i64);
+    static SEEN: std::sync::Mutex<Option<(Stamp, String)>> = std::sync::Mutex::new(None);
+    let cached = SEEN.lock().ok().and_then(|seen| {
+        seen.as_ref()
+            .filter(|(key, _)| *key == stamp)
+            .map(|(_, identity)| identity.clone())
+    });
+    if let Some(identity) = cached {
+        return Ok(identity);
+    }
     let mut bytes = Vec::with_capacity(before.len() as usize);
     (&file).take(MAX_BINARY_BYTES + 1).read_to_end(&mut bytes)?;
     let after = file.metadata()?;
@@ -74,7 +94,11 @@ fn source_identity() -> anyhow::Result<String> {
             && before.mtime_nsec() == after.mtime_nsec(),
         "Stutter binary changed while its identity was read"
     );
-    source_identity_of(revision, &stutter_core::hash::sha256_hex(&bytes))
+    let identity = source_identity_of(revision, &stutter_core::hash::sha256_hex(&bytes))?;
+    if let Ok(mut seen) = SEEN.lock() {
+        *seen = Some((stamp, identity.clone()));
+    }
+    Ok(identity)
 }
 
 /// The source identity a campaign freezes: the embedded Git revision and the binary's own hash. The

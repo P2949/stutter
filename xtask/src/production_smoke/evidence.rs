@@ -179,6 +179,22 @@ pub(super) fn allowed_lists_at(proc_root: &Path, pid: u32) -> Option<Vec<String>
     Some(lists)
 }
 
+/// Whether the placement read after a restore is the original one. A task of the fixture may exit while the
+/// controller is down, so the list may be shorter; every task that remains must still carry one of the original
+/// values (each value used at most as often as it was recorded), and a placement that read as empty proves nothing.
+pub(super) fn placement_restored(original: &[String], after: &[String]) -> bool {
+    let mut unused: Vec<&String> = original.iter().collect();
+    !after.is_empty()
+        && after.len() <= original.len()
+        && after.iter().all(|value| {
+            unused
+                .iter()
+                .position(|candidate| *candidate == value)
+                .map(|index| unused.swap_remove(index))
+                .is_some()
+        })
+}
+
 /// The fixture's placement from `/proc`; an incomplete read is recorded and reads as empty.
 pub(super) fn allowed_lists(pid: u32) -> Vec<String> {
     allowed_lists_at(Path::new("/proc"), pid).unwrap_or_else(|| {

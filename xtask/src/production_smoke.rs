@@ -15,7 +15,7 @@ use std::{
 
 use anyhow::{Context, bail, ensure};
 use clap::Args;
-use evidence::{Cursor, Outcome, allowed_lists, fold_outcome, new_records};
+use evidence::{Cursor, Outcome, allowed_lists, fold_outcome, new_records, placement_restored};
 use serde_json::{Value, json};
 use session::{Expected, Fixture, SESSION_SECONDS, Session, spawn_fixture};
 use units::{exec_start_path, run_text, status_field, unit_checks, unit_properties};

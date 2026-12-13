@@ -486,3 +486,33 @@ fn the_workers_report_must_be_exactly_the_fence_that_was_written() {
     stale.protocol = 2;
     assert!(!mismatches(&stale, &Expected::DenyAll, "boot", 1000, "abc").is_empty());
 }
+
+/// A fixture task that exits while the controller is down shortens the read-back; the remaining tasks still have
+/// to be at an original value, and an applied or empty placement is not a restore.
+#[test]
+fn a_placement_is_restored_when_every_remaining_task_is_at_an_original_value() {
+    let list = |items: &[&str]| {
+        items
+            .iter()
+            .map(|item| (*item).to_owned())
+            .collect::<Vec<_>>()
+    };
+    let original = list(&["2", "2", "2", "2"]);
+    assert!(evidence::placement_restored(
+        &original,
+        &list(&["2", "2", "2", "2"])
+    ));
+    assert!(evidence::placement_restored(
+        &original,
+        &list(&["2", "2", "2"])
+    ));
+    assert!(!evidence::placement_restored(
+        &original,
+        &list(&["2", "0", "2"])
+    ));
+    assert!(!evidence::placement_restored(
+        &original,
+        &list(&["2", "2", "2", "2", "2"])
+    ));
+    assert!(!evidence::placement_restored(&original, &[]));
+}
