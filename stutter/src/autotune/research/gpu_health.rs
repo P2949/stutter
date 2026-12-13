@@ -686,3 +686,7 @@ pub fn state_blocked(state_dir: &Path) -> bool {
 #[cfg(test)]
 #[path = "gpu_health_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "gpu_health_review_tests.rs"]
+mod review_tests;

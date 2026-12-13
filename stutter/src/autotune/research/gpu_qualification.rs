@@ -651,3 +651,7 @@ impl Gate {
 #[cfg(test)]
 #[path = "gpu_qualification_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "gpu_qualification_host_tests.rs"]
+mod host_tests;
