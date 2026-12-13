@@ -541,6 +541,11 @@ impl Driver {
             return Ok(Step::Done);
         }
         if !host.safe_window() {
+            // A thermal wait that spent its budget ends the study with its typed reason; nothing was launched, so
+            // no attempt is charged.
+            if let Some(code) = host.thermal_terminal() {
+                return Ok(Step::Halted(code));
+            }
             return Ok(Step::Waiting);
         }
         // The lease durably records launch intent before the journal advertises an

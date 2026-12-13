@@ -54,6 +54,18 @@ pub enum Deferral {
     BelowBand,
 }
 
+impl Deferral {
+    /// The typed reason recorded when a study cannot start.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::SensorUnavailable => "ThermalSensorUnavailable",
+            Self::NearCriticalLimit => "ThermalNearCriticalLimit",
+            Self::DidNotSettle => "ThermalDidNotSettle",
+            Self::BelowBand => "ThermalBelowBand",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Admission {
     /// Inside the band and steady: launch now.

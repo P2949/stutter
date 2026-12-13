@@ -31,6 +31,11 @@ pub trait AttemptHost {
     /// A host that can read its sensors starts no attempt until the machine is inside it and steady.
     fn set_thermal_band(&mut self, _band: Option<crate::autotune::research::thermal::ThermalBand>) {
     }
+    /// The code of a thermal wait that spent its whole bounded budget without settling: no attempt can start in this
+    /// study, and it is not charged one. `None` while the wait is still within its budget or there is no band.
+    fn thermal_terminal(&self) -> Option<&'static str> {
+        None
+    }
     /// The treatment of every attempt of the running study, in schedule order (`None` for a study
     /// whose attempts are the Proton arms). A factor is applied only to attempts treated `On`.
     fn set_treatments(&mut self, _treatments: Option<Vec<super::super::Treatment>>) {}

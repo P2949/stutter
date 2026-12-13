@@ -112,6 +112,18 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             Class::Health,
             "BlockedGpuStability",
         )?;
+        // The health verification may have taken seconds: every time-sensitive gate is read again, after it and
+        // immediately before the marker and the manager request, so a stale safe window never admits a launch.
+        LaunchFailure::require(
+            self.idle_is_fresh(),
+            Class::Environment,
+            "DesktopIdleExpired",
+        )?;
+        LaunchFailure::require(
+            self.disk_reserve_ok(),
+            Class::Resource,
+            "BlockedDiskReserve",
+        )?;
         LaunchFailure::require(
             self.gpu
                 .as_mut()

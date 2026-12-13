@@ -115,6 +115,8 @@ pub struct SteamAttemptHost<P: SteamPort> {
     /// current launch has been held back.
     thermal_gate: Option<super::thermal_admission::ThermalGate>,
     thermal_held_since: Option<std::time::Instant>,
+    /// Set once the wait spent its whole budget without settling: terminal for the study, never retried.
+    thermal_terminal: Option<&'static str>,
 }
 
 #[path = "steam_host_init.rs"]
@@ -172,6 +174,9 @@ impl<P: SteamPort> SteamAttemptHost<P> {
         let Some(gate) = self.thermal_gate.as_mut() else {
             return true;
         };
+        if self.thermal_terminal.is_some() {
+            return false;
+        }
         let held = self
             .thermal_held_since
             .get_or_insert_with(std::time::Instant::now)
@@ -186,10 +191,23 @@ impl<P: SteamPort> SteamAttemptHost<P> {
             gate.reset();
             return true;
         }
-        log::debug!(
-            "thermal_admission_not_yet admission={admission:?} held_s={}",
-            held.as_secs()
-        );
+        if let Admission::Defer(deferral) = admission {
+            log::warn!(
+                "thermal_admission_deferred reason={} held_s={}",
+                deferral.code(),
+                held.as_secs()
+            );
+            // A wait that spent its whole budget without settling is a finished answer for this study, not a reason
+            // to keep waiting until the campaign deadline.
+            if deferral == super::thermal_admission::Deferral::DidNotSettle {
+                self.thermal_terminal = Some(deferral.code());
+            }
+        } else {
+            log::debug!(
+                "thermal_admission_not_yet admission={admission:?} held_s={}",
+                held.as_secs()
+            );
+        }
         false
     }
 
@@ -214,6 +232,7 @@ impl<P: SteamPort> SteamAttemptHost<P> {
             capture_bound: false,
             thermal_gate: None,
             thermal_held_since: None,
+            thermal_terminal: None,
         }
     }
 }
@@ -266,8 +285,13 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
         self.current.is_none() && self.port.safe_window() && self.thermal_admits()
     }
 
+    fn thermal_terminal(&self) -> Option<&'static str> {
+        self.thermal_terminal
+    }
+
     fn set_thermal_band(&mut self, band: Option<super::thermal::ThermalBand>) {
         self.thermal_held_since = None;
+        self.thermal_terminal = None;
         self.thermal_gate = band.map(|band| {
             super::thermal_admission::ThermalGate::new(
                 Some(band),
