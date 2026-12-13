@@ -42,10 +42,43 @@ fn mean(values: &[f64]) -> Value {
     json!({ "mean": values.iter().sum::<f64>() / values.len() as f64, "runs": values.len() })
 }
 
+/// What the resident windows of one attempt show, folded as each window is read so no archive is held whole.
+#[derive(Default)]
+struct Tally {
+    observed: u64,
+    stutter_p99_ms: Vec<f64>,
+    thermal_degraded: u64,
+    cpu_power_limited: u64,
+    gpu_power_limited: u64,
+}
+
+fn add_window(tallies: &mut BTreeMap<u32, Tally>, window: &Value) {
+    let Some(attempt) = window["attempt"]
+        .as_u64()
+        .and_then(|attempt| u32::try_from(attempt).ok())
+    else {
+        return;
+    };
+    let guards = &window["guards"];
+    if guards.is_null() {
+        return;
+    }
+    let tally = tallies.entry(attempt).or_default();
+    tally.observed += 1;
+    if let Some(tail) = guards["frame_p99_ms"].as_f64()
+        && guards["frame_samples"].as_u64().is_some_and(|n| n > 0)
+    {
+        tally.stutter_p99_ms.push(tail);
+    }
+    tally.thermal_degraded += u64::from(guards["thermal_degraded"] == true);
+    tally.cpu_power_limited += u64::from(guards["cpu_power_limited"] == true);
+    tally.gpu_power_limited += u64::from(guards["gpu_power_limited"] == true);
+}
+
 fn summarize(
     records: &[AttemptRecord],
     evidence: &BTreeMap<u32, AttemptEvidenceV1>,
-    windows: &[Value],
+    windows: &BTreeMap<u32, Tally>,
 ) -> Option<Value> {
     let mut builds: BTreeMap<String, Build> = BTreeMap::new();
     for record in records {
@@ -73,23 +106,12 @@ fn summarize(
                 build.peak_gpu_mc = build.peak_gpu_mc.max(thermal.end.gpu_mc);
             }
         }
-        for window in windows
-            .iter()
-            .filter(|window| window["attempt"].as_u64() == Some(u64::from(index)))
-        {
-            let guards = &window["guards"];
-            if guards.is_null() {
-                continue;
-            }
-            build.observed_windows += 1;
-            if let Some(tail) = guards["frame_p99_ms"].as_f64()
-                && guards["frame_samples"].as_u64().is_some_and(|n| n > 0)
-            {
-                build.stutter_p99_ms.push(tail);
-            }
-            build.thermal_degraded += u64::from(guards["thermal_degraded"] == true);
-            build.cpu_power_limited += u64::from(guards["cpu_power_limited"] == true);
-            build.gpu_power_limited += u64::from(guards["gpu_power_limited"] == true);
+        if let Some(tally) = windows.get(&index) {
+            build.observed_windows += tally.observed;
+            build.stutter_p99_ms.extend(&tally.stutter_p99_ms);
+            build.thermal_degraded += tally.thermal_degraded;
+            build.cpu_power_limited += tally.cpu_power_limited;
+            build.gpu_power_limited += tally.gpu_power_limited;
         }
     }
     let out: Map<String, Value> = builds
@@ -131,10 +153,22 @@ pub(super) fn of(dir: &File, uid: u32) -> Option<Value> {
     .ok()?;
     let records = journal.verify().ok()?;
     let evidence = read_evidence(&File::from(open("evidence")?), uid).ok()?;
-    let windows = archive::read_array(dir, WINDOWS_FILE, uid)
-        .ok()
-        .and_then(|value| value.as_array().cloned())
-        .unwrap_or_default();
+    // Each window is folded and let go as it is read: the archive may be far larger than one decoded value.
+    let mut windows = BTreeMap::new();
+    if let Err(error) = archive::for_each_chunk(
+        dir,
+        WINDOWS_FILE,
+        uid,
+        archive::MAX_ARCHIVE_BYTES,
+        |_, window| {
+            add_window(&mut windows, &window);
+            Ok(())
+        },
+    ) {
+        // Absent or damaged: no window is claimed, never a partial fold.
+        log::debug!("secondary_metrics_windows_unreadable err={error:#}");
+        windows.clear();
+    }
     summarize(&records, &evidence, &windows)
 }
 

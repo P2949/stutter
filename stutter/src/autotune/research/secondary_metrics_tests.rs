@@ -42,16 +42,24 @@ fn long_like(index: u32) -> AttemptEvidenceV1 {
 fn figures_come_from_their_own_population_or_are_absent() {
     let records = [record(0, true), record(1, false)];
     let evidence = BTreeMap::from([(0, long_like(0))]);
-    let none = summarize(&records, &evidence, &[]).unwrap();
+    let none = summarize(&records, &evidence, &BTreeMap::new()).unwrap();
     assert_eq!(none["ge"]["attempts_sealed"], 2);
     assert_eq!(none["ge"]["attempts_failed"], 1);
     assert_eq!(none["ge"]["mean_fps"], Value::Null);
     assert_eq!(none["ge"]["thermal_degraded_windows"], Value::Null);
     let window = json!({ "attempt": 0, "guards": { "frame_p99_ms": 12.5, "frame_samples": 100,
                          "thermal_degraded": true, "cpu_power_limited": false, "gpu_power_limited": false } });
-    let seen = summarize(&records, &evidence, &[window]).unwrap();
+    let seen = summarize(&records, &evidence, &tallied(&[window])).unwrap();
     assert_eq!(seen["ge"]["stutter_p99_frame_ms"]["mean"], 12.5);
     assert_eq!(seen["ge"]["thermal_degraded_windows"], 1);
     assert_eq!(seen["ge"]["cpu_power_limited_windows"], 0);
-    assert_eq!(summarize(&[], &evidence, &[]), None);
+    assert_eq!(summarize(&[], &evidence, &BTreeMap::new()), None);
+}
+
+fn tallied(windows: &[Value]) -> BTreeMap<u32, Tally> {
+    let mut tallies = BTreeMap::new();
+    for window in windows {
+        add_window(&mut tallies, window);
+    }
+    tallies
 }
