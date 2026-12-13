@@ -183,6 +183,7 @@ fn a_result_carries_the_temperatures_at_launch_and_at_the_result() {
         for (index, (name, value)) in [("coretemp", cpu), ("amdgpu", gpu)].into_iter().enumerate() {
             let dir = hwmon.path().join(format!("hwmon{index}"));
             std::fs::create_dir_all(&dir).unwrap();
+            std::fs::create_dir_all(dir.join("device")).unwrap();
             std::fs::write(dir.join("name"), name).unwrap();
             std::fs::write(dir.join("temp1_input"), value).unwrap();
         }

@@ -61,8 +61,9 @@ pub fn read_limits(hwmon_root: &Path) -> ThermalReading {
 }
 
 /// A digest of the driver, the physical device and the channel a reading came from.
-fn sensor_identity(dir: &Path, name: &str, file: &str) -> u64 {
-    let device = std::fs::canonicalize(dir.join("device")).unwrap_or_default();
+fn sensor_identity(dir: &Path, name: &str, file: &str) -> Option<u64> {
+    // A sensor whose physical device cannot be resolved has no identity to freeze or compare.
+    let device = std::fs::canonicalize(dir.join("device")).ok()?;
     let channel = file.split('_').next().unwrap_or(file);
     let label = std::fs::read_to_string(dir.join(format!("{channel}_label"))).unwrap_or_default();
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -78,7 +79,7 @@ fn sensor_identity(dir: &Path, name: &str, file: &str) -> u64 {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
-    hash
+    Some(hash)
 }
 
 /// One class's reading: with more than one matching device the sensor is ambiguous, so the reading is unknown rather
@@ -98,6 +99,7 @@ fn read_file(hwmon_root: &Path, file: &str) -> ThermalReading {
         return reading;
     };
     let (mut cpu, mut gpu) = (Vec::new(), Vec::new());
+    let mut poisoned: Vec<String> = Vec::new();
     for entry in entries.flatten() {
         let dir = entry.path();
         let Ok(name) = std::fs::read_to_string(dir.join("name")) else {
@@ -109,14 +111,27 @@ fn read_file(hwmon_root: &Path, file: &str) -> ThermalReading {
             "amdgpu" => &mut gpu,
             _ => continue,
         };
-        // A device that exists but cannot be read still makes the class ambiguous only if it reads; an unreadable one
-        // contributes nothing.
-        if let Some(value) = temperature(&dir, file) {
-            target.push((value, sensor_identity(&dir, name, file)));
+        // A matching sensor that cannot be read, or whose device cannot be identified, makes its class unknown rather
+        // than silently leaving another matching sensor to stand for it. Only the live reading is strict: a missing
+        // critical-temperature file is the ordinary "no limit reported" case.
+        let strict = file == "temp1_input";
+        match (temperature(&dir, file), sensor_identity(&dir, name, file)) {
+            (Some(value), Some(id)) => target.push((value, id)),
+            _ if strict => poisoned.push(name.to_owned()),
+            _ => {}
         }
     }
     (reading.cpu_mc, reading.cpu_sensor) = pick(&mut cpu);
     (reading.gpu_mc, reading.gpu_sensor) = pick(&mut gpu);
+    if poisoned
+        .iter()
+        .any(|name| name == "coretemp" || name == "k10temp")
+    {
+        (reading.cpu_mc, reading.cpu_sensor) = (None, None);
+    }
+    if poisoned.iter().any(|name| name == "amdgpu") {
+        (reading.gpu_mc, reading.gpu_sensor) = (None, None);
+    }
     reading
 }
 

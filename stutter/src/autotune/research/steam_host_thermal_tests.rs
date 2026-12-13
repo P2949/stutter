@@ -9,6 +9,7 @@ fn no_attempt_starts_until_the_machine_is_inside_the_frozen_band_and_steady() {
         for (index, (name, value)) in [("coretemp", cpu), ("amdgpu", gpu)].into_iter().enumerate() {
             let dir = hwmon.path().join(format!("hwmon{index}"));
             std::fs::create_dir_all(&dir).unwrap();
+            std::fs::create_dir_all(dir.join("device")).unwrap();
             std::fs::write(dir.join("name"), name).unwrap();
             std::fs::write(dir.join("temp1_input"), value).unwrap();
         }
@@ -59,6 +60,7 @@ fn a_thermal_wait_that_never_settles_is_terminal_with_its_typed_reason() {
         for (index, (name, value)) in [("coretemp", cpu), ("amdgpu", gpu)].into_iter().enumerate() {
             let dir = hwmon.path().join(format!("hwmon{index}"));
             std::fs::create_dir_all(&dir).unwrap();
+            std::fs::create_dir_all(dir.join("device")).unwrap();
             std::fs::write(dir.join("name"), name).unwrap();
             std::fs::write(dir.join("temp1_input"), value).unwrap();
         }

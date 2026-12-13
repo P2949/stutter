@@ -19,6 +19,7 @@ fn context(start: (i32, i32), end: (i32, i32)) -> Option<ThermalContext> {
 fn hwmon(root: &Path, index: u32, name: &str, millidegrees: &str) {
     let dir = root.join(format!("hwmon{index}"));
     std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(dir.join("device")).unwrap();
     std::fs::write(dir.join("name"), format!("{name}\n")).unwrap();
     std::fs::write(dir.join("temp1_input"), format!("{millidegrees}\n")).unwrap();
 }
@@ -168,6 +169,7 @@ fn the_confirmation_tolerance_is_what_the_pilot_itself_showed() {
 fn named_hwmon(root: &std::path::Path, dir: &str, name: &str, temp: &str) {
     let path = root.join(dir);
     std::fs::create_dir_all(&path).unwrap();
+    std::fs::create_dir_all(path.join("device")).unwrap();
     std::fs::write(path.join("name"), name).unwrap();
     std::fs::write(path.join("temp1_input"), temp).unwrap();
 }
@@ -251,4 +253,31 @@ fn a_band_binds_the_pilots_sensors_and_rejects_a_different_sensor() {
     // Pilot starts from different sensors do not name one.
     let mixed = band([context(1, 2), context(5, 2)]).unwrap();
     assert_eq!((mixed.cpu_sensor, mixed.gpu_sensor), (None, None));
+}
+
+/// A45-10: a matching sensor whose device cannot be identified, or whose reading is unreadable, makes its class unknown
+/// instead of leaving another matching sensor to stand for it; a missing critical-temperature file is not that.
+#[test]
+fn an_unidentifiable_or_unreadable_matching_sensor_makes_its_class_unknown() {
+    let root = tempfile::tempdir().unwrap();
+    named_hwmon(root.path(), "hwmon1", "coretemp\n", "50000\n");
+    named_hwmon(root.path(), "hwmon5", "amdgpu\n", "45000\n");
+    assert_eq!(read(root.path()).gpu_mc, Some(45_000));
+    // The device link cannot be resolved: the sensor has no identity to compare.
+    std::fs::remove_dir(root.path().join("hwmon5/device")).unwrap();
+    let reading = read(root.path());
+    assert_eq!((reading.gpu_mc, reading.gpu_sensor), (None, None));
+    assert_eq!(
+        reading.cpu_mc,
+        Some(50_000),
+        "the other class is unaffected"
+    );
+    // A second amdgpu that reads fine does not stand in for the one that does not.
+    named_hwmon(root.path(), "hwmon6", "amdgpu\n", "47000\n");
+    assert_eq!(read(root.path()).gpu_mc, None);
+    // A sensor without a critical-temperature file is the ordinary no-limit case.
+    let other = tempfile::tempdir().unwrap();
+    named_hwmon(other.path(), "hwmon1", "coretemp\n", "50000\n");
+    assert_eq!(read_limits(other.path()).cpu_mc, None);
+    assert_eq!(read(other.path()).cpu_mc, Some(50_000));
 }
