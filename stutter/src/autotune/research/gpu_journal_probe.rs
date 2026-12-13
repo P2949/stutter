@@ -152,9 +152,45 @@ impl JournalGpuResetProbe {
     }
 }
 
+impl JournalGpuResetProbe {
+    /// The journal still holds kernel entries from before `since_unix`. A quiet search of a window the journal no
+    /// longer reaches back to (a vacuumed boot, a pruned range) is a gap in coverage, never proof of no events.
+    /// `since_unix == 0` asks about everything the journal holds, so there is no earlier boundary to demand.
+    fn covers(&self, since_unix: u64) -> anyhow::Result<()> {
+        if since_unix == 0 {
+            return Ok(());
+        }
+        let until = format!("@{since_unix}");
+        let earlier = self.run(&[
+            "-k",
+            "-b",
+            "all",
+            "--no-pager",
+            "-o",
+            "short-unix",
+            "--until",
+            &until,
+            "-n",
+            "1",
+        ])?;
+        anyhow::ensure!(
+            earlier.status.success()
+                && earlier
+                    .stdout
+                    .split(|byte| *byte == b'\n')
+                    .find(|line| !line.is_empty())
+                    .and_then(stamp_of)
+                    .is_some_and(|stamp| stamp <= since_unix.saturating_add(1)),
+            "the kernel journal does not reach back to the start of the window (coverage gap)"
+        );
+        Ok(())
+    }
+}
+
 impl GpuResetProbe for JournalGpuResetProbe {
     fn resets_since(&mut self, since_unix: u64) -> anyhow::Result<ResetScan> {
         self.qualify()?;
+        self.covers(since_unix)?;
         let since = format!("@{since_unix}");
         // `-k` alone means the current boot only; a reset in an earlier boot must stay visible.
         let found = self.run(&[

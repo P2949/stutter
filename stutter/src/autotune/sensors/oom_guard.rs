@@ -220,3 +220,34 @@ pub fn memory_guard_event(readings: &[SensorReading]) -> Option<String> {
         Some(format!("{key} = {count} in the interval"))
     })
 }
+
+/// The user's session slice for `uid` when the controller itself runs outside it (a system service that runs as the
+/// user): the session is what the guard protects, wherever the controller happens to live. `None` unless the slice
+/// exists and carries the memory counters.
+pub fn user_slice_dir(cgroup_root: &Path, uid: u32) -> Option<PathBuf> {
+    let dir = cgroup_root.join(format!("user.slice/user-{uid}.slice"));
+    read_events(&dir).map(|_| dir)
+}
+
+#[cfg(test)]
+mod user_slice_tests {
+    use super::*;
+
+    #[test]
+    fn a_system_service_running_as_the_user_still_guards_the_users_session_slice() {
+        let root = tempfile::tempdir().unwrap();
+        // No slice, or one without the counters: no guard path (the sensor stays unavailable and mutation blocked).
+        assert!(user_slice_dir(root.path(), 1000).is_none());
+        let slice = root.path().join("user.slice/user-1000.slice");
+        fs::create_dir_all(&slice).unwrap();
+        assert!(user_slice_dir(root.path(), 1000).is_none());
+        fs::write(
+            slice.join("memory.events"),
+            "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
+        )
+        .unwrap();
+        assert_eq!(user_slice_dir(root.path(), 1000), Some(slice));
+        // Another user's slice is never this user's guard.
+        assert!(user_slice_dir(root.path(), 1001).is_none());
+    }
+}

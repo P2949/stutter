@@ -35,7 +35,7 @@ pub use memory_domains::{DamonSensor, NumaSensor, ResctrlSensor};
 pub use network::NetworkSensor;
 pub use numa_faults::{NumaFaultSensor, NumaMapsSummary, parse_numa_maps};
 pub use numa_maps::{MIN_INTERVAL_NS as NUMA_MAPS_MIN_INTERVAL_NS, NumaMapsSensor};
-pub use oom_guard::{OomGuardSensor, memory_guard_event, session_cgroup_dir};
+pub use oom_guard::{OomGuardSensor, memory_guard_event, session_cgroup_dir, user_slice_dir};
 pub use pmu::{MIN_RUNNING_RATIO, PmuSensor, PmuTargets, reading_from_deltas};
 pub use psi::PsiSensor;
 pub use registry::{AdmissionDenied, ExpensiveBudget, SensorRegistry};

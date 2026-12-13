@@ -12,6 +12,7 @@ use crate::{
         ExpensiveBudget, NetworkSensor, NumaFaultSensor, NumaMapsSensor, NumaSensor,
         OomGuardSensor, PmuSensor, PmuTargets, PsiSensor, ResctrlMonitorSensor, ResctrlSensor,
         SchedExtSensor, SensorReading, SensorRegistry, Thresholds, session_cgroup_dir,
+        user_slice_dir,
     },
     perf_counters::CpuPerfConfig,
 };
@@ -84,7 +85,8 @@ impl SensorHub {
         ];
         let session = std::fs::read_to_string(proc_root.join("self/cgroup"))
             .ok()
-            .and_then(|text| session_cgroup_dir(cgroup_root, &text, crate::syscall::geteuid()));
+            .and_then(|text| session_cgroup_dir(cgroup_root, &text, crate::syscall::geteuid()))
+            .or_else(|| user_slice_dir(cgroup_root, crate::syscall::geteuid()));
         let oom_guard = match session {
             Some(dir) => OomGuardSensor::new(dir),
             None => OomGuardSensor::unavailable(

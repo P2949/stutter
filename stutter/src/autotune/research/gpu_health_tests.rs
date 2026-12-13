@@ -633,3 +633,31 @@ pub(super) fn make_earlier_boot(dir: &Path) {
     std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
+
+#[test]
+fn a_quiet_search_of_a_window_the_journal_does_not_reach_back_to_is_a_gap_not_a_clean_result() {
+    // The journal's oldest line is 1_700_000_000; a window that starts before it cannot be shown quiet.
+    let (_dir, path) = journal("exit 1");
+    let mut probe = JournalGpuResetProbe::new(path).unwrap();
+    let ask = |probe: &mut JournalGpuResetProbe, since: u64| {
+        let mut result = probe.resets_since(since);
+        for _ in 0..50 {
+            if !result
+                .as_ref()
+                .err()
+                .is_some_and(|error| format!("{error:#}").contains("Text file busy"))
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            result = probe.resets_since(since);
+        }
+        result
+    };
+    let gap = ask(&mut probe, 1_600_000_000).unwrap_err();
+    assert!(format!("{gap:#}").contains("coverage gap"), "{gap:#}");
+    // A window inside the journal's reach is searched, and a quiet search is then a real answer.
+    assert_eq!(ask(&mut probe, 1_700_000_500).unwrap().count, 0);
+    // Everything the journal holds (no earlier boundary) has no gap to demand.
+    assert_eq!(ask(&mut probe, 0).unwrap().count, 0);
+}
