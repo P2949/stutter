@@ -16,6 +16,8 @@ pub struct HealthReport {
     pub qualification: &'static str,
     /// `clear`, `active` (an unsealed attempt marker is on record) or `unreadable`.
     pub attempt_marker: &'static str,
+    /// Read-only platform evidence (preserved crash archives); informational, never a block.
+    pub platform: super::platform_evidence::PlatformEvidence,
 }
 
 #[derive(Debug, serde::Serialize)]

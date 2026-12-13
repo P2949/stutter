@@ -653,6 +653,7 @@ impl GpuGuard {
             qualification: self
                 .qualification_status()
                 .map_or("not-configured", |status| status.code()),
+            platform: super::platform_evidence::PlatformEvidence::observe(),
             attempt_marker: match marker::read_state(&self.state_dir) {
                 marker::State::Clear => "clear",
                 marker::State::Active { .. } => "active",
