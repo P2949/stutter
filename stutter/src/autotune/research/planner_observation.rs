@@ -162,13 +162,21 @@ pub fn described(studies: &std::fs::File, name: &str, uid: u32) -> Option<serde_
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .and_then(|record| super::feature_proof::mapped_difference(&record));
-    let planner = super::resident_observer::archive::read_array(
-        &dir,
-        super::resident_observer::WINDOWS_FILE,
-        uid,
-    )
-    .ok()
-    .and_then(|windows| planner_totals(windows.as_array()?));
+    let planner = {
+        let mut totals = PlannerTotals::new();
+        super::resident_observer::archive::for_each_chunk(
+            &dir,
+            super::resident_observer::WINDOWS_FILE,
+            uid,
+            super::resident_observer::archive::MAX_ARCHIVE_BYTES,
+            |_, window| {
+                totals.add(&window);
+                Ok(())
+            },
+        )
+        .ok()
+        .and_then(|_| totals.finish())
+    };
     let mut out = serde_json::Map::new();
     if let Some(mapped) = mapped {
         out.insert("mapped_difference".into(), mapped);
@@ -189,20 +197,58 @@ pub fn described(studies: &std::fs::File, name: &str, uid: u32) -> Option<serde_
 }
 
 /// The windows' planner counts summed. A window lacking one of them leaves the whole total unstated.
+/// The planner's counts summed over every window, folded one window at a time; any window that does not state a count
+/// makes the whole sum unstated.
+#[derive(Default)]
+struct PlannerTotals {
+    windows: usize,
+    sums: [Option<u64>; 4],
+}
+
+impl PlannerTotals {
+    const FIELDS: [&'static str; 4] = [
+        "evaluations",
+        "denied_evaluations",
+        "affinity_candidates",
+        "cgroup_candidates",
+    ];
+
+    fn new() -> Self {
+        Self {
+            windows: 0,
+            sums: [Some(0); 4],
+        }
+    }
+
+    fn add(&mut self, window: &serde_json::Value) {
+        self.windows += 1;
+        for (sum, field) in self.sums.iter_mut().zip(Self::FIELDS) {
+            *sum = sum
+                .zip(window[field].as_u64())
+                .map(|(sum, count)| sum.saturating_add(count));
+        }
+    }
+
+    fn finish(self) -> Option<serde_json::Value> {
+        (self.windows > 0).then_some(())?;
+        let [evaluations, denied, affinity, cgroup] = self.sums;
+        Some(serde_json::json!({
+            "windows": self.windows,
+            "evaluations": evaluations?,
+            "denied_evaluations": denied?,
+            "affinity_candidates": affinity?,
+            "cgroup_candidates": cgroup?,
+        }))
+    }
+}
+
+#[cfg(test)]
 fn planner_totals(windows: &[serde_json::Value]) -> Option<serde_json::Value> {
-    let total = |field: &str| {
-        windows.iter().try_fold(0u64, |sum, window| {
-            Some(sum.saturating_add(window[field].as_u64()?))
-        })
-    };
-    (!windows.is_empty()).then_some(())?;
-    Some(serde_json::json!({
-        "windows": windows.len(),
-        "evaluations": total("evaluations")?,
-        "denied_evaluations": total("denied_evaluations")?,
-        "affinity_candidates": total("affinity_candidates")?,
-        "cgroup_candidates": total("cgroup_candidates")?,
-    }))
+    let mut totals = PlannerTotals::new();
+    for window in windows {
+        totals.add(window);
+    }
+    totals.finish()
 }
 
 #[cfg(test)]

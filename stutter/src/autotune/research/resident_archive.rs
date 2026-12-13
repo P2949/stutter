@@ -207,11 +207,6 @@ pub fn read(dir: &File, manifest: &str, uid: u32) -> anyhow::Result<(Vec<Value>,
     Ok((rows, bytes))
 }
 
-/// The rows as one JSON array, for the replay readers.
-pub fn read_array(dir: &File, manifest: &str, uid: u32) -> anyhow::Result<Value> {
-    Ok(Value::Array(read(dir, manifest, uid)?.0))
-}
-
 /// The rows of the archive that `keep` accepts, as one JSON array, decoding one row at a time so rows nobody asked
 /// about are never held. For the replay readers that only ever look at a few attempts' rows.
 pub fn read_where(
