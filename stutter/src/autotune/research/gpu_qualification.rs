@@ -49,6 +49,10 @@ pub struct ConfigIdentity {
     pub sclk_offset_mhz: i64,
     /// Caller-supplied software identity (for example the graphics driver store path).
     pub software: BTreeMap<String, String>,
+    /// Material thermal-control settings: the fan curve and its limits, zero-RPM mode, acoustic limits and
+    /// the critical temperatures. Empty only in a receipt that predates the binding, which never qualifies.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub thermal: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,6 +108,12 @@ fn active_profile(text: &str) -> Option<String> {
 }
 
 fn hwmon_u64(device: &Path, name: &'static str) -> Result<u64, IdentityError> {
+    hwmon_text(device, name)?
+        .parse()
+        .map_err(|_| IdentityError::Malformed(name))
+}
+
+fn hwmon_text(device: &Path, name: &'static str) -> Result<String, IdentityError> {
     let hwmon = device.join("hwmon");
     let mut found = None;
     for entry in std::fs::read_dir(&hwmon)
@@ -117,10 +127,49 @@ fn hwmon_u64(device: &Path, name: &'static str) -> Result<u64, IdentityError> {
             found = Some(text);
         }
     }
-    found
-        .ok_or(IdentityError::Missing(name))?
-        .parse()
-        .map_err(|_| IdentityError::Malformed(name))
+    found.ok_or(IdentityError::Missing(name))
+}
+
+/// The setting part of an overdrive file: everything before its `OD_RANGE:` block (the range is a hardware
+/// constant, the setting is what a profile changes).
+fn od_setting(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .take_while(|line| *line != "OD_RANGE:")
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+const FAN_CONTROLS: [&str; 6] = [
+    "acoustic_limit_rpm_threshold",
+    "acoustic_target_rpm_threshold",
+    "fan_curve",
+    "fan_minimum_pwm",
+    "fan_target_temperature",
+    "fan_zero_rpm_enable",
+];
+const HWMON_THERMAL: [&str; 6] = [
+    "temp1_crit",
+    "temp1_emergency",
+    "temp2_crit",
+    "temp2_emergency",
+    "temp3_crit",
+    "temp3_emergency",
+];
+
+/// Every material thermal-control setting. An unreadable one is an error, never a default: a qualification
+/// that cannot name its fan curve and temperature limits does not describe a configuration.
+fn capture_thermal(device: &Path) -> Result<BTreeMap<String, String>, IdentityError> {
+    let mut thermal = BTreeMap::new();
+    for name in FAN_CONTROLS {
+        let text =
+            read(&device.join("gpu_od/fan_ctrl").join(name)).ok_or(IdentityError::Missing(name))?;
+        thermal.insert(name.to_owned(), od_setting(&text));
+    }
+    for name in HWMON_THERMAL {
+        thermal.insert(name.to_owned(), hwmon_text(device, name)?);
+    }
+    Ok(thermal)
 }
 
 /// Capture the stable identity of the GPU whose sysfs `device` directory is given. Every required
@@ -155,6 +204,7 @@ pub fn capture_identity(
         sclk_offset_mhz: od_value(&od, "OD_SCLK_OFFSET")
             .ok_or(IdentityError::Malformed("OD_SCLK_OFFSET"))?,
         software,
+        thermal: capture_thermal(device)?,
     })
 }
 
@@ -165,12 +215,25 @@ impl ConfigIdentity {
     }
 }
 
-/// The workloads the qualification covered. A change outside it is not covered.
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
+/// The workload a qualification covered, or the workload being admitted. Coverage is never read from the
+/// receipt's claim: the verifier derives the longest covered attempt from the raw run windows, and a claim
+/// that exceeds it is forged.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope {
     pub game_app_id: u32,
     pub game_build: String,
     pub proton_sources: Vec<String>,
+    /// The longest single attempt, in seconds. On a receipt: what the producer claims. On a request: the
+    /// attempt length being admitted (zero is never admitted).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub max_attempt_seconds: u32,
+    /// Whether a long-session (soak) workload is requested. No receipt covers one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub long_session: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,6 +298,8 @@ pub enum Status {
     SchemaMismatch,
     Forged,
     ClaimedFailure,
+    /// Authentic and sealed, but it claims more than its own raw evidence shows.
+    Overclaimed,
     Stale,
     CurrentConfigUnreadable(String),
     ConfigDrift,
@@ -255,6 +320,7 @@ impl Status {
             Self::SchemaMismatch => "GpuQualificationSchemaMismatch",
             Self::Forged => "GpuQualificationForged",
             Self::ClaimedFailure => "GpuQualificationFailed",
+            Self::Overclaimed => "GpuQualificationOverclaimed",
             Self::Stale => "GpuQualificationStale",
             Self::CurrentConfigUnreadable(_) => "GpuConfigUnreadable",
             Self::ConfigDrift => "GpuConfigDrift",
@@ -264,32 +330,140 @@ impl Status {
     }
 }
 
-fn evidence_matches(dir: &Path, run: &RunRecord) -> bool {
-    let name = Path::new(&run.evidence_file);
-    if name.components().count() != 1 || run.evidence_file.contains('/') {
-        return false;
-    }
-    let path = dir.join(name);
-    let Ok(meta) = std::fs::symlink_metadata(&path) else {
-        return false;
-    };
-    if !meta.is_file() || meta.len() > MAX_EVIDENCE_BYTES {
-        return false;
-    }
-    std::fs::read(&path)
-        .map(|bytes| stutter_core::hash::sha256_hex(&bytes) == run.evidence_sha256)
-        .unwrap_or(false)
+/// The typed raw evidence of one launch: the game's own benchmark summary. Only fields the verifier
+/// reasons about are named; the rest is ignored.
+#[derive(Deserialize)]
+struct SummaryFile {
+    #[serde(rename = "RootType")]
+    root_type: String,
+    #[serde(rename = "Data")]
+    data: SummaryData,
 }
 
-/// Recompute every criterion from the receipt and its raw evidence. `current` is the configuration read
-/// from the device now; `envelope_now` is the workload being admitted (None: only the configuration is
-/// being asked about).
+#[derive(Deserialize)]
+struct SummaryData {
+    #[serde(rename = "gameVersion")]
+    game_version: String,
+    #[serde(rename = "gpuName")]
+    gpu_name: String,
+    #[serde(rename = "renderWidth")]
+    width: u32,
+    #[serde(rename = "renderHeight")]
+    height: u32,
+    #[serde(rename = "averageFps")]
+    average_fps: f64,
+    #[serde(rename = "minFps")]
+    min_fps: f64,
+    #[serde(rename = "maxFps")]
+    max_fps: f64,
+    time: f64,
+    #[serde(rename = "frameNumber")]
+    frames: u64,
+}
+
+/// What the raw evidence itself establishes, independent of every receipt claim.
+#[derive(Debug, PartialEq)]
+pub struct Reconstruction {
+    pub launches: usize,
+    /// Seconds of benchmarked GPU-heavy rendering, summed from the evidence's own measured durations.
+    pub sustained_seconds: u64,
+    /// The longest single attempt window among the runs, in seconds.
+    pub longest_attempt_seconds: u64,
+}
+
+fn read_evidence(dir: &Path, run: &RunRecord) -> Result<Vec<u8>, &'static str> {
+    let name = Path::new(&run.evidence_file);
+    if name.components().count() != 1 || run.evidence_file.contains('/') {
+        return Err("raw evidence name is not a plain file name");
+    }
+    let path = dir.join(name);
+    let meta = std::fs::symlink_metadata(&path).map_err(|_| "raw evidence missing")?;
+    if !meta.is_file() || meta.len() > MAX_EVIDENCE_BYTES {
+        return Err("raw evidence is not a bounded regular file");
+    }
+    let bytes = std::fs::read(&path).map_err(|_| "raw evidence unreadable")?;
+    if stutter_core::hash::sha256_hex(&bytes) != run.evidence_sha256 {
+        return Err("raw evidence changed");
+    }
+    Ok(bytes)
+}
+
+/// Re-derive the facts the qualification rests on from the typed raw evidence and the run windows. The
+/// hashes only prove the files are the ones the receipt names; every number used here comes from the files.
+pub fn reconstruct(receipt: &Receipt, evidence_dir: &Path) -> Result<Reconstruction, &'static str> {
+    let mut windows: Vec<(u64, u64)> = Vec::new();
+    let mut sustained = 0_u64;
+    let mut longest = 0_u64;
+    let mut gpu: Option<String> = None;
+    let mut game: Option<String> = None;
+    for run in &receipt.runs {
+        let summary: SummaryFile = serde_json::from_slice(&read_evidence(evidence_dir, run)?)
+            .map_err(|_| "raw evidence is not a typed benchmark summary")?;
+        let data = summary.data;
+        if summary.root_type != "worldBenchmarkSummary" {
+            return Err("raw evidence is not a world benchmark summary");
+        }
+        let finite = [data.average_fps, data.min_fps, data.max_fps, data.time]
+            .iter()
+            .all(|value| value.is_finite() && *value > 0.0);
+        if !finite
+            || data.frames == 0
+            || data.width == 0
+            || data.height == 0
+            || data.min_fps > data.average_fps + 1e-6
+            || data.max_fps + 1e-6 < data.average_fps
+        {
+            return Err("a benchmark summary is internally inconsistent");
+        }
+        // Frames over measured time must agree with the reported average, or the numbers do not belong together.
+        let derived = data.frames as f64 / data.time;
+        if (derived - data.average_fps).abs() > data.average_fps * 0.05 {
+            return Err("a benchmark summary's frame count, time and average disagree");
+        }
+        if !data.gpu_name.contains("AMD")
+            || gpu.get_or_insert_with(|| data.gpu_name.clone()) != &data.gpu_name
+        {
+            return Err("benchmark summaries name different or non-AMD GPUs");
+        }
+        if game.get_or_insert_with(|| data.game_version.clone()) != &data.game_version {
+            return Err("benchmark summaries name different game versions");
+        }
+        if run.ended_unix <= run.started_unix || run.boot_id.is_empty() {
+            return Err("a launch window or boot is invalid");
+        }
+        let window = run.ended_unix - run.started_unix;
+        if data.time > window as f64 + 1.0 {
+            return Err("a benchmark ran longer than the launch window that contains it");
+        }
+        sustained = sustained.saturating_add(data.time.floor() as u64);
+        longest = longest.max(window);
+        windows.push((run.started_unix, run.ended_unix));
+    }
+    windows.sort_unstable();
+    if windows.windows(2).any(|pair| pair[1].0 < pair[0].1) {
+        return Err("launch windows overlap");
+    }
+    Ok(Reconstruction {
+        launches: receipt.runs.len(),
+        sustained_seconds: sustained,
+        longest_attempt_seconds: longest,
+    })
+}
+
+/// Journal replay: the number of GPU fault events the kernel journal holds from `from_unix` on, or `Err`
+/// when the journal cannot be read. The verifier never believes the receipt's own count.
+pub type Replay<'a> = &'a mut dyn FnMut(u64) -> Result<u32, ()>;
+
+/// Recompute every criterion from the receipt, its typed raw evidence and the journal. `current` is the
+/// configuration read from the device now; `envelope_now` is the workload being admitted (`None`: only the
+/// configuration is being asked about, which can never authorize a launch).
 pub fn verify(
     bytes: Option<&[u8]>,
     current: &Result<ConfigIdentity, IdentityError>,
     now_unix: u64,
     evidence_dir: &Path,
     envelope_now: Option<&Envelope>,
+    replay: Replay<'_>,
 ) -> Status {
     let Some(bytes) = bytes else {
         return Status::Missing;
@@ -311,22 +485,17 @@ pub fn verify(
     if now_unix < receipt.created_unix || now_unix - receipt.created_unix > FRESHNESS_SECONDS {
         return Status::Stale;
     }
+    if receipt.config.thermal.is_empty() {
+        return Status::InsufficientEvidence(
+            "thermal controls were not bound to the qualification",
+        );
+    }
     let current = match current {
         Ok(identity) => identity,
         Err(error) => return Status::CurrentConfigUnreadable(error.to_string()),
     };
     if current.fingerprint() != receipt.config_fingerprint {
         return Status::ConfigDrift;
-    }
-    if let Some(wanted) = envelope_now
-        && (wanted.game_app_id != receipt.envelope.game_app_id
-            || wanted.game_build != receipt.envelope.game_build
-            || !wanted
-                .proton_sources
-                .iter()
-                .all(|source| receipt.envelope.proton_sources.contains(source)))
-    {
-        return Status::OutsideEnvelope;
     }
     // Criteria are recomputed here, never read from the claim.
     let mut ids = std::collections::BTreeSet::new();
@@ -337,36 +506,51 @@ pub fn verify(
         return Status::InsufficientEvidence("too few launches");
     }
     if receipt.runs.iter().any(|run| {
-        !run.clean
-            || run.ended_unix <= run.started_unix
-            || run.started_unix < receipt.journal.from_unix
-            || run.ended_unix > receipt.journal.to_unix
+        run.started_unix < receipt.journal.from_unix || run.ended_unix > receipt.journal.to_unix
     }) {
-        return Status::InsufficientEvidence("a launch is unclean or outside the journal coverage");
+        return Status::InsufficientEvidence("a launch is outside the journal coverage");
     }
-    let strata: std::collections::BTreeSet<&str> = receipt
-        .runs
-        .iter()
-        .map(|run| run.stratum.as_str())
-        .collect();
-    if strata.is_empty() || strata.contains("") {
+    if receipt.runs.iter().any(|run| run.stratum.is_empty()) {
         return Status::InsufficientEvidence("a launch has no workload stratum");
     }
-    if receipt.sustained_seconds < MIN_SUSTAINED_SECONDS {
-        return Status::InsufficientEvidence("sustained exposure too short");
+    if receipt.runs.iter().any(|run| !run.clean) {
+        return Status::InsufficientEvidence("a launch is recorded unclean");
     }
-    if !receipt.journal.readable || receipt.journal.fatal_events != 0 {
-        return Status::InsufficientEvidence("journal unreadable or a fatal event recorded");
+    let facts = match reconstruct(&receipt, evidence_dir) {
+        Ok(facts) => facts,
+        Err(why) => return Status::InsufficientEvidence(why),
+    };
+    if facts.sustained_seconds < MIN_SUSTAINED_SECONDS {
+        return Status::InsufficientEvidence("measured sustained exposure too short");
+    }
+    if receipt.sustained_seconds > facts.sustained_seconds
+        || u64::from(receipt.envelope.max_attempt_seconds) > facts.longest_attempt_seconds
+    {
+        // The producer claimed more than its own evidence shows.
+        return Status::Overclaimed;
     }
     if !receipt.restore_proven {
         return Status::InsufficientEvidence("restoration not proven");
     }
-    if !receipt
-        .runs
-        .iter()
-        .all(|run| evidence_matches(evidence_dir, run))
+    // The journal is asked again, over the whole qualification window and everything since it.
+    match replay(receipt.journal.from_unix) {
+        Ok(0) => {}
+        Ok(_) => return Status::InsufficientEvidence("the journal holds a GPU fault event"),
+        Err(()) => return Status::InsufficientEvidence("the journal could not be replayed"),
+    }
+    if let Some(wanted) = envelope_now
+        && (wanted.game_app_id != receipt.envelope.game_app_id
+            || wanted.game_build != receipt.envelope.game_build
+            || wanted.long_session
+            || wanted.max_attempt_seconds == 0
+            || u64::from(wanted.max_attempt_seconds) > facts.longest_attempt_seconds
+            || wanted.proton_sources.is_empty()
+            || !wanted
+                .proton_sources
+                .iter()
+                .all(|source| receipt.envelope.proton_sources.contains(source)))
     {
-        return Status::InsufficientEvidence("raw evidence missing or changed");
+        return Status::OutsideEnvelope;
     }
     Status::Qualified
 }
@@ -402,19 +586,24 @@ pub fn sole_amd_bdf() -> Option<String> {
     Some(device.file_name()?.to_string_lossy().into_owned())
 }
 
-/// The production gate: receipt and evidence live beside the incident records in `state_dir`.
-pub fn production_gate(state_dir: &Path) -> Gate {
+/// The software identity read now (never cached: a driver swapped under a running process is a change).
+pub fn software_identity() -> BTreeMap<String, String> {
     let mut software = BTreeMap::new();
     if let Ok(path) = std::fs::canonicalize("/run/opengl-driver") {
         software.insert("graphics_driver".to_owned(), path.display().to_string());
     }
+    software
+}
+
+/// The production gate: receipt and evidence live beside the incident records in `state_dir`.
+pub fn production_gate(state_dir: &Path) -> Gate {
     Gate {
         receipt_path: state_dir.join(RECEIPT_FILE),
         evidence_dir: state_dir.join("gpu-qualification-evidence"),
         // An unreadable or ambiguous device resolves to a path that cannot be read, so it never qualifies.
         device: sole_amd_device(Path::new("/sys/class/drm"))
             .unwrap_or_else(|| PathBuf::from("/nonexistent/gpu-device")),
-        software,
+        software: None,
     }
 }
 
@@ -423,18 +612,20 @@ pub struct Gate {
     pub receipt_path: PathBuf,
     pub evidence_dir: PathBuf,
     pub device: PathBuf,
-    pub software: BTreeMap<String, String>,
+    /// A fixed software identity (tests); `None` reads it from the running system every time.
+    pub software: Option<BTreeMap<String, String>>,
 }
 
 impl Gate {
     /// The configuration read from the device now.
     pub fn current_identity(&self) -> Result<ConfigIdentity, IdentityError> {
         let release = read(Path::new("/proc/sys/kernel/osrelease")).unwrap_or_default();
-        capture_identity(&self.device, &release, self.software.clone())
+        let software = self.software.clone().unwrap_or_else(software_identity);
+        capture_identity(&self.device, &release, software)
     }
 
-    /// The current status. Any read failure is a refusal.
-    pub fn status(&self, now_unix: u64, envelope: Option<&Envelope>) -> Status {
+    /// The current status. Any read failure is a refusal. `replay` re-reads the kernel journal.
+    pub fn status(&self, now_unix: u64, envelope: Option<&Envelope>, replay: Replay<'_>) -> Status {
         let bytes = match std::fs::metadata(&self.receipt_path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(_) => return Status::Unreadable,
@@ -446,18 +637,17 @@ impl Gate {
                 Err(_) => return Status::Unreadable,
             },
         };
-        let release = read(Path::new("/proc/sys/kernel/osrelease")).unwrap_or_default();
-        let current = capture_identity(&self.device, &release, self.software.clone());
         verify(
             bytes.as_deref(),
-            &current,
+            &self.current_identity(),
             now_unix,
             &self.evidence_dir,
             envelope,
+            replay,
         )
     }
 }
 
 #[cfg(test)]
 #[path = "gpu_qualification_tests.rs"]
-mod tests;
+pub(crate) mod tests;

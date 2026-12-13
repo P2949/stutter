@@ -3,7 +3,7 @@ use std::os::unix::fs::PermissionsExt;
 use super::*;
 
 fn marker(id: &str) -> Marker {
-    Marker::new(id.to_owned(), "boot-a".to_owned(), 1_000, Some("fp".into()))
+    Marker::new(id.to_owned(), boot(), 1_000, Some("fp".into()))
 }
 
 #[test]
@@ -47,16 +47,16 @@ fn only_a_same_boot_pre_dispatch_marker_is_released_on_evidence() {
     // Another boot: a clean boot alone never clears it.
     assert!(!cancel_before_dispatch(dir.path(), "a1", "boot-b").unwrap());
     // Another attempt's id.
-    assert!(!cancel_before_dispatch(dir.path(), "zz", "boot-a").unwrap());
+    assert!(!cancel_before_dispatch(dir.path(), "zz", &boot()).unwrap());
     assert!(matches!(read_state(dir.path()), State::Active { .. }));
     // Dispatched work is ambiguous.
     set_phase(dir.path(), "a1", Phase::Dispatched).unwrap();
-    assert!(!cancel_before_dispatch(dir.path(), "a1", "boot-a").unwrap());
+    assert!(!cancel_before_dispatch(dir.path(), "a1", &boot()).unwrap());
     assert!(matches!(read_state(dir.path()), State::Active { .. }));
     // Positive evidence: same boot, never dispatched.
     let other = tempfile::tempdir().unwrap();
     publish(other.path(), &marker("b1")).unwrap();
-    assert!(cancel_before_dispatch(other.path(), "b1", "boot-a").unwrap());
+    assert!(cancel_before_dispatch(other.path(), "b1", &boot()).unwrap());
     assert_eq!(read_state(other.path()), State::Clear);
 }
 
@@ -80,4 +80,124 @@ fn damaged_foreign_or_oversized_markers_are_never_clear() {
     std::fs::write(&target, serde_json::to_vec(&marker("a1")).unwrap()).unwrap();
     std::os::unix::fs::symlink(&target, &path).unwrap();
     assert_eq!(read_state(dir.path()), State::Unreadable);
+}
+
+fn boot() -> String {
+    current_boot_id().expect("a boot id")
+}
+
+fn earlier_boot_marker(id: &str) -> Marker {
+    Marker::new(id.to_owned(), "an-earlier-boot".into(), 900, None)
+}
+
+#[test]
+fn attempt_ids_do_not_collide_and_are_safe_file_names() {
+    let ids: std::collections::BTreeSet<String> =
+        (0..64).map(|_| new_attempt_id(1_000).unwrap()).collect();
+    assert_eq!(ids.len(), 64, "same second, same pid, still distinct");
+    assert!(ids.iter().all(|id| safe_id(id)));
+}
+
+#[test]
+fn the_phase_only_moves_forward_once_and_only_in_the_boot_that_wrote_it() {
+    let dir = tempfile::tempdir().unwrap();
+    publish(dir.path(), &marker("a1")).unwrap();
+    assert!(set_phase(dir.path(), "a1", Phase::PreDispatch).is_err());
+    set_phase(dir.path(), "a1", Phase::Dispatched).unwrap();
+    assert!(set_phase(dir.path(), "a1", Phase::Dispatched).is_err());
+    assert!(set_phase(dir.path(), "a1", Phase::PreDispatch).is_err());
+    // A marker of another boot is never advanced or sealed by this one.
+    let other = tempfile::tempdir().unwrap();
+    publish(other.path(), &earlier_boot_marker("b1")).unwrap();
+    assert!(set_phase(other.path(), "b1", Phase::Dispatched).is_err());
+}
+
+#[test]
+fn only_a_dispatched_attempt_of_this_boot_is_sealed() {
+    let dir = tempfile::tempdir().unwrap();
+    publish(dir.path(), &marker("a1")).unwrap();
+    assert!(seal(dir.path(), "a1").is_err(), "never dispatched");
+    set_phase(dir.path(), "a1", Phase::Dispatched).unwrap();
+    seal(dir.path(), "a1").unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let mut dispatched = earlier_boot_marker("b1");
+    dispatched.phase = Phase::Dispatched;
+    publish(other.path(), &dispatched).unwrap();
+    assert!(seal(other.path(), "b1").is_err(), "another boot");
+}
+
+#[test]
+fn a_historical_marker_is_never_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    publish(dir.path(), &marker("a1")).unwrap();
+    set_phase(dir.path(), "a1", Phase::Dispatched).unwrap();
+    seal(dir.path(), "a1").unwrap();
+    let sealed = dir.path().join("gpu-attempt-sealed-a1.json");
+    let original = std::fs::read(&sealed).unwrap();
+    // The same id attempted again must fail rather than overwrite the history.
+    publish(dir.path(), &marker("a1")).unwrap();
+    set_phase(dir.path(), "a1", Phase::Dispatched).unwrap();
+    assert!(seal(dir.path(), "a1").is_err());
+    assert_eq!(std::fs::read(&sealed).unwrap(), original);
+    assert!(matches!(read_state(dir.path()), State::Active { .. }));
+    // Same for a cancellation and a reviewed retirement.
+    let cancelled = tempfile::tempdir().unwrap();
+    std::fs::write(
+        cancelled.path().join("gpu-attempt-cancelled-c1.json"),
+        b"history",
+    )
+    .unwrap();
+    publish(cancelled.path(), &marker("c1")).unwrap();
+    assert!(cancel_before_dispatch(cancelled.path(), "c1", &boot()).is_err());
+    assert_eq!(
+        std::fs::read(cancelled.path().join("gpu-attempt-cancelled-c1.json")).unwrap(),
+        b"history"
+    );
+}
+
+#[test]
+fn a_reviewed_marker_is_retired_preserved_and_only_when_settled() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut old = earlier_boot_marker("old1");
+    old.phase = Phase::Dispatched;
+    publish(dir.path(), &old).unwrap();
+    let State::Active { hash16, .. } = read_state(dir.path()) else {
+        panic!("active");
+    };
+    let before = std::fs::read(dir.path().join(ACTIVE_FILE)).unwrap();
+    // Not the marker that was reviewed.
+    assert_eq!(
+        retire_reviewed(dir.path(), "0000000000000000", &boot(), false).unwrap(),
+        Retirement::NotTheReviewedMarker
+    );
+    assert!(matches!(read_state(dir.path()), State::Active { .. }));
+    // Settled by the boot change: retired, byte for byte preserved.
+    assert_eq!(
+        retire_reviewed(dir.path(), &hash16, &boot(), false).unwrap(),
+        Retirement::Retired
+    );
+    assert_eq!(read_state(dir.path()), State::Clear);
+    let kept = dir
+        .path()
+        .join(format!("gpu-attempt-reviewed-old1-{hash16}.json"));
+    assert_eq!(std::fs::read(kept).unwrap(), before);
+    assert_eq!(
+        retire_reviewed(dir.path(), &hash16, &boot(), false).unwrap(),
+        Retirement::NoMarker
+    );
+    // A reviewed attempt of the running boot is not settled by review alone.
+    let same = tempfile::tempdir().unwrap();
+    publish(same.path(), &marker("s1")).unwrap();
+    let State::Active { hash16, .. } = read_state(same.path()) else {
+        panic!("active");
+    };
+    assert_eq!(
+        retire_reviewed(same.path(), &hash16, &boot(), false).unwrap(),
+        Retirement::NotSettled
+    );
+    assert!(matches!(read_state(same.path()), State::Active { .. }));
+    assert_eq!(
+        retire_reviewed(same.path(), &hash16, &boot(), true).unwrap(),
+        Retirement::Retired
+    );
 }

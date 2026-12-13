@@ -332,10 +332,25 @@ impl GpuGuard {
     }
 
     /// The qualification status now, or `None` when no gate is configured.
-    pub fn qualification_status(&self) -> Option<super::gpu_qualification::Status> {
-        self.qualification
-            .as_ref()
-            .map(|gate| gate.status(unix_now(), None))
+    pub fn qualification_status(&mut self) -> Option<super::gpu_qualification::Status> {
+        self.qualification_for(None)
+    }
+
+    /// The qualification status for `envelope` (`None`: the configuration alone, which authorizes
+    /// nothing). The kernel journal is replayed over the whole qualification window each time.
+    fn qualification_for(
+        &mut self,
+        envelope: Option<&super::gpu_qualification::Envelope>,
+    ) -> Option<super::gpu_qualification::Status> {
+        let gate = self.qualification.as_ref()?;
+        let probe = &mut self.probe;
+        let mut replay = |from_unix: u64| {
+            probe
+                .resets_since(from_unix)
+                .map(|scan| scan.count)
+                .map_err(|_| ())
+        };
+        Some(gate.status(unix_now(), envelope, &mut replay))
     }
 
     /// Whether the GPU configuration differs from the one read when the attempt began. Only the stable
@@ -351,15 +366,19 @@ impl GpuGuard {
         }
     }
 
-    fn qualified(&self) -> bool {
-        self.qualification
-            .as_ref()
-            .is_none_or(|gate| gate.status(unix_now(), None).is_qualified())
+    fn qualified(&mut self, envelope: Option<&super::gpu_qualification::Envelope>) -> bool {
+        self.qualification_for(envelope)
+            .is_none_or(|status| status.is_qualified())
     }
 
     /// A launch request was just recorded: watch for resets from now on and publish the durable
     /// attempt-active marker. Returns `false` when the marker could not be made durable (or another
     /// unresolved attempt exists); the caller must then not launch.
+    ///
+    /// An earlier interrupted attempt that the owner reviewed (an acknowledgement line bound to exactly
+    /// that marker) is retired first, its record preserved, but only when its settlement is verified (it
+    /// belongs to an earlier boot). A reviewed attempt of this boot, an unreviewed one, or an unreadable
+    /// marker blocks.
     pub fn begin_attempt(&mut self) -> bool {
         let now = unix_now();
         self.attempt_started_unix = Some(now);
@@ -375,7 +394,12 @@ impl GpuGuard {
         let Some(boot_id) = marker::current_boot_id() else {
             return false;
         };
-        let attempt_id = format!("{now}-{}", std::process::id());
+        if !self.retire_reviewed_attempt(&boot_id) {
+            return false;
+        }
+        let Some(attempt_id) = marker::new_attempt_id(now) else {
+            return false;
+        };
         let record = marker::Marker::new(
             attempt_id.clone(),
             boot_id,
@@ -388,6 +412,24 @@ impl GpuGuard {
         }
         self.attempt_id = Some(attempt_id);
         true
+    }
+
+    /// Retire the reviewed interrupted attempt, if any. `false` when a marker remains that must block.
+    fn retire_reviewed_attempt(&self, running_boot: &str) -> bool {
+        let marker::State::Active { hash16, .. } = marker::read_state(&self.state_dir) else {
+            return matches!(marker::read_state(&self.state_dir), marker::State::Clear);
+        };
+        let reviewed = self
+            .acknowledgements()
+            .iter()
+            .any(|(id, hash)| id == marker::ACK_STEM && *hash == hash16);
+        if !reviewed {
+            return false;
+        }
+        matches!(
+            marker::retire_reviewed(&self.state_dir, &hash16, running_boot, false),
+            Ok(marker::Retirement::Retired)
+        )
     }
 
     /// The external launch is about to be requested: from here the outcome is unknown until sealed.
@@ -406,28 +448,29 @@ impl GpuGuard {
     }
 
     /// Settlement was proven: seal the marker only if the health check over the attempt is clean.
-    /// A fault, an unknown journal or a latched error leaves it unsealed (unresolved).
-    pub fn seal_attempt(&mut self) -> bool {
-        if self.reset_seen || self.latched {
-            return false;
-        }
+    /// A fault, an unknown journal or a latched error leaves it unsealed (unresolved), and says so.
+    pub fn seal_attempt(&mut self) -> Seal {
         let (Some(id), Some(started)) = (self.attempt_id.clone(), self.attempt_started_unix) else {
-            return false;
+            return Seal::NoAttempt;
         };
+        if self.reset_seen || self.latched {
+            return Seal::Unresolved;
+        }
         match self.probe.resets_since(started.saturating_sub(2)) {
             Ok(scan) if scan.count == 0 && !self.configuration_drifted() => {
-                let sealed = marker::seal(&self.state_dir, &id).is_ok();
-                if sealed {
+                if marker::seal(&self.state_dir, &id).is_ok() {
                     self.attempt_id = None;
+                    Seal::Sealed
+                } else {
+                    Seal::Unresolved
                 }
-                sealed
             }
-            _ => false,
+            _ => Seal::Unresolved,
         }
     }
 
-    /// An active marker that nobody has reviewed withholds every launch (a boot change, a
-    /// controller death or a host lockup never clears it on its own).
+    /// An active marker withholds every launch until its owner review is on record and its settlement is
+    /// verified (a boot change, a controller death or a host lockup never clears it on its own).
     fn marker_blocks(&self) -> bool {
         match marker::read_state(&self.state_dir) {
             marker::State::Clear => false,
@@ -438,10 +481,14 @@ impl GpuGuard {
             {
                 false
             }
-            marker::State::Active { hash16, .. } => !self
-                .acknowledgements()
-                .iter()
-                .any(|(id, hash)| id == marker::ACK_STEM && *hash == hash16),
+            // Reviewed alone is not settled: only a marker of an earlier boot is retirable.
+            marker::State::Active { marker, hash16 } => {
+                let reviewed = self
+                    .acknowledgements()
+                    .iter()
+                    .any(|(id, hash)| id == marker::ACK_STEM && *hash == hash16);
+                !reviewed || marker::current_boot_id().as_deref() == Some(marker.boot_id.as_str())
+            }
         }
     }
 
@@ -451,23 +498,27 @@ impl GpuGuard {
         if self.blocked() {
             return false;
         }
-        if !self.qualified() {
-            return false;
-        }
         if let Some((at, quiet)) = self.admission
             && at.elapsed() < ADMISSION_CACHE
         {
             return quiet;
         }
-        self.admit_now()
+        // Readiness only: the configuration may be qualified, but no workload is named, so this can never
+        // authorize a launch. `admit_now` with the workload's envelope is the only admission.
+        self.admit(None)
     }
 
-    /// The same decision without the cache: used at the last moment before a launch is sent.
-    pub fn admit_now(&mut self) -> bool {
+    /// The decision for the workload `wanted`, without the cache: used at the last moment before a launch is
+    /// sent. A qualification that does not cover this workload never admits it.
+    pub fn admit_now(&mut self, wanted: &super::gpu_qualification::Envelope) -> bool {
+        self.admit(Some(wanted))
+    }
+
+    fn admit(&mut self, envelope: Option<&super::gpu_qualification::Envelope>) -> bool {
         if self.blocked() {
             return false;
         }
-        if !self.qualified() {
+        if !self.qualified(envelope) {
             self.admission = Some((Instant::now(), false));
             return false;
         }
@@ -529,6 +580,17 @@ impl GpuGuard {
         }
         self.reset_seen
     }
+}
+
+/// The outcome of sealing an attempt's marker after settlement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seal {
+    /// The health check over the attempt was clean and the marker is sealed.
+    Sealed,
+    /// No attempt of this guard is active; nothing to seal.
+    NoAttempt,
+    /// The attempt's health could not be settled clean: the marker stays and the attempt is unresolved.
+    Unresolved,
 }
 
 /// What a standalone health inspection found.

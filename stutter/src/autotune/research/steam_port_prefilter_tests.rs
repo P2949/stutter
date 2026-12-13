@@ -454,3 +454,85 @@ fn a_port_without_a_gpu_guard_fails_closed_when_the_guard_is_required() {
     assert!(port.health_blocked(), "no guard means health is not proven");
     assert!(!port.safe_window(), "no guard means no admission");
 }
+
+struct ProvenSettled;
+
+impl SettlementWitness for ProvenSettled {
+    fn settled(
+        &mut self,
+        _: &std::fs::File,
+        _: &crate::autotune::research::dispatch_context::DispatchContextV1,
+    ) -> anyhow::Result<bool> {
+        Ok(true)
+    }
+}
+
+/// A port whose attempt began, was dispatched, and whose process tree the witness will prove settled.
+fn settling_port(
+    answer: anyhow::Result<ResetScan>,
+) -> (
+    ProductionSteamPort<QuietProbe>,
+    Answer,
+    tempfile::TempDir,
+    tempfile::TempDir,
+) {
+    let (mut port, shared, state) = gpu_port(answer);
+    let (tmp, _, context, _) = dispatch_port("aaaaaaaaaaaaaaaa", None);
+    port.dispatch = Some((std::fs::File::open(tmp.path()).unwrap(), context));
+    port.unsettled = true;
+    port.witness = Some(Box::new(ProvenSettled));
+    let guard = port.gpu.as_mut().unwrap();
+    assert!(guard.begin_attempt() && guard.mark_dispatched());
+    (port, shared, state, tmp)
+}
+
+#[test]
+fn a_clean_health_settlement_lets_the_stop_succeed_and_seals_the_marker() {
+    let (mut port, _answer, state, _tmp) = settling_port(scan(0));
+    port.stop().unwrap();
+    assert!(!port.health_unresolved);
+    assert!(!state.path().join("gpu-attempt-active.json").exists());
+}
+
+#[test]
+fn an_unresolved_health_settlement_is_reported_not_swallowed() {
+    let (mut port, answer, state, _tmp) = settling_port(scan(0));
+    // Processes settle, but the journal cannot be read when the attempt is judged.
+    *answer.lock().unwrap() = Err(anyhow::anyhow!("journal unreadable"));
+    let error = port.stop().unwrap_err().to_string();
+    assert!(
+        error.contains("GPU health settlement is unresolved"),
+        "{error}"
+    );
+    assert!(port.health_unresolved);
+    assert!(
+        state.path().join("gpu-attempt-active.json").exists(),
+        "the marker stays: nothing is claimed settled"
+    );
+    // The non-blocking stop path says the same.
+    let (mut port, answer, _state, _tmp) = settling_port(scan(0));
+    *answer.lock().unwrap() = scan(1);
+    assert!(matches!(
+        port.stop_step(),
+        crate::autotune::research::steam_host::StopStep::Unsettled
+    ));
+}
+
+#[test]
+fn the_launch_envelope_is_built_from_the_frozen_dispatch_context() {
+    let (_tmp, _port, mut context, _) = dispatch_port("aaaaaaaaaaaaaaaa", None);
+    context.spec.tool_dir = "/compat/proton-em-11".into();
+    context.intent.long_attempt_seconds = None;
+    context.intent.max_attempt_seconds = 600;
+    let envelope = super::launch::gpu_envelope(&context);
+    assert_eq!(envelope.game_app_id, context.intent.app_id);
+    assert_eq!(envelope.game_build, context.intent.build_id.to_string());
+    assert_eq!(envelope.proton_sources, vec!["proton-em-11".to_owned()]);
+    assert_eq!(
+        (envelope.max_attempt_seconds, envelope.long_session),
+        (600, false)
+    );
+    context.intent.long_attempt_seconds = Some(3600);
+    let long = super::launch::gpu_envelope(&context);
+    assert_eq!((long.max_attempt_seconds, long.long_session), (3600, true));
+}
