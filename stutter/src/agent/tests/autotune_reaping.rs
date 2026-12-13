@@ -264,3 +264,40 @@ async fn claim_and_stop(state: Arc<AgentState>) {
         .await
         .into_response();
 }
+
+/// A45-13: a request dropped while its reap waits (here on the daemon-state lock) cannot strand the slot: the settlement
+/// runs on a task of its own and still records itself and releases the generation.
+#[tokio::test]
+async fn a_reap_whose_request_is_dropped_still_settles_and_releases_the_slot() {
+    let state = Arc::new(test_agent_state("127.0.0.1:0".parse().unwrap(), None));
+    *state.active_autotune.lock().await = Some(completed_autotune_handle("suggest"));
+    wait_for_finished_autotune(&state).await;
+
+    let held = state.daemon_state.lock().await;
+    let request = tokio::spawn({
+        let state = Arc::clone(&state);
+        async move { reap_finished_autotune(&state).await }
+    });
+    // The claim has been taken (the slot is occupied with no join) and the settlement is waiting on the lock.
+    for _ in 0..200 {
+        let claimed = state
+            .active_autotune
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|handle| handle.join.is_none());
+        if claimed {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    request.abort();
+    drop(held);
+    for _ in 0..200 {
+        if state.active_autotune.lock().await.is_none() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("the slot stayed occupied after the request was dropped");
+}

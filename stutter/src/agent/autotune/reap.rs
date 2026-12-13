@@ -55,11 +55,25 @@ pub(crate) async fn release_generation(state: &AgentState, generation: u64) {
     }
 }
 
-pub(crate) async fn reap_finished_autotune(state: &AgentState) -> AutotuneReapStatus {
+pub(crate) async fn reap_finished_autotune(state: &Arc<AgentState>) -> AutotuneReapStatus {
     let (generation, mode, join, _stop) = match claim_settlement(state, true).await {
         Ok(claim) => claim,
         Err(status) => return status,
     };
+    // The claim leaves the slot occupied until the settlement is recorded, so the settlement runs on a task of its own: a
+    // request that is dropped while it waits (a disconnect or a timeout) cannot strand the slot with nobody left to release it.
+    let owned = Arc::clone(state);
+    tokio::spawn(async move { settle_finished(&owned, generation, mode, join).await })
+        .await
+        .unwrap_or(AutotuneReapStatus::Failed)
+}
+
+async fn settle_finished(
+    state: &AgentState,
+    generation: u64,
+    mode: String,
+    join: ControllerJoin,
+) -> AutotuneReapStatus {
     let mode = daemon_mode_from_agent_mode(&mode);
     let status = match join.await {
         Ok(Ok(exit)) => {
