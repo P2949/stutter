@@ -112,9 +112,9 @@ pub fn export_bundle(root: &Path, raw: &Path, out: &Path) -> anyhow::Result<()> 
     let kind = EvidenceKind::parse(string_field(&environment, "evidence_kind")?)?;
     let redactor = local_redactor(root, &raw, &environment);
     let partial = staging_dir(out)?;
-    fs::create_dir(partial.join("logs"))?;
-    fs::create_dir(partial.join("artifacts"))?;
     let built = (|| -> anyhow::Result<()> {
+        fs::create_dir(partial.join("logs"))?;
+        fs::create_dir(partial.join("artifacts"))?;
         // 1. Sanitize and stage every regular text file.
         let (mut logs, mut artifacts) = (0_usize, 0_usize);
         for relative in list_files(&raw)? {
@@ -222,7 +222,7 @@ pub fn export_bundle(root: &Path, raw: &Path, out: &Path) -> anyhow::Result<()> 
                 continue;
             }
             manifest.push_str(&super::manifest_line(
-                &sha256_hex(&fs::read(partial.join(&relative))?),
+                &sha256_hex(&read_bounded(&partial.join(&relative), MAX_FILE_BYTES)?),
                 &relative,
             ));
         }
@@ -234,7 +234,13 @@ pub fn export_bundle(root: &Path, raw: &Path, out: &Path) -> anyhow::Result<()> 
         let _ = fs::remove_dir_all(&partial);
         return Err(error.context("evidence export refused; nothing was published"));
     }
-    fs::rename(&partial, out)?;
+    // Published without replacing: a destination that appeared while staging (even an empty directory) is never
+    // overwritten, and the finished staging is removed rather than left behind.
+    if let Err(error) = publish_no_replace(&partial, out) {
+        let _ = fs::remove_dir_all(&partial);
+        return Err(error)
+            .with_context(|| format!("cannot publish {} without replacing it", out.display()));
+    }
     println!("evidence_exported={}", out.display());
     Ok(())
 }
@@ -255,4 +261,29 @@ fn readme(receipt: &Value) -> String {
         commit = receipt["source"]["commit"].as_str().unwrap_or("?"),
         binary = receipt["binary"]["sha256"].as_str().unwrap_or("?"),
     )
+}
+
+/// Rename `from` to `to` only if `to` does not exist (`renameat2` with `RENAME_NOREPLACE`).
+pub(super) fn publish_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let cstr = |path: &Path| {
+        CString::new(path.as_os_str().as_bytes())
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))
+    };
+    let (from, to) = (cstr(from)?, cstr(to)?);
+    // SAFETY: both pointers are valid NUL-terminated strings for the duration of the call.
+    let rc = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
 }

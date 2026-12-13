@@ -344,3 +344,22 @@ fn an_oversized_or_non_regular_input_is_refused_before_it_is_read() {
     );
     assert!(!out.join("bundle").exists());
 }
+
+/// A45-14: publication never replaces a destination that appeared while staging, even an empty directory.
+#[test]
+fn publication_does_not_replace_a_destination_that_appeared_meanwhile() {
+    let root = std::env::temp_dir().join(format!("bundle-publish-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("staged")).unwrap();
+    fs::write(root.join("staged/x"), "new").unwrap();
+    fs::create_dir(root.join("out")).unwrap();
+    assert!(super::export::publish_no_replace(&root.join("staged"), &root.join("out")).is_err());
+    assert!(
+        root.join("staged/x").exists(),
+        "the staging is untouched by a refused publish"
+    );
+    fs::remove_dir(root.join("out")).unwrap();
+    super::export::publish_no_replace(&root.join("staged"), &root.join("out")).unwrap();
+    assert_eq!(fs::read_to_string(root.join("out/x")).unwrap(), "new");
+    let _ = fs::remove_dir_all(&root);
+}
