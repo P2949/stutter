@@ -112,6 +112,16 @@ impl ThermalGate {
         {
             return Admission::Defer(Deferral::NearCriticalLimit);
         }
+        // A band that names its sensors is only satisfied by readings from those sensors.
+        if self.band.is_some_and(|band| {
+            band.cpu_sensor
+                .is_some_and(|id| reading.cpu_sensor != Some(id))
+                || band
+                    .gpu_sensor
+                    .is_some_and(|id| reading.gpu_sensor != Some(id))
+        }) {
+            return Admission::Defer(Deferral::SensorUnavailable);
+        }
         // A reading from another sensor than the last one is not the same series: start steadiness over.
         if self.samples.last().is_some_and(|last| {
             last.cpu_sensor != reading.cpu_sensor || last.gpu_sensor != reading.gpu_sensor

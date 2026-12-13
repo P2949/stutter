@@ -79,8 +79,12 @@ impl FrozenConfirmationRule {
             } else {
                 String::new()
             };
+            let sensors = match (band.cpu_sensor, band.gpu_sensor) {
+                (None, None) => String::new(),
+                (cpu, gpu) => format!(":sensors:{cpu:?}:{gpu:?}"),
+            };
             format!(
-                ":thermal:{}:{}:{}:{}{tolerance}",
+                ":thermal:{}:{}:{}:{}{tolerance}{sensors}",
                 band.cpu_low_mc, band.cpu_high_mc, band.gpu_low_mc, band.gpu_high_mc
             )
         });
@@ -367,6 +371,8 @@ mod tests {
             gpu_low_mc: 40_000,
             gpu_high_mc: 41_000,
             tolerance_mc: 4_000,
+            cpu_sensor: None,
+            gpu_sensor: None,
         }
     }
 
@@ -383,6 +389,8 @@ mod tests {
         let mut looser = rule.clone();
         looser.thermal_band = Some(super::super::thermal::ThermalBand {
             tolerance_mc: 10_000,
+            cpu_sensor: None,
+            gpu_sensor: None,
             ..band()
         });
         assert!(
@@ -404,6 +412,8 @@ mod tests {
         let absurd = super::super::thermal::ThermalBand {
             gpu_high_mc: 900_000,
             tolerance_mc: 10_000,
+            cpu_sensor: None,
+            gpu_sensor: None,
             ..band()
         };
         assert!(!rule_with(absurd).is_consistent());
@@ -413,6 +423,8 @@ mod tests {
     fn a_band_frozen_before_the_tolerance_was_bound_stays_legacy() {
         let legacy = super::super::thermal::ThermalBand {
             tolerance_mc: super::super::thermal::MAX_START_SPREAD_MC,
+            cpu_sensor: None,
+            gpu_sensor: None,
             ..band()
         };
         let mut rule = rule_with(legacy);

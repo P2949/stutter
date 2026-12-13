@@ -199,6 +199,12 @@ pub struct ThermalBand {
     /// a floor and the hard ceiling, never a guessed constant. A band frozen before this field existed keeps the ceiling.
     #[serde(default = "default_tolerance_mc")]
     pub tolerance_mc: i32,
+    /// The CPU and GPU sensors (device, channel) the pilot's starts were read from, so a confirmation read from a different
+    /// sensor with a similar temperature is not read as the same experiment. Absent from a band frozen before they were bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_sensor: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_sensor: Option<u64>,
 }
 
 fn default_tolerance_mc() -> i32 {
@@ -211,6 +217,7 @@ const MIN_START_TOLERANCE_MC: i32 = 2_000;
 /// The band of a pilot's attempts; `None` unless every one recorded both start temperatures.
 pub fn band(contexts: impl IntoIterator<Item = Option<ThermalContext>>) -> Option<ThermalBand> {
     let mut found: Option<ThermalBand> = None;
+    let mut first = true;
     for context in contexts {
         let start = context?.start;
         let (cpu, gpu) = (start.cpu_mc?, start.gpu_mc?);
@@ -220,7 +227,15 @@ pub fn band(contexts: impl IntoIterator<Item = Option<ThermalContext>>) -> Optio
             gpu_low_mc: gpu,
             gpu_high_mc: gpu,
             tolerance_mc: MAX_START_SPREAD_MC,
+            cpu_sensor: start.cpu_sensor,
+            gpu_sensor: start.gpu_sensor,
         });
+        // The band names a sensor only when every pilot start was read from the same, identified one.
+        if !first && (band.cpu_sensor != start.cpu_sensor || band.gpu_sensor != start.gpu_sensor) {
+            band.cpu_sensor = None;
+            band.gpu_sensor = None;
+        }
+        first = false;
         band.cpu_low_mc = band.cpu_low_mc.min(cpu);
         band.cpu_high_mc = band.cpu_high_mc.max(cpu);
         band.gpu_low_mc = band.gpu_low_mc.min(gpu);
@@ -276,7 +291,16 @@ impl ThermalBand {
             })
         };
         context.is_some_and(|context| {
-            inside(context.start.cpu_mc, self.cpu_low_mc, self.cpu_high_mc)
+            // A band that names its sensors admits only readings from those sensors; a band frozen before they were bound
+            // (legacy) cannot say, and keeps its temperature-only meaning.
+            let sensors = self
+                .cpu_sensor
+                .is_none_or(|id| context.start.cpu_sensor == Some(id))
+                && self
+                    .gpu_sensor
+                    .is_none_or(|id| context.start.gpu_sensor == Some(id));
+            sensors
+                && inside(context.start.cpu_mc, self.cpu_low_mc, self.cpu_high_mc)
                 && inside(context.start.gpu_mc, self.gpu_low_mc, self.gpu_high_mc)
         })
     }

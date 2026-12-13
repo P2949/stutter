@@ -17,6 +17,8 @@ fn band() -> ThermalBand {
         gpu_low_mc: 45_000,
         gpu_high_mc: 46_000,
         tolerance_mc: 4_000,
+        cpu_sensor: None,
+        gpu_sensor: None,
     }
 }
 
@@ -141,4 +143,45 @@ fn a_changed_sensor_restarts_steadiness() {
     assert_eq!(gate.observe(first, NO_LIMITS, at(5)), Admission::Wait);
     // A third reading from another sensor is the first of a new series, not the steady third of the old one.
     assert_eq!(gate.observe(other, NO_LIMITS, at(10)), Admission::Wait);
+}
+
+/// A45-10: a band frozen on identified sensors is satisfied only by readings from those sensors, however close the
+/// temperatures are; a band without identities (frozen before they were bound) keeps its temperature-only meaning.
+#[test]
+fn a_band_that_names_its_sensors_defers_a_reading_from_another_sensor() {
+    let budget = StabilizationBudget::new(Duration::from_secs(600), 3, 1_000).unwrap();
+    let bound = ThermalBand {
+        cpu_sensor: Some(11),
+        gpu_sensor: Some(22),
+        ..band()
+    };
+    let from = |cpu_id, gpu_id| ThermalReading {
+        cpu_sensor: Some(cpu_id),
+        gpu_sensor: Some(gpu_id),
+        ..reading(51_000, 45_500)
+    };
+    let mut gate = ThermalGate::new(Some(bound), budget);
+    assert_eq!(
+        gate.observe(from(11, 99), NO_LIMITS, at(0)),
+        Admission::Defer(Deferral::SensorUnavailable)
+    );
+    assert_eq!(
+        gate.observe(from(99, 22), NO_LIMITS, at(1)),
+        Admission::Defer(Deferral::SensorUnavailable)
+    );
+    assert_eq!(
+        gate.observe(from(11, 22), NO_LIMITS, at(2)),
+        Admission::Wait
+    );
+    // An unidentified reading cannot satisfy an identified band.
+    assert_eq!(
+        gate.observe(reading(51_000, 45_500), NO_LIMITS, at(3)),
+        Admission::Defer(Deferral::SensorUnavailable)
+    );
+    // The legacy band is unchanged.
+    let mut legacy = ThermalGate::new(Some(band()), budget);
+    assert_eq!(
+        legacy.observe(from(7, 8), NO_LIMITS, at(0)),
+        Admission::Wait
+    );
 }

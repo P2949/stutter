@@ -219,3 +219,36 @@ fn readings_from_different_sensors_are_drift_even_with_equal_values() {
     assert_eq!(state(&[context(1), context(1)]), ThermalState::Consistent);
     assert_eq!(state(&[context(1), context(2)]), ThermalState::Drifted);
 }
+
+/// A45-10: the pilot's band names its sensors only when every start was read from the same identified ones, and a
+/// confirmation read from a different sensor is not inside it.
+#[test]
+fn a_band_binds_the_pilots_sensors_and_rejects_a_different_sensor() {
+    let context = |cpu_id: u64, gpu_id: u64| {
+        let start = ThermalReading {
+            cpu_mc: Some(51_000),
+            gpu_mc: Some(45_500),
+            cpu_sensor: Some(cpu_id),
+            gpu_sensor: Some(gpu_id),
+        };
+        Some(ThermalContext {
+            start,
+            end: start,
+            limit: ThermalReading::default(),
+        })
+    };
+    let same = band([context(1, 2), context(1, 2)]).unwrap();
+    assert_eq!((same.cpu_sensor, same.gpu_sensor), (Some(1), Some(2)));
+    assert!(same.admits(context(1, 2)));
+    assert!(
+        !same.admits(context(1, 3)),
+        "another GPU sensor at the same temperature"
+    );
+    assert!(
+        !same.admits(context(9, 2)),
+        "another CPU sensor at the same temperature"
+    );
+    // Pilot starts from different sensors do not name one.
+    let mixed = band([context(1, 2), context(5, 2)]).unwrap();
+    assert_eq!((mixed.cpu_sensor, mixed.gpu_sensor), (None, None));
+}

@@ -19,6 +19,8 @@ fn no_attempt_starts_until_the_machine_is_inside_the_frozen_band_and_steady() {
         gpu_low_mc: 45_000,
         gpu_high_mc: 46_000,
         tolerance_mc: 4_000,
+        cpu_sensor: None,
+        gpu_sensor: None,
     };
     let mut host = host(vec![]);
     host.hwmon_root = hwmon.path().to_path_buf();
@@ -67,6 +69,8 @@ fn a_thermal_wait_that_never_settles_is_terminal_with_its_typed_reason() {
         gpu_low_mc: 45_000,
         gpu_high_mc: 46_000,
         tolerance_mc: 4_000,
+        cpu_sensor: None,
+        gpu_sensor: None,
     };
     let mut host = host(vec![]);
     host.hwmon_root = hwmon.path().to_path_buf();
