@@ -103,11 +103,16 @@ impl Archived {
                 && entry["start_ticks"].as_u64() == Some(process.start_ticks)
         };
         let find = |name: &str| -> Result<Value, &'static str> {
-            archive::read_array(study, name, uid)
-                .map_err(|_| UNOBSERVED)?
-                .as_array()
-                .and_then(|entries| entries.iter().find(|entry| of_attempt(entry)).cloned())
-                .ok_or(UNOBSERVED)
+            // The first entry that is this attempt's, kept alone; the archive is walked one entry at a time.
+            let mut found: Option<Value> = None;
+            archive::for_each_chunk(study, name, uid, archive::MAX_ARCHIVE_BYTES, |_, entry| {
+                if found.is_none() && of_attempt(&entry) {
+                    found = Some(entry);
+                }
+                Ok(())
+            })
+            .map_err(|_| UNOBSERVED)?;
+            found.ok_or(UNOBSERVED)
         };
         let window = find(WINDOWS_FILE)?;
         let events = find(guard_events::FILE)?;
