@@ -516,3 +516,26 @@ fn a_placement_is_restored_when_every_remaining_task_is_at_an_original_value() {
     ));
     assert!(!evidence::placement_restored(&original, &[]));
 }
+
+/// A placement counts as changed only when some task carries a value the original did not; a task that exited (a shorter
+/// list) or a vanished process (empty) is not a physical change.
+#[test]
+fn a_placement_is_changed_only_by_a_value_the_original_did_not_have() {
+    let list = |items: &[&str]| {
+        items
+            .iter()
+            .map(|item| (*item).to_owned())
+            .collect::<Vec<_>>()
+    };
+    let original = list(&["2", "2", "2", "2"]);
+    assert!(!evidence::placement_changed(&original, &original));
+    assert!(!evidence::placement_changed(
+        &original,
+        &list(&["2", "2", "2"])
+    ));
+    assert!(!evidence::placement_changed(&original, &[]));
+    assert!(evidence::placement_changed(
+        &original,
+        &list(&["2", "0-3", "2", "2"])
+    ));
+}

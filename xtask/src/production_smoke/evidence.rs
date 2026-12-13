@@ -195,6 +195,12 @@ pub(super) fn placement_restored(original: &[String], after: &[String]) -> bool 
         })
 }
 
+/// Whether a read-back placement differs from the original in a way a physical change explains: some task now carries a value
+/// the original did not. A task that merely exited (a shorter list) or a process that is gone (empty) is not a change.
+pub(super) fn placement_changed(original: &[String], after: &[String]) -> bool {
+    !after.is_empty() && !placement_restored(original, after)
+}
+
 /// The fixture's placement from `/proc`; an incomplete read is recorded and reads as empty.
 pub(super) fn allowed_lists(pid: u32) -> Vec<String> {
     allowed_lists_at(Path::new("/proc"), pid).unwrap_or_else(|| {

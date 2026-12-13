@@ -15,7 +15,10 @@ use std::{
 
 use anyhow::{Context, bail, ensure};
 use clap::Args;
-use evidence::{Cursor, Outcome, allowed_lists, fold_outcome, new_records, placement_restored};
+use evidence::{
+    Cursor, Outcome, allowed_lists, fold_outcome, new_records, placement_changed,
+    placement_restored,
+};
 use serde_json::{Value, json};
 use session::{Expected, Fixture, SESSION_SECONDS, Session, spawn_fixture};
 use units::{exec_start_path, run_text, status_field, unit_checks, unit_properties};
@@ -296,7 +299,10 @@ fn run_inner(root: &Path, args: &SmokeArgs) -> anyhow::Result<()> {
                 .cloned(),
         );
         fold_outcome(&mut outcome, &records, pid, ticks);
-        if outcome.applied && outcome.resolution.is_none() && allowed_lists(pid) != original {
+        if outcome.applied
+            && outcome.resolution.is_none()
+            && placement_changed(&original, &allowed_lists(pid))
+        {
             changed_while_applied = true;
         }
         std::thread::sleep(Duration::from_millis(500));
@@ -321,7 +327,7 @@ fn run_inner(root: &Path, args: &SmokeArgs) -> anyhow::Result<()> {
     if outcome.resolution.as_deref() == Some("candidate_reverted") {
         checks.push(Check::new(
             "a_revert_restored_the_original_placement",
-            allowed_lists(pid) == original,
+            placement_restored(&original, &allowed_lists(pid)),
             format!("{:?} against {:?}", allowed_lists(pid), original),
         ));
     }

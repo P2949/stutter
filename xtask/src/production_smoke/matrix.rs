@@ -18,7 +18,7 @@ use serde_json::Value;
 
 use super::{
     Check, Cursor, Outcome, allowed_lists, fold_outcome, is_active, is_inactive, ledger,
-    new_records, placement_restored, run_text, spawn_fixture, wait_for,
+    new_records, placement_changed, placement_restored, run_text, spawn_fixture, wait_for,
 };
 
 /// An idle always-on controller may use at most this share of one core, averaged over the window.
@@ -331,11 +331,11 @@ fn spawn_until_applied(
         "the controller never applied a mutation to the fixture"
     );
     // The kernel's own view of the placement, not the controller's report of what it did.
-    let mut physically_changed = allowed_lists(pid) != original;
+    let mut physically_changed = placement_changed(&original, &allowed_lists(pid));
     let readback = Instant::now() + Duration::from_secs(10);
     while !physically_changed && Instant::now() < readback {
         std::thread::sleep(Duration::from_millis(250));
-        physically_changed = allowed_lists(pid) != original;
+        physically_changed = placement_changed(&original, &allowed_lists(pid));
     }
     Ok(Applied {
         fixture,
