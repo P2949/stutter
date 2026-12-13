@@ -66,3 +66,22 @@ fn an_authorized_tool_outside_the_measured_source_is_admitted_by_the_configurati
         Status::Qualified
     );
 }
+
+/// A45-04: one raw capture cannot stand behind several runs, however the receipt labels them; distinct captures that
+/// happen to measure alike are real data and still qualify.
+#[test]
+fn one_raw_capture_claimed_by_two_runs_is_not_two_runs() {
+    let fx = fixture();
+    let mut sealed = receipt(&fx);
+    assert_eq!(
+        verify_with(&fx, &sealed, Some(&envelope()), quiet),
+        Status::Qualified
+    );
+    sealed.runs[1].evidence_file = sealed.runs[0].evidence_file.clone();
+    sealed.runs[1].evidence_sha256 = sealed.runs[0].evidence_sha256.clone();
+    let sealed = sealed.seal();
+    assert_ne!(
+        verify_with(&fx, &sealed, Some(&envelope()), quiet),
+        Status::Qualified
+    );
+}

@@ -402,7 +402,15 @@ pub fn reconstruct(receipt: &Receipt, evidence_dir: &Path) -> Result<Reconstruct
     let mut continuous = 0_u64;
     let mut gpu: Option<String> = None;
     let mut game: Option<String> = None;
+    // One raw file is one capture: the same file (or the same run id) cannot stand behind several runs with their own
+    // windows. Equal measured values in distinct files are real data and are not refused.
+    let mut seen: std::collections::BTreeSet<(&str, &str)> = std::collections::BTreeSet::new();
     for run in &receipt.runs {
+        if !seen.insert(("file", run.evidence_file.as_str()))
+            || !seen.insert(("id", run.id.as_str()))
+        {
+            return Err("a raw capture or run identity is claimed by more than one run");
+        }
         let summary: SummaryFile = serde_json::from_slice(&read_evidence(evidence_dir, run)?)
             .map_err(|_| "raw evidence is not a typed benchmark summary")?;
         let data = summary.data;
