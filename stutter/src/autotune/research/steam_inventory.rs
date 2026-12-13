@@ -280,14 +280,18 @@ pub fn inspect_cyberpunk_installation(
             && exe_before.len() <= MAX_GAME_EXECUTABLE,
         "untrusted game executable"
     );
+    // An unchanged file (same stamp including its change time) keeps the digest taken when it was validated and read.
+    let cached_exe = super::digest_cache::lookup("game-exe", &exe_before);
     let mut exe_bytes = Vec::new();
-    (&executable)
-        .take(MAX_GAME_EXECUTABLE + 1)
-        .read_to_end(&mut exe_bytes)?;
+    if cached_exe.is_none() {
+        (&executable)
+            .take(MAX_GAME_EXECUTABLE + 1)
+            .read_to_end(&mut exe_bytes)?;
+    }
     let exe_after = executable.metadata()?;
     anyhow::ensure!(
-        exe_bytes.len() as u64 == exe_before.len()
-            && exe_bytes.starts_with(b"MZ")
+        (cached_exe.is_some()
+            || (exe_bytes.len() as u64 == exe_before.len() && exe_bytes.starts_with(b"MZ")))
             && exe_before.dev() == exe_after.dev()
             && exe_before.ino() == exe_after.ino()
             && exe_before.len() == exe_after.len()
@@ -322,7 +326,15 @@ pub fn inspect_cyberpunk_installation(
             && exe_current.mtime_nsec() == exe_before.mtime_nsec(),
         "Steam source changed during inventory"
     );
-    installation.game_executable_sha256 = Some(stutter_core::hash::sha256_hex(&exe_bytes));
+    let exe_digest = match cached_exe {
+        Some(digest) => digest,
+        None => {
+            let digest = stutter_core::hash::sha256_hex(&exe_bytes);
+            super::digest_cache::store("game-exe", &exe_before, &digest);
+            digest
+        }
+    };
+    installation.game_executable_sha256 = Some(exe_digest);
     installation.launcher_executable_sha256 = launcher.map(|value| value.sha256);
     Ok(installation)
 }
@@ -355,15 +367,17 @@ fn inspect_optional_launcher(
             && before.len() <= MAX_GAME_EXECUTABLE,
         "untrusted Cyberpunk launcher"
     );
+    let cached = super::digest_cache::lookup("launcher-exe", &before);
     let mut bytes = Vec::new();
-    (&file)
-        .take(MAX_GAME_EXECUTABLE + 1)
-        .read_to_end(&mut bytes)?;
+    if cached.is_none() {
+        (&file)
+            .take(MAX_GAME_EXECUTABLE + 1)
+            .read_to_end(&mut bytes)?;
+    }
     let after = file.metadata()?;
     let current = crate::syscall::openat_nofollow(dir.as_fd(), "REDprelauncher.exe")?.metadata()?;
     anyhow::ensure!(
-        bytes.len() as u64 == before.len()
-            && bytes.starts_with(b"MZ")
+        (cached.is_some() || (bytes.len() as u64 == before.len() && bytes.starts_with(b"MZ")))
             && [after, current]
                 .iter()
                 .all(|value| value.dev() == before.dev()
@@ -373,8 +387,16 @@ fn inspect_optional_launcher(
                     && value.mtime_nsec() == before.mtime_nsec()),
         "Cyberpunk launcher changed or lacks an MZ signature"
     );
+    let sha256 = match cached {
+        Some(digest) => digest,
+        None => {
+            let digest = stutter_core::hash::sha256_hex(&bytes);
+            super::digest_cache::store("launcher-exe", &before, &digest);
+            digest
+        }
+    };
     Ok(Some(LauncherFingerprint {
-        sha256: stutter_core::hash::sha256_hex(&bytes),
+        sha256,
         device: before.dev(),
         inode: before.ino(),
         size: before.len(),

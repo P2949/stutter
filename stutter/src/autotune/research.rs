@@ -101,6 +101,7 @@ pub(crate) mod features;
 pub use features::ResearchFactor;
 pub(crate) mod atomic_recovery;
 pub(crate) mod diagnosis_affinity;
+mod digest_cache;
 pub(crate) mod final_bundle;
 pub(crate) mod frame_stats;
 pub(crate) mod functional_probe;
