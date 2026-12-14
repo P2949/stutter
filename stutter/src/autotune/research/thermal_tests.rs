@@ -281,3 +281,24 @@ fn an_unidentifiable_or_unreadable_matching_sensor_makes_its_class_unknown() {
     assert_eq!(read_limits(other.path()).cpu_mc, None);
     assert_eq!(read(other.path()).cpu_mc, Some(50_000));
 }
+
+#[test]
+fn the_gpu_hotspot_channel_is_held_to_its_own_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("hwmon0");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("name"), "amdgpu").unwrap();
+    assert_eq!(junction(root.path()), Junction::NotReported);
+    std::fs::write(dir.join("temp1_label"), "edge").unwrap();
+    std::fs::write(dir.join("temp2_label"), "junction").unwrap();
+    std::fs::write(dir.join("temp2_crit"), "110000").unwrap();
+    assert_eq!(junction(root.path()), Junction::Unreadable);
+    std::fs::write(dir.join("temp2_input"), "80000").unwrap();
+    assert_eq!(junction(root.path()), Junction::Clear);
+    std::fs::write(dir.join("temp2_input"), "106000").unwrap();
+    assert_eq!(junction(root.path()), Junction::NearLimit);
+    // The edge channel alone being hot is the band's business, not the hotspot's.
+    std::fs::write(dir.join("temp1_input"), "99000").unwrap();
+    std::fs::write(dir.join("temp2_input"), "80000").unwrap();
+    assert_eq!(junction(root.path()), Junction::Clear);
+}

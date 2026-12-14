@@ -351,3 +351,52 @@ impl ThermalContext {
 #[cfg(test)]
 #[path = "thermal_tests.rs"]
 mod tests;
+
+/// What the GPU's hotspot (`junction`) channel says. The `edge` channel the study bands use runs cooler than the
+/// junction under load, so the junction's own critical temperature is the limit that is actually reached first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Junction {
+    /// No amdgpu device reports a junction channel: nothing to hold the machine to beyond the edge channel.
+    NotReported,
+    /// Every junction channel is away from its own critical temperature.
+    Clear,
+    /// A junction channel is within `LIMIT_MARGIN_MC` of its critical temperature (or of the fallback ceiling when it
+    /// reports none).
+    NearLimit,
+    /// A junction channel exists but cannot be read: never read as cool.
+    Unreadable,
+}
+
+pub fn junction(hwmon_root: &Path) -> Junction {
+    let Ok(entries) = std::fs::read_dir(hwmon_root) else {
+        return Junction::NotReported;
+    };
+    let mut result = Junction::NotReported;
+    for dir in entries.flatten().map(|entry| entry.path()) {
+        if std::fs::read_to_string(dir.join("name")).is_ok_and(|name| name.trim() != "amdgpu") {
+            continue;
+        }
+        for channel in 1..=8 {
+            let label = std::fs::read_to_string(dir.join(format!("temp{channel}_label")));
+            if label
+                .map(|label| label.trim() != "junction")
+                .unwrap_or(true)
+            {
+                continue;
+            }
+            let Some(value) = temperature(&dir, &format!("temp{channel}_input")) else {
+                return Junction::Unreadable;
+            };
+            let limit = temperature(&dir, &format!("temp{channel}_crit"));
+            let near = match limit {
+                Some(limit) => value >= limit.saturating_sub(LIMIT_MARGIN_MC),
+                None => value >= GPU_CEILING_MC,
+            };
+            if near {
+                return Junction::NearLimit;
+            }
+            result = Junction::Clear;
+        }
+    }
+    result
+}

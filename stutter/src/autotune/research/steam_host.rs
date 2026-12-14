@@ -170,14 +170,31 @@ impl<P: SteamPort> SteamAttemptHost<P> {
     /// Whether the machine is readable, away from its limits and steady (inside the study's frozen band when it has one), so
     /// the next attempt may start. A sensor that cannot be read is never admitted. A host that was never given a gate (no
     /// study driver installed one) admits.
+    /// Whether the GPU hotspot is near its limit or unreadable, which holds an attempt back whatever the band says.
+    fn junction_blocks(hwmon_root: &std::path::Path) -> bool {
+        use super::thermal::Junction;
+        let state = super::thermal::junction(hwmon_root);
+        if matches!(state, Junction::NearLimit | Junction::Unreadable) {
+            log::warn!("thermal_junction_blocks state={state:?}");
+        }
+        matches!(state, Junction::NearLimit | Junction::Unreadable)
+    }
+
     fn thermal_admits(&mut self) -> bool {
         use super::thermal_admission::Admission;
-        let Some(gate) = self.thermal_gate.as_mut() else {
+        if self.thermal_gate.is_none() {
             return true;
-        };
+        }
         if self.thermal_terminal.is_some() {
             return false;
         }
+        // The hotspot channel reaches its limit before the edge channel the bands use: never start next to it.
+        if Self::junction_blocks(&self.hwmon_root) {
+            return false;
+        }
+        let Some(gate) = self.thermal_gate.as_mut() else {
+            return true;
+        };
         let held = self
             .thermal_held_since
             .get_or_insert_with(std::time::Instant::now)
@@ -401,6 +418,13 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
             "SettlementUnproven",
         )?;
         // The admission was some time ago: look once more at the moment of dispatch, before anything is claimed.
+        if self.thermal_gate.is_some() && Self::junction_blocks(&self.hwmon_root) {
+            return Err(LaunchFailure {
+                class: FailureClass::Interrupted,
+                code: super::thermal_admission::Deferral::NearCriticalLimit.code(),
+            }
+            .into());
+        }
         if let Some(gate) = self.thermal_gate.as_ref()
             && let Some(deferral) = gate.recheck(
                 super::thermal::read(&self.hwmon_root),
