@@ -145,14 +145,23 @@ fn an_unreadable_task_is_incomplete_evidence() {
     let root = std::env::temp_dir().join(format!("smoke-tasks-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let task = root.join("7/task");
+    let stat = |tid: u32, started: u64| {
+        format!("{tid} (a (b) c) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 {started} 0 0 0\n")
+    };
     fs::create_dir_all(task.join("7")).unwrap();
     fs::create_dir_all(task.join("8")).unwrap();
     fs::write(task.join("7/status"), "Cpus_allowed_list:\t2\n").unwrap();
     fs::write(task.join("8/status"), "Cpus_allowed_list:\t2\n").unwrap();
-    assert_eq!(
-        evidence::allowed_lists_at(&root, 7),
-        Some(vec!["2".to_owned(), "2".to_owned()])
-    );
+    fs::write(task.join("7/stat"), stat(7, 100)).unwrap();
+    fs::write(task.join("8/stat"), stat(8, 105)).unwrap();
+    let mut read = evidence::allowed_lists_at(&root, 7).unwrap();
+    read.sort_by_key(|task| task.tid);
+    let task_of = |tid, started| evidence::TaskPlacement {
+        tid,
+        started,
+        allowed: "2".to_owned(),
+    };
+    assert_eq!(read, vec![task_of(7, 100), task_of(8, 105)]);
     // Listed and still present, but its status is not readable as a file.
     fs::remove_file(task.join("8/status")).unwrap();
     fs::create_dir(task.join("8/status")).unwrap();
@@ -160,6 +169,10 @@ fn an_unreadable_task_is_incomplete_evidence() {
     // A status without the field is no placement either.
     fs::remove_dir(task.join("8/status")).unwrap();
     fs::write(task.join("8/status"), "Name:\tx\n").unwrap();
+    assert_eq!(evidence::allowed_lists_at(&root, 7), None);
+    // A task whose start time cannot be read has no identity.
+    fs::write(task.join("8/status"), "Cpus_allowed_list:\t2\n").unwrap();
+    fs::write(task.join("8/stat"), "8 (x) S\n").unwrap();
     assert_eq!(evidence::allowed_lists_at(&root, 7), None);
     // A process that is gone has no placement to read.
     assert_eq!(evidence::allowed_lists_at(&root, 9), Some(Vec::new()));
@@ -487,55 +500,76 @@ fn the_workers_report_must_be_exactly_the_fence_that_was_written() {
     assert!(!mismatches(&stale, &Expected::DenyAll, "boot", 1000, "abc").is_empty());
 }
 
-/// A fixture task that exits while the controller is down shortens the read-back; the remaining tasks still have
-/// to be at an original value, and an applied or empty placement is not a restore.
+fn tasks(items: &[(u32, u64, &str)]) -> Vec<evidence::TaskPlacement> {
+    items
+        .iter()
+        .map(|(tid, started, allowed)| evidence::TaskPlacement {
+            tid: *tid,
+            started: *started,
+            allowed: (*allowed).to_owned(),
+        })
+        .collect()
+}
+
+/// Restoration is judged task by task, by exact identity and incarnation: a task that exits while the controller is
+/// down is not a restore or a failure, a reused thread id is another task, and a task that began later proves nothing.
 #[test]
-fn a_placement_is_restored_when_every_remaining_task_is_at_an_original_value() {
-    let list = |items: &[&str]| {
-        items
-            .iter()
-            .map(|item| (*item).to_owned())
-            .collect::<Vec<_>>()
-    };
-    let original = list(&["2", "2", "2", "2"]);
+fn a_placement_is_restored_when_every_surviving_original_task_is_at_its_original_value() {
+    let original = tasks(&[(1, 10, "2"), (2, 11, "2"), (3, 12, "2"), (4, 13, "2")]);
+    assert!(evidence::placement_restored(&original, &original.clone()));
     assert!(evidence::placement_restored(
         &original,
-        &list(&["2", "2", "2", "2"])
+        &tasks(&[(1, 10, "2"), (2, 11, "2"), (3, 12, "2")])
     ));
-    assert!(evidence::placement_restored(
+    // A surviving original task still on another list is not restored, whatever the other tasks say.
+    assert!(!evidence::placement_restored(
         &original,
-        &list(&["2", "2", "2"])
+        &tasks(&[(1, 10, "2"), (2, 11, "0"), (3, 12, "2")])
+    ));
+    // A value the multiset would have allowed on the wrong task is still wrong.
+    let mixed = tasks(&[(1, 10, "2"), (2, 11, "0-3")]);
+    assert!(!evidence::placement_restored(
+        &mixed,
+        &tasks(&[(1, 10, "0-3"), (2, 11, "2")])
+    ));
+    // A reused thread id (another start time) is not the original task, so it alone proves nothing.
+    assert!(!evidence::placement_restored(
+        &original,
+        &tasks(&[(1, 99, "2")])
+    ));
+    // A new task does not hide a surviving task that was not restored, nor stand in for one.
+    assert!(!evidence::placement_restored(
+        &original,
+        &tasks(&[(1, 10, "0"), (9, 50, "2")])
     ));
     assert!(!evidence::placement_restored(
         &original,
-        &list(&["2", "0", "2"])
-    ));
-    assert!(!evidence::placement_restored(
-        &original,
-        &list(&["2", "2", "2", "2", "2"])
+        &tasks(&[(9, 50, "2")])
     ));
     assert!(!evidence::placement_restored(&original, &[]));
 }
 
-/// A placement counts as changed only when some task carries a value the original did not; a task that exited (a shorter
-/// list) or a vanished process (empty) is not a physical change.
+/// A placement counts as changed only when an original task, as the same incarnation, carries another CPU list; a task that
+/// exited, a vanished process, a new task or a reused thread id is not a physical change of the original.
 #[test]
-fn a_placement_is_changed_only_by_a_value_the_original_did_not_have() {
-    let list = |items: &[&str]| {
-        items
-            .iter()
-            .map(|item| (*item).to_owned())
-            .collect::<Vec<_>>()
-    };
-    let original = list(&["2", "2", "2", "2"]);
-    assert!(!evidence::placement_changed(&original, &original));
+fn a_placement_is_changed_only_when_an_original_task_carries_another_list() {
+    let original = tasks(&[(1, 10, "2"), (2, 11, "2")]);
+    assert!(!evidence::placement_changed(&original, &original.clone()));
     assert!(!evidence::placement_changed(
         &original,
-        &list(&["2", "2", "2"])
+        &tasks(&[(1, 10, "2")])
     ));
     assert!(!evidence::placement_changed(&original, &[]));
+    assert!(!evidence::placement_changed(
+        &original,
+        &tasks(&[(7, 40, "0-3")])
+    ));
+    assert!(!evidence::placement_changed(
+        &original,
+        &tasks(&[(1, 77, "0-3")])
+    ));
     assert!(evidence::placement_changed(
         &original,
-        &list(&["2", "0-3", "2", "2"])
+        &tasks(&[(1, 10, "2"), (2, 11, "0-3")])
     ));
 }

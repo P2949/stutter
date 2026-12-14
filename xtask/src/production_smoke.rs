@@ -470,6 +470,10 @@ fn write_evidence(root: &Path, args: &SmokeArgs, checks: &[Check]) -> anyhow::Re
 mod evidence;
 mod fence;
 mod isolation;
+mod isolation_inert;
+#[cfg(test)]
+#[path = "production_smoke/isolation_inert_tests.rs"]
+mod isolation_inert_tests;
 mod matrix;
 mod session;
 #[cfg(test)]

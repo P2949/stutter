@@ -159,9 +159,25 @@ pub(super) fn fold_outcome(outcome: &mut Outcome, records: &[Value], pid: u32, s
     }
 }
 
-/// Every task's allowed CPU list, read under `proc_root`. A task that is listed and still exists but whose status
-/// cannot be read makes the read incomplete (`None`), rather than silently shortening the list.
-pub(super) fn allowed_lists_at(proc_root: &Path, pid: u32) -> Option<Vec<String>> {
+/// One task of the fixture by exact identity: its thread id and the start time of that incarnation (a reused thread id
+/// is a different task), and the CPU list the kernel allows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TaskPlacement {
+    pub tid: u32,
+    pub started: u64,
+    pub allowed: String,
+}
+
+/// The start time (field 22) of a task's `stat`; the command name may hold spaces and parentheses, so it is skipped past
+/// its last closing parenthesis.
+fn task_start_ticks(stat: &str) -> Option<u64> {
+    let after = stat.get(stat.rfind(')')? + 1..)?;
+    after.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// Every task's identity and allowed CPU list, read under `proc_root`. A task that is listed and still exists but whose
+/// status or stat cannot be read makes the read incomplete (`None`), rather than silently shortening the list.
+pub(super) fn allowed_lists_at(proc_root: &Path, pid: u32) -> Option<Vec<TaskPlacement>> {
     let tasks = proc_root.join(pid.to_string()).join("task");
     let Ok(entries) = fs::read_dir(&tasks) else {
         // The process is gone: it has no placement to read.
@@ -169,40 +185,64 @@ pub(super) fn allowed_lists_at(proc_root: &Path, pid: u32) -> Option<Vec<String>
     };
     let mut lists = Vec::new();
     for entry in entries.flatten() {
-        match fs::read_to_string(entry.path().join("status")) {
-            Ok(status) => lists.push(status_field(&status, "Cpus_allowed_list")?),
+        let Some(tid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse().ok())
+        else {
+            continue;
+        };
+        let read = |name: &str| fs::read_to_string(entry.path().join(name));
+        match (read("status"), read("stat")) {
+            (Ok(status), Ok(stat)) => lists.push(TaskPlacement {
+                tid,
+                started: task_start_ticks(&stat)?,
+                allowed: status_field(&status, "Cpus_allowed_list")?,
+            }),
             // A task that exited between the listing and the read is not missing evidence.
-            Err(_) if !entry.path().exists() => {}
-            Err(_) => return None,
+            _ if !entry.path().exists() => {}
+            _ => return None,
         }
     }
     Some(lists)
 }
 
-/// Whether the placement read after a restore is the original one. A task of the fixture may exit while the
-/// controller is down, so the list may be shorter; every task that remains must still carry one of the original
-/// values (each value used at most as often as it was recorded), and a placement that read as empty proves nothing.
-pub(super) fn placement_restored(original: &[String], after: &[String]) -> bool {
-    let mut unused: Vec<&String> = original.iter().collect();
-    !after.is_empty()
-        && after.len() <= original.len()
-        && after.iter().all(|value| {
-            unused
+/// The tasks of `after` that are the very tasks of `original` (same thread id and incarnation), with the CPU list each had
+/// originally. A task that is new, or that reuses a thread id with another start time, is not one of them.
+fn surviving<'a>(
+    original: &'a [TaskPlacement],
+    after: &'a [TaskPlacement],
+) -> Vec<(&'a TaskPlacement, &'a TaskPlacement)> {
+    after
+        .iter()
+        .filter_map(|now| {
+            original
                 .iter()
-                .position(|candidate| *candidate == value)
-                .map(|index| unused.swap_remove(index))
-                .is_some()
+                .find(|then| then.tid == now.tid && then.started == now.started)
+                .map(|then| (then, now))
         })
+        .collect()
 }
 
-/// Whether a read-back placement differs from the original in a way a physical change explains: some task now carries a value
-/// the original did not. A task that merely exited (a shorter list) or a process that is gone (empty) is not a change.
-pub(super) fn placement_changed(original: &[String], after: &[String]) -> bool {
-    !after.is_empty() && !placement_restored(original, after)
+/// Whether the placement read after a restore is the original one, task by task: at least one of the original tasks
+/// still exists as the same incarnation, and every one that does carries the CPU list it started with. A task that
+/// exited, or one that started since, proves nothing either way; a placement that read as empty proves nothing.
+pub(super) fn placement_restored(original: &[TaskPlacement], after: &[TaskPlacement]) -> bool {
+    let kept = surviving(original, after);
+    !kept.is_empty() && kept.iter().all(|(then, now)| then.allowed == now.allowed)
+}
+
+/// Whether a read-back placement differs from the original in a way a physical change explains: some original task, as
+/// the same incarnation, now carries another CPU list. A task that merely exited, a process that is gone (empty), or a
+/// task that began later is not a change.
+pub(super) fn placement_changed(original: &[TaskPlacement], after: &[TaskPlacement]) -> bool {
+    surviving(original, after)
+        .iter()
+        .any(|(then, now)| then.allowed != now.allowed)
 }
 
 /// The fixture's placement from `/proc`; an incomplete read is recorded and reads as empty.
-pub(super) fn allowed_lists(pid: u32) -> Vec<String> {
+pub(super) fn allowed_lists(pid: u32) -> Vec<TaskPlacement> {
     allowed_lists_at(Path::new("/proc"), pid).unwrap_or_else(|| {
         note_incomplete(format!(
             "a task of pid {pid} could not be read back: its placement is unknown"

@@ -170,6 +170,15 @@ pub(super) fn scan(proc_root: &Path, fixtures: &[FixtureIdentity]) -> Scan {
         {
             continue;
         }
+        // A shell running an inline command, or a text tool, that merely carries a marker is not a game (A46-15).
+        let parts: Vec<String> = raw
+            .split(|byte| *byte == 0)
+            .filter(|part| !part.is_empty())
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect();
+        if super::isolation_inert::is_inert(proc_root, pid, &parts) {
+            continue;
+        }
         match is_fixture(proc_root, pid, fixtures) {
             Ok(true) => {}
             Ok(false) => {

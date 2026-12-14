@@ -301,10 +301,11 @@ pub(super) fn idle(controller: &str, history: &Path, window_seconds: u64) -> Vec
 struct Applied {
     fixture: super::Fixture,
     pid: u32,
-    original: Vec<String>,
+    original: Vec<super::evidence::TaskPlacement>,
     /// The workload's placement was read back as different from the original while applied.
     physically_changed: bool,
     offset: Cursor,
+    ticks: u64,
 }
 
 /// Starts a fixture, waits until the controller applied a mutation, and reads the placement back.
@@ -355,7 +356,27 @@ fn spawn_until_applied(
         original,
         physically_changed,
         offset,
+        ticks,
     })
+}
+
+/// Whether, at this very moment, the transaction is still outstanding: the root ledger holds a token, the kernel still shows
+/// an original task of the fixture on another CPU list, and the controller has recorded no keep or revert for it since it
+/// applied. A mutation that was observed earlier but has already reverted does not make a crash case a crash recovery.
+fn still_applied(user: &str, history: &Path, applied: &mut Applied) -> bool {
+    let mut outcome = Outcome {
+        applied: true,
+        resolution: None,
+    };
+    fold_outcome(
+        &mut outcome,
+        &new_records(history, &mut applied.offset),
+        applied.pid,
+        applied.ticks,
+    );
+    outcome.resolution.is_none()
+        && ledger(user).is_ok_and(|(outstanding, _)| outstanding > 0)
+        && placement_changed(&applied.original, &allowed_lists(applied.pid))
 }
 
 /// A workload that exits while its mutation is applied must leave nothing outstanding and nothing
@@ -367,8 +388,11 @@ pub(super) fn exit_while_applied(
     seconds: u64,
 ) -> Vec<Check> {
     let case = out.join("exit-while-applied");
-    let result = (|| -> anyhow::Result<(bool, bool, usize)> {
-        let applied = spawn_until_applied(&case, "StutterAcceptanceGameExit", history, seconds)?;
+    let result = (|| -> anyhow::Result<(bool, bool, usize, bool)> {
+        let mut applied =
+            spawn_until_applied(&case, "StutterAcceptanceGameExit", history, seconds)?;
+        // Judged immediately before the interruption: only a transaction still outstanding makes this a recovery case.
+        let interrupted_outstanding = still_applied(user, history, &mut applied);
         let (pid, mut offset, changed) = (applied.pid, applied.offset, applied.physically_changed);
         drop(applied.fixture);
         let settled = wait_for("the ledger to settle after the exit", 90, || {
@@ -386,10 +410,15 @@ pub(super) fn exit_while_applied(
                 .count();
             std::thread::sleep(Duration::from_millis(500));
         }
-        Ok((changed, settled, started_on_dead))
+        Ok((changed, settled, started_on_dead, interrupted_outstanding))
     })();
     match result {
-        Ok((changed, settled, started)) => vec![
+        Ok((changed, settled, started, interrupted)) => vec![
+            Check::new(
+                "exit_interrupted_an_outstanding_applied_transaction",
+                interrupted,
+                "immediately before the exit the ledger held a token, the kernel showed an original task moved, and no keep or revert was recorded",
+            ),
             Check::new(
                 "exit_while_applied_had_a_physical_mutation",
                 changed,
@@ -416,12 +445,13 @@ pub(super) fn exit_while_applied(
 
 /// What the kill case observed.
 struct KillOutcome {
+    interrupted: bool,
     changed: bool,
     restarted: bool,
     settled: bool,
     restored: bool,
-    original: Vec<String>,
-    after: Vec<String>,
+    original: Vec<super::evidence::TaskPlacement>,
+    after: Vec<super::evidence::TaskPlacement>,
 }
 
 /// The controller dying while a mutation is applied must be recovered after its restart: it runs as a
@@ -435,8 +465,11 @@ pub(super) fn controller_killed_while_applied(
 ) -> Vec<Check> {
     let case = out.join("controller-killed-while-applied");
     let result = (|| -> anyhow::Result<KillOutcome> {
-        let applied = spawn_until_applied(&case, "StutterAcceptanceGameKill", history, seconds)?;
+        let mut applied =
+            spawn_until_applied(&case, "StutterAcceptanceGameKill", history, seconds)?;
         let old_pid = main_pid(controller)?;
+        // Judged immediately before the kill: only a transaction still outstanding makes this a crash recovery.
+        let interrupted = still_applied(user, history, &mut applied);
         run_text(
             "sudo",
             &["-n", "systemctl", "kill", "--signal=SIGKILL", controller],
@@ -454,6 +487,7 @@ pub(super) fn controller_killed_while_applied(
         .is_ok();
         let after = allowed_lists(applied.pid);
         Ok(KillOutcome {
+            interrupted,
             changed: applied.physically_changed,
             restarted,
             settled,
@@ -464,6 +498,7 @@ pub(super) fn controller_killed_while_applied(
     })();
     match result {
         Ok(KillOutcome {
+            interrupted,
             changed,
             restarted,
             settled,
@@ -471,6 +506,11 @@ pub(super) fn controller_killed_while_applied(
             original,
             after,
         }) => vec![
+            Check::new(
+                "controller_kill_interrupted_an_outstanding_applied_transaction",
+                interrupted,
+                "immediately before the kill the ledger held a token, the kernel showed an original task moved, and no keep or revert was recorded",
+            ),
             Check::new(
                 "controller_killed_while_applied_had_a_physical_mutation",
                 changed,
