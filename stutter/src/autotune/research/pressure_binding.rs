@@ -45,6 +45,8 @@ fn observed_competing(
     const UNSEEN: &str = "PressureLoadNotSeenByTheObserver";
     // Only this attempt's entries are kept, one entry decoded at a time.
     let mut events: Vec<GuardEvent> = Vec::new();
+    // What the attempt's entries weigh as stored; more than the archive reader's own retention bound is not held.
+    let mut kept_bytes = 0_u64;
     archive::for_each_chunk(
         study,
         guard_events::FILE,
@@ -52,6 +54,11 @@ fn observed_competing(
         archive::MAX_ARCHIVE_BYTES,
         |_, entry| {
             if entry["attempt"].as_u64() == Some(u64::from(attempt)) {
+                kept_bytes = kept_bytes.saturating_add(entry.to_string().len() as u64);
+                anyhow::ensure!(
+                    kept_bytes <= archive::MAX_RETAINED_BYTES,
+                    "the attempt's guard events exceed the retention bound"
+                );
                 events.extend(guard_events::decode_events(&entry).into_iter().flatten());
             }
             Ok(())
