@@ -145,6 +145,7 @@ fn run_record(fx: &Fixture, n: usize, body: &str, base: u64) -> RunRecord {
         clean: true,
         evidence_file: name,
         evidence_sha256: stutter_core::hash::sha256_hex(body.as_bytes()),
+        facts: None,
     }
 }
 

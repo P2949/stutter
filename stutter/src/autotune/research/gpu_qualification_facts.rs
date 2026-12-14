@@ -1,0 +1,86 @@
+//! Typed per-run facts of a version-2 qualification run (A45-04). A legacy run carries none and is verified exactly as
+//! before; a run that carries them is held to what they say, and once the owner's re-measurement exists the requirement
+//! is switched on for every run (`REQUIRE_RUN_FACTS`).
+
+use serde::{Deserialize, Serialize};
+
+use super::gpu_qualification::{CONTINUOUS_STRATUM, Receipt, RunRecord};
+
+/// Whether every run must carry its facts. Off while the receipt in use predates them; turned on, in the same change that
+/// installs a receipt measured with them, so a run without them is then insufficient evidence.
+pub const REQUIRE_RUN_FACTS: bool = false;
+/// The longest gap between two exposure samples that still counts as one continuous exposure.
+pub const MAX_EXPOSURE_GAP_SECONDS: u32 = 5;
+
+/// The loaded interval of one run as its raw sample boundaries, from which the verifier derives the seconds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Exposure {
+    pub first_sample_unix: u64,
+    pub last_sample_unix: u64,
+    pub samples: u32,
+    pub largest_gap_seconds: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunFacts {
+    /// The configuration fingerprint read immediately before and immediately after the run.
+    pub config_pre: String,
+    pub config_post: String,
+    pub exposure: Exposure,
+    /// The kernel boot the journal anchor was read from; it must be the run's own boot.
+    pub journal_boot_id: String,
+    /// Every setting the run changed was read back equal to its value before the run.
+    pub restore_readback_equal: bool,
+}
+
+impl Exposure {
+    /// The continuous seconds this exposure proves, or why it proves none.
+    pub fn continuous_seconds(&self, run: &RunRecord) -> Result<u64, &'static str> {
+        if self.samples < 2 || self.last_sample_unix <= self.first_sample_unix {
+            return Err("a run's exposure has no sampled interval");
+        }
+        if self.first_sample_unix < run.started_unix || self.last_sample_unix > run.ended_unix {
+            return Err("a run's exposure lies outside its launch window");
+        }
+        if self.largest_gap_seconds > MAX_EXPOSURE_GAP_SECONDS {
+            return Err("a run's exposure has a gap, so it was not one continuous exposure");
+        }
+        Ok(self.last_sample_unix - self.first_sample_unix)
+    }
+}
+
+/// The checks every present fact must pass, and the requirement that they are present when it is switched on. The
+/// longest derived continuous exposure of a continuous-stratum run is returned (zero when no run carries facts).
+pub fn check(receipt: &Receipt, require: bool) -> Result<u64, &'static str> {
+    let mut longest = 0;
+    for run in &receipt.runs {
+        let Some(facts) = run.facts.as_ref() else {
+            if require {
+                return Err("a run carries no typed facts");
+            }
+            continue;
+        };
+        if facts.config_pre != receipt.config_fingerprint
+            || facts.config_post != receipt.config_fingerprint
+        {
+            return Err("a run's configuration changed across the run");
+        }
+        if facts.journal_boot_id != run.boot_id {
+            return Err("a run's journal anchor is from another boot");
+        }
+        if !facts.restore_readback_equal {
+            return Err("a run's restoration readback differs from its starting values");
+        }
+        let seconds = facts.exposure.continuous_seconds(run)?;
+        if run.stratum == CONTINUOUS_STRATUM {
+            longest = longest.max(seconds);
+        }
+    }
+    Ok(longest)
+}
+
+#[cfg(test)]
+#[path = "gpu_qualification_facts_tests.rs"]
+mod tests;

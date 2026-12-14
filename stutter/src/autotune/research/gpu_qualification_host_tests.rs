@@ -39,6 +39,7 @@ fn mint_receipt_from_dossier() {
                 clean: true,
                 evidence_file: name,
                 evidence_sha256: stutter_core::hash::sha256_hex(&bytes),
+                facts: None,
             }
         })
         .collect();

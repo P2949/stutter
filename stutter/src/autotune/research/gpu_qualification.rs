@@ -18,7 +18,10 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::gpu_bounded_read::{BoundedRead, read_regular_bounded};
+use super::{
+    gpu_bounded_read::{BoundedRead, read_regular_bounded},
+    gpu_summary::SummaryFile,
+};
 
 pub const SCHEMA_VERSION: u32 = 1;
 pub const PROCEDURE_VERSION: u32 = 1;
@@ -249,6 +252,9 @@ pub struct RunRecord {
     /// The raw evidence file (relative name) and its SHA-256.
     pub evidence_file: String,
     pub evidence_sha256: String,
+    /// The typed per-run facts of a version-2 run; absent from a legacy run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facts: Option<super::gpu_qualification_facts::RunFacts>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -330,37 +336,6 @@ impl Status {
             Self::InsufficientEvidence(_) => "GpuQualificationInsufficient",
         }
     }
-}
-
-/// The typed raw evidence of one launch: the game's own benchmark summary. Only fields the verifier
-/// reasons about are named; the rest is ignored.
-#[derive(Deserialize)]
-struct SummaryFile {
-    #[serde(rename = "RootType")]
-    root_type: String,
-    #[serde(rename = "Data")]
-    data: SummaryData,
-}
-
-#[derive(Deserialize)]
-struct SummaryData {
-    #[serde(rename = "gameVersion")]
-    game_version: String,
-    #[serde(rename = "gpuName")]
-    gpu_name: String,
-    #[serde(rename = "renderWidth")]
-    width: u32,
-    #[serde(rename = "renderHeight")]
-    height: u32,
-    #[serde(rename = "averageFps")]
-    average_fps: f64,
-    #[serde(rename = "minFps")]
-    min_fps: f64,
-    #[serde(rename = "maxFps")]
-    max_fps: f64,
-    time: f64,
-    #[serde(rename = "frameNumber")]
-    frames: u64,
 }
 
 /// What the raw evidence itself establishes, independent of every receipt claim.
@@ -542,6 +517,13 @@ pub fn verify(
         Ok(facts) => facts,
         Err(why) => return Status::InsufficientEvidence(why),
     };
+    // Typed per-run facts, when a run carries them (or when every run must), hold it to what they say.
+    if let Err(why) = super::gpu_qualification_facts::check(
+        &receipt,
+        super::gpu_qualification_facts::REQUIRE_RUN_FACTS,
+    ) {
+        return Status::InsufficientEvidence(why);
+    }
     if facts.sustained_seconds < MIN_SUSTAINED_SECONDS {
         return Status::InsufficientEvidence("measured sustained exposure too short");
     }
