@@ -302,3 +302,35 @@ fn the_gpu_hotspot_channel_is_held_to_its_own_limit() {
     std::fs::write(dir.join("temp2_input"), "80000").unwrap();
     assert_eq!(junction(root.path()), Junction::Clear);
 }
+
+/// The band also names the sensors' critical limits the pilot ran under: a confirmation under a different limit is not
+/// the same experiment, and a pilot whose attempts disagreed on the limit names none (A45-10).
+#[test]
+fn a_confirmation_under_a_different_critical_limit_is_outside_the_band() {
+    let limited = |cpu: i32, gpu: i32| {
+        let mut context = context((50_000, 45_000), (52_000, 46_000)).unwrap();
+        context.limit = reading(cpu, gpu);
+        Some(context)
+    };
+    let frozen = band([limited(95_000, 100_000), limited(95_000, 100_000)]).unwrap();
+    assert_eq!(
+        (frozen.cpu_limit_mc, frozen.gpu_limit_mc),
+        (Some(95_000), Some(100_000))
+    );
+    assert!(frozen.admits(limited(95_000, 100_000)));
+    assert!(!frozen.admits(limited(90_000, 100_000)));
+    assert!(!frozen.admits(limited(95_000, 105_000)));
+    assert!(!frozen.admits(context((50_000, 45_000), (52_000, 46_000))));
+    let mixed = band_of_mixed();
+    assert_eq!((mixed.cpu_limit_mc, mixed.gpu_limit_mc), (None, None));
+    assert!(mixed.admits(limited(1, 2)));
+
+    fn band_of_mixed() -> ThermalBand {
+        let at = |cpu: i32| {
+            let mut context = context((50_000, 45_000), (52_000, 46_000)).unwrap();
+            context.limit = reading(cpu, 100_000);
+            Some(context)
+        };
+        band([at(95_000), at(90_000)]).unwrap()
+    }
+}

@@ -373,6 +373,8 @@ mod tests {
             tolerance_mc: 4_000,
             cpu_sensor: None,
             gpu_sensor: None,
+            cpu_limit_mc: None,
+            gpu_limit_mc: None,
         }
     }
 

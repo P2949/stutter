@@ -220,6 +220,12 @@ pub struct ThermalBand {
     pub cpu_sensor: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu_sensor: Option<u64>,
+    /// The sensors' own critical temperatures the pilot ran under: a confirmation under a different limit is not the same
+    /// experiment (A45-10). Absent from a band frozen before they were bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_limit_mc: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_limit_mc: Option<i32>,
 }
 
 fn default_tolerance_mc() -> i32 {
@@ -234,7 +240,9 @@ pub fn band(contexts: impl IntoIterator<Item = Option<ThermalContext>>) -> Optio
     let mut found: Option<ThermalBand> = None;
     let mut first = true;
     for context in contexts {
-        let start = context?.start;
+        let context = context?;
+        let start = context.start;
+        let limit = context.limit;
         let (cpu, gpu) = (start.cpu_mc?, start.gpu_mc?);
         let band = found.get_or_insert(ThermalBand {
             cpu_low_mc: cpu,
@@ -244,11 +252,18 @@ pub fn band(contexts: impl IntoIterator<Item = Option<ThermalContext>>) -> Optio
             tolerance_mc: MAX_START_SPREAD_MC,
             cpu_sensor: start.cpu_sensor,
             gpu_sensor: start.gpu_sensor,
+            cpu_limit_mc: limit.cpu_mc,
+            gpu_limit_mc: limit.gpu_mc,
         });
         // The band names a sensor only when every pilot start was read from the same, identified one.
         if !first && (band.cpu_sensor != start.cpu_sensor || band.gpu_sensor != start.gpu_sensor) {
             band.cpu_sensor = None;
             band.gpu_sensor = None;
+        }
+        // The limits are named only when every pilot attempt ran under the same, known ones.
+        if !first && (band.cpu_limit_mc != limit.cpu_mc || band.gpu_limit_mc != limit.gpu_mc) {
+            band.cpu_limit_mc = None;
+            band.gpu_limit_mc = None;
         }
         first = false;
         band.cpu_low_mc = band.cpu_low_mc.min(cpu);
@@ -314,7 +329,15 @@ impl ThermalBand {
                 && self
                     .gpu_sensor
                     .is_none_or(|id| context.start.gpu_sensor == Some(id));
+            // A band that names the sensors' limits admits only attempts that ran under those same limits.
+            let limits = self
+                .cpu_limit_mc
+                .is_none_or(|limit| context.limit.cpu_mc == Some(limit))
+                && self
+                    .gpu_limit_mc
+                    .is_none_or(|limit| context.limit.gpu_mc == Some(limit));
             sensors
+                && limits
                 && inside(context.start.cpu_mc, self.cpu_low_mc, self.cpu_high_mc)
                 && inside(context.start.gpu_mc, self.gpu_low_mc, self.gpu_high_mc)
         })
