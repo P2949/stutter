@@ -134,6 +134,10 @@ pub const MAX_ARCHIVE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// The most raw bytes `read` will materialize as one decoded value. A decoded JSON value is many times its text, so a
 /// larger archive is walked one chunk at a time with `for_each_chunk` instead of being held whole.
 pub const MAX_MATERIALIZED_BYTES: u64 = 128 * 1024 * 1024;
+/// The most raw bytes `read_where` retains. Measured (A45-12): a decoded JSON value of dense small objects costs about 25
+/// times its text in resident memory, so 128 MiB retained peaked at 3.2 GiB; 32 MiB keeps the worst case near 1.6 GiB
+/// including the chunk being decoded. A real row is far smaller than the worst case.
+pub const MAX_RETAINED_BYTES: u64 = 32 * 1024 * 1024;
 
 /// The manifest named `manifest`, validated: its schema, its chunk count and names, each declared size, and the
 /// declared total, before any chunk is read or allocated.
@@ -215,7 +219,7 @@ pub fn read_where(
     uid: u32,
     keep: impl Fn(&Value) -> bool,
 ) -> anyhow::Result<Value> {
-    read_where_within(dir, manifest, uid, MAX_MATERIALIZED_BYTES, keep)
+    read_where_within(dir, manifest, uid, MAX_RETAINED_BYTES, keep)
 }
 
 /// `read_where` with an explicit bound on what is retained: the archive may be walked up to its full declared size, but

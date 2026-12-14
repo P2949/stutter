@@ -262,3 +262,68 @@ fn a_selection_beyond_the_retention_bound_is_refused_and_a_narrow_one_is_not() {
         Some(8)
     );
 }
+
+fn peak_rss_kib() -> u64 {
+    std::fs::read_to_string("/proc/self/status")
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("VmHWM:"))
+        .and_then(|rest| rest.split_whitespace().next()?.parse().ok())
+        .unwrap()
+}
+
+fn dense_chunk(seed: u64) -> serde_json::Value {
+    let (mut items, mut size, mut n) = (Vec::new(), 0_usize, 0_u64);
+    while size < MAX_CHUNK_BYTES as usize - 4096 {
+        let item = json!({"t": seed * 1_000_000_000 + n, "c": n % 7, "p": n % 4096});
+        size += item.to_string().len() + 1;
+        items.push(item);
+        n += 1;
+    }
+    serde_json::Value::Array(items)
+}
+
+/// A45-12 measurement, run by hand (`-- --ignored --nocapture`): the largest legal selection, four near-maximum chunks
+/// of dense small objects (the worst case for decoded size), all selected, read in a fresh process so building the
+/// fixture does not count. Prints the reader's own peak RSS. Ignored because it writes 128 MiB.
+#[test]
+#[ignore = "writes 128 MiB and measures peak RSS; run by hand"]
+fn measure_peak_rss_of_a_selection_at_the_retention_bound() {
+    let uid = crate::syscall::geteuid();
+    if let Ok(path) = std::env::var("STUTTER_MEASURE_ARCHIVE") {
+        let dir = std::fs::File::open(path).unwrap();
+        let before = peak_rss_kib();
+        let selected = read_where(&dir, NAME, uid, |_| true);
+        println!(
+            "MEASURED selection {}; peak RSS before {} MiB, after {} MiB",
+            if selected.is_ok() {
+                "kept"
+            } else {
+                "refused at the retention bound"
+            },
+            before / 1024,
+            peak_rss_kib() / 1024
+        );
+        return;
+    }
+    let (tmp, dir) = private_dir();
+    let rows: Vec<serde_json::Value> = (0..4).map(dense_chunk).collect();
+    write(&dir, uid, &encode(NAME, &rows).unwrap()).unwrap();
+    drop(rows);
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--nocapture", "--exact"])
+        .arg(format!(
+            "{}::measure_peak_rss_of_a_selection_at_the_retention_bound",
+            module_path!().split_once("::").map_or("", |(_, rest)| rest)
+        ))
+        .env("STUTTER_MEASURE_ARCHIVE", tmp.path())
+        .output()
+        .unwrap();
+    for line in String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| line.starts_with("MEASURED"))
+    {
+        println!("{line}");
+    }
+    assert!(output.status.success());
+}
