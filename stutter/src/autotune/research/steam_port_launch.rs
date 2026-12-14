@@ -132,6 +132,18 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             Class::Resource,
             "BlockedDiskReserve",
         )?;
+        // The authorization is only good until its window closes, and the frozen installation, study prefix and tool are what
+        // was authorized: both are read again after the slow health verification, immediately before anything is dispatched.
+        LaunchFailure::require(
+            launch_window_open(&context.intent, std::time::SystemTime::now()),
+            Class::Resource,
+            "AuthorizationExpiredBeforeLaunch",
+        )?;
+        LaunchFailure::require(
+            self.frozen_installation_matches(context),
+            Class::Environment,
+            "SafeWindowClosed",
+        )?;
         LaunchFailure::require(
             self.gpu
                 .as_mut()
