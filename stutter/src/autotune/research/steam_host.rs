@@ -35,7 +35,12 @@ pub enum GameState {
     IdentityMismatch,
 }
 
+/// A last safety read taken right before dispatch: the typed refusal code, or `None` when the host is still safe.
+pub type DispatchRecheck = Box<dyn Fn() -> Option<&'static str> + Send>;
+
 pub trait SteamPort {
+    /// Hand the port a read to repeat after its slow health verification (default: none).
+    fn set_dispatch_recheck(&mut self, _recheck: Option<DispatchRecheck>) {}
     fn observe_desktop_idle(&mut self, idle_at: Option<std::time::Instant>);
     fn observe_user_input_idle(&mut self, input_idle_at: Option<std::time::Instant>);
     /// Objectively free of unrelated user or game work; never forced.
@@ -456,6 +461,20 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
             super::thermal::read(&self.hwmon_root),
             super::thermal::read_limits(&self.hwmon_root),
         ));
+        let recheck: Option<DispatchRecheck> = self.thermal_gate.clone().map(|gate| {
+            let root = self.hwmon_root.clone();
+            Box::new(move || {
+                if Self::junction_blocks(&root) {
+                    return Some(super::thermal_admission::Deferral::NearCriticalLimit.code());
+                }
+                gate.recheck(
+                    super::thermal::read(&root),
+                    super::thermal::read_limits(&root),
+                )
+                .map(super::thermal_admission::Deferral::code)
+            }) as DispatchRecheck
+        });
+        self.port.set_dispatch_recheck(recheck);
         self.port.launch(slot, context)
     }
 

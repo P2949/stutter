@@ -166,6 +166,8 @@ pub struct ProductionSteamPort<R: ResultProbe> {
     pub probe: R,
     dispatch: Option<(File, DispatchContextV1)>,
     unsettled: bool,
+    /// Read once more right after the slow health verification, immediately before dispatch (A46-06).
+    dispatch_recheck: Option<super::steam_host::DispatchRecheck>,
     /// Settlement of the process tree was proven but the attempt's GPU health could not be settled clean.
     health_unresolved: bool,
     transient: Option<TransientLauncher>,
@@ -208,6 +210,7 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             probe,
             dispatch: None,
             unsettled: false,
+            dispatch_recheck: None,
             health_unresolved: false,
             transient: None,
             witness: None,
@@ -468,6 +471,10 @@ impl<R: ResultProbe> SteamPort for ProductionSteamPort<R> {
 
     fn library_paths(&self) -> (PathBuf, PathBuf) {
         (self.steamapps.clone(), self.proton_manifest.clone())
+    }
+
+    fn set_dispatch_recheck(&mut self, recheck: Option<super::steam_host::DispatchRecheck>) {
+        self.dispatch_recheck = recheck;
     }
 
     fn launch(&mut self, slot: &AttemptSlot, context: &DispatchContextV1) -> anyhow::Result<()> {

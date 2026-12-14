@@ -144,6 +144,13 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             Class::Environment,
             "SafeWindowClosed",
         )?;
+        if let Some(code) = self.dispatch_recheck.as_ref().and_then(|read| read()) {
+            return Err(LaunchFailure {
+                class: Class::Interrupted,
+                code,
+            }
+            .into());
+        }
         LaunchFailure::require(
             self.gpu
                 .as_mut()

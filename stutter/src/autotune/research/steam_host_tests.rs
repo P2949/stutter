@@ -9,9 +9,13 @@ struct Port {
     tool_missing: bool,
     /// Settlement steps that still report `Pending` before the tree is proven gone.
     pending: u32,
+    recheck: Option<DispatchRecheck>,
 }
 
 impl SteamPort for Port {
+    fn set_dispatch_recheck(&mut self, recheck: Option<DispatchRecheck>) {
+        self.recheck = recheck;
+    }
     fn observe_desktop_idle(&mut self, _: Option<std::time::Instant>) {}
     fn observe_user_input_idle(&mut self, _: Option<std::time::Instant>) {}
     fn safe_window(&mut self) -> bool {
@@ -66,6 +70,7 @@ fn host(states: Vec<GameState>) -> SteamAttemptHost<Port> {
         stops: 0,
         tool_missing: false,
         pending: 0,
+        recheck: None,
     })
 }
 
@@ -454,6 +459,7 @@ fn a_settlement_that_cannot_be_proven_fails_the_attempt_as_unresolved_ownership(
         stops: 0,
         tool_missing: false,
         pending: 0,
+        recheck: None,
     }));
     let spec = host.arm_spec(&slot()).unwrap();
     let context = DispatchContextV1 {

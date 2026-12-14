@@ -123,3 +123,40 @@ fn unspaced(
         },
     ));
 }
+
+/// The port repeats a thermal read after its slow health verification: the closure the host hands over agrees with the
+/// dispatch-time check while the machine is inside the band and refuses, with a typed code, once it has left it (A46-06).
+#[test]
+fn the_port_is_handed_a_thermal_read_that_refuses_once_the_machine_leaves_the_band() {
+    let hwmon = tempfile::tempdir().unwrap();
+    let write = |cpu: &str, gpu: &str| {
+        for (index, (name, value)) in [("coretemp", cpu), ("amdgpu", gpu)].into_iter().enumerate() {
+            let dir = hwmon.path().join(format!("hwmon{index}"));
+            std::fs::create_dir_all(dir.join("device")).unwrap();
+            std::fs::write(dir.join("name"), name).unwrap();
+            std::fs::write(dir.join("temp1_input"), value).unwrap();
+        }
+    };
+    let band = crate::autotune::research::thermal::ThermalBand {
+        cpu_low_mc: 50_000,
+        cpu_high_mc: 52_000,
+        gpu_low_mc: 45_000,
+        gpu_high_mc: 46_000,
+        tolerance_mc: 4_000,
+        cpu_sensor: None,
+        gpu_sensor: None,
+    };
+    let mut host = host(vec![]);
+    host.hwmon_root = hwmon.path().to_path_buf();
+    unspaced(&mut host, Some(band));
+    write("51000", "45500");
+    launch(&mut host);
+    let recheck = host
+        .port
+        .recheck
+        .take()
+        .expect("the host hands the port a read");
+    assert_eq!(recheck(), None);
+    write("80000", "70000");
+    assert!(recheck().is_some());
+}
