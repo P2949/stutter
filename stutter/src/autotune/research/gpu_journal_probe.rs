@@ -221,14 +221,16 @@ impl GpuResetProbe for JournalGpuResetProbe {
                 "all",
                 "--no-pager",
                 "-o",
-                "cat",
+                "short-unix",
                 "-g",
                 "mce: \\[Hardware Error\\]: CPU",
             ])
             .ok()?;
         let clean = found.stderr.is_empty() || !stderr_reports_a_problem(&found.stderr);
         let readable = matches!(found.status.code(), Some(0 | 1)) && !found.truncated && clean;
-        readable.then(|| super::machine_check::classify(&String::from_utf8_lossy(&found.stdout)))
+        readable.then(|| {
+            super::machine_check::classify(&String::from_utf8_lossy(&found.stdout), now_unix())
+        })
     }
 
     fn resets_since(&mut self, since_unix: u64) -> anyhow::Result<ResetScan> {
@@ -331,4 +333,10 @@ pub(in crate::autotune::research) fn stderr_reports_a_problem(stderr: &[u8]) -> 
     ]
     .iter()
     .any(|word| text.contains(word))
+}
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }

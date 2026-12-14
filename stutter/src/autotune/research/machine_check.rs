@@ -13,6 +13,9 @@ const STATUS_PCC: u64 = 1 << 57;
 /// A bank on a CPU recurs once it logged this many events.
 pub const RECURRENCE: u32 = 3;
 
+/// Events newer than this are current platform health; older ones are history (A46-09).
+pub const CURRENT_WINDOW_SECONDS: u64 = 7 * 24 * 3600;
+
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub struct BankSummary {
     pub processor: u32,
@@ -20,6 +23,20 @@ pub struct BankSummary {
     pub corrected: u32,
     /// Uncorrected, processor-context-corrupt or overflowed.
     pub severe: u32,
+    /// Events inside the current window (zero when the log carries no timestamps).
+    pub current: u32,
+    /// Latest event time, when the log carried one.
+    pub last_unix: Option<u64>,
+}
+
+/// Whether unattended CPU-pressure experiments may start. The machine-check history is never deleted or
+/// reinterpreted; only an owner decision outside this code lifts a withholding.
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub enum CpuPressureDisposition {
+    #[default]
+    Allowed,
+    /// A recurring or severe machine check exists (current or historical).
+    Withheld,
 }
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
@@ -29,6 +46,17 @@ pub struct MachineChecks {
     pub recurring: bool,
     /// Some event was uncorrected, context-corrupt or overflowed.
     pub severe: bool,
+    /// Some bank logged `RECURRENCE` or more events inside the current window.
+    pub current_recurring: bool,
+    /// A severe event, or any event without a time, cannot be called historical.
+    pub current_severe: bool,
+    pub cpu_pressure: CpuPressureDisposition,
+}
+
+/// `1797230160.123456 host kernel: mce: ...` from `-o short-unix`.
+fn timestamp(line: &str) -> Option<u64> {
+    let (seconds, _) = line.split_whitespace().next()?.split_once('.')?;
+    seconds.parse().ok()
 }
 
 /// `mce: [Hardware Error]: CPU 3: Machine Check: 0 Bank 0: 9400004000040150`
@@ -43,25 +71,44 @@ fn parse(line: &str) -> Option<(u32, u32, u64)> {
         u64::from_str_radix(status.split_whitespace().next()?, 16).ok()?,
     ))
 }
-
-pub fn classify(text: &str) -> MachineChecks {
+pub fn classify(text: &str, now_unix: u64) -> MachineChecks {
     let mut banks: BTreeMap<(u32, u32), BankSummary> = BTreeMap::new();
-    for (cpu, bank, status) in text.lines().filter_map(parse) {
+    let mut current_severe = false;
+    for line in text.lines() {
+        let Some((cpu, bank, status)) = parse(line) else {
+            continue;
+        };
+        let at = timestamp(line);
+        // An event without a time cannot be shown to be old.
+        let current = at.is_none_or(|t| now_unix.saturating_sub(t) <= CURRENT_WINDOW_SECONDS);
         let entry = banks.entry((cpu, bank)).or_insert_with(|| BankSummary {
             processor: cpu,
             bank,
             ..BankSummary::default()
         });
-        if status & (STATUS_UC | STATUS_PCC | STATUS_OVER) != 0 {
+        let severe = status & (STATUS_UC | STATUS_PCC | STATUS_OVER) != 0;
+        if severe {
             entry.severe += 1;
+            current_severe |= current;
         } else {
             entry.corrected += 1;
         }
+        entry.current += u32::from(current);
+        entry.last_unix = entry.last_unix.max(at);
     }
     let banks: Vec<BankSummary> = banks.into_values().collect();
+    let recurring = banks.iter().any(|b| b.corrected + b.severe >= RECURRENCE);
+    let severe = banks.iter().any(|b| b.severe > 0);
     MachineChecks {
-        recurring: banks.iter().any(|b| b.corrected + b.severe >= RECURRENCE),
-        severe: banks.iter().any(|b| b.severe > 0),
+        recurring,
+        severe,
+        current_recurring: banks.iter().any(|b| b.current >= RECURRENCE),
+        current_severe,
+        cpu_pressure: if recurring || severe {
+            CpuPressureDisposition::Withheld
+        } else {
+            CpuPressureDisposition::Allowed
+        },
         banks,
     }
 }
@@ -72,25 +119,56 @@ mod tests {
 
     const CORRECTED: &str =
         "kernel: mce: [Hardware Error]: CPU 3: Machine Check: 0 Bank 0: 9400004000040150";
+    const NOW: u64 = 1_800_000_000;
 
     #[test]
     fn a_corrected_error_is_history_and_three_on_one_bank_recur() {
-        let one = classify(&format!(
-            "{CORRECTED}\nkernel: mce: [Hardware Error]: Machine check events logged"
-        ));
+        let one = classify(
+            &format!("{CORRECTED}\nkernel: mce: [Hardware Error]: Machine check events logged"),
+            NOW,
+        );
         assert_eq!(one.banks.len(), 1);
         assert_eq!((one.banks[0].corrected, one.banks[0].severe), (1, 0));
         assert!(!one.recurring && !one.severe);
-        let many = classify(&[CORRECTED; 3].join("\n"));
+        assert_eq!(one.cpu_pressure, CpuPressureDisposition::Allowed);
+        let many = classify(&[CORRECTED; 3].join("\n"), NOW);
         assert!(many.recurring && !many.severe);
+        assert_eq!(many.cpu_pressure, CpuPressureDisposition::Withheld);
     }
 
     #[test]
     fn an_uncorrected_or_context_corrupt_event_is_severe_and_other_banks_stay_apart() {
         let uc = "mce: [Hardware Error]: CPU 1: Machine Check: 0 Bank 4: be00000000800400";
-        let result = classify(&format!("{CORRECTED}\n{uc}\nnot a machine check line"));
+        let result = classify(&format!("{CORRECTED}\n{uc}\nnot a machine check line"), NOW);
         assert!(result.severe && !result.recurring);
         assert_eq!(result.banks.len(), 2);
-        assert_eq!(classify("").banks.len(), 0);
+        assert_eq!(classify("", NOW).banks.len(), 0);
+    }
+
+    #[test]
+    fn old_events_are_history_yet_still_withhold_cpu_pressure_experiments() {
+        let old = NOW - CURRENT_WINDOW_SECONDS - 10;
+        let line = |at: u64| format!("{at}.000001 host {CORRECTED}");
+        let text = [line(old), line(old + 1), line(old + 2)].join("\n");
+        let history = classify(&text, NOW);
+        assert!(history.recurring && !history.current_recurring);
+        assert_eq!(history.banks[0].last_unix, Some(old + 2));
+        assert_eq!(history.cpu_pressure, CpuPressureDisposition::Withheld);
+        let fresh = classify(&[line(NOW - 5), line(NOW - 4), line(old)].join("\n"), NOW);
+        assert!(!fresh.current_recurring && fresh.banks[0].current == 2);
+        let now3 = classify(
+            &[line(NOW - 3), line(NOW - 2), line(NOW - 1)].join("\n"),
+            NOW,
+        );
+        assert!(now3.current_recurring);
+    }
+
+    #[test]
+    fn a_severe_event_without_a_time_counts_as_current() {
+        let uc = "mce: [Hardware Error]: CPU 1: Machine Check: 0 Bank 4: be00000000800400";
+        assert!(classify(uc, NOW).current_severe);
+        let old = format!("{}.5 h {uc}", NOW - CURRENT_WINDOW_SECONDS - 100);
+        let result = classify(&old, NOW);
+        assert!(result.severe && !result.current_severe);
     }
 }
