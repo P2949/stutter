@@ -10,6 +10,16 @@ use serde::Serialize;
 /// Where systemd-pstore archives the crash dumps it finds after a boot.
 pub const PSTORE_ARCHIVE: &str = "/var/lib/systemd/pstore";
 
+/// The kernel journal's readable span: how many boots it lists and when its oldest kernel entry is. A window that
+/// starts before `earliest_unix` was not searched, whatever a quiet search of it says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct JournalCoverage {
+    pub boots: u32,
+    pub earliest_unix: u64,
+    /// The oldest entry came from output that was cut at the read bound, so there may be more of the journal.
+    pub truncated: bool,
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct PlatformEvidence {
     /// How many boots left a preserved pstore archive (one directory each); `None` when the archive cannot be read, which
@@ -17,6 +27,8 @@ pub struct PlatformEvidence {
     pub preserved_crash_archives: Option<u32>,
     /// The kernel's machine-check events across boots, classified; `None` when they could not be read.
     pub machine_checks: Option<super::machine_check::MachineChecks>,
+    /// The span of the kernel journal that was readable when this report was made, so a quiet search is read against it.
+    pub journal_coverage: Option<JournalCoverage>,
 }
 
 impl PlatformEvidence {
@@ -40,6 +52,7 @@ impl PlatformEvidence {
         Self {
             preserved_crash_archives: count,
             machine_checks: None,
+            journal_coverage: None,
         }
     }
 }

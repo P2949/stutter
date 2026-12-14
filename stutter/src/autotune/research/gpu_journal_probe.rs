@@ -188,6 +188,30 @@ impl JournalGpuResetProbe {
 }
 
 impl GpuResetProbe for JournalGpuResetProbe {
+    fn journal_coverage(&mut self) -> Option<super::platform_evidence::JournalCoverage> {
+        self.qualify().ok()?;
+        let oldest = self
+            .run(&["-k", "-b", "all", "--no-pager", "-o", "short-unix"])
+            .ok()?;
+        let clean = oldest.status.success() && !stderr_reports_a_problem(&oldest.stderr);
+        let earliest_unix = oldest
+            .stdout
+            .split(|byte| *byte == b'\n')
+            .find(|line| !line.is_empty())
+            .and_then(stamp_of)?;
+        let boots = self.run(&["--list-boots", "--no-pager"]).ok()?;
+        let count = boots
+            .stdout
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.iter().all(u8::is_ascii_whitespace))
+            .count();
+        clean.then_some(super::platform_evidence::JournalCoverage {
+            boots: u32::try_from(count).ok()?,
+            earliest_unix,
+            truncated: oldest.truncated,
+        })
+    }
+
     fn machine_checks(&mut self) -> Option<super::machine_check::MachineChecks> {
         self.qualify().ok()?;
         let found = self

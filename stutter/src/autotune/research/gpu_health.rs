@@ -57,6 +57,10 @@ pub trait GpuResetProbe: Send {
     fn machine_checks(&mut self) -> Option<super::machine_check::MachineChecks> {
         None
     }
+    /// What span of the kernel journal the probe can actually read; `None` when it cannot say.
+    fn journal_coverage(&mut self) -> Option<super::platform_evidence::JournalCoverage> {
+        None
+    }
 }
 
 /// The original single-marker file name; still honoured as an incident record.
@@ -660,6 +664,7 @@ impl GpuGuard {
             platform: {
                 let mut platform = super::platform_evidence::PlatformEvidence::observe();
                 platform.machine_checks = self.probe.machine_checks();
+                platform.journal_coverage = self.probe.journal_coverage();
                 platform
             },
             attempt_marker: match marker::read_state(&self.state_dir) {

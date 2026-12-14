@@ -678,3 +678,6 @@ fn stderr_that_reports_a_skipped_or_damaged_journal_file_is_a_problem_even_on_su
         b"Failed to open /var/log/journal: Permission denied\n"
     ));
 }
+
+#[path = "gpu_health_coverage_tests.rs"]
+mod coverage_tests;
