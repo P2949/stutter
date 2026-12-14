@@ -100,6 +100,7 @@ pub(crate) mod feature_proof;
 pub(crate) mod features;
 pub use features::ResearchFactor;
 pub(crate) mod atomic_recovery;
+mod deferral_budget;
 pub(crate) mod diagnosis_affinity;
 mod digest_cache;
 pub(crate) mod final_bundle;

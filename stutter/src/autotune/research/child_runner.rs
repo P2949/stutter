@@ -62,6 +62,11 @@ pub trait StudyExecutor {
     fn take_step(&mut self) -> Option<super::driver::Step> {
         None
     }
+    /// The attempts the study needed, when its last poll deferred it for budget: the exact need the executor judged,
+    /// taken once. Executors that cannot tell leave the plan's own minimum to stand.
+    fn deferral_need(&mut self) -> Option<u32> {
+        None
+    }
     /// Stop the running study (health stop, cancellation, deadline or shutdown): settle its
     /// attempt and prove no owner remains, then restore whatever it changed. `Err` means that is
     /// unproven, which ends the campaign.
@@ -223,6 +228,14 @@ impl StageRunner {
                 return Ok(RunnerStep::OwnershipUnresolved("ExecutorError"));
             }
         };
+        if run.result == StudyResult::DeferredBudget && run.reason == super::deferral_budget::REASON
+        {
+            let needed = executor.deferral_need().unwrap_or_else(|| {
+                super::deferral_budget::BudgetFacts::from_plan(&study, remaining).needed
+            });
+            self.ledger
+                .note_budget(&study.study_sha256, needed, remaining);
+        }
         if run.ownership == Ownership::Unresolved {
             self.in_flight = Some(study);
             self.unresolved = Some(run.reason);

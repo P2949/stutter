@@ -214,6 +214,7 @@ fn a_self_consistent_chain_cannot_reorder_decisions_or_bypass_prerequisites() {
         attempts_used: plan[1].min_attempts,
         rule: None,
         facts: None,
+        budget: None,
         version: 0,
         prev_sha256: GENESIS.into(),
     };
@@ -257,6 +258,7 @@ fn a_self_consistent_chain_cannot_reorder_decisions_or_bypass_prerequisites() {
                 None
             },
             facts: None,
+            budget: None,
             version: 0,
             prev_sha256: previous,
         };
@@ -583,4 +585,36 @@ fn a_resource_deferral_is_recorded_with_facts_that_must_replay_it() {
     drop(ledger);
     let reopened = reopen(&root, plan).unwrap();
     assert!(reopened.facts_of(&optional.study_sha256).is_some());
+}
+
+/// A45-11: a current budget deferral is verified against the need and availability recorded with it; a legacy record
+/// (version 0, no need) stays readable but proves nothing.
+#[test]
+fn a_current_budget_deferral_must_carry_a_need_that_exceeds_what_was_left() {
+    let plan = studies();
+    let first = &plan[0];
+    let write_one = |budget: Option<super::super::deferral_budget::BudgetFacts>, version: u8| {
+        let (root, handle) = dir();
+        let record = Record {
+            seq: 0,
+            study_sha256: first.study_sha256.clone(),
+            result: StudyResult::DeferredBudget,
+            reason: "DeferredBudget".into(),
+            attempts_used: 0,
+            rule: None,
+            facts: None,
+            budget,
+            version,
+            prev_sha256: GENESIS.into(),
+        };
+        write_new(&handle, &name(0), &serde_json::to_vec(&record).unwrap()).unwrap();
+        reopen(&root, plan.clone())
+    };
+    let facts = |needed, left| super::super::deferral_budget::BudgetFacts { needed, left };
+    let needed = first.min_attempts;
+    assert!(write_one(Some(facts(needed, needed - 1)), 2).is_ok());
+    assert!(write_one(Some(facts(needed, needed)), 2).is_err());
+    assert!(write_one(Some(facts(needed + 1, 0)), 2).is_err());
+    assert!(write_one(None, 2).is_err());
+    assert!(write_one(None, 0).is_ok());
 }

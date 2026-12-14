@@ -34,6 +34,9 @@ struct Record {
     /// What a resource deferral was decided from (absent for other decisions and for records from before it existed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     facts: Option<super::decision_facts::DecisionFactsV1>,
+    /// What a budget deferral was decided from (absent for other decisions and for records from before it existed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    budget: Option<super::deferral_budget::BudgetFacts>,
     /// The record schema: 2 is current and requires a replayable resource deferral to carry its facts; 0 (absent) is a
     /// record from before they were required, which is legacy and unproven, never silently equal to a proven one.
     #[serde(default, skip_serializing_if = "is_legacy_version")]
@@ -131,6 +134,8 @@ pub struct ChildLedger {
         std::sync::Arc<std::sync::Mutex<BTreeMap<String, super::decision_facts::DecisionFactsV1>>>,
     /// Facts recorded with decisions already made.
     facts: BTreeMap<String, super::decision_facts::DecisionFactsV1>,
+    /// The need and availability a producer noted for the budget deferral it is about to return.
+    budget_notes: BTreeMap<String, super::deferral_budget::BudgetFacts>,
 }
 
 fn name(seq: u32) -> String {
@@ -184,6 +189,7 @@ impl ChildLedger {
             max_attempts,
             facts_sink: Default::default(),
             facts: BTreeMap::new(),
+            budget_notes: BTreeMap::new(),
         };
         for (expected, seq) in seqs.into_iter().enumerate() {
             anyhow::ensure!(seq as usize == expected, "gap in the ledger");
@@ -207,6 +213,28 @@ impl ChildLedger {
                     || !super::decision_facts::REPLAYABLE_REASONS.contains(&record.reason.as_str()),
                 "a current resource deferral carries no facts"
             );
+            if record.result == StudyResult::DeferredBudget
+                && record.reason == super::deferral_budget::REASON
+            {
+                match record.budget {
+                    Some(facts) => facts.justify(
+                        ledger
+                            .plan
+                            .iter()
+                            .find(|s| s.study_sha256 == record.study_sha256)
+                            .ok_or_else(|| {
+                                anyhow::anyhow!("ledger names a study that is not in the plan")
+                            })?,
+                        ledger
+                            .max_attempts
+                            .map(|max| max.saturating_sub(ledger.spent)),
+                    )?,
+                    None => anyhow::ensure!(
+                        record.version < CURRENT_VERSION,
+                        "a current budget deferral carries no need"
+                    ),
+                }
+            }
             if let Some(facts) = record.facts.clone() {
                 let study = ledger
                     .plan
@@ -270,6 +298,14 @@ impl ChildLedger {
         study_sha256: &str,
     ) -> Option<&super::decision_facts::DecisionFactsV1> {
         self.facts.get(study_sha256)
+    }
+
+    /// Where a producer that knows a budget deferral's exact need notes it, before the deferral is recorded.
+    pub(crate) fn note_budget(&mut self, study_sha256: &str, needed: u32, left: u32) {
+        self.budget_notes.insert(
+            study_sha256.to_owned(),
+            super::deferral_budget::BudgetFacts { needed, left },
+        );
     }
 
     /// Attempts the recorded studies have consumed so far.
@@ -348,6 +384,19 @@ impl ChildLedger {
                 "a deferral contradicts the facts it was decided from"
             );
         }
+        let budget = (result == StudyResult::DeferredBudget
+            && reason == super::deferral_budget::REASON)
+            .then(|| self.budget_notes.remove(&study.study_sha256))
+            .flatten();
+        if result == StudyResult::DeferredBudget && reason == super::deferral_budget::REASON {
+            let facts = budget.ok_or_else(|| {
+                anyhow::anyhow!("a budget deferral cannot be recorded without its need")
+            })?;
+            facts.justify(
+                study,
+                self.max_attempts.map(|max| max.saturating_sub(self.spent)),
+            )?;
+        }
         let record = Record {
             seq: self.next_seq,
             study_sha256: study.study_sha256.clone(),
@@ -356,6 +405,7 @@ impl ChildLedger {
             attempts_used,
             rule: rule.clone(),
             facts,
+            budget,
             version: CURRENT_VERSION,
             prev_sha256: self.tip.clone(),
         };
@@ -400,6 +450,10 @@ impl ChildLedger {
             match next_study(&plan, &self.results_only(), remaining_attempts) {
                 NextStudy::Done => return Ok(None),
                 NextStudy::DeferBudget(study) => {
+                    self.budget_notes.insert(
+                        study.study_sha256.clone(),
+                        super::deferral_budget::BudgetFacts::from_plan(study, remaining_attempts),
+                    );
                     self.record(study, StudyResult::DeferredBudget, "DeferredBudget")?;
                 }
                 NextStudy::Blocked(study) => {
@@ -545,141 +599,11 @@ pub fn unexecutable_reason(study: &ChildStudy) -> Option<&'static str> {
     })
 }
 
-pub(crate) fn open_ledger(
-    campaign: &File,
-    uid: u32,
-    intent: &super::ResearchIntentV1,
-    create: bool,
-) -> anyhow::Result<ChildLedger> {
-    use std::os::fd::AsFd;
-    if create {
-        match crate::syscall::mkdir_private_at(campaign.as_fd(), "child-studies") {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error.into()),
-        }
-    }
-    let dir = File::from(crate::syscall::openat_dir_nofollow(
-        campaign.as_fd(),
-        "child-studies",
-    )?);
-    let obligations = super::fault_matrix::ObligationPlanV1::for_intent(intent)?;
-    let expected = serde_json::to_vec(&obligations)?;
-    match crate::syscall::openat_nofollow(dir.as_fd(), FAULT_OBLIGATIONS_FILE) {
-        Ok(_) => anyhow::ensure!(
-            read_private(&dir, FAULT_OBLIGATIONS_FILE, uid)? == expected,
-            "frozen fault obligation ledger differs from admitted campaign"
-        ),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound && create => {
-            write_new(&dir, FAULT_OBLIGATIONS_FILE, &expected)?;
-        }
-        Err(error) => return Err(error.into()),
-    }
-    ChildLedger::open_with_limit(
-        dir,
-        uid,
-        super::child_study::plan(intent)?,
-        Some(obligations.scientific_attempt_limit(intent)),
-    )
-}
-
-/// Open (creating it if needed) the campaign's child-study ledger over its frozen funnel plan.
-pub fn open_for_campaign(
-    campaign: &File,
-    uid: u32,
-    intent: &super::ResearchIntentV1,
-) -> anyhow::Result<ChildLedger> {
-    open_ledger(campaign, uid, intent, true)
-}
-
-/// At campaign end: every planned child study that the flat schedule did not execute is decided
-/// and recorded (restart-safe; already-recorded decisions are kept).
-pub fn settle_unexecuted(
-    campaign: &File,
-    uid: u32,
-    intent: &super::ResearchIntentV1,
-) -> anyhow::Result<()> {
-    let mut ledger = open_ledger(campaign, uid, intent, true)?;
-    ledger.next_runnable(intent.max_attempts, &unexecutable_reason)?;
-    Ok(())
-}
-
-/// Read-only: the rule each qualified pilot froze, by the pilot's study digest (none without a ledger).
-pub fn read_rules(
-    campaign: &File,
-    uid: u32,
-    intent: &super::ResearchIntentV1,
-) -> anyhow::Result<BTreeMap<String, FrozenConfirmationRule>> {
-    match open_ledger(campaign, uid, intent, false) {
-        Ok(ledger) => Ok(ledger.rules),
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
-        {
-            Ok(BTreeMap::new())
-        }
-        Err(error) => Err(error),
-    }
-}
-
-/// The per-study counts asserted by the ledger, to be checked against child journals.
-pub(crate) fn read_attempt_counts(
-    campaign: &File,
-    uid: u32,
-    intent: &super::ResearchIntentV1,
-) -> anyhow::Result<BTreeMap<String, u32>> {
-    match open_ledger(campaign, uid, intent, false) {
-        Ok(ledger) => Ok(ledger.attempts),
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
-        {
-            Ok(BTreeMap::new())
-        }
-        Err(error) => Err(error),
-    }
-}
-
-/// Read-only: the plan with whatever has been decided. A campaign without a ledger reports every
-/// study undecided.
-pub fn read_dispositions(
-    campaign: &File,
-    uid: u32,
-    intent: &super::ResearchIntentV1,
-) -> anyhow::Result<Vec<Disposition>> {
-    match open_ledger(campaign, uid, intent, false) {
-        Ok(ledger) => Ok(ledger.dispositions()),
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
-        {
-            Ok(ChildLedger::undecided(super::child_study::plan(intent)?))
-        }
-        Err(error) => Err(error),
-    }
-}
-
-/// Attempts each recorded study consumed (none without a ledger).
-pub(super) fn read_attempts(
-    campaign: &File,
-    uid: u32,
-    intent: &super::ResearchIntentV1,
-) -> anyhow::Result<BTreeMap<String, u32>> {
-    match open_ledger(campaign, uid, intent, false) {
-        Ok(ledger) => Ok(ledger.attempts),
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
-        {
-            Ok(BTreeMap::new())
-        }
-        Err(error) => Err(error),
-    }
-}
+#[path = "child_ledger_open.rs"]
+mod open;
+pub(super) use open::read_attempts;
+pub use open::{open_for_campaign, read_dispositions, read_rules, settle_unexecuted};
+pub(crate) use open::{open_ledger, read_attempt_counts};
 
 #[cfg(test)]
 #[path = "child_ledger_tests.rs"]

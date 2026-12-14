@@ -224,6 +224,7 @@ pub struct HostStudyExecutor<P: ProfileHook, A: StudyAttempts> {
     pub profiles: P,
     pub attempts: A,
     state: State,
+    deferral_need: Option<u32>,
 }
 
 impl<P: ProfileHook, A: StudyAttempts> HostStudyExecutor<P, A> {
@@ -237,6 +238,7 @@ impl<P: ProfileHook, A: StudyAttempts> HostStudyExecutor<P, A> {
             profiles,
             attempts,
             state: State::Idle,
+            deferral_need: None,
         }
     }
 }
@@ -475,6 +477,10 @@ impl<P: ProfileHook, A: StudyAttempts> StudyExecutor for HostStudyExecutor<P, A>
         self.attempts.take_step()
     }
 
+    fn deferral_need(&mut self) -> Option<u32> {
+        self.deferral_need.take()
+    }
+
     fn poll_fenced(
         &mut self,
         study: &ChildStudy,
@@ -504,7 +510,9 @@ impl<P: ProfileHook, A: StudyAttempts> StudyExecutor for HostStudyExecutor<P, A>
                 self.state = State::Unresolved;
                 return Ok(Some(unresolved(0, "InterruptedAccountingUnproven")));
             }
-            if self.attempts.required_attempts(study)? > remaining_attempts {
+            let required = self.attempts.required_attempts(study)?;
+            if required > remaining_attempts {
+                self.deferral_need = Some(required);
                 return Ok(Some(run(
                     StudyResult::DeferredBudget,
                     0,
