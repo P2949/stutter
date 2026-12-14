@@ -400,6 +400,23 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
             FailureClass::OwnershipUnresolved,
             "SettlementUnproven",
         )?;
+        // The admission was some time ago: look once more at the moment of dispatch, before anything is claimed.
+        if let Some(gate) = self.thermal_gate.as_ref()
+            && let Some(deferral) = gate.recheck(
+                super::thermal::read(&self.hwmon_root),
+                super::thermal::read_limits(&self.hwmon_root),
+            )
+        {
+            log::warn!(
+                "thermal_dispatch_recheck_refused reason={}",
+                deferral.code()
+            );
+            return Err(LaunchFailure {
+                class: FailureClass::Interrupted,
+                code: deferral.code(),
+            }
+            .into());
+        }
         let tool_dir = self.port.tool_dir(slot).map_err(|_| LaunchFailure {
             class: FailureClass::Integrity,
             code: "ScheduledToolUnavailable",

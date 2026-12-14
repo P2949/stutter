@@ -202,3 +202,35 @@ fn readings_taken_at_the_same_moment_do_not_make_the_host_steady() {
     // The production budget spaces its readings too.
     assert!(SETTLE_BUDGET.steady_spacing >= Duration::from_secs(1));
 }
+
+/// Admission can be some time old when the attempt is dispatched: the dispatch looks once more, and a machine that has
+/// become unreadable, hot or near a limit is refused there.
+#[test]
+fn the_dispatch_looks_again_and_refuses_a_machine_that_changed_since_admission() {
+    let gate = gate();
+    assert_eq!(gate.recheck(reading(51_000, 45_500), NO_LIMITS), None);
+    assert_eq!(
+        gate.recheck(reading(60_000, 45_500), NO_LIMITS),
+        Some(Deferral::DidNotSettle)
+    );
+    assert_eq!(
+        gate.recheck(ThermalReading::default(), NO_LIMITS),
+        Some(Deferral::SensorUnavailable)
+    );
+    let limits = reading(90_000, 50_000);
+    assert_eq!(
+        gate.recheck(reading(51_000, 49_000), limits),
+        Some(Deferral::NearCriticalLimit)
+    );
+    // A band that names its sensors refuses another sensor at dispatch too.
+    let mut named = band();
+    named.cpu_sensor = Some(7);
+    let gate = ThermalGate::new(
+        Some(named),
+        StabilizationBudget::new(Duration::from_secs(600), 3, 1_000).unwrap(),
+    );
+    assert_eq!(
+        gate.recheck(reading(51_000, 45_500), NO_LIMITS),
+        Some(Deferral::SensorUnavailable)
+    );
+}

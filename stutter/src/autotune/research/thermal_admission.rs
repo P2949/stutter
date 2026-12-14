@@ -173,6 +173,36 @@ impl ThermalGate {
         }
     }
 
+    /// The safety half of admission, for the moment of dispatch: one reading, no steadiness. A sensor that cannot be
+    /// read, a different sensor than the band names, a reading near its limit or outside the band refuses the launch.
+    pub fn recheck(&self, reading: ThermalReading, limits: ThermalReading) -> Option<Deferral> {
+        let (Some(cpu), Some(gpu)) = (reading.cpu_mc, reading.gpu_mc) else {
+            return Some(Deferral::SensorUnavailable);
+        };
+        if near_limit(cpu, limits.cpu_mc, CPU_CEILING_MC)
+            || near_limit(gpu, limits.gpu_mc, GPU_CEILING_MC)
+        {
+            return Some(Deferral::NearCriticalLimit);
+        }
+        let band = self.band?;
+        if band
+            .cpu_sensor
+            .is_some_and(|id| reading.cpu_sensor != Some(id))
+            || band
+                .gpu_sensor
+                .is_some_and(|id| reading.gpu_sensor != Some(id))
+        {
+            return Some(Deferral::SensorUnavailable);
+        }
+        let margin = band.tolerance_mc;
+        if cpu > band.cpu_low_mc.saturating_add(margin)
+            || gpu > band.gpu_low_mc.saturating_add(margin)
+        {
+            return Some(Deferral::DidNotSettle);
+        }
+        None
+    }
+
     fn steady(&self) -> bool {
         let spread = |value: fn(&ThermalReading) -> Option<i32>| {
             let values: Vec<i32> = self.samples.iter().filter_map(value).collect();
