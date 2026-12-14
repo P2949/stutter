@@ -331,11 +331,19 @@ fn spawn_until_applied(
         "the controller never applied a mutation to the fixture"
     );
     // The kernel's own view of the placement, not the controller's report of what it did.
-    let mut physically_changed = placement_changed(&original, &allowed_lists(pid));
+    let mut last = allowed_lists(pid);
+    let mut physically_changed = placement_changed(&original, &last);
     let readback = Instant::now() + Duration::from_secs(10);
     while !physically_changed && Instant::now() < readback {
         std::thread::sleep(Duration::from_millis(250));
-        physically_changed = placement_changed(&original, &allowed_lists(pid));
+        last = allowed_lists(pid);
+        physically_changed = placement_changed(&original, &last);
+    }
+    if !physically_changed {
+        // What the kernel showed is the evidence for the failed check; keep it in the run output.
+        eprintln!(
+            "placement never differed from the original: original {original:?}, last read {last:?}"
+        );
     }
     Ok(Applied {
         fixture,
