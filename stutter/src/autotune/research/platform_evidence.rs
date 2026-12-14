@@ -15,6 +15,8 @@ pub struct PlatformEvidence {
     /// How many boots left a preserved pstore archive (one directory each); `None` when the archive cannot be read, which
     /// is not the same as none.
     pub preserved_crash_archives: Option<u32>,
+    /// The kernel's machine-check events across boots, classified; `None` when they could not be read.
+    pub machine_checks: Option<super::machine_check::MachineChecks>,
 }
 
 impl PlatformEvidence {
@@ -37,6 +39,7 @@ impl PlatformEvidence {
         };
         Self {
             preserved_crash_archives: count,
+            machine_checks: None,
         }
     }
 }

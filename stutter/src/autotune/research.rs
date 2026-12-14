@@ -160,6 +160,7 @@ pub(crate) mod long_host;
 )]
 pub(crate) mod long_receipt;
 pub(crate) mod long_session;
+mod machine_check;
 pub(crate) mod managed_capture;
 pub(crate) mod metric_plan;
 pub(crate) mod monitor_switch;

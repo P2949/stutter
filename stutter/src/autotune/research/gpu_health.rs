@@ -53,6 +53,10 @@ impl ResetScan {
 /// GPU hang/reset events logged since `since_unix`, inclusive.
 pub trait GpuResetProbe: Send {
     fn resets_since(&mut self, since_unix: u64) -> anyhow::Result<ResetScan>;
+    /// The kernel's machine-check lines, read-only and informational; a probe that cannot read them reports none.
+    fn machine_checks(&mut self) -> Option<super::machine_check::MachineChecks> {
+        None
+    }
 }
 
 /// The original single-marker file name; still honoured as an incident record.
@@ -653,7 +657,11 @@ impl GpuGuard {
             qualification: self
                 .qualification_status()
                 .map_or("not-configured", |status| status.code()),
-            platform: super::platform_evidence::PlatformEvidence::observe(),
+            platform: {
+                let mut platform = super::platform_evidence::PlatformEvidence::observe();
+                platform.machine_checks = self.probe.machine_checks();
+                platform
+            },
             attempt_marker: match marker::read_state(&self.state_dir) {
                 marker::State::Clear => "clear",
                 marker::State::Active { .. } => "active",

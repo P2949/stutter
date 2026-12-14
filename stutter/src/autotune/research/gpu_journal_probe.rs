@@ -188,6 +188,25 @@ impl JournalGpuResetProbe {
 }
 
 impl GpuResetProbe for JournalGpuResetProbe {
+    fn machine_checks(&mut self) -> Option<super::machine_check::MachineChecks> {
+        self.qualify().ok()?;
+        let found = self
+            .run(&[
+                "-k",
+                "-b",
+                "all",
+                "--no-pager",
+                "-o",
+                "cat",
+                "-g",
+                "mce: \\[Hardware Error\\]: CPU",
+            ])
+            .ok()?;
+        let clean = found.stderr.is_empty() || !stderr_reports_a_problem(&found.stderr);
+        let readable = matches!(found.status.code(), Some(0 | 1)) && !found.truncated && clean;
+        readable.then(|| super::machine_check::classify(&String::from_utf8_lossy(&found.stdout)))
+    }
+
     fn resets_since(&mut self, since_unix: u64) -> anyhow::Result<ResetScan> {
         self.qualify()?;
         self.covers(since_unix)?;
