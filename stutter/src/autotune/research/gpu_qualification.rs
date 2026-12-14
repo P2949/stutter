@@ -442,7 +442,9 @@ pub fn reconstruct(receipt: &Receipt, evidence_dir: &Path) -> Result<Reconstruct
         if game.get_or_insert_with(|| data.game_version.clone()) != &data.game_version {
             return Err("benchmark summaries name different game versions");
         }
-        if run.ended_unix <= run.started_unix || run.boot_id.is_empty() {
+        if run.ended_unix <= run.started_unix
+            || !super::gpu_attempt_marker::is_boot_id(&run.boot_id)
+        {
             return Err("a launch window or boot is invalid");
         }
         let window = run.ended_unix - run.started_unix;

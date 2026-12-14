@@ -139,7 +139,7 @@ fn run_record(fx: &Fixture, n: usize, body: &str, base: u64) -> RunRecord {
     RunRecord {
         id: format!("r{n}"),
         stratum: "native-benchmark".into(),
-        boot_id: "boot-a".into(),
+        boot_id: "255a1b3b-5f48-4bcb-b296-8a1ba23e2583".into(),
         started_unix: base - 5000 + (n as u64) * 100,
         ended_unix: base - 5000 + (n as u64) * 100 + 90,
         clean: true,
@@ -494,6 +494,10 @@ fn every_criterion_is_recomputed_from_the_receipt() {
         (
             "a launch window or boot is invalid",
             Box::new(|r| r.runs[2].boot_id = String::new()),
+        ),
+        (
+            "a launch window or boot is invalid",
+            Box::new(|r| r.runs[2].boot_id = "boot-a".into()),
         ),
         (
             "launch windows overlap",

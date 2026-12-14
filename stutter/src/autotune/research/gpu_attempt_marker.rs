@@ -76,6 +76,15 @@ pub enum State {
     Unreadable,
 }
 
+/// Whether `id` has the shape of a kernel boot id (a lowercase hyphenated UUID), so a made-up label is not one.
+pub fn is_boot_id(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(at, byte)| match at {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte),
+        })
+}
+
 pub fn current_boot_id() -> Option<String> {
     let id = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
     let id = id.trim();
