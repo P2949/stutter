@@ -28,7 +28,7 @@ fn no_attempt_starts_until_the_machine_is_inside_the_frozen_band_and_steady() {
     // A host nobody installed a gate on admits; the study driver always installs one.
     write("80000", "70000");
     assert!(host.safe_window());
-    host.set_thermal_band(Some(band));
+    unspaced(&mut host, Some(band));
     // Hot: not admitted, however often it is asked.
     assert!(!host.safe_window());
     assert!(!host.safe_window());
@@ -43,7 +43,7 @@ fn no_attempt_starts_until_the_machine_is_inside_the_frozen_band_and_steady() {
     std::fs::remove_dir_all(hwmon.path().join("hwmon1")).unwrap();
     assert!(!host.safe_window());
     // No band is not no thermal check: unreadable sensors still defer, and readable steady ones are admitted.
-    host.set_thermal_band(None);
+    unspaced(&mut host, None);
     assert!(!host.safe_window());
     write("51000", "45500");
     assert!(!host.safe_window());
@@ -103,4 +103,23 @@ fn a_thermal_wait_that_never_settles_is_terminal_with_its_typed_reason() {
     // A new study (a new frozen band) starts its own wait.
     host.set_thermal_band(Some(band));
     assert_eq!(host.thermal_terminal(), None);
+}
+
+/// The production budget spaces its steadiness readings in time; these cases poll in a tight loop, so they run the same
+/// gate with the spacing removed (the spacing itself is tested on the gate).
+fn unspaced(
+    host: &mut SteamAttemptHost<Port>,
+    band: Option<crate::autotune::research::thermal::ThermalBand>,
+) {
+    use crate::autotune::research::thermal_admission::{
+        SETTLE_BUDGET, StabilizationBudget, ThermalGate,
+    };
+    host.set_thermal_band(band);
+    host.thermal_gate = Some(ThermalGate::new(
+        band,
+        StabilizationBudget {
+            steady_spacing: std::time::Duration::ZERO,
+            ..SETTLE_BUDGET
+        },
+    ));
 }

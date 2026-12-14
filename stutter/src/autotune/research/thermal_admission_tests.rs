@@ -185,3 +185,20 @@ fn a_band_that_names_its_sensors_defers_a_reading_from_another_sensor() {
         Admission::Wait
     );
 }
+
+/// A45-09: steadiness needs readings actually spaced apart in time; polls milliseconds apart are one moment, not a host that
+/// held still.
+#[test]
+fn readings_taken_at_the_same_moment_do_not_make_the_host_steady() {
+    let mut budget = StabilizationBudget::new(Duration::from_secs(600), 3, 1_000).unwrap();
+    budget.steady_spacing = Duration::from_secs(5);
+    let mut gate = ThermalGate::new(Some(band()), budget);
+    let steady = reading(51_000, 45_500);
+    for _ in 0..10 {
+        assert_eq!(gate.observe(steady, NO_LIMITS, at(0)), Admission::Wait);
+    }
+    assert_eq!(gate.observe(steady, NO_LIMITS, at(5)), Admission::Wait);
+    assert_eq!(gate.observe(steady, NO_LIMITS, at(10)), Admission::Admit);
+    // The production budget spaces its readings too.
+    assert!(SETTLE_BUDGET.steady_spacing >= Duration::from_secs(1));
+}

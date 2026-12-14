@@ -16,6 +16,7 @@ pub const SETTLE_BUDGET: StabilizationBudget = StabilizationBudget {
     max_wait: Duration::from_secs(900),
     steady_samples: 3,
     steady_spread_mc: 1_500,
+    steady_spacing: Duration::from_secs(5),
 };
 
 /// How long the host may take to settle, and how steady it must be once it has.
@@ -27,6 +28,9 @@ pub struct StabilizationBudget {
     pub steady_samples: usize,
     /// How far the newest steady readings may differ from each other (millidegrees C).
     pub steady_spread_mc: i32,
+    /// The least time between two readings that count toward steadiness, so three polls milliseconds apart are not read as
+    /// a host that has held still; zero counts every reading.
+    pub steady_spacing: Duration,
 }
 
 impl StabilizationBudget {
@@ -37,6 +41,7 @@ impl StabilizationBudget {
             max_wait,
             steady_samples,
             steady_spread_mc,
+            steady_spacing: Duration::ZERO,
         })
     }
 }
@@ -81,6 +86,8 @@ pub struct ThermalGate {
     budget: StabilizationBudget,
     band: Option<ThermalBand>,
     samples: Vec<ThermalReading>,
+    /// When (as time held back) each counted reading was taken.
+    stamps: Vec<Duration>,
 }
 
 impl ThermalGate {
@@ -89,12 +96,14 @@ impl ThermalGate {
             band,
             budget,
             samples: Vec::new(),
+            stamps: Vec::new(),
         }
     }
 
     /// Forget the readings, so the next attempt settles on its own.
     pub fn reset(&mut self) {
         self.samples.clear();
+        self.stamps.clear();
     }
 
     /// One look at the host: its readings now, the sensors' own limits, and how long the launch has been held.
@@ -127,11 +136,21 @@ impl ThermalGate {
             last.cpu_sensor != reading.cpu_sensor || last.gpu_sensor != reading.gpu_sensor
         }) {
             self.samples.clear();
+            self.stamps.clear();
         }
-        self.samples.push(reading);
-        let keep = self.budget.steady_samples;
-        if self.samples.len() > keep {
-            self.samples.drain(..self.samples.len() - keep);
+        // Only readings that are actually spaced apart in time count toward steadiness.
+        let spaced = self
+            .stamps
+            .last()
+            .is_none_or(|last| held.saturating_sub(*last) >= self.budget.steady_spacing);
+        if spaced {
+            self.samples.push(reading);
+            self.stamps.push(held);
+            let keep = self.budget.steady_samples;
+            if self.samples.len() > keep {
+                self.samples.drain(..self.samples.len() - keep);
+                self.stamps.drain(..self.stamps.len() - keep);
+            }
         }
         let hot = self.band.is_some_and(|band| {
             cpu > band.cpu_low_mc.saturating_add(band.tolerance_mc)
