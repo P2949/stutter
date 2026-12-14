@@ -292,11 +292,7 @@ pub fn inspect_cyberpunk_installation(
     anyhow::ensure!(
         (cached_exe.is_some()
             || (exe_bytes.len() as u64 == exe_before.len() && exe_bytes.starts_with(b"MZ")))
-            && exe_before.dev() == exe_after.dev()
-            && exe_before.ino() == exe_after.ino()
-            && exe_before.len() == exe_after.len()
-            && exe_before.mtime() == exe_after.mtime()
-            && exe_before.mtime_nsec() == exe_after.mtime_nsec(),
+            && super::digest_cache::same_file(&exe_before, &exe_after),
         "game executable changed or lacks an MZ signature"
     );
     let manifest_current =
@@ -319,11 +315,7 @@ pub fn inspect_cyberpunk_installation(
             && manifest_current.len() == before.len()
             && manifest_current.mtime() == before.mtime()
             && manifest_current.mtime_nsec() == before.mtime_nsec()
-            && exe_current.dev() == exe_before.dev()
-            && exe_current.ino() == exe_before.ino()
-            && exe_current.len() == exe_before.len()
-            && exe_current.mtime() == exe_before.mtime()
-            && exe_current.mtime_nsec() == exe_before.mtime_nsec(),
+            && super::digest_cache::same_file(&exe_current, &exe_before),
         "Steam source changed during inventory"
     );
     let exe_digest = match cached_exe {
@@ -380,11 +372,7 @@ fn inspect_optional_launcher(
         (cached.is_some() || (bytes.len() as u64 == before.len() && bytes.starts_with(b"MZ")))
             && [after, current]
                 .iter()
-                .all(|value| value.dev() == before.dev()
-                    && value.ino() == before.ino()
-                    && value.len() == before.len()
-                    && value.mtime() == before.mtime()
-                    && value.mtime_nsec() == before.mtime_nsec()),
+                .all(|value| super::digest_cache::same_file(value, &before)),
         "Cyberpunk launcher changed or lacks an MZ signature"
     );
     let sha256 = match cached {

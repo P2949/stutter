@@ -26,6 +26,13 @@ fn stamp(meta: &std::fs::Metadata) -> Stamp {
     )
 }
 
+/// Whether two readings are the very same file in the very same state, by exactly the stamp the digest cache keys on
+/// (device, inode, size, modification and change time). The final descriptor checks of an inventory use this, so a file
+/// that moved its change time between the first reading and the last cannot pass them while failing the cache.
+pub(super) fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    stamp(a) == stamp(b)
+}
+
 /// The digest recorded under `slot` for a file with exactly this stamp, if any.
 pub(super) fn lookup(slot: &'static str, meta: &std::fs::Metadata) -> Option<String> {
     let guard = SEEN.lock().ok()?;
@@ -60,7 +67,10 @@ mod tests {
         );
         // Same size, different content: the change time moves, so the stamp no longer matches.
         std::thread::sleep(std::time::Duration::from_millis(20));
+        let same_before = std::fs::metadata(&path).unwrap();
         std::fs::write(&path, b"MZ two").unwrap();
+        // The final descriptor checks use the cache's own stamp, so what the cache refuses they refuse too.
+        assert!(!same_file(&same_before, &std::fs::metadata(&path).unwrap()));
         assert_eq!(
             lookup("test-slot", &std::fs::metadata(&path).unwrap()),
             None
