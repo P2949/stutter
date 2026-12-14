@@ -15,7 +15,7 @@ pub const RECURRENCE: u32 = 3;
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub struct BankSummary {
-    pub cpu: u32,
+    pub processor: u32,
     pub bank: u32,
     pub corrected: u32,
     /// Uncorrected, processor-context-corrupt or overflowed.
@@ -48,7 +48,7 @@ pub fn classify(text: &str) -> MachineChecks {
     let mut banks: BTreeMap<(u32, u32), BankSummary> = BTreeMap::new();
     for (cpu, bank, status) in text.lines().filter_map(parse) {
         let entry = banks.entry((cpu, bank)).or_insert_with(|| BankSummary {
-            cpu,
+            processor: cpu,
             bank,
             ..BankSummary::default()
         });
