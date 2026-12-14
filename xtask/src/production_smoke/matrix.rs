@@ -322,9 +322,13 @@ fn spawn_until_applied(
     let original = allowed_lists(pid);
     let mut outcome = Outcome::default();
     let deadline = Instant::now() + Duration::from_secs(seconds);
+    // The product can revert an experiment about a second after applying it, so the kernel's view is sampled every 50 ms from the
+    // start, not once after the record is seen: a change that came and went inside one poll interval is still a change.
+    let mut saw_change = false;
     while Instant::now() < deadline && !outcome.applied {
         fold_outcome(&mut outcome, &new_records(history, &mut offset), pid, ticks);
-        std::thread::sleep(Duration::from_millis(500));
+        saw_change |= placement_changed(&original, &allowed_lists(pid));
+        std::thread::sleep(Duration::from_millis(50));
     }
     anyhow::ensure!(
         outcome.applied,
@@ -332,7 +336,7 @@ fn spawn_until_applied(
     );
     // The kernel's own view of the placement, not the controller's report of what it did.
     let mut last = allowed_lists(pid);
-    let mut physically_changed = placement_changed(&original, &last);
+    let mut physically_changed = saw_change || placement_changed(&original, &last);
     let readback = Instant::now() + Duration::from_secs(10);
     while !physically_changed && Instant::now() < readback {
         std::thread::sleep(Duration::from_millis(250));
