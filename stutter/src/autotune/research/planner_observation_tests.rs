@@ -156,4 +156,9 @@ fn a_planner_observation_that_is_not_what_its_raw_windows_counted_is_refused() {
     let mut moved = windows();
     moved[3]["attempt"] = 9.into();
     assert_eq!(matches(&moved), why);
+    // A second window for the same process is no window at all: the first must not hide it.
+    let mut doubled = windows();
+    let twin = doubled[3].clone();
+    doubled.as_array_mut().unwrap().push(twin);
+    assert_eq!(matches(&doubled), why);
 }

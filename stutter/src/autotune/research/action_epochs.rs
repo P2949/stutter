@@ -371,12 +371,15 @@ pub fn record_matches_epochs(
     let pairs = record["pairs"].as_array().ok_or(WHY)?;
     let windows = windows.as_array().ok_or(WHY)?;
     let receipts = receipts.as_array().ok_or(WHY)?;
+    // Exactly one raw window per attempt process: a duplicate would let the first hide the second, so it is no window.
     let raw_of = |process: &super::child_verify::AttemptProcess| {
-        windows.iter().find(|w| {
+        let mut matching = windows.iter().filter(|w| {
             w["attempt"].as_u64() == Some(u64::from(process.slot))
                 && w["pid"].as_u64() == Some(u64::from(process.pid.as_u32()))
                 && w["start_ticks"].as_u64() == Some(process.start_ticks)
-        })
+        });
+        let first = matching.next()?;
+        matching.next().is_none().then_some(first)
     };
     let epochs_of = |process: &super::child_verify::AttemptProcess| -> Option<Vec<Epoch>> {
         let window = raw_of(process)?;

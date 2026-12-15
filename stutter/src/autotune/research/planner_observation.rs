@@ -109,14 +109,16 @@ pub fn matches_windows(
             .iter()
             .find(|p| p.slot as u64 == entry["slot"].as_u64().unwrap_or(u64::MAX))
             .ok_or(WHY)?;
-        let window = windows
-            .iter()
-            .find(|w| {
-                w["attempt"].as_u64() == Some(u64::from(process.slot))
-                    && w["pid"].as_u64() == Some(u64::from(process.pid.as_u32()))
-                    && w["start_ticks"].as_u64() == Some(process.start_ticks)
-            })
-            .ok_or(WHY)?;
+        // One window per attempt process: a duplicate would let the first hide the second.
+        let mut matching = windows.iter().filter(|w| {
+            w["attempt"].as_u64() == Some(u64::from(process.slot))
+                && w["pid"].as_u64() == Some(u64::from(process.pid.as_u32()))
+                && w["start_ticks"].as_u64() == Some(process.start_ticks)
+        });
+        let window = matching.next().ok_or(WHY)?;
+        if matching.next().is_some() {
+            return Err(WHY);
+        }
         let counted = |name: &str| window[name].as_u64().ok_or(WHY);
         let candidates = match action {
             ResearchAction::CpuAffinityProfile => counted("affinity_candidates")?,
