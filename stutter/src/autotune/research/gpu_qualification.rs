@@ -513,16 +513,20 @@ pub fn verify(
     if receipt.runs.iter().any(|run| !run.clean) {
         return Status::InsufficientEvidence("a launch is recorded unclean");
     }
-    let facts = match reconstruct(&receipt, evidence_dir) {
+    let mut facts = match reconstruct(&receipt, evidence_dir) {
         Ok(facts) => facts,
         Err(why) => return Status::InsufficientEvidence(why),
     };
-    // Typed per-run facts, when a run carries them (or when every run must), hold it to what they say.
-    if let Err(why) = super::gpu_qualification_facts::check(
+    // Typed per-run facts, when a run carries them (or when every run must), hold it to what they say. The continuous
+    // exposure they derive governs long-session admission: it can only lower what the benchmark summaries reconstruct,
+    // never raise it (A47-02).
+    match super::gpu_qualification_facts::check(
         &receipt,
         super::gpu_qualification_facts::REQUIRE_RUN_FACTS,
     ) {
-        return Status::InsufficientEvidence(why);
+        Ok(Some(typed)) => facts.continuous_seconds = facts.continuous_seconds.min(typed),
+        Ok(None) => {}
+        Err(why) => return Status::InsufficientEvidence(why),
     }
     if facts.sustained_seconds < MIN_SUSTAINED_SECONDS {
         return Status::InsufficientEvidence("measured sustained exposure too short");

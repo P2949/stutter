@@ -47,14 +47,23 @@ impl Exposure {
         if self.largest_gap_seconds > MAX_EXPOSURE_GAP_SECONDS {
             return Err("a run's exposure has a gap, so it was not one continuous exposure");
         }
-        Ok(self.last_sample_unix - self.first_sample_unix)
+        // Samples that span the interval cannot be spaced closer than its span over its intervals: a claimed largest gap
+        // below that is arithmetically impossible, so the summary contradicts itself (A47-02).
+        let span = self.last_sample_unix - self.first_sample_unix;
+        let intervals = u64::from(self.samples - 1);
+        if u64::from(self.largest_gap_seconds).saturating_mul(intervals) < span {
+            return Err(
+                "a run's exposure sample count cannot span its interval within its claimed gap",
+            );
+        }
+        Ok(span)
     }
 }
 
 /// The checks every present fact must pass, and the requirement that they are present when it is switched on. The
-/// longest derived continuous exposure of a continuous-stratum run is returned (zero when no run carries facts).
-pub fn check(receipt: &Receipt, require: bool) -> Result<u64, &'static str> {
-    let mut longest = 0;
+/// longest derived continuous exposure of a continuous-stratum run is returned, `None` when no such run carries facts.
+pub fn check(receipt: &Receipt, require: bool) -> Result<Option<u64>, &'static str> {
+    let mut longest = None;
     for run in &receipt.runs {
         let Some(facts) = run.facts.as_ref() else {
             if require {
@@ -75,7 +84,7 @@ pub fn check(receipt: &Receipt, require: bool) -> Result<u64, &'static str> {
         }
         let seconds = facts.exposure.continuous_seconds(run)?;
         if run.stratum == CONTINUOUS_STRATUM {
-            longest = longest.max(seconds);
+            longest = longest.max(Some(seconds));
         }
     }
     Ok(longest)
