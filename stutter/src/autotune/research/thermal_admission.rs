@@ -114,12 +114,19 @@ impl ThermalGate {
         held: Duration,
     ) -> Admission {
         let (Some(cpu), Some(gpu)) = (reading.cpu_mc, reading.gpu_mc) else {
+            self.reset();
             return Admission::Defer(Deferral::SensorUnavailable);
         };
         if near_limit(cpu, limits.cpu_mc, CPU_CEILING_MC)
             || near_limit(gpu, limits.gpu_mc, GPU_CEILING_MC)
         {
+            self.reset();
             return Admission::Defer(Deferral::NearCriticalLimit);
+        }
+        // The limits the band was frozen under are part of what it compares (A47-03): other limits are another machine state.
+        if self.band.is_some_and(|band| limits_changed(&band, limits)) {
+            self.reset();
+            return Admission::Defer(Deferral::SensorUnavailable);
         }
         // A band that names its sensors is only satisfied by readings from those sensors.
         if self.band.is_some_and(|band| {
@@ -129,6 +136,7 @@ impl ThermalGate {
                     .gpu_sensor
                     .is_some_and(|id| reading.gpu_sensor != Some(id))
         }) {
+            self.reset();
             return Admission::Defer(Deferral::SensorUnavailable);
         }
         // A reading from another sensor than the last one is not the same series: start steadiness over.
@@ -194,13 +202,27 @@ impl ThermalGate {
         {
             return Some(Deferral::SensorUnavailable);
         }
+        if limits_changed(&band, limits) {
+            return Some(Deferral::SensorUnavailable);
+        }
         let margin = band.tolerance_mc;
         if cpu > band.cpu_low_mc.saturating_add(margin)
             || gpu > band.gpu_low_mc.saturating_add(margin)
         {
             return Some(Deferral::DidNotSettle);
         }
+        // The same lower bound the admission uses: a machine that cooled after it was admitted is not the compared state.
+        if cpu < band.cpu_high_mc.saturating_sub(margin)
+            || gpu < band.gpu_high_mc.saturating_sub(margin)
+        {
+            return Some(Deferral::BelowBand);
+        }
         None
+    }
+
+    /// The whole wait a launch may be held back for before a persistent refusal is a finished answer.
+    pub fn max_wait(&self) -> Duration {
+        self.budget.max_wait
     }
 
     fn steady(&self) -> bool {
@@ -212,6 +234,15 @@ impl ThermalGate {
             && spread(|r| r.cpu_mc).is_some_and(|s| s <= self.budget.steady_spread_mc)
             && spread(|r| r.gpu_mc).is_some_and(|s| s <= self.budget.steady_spread_mc)
     }
+}
+
+/// Whether the band names critical limits that are not the ones read now (a band frozen without them compares none).
+fn limits_changed(band: &ThermalBand, limits: ThermalReading) -> bool {
+    band.cpu_limit_mc
+        .is_some_and(|frozen| limits.cpu_mc != Some(frozen))
+        || band
+            .gpu_limit_mc
+            .is_some_and(|frozen| limits.gpu_mc != Some(frozen))
 }
 
 fn near_limit(value: i32, limit: Option<i32>, fallback: i32) -> bool {

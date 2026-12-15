@@ -166,3 +166,66 @@ fn the_port_is_handed_a_thermal_read_that_refuses_once_the_machine_leaves_the_ba
     write("80000", "70000");
     assert!(recheck().is_some());
 }
+
+/// A persistent refusal other than "never settled" is also a finished, typed answer once its budget is spent, instead of
+/// holding the study until the campaign deadline (A46-07): an unreadable sensor, a band under changed limits, a machine
+/// colder than the band. The wait is never restarted by the repeated invalid readings.
+#[test]
+fn every_persistent_thermal_refusal_ends_in_its_typed_terminal_answer() {
+    use crate::autotune::research::{
+        thermal::ThermalBand,
+        thermal_admission::{StabilizationBudget, ThermalGate},
+    };
+    let band = ThermalBand {
+        cpu_low_mc: 50_000,
+        cpu_high_mc: 52_000,
+        gpu_low_mc: 45_000,
+        gpu_high_mc: 46_000,
+        tolerance_mc: 4_000,
+        cpu_sensor: None,
+        gpu_sensor: None,
+        cpu_limit_mc: Some(95_000),
+        gpu_limit_mc: Some(100_000),
+    };
+    let answer = |setup: &dyn Fn(&std::path::Path)| {
+        let hwmon = tempfile::tempdir().unwrap();
+        setup(hwmon.path());
+        let mut host = host(vec![]);
+        host.hwmon_root = hwmon.path().to_path_buf();
+        host.set_thermal_band(Some(band));
+        host.thermal_gate = Some(ThermalGate::new(
+            Some(band),
+            StabilizationBudget::new(std::time::Duration::from_millis(1), 3, 1_500).unwrap(),
+        ));
+        assert!(!host.safe_window());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        assert!(!host.safe_window());
+        // Later recovery does not reopen the answered study.
+        assert!(!host.safe_window());
+        host.thermal_terminal()
+    };
+    let write = |root: &std::path::Path, cpu: &str, gpu: &str, cpu_crit: &str, gpu_crit: &str| {
+        for (index, (name, value, crit)) in [("coretemp", cpu, cpu_crit), ("amdgpu", gpu, gpu_crit)]
+            .into_iter()
+            .enumerate()
+        {
+            let dir = root.join(format!("hwmon{index}"));
+            std::fs::create_dir_all(dir.join("device")).unwrap();
+            std::fs::write(dir.join("name"), name).unwrap();
+            std::fs::write(dir.join("temp1_input"), value).unwrap();
+            std::fs::write(dir.join("temp1_crit"), crit).unwrap();
+        }
+    };
+    // No readable sensor at all.
+    assert_eq!(answer(&|_| {}), Some("ThermalSensorUnavailable"));
+    // The limits are not the ones the band was frozen under.
+    assert_eq!(
+        answer(&|root| write(root, "51000", "45500", "90000", "100000")),
+        Some("ThermalSensorUnavailable")
+    );
+    // Colder than the band, for the whole budget.
+    assert_eq!(
+        answer(&|root| write(root, "30000", "30000", "95000", "100000")),
+        Some("ThermalBelowBand")
+    );
+}

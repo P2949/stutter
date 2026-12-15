@@ -236,3 +236,44 @@ fn the_dispatch_looks_again_and_refuses_a_machine_that_changed_since_admission()
         Some(Deferral::SensorUnavailable)
     );
 }
+
+/// The dispatch-time check uses the same lower bound and the same limits as the admission (A46-08, A47-03): a machine
+/// that cooled below the band, or whose limits are not the frozen ones, is refused at the last moment too.
+#[test]
+fn the_dispatch_recheck_refuses_a_cold_machine_and_changed_limits_like_the_admission() {
+    let band = ThermalBand {
+        cpu_low_mc: 50_000,
+        cpu_high_mc: 52_000,
+        gpu_low_mc: 45_000,
+        gpu_high_mc: 46_000,
+        tolerance_mc: 4_000,
+        cpu_sensor: None,
+        gpu_sensor: None,
+        cpu_limit_mc: Some(95_000),
+        gpu_limit_mc: Some(100_000),
+    };
+    let reading = |cpu: i32, gpu: i32| ThermalReading {
+        cpu_mc: Some(cpu),
+        gpu_mc: Some(gpu),
+        ..Default::default()
+    };
+    let gate = ThermalGate::new(Some(band), SETTLE_BUDGET);
+    let frozen = reading(95_000, 100_000);
+    assert_eq!(gate.recheck(reading(51_000, 45_500), frozen), None);
+    assert_eq!(
+        gate.recheck(reading(40_000, 45_500), frozen),
+        Some(Deferral::BelowBand)
+    );
+    assert_eq!(
+        gate.recheck(reading(51_000, 30_000), frozen),
+        Some(Deferral::BelowBand)
+    );
+    assert_eq!(
+        gate.recheck(reading(51_000, 45_500), reading(90_000, 100_000)),
+        Some(Deferral::SensorUnavailable)
+    );
+    assert_eq!(
+        gate.recheck(reading(60_000, 45_500), frozen),
+        Some(Deferral::DidNotSettle)
+    );
+}

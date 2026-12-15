@@ -190,29 +190,33 @@ impl<P: SteamPort> SteamAttemptHost<P> {
     }
 
     fn thermal_admits(&mut self) -> bool {
-        use super::thermal_admission::Admission;
+        use super::thermal_admission::{Admission, Deferral};
         if self.thermal_gate.is_none() {
             return true;
         }
         if self.thermal_terminal.is_some() {
             return false;
         }
-        // The hotspot channel reaches its limit before the edge channel the bands use: never start next to it.
-        if Self::junction_blocks(&self.hwmon_root) {
-            return false;
-        }
-        let Some(gate) = self.thermal_gate.as_mut() else {
-            return true;
-        };
+        // The wait is measured from the first refusal and is never restarted by a later invalid reading (A46-07).
         let held = self
             .thermal_held_since
             .get_or_insert_with(std::time::Instant::now)
             .elapsed();
-        let admission = gate.observe(
-            super::thermal::read(&self.hwmon_root),
-            super::thermal::read_limits(&self.hwmon_root),
-            held,
-        );
+        let Some(gate) = self.thermal_gate.as_mut() else {
+            return true;
+        };
+        // The hotspot channel reaches its limit before the edge channel the bands use: never start next to it. It is a
+        // typed deferral with the same finite wait as every other, and the steadiness gathered so far is not kept across it.
+        let admission = if Self::junction_blocks(&self.hwmon_root) {
+            gate.reset();
+            Admission::Defer(Deferral::NearCriticalLimit)
+        } else {
+            gate.observe(
+                super::thermal::read(&self.hwmon_root),
+                super::thermal::read_limits(&self.hwmon_root),
+                held,
+            )
+        };
         if admission == Admission::Admit {
             self.thermal_held_since = None;
             gate.reset();
@@ -224,9 +228,9 @@ impl<P: SteamPort> SteamAttemptHost<P> {
                 deferral.code(),
                 held.as_secs()
             );
-            // A wait that spent its whole budget without settling is a finished answer for this study, not a reason
-            // to keep waiting until the campaign deadline.
-            if deferral == super::thermal_admission::Deferral::DidNotSettle {
+            // Every refusal that outlasts the whole budget is a finished, typed answer for this study, not a reason to
+            // keep waiting until the campaign deadline. An attempt that never launched is charged nothing.
+            if deferral == Deferral::DidNotSettle || held >= gate.max_wait() {
                 self.thermal_terminal = Some(deferral.code());
             }
         } else {
