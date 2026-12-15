@@ -144,13 +144,7 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             Class::Environment,
             "SafeWindowClosed",
         )?;
-        if let Some(code) = self.dispatch_recheck.as_ref().and_then(|read| read()) {
-            return Err(LaunchFailure {
-                class: Class::Interrupted,
-                code,
-            }
-            .into());
-        }
+        self.final_fence()?;
         LaunchFailure::require(
             self.gpu
                 .as_mut()
@@ -159,6 +153,30 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             "GpuAttemptMarkerNotDurable",
         )?;
         self.start_unit(dispatch, slot, context)
+    }
+
+    /// The last observations before the marker and the manager request, cheapest and most time-sensitive last (A47-05).
+    pub(super) fn final_fence(&mut self) -> anyhow::Result<()> {
+        LaunchFailure::require(
+            self.gpu
+                .as_ref()
+                .is_none_or(|guard| !guard.configuration_drifted()),
+            Class::Health,
+            "BlockedGpuConfigurationDrifted",
+        )?;
+        LaunchFailure::require(
+            self.steam_and_prefilter_clear(),
+            Class::Environment,
+            "SafeWindowClosed",
+        )?;
+        if let Some(code) = self.dispatch_recheck.as_ref().and_then(|read| read()) {
+            return Err(LaunchFailure {
+                class: Class::Interrupted,
+                code,
+            }
+            .into());
+        }
+        Ok(())
     }
 
     fn frozen_installation_matches(&self, context: &DispatchContextV1) -> bool {

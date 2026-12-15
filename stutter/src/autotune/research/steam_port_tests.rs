@@ -684,3 +684,6 @@ mod stop;
 
 #[path = "steam_port_cache_tests.rs"]
 mod cache;
+
+#[path = "steam_port_fence_tests.rs"]
+mod fence;

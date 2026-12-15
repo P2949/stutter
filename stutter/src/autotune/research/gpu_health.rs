@@ -368,7 +368,7 @@ impl GpuGuard {
 
     /// Whether the GPU configuration differs from the one read when the attempt began. Only the stable
     /// identity is read (a few small files); the receipt and its evidence are not re-hashed on every poll.
-    fn configuration_drifted(&self) -> bool {
+    pub(super) fn configuration_drifted(&self) -> bool {
         let Some(gate) = self.qualification.as_ref() else {
             return false;
         };
