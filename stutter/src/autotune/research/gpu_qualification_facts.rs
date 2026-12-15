@@ -20,6 +20,10 @@ pub struct Exposure {
     pub last_sample_unix: u64,
     pub samples: u32,
     pub largest_gap_seconds: u32,
+    /// The raw sample timestamps, when the producer recorded them. Present, they are the evidence and the summary above
+    /// must be exactly what they give; absent, only the arithmetic bound on the summary applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_unix: Option<Vec<u64>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,9 +39,43 @@ pub struct RunFacts {
     pub restore_readback_equal: bool,
 }
 
+/// The most raw timestamps one run may carry; a longer series is refused rather than read without bound.
+pub const MAX_RAW_SAMPLES: usize = 200_000;
+
 impl Exposure {
+    /// Reconstructs the summary from the raw timestamps and requires it to be exactly the stated one: the count, the
+    /// first and last, and the largest gap. Timestamps must strictly increase, so a repeated or reordered sample (a
+    /// padded series) is refused.
+    fn agrees_with(&self, raw: &[u64]) -> Result<(), &'static str> {
+        if raw.len() > MAX_RAW_SAMPLES {
+            return Err("a run's raw exposure samples exceed the bound");
+        }
+        if raw.windows(2).any(|pair| pair[1] <= pair[0]) {
+            return Err("a run's raw exposure samples are not strictly increasing");
+        }
+        let (Some(first), Some(last)) = (raw.first(), raw.last()) else {
+            return Err("a run's raw exposure samples are empty");
+        };
+        let largest = raw
+            .windows(2)
+            .map(|pair| pair[1] - pair[0])
+            .max()
+            .unwrap_or(0);
+        if u64::try_from(raw.len()) != Ok(u64::from(self.samples))
+            || *first != self.first_sample_unix
+            || *last != self.last_sample_unix
+            || largest != u64::from(self.largest_gap_seconds)
+        {
+            return Err("a run's exposure summary contradicts its raw samples");
+        }
+        Ok(())
+    }
+
     /// The continuous seconds this exposure proves, or why it proves none.
     pub fn continuous_seconds(&self, run: &RunRecord) -> Result<u64, &'static str> {
+        if let Some(raw) = &self.sample_unix {
+            self.agrees_with(raw)?;
+        }
         if self.samples < 2 || self.last_sample_unix <= self.first_sample_unix {
             return Err("a run's exposure has no sampled interval");
         }

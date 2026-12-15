@@ -24,6 +24,7 @@ fn facts() -> RunFacts {
             last_sample_unix: 1_850,
             samples: 800,
             largest_gap_seconds: 2,
+            sample_unix: None,
         },
         journal_boot_id: "255a1b3b-5f48-4bcb-b296-8a1ba23e2583".into(),
         restore_readback_equal: true,
@@ -100,4 +101,50 @@ fn only_a_continuous_run_with_facts_reports_a_typed_exposure() {
     let mut continuous = run(CONTINUOUS_STRATUM);
     continuous.facts = Some(facts());
     assert_eq!(check(&receipt_with(continuous), true), Ok(Some(840)));
+}
+
+/// Raw timestamps, when present, are the evidence: the summary must be exactly what they give (A46-04 / A47-02).
+#[test]
+fn raw_exposure_samples_must_reproduce_the_summary_exactly() {
+    let record = run(CONTINUOUS_STRATUM);
+    let raw: Vec<u64> = (0..=420).map(|step| 1_010 + step * 2).collect();
+    let exposure = |raw: Vec<u64>| Exposure {
+        first_sample_unix: *raw.first().unwrap(),
+        last_sample_unix: *raw.last().unwrap(),
+        samples: u32::try_from(raw.len()).unwrap(),
+        largest_gap_seconds: 2,
+        sample_unix: Some(raw),
+    };
+    assert_eq!(exposure(raw.clone()).continuous_seconds(&record), Ok(840));
+
+    // a summary that disagrees with the series: count, ends, largest gap
+    let mut wrong = exposure(raw.clone());
+    wrong.samples += 1;
+    assert!(wrong.continuous_seconds(&record).is_err());
+    let mut wrong = exposure(raw.clone());
+    wrong.largest_gap_seconds = 1;
+    assert!(wrong.continuous_seconds(&record).is_err());
+    let mut wrong = exposure(raw.clone());
+    wrong.first_sample_unix -= 1;
+    assert!(wrong.continuous_seconds(&record).is_err());
+
+    // a padded, reordered or empty series, and a sparse one (a gap above the continuous bound)
+    let mut padded = raw.clone();
+    padded.push(*padded.last().unwrap());
+    let mut summary = exposure(raw.clone());
+    summary.samples = u32::try_from(padded.len()).unwrap();
+    summary.sample_unix = Some(padded);
+    assert!(summary.continuous_seconds(&record).is_err());
+    let mut summary = exposure(raw.clone());
+    summary.sample_unix = Some(Vec::new());
+    assert!(summary.continuous_seconds(&record).is_err());
+    let mut sparse = raw.clone();
+    sparse.drain(100..200);
+    let mut summary = exposure(sparse);
+    summary.largest_gap_seconds = 202;
+    assert!(summary.continuous_seconds(&record).is_err());
+
+    // a series outside the launch window is refused as before
+    let late: Vec<u64> = (0..=10).map(|step| 1_895 + step * 2).collect();
+    assert!(exposure(late).continuous_seconds(&record).is_err());
 }
