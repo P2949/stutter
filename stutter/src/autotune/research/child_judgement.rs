@@ -405,18 +405,29 @@ pub(super) fn action_result(
             .as_u64()
             .is_some_and(|attempt| slots.iter().any(|slot| u64::from(*slot) == attempt))
     };
-    let (record, windows, receipts) = (
+    let (record, receipts) = (
         serde_json::from_slice::<serde_json::Value>(&bytes).ok()?,
-        super::resident_observer::archive::read_where(
+        read("action-receipts.json")?,
+    );
+    // Each process's own raw window, read alone and exactly one of it: the replay never holds every window's epochs at once.
+    let window_of = |process: &super::child_verify::AttemptProcess| {
+        let rows = super::resident_observer::archive::read_where(
             dir,
             super::resident_observer::WINDOWS_FILE,
             uid,
-            of_these_attempts,
+            |row| {
+                row["attempt"].as_u64() == Some(u64::from(process.slot))
+                    && row["pid"].as_u64() == Some(u64::from(process.pid.as_u32()))
+                    && row["start_ticks"].as_u64() == Some(process.start_ticks)
+            },
         )
-        .ok()?,
-        read("action-receipts.json")?,
-    );
-    super::action_epochs::record_matches_epochs(&record, &windows, &receipts, &processes).ok()?;
+        .ok()?;
+        let [window] = rows.as_array()?.as_slice() else {
+            return None;
+        };
+        Some(window.clone())
+    };
+    super::action_epochs::record_matches_epochs(&record, &window_of, &receipts, &processes).ok()?;
     // And the guard facts are what its archived raw events give over those same stretches.
     let events = super::resident_observer::archive::read_where(
         dir,

@@ -363,31 +363,13 @@ pub fn pair_ranges(
 /// its raw source, or whose attempt kept no epochs, is refused.
 pub fn record_matches_epochs(
     record: &serde_json::Value,
-    windows: &serde_json::Value,
+    window_of: &dyn Fn(&super::child_verify::AttemptProcess) -> Option<serde_json::Value>,
     receipts: &serde_json::Value,
     processes: &[super::child_verify::AttemptProcess],
 ) -> Result<(), &'static str> {
     const WHY: &str = "ActionWindowsNotFromTheEpochs";
     let pairs = record["pairs"].as_array().ok_or(WHY)?;
-    let windows = windows.as_array().ok_or(WHY)?;
     let receipts = receipts.as_array().ok_or(WHY)?;
-    // Exactly one raw window per attempt process: a duplicate would let the first hide the second, so it is no window.
-    let raw_of = |process: &super::child_verify::AttemptProcess| {
-        let mut matching = windows.iter().filter(|w| {
-            w["attempt"].as_u64() == Some(u64::from(process.slot))
-                && w["pid"].as_u64() == Some(u64::from(process.pid.as_u32()))
-                && w["start_ticks"].as_u64() == Some(process.start_ticks)
-        });
-        let first = matching.next()?;
-        matching.next().is_none().then_some(first)
-    };
-    let epochs_of = |process: &super::child_verify::AttemptProcess| -> Option<Vec<Epoch>> {
-        let window = raw_of(process)?;
-        if window["epochs_truncated"] == true {
-            return None;
-        }
-        serde_json::from_value(window["epochs"].clone()).ok()
-    };
     let process_of = |slot: &serde_json::Value| {
         processes
             .iter()
@@ -419,7 +401,13 @@ pub fn record_matches_epochs(
         for (process, range, window) in
             [(off, off_range, &pair["off"]), (on, on_range, &pair["on"])]
         {
-            let epochs = epochs_of(process).ok_or(WHY)?;
+            // One process's raw window at a time, so no more than one window's epochs is ever held.
+            let raw = window_of(process).ok_or(WHY)?;
+            if raw["epochs_truncated"] == true {
+                return Err(WHY);
+            }
+            let epochs: Vec<Epoch> =
+                serde_json::from_value(raw["epochs"].clone()).map_err(|_| WHY)?;
             let population = if process.slot == on.slot {
                 population_with_gate_boundaries(&epochs, range.0, range.1, &gate_boundaries)
             } else {
@@ -428,7 +416,6 @@ pub fn record_matches_epochs(
             let Some((buckets, max_ns, _)) = population else {
                 return Err(WHY);
             };
-            let raw = raw_of(process).ok_or(WHY)?;
             let (Some(lost), Some(invalid), Some(target_changed)) = (
                 raw["lost_events"].as_u64(),
                 raw["invalid_intervals"].as_u64(),
