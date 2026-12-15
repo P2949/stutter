@@ -2,7 +2,7 @@
 //! exact condition that would unblock it (PLAN 10). A reason not listed is stated as such, never given a guess.
 
 /// `(this build's code, the plan's name, what must be true before trying again)`.
-const CODES: [(&str, Option<&str>, &str); 75] = [
+const CODES: [(&str, Option<&str>, &str); 76] = [
     (
         "ActionNotIndicated",
         None,
@@ -57,6 +57,11 @@ const CODES: [(&str, Option<&str>, &str); 75] = [
         "BlockedGpuStability",
         Some("GPUReset"),
         "the operator acknowledging the recorded GPU incident",
+    ),
+    (
+        "BlockedGpuConfigurationDrifted",
+        None,
+        "the GPU configuration matching the one the attempt began under, which only a new attempt under a stable configuration provides",
     ),
     (
         "BlockedHardware",
