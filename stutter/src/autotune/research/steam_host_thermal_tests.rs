@@ -165,6 +165,9 @@ fn the_port_is_handed_a_thermal_read_that_refuses_once_the_machine_leaves_the_ba
     assert_eq!(recheck(), None);
     write("80000", "70000");
     assert!(recheck().is_some());
+    // The sample the dispatch check last rested on is kept for the receipt, replacing the earlier start read.
+    let kept = host.thermal_dispatch_read.lock().unwrap().take();
+    assert_eq!(kept.map(|(reading, _)| reading.cpu_mc), Some(Some(80_000)));
 }
 
 /// A persistent refusal other than "never settled" is also a finished, typed answer once its budget is spent, instead of

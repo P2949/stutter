@@ -36,6 +36,12 @@ pub enum GameState {
 }
 
 /// A last safety read taken right before dispatch: the typed refusal code, or `None` when the host is still safe.
+/// A temperature reading and the critical limits read with it.
+type ThermalPair = (
+    super::thermal::ThermalReading,
+    super::thermal::ThermalReading,
+);
+
 pub type DispatchRecheck = Box<dyn Fn() -> Option<&'static str> + Send>;
 
 pub trait SteamPort {
@@ -114,6 +120,9 @@ pub struct SteamAttemptHost<P: SteamPort> {
         super::thermal::ThermalReading,
         super::thermal::ThermalReading,
     )>,
+    /// The last temperatures read by the final dispatch check, just before the game was started: the sample the
+    /// launch actually rested on, which replaces the earlier start read when the attempt finishes.
+    thermal_dispatch_read: std::sync::Arc<std::sync::Mutex<Option<ThermalPair>>>,
     /// Whether the machine slept since the attempt was launched.
     suspend: suspend_watch::SuspendWatch,
     /// The running study's declared managed capture, the attempt's own capture, and whether it is bound to the game.
@@ -257,6 +266,7 @@ impl<P: SteamPort> SteamAttemptHost<P> {
             hwmon_root: PathBuf::from("/sys/class/hwmon"),
             stop_hold: None,
             thermal_start: None,
+            thermal_dispatch_read: std::sync::Arc::default(),
             suspend: Default::default(),
             instrumentation: None,
             capture: None,
@@ -468,21 +478,29 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
         self.warm_since = None;
         self.tool_dir = Some(tool_dir);
         self.suspend.arm();
+        if let Ok(mut last) = self.thermal_dispatch_read.lock() {
+            *last = None;
+        }
         self.thermal_start = Some((
             super::thermal::read(&self.hwmon_root),
             super::thermal::read_limits(&self.hwmon_root),
         ));
         let recheck: Option<DispatchRecheck> = self.thermal_gate.clone().map(|gate| {
             let root = self.hwmon_root.clone();
+            let seen = std::sync::Arc::clone(&self.thermal_dispatch_read);
             Box::new(move || {
                 if Self::junction_blocks(&root) {
                     return Some(super::thermal_admission::Deferral::NearCriticalLimit.code());
                 }
-                gate.recheck(
+                let (reading, limits) = (
                     super::thermal::read(&root),
                     super::thermal::read_limits(&root),
-                )
-                .map(super::thermal_admission::Deferral::code)
+                );
+                if let Ok(mut last) = seen.lock() {
+                    *last = Some((reading, limits));
+                }
+                gate.recheck(reading, limits)
+                    .map(super::thermal_admission::Deferral::code)
             }) as DispatchRecheck
         });
         self.port.set_dispatch_recheck(recheck);
@@ -561,7 +579,14 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
                 } else {
                     Progress::Finished {
                         evidence: AttemptEvidenceV1 {
-                            thermal: self.thermal_start.take().map(|(start, limit)| {
+                            thermal: self.thermal_start.take().map(|(early, early_limit)| {
+                                // The dispatch check's own last sample, when there was one, is what the launch rested on.
+                                let (start, limit) = self
+                                    .thermal_dispatch_read
+                                    .lock()
+                                    .ok()
+                                    .and_then(|mut last| last.take())
+                                    .unwrap_or((early, early_limit));
                                 super::thermal::ThermalContext {
                                     start,
                                     limit,
