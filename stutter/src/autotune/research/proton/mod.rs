@@ -18,7 +18,7 @@ mod tool;
 
 #[cfg(test)]
 use custom::{custom_candidates, supports_x86_64_v3, x86_64_v3_flag_sets_supported};
-pub(crate) use steam::inspect_proton_inventory;
+pub(crate) use steam::{UpdateFields, classify_update, inspect_proton_inventory};
 #[cfg(test)]
 use steam::{inspect_valve_stable, merge_valve_candidates};
 #[cfg(test)]

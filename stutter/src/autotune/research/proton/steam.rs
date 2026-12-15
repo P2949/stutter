@@ -86,28 +86,15 @@ fn read_steam_appmanifest(
     let install_dir = string(root, "installdir").unwrap_or_default().to_owned();
     let build_id = number("buildid").unwrap_or_default();
     anyhow::ensure!(build_id != 0, "Steam Proton build ID is missing");
-    let state_flags = number("stateflags");
-    let target = number("targetbuildid");
-    let download = (number("bytestodownload"), number("bytesdownloaded"));
-    let stage = (number("bytestostage"), number("bytesstaged"));
-    // Steam leaves `TargetBuildID` at the installed build once an update completes: only a different nonzero target is one still
-    // pending (Audit 36 section 7.3).
-    let pending_target = target.is_some_and(|value| value != 0 && value != build_id);
-    let update = if pending_target
-        || state_flags.is_some_and(|flags| flags & 2 != 0)
-        || matches!(download, (Some(total), Some(done)) if total != done)
-        || matches!(stage, (Some(total), Some(done)) if total != done)
-    {
-        SteamUpdateStatus::Updating
-    } else if state_flags == Some(4)
-        && target.is_some_and(|value| value == 0 || value == build_id)
-        && matches!(download, (Some(total), Some(done)) if total == done)
-        && matches!(stage, (Some(total), Some(done)) if total == done)
-    {
-        SteamUpdateStatus::NoPendingUpdateIndicated
-    } else {
-        SteamUpdateStatus::Unknown
-    };
+    let update = classify_update(
+        build_id,
+        UpdateFields {
+            state_flags: number("stateflags"),
+            target: number("targetbuildid"),
+            download: (number("bytestodownload"), number("bytesdownloaded")),
+            stage: (number("bytestostage"), number("bytesstaged")),
+        },
+    );
     Ok(Some(SteamAppManifest {
         app_id,
         name,
@@ -384,4 +371,107 @@ pub(crate) fn inspect_proton_inventory(
     };
     inventory.validate()?;
     Ok(inventory)
+}
+
+/// The manifest fields an update classification reads; an absent or malformed field is `None`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct UpdateFields {
+    pub state_flags: Option<u64>,
+    pub target: Option<u64>,
+    pub download: (Option<u64>, Option<u64>),
+    pub stage: (Option<u64>, Option<u64>),
+}
+
+/// Whether a Steam app has an update pending, from its manifest. The one predicate every manifest reader uses (Cyberpunk's
+/// and the Proton tools'), so the two cannot drift apart (W05 RC-3). Steam leaves `TargetBuildID` at the installed build
+/// once an update completes: only a different nonzero target is one still pending (Audit 36 section 7.3). A positive "no
+/// pending update" needs the flags at exactly 4 (fully installed), a target that is zero or the installed build, and
+/// equal download and stage totals; any field that is missing keeps the answer `Unknown`.
+pub(crate) fn classify_update(build_id: u64, fields: UpdateFields) -> SteamUpdateStatus {
+    let UpdateFields {
+        state_flags,
+        target,
+        download,
+        stage,
+    } = fields;
+    let pending_target = target.is_some_and(|value| value != 0 && value != build_id);
+    if pending_target
+        || state_flags.is_some_and(|flags| flags & 2 != 0)
+        || matches!(download, (Some(total), Some(done)) if total != done)
+        || matches!(stage, (Some(total), Some(done)) if total != done)
+    {
+        SteamUpdateStatus::Updating
+    } else if state_flags == Some(4)
+        && target.is_some_and(|value| value == 0 || value == build_id)
+        && matches!(download, (Some(total), Some(done)) if total == done)
+        && matches!(stage, (Some(total), Some(done)) if total == done)
+    {
+        SteamUpdateStatus::NoPendingUpdateIndicated
+    } else {
+        SteamUpdateStatus::Unknown
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    fn fields(
+        flags: Option<u64>,
+        target: Option<u64>,
+        to_download: u64,
+        downloaded: u64,
+    ) -> UpdateFields {
+        UpdateFields {
+            state_flags: flags,
+            target,
+            download: (Some(to_download), Some(downloaded)),
+            stage: (Some(0), Some(0)),
+        }
+    }
+
+    /// W05 RC-3: the one predicate. A completed install whose target equals the installed build (or is zero) is
+    /// positively no pending update; a different nonzero target, an update flag, or unequal totals is an update;
+    /// anything missing stays unknown.
+    #[test]
+    fn the_one_update_predicate_classifies_flags_targets_and_totals() {
+        use SteamUpdateStatus::{NoPendingUpdateIndicated as Clean, Unknown, Updating};
+        let build = 777;
+        assert_eq!(
+            classify_update(build, fields(Some(4), Some(build), 5, 5)),
+            Clean
+        );
+        assert_eq!(
+            classify_update(build, fields(Some(4), Some(0), 5, 5)),
+            Clean
+        );
+        assert_eq!(
+            classify_update(build, fields(Some(4), Some(888), 5, 5)),
+            Updating
+        );
+        assert_eq!(
+            classify_update(build, fields(Some(6), Some(build), 5, 5)),
+            Updating
+        );
+        assert_eq!(
+            classify_update(build, fields(Some(4), Some(build), 5, 4)),
+            Updating
+        );
+        let mut staged = fields(Some(4), Some(build), 5, 5);
+        staged.stage = (Some(9), Some(3));
+        assert_eq!(classify_update(build, staged), Updating);
+        // Missing flags, missing target, other flag values and absent totals prove nothing.
+        assert_eq!(
+            classify_update(build, fields(None, Some(build), 5, 5)),
+            Unknown
+        );
+        assert_eq!(classify_update(build, fields(Some(4), None, 5, 5)), Unknown);
+        assert_eq!(
+            classify_update(build, fields(Some(1), Some(build), 5, 5)),
+            Unknown
+        );
+        let mut absent = fields(Some(4), Some(build), 5, 5);
+        absent.download = (None, None);
+        assert_eq!(classify_update(build, absent), Unknown);
+    }
 }

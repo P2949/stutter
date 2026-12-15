@@ -176,28 +176,18 @@ fn parse_manifest(bytes: &[u8]) -> anyhow::Result<CyberpunkInstallation> {
         "Steam manifest is not the expected Cyberpunk installation"
     );
 
-    let state_flags = number(root, "stateflags");
-    let target_build_id = number(root, "targetbuildid");
-    let bytes_to_download = number(root, "bytestodownload");
-    let bytes_downloaded = number(root, "bytesdownloaded");
-    let bytes_to_stage = number(root, "bytestostage");
-    let bytes_staged = number(root, "bytesstaged");
-    let manifest_update_status = if target_build_id
-        .is_some_and(|target| target != 0 && target != build_id)
-        || number(root, "stateflags").is_some_and(|flags| flags & 2 != 0)
-        || matches!((bytes_to_download, bytes_downloaded), (Some(total), Some(done)) if total != done)
-        || matches!((bytes_to_stage, bytes_staged), (Some(total), Some(done)) if total != done)
-    {
-        SteamUpdateStatus::Updating
-    } else if state_flags == Some(4)
-        && target_build_id.is_some_and(|target| target == 0 || target == build_id)
-        && matches!((bytes_to_download, bytes_downloaded), (Some(total), Some(done)) if total == done)
-        && matches!((bytes_to_stage, bytes_staged), (Some(total), Some(done)) if total == done)
-    {
-        SteamUpdateStatus::NoPendingUpdateIndicated
-    } else {
-        SteamUpdateStatus::Unknown
-    };
+    let manifest_update_status = super::proton::classify_update(
+        build_id,
+        super::proton::UpdateFields {
+            state_flags: number(root, "stateflags"),
+            target: number(root, "targetbuildid"),
+            download: (
+                number(root, "bytestodownload"),
+                number(root, "bytesdownloaded"),
+            ),
+            stage: (number(root, "bytestostage"), number(root, "bytesstaged")),
+        },
+    );
 
     Ok(CyberpunkInstallation {
         app_id: app_id as u32,
