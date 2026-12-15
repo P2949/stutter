@@ -453,6 +453,31 @@ mod tests {
         runtime.proton_roots = vec!["/nix/store/zzz-other/files".into()];
         assert_eq!(runtime.bind_to(own), RuntimeBinding::Mismatched);
     }
+
+    /// Runtime equality holds at one evidence level only (W05 A39-09): captures with the same paths but no digest, digest
+    /// X and digest Y are never all one runtime, in any comparison order, and two of the same level agree.
+    #[test]
+    fn runtime_equality_never_falls_back_across_evidence_levels_in_any_order() {
+        let base = summarize(MAPS.as_bytes()).unwrap();
+        let with = |digest: Option<&str>| {
+            let mut runtime = base.clone();
+            runtime.runtime_content_sha256 = digest.map(|d| d.repeat(64));
+            runtime
+        };
+        let (none, x, y) = (with(None), with(Some("a")), with(Some("b")));
+        for (left, right) in [
+            (&none, &x),
+            (&none, &y),
+            (&x, &none),
+            (&y, &none),
+            (&x, &y),
+            (&y, &x),
+        ] {
+            assert!(!left.same_runtime(right));
+        }
+        assert!(none.same_runtime(&with(None)));
+        assert!(x.same_runtime(&with(Some("a"))));
+    }
 }
 
 #[cfg(test)]
