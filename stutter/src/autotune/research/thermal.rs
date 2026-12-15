@@ -260,10 +260,10 @@ pub fn band(contexts: impl IntoIterator<Item = Option<ThermalContext>>) -> Optio
             band.cpu_sensor = None;
             band.gpu_sensor = None;
         }
-        // The limits are named only when every pilot attempt ran under the same, known ones.
+        // Pilot attempts that ran under different critical limits are not one comparison: there is no band, never a band
+        // that quietly forgets its limits and behaves like a legacy one (A47-03).
         if !first && (band.cpu_limit_mc != limit.cpu_mc || band.gpu_limit_mc != limit.gpu_mc) {
-            band.cpu_limit_mc = None;
-            band.gpu_limit_mc = None;
+            return None;
         }
         first = false;
         band.cpu_low_mc = band.cpu_low_mc.min(cpu);

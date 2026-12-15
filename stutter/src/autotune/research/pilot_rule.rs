@@ -83,8 +83,14 @@ impl FrozenConfirmationRule {
                 (None, None) => String::new(),
                 (cpu, gpu) => format!(":sensors:{cpu:?}:{gpu:?}"),
             };
+            // The critical limits the pilot ran under are part of what was frozen (A47-03). A band frozen without them
+            // keeps its exact earlier encoding, so legacy digests do not change.
+            let limits = match (band.cpu_limit_mc, band.gpu_limit_mc) {
+                (None, None) => String::new(),
+                (cpu, gpu) => format!(":limits:{cpu:?}:{gpu:?}"),
+            };
             format!(
-                ":thermal:{}:{}:{}:{}{tolerance}{sensors}",
+                ":thermal:{}:{}:{}:{}{tolerance}{sensors}{limits}",
                 band.cpu_low_mc, band.cpu_high_mc, band.gpu_low_mc, band.gpu_high_mc
             )
         });
@@ -419,6 +425,38 @@ mod tests {
             ..band()
         };
         assert!(!rule_with(absurd).is_consistent());
+    }
+
+    #[test]
+    fn the_critical_limits_are_bound_by_the_digest_and_a_band_without_them_keeps_its_hash() {
+        let legacy = rule_with(band());
+        let limited = |cpu: Option<i32>, gpu: Option<i32>| {
+            rule_with(super::super::thermal::ThermalBand {
+                cpu_limit_mc: cpu,
+                gpu_limit_mc: gpu,
+                ..band()
+            })
+        };
+        let rule = limited(Some(95_000), Some(100_000));
+        assert!(rule.is_consistent());
+        assert_ne!(rule.rule_sha256, legacy.rule_sha256);
+        // Editing, dropping or adding a limit while keeping the frozen digest is not a consistent rule.
+        for edited in [
+            limited(Some(90_000), Some(100_000)),
+            limited(None, Some(100_000)),
+            limited(None, None),
+        ] {
+            let mut forged = rule.clone();
+            forged.thermal_band = edited.thermal_band;
+            assert!(!forged.is_consistent());
+            assert_ne!(edited.rule_sha256, rule.rule_sha256);
+        }
+        let mut stripped = legacy.clone();
+        stripped.thermal_band = rule.thermal_band;
+        assert!(
+            !stripped.is_consistent(),
+            "limits cannot be added to a legacy digest"
+        );
     }
 
     #[test]

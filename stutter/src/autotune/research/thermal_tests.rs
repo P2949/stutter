@@ -304,7 +304,7 @@ fn the_gpu_hotspot_channel_is_held_to_its_own_limit() {
 }
 
 /// The band also names the sensors' critical limits the pilot ran under: a confirmation under a different limit is not
-/// the same experiment, and a pilot whose attempts disagreed on the limit names none (A45-10).
+/// the same experiment (A45-10); a pilot whose attempts disagreed freezes no band at all (below).
 #[test]
 fn a_confirmation_under_a_different_critical_limit_is_outside_the_band() {
     let limited = |cpu: i32, gpu: i32| {
@@ -321,16 +321,23 @@ fn a_confirmation_under_a_different_critical_limit_is_outside_the_band() {
     assert!(!frozen.admits(limited(90_000, 100_000)));
     assert!(!frozen.admits(limited(95_000, 105_000)));
     assert!(!frozen.admits(context((50_000, 45_000), (52_000, 46_000))));
-    let mixed = band_of_mixed();
-    assert_eq!((mixed.cpu_limit_mc, mixed.gpu_limit_mc), (None, None));
-    assert!(mixed.admits(limited(1, 2)));
+}
 
-    fn band_of_mixed() -> ThermalBand {
-        let at = |cpu: i32| {
-            let mut context = context((50_000, 45_000), (52_000, 46_000)).unwrap();
-            context.limit = reading(cpu, 100_000);
-            Some(context)
-        };
-        band([at(95_000), at(90_000)]).unwrap()
-    }
+/// Pilot attempts that ran under different critical limits are not one comparison: no band is frozen, rather than a band
+/// that silently forgets its limits (A47-03). Attempts with no recorded limits (a legacy pilot) still freeze one.
+#[test]
+fn a_pilot_under_mixed_critical_limits_freezes_no_band() {
+    let with = |cpu: i32| {
+        let mut context = context((50_000, 45_000), (52_000, 46_000)).unwrap();
+        context.limit = reading(cpu, 100_000);
+        Some(context)
+    };
+    assert!(band([with(95_000), with(90_000)]).is_none());
+    let plain = || context((50_000, 45_000), (52_000, 46_000));
+    assert!(
+        band([with(95_000), plain()]).is_none(),
+        "known and unknown limits do not mix"
+    );
+    let legacy = band([plain(), plain()]).unwrap();
+    assert_eq!((legacy.cpu_limit_mc, legacy.gpu_limit_mc), (None, None));
 }
