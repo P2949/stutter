@@ -31,20 +31,40 @@ fn unsafe_observation_bypasses_active_window_wait() {
     let mut manager = LiveExperimentManager::new();
     manager.set_current_for_tests(live_experiment());
 
-    let mut disappeared = observation(1_000, 150);
+    // A safe observation inside the washout is held (the control): without it every `None` below could come from the
+    // default observation's unknown focus instead of the condition under test (W04 A-04/A-05/LX-13).
+    let safe = || {
+        let mut safe = observation(1_000, 150);
+        safe.focus_kind = Some(crate::focus::FocusGroupKind::Game);
+        safe.focus_confidence = 0.95;
+        safe.primary_situation =
+            crate::autotune::situation::SituationKind::GameCpuSchedulerPressure;
+        safe
+    };
+    assert!(matches!(
+        manager.active_window_decision(&safe()),
+        Some(AutotuneDecision::Noop { .. })
+    ));
+
+    let mut disappeared = safe();
     disappeared.target_present = false;
     assert!(manager.active_window_decision(&disappeared).is_none());
 
-    let mut low_quality = observation(1_000, 150);
+    let mut low_quality = safe();
     low_quality.data_quality = crate::autotune::quality::OnlineDataQuality::Low {
         reasons: vec!["stale target sample".to_owned()],
     };
     assert!(manager.active_window_decision(&low_quality).is_none());
 
-    let mut unhealthy = observation(1_000, 150);
+    let mut unhealthy = safe();
     unhealthy.system_health.ok_for_apply = false;
     unhealthy.system_health.reason_code = Some("instrumentation_probe_failed".to_owned());
     assert!(manager.active_window_decision(&unhealthy).is_none());
+
+    // Focus leaving the game ends the wait as well.
+    let mut idle = safe();
+    idle.focus_kind = Some(crate::focus::FocusGroupKind::Idle);
+    assert!(manager.active_window_decision(&idle).is_none());
 }
 
 #[test]
