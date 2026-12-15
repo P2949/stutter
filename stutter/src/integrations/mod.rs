@@ -214,7 +214,9 @@ fn is_scx_kernel_helper(comm: &str, stat: &str) -> bool {
     let Some((_, stat_comm)) = head.split_once(" (") else {
         return false;
     };
-    if stat_comm != "scx_enable_helper" {
+    // The kernel keeps 15 bytes of a task name, so the real thread is "scx_enable_help"; the full spelling is accepted
+    // too. The stat name must be one of those two, never a different process borrowing the comm.
+    if !matches!(stat_comm, "scx_enable_help" | "scx_enable_helper") {
         return false;
     }
     fields

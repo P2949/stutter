@@ -514,3 +514,34 @@ fn an_owner_that_appears_during_an_experiment_is_noticed_only_for_the_domain_it_
     assert!(!owner_appeared_for(&BTreeSet::new(), &quiet, Op::Nice));
     fs::remove_dir_all(&base).unwrap();
 }
+
+/// Linux keeps 15 bytes of a task name, so the real sched_ext helper kernel thread is `scx_enable_help` in both `comm`
+/// and `stat`: it must be recognized as the kernel helper (no owner), while a user process of the same name (no
+/// PF_KTHREAD) and one whose stat names another process stay owners (W04 PL-11/D-01).
+#[test]
+fn the_real_fifteen_byte_scx_helper_thread_is_a_kernel_helper_and_an_impostor_is_not() {
+    let base = root("scx-kernel-helper-15");
+    let (proc_root, sys) = (base.join("proc"), base.join("sys"));
+    fs::create_dir_all(&proc_root).unwrap();
+    sched_ext_state(&sys, "disabled", None);
+    process(&proc_root, 42, "scx_enable_help");
+    let stat = proc_root.join("42/stat");
+    fs::write(&stat, "42 (scx_enable_help) S 2 0 0 0 -1 2129984\n").unwrap();
+    assert_eq!(
+        probe(&proc_root, &sys).daemon(KnownOwner::ScxLoader),
+        Daemon::NotRunning
+    );
+    // The same name without PF_KTHREAD is a user process.
+    fs::write(&stat, "42 (scx_enable_help) S 2 0 0 0 -1 0\n").unwrap();
+    assert_eq!(
+        probe(&proc_root, &sys).daemon(KnownOwner::ScxLoader),
+        Daemon::Running
+    );
+    // A stat that names a different process does not vouch for the comm.
+    fs::write(&stat, "42 (other) S 2 0 0 0 -1 2129984\n").unwrap();
+    assert_eq!(
+        probe(&proc_root, &sys).daemon(KnownOwner::ScxLoader),
+        Daemon::Running
+    );
+    fs::remove_dir_all(&base).unwrap();
+}
