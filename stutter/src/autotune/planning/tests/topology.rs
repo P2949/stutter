@@ -345,6 +345,24 @@ fn generated_profile_validation_rejects_compositor_and_gamescope_targets() {
 }
 
 #[test]
+fn generated_profile_validation_rejects_a_rule_that_names_no_class() {
+    let topology = fake_topology_4c8t();
+    let profile = Profile {
+        name: "wildcard".to_owned(),
+        rules: vec![ProfileRule {
+            affinity: Some(crate::affinity::CpuMask::parse("0").unwrap()),
+            nice: None,
+            ionice: None,
+            match_class: Vec::new(),
+            match_comm: vec![crate::process_tree::CompiledPattern::new("*".to_owned()).unwrap()],
+        }],
+    };
+    let err = validate_generated_profile(&profile, &topology, &GeneratedCpuSetPolicy::default())
+        .unwrap_err();
+    assert!(err.contains("names no task class"), "{err}");
+}
+
+#[test]
 fn valid_generated_profile_plan_keeps_safe_templates_and_reports_rejections() {
     let topology = fake_topology_4c8t();
     let plan =

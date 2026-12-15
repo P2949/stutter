@@ -161,6 +161,13 @@ pub(crate) fn validate_generated_rule_mask(
         }
     }
 
+    // A rule that names no class matches every class, protected ones included, so a generated rule must name its classes.
+    if profile.name != "baseline-online" && rule.match_class.is_empty() {
+        return Err(format!(
+            "rule {index} names no task class, so it would also match protected realtime, input, compositor and game scope tasks"
+        ));
+    }
+
     if profile.name != "baseline-online"
         && (rule_matches_audio_or_input(rule) || rule_matches_compositor_or_gamescope(rule))
     {
