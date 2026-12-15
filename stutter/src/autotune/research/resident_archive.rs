@@ -219,7 +219,20 @@ pub fn read_where(
     uid: u32,
     keep: impl Fn(&Value) -> bool,
 ) -> anyhow::Result<Value> {
-    read_where_within(dir, manifest, uid, MAX_RETAINED_BYTES, keep)
+    read_where_within(dir, manifest, uid, MAX_RETAINED_BYTES, keep, |row| row)
+}
+
+/// `read_where` for a reader that needs only part of each selected row: `project` cuts every kept row down before it is
+/// counted or retained, so a field the reader never looks at (a window's per-interval epochs) neither spends the retention
+/// bound nor makes a legal archive unreadable. The bound is still enforced on what is actually retained.
+pub fn read_where_projected(
+    dir: &File,
+    manifest: &str,
+    uid: u32,
+    keep: impl Fn(&Value) -> bool,
+    project: impl Fn(Value) -> Value,
+) -> anyhow::Result<Value> {
+    read_where_within(dir, manifest, uid, MAX_RETAINED_BYTES, keep, project)
 }
 
 /// `read_where` with an explicit bound on what is retained: the archive may be walked up to its full declared size, but
@@ -231,10 +244,12 @@ fn read_where_within(
     uid: u32,
     retained_max: u64,
     keep: impl Fn(&Value) -> bool,
+    project: impl Fn(Value) -> Value,
 ) -> anyhow::Result<Value> {
     let (mut rows, mut retained) = (Vec::new(), 0_u64);
     for_each_chunk(dir, manifest, uid, MAX_ARCHIVE_BYTES, |_, row| {
         if keep(&row) {
+            let row = project(row);
             retained = retained.saturating_add(row.to_string().len() as u64);
             anyhow::ensure!(
                 retained <= retained_max,
@@ -267,4 +282,13 @@ pub fn rewrite_for_test(dir: &std::path::Path, manifest: &str, rows: &[Value]) {
 pub fn rows_for_test(dir: &std::path::Path, manifest: &str) -> Vec<Value> {
     let file = File::from(crate::syscall::open_dir_no_symlinks(dir).unwrap());
     read(&file, manifest, crate::syscall::geteuid()).unwrap().0
+}
+
+/// A window row without its per-interval `epochs`: what the readers that count a window's totals need. Only the action
+/// replay reads the epochs themselves.
+pub fn without_epochs(mut row: Value) -> Value {
+    if let Some(fields) = row.as_object_mut() {
+        fields.remove("epochs");
+    }
+    row
 }

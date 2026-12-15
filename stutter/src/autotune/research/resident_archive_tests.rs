@@ -251,9 +251,17 @@ fn a_selection_beyond_the_retention_bound_is_refused_and_a_narrow_one_is_not() {
     let uid = crate::syscall::geteuid();
     let rows = long_study_rows();
     write(&dir, uid, &encode(NAME, &rows).unwrap()).unwrap();
-    let one = read_where_within(&dir, NAME, uid, 1 << 20, |row| row["attempt"] == 3).unwrap();
+    let one = read_where_within(
+        &dir,
+        NAME,
+        uid,
+        1 << 20,
+        |row| row["attempt"] == 3,
+        |row| row,
+    )
+    .unwrap();
     assert_eq!(one.as_array().map(Vec::len), Some(1));
-    assert!(read_where_within(&dir, NAME, uid, 1 << 20, |_| true).is_err());
+    assert!(read_where_within(&dir, NAME, uid, 1 << 20, |_| true, |row| row).is_err());
     assert_eq!(
         read_where(&dir, NAME, uid, |_| true)
             .unwrap()
@@ -326,4 +334,26 @@ fn measure_peak_rss_of_a_selection_at_the_retention_bound() {
         println!("{line}");
     }
     assert!(output.status.success());
+}
+
+/// A46-11: a field the reader never looks at does not spend the retention bound. Rows whose epochs alone exceed it are
+/// readable once projected, while the same selection unprojected is still refused.
+#[test]
+fn projecting_away_a_field_keeps_a_legal_selection_inside_the_retention_bound() {
+    let (_tmp, dir) = private_dir();
+    let uid = crate::syscall::geteuid();
+    let bulky = "x".repeat(300 * 1024);
+    let rows: Vec<Value> = (0..8)
+        .map(|attempt| serde_json::json!({"attempt": attempt, "cpu_samples": 600, "epochs": [bulky.clone()]}))
+        .collect();
+    write(&dir, uid, &encode(NAME, &rows).unwrap()).unwrap();
+    // 8 x 300 KiB does not fit 1 MiB; without the epochs the totals do.
+    assert!(read_where_within(&dir, NAME, uid, 1 << 20, |_| true, |row| row).is_err());
+    let kept = read_where_within(&dir, NAME, uid, 1 << 20, |_| true, without_epochs).unwrap();
+    let kept = kept.as_array().unwrap();
+    assert_eq!(kept.len(), 8);
+    assert!(
+        kept.iter()
+            .all(|row| row.get("epochs").is_none() && row["cpu_samples"] == 600)
+    );
 }

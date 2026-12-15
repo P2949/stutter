@@ -339,7 +339,7 @@ pub(super) fn planner_observation_valid(
     let processes = super::child_verify_rules::processes_of(evidence);
     // The observation must stand, and be exactly what the attempts' own raw windows counted.
     let slots: Vec<u32> = processes.iter().map(|process| process.slot).collect();
-    let windows = super::resident_observer::archive::read_where(
+    let windows = super::resident_observer::archive::read_where_projected(
         dir,
         super::resident_observer::WINDOWS_FILE,
         uid,
@@ -348,6 +348,7 @@ pub(super) fn planner_observation_valid(
                 .as_u64()
                 .is_some_and(|a| slots.iter().any(|s| u64::from(*s) == a))
         },
+        super::resident_observer::archive::without_epochs,
     )
     .ok();
     read_private(dir, super::planner_observation::FILE, uid).is_ok_and(|bytes| {
