@@ -11,6 +11,8 @@ use super::{
 };
 
 pub(crate) const REASON: &str = "DeferredBudget";
+/// The most arms a pilot schedule is considered over (the research programme has six sources).
+const MAX_ARMS: u32 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -37,7 +39,12 @@ impl BudgetFacts {
     /// ledger's own accounting says was left, when it has a limit: a deferral may not claim less than that.
     pub fn justify(&self, study: &ChildStudy, available: Option<u32>) -> anyhow::Result<()> {
         let possible = if study.stage == Stage::Pilot {
-            (pilot_attempts(2)..=study.min_attempts.max(pilot_attempts(2))).contains(&self.needed)
+            // Only a balanced schedule over some whole number of arms is a need: every arm runs the same count, so the
+            // numbers between two valid schedules (a "9" where two arms need 8) belong to no arm set at all (A46-12).
+            (2..=MAX_ARMS).any(|arms| {
+                let schedule = pilot_attempts(arms);
+                schedule == self.needed && schedule <= study.min_attempts.max(pilot_attempts(2))
+            })
         } else {
             self.needed == study.min_attempts
         };
@@ -92,6 +99,31 @@ mod tests {
         };
         assert!(inflated.justify(&pilot, None).is_err());
         assert!(short.justify(&pilot, Some(pilot_attempts(2) + 4)).is_err());
+    }
+
+    /// A need must be a balanced schedule of some whole number of arms (8, 9, 16, 25 or 36 for two to six arms), never a
+    /// number between them.
+    #[test]
+    fn only_a_balanced_schedule_over_a_whole_number_of_arms_is_a_possible_need() {
+        let pilot = study(Stage::Pilot, pilot_attempts(6));
+        let facts = |needed: u32| BudgetFacts { needed, left: 0 };
+        assert_eq!(pilot_attempts(2), 8);
+        assert_eq!(pilot_attempts(6), 36);
+        for arms in 2..=6 {
+            assert!(
+                facts(pilot_attempts(arms)).justify(&pilot, Some(0)).is_ok(),
+                "{arms} arms"
+            );
+        }
+        for impossible in [0, 1, 7, 10, 35, 37] {
+            assert!(
+                facts(impossible).justify(&pilot, Some(0)).is_err(),
+                "{impossible}"
+            );
+        }
+        // More arms than the pilot declared is not a need it could have.
+        let small = study(Stage::Pilot, pilot_attempts(3));
+        assert!(facts(pilot_attempts(4)).justify(&small, Some(0)).is_err());
     }
 
     #[test]
