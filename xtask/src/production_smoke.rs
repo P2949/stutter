@@ -82,6 +82,35 @@ fn ledger(user: &str) -> anyhow::Result<(usize, usize)> {
     ledger_counts(&run_text("sudo", &["-n", "cat", &path])?)
 }
 
+/// Whether `value` names process `pid` anywhere in its token: a restore record's `identity.process_pid` or an affinity
+/// plan's `tree_pid`. A thread id or an unrelated number never matches.
+fn names_process(value: &Value, pid: u32) -> bool {
+    match value {
+        Value::Object(map) => map.iter().any(|(key, inner)| {
+            (matches!(key.as_str(), "process_pid" | "tree_pid") && *inner == pid)
+                || names_process(inner, pid)
+        }),
+        Value::Array(items) => items.iter().any(|inner| names_process(inner, pid)),
+        _ => false,
+    }
+}
+
+/// How many unrestored ledger tokens belong to the fixture process `pid`. An outstanding token of an earlier run or of
+/// another process does not make this fixture's transaction outstanding.
+fn ledger_outstanding_for(ledger: &str, pid: u32) -> anyhow::Result<usize> {
+    let entries: Vec<Value> =
+        serde_json::from_str(ledger).context("the token ledger is not JSON")?;
+    Ok(entries
+        .iter()
+        .filter(|entry| entry["restored"] != true && names_process(entry, pid))
+        .count())
+}
+
+fn ledger_for(user: &str, pid: u32) -> anyhow::Result<usize> {
+    let path = format!("/var/lib/stutter/worker-{user}/issued-tokens.json");
+    ledger_outstanding_for(&run_text("sudo", &["-n", "cat", &path])?, pid)
+}
+
 fn wait_for(what: &str, seconds: u64, mut condition: impl FnMut() -> bool) -> anyhow::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(seconds);
     while Instant::now() < deadline {

@@ -573,3 +573,19 @@ fn a_placement_is_changed_only_when_an_original_task_carries_another_list() {
         &tasks(&[(1, 10, "2"), (2, 11, "0-3")])
     ));
 }
+
+#[test]
+fn only_a_token_naming_the_fixture_process_makes_its_transaction_outstanding() {
+    let ledger = r#"[
+        {"restored":false,"token":{"records":[{"tid":11,"identity":{"tid":11,"process_pid":10}}]}},
+        {"restored":true,"token":{"records":[{"tid":21,"identity":{"tid":21,"process_pid":20}}]}},
+        {"restored":false,"plan":{"tree_pid":30}}
+    ]"#;
+    assert_eq!(ledger_outstanding_for(ledger, 10).unwrap(), 1);
+    assert_eq!(ledger_outstanding_for(ledger, 30).unwrap(), 1);
+    // restored, a thread id only, and an unrelated process all prove nothing
+    assert_eq!(ledger_outstanding_for(ledger, 20).unwrap(), 0);
+    assert_eq!(ledger_outstanding_for(ledger, 11).unwrap(), 0);
+    assert_eq!(ledger_outstanding_for(ledger, 99).unwrap(), 0);
+    assert!(ledger_outstanding_for("not json", 10).is_err());
+}

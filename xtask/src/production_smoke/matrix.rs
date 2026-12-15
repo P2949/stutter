@@ -18,7 +18,8 @@ use serde_json::Value;
 
 use super::{
     Check, Cursor, Outcome, allowed_lists, fold_outcome, is_active, is_inactive, ledger,
-    new_records, placement_changed, placement_restored, run_text, spawn_fixture, wait_for,
+    ledger_for, new_records, placement_changed, placement_restored, run_text, spawn_fixture,
+    wait_for,
 };
 
 /// An idle always-on controller may use at most this share of one core, averaged over the window.
@@ -375,7 +376,7 @@ fn still_applied(user: &str, history: &Path, applied: &mut Applied) -> bool {
         applied.ticks,
     );
     outcome.resolution.is_none()
-        && ledger(user).is_ok_and(|(outstanding, _)| outstanding > 0)
+        && ledger_for(user, applied.pid).is_ok_and(|outstanding| outstanding > 0)
         && placement_changed(&applied.original, &allowed_lists(applied.pid))
 }
 
