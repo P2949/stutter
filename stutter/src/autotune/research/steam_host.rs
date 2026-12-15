@@ -49,6 +49,10 @@ pub trait SteamPort {
     fn health_blocked(&mut self) -> bool {
         false
     }
+    /// CPU-pressure experiments are withheld by the platform-health disposition.
+    fn cpu_pressure_withheld(&mut self) -> bool {
+        false
+    }
     /// The sighted game process of the current attempt, once attested (`None` before).
     fn game_process(&mut self) -> Option<super::action_child::ChildTarget> {
         None
@@ -302,6 +306,9 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
 
     fn health_blocked(&mut self) -> bool {
         self.port.health_blocked()
+    }
+    fn cpu_pressure_withheld(&mut self) -> bool {
+        self.port.cpu_pressure_withheld()
     }
 
     fn safe_window(&mut self) -> bool {

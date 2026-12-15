@@ -88,12 +88,13 @@ fn unix_now() -> u64 {
 
 /// The port-side state of the guard: one probe, the durable health state and the running attempt.
 pub struct GpuGuard {
-    probe: Box<dyn GpuResetProbe>,
+    pub(super) probe: Box<dyn GpuResetProbe>,
     /// The private directory holding the incident records and the human acknowledgements.
-    state_dir: PathBuf,
+    pub(super) state_dir: PathBuf,
     pub(super) attempt_started_unix: Option<u64>,
     pub(super) last_poll: Option<Instant>,
     reset_seen: bool,
+    pub(super) pressure_cache: Option<(Instant, bool)>,
     /// An incident could not be written durably: blocked for the life of this process.
     latched: bool,
     unknown_polls: u32,
@@ -150,6 +151,7 @@ impl GpuGuard {
             attempt_started_unix: None,
             last_poll: None,
             reset_seen: false,
+            pressure_cache: None,
             latched: false,
             unknown_polls: 0,
             admission: None,

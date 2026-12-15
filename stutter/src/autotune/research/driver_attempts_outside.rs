@@ -207,20 +207,23 @@ impl DriverStudyAttempts {
             .host
             .game_process()
             .map(|target| (target.pid.as_u32(), target.start_ticks));
-        let current = (running && target.is_some() && !self.host.health_blocked())
-            .then(|| {
-                let slot = self.host.attempt_index()?;
-                let active = self
-                    .running
-                    .as_ref()
-                    .and_then(|(_, driver)| driver.active_slot())
-                    .filter(|active| active.index == slot)
-                    .map(|active| u32::from(active.attempt));
-                #[cfg(test)]
-                let active = active.or_else(|| self.running.is_none().then_some(0));
-                Some((slot, active?, self.host.attempt_treatment()?))
-            })
-            .flatten();
+        let current = (running
+            && target.is_some()
+            && !self.host.health_blocked()
+            && !self.host.cpu_pressure_withheld())
+        .then(|| {
+            let slot = self.host.attempt_index()?;
+            let active = self
+                .running
+                .as_ref()
+                .and_then(|(_, driver)| driver.active_slot())
+                .filter(|active| active.index == slot)
+                .map(|active| u32::from(active.attempt));
+            #[cfg(test)]
+            let active = active.or_else(|| self.running.is_none().then_some(0));
+            Some((slot, active?, self.host.attempt_treatment()?))
+        })
+        .flatten();
         let same = self.pressure.outside.running.as_ref().is_some_and(|run| {
             current.is_some_and(|(slot, attempt, _)| {
                 run.slot == slot && run.try_number == attempt && run.study == study.study_sha256

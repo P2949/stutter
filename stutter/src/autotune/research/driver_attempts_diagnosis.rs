@@ -220,7 +220,8 @@ impl DriverStudyAttempts {
             self.pressure.diagnosis.finish(now);
             return;
         };
-        if self.host.health_blocked() {
+        // A health stop, or a platform that withholds owned CPU pressure (A47-01), stops the load and starts no new one.
+        if self.host.health_blocked() || self.host.cpu_pressure_withheld() {
             self.pressure.diagnosis.finish(now);
             return;
         }

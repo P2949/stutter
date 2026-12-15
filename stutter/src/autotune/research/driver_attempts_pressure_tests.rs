@@ -33,6 +33,7 @@ const TICKS: u64 = 99;
 struct Seen {
     treatment: Option<Treatment>,
     health_blocked: bool,
+    withheld: bool,
     index: Option<u32>,
 }
 
@@ -65,6 +66,9 @@ impl AttemptHost for Host {
     }
     fn health_blocked(&mut self) -> bool {
         self.0.lock().unwrap().health_blocked
+    }
+    fn cpu_pressure_withheld(&mut self) -> bool {
+        self.0.lock().unwrap().withheld
     }
 }
 
@@ -689,3 +693,6 @@ fn a_contention_case_loads_only_while_its_attempt_runs() {
 mod compiling;
 #[path = "driver_attempts_stream_tests.rs"]
 mod streaming;
+
+#[path = "driver_attempts_pressure_withheld_tests.rs"]
+mod withheld;

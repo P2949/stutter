@@ -435,6 +435,13 @@ impl<R: ResultProbe> SteamPort for ProductionSteamPort<R> {
             .probe()
             .ok_for_apply
     }
+
+    /// Fail closed: with no health guard there is no machine-check evidence, so owned CPU pressure is withheld.
+    fn cpu_pressure_withheld(&mut self) -> bool {
+        self.gpu
+            .as_mut()
+            .is_none_or(GpuGuard::cpu_pressure_withheld)
+    }
     fn game_process(&mut self) -> Option<super::action_child::ChildTarget> {
         self.probe.game_process()
     }

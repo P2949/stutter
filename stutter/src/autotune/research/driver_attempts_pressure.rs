@@ -166,6 +166,11 @@ impl DriverStudyAttempts {
             self.pressure.session = None;
             return;
         };
+        // Owned CPU pressure never starts, and a running one is stopped and joined, while the platform withholds it (A47-01).
+        if self.host.cpu_pressure_withheld() {
+            self.pressure.session = None;
+            return;
+        }
         let owner = (study.study_sha256.clone(), attempt);
         if self.pressure.owner.as_ref() != Some(&owner) {
             self.pressure.owner = Some(owner);

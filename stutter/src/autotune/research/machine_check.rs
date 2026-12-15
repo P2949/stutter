@@ -71,6 +71,48 @@ fn parse(line: &str) -> Option<(u32, u32, u64)> {
         u64::from_str_radix(status.split_whitespace().next()?, 16).ok()?,
     ))
 }
+
+/// What the owner reviewed, per bank, when they judged the machine-check history acceptable for pressure experiments. The
+/// application only ever reads this file: it never writes, edits or infers a review (A47-01).
+#[derive(Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Baseline {
+    pub schema_version: u32,
+    pub reviewed_unix: u64,
+    pub banks: Vec<ReviewedBank>,
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewedBank {
+    pub processor: u32,
+    pub bank: u32,
+    pub corrected: u32,
+    pub severe: u32,
+}
+
+pub const BASELINE_SCHEMA: u32 = 1;
+
+impl MachineChecks {
+    /// Whether CPU-pressure experiments stay withheld. A recurring or severe history withholds them until a reviewed
+    /// baseline covers every bank: a bank absent from the baseline, or with more events than it reviewed, keeps them
+    /// withheld. A journal that later forgets old events only lowers the counts, never raises a clearance.
+    pub fn withholds_cpu_pressure(&self, baseline: Option<&Baseline>) -> bool {
+        if !self.recurring && !self.severe {
+            return false;
+        }
+        let Some(baseline) = baseline.filter(|b| b.schema_version == BASELINE_SCHEMA) else {
+            return true;
+        };
+        self.banks.iter().any(|bank| {
+            let reviewed = baseline
+                .banks
+                .iter()
+                .find(|r| (r.processor, r.bank) == (bank.processor, bank.bank));
+            reviewed.is_none_or(|r| bank.corrected > r.corrected || bank.severe > r.severe)
+        })
+    }
+}
 pub fn classify(text: &str, now_unix: u64) -> MachineChecks {
     let mut banks: BTreeMap<(u32, u32), BankSummary> = BTreeMap::new();
     let mut current_severe = false;

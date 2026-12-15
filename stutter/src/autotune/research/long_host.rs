@@ -214,6 +214,9 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
     fn health_blocked(&mut self) -> bool {
         self.inner.health_blocked()
     }
+    fn cpu_pressure_withheld(&mut self) -> bool {
+        self.inner.cpu_pressure_withheld()
+    }
     fn set_enabled_factors(&mut self, factors: &[ResearchFactor]) {
         self.inner.set_enabled_factors(factors);
     }

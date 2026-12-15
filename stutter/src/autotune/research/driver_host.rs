@@ -18,6 +18,12 @@ pub trait AttemptHost {
     fn health_blocked(&mut self) -> bool {
         false
     }
+    /// Owned CPU pressure (a pressure session, a diagnosis load, outside compilation) is withheld by the platform-health
+    /// disposition (A47-01). A production host answers from real machine-check evidence and fails closed; a fixture host
+    /// that has no platform says false.
+    fn cpu_pressure_withheld(&mut self) -> bool {
+        false
+    }
     /// The Proton factors enabled for the attempts that follow (a feature study's one factor, else empty); the
     /// host derives each arm's environment from this, never from the slot alone.
     fn set_enabled_factors(&mut self, _factors: &[super::super::ResearchFactor]) {}
