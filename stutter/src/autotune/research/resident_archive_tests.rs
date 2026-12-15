@@ -357,3 +357,27 @@ fn projecting_away_a_field_keeps_a_legal_selection_inside_the_retention_bound() 
             .all(|row| row.get("epochs").is_none() && row["cpu_samples"] == 600)
     );
 }
+
+/// A46-11: the retention bound is exact: a selection whose retained size equals it is read, one byte over is refused, and
+/// one huge nested row is refused by size rather than by walking its depth.
+#[test]
+fn the_retention_bound_is_exact_and_a_single_huge_row_is_refused() {
+    let (_tmp, dir) = private_dir();
+    let uid = crate::syscall::geteuid();
+    let rows: Vec<Value> = (0..4)
+        .map(|attempt| serde_json::json!({"attempt": attempt, "pad": "y".repeat(1_000)}))
+        .collect();
+    write(&dir, uid, &encode(NAME, &rows).unwrap()).unwrap();
+    let total: u64 = rows.iter().map(|row| row.to_string().len() as u64).sum();
+    assert!(read_where_within(&dir, NAME, uid, total, |_| true, |row| row).is_ok());
+    assert!(read_where_within(&dir, NAME, uid, total - 1, |_| true, |row| row).is_err());
+
+    // One row that alone exceeds the bound, deeply nested, is refused the same way.
+    let mut nested = serde_json::json!({"attempt": 9, "pad": "z".repeat(10_000)});
+    for _ in 0..32 {
+        nested = serde_json::json!({"attempt": 9, "inner": nested});
+    }
+    let (_tmp_nested, nested_dir) = private_dir();
+    write(&nested_dir, uid, &encode(NAME, &[nested]).unwrap()).unwrap();
+    assert!(read_where_within(&nested_dir, NAME, uid, 4_096, |_| true, |row| row).is_err());
+}
