@@ -282,3 +282,41 @@ async fn a_stop_that_finds_nothing_active_does_not_overwrite_a_settlement_in_fli
         "a stop that settled nothing does not clear another settlement's flag"
     );
 }
+
+#[tokio::test]
+async fn a_natural_reap_dropped_right_after_its_claim_still_settles_and_releases() {
+    let state = Arc::new(test_agent_state("127.0.0.1:0".parse().unwrap(), None));
+    *state.active_run.lock().await = Some(completed_record_handle("dropped-reap"));
+    wait_for_finished_recording(&state).await;
+
+    // The request is abandoned the moment it has been polled once (a disconnect or a timeout).
+    let request = tokio::spawn({
+        let state = state.clone();
+        async move { reap_finished_recording(&state).await }
+    });
+    tokio::task::yield_now().await;
+    request.abort();
+
+    let settled = async {
+        loop {
+            let released = !state
+                .recording_settling
+                .load(std::sync::atomic::Ordering::Acquire);
+            let published = state
+                .daemon_state
+                .lock()
+                .await
+                .last_decision
+                .as_ref()
+                .is_some_and(|decision| decision.decision == "record_completed");
+            if released && published {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), settled)
+        .await
+        .expect("the abandoned reap still published its terminal status and released the flag");
+    assert!(state.active_run.lock().await.is_none());
+}

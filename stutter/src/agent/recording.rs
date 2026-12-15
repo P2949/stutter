@@ -191,7 +191,7 @@ pub(crate) enum RecordingReapStatus {
     Failed,
 }
 
-pub(crate) async fn reap_finished_recording(state: &AgentState) -> RecordingReapStatus {
+pub(crate) async fn reap_finished_recording(state: &Arc<AgentState>) -> RecordingReapStatus {
     let handle = {
         let mut active = state.active_run.lock().await;
         match active.as_ref() {
@@ -211,8 +211,19 @@ pub(crate) async fn reap_finished_recording(state: &AgentState) -> RecordingReap
     let Some(handle) = handle else {
         return RecordingReapStatus::NoActiveRun;
     };
-    let _settling = ReapSettling(state);
+    // The settlement runs on a task of its own, like an explicit stop: a request dropped while it waits (a disconnect
+    // or a timeout) cannot leave the terminal status unwritten or the settling flag stranded. A panic of that task
+    // still releases the flag, because the guard is dropped as it unwinds.
+    let owned = Arc::clone(state);
+    tokio::spawn(async move {
+        let settling = ReapSettling(owned);
+        settle_finished_recording(&settling.0, handle).await
+    })
+    .await
+    .unwrap_or(RecordingReapStatus::Failed)
+}
 
+async fn settle_finished_recording(state: &AgentState, handle: RunHandle) -> RecordingReapStatus {
     let run_id = handle.id.clone();
     match handle.join.await {
         Ok(Ok(_)) => {
@@ -568,9 +579,9 @@ pub(crate) fn monitor_config_from_remote_request(
 }
 
 /// Clears `recording_settling` when a natural reap ends, however it ends.
-struct ReapSettling<'a>(&'a AgentState);
+struct ReapSettling(Arc<AgentState>);
 
-impl Drop for ReapSettling<'_> {
+impl Drop for ReapSettling {
     fn drop(&mut self) {
         self.0
             .recording_settling
