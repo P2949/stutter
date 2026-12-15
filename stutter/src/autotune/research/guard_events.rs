@@ -492,14 +492,13 @@ fn events_of(doc: &[Value], process: &AttemptProcess) -> Option<Vec<GuardEvent>>
 /// over the window's own stretch.
 pub fn record_matches_events(
     record: &Value,
-    events: &Value,
+    entry_of: &dyn Fn(&AttemptProcess) -> Option<Value>,
     receipts: &Value,
     processes: &[AttemptProcess],
 ) -> Result<(), &'static str> {
     const WHY: &str = "ActionGuardsNotFromTheEvents";
-    let (pairs, doc, receipts) = (
+    let (pairs, receipts) = (
         record["pairs"].as_array().ok_or(WHY)?,
-        events.as_array().ok_or(WHY)?,
         receipts.as_array().ok_or(WHY)?,
     );
     let process_of = |slot: &Value| {
@@ -534,7 +533,9 @@ pub fn record_matches_events(
         for (process, range, window) in
             [(off, off_range, &pair["off"]), (on, on_range, &pair["on"])]
         {
-            let raw = events_of(doc, process).ok_or(WHY)?;
+            // One process's archived entry at a time, so no more than one attempt's events is ever held.
+            let entry = entry_of(process).ok_or(WHY)?;
+            let raw = events_of(std::slice::from_ref(&entry), process).ok_or(WHY)?;
             let facts = if process.slot == on.slot {
                 guards_over_with_gate_boundaries(
                     &raw,

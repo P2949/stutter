@@ -399,45 +399,26 @@ pub(super) fn action_result(
     let read = |name: &str| -> Option<serde_json::Value> {
         serde_json::from_slice(&read_private(dir, name, uid).ok()?).ok()
     };
-    let slots: Vec<u32> = processes.iter().map(|process| process.slot).collect();
-    let of_these_attempts = |row: &serde_json::Value| {
-        row["attempt"]
-            .as_u64()
-            .is_some_and(|attempt| slots.iter().any(|slot| u64::from(*slot) == attempt))
-    };
     let (record, receipts) = (
         serde_json::from_slice::<serde_json::Value>(&bytes).ok()?,
         read("action-receipts.json")?,
     );
     // Each process's own raw window, read alone and exactly one of it: the replay never holds every window's epochs at once.
     let window_of = |process: &super::child_verify::AttemptProcess| {
-        let rows = super::resident_observer::archive::read_where(
-            dir,
-            super::resident_observer::WINDOWS_FILE,
-            uid,
-            |row| {
-                row["attempt"].as_u64() == Some(u64::from(process.slot))
-                    && row["pid"].as_u64() == Some(u64::from(process.pid.as_u32()))
-                    && row["start_ticks"].as_u64() == Some(process.start_ticks)
-            },
-        )
-        .ok()?;
-        let [window] = rows.as_array()?.as_slice() else {
-            return None;
-        };
-        Some(window.clone())
+        sole_row_of(dir, uid, super::resident_observer::WINDOWS_FILE, process)
     };
     super::action_epochs::record_matches_epochs(&record, &window_of, &receipts, &processes).ok()?;
     // And the guard facts are what its archived raw events give over those same stretches.
-    let events = super::resident_observer::archive::read_where(
-        dir,
-        super::resident_observer::guard_events::FILE,
-        uid,
-        of_these_attempts,
-    )
-    .ok()?;
+    let entry_of = |process: &super::child_verify::AttemptProcess| {
+        sole_row_of(
+            dir,
+            uid,
+            super::resident_observer::guard_events::FILE,
+            process,
+        )
+    };
     super::resident_observer::guard_events::record_matches_events(
-        &record, &events, &receipts, &processes,
+        &record, &entry_of, &receipts, &processes,
     )
     .ok()?;
     Some(result)
@@ -451,4 +432,24 @@ pub(super) fn action_result_of_child(dir: &File, uid: u32) -> Option<serde_json:
         File::from(crate::syscall::openat_dir_nofollow(dir.as_fd(), "evidence").ok()?);
     let evidence = read_evidence(&evidence_dir, uid).ok()?;
     action_result(dir, uid, &intent, &evidence).map(|result| result.to_json())
+}
+
+/// The one row of the archive `file` that belongs to exactly this attempt process (its attempt, pid and start time),
+/// read alone. None when there is no such row or more than one: a duplicate would let the first hide the second.
+fn sole_row_of(
+    dir: &File,
+    uid: u32,
+    file: &str,
+    process: &super::child_verify::AttemptProcess,
+) -> Option<serde_json::Value> {
+    let rows = super::resident_observer::archive::read_where(dir, file, uid, |row| {
+        row["attempt"].as_u64() == Some(u64::from(process.slot))
+            && row["pid"].as_u64() == Some(u64::from(process.pid.as_u32()))
+            && row["start_ticks"].as_u64() == Some(process.start_ticks)
+    })
+    .ok()?;
+    let [row] = rows.as_array()?.as_slice() else {
+        return None;
+    };
+    Some(row.clone())
 }
