@@ -368,6 +368,10 @@ impl CaptureHost for SystemCaptureHost {
         for kind in &spec.interventions {
             match kind {
                 InterventionKind::SchedulerBurst => {
+                    crate::pressure_gate::require_cpu_pressure_allowed(
+                        "the scheduler-burst intervention",
+                    )
+                    .map_err(|error| format!("{error:#}"))?;
                     let cpu = self.burst_cpu(spec, target)?;
                     let data = self.send(Request::ExecuteSchedulerBurst {
                         cpu,
