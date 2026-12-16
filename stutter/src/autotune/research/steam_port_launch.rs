@@ -120,6 +120,9 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             Class::Health,
             "BlockedGpuStability",
         )?;
+        // The request is built here, before the last reads: preparation can be slow, and nothing it takes may sit between
+        // the final checks and the submit (A47-05). Nothing has been sent, so a failure is a plain refusal.
+        let request = self.prepare_request(slot, context)?;
         // The health verification may have taken seconds: every time-sensitive gate is read again, after it and
         // immediately before the marker and the manager request, so a stale safe window never admits a launch.
         LaunchFailure::require(
@@ -152,7 +155,7 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             Class::Health,
             "GpuAttemptMarkerNotDurable",
         )?;
-        self.start_unit(dispatch, slot, context)
+        self.submit_prepared(dispatch, context, request)
     }
 
     /// The last observations before the marker and the manager request, cheapest and most time-sensitive last (A47-05).

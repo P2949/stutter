@@ -295,18 +295,41 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
 
     /// The manager-owned launch. Once a request may have been sent the port stays unsettled, and
     /// only a verified refusal (nothing sent, nothing pending) clears it again.
+    #[cfg(test)]
     fn start_unit(
         &mut self,
         dispatch: File,
         slot: &AttemptSlot,
         context: &DispatchContextV1,
     ) -> anyhow::Result<()> {
+        let request = self.prepare_request(slot, context)?;
+        self.submit_prepared(dispatch, context, request)
+    }
+
+    /// The manager request, built before the final freshness checks: preparation can be slow, so it must not sit between
+    /// those checks and the submit (A47-05). Nothing has been sent, so a failure here is a plain refusal.
+    pub(super) fn prepare_request(
+        &mut self,
+        slot: &AttemptSlot,
+        context: &DispatchContextV1,
+    ) -> anyhow::Result<UserLaunchRequest> {
         let launcher = self
             .transient
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("no transient launcher configured"))?;
-        // Nothing has been sent yet, so a preparation failure is a plain refusal.
-        let request = (launcher.prepare)(slot, context)?;
+        (launcher.prepare)(slot, context)
+    }
+
+    pub(super) fn submit_prepared(
+        &mut self,
+        dispatch: File,
+        context: &DispatchContextV1,
+        request: UserLaunchRequest,
+    ) -> anyhow::Result<()> {
+        let launcher = self
+            .transient
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("no transient launcher configured"))?;
         self.unsettled = true;
         self.dispatch = Some((dispatch.try_clone()?, context.clone()));
         let result = launch_through_manager(&mut *launcher.manager, &dispatch, &request);
