@@ -298,3 +298,11 @@ fn setup_before_the_load_is_not_part_of_the_qualified_measurement() {
     );
     assert_eq!(verify_window(&receipt(), &contract(), SESSION_MS), Ok(()));
 }
+
+#[test]
+fn a_measurement_that_ends_before_it_starts_is_inconsistent_not_short() {
+    assert_eq!(
+        verify(&receipt(), &contract(), process(), 600_000, 599_999),
+        Err("LongSceneMeasurementBoundaryInconsistent")
+    );
+}
