@@ -681,3 +681,16 @@ fn stderr_that_reports_a_skipped_or_damaged_journal_file_is_a_problem_even_on_su
 
 #[path = "gpu_health_coverage_tests.rs"]
 mod coverage_tests;
+
+#[test]
+fn diagnostics_beyond_the_stderr_cap_are_never_read_as_a_quiet_journal() {
+    // 9 KiB of harmless text, then nothing that matches: before the cap was reported, whatever journalctl said past
+    // 8 KiB was dropped and the empty search looked quiet.
+    let (_dir, path) = journal("head -c 9000 /dev/zero | tr '\\0' 'a' >&2; exit 1");
+    let result = scan_of(path);
+    assert_ne!(
+        result.as_ref().ok(),
+        Some(&ResetScan::quiet()),
+        "an unread tail of diagnostics is not a clean answer: {result:?}"
+    );
+}

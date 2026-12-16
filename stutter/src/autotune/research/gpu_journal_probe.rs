@@ -92,13 +92,17 @@ impl JournalGpuResetProbe {
             .ok_or_else(|| anyhow::anyhow!("no journal error pipe"))?;
         let out_reader = std::thread::spawn(move || {
             let mut bytes = Vec::new();
-            let _ = (&mut stdout).take(MAX_OUTPUT + 1).read_to_end(&mut bytes);
-            bytes
+            (&mut stdout)
+                .take(MAX_OUTPUT + 1)
+                .read_to_end(&mut bytes)
+                .map(|_| bytes)
         });
         let err_reader = std::thread::spawn(move || {
             let mut bytes = Vec::new();
-            let _ = (&mut stderr).take(MAX_STDERR).read_to_end(&mut bytes);
-            bytes
+            (&mut stderr)
+                .take(MAX_STDERR + 1)
+                .read_to_end(&mut bytes)
+                .map(|_| bytes)
         });
         let deadline = Instant::now() + QUERY_TIMEOUT;
         let status = loop {
@@ -112,12 +116,20 @@ impl JournalGpuResetProbe {
             }
             std::thread::sleep(Duration::from_millis(20));
         };
+        // A read that failed part-way is not a complete answer: it is an error, never a shorter journal.
         let mut stdout = out_reader
             .join()
-            .map_err(|_| anyhow::anyhow!("journal reader failed"))?;
-        let stderr = err_reader
+            .map_err(|_| anyhow::anyhow!("journal reader failed"))?
+            .map_err(|error| anyhow::anyhow!("journal output could not be read: {error}"))?;
+        let mut stderr = err_reader
             .join()
-            .map_err(|_| anyhow::anyhow!("journal error reader failed"))?;
+            .map_err(|_| anyhow::anyhow!("journal error reader failed"))?
+            .map_err(|error| anyhow::anyhow!("journal diagnostics could not be read: {error}"))?;
+        if stderr.len() as u64 > MAX_STDERR {
+            // What journalctl said beyond the cap was not seen, so it cannot be called free of a problem.
+            stderr.truncate(MAX_STDERR as usize);
+            stderr.extend_from_slice(b"\n[stderr truncated: the rest was not read]\n");
+        }
         let truncated = stdout.len() as u64 > MAX_OUTPUT;
         stdout.truncate(MAX_OUTPUT as usize);
         Ok(Output {
