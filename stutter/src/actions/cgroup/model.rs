@@ -44,6 +44,8 @@ pub(super) struct CgroupTargetSnapshot {
     pub(super) process_pid: Option<u32>,
     pub(super) comm: Option<String>,
     pub(super) starttime_ticks: Option<u64>,
+    /// Start time of the owning process (its leader), when the leader was readable.
+    pub(super) process_starttime_ticks: Option<u64>,
     pub(super) exe: Option<PathBuf>,
     pub(super) original_cgroup: PathBuf,
 }

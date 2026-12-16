@@ -446,13 +446,14 @@ impl CgroupPlacementAction {
                 continue;
             }
 
-            let identity = TaskRestoreIdentity::observed(
+            let mut identity = TaskRestoreIdentity::observed(
                 snapshot.tid,
                 snapshot.process_pid,
                 snapshot.comm.clone(),
                 snapshot.starttime_ticks,
                 snapshot.exe.clone(),
             );
+            identity.process_starttime_ticks = snapshot.process_starttime_ticks;
 
             if let Err(err) = writer
                 .write_trimmed(&target_abs.join("cgroup.procs"), &snapshot.tid.to_string())

@@ -69,13 +69,14 @@ impl CgroupPlacementAction {
             if original_abs == target_abs {
                 continue;
             }
-            let identity = TaskRestoreIdentity::observed(
+            let mut identity = TaskRestoreIdentity::observed(
                 snapshot.tid,
                 snapshot.process_pid,
                 snapshot.comm.clone(),
                 snapshot.starttime_ticks,
                 snapshot.exe.clone(),
             );
+            identity.process_starttime_ticks = snapshot.process_starttime_ticks;
             records.push(
                 CgroupRestoreRecord::new(identity, snapshot.original_cgroup)
                     .with_cgroup_id(cgroup_id(&original_abs)?)

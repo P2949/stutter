@@ -42,6 +42,14 @@ pub(super) fn read_target_snapshot_at(
         .into());
     }
 
+    let process_starttime_ticks = match target.process_pid.map(|pid| pid.as_u32()) {
+        Some(pid) if pid == target.tid.as_u32() => Some(starttime_ticks),
+        Some(pid) => fs::read_to_string(proc_root.join(pid.to_string()).join("stat"))
+            .ok()
+            .and_then(|stat| parse_stat_starttime(&stat).ok()),
+        None => None,
+    };
+
     let comm_path = proc_root.join(target.tid.to_string()).join("comm");
     let comm = fs::read_to_string(comm_path)
         .ok()
@@ -57,6 +65,7 @@ pub(super) fn read_target_snapshot_at(
         process_pid: target.process_pid.map(|pid| pid.as_u32()),
         comm,
         starttime_ticks: Some(starttime_ticks),
+        process_starttime_ticks,
         exe,
         original_cgroup,
     })
