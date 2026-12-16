@@ -168,3 +168,12 @@ fn leftover_private_data_is_a_finding_and_the_output_is_removed() {
     assert!(find_obvious_leaks(&leaky, &sanitizer()).is_empty());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn an_identity_too_short_to_redact_is_refused_not_silently_dropped() {
+    assert!(check_identity("alice", "workstation").is_ok());
+    assert!(check_identity("root", "workstation").is_ok());
+    assert!(check_identity("al", "workstation").is_err());
+    assert!(check_identity("", "workstation").is_err());
+    assert!(check_identity("alice", "pc").is_err());
+}

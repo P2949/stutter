@@ -10,6 +10,9 @@ use anyhow::{Context, bail, ensure};
 use fancy_regex::{Captures, Regex};
 use serde_json::{Map, Value};
 
+/// Shorter names cannot be told from ordinary text, so none is redacted and none is accepted as an identity.
+const MIN_NAME: usize = 3;
+
 const JSON_OBJECT_FILES: &[&str] = &["session.json", "metadata.json"];
 const NDJSON_STREAM_FILES: &[&str] = &[
     "interval.json",
@@ -169,9 +172,11 @@ impl Sanitizer {
             .and_then(|rest| rest.split_whitespace().nth(1)?.parse::<u32>().ok())
             .context("the effective uid is unreadable")?;
         let mut users = Vec::new();
+        let mut account = None;
         for entry in fs::read_to_string("/etc/passwd")?.lines() {
             let fields: Vec<&str> = entry.split(':').collect();
             if fields.len() >= 6 && fields[2].parse::<u32>().ok() == Some(uid) {
+                account = Some(fields[0].to_owned());
                 users.push(fields[0].to_owned());
                 if let Some(home) = Path::new(fields[5]).file_name() {
                     users.push(home.to_string_lossy().into_owned());
@@ -188,13 +193,14 @@ impl Sanitizer {
         let hostname = fs::read_to_string("/proc/sys/kernel/hostname")
             .map(|name| name.trim().to_owned())
             .context("the hostname is unreadable")?;
+        check_identity(account.as_deref().unwrap_or_default(), &hostname)?;
         Ok(Self::with_identity(fixture_name, users, hostname))
     }
 
     pub(crate) fn with_identity(fixture_name: &str, users: Vec<String>, hostname: String) -> Self {
         let mut users: Vec<String> = users
             .into_iter()
-            .filter(|name| name.len() >= 3 && name != "root")
+            .filter(|name| name.len() >= MIN_NAME && name != "root")
             .collect();
         users.sort();
         users.dedup();
@@ -606,5 +612,18 @@ pub(crate) fn sanitize_directory(
     Ok(())
 }
 
+/// An account or host name too short to tell from ordinary text cannot be redacted, and one that is not redacted would be
+/// published: refuse instead (P-01). `root` is the one account that is never a private name.
+fn check_identity(account: &str, hostname: &str) -> anyhow::Result<()> {
+    ensure!(
+        account == "root" || account.len() >= MIN_NAME,
+        "the account name is too short to redact: refusing to sanitize"
+    );
+    ensure!(
+        hostname.len() >= MIN_NAME,
+        "the host name is too short to redact: refusing to sanitize"
+    );
+    Ok(())
+}
 #[cfg(test)]
 mod tests;
