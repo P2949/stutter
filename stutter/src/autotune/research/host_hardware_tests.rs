@@ -220,3 +220,16 @@ fn a_finished_campaign_is_judged_by_the_hardware_it_ended_on() {
     record_final(&f.roots, &dir, uid, &campaign).unwrap();
     assert_eq!(status(&f.roots, &dir, uid, &campaign), Ok(()));
 }
+
+#[test]
+fn a_display_controller_with_no_drm_card_is_not_an_empty_gpu_inventory() {
+    let f = fake();
+    std::fs::remove_dir_all(f.roots.sys.join("class/drm")).unwrap();
+    // No GPU anywhere: an honest empty inventory.
+    assert!(capture(&f.roots).unwrap().gpus.is_empty());
+    write(
+        &f.roots.sys.join("bus/pci/devices/0000:03:00.0/class"),
+        "0x030000\n",
+    );
+    assert_eq!(capture(&f.roots).unwrap_err(), "HostHardwareUnreadable");
+}

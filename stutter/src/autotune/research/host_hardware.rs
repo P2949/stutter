@@ -119,6 +119,10 @@ fn gpus(sys: &Path) -> Result<Vec<Gpu>, &'static str> {
             ))
         })
         .collect();
+    // A PCI display controller the kernel exposes no DRM card for is a GPU the inventory would silently lack.
+    if cards.is_empty() && has_display_controller(sys) {
+        return Err("HostHardwareUnreadable");
+    }
     cards.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(cards.into_iter().map(|(_, gpu)| gpu).collect())
 }
@@ -237,3 +241,12 @@ pub fn status(
 #[cfg(test)]
 #[path = "host_hardware_tests.rs"]
 pub(in crate::autotune::research) mod tests;
+
+/// Whether any PCI device of base class 0x03 (display controller) is present.
+fn has_display_controller(sys: &Path) -> bool {
+    std::fs::read_dir(sys.join("bus/pci/devices")).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            text(&entry.path().join("class")).is_some_and(|class| class.starts_with("0x03"))
+        })
+    })
+}
