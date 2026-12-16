@@ -669,3 +669,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "local_ci_hook_tests.rs"]
+mod hook_tests;
