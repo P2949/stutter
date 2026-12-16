@@ -90,14 +90,20 @@ fn names_process(value: &Value, pid: u32, start: Option<u64>) -> bool {
             let named = map.iter().any(|(key, inner)| {
                 matches!(key.as_str(), "process_pid" | "tree_pid") && *inner == pid
             });
-            // A recorded start time that differs is a recycled pid: another process.
-            let recycled = match (
-                start,
-                map.get("process_starttime_ticks").and_then(Value::as_u64),
-            ) {
-                (Some(want), Some(have)) => want != have,
-                _ => false,
-            };
+            // A recorded start time that differs is a recycled pid: another process. The worker leaves
+            // `process_starttime_ticks` empty, so the start time it does record, that of the thread identified by the
+            // pid itself (the process's own), is read as well.
+            let recorded = map
+                .get("process_starttime_ticks")
+                .and_then(Value::as_u64)
+                .or_else(|| {
+                    let leader = map.get("tid") == Some(&Value::from(pid))
+                        && map.get("process_pid") == Some(&Value::from(pid));
+                    leader
+                        .then(|| map.get("starttime_ticks").and_then(Value::as_u64))
+                        .flatten()
+                });
+            let recycled = matches!((start, recorded), (Some(want), Some(have)) if want != have);
             (named && !recycled) || map.values().any(|inner| names_process(inner, pid, start))
         }
         Value::Array(items) => items.iter().any(|inner| names_process(inner, pid, start)),

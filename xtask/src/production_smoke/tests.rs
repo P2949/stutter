@@ -645,3 +645,18 @@ fn tasks_started_since_the_mutation_are_listed_not_judged() {
     assert_eq!(new, vec![task(2, 99, "0-3"), task(5, 50, "4")]);
     assert!(new_tasks(&original, &original).is_empty());
 }
+
+#[test]
+fn the_start_time_the_worker_really_records_binds_a_token_to_its_process() {
+    // as written in the live ledger: the process-level field is empty, the leader thread's start time is set
+    let ledger = r#"[
+        {"restored":false,"token":{"records":[{"tid":10,"identity":{"tid":10,"process_pid":10,"starttime_ticks":500,"process_starttime_ticks":null}}]}},
+        {"restored":false,"token":{"records":[{"tid":11,"identity":{"tid":11,"process_pid":10,"starttime_ticks":777,"process_starttime_ticks":null}}]}}
+    ]"#;
+    // another process that held pid 10 (leader entry, other start time) is not this fixture token; a non-leader entry has no
+    // process start of its own to compare, so it still counts: the guard rejects what it can prove, never more
+    assert_eq!(ledger_outstanding_for(ledger, 10, Some(900)).unwrap(), 1);
+    // the same process: both entries count
+    assert_eq!(ledger_outstanding_for(ledger, 10, Some(500)).unwrap(), 2);
+    assert_eq!(ledger_outstanding_for(ledger, 10, None).unwrap(), 2);
+}
