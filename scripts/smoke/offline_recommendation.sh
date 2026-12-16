@@ -153,13 +153,6 @@ grep -q "Verdict" "$md_out"
 grep -q "Best profile" "$md_out"
 
 RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-nightly-2026-06-06}" cargo run -p stutter --quiet -- recommend --baseline "$baseline" --tune "$tune" --json >"$json_out"
-python3 - "$json_out" <<'PY'
-import json
-import sys
-with open(sys.argv[1], encoding="utf-8") as f:
-    data = json.load(f)
-assert data["best_profile"] == "game-main-on-2-5"
-assert data["verdict"] in {"Recommended", "NeedsRetest", "NoRecommendation"}
-PY
+jq -e '.best_profile == "game-main-on-2-5" and (.verdict | IN("Recommended", "NeedsRetest", "NoRecommendation"))' "$json_out" >/dev/null
 
 echo "PASS offline_recommendation"

@@ -54,14 +54,6 @@ RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-nightly-2026-06-06}" cargo run -p stutter 
 grep -q "Verdict" "$md_out"
 
 RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-nightly-2026-06-06}" cargo run -p stutter --quiet -- advisor --run "$run" --json >"$json_out"
-python3 - "$json_out" <<'PY'
-import json
-import sys
-with open(sys.argv[1], encoding="utf-8") as f:
-    data = json.load(f)
-assert data["schema_version"] == 2
-assert "verdict" in data
-assert isinstance(data["recommendations"], list)
-PY
+jq -e '.schema_version == 2 and has("verdict") and (.recommendations | type == "array")' "$json_out" >/dev/null
 
 echo "PASS advisor_offline"

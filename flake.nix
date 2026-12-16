@@ -55,7 +55,8 @@
         # Build metadata and repository tooling.
         pkgs.git
 
-        # Offline smoke scripts validate generated JSON with Python.
+        # Offline smoke scripts validate generated JSON with jq; python3 remains only for the OpenRC supervisor harness (docs/validation/openrc-2026-11-08.md).
+        pkgs.jq
         pkgs.python3
 
         # Deterministic workload tools for the validation campaign (never downloaded at
