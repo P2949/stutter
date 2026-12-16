@@ -307,6 +307,8 @@ struct Applied {
     physically_changed: bool,
     offset: Cursor,
     ticks: u64,
+    /// The controller already recorded a keep or revert for this application (seen while waiting for it, or since).
+    resolved: bool,
 }
 
 /// Starts a fixture, waits until the controller applied a mutation, and reads the placement back.
@@ -358,6 +360,7 @@ fn spawn_until_applied(
         physically_changed,
         offset,
         ticks,
+        resolved: outcome.resolution.is_some(),
     })
 }
 
@@ -375,7 +378,9 @@ fn still_applied(user: &str, history: &Path, applied: &mut Applied) -> bool {
         applied.pid,
         applied.ticks,
     );
-    outcome.resolution.is_none()
+    // A resolution consumed earlier (by the wait for the application, or by a previous call) is never forgotten.
+    applied.resolved |= outcome.resolution.is_some();
+    !applied.resolved
         && ledger_for(user, applied.pid, Some(applied.ticks))
             .is_ok_and(|outstanding| outstanding > 0)
         && placement_changed(&applied.original, &allowed_lists(applied.pid))
