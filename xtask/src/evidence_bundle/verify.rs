@@ -139,6 +139,17 @@ fn check_status(receipt: &Value, environment: &Value) -> anyhow::Result<String> 
         "PASS" => {
             ensure!(error.is_none(), "PASS receipt carries an error");
             ensure!(all_cases_pass, "PASS receipt contains a non-PASS case");
+            ensure!(!cases.is_empty(), "PASS receipt names no case");
+            if receipt["suite"] == crate::evidence_metadata::SUITE_PACKAGED_SERVICE_SMOKE {
+                for required in HARDENED_SMOKE_CASES {
+                    ensure!(
+                        cases
+                            .iter()
+                            .any(|c| c["name"] == *required && c["status"] == "PASS"),
+                        "packaged-service smoke PASS lacks hardened case {required}"
+                    );
+                }
+            }
             ensure!(
                 receipt["source"]["dirty"] == false
                     && receipt["source"]["matches_binary"] == true
@@ -421,4 +432,45 @@ pub fn verify_bundle(bundle: &Path) -> anyhow::Result<()> {
     fail_if_any(&checks)?;
     println!("evidence_verified={}", bundle.display());
     Ok(())
+}
+
+/// Cases a packaged-service smoke PASS must name; an empty or reduced
+/// case list is not exact-build evidence.
+pub(super) const HARDENED_SMOKE_CASES: [&str; 6] = [
+    "root_ledger_readable_through_sudo",
+    "controller_running",
+    "worker_acknowledges_the_deny_all_fence",
+    "exit_while_applied_settles_the_token",
+    "controller_after_restarts_running_executable_is_the_pinned_build",
+    "validation_fence_released_only_after_settlement",
+];
+
+#[cfg(test)]
+mod hardened_case_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn receipt(cases: Vec<Value>, suite: &str) -> Value {
+        json!({"suite":suite,"status":"PASS","error":null,"cases":cases,
+            "source":{"dirty":false,"matches_binary":true}})
+    }
+    fn all() -> Vec<Value> {
+        HARDENED_SMOKE_CASES
+            .iter()
+            .map(|n| json!({"name":n,"status":"PASS"}))
+            .collect()
+    }
+
+    #[test]
+    fn a_smoke_pass_needs_every_hardened_case_and_never_an_empty_list() {
+        let env = json!({"source_dirty":false});
+        let smoke = crate::evidence_metadata::SUITE_PACKAGED_SERVICE_SMOKE;
+        assert!(check_status(&receipt(all(), smoke), &env).is_ok());
+        assert!(check_status(&receipt(vec![], smoke), &env).is_err());
+        assert!(check_status(&receipt(vec![], "live_recovery"), &env).is_err());
+        let mut short = all();
+        short.pop();
+        assert!(check_status(&receipt(short, smoke), &env).is_err());
+    }
 }

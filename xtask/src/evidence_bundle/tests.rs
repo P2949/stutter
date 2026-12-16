@@ -51,7 +51,7 @@ pub(crate) fn raw(suite: &str, leak: &str) -> Dir {
             &json!({"schema_version":1,"suite":suite,"evidence_kind":"controlled_real",
             "status":"PASS","capture_id":format!("{suite}-0123456-1000"),"captured_unix_ms":1000,
             "finished_unix_ms":2000,"scope":"unit test","error":null,
-            "cases":[{"checkpoint":"one","status":"PASS"}],"not_claimed":["everything else"]}),
+            "cases":cases_for(suite),"not_claimed":["everything else"]}),
         )
         .unwrap(),
     )
@@ -362,4 +362,16 @@ fn publication_does_not_replace_a_destination_that_appeared_meanwhile() {
     super::export::publish_no_replace(&root.join("staged"), &root.join("out")).unwrap();
     assert_eq!(fs::read_to_string(root.join("out/x")).unwrap(), "new");
     let _ = fs::remove_dir_all(&root);
+}
+
+fn cases_for(suite: &str) -> Vec<Value> {
+    let mut cases = vec![json!({"checkpoint":"one","status":"PASS"})];
+    if suite == crate::evidence_metadata::SUITE_PACKAGED_SERVICE_SMOKE {
+        cases.extend(
+            super::verify::HARDENED_SMOKE_CASES
+                .iter()
+                .map(|name| json!({"checkpoint":name,"status":"PASS"})),
+        );
+    }
+    cases
 }
