@@ -82,6 +82,7 @@ fn expected_subcommands_are_registered() {
             "release-verify",
             "renderer-producer",
             "report-golden-update",
+            "sanitize-run",
             "schema-check",
             "score-evaluate",
             "score-matrix",
