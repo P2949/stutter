@@ -61,7 +61,8 @@ impl TuningAction for IoPrioAction {
                         snapshot.comm.clone(),
                         snapshot.starttime_ticks,
                         snapshot.exe.clone(),
-                    );
+                    )
+                    .with_process_starttime(snapshot.process_starttime_ticks);
 
                     IoPrioRestoreRecord::new(identity, snapshot.current_ioprio)
                 })

@@ -67,6 +67,7 @@ pub(crate) struct UclampTargetSnapshot {
     pub(crate) process_pid: Option<u32>,
     pub(crate) comm: Option<String>,
     pub(crate) starttime_ticks: Option<u64>,
+    pub(crate) process_starttime_ticks: Option<u64>,
     pub(crate) exe: Option<std::path::PathBuf>,
     pub(crate) current: UclampCurrentValues,
 }

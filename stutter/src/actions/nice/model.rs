@@ -174,6 +174,7 @@ pub(super) struct NiceTargetSnapshot {
     pub(super) current_nice: i32,
     pub(super) comm: Option<String>,
     pub(super) starttime_ticks: Option<u64>,
+    pub(super) process_starttime_ticks: Option<u64>,
     pub(super) exe: Option<std::path::PathBuf>,
 }
 
@@ -511,6 +512,12 @@ pub(super) fn read_target_snapshot_at(
         current_nice,
         comm,
         starttime_ticks: Some(starttime_ticks),
+        process_starttime_ticks: crate::actions::restore_identity::process_starttime_at(
+            proc_root,
+            target.tid.as_u32(),
+            target.process_pid.map(|pid| pid.as_u32()),
+            starttime_ticks,
+        ),
         exe,
     })
 }

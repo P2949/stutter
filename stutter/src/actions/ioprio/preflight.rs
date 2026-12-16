@@ -267,6 +267,12 @@ pub(crate) fn read_target_snapshot_at(
         process_pid: target.process_pid.map(|pid| pid.as_u32()),
         comm,
         starttime_ticks: Some(starttime_ticks),
+        process_starttime_ticks: crate::actions::restore_identity::process_starttime_at(
+            proc_root,
+            target.tid.as_u32(),
+            target.process_pid.map(|pid| pid.as_u32()),
+            starttime_ticks,
+        ),
         exe,
         current_ioprio,
         current_value,

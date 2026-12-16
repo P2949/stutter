@@ -192,6 +192,13 @@ impl TaskRestoreIdentity {
         }
     }
 
+    /// Attach the owning process start time observed with this identity.
+    #[must_use]
+    pub fn with_process_starttime(mut self, ticks: Option<u64>) -> Self {
+        self.process_starttime_ticks = ticks;
+        self
+    }
+
     pub fn legacy(tid: u32) -> Self {
         Self {
             tid: tid.into(),

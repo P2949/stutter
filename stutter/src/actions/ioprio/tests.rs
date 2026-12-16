@@ -318,6 +318,7 @@ fn identity_warnings_report_comm_mismatch_and_missing_process_pid() {
         process_pid: None,
         comm: Some("new-comm".to_owned()),
         starttime_ticks: Some(12345),
+        process_starttime_ticks: None,
         exe: None,
         current_ioprio: IoPrioValue::best_effort(4).encode().unwrap(),
         current_value: IoPrioValue::best_effort(4),

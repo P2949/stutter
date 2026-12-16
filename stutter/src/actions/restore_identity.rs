@@ -148,6 +148,22 @@ fn warn_if_exe_changed(proc_root: &Path, identity: &TaskRestoreIdentity) {
     }
 }
 
+/// Start time of the process that owns `tid`, read at observation time so a later rollback
+/// can refuse a recycled pid. `None` when the owner is unknown or unreadable.
+pub(crate) fn process_starttime_at(
+    proc_root: &Path,
+    tid: u32,
+    process_pid: Option<u32>,
+    task_starttime: u64,
+) -> Option<u64> {
+    match process_pid {
+        Some(pid) if pid == tid => Some(task_starttime),
+        Some(pid) => fs::read_to_string(proc_root.join(pid.to_string()).join("stat"))
+            .ok()
+            .and_then(|stat| parse_proc_stat_starttime(&stat)),
+        None => None,
+    }
+}
 #[cfg(test)]
 mod tests {
     use std::{
@@ -277,6 +293,25 @@ mod tests {
         let status = verify_task_identity(&proc_root, &identity);
 
         assert_eq!(status, RestoreIdentityStatus::SameTask);
+        fs::remove_dir_all(proc_root).ok();
+    }
+
+    #[test]
+    fn the_owning_process_start_time_is_read_for_a_worker_and_reused_for_a_leader() {
+        let proc_root = temp_proc_root("owner-start");
+        write_task(&proc_root, 40, 40, "leader", 7000);
+        write_task(&proc_root, 42, 40, "worker", 7100);
+
+        assert_eq!(
+            process_starttime_at(&proc_root, 40, Some(40), 7000),
+            Some(7000)
+        );
+        assert_eq!(
+            process_starttime_at(&proc_root, 42, Some(40), 7100),
+            Some(7000)
+        );
+        assert_eq!(process_starttime_at(&proc_root, 42, None, 7100), None);
+        assert_eq!(process_starttime_at(&proc_root, 42, Some(999), 7100), None);
         fs::remove_dir_all(proc_root).ok();
     }
 }

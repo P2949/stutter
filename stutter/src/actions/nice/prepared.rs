@@ -34,7 +34,8 @@ impl NiceAction {
                     snapshot.comm.clone(),
                     snapshot.starttime_ticks,
                     snapshot.exe.clone(),
-                ),
+                )
+                .with_process_starttime(snapshot.process_starttime_ticks),
                 snapshot.current_nice,
             ));
         }

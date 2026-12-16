@@ -109,7 +109,8 @@ impl UclampAction {
                 snapshot.comm.clone(),
                 snapshot.starttime_ticks,
                 snapshot.exe.clone(),
-            );
+            )
+            .with_process_starttime(snapshot.process_starttime_ticks);
             let requested = UclampCurrentValues {
                 sched_util_min: self.values.requested_min_or(snapshot.current),
                 sched_util_max: self.values.requested_max_or(snapshot.current),
