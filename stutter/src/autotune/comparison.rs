@@ -243,6 +243,7 @@ pub fn compare_scores_with_config(
 
     if input.data_quality.is_acceptable_for_improvement()
         && improvement_percent >= config.min_improvement_percent
+        && improvement_percent > 0.0
         && candidate.over_5ms_per_sample <= baseline.over_5ms_per_sample
         && input.candidate.score.frame_p99_ms
             <= input.baseline.score.frame_p99_ms + config.max_frame_p99_regression_ms

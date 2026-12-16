@@ -632,3 +632,26 @@ fn compare_scores_can_use_threshold_policy() {
 
     assert!(matches!(result, ExperimentResult::Improved { .. }));
 }
+
+#[test]
+fn identical_windows_are_inconclusive_even_with_a_zero_improvement_threshold() {
+    let window = window(1_000, 10, 12.0);
+    let config = ScoreComparisonConfig {
+        min_improvement_percent: 0.0,
+        ..DEFAULT_SCORE_COMPARISON_CONFIG
+    };
+    let result = compare_scores_with_config(
+        ScoreComparisonInput {
+            baseline: &window,
+            candidate: &window,
+            data_quality: ExperimentDataQuality::High,
+            target_disappeared: false,
+        },
+        &config,
+        None,
+    );
+    assert!(
+        matches!(result, ExperimentResult::Inconclusive { .. }),
+        "no change is never an improvement: {result:?}"
+    );
+}
