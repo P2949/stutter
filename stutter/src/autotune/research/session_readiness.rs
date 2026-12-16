@@ -9,7 +9,7 @@ use std::{io, os::unix::fs::FileTypeExt, path::Path};
 fn group_from_stat(read: io::Result<String>) -> io::Result<Option<u32>> {
     let stat = match read {
         Ok(stat) => stat,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if process_vanished(&error) => return Ok(None),
         Err(error) => return Err(error),
     };
     let invalid = || io::Error::new(io::ErrorKind::InvalidData, "malformed process stat");
@@ -129,13 +129,19 @@ fn stat_of(pid: u32) -> Option<(char, u32, u64)> {
     parse_stat(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
 }
 
+/// A process that ends while its `/proc` entry is being read is gone, not unreadable: the kernel answers ESRCH for an
+/// entry that vanished after it was opened, as well as ENOENT for one that was already gone.
+fn process_vanished(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
+}
+
 /// Every process now descended from `root` through parent links, whichever group or session it has made for itself, each
 /// with the identity it has now. Read before the leader is stopped: a descendant that left the group by its own `setsid`
 /// is still its descendant until then, and afterwards nothing names it.
 fn process_at(proc_root: &Path, pid: u32) -> io::Result<Option<(char, u32, u64)>> {
     let stat = match std::fs::read_to_string(proc_root.join(pid.to_string()).join("stat")) {
         Ok(stat) => stat,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if process_vanished(&error) => return Ok(None),
         Err(error) => return Err(error),
     };
     parse_stat(&stat)
@@ -214,6 +220,16 @@ pub(super) fn ready(path: &Path, group: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_process_that_ends_during_the_read_is_gone_not_unreadable() {
+        assert!(process_vanished(&io::Error::from_raw_os_error(libc::ESRCH)));
+        assert!(process_vanished(&io::Error::from_raw_os_error(
+            libc::ENOENT
+        )));
+        assert!(!process_vanished(&io::Error::from_raw_os_error(
+            libc::EACCES
+        )));
+    }
 
     fn line(vsize: u64, start: u64) -> String {
         format!(
