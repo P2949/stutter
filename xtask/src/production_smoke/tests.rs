@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::{
+    matrix::records_up_to,
     units::{immutable_chain, parse_show},
     *,
 };
@@ -600,4 +601,31 @@ fn a_recycled_pid_with_another_start_time_is_not_the_fixtures_token() {
     assert_eq!(ledger_outstanding_for(ledger, 10, Some(900)).unwrap(), 1);
     assert_eq!(ledger_outstanding_for(ledger, 10, Some(500)).unwrap(), 2);
     assert_eq!(ledger_outstanding_for(ledger, 10, None).unwrap(), 2);
+}
+
+#[test]
+fn only_what_was_recorded_before_the_kill_can_show_the_transaction_was_already_over() {
+    let reverted = |at: u64| {
+        serde_json::json!({
+            "unix_nanos": at,
+            "target": {"root_pid": 10, "process_starttime_ticks": 500},
+            "decision": {"decision": "candidate_reverted"},
+        })
+    };
+    let records = vec![reverted(100), reverted(300)];
+    let early = records_up_to(&records, 200);
+    assert_eq!(early.len(), 1);
+    let mut outcome = Outcome {
+        applied: true,
+        resolution: None,
+    };
+    fold_outcome(&mut outcome, &early, 10, 500);
+    assert_eq!(outcome.resolution.as_deref(), Some("candidate_reverted"));
+    // a recovery revert written after the kill resolves nothing that preceded it
+    let mut later = Outcome {
+        applied: true,
+        resolution: None,
+    };
+    fold_outcome(&mut later, &records_up_to(&[reverted(300)], 200), 10, 500);
+    assert_eq!(later.resolution, None);
 }

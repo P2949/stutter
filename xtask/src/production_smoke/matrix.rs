@@ -386,6 +386,28 @@ fn still_applied(user: &str, history: &Path, applied: &mut Applied) -> bool {
         && placement_changed(&applied.original, &allowed_lists(applied.pid))
 }
 
+/// The records written no later than `cutoff`. Only a record the controller could have made before the kill signal was
+/// delivered may show that the transaction was already over; what a restarted controller writes comes after it.
+pub(super) fn records_up_to(records: &[Value], cutoff: u128) -> Vec<Value> {
+    records
+        .iter()
+        .filter(|record| nanos(&record["unix_nanos"]).is_none_or(|at| at <= cutoff))
+        .cloned()
+        .collect()
+}
+
+/// Whether the controller recorded a keep or revert for the fixture no later than `cutoff`. A record that cannot be timed
+/// counts as early: the case is then not shown to be a crash recovery.
+fn resolved_by(history: &Path, applied: &mut Applied, cutoff: u128) -> bool {
+    let mut outcome = Outcome {
+        applied: true,
+        resolution: None,
+    };
+    let records = records_up_to(&new_records(history, &mut applied.offset), cutoff);
+    fold_outcome(&mut outcome, &records, applied.pid, applied.ticks);
+    applied.resolved |= outcome.resolution.is_some();
+    applied.resolved
+}
 /// A workload that exits while its mutation is applied must leave nothing outstanding and nothing
 /// started on its dead process id.
 pub(super) fn exit_while_applied(
@@ -476,11 +498,15 @@ pub(super) fn controller_killed_while_applied(
             spawn_until_applied(&case, "StutterAcceptanceGameKill", history, seconds)?;
         let old_pid = main_pid(controller)?;
         // Judged immediately before the kill: only a transaction still outstanding makes this a crash recovery.
-        let interrupted = still_applied(user, history, &mut applied);
+        let judged = still_applied(user, history, &mut applied);
         run_text(
             "sudo",
             &["-n", "systemctl", "kill", "--signal=SIGKILL", controller],
         )?;
+        // A keep or revert written up to the moment the signal had been delivered may have ended the transaction before it
+        // landed; one written after it is the restarted controller's recovery. Nothing is recorded that early, or the case
+        // is not shown to have interrupted anything.
+        let interrupted = judged && !resolved_by(history, &mut applied, now_unix_nanos());
         // A new process, not an `active` state observed before the old one was reaped.
         let restarted = wait_for("the controller to restart as a new process", 90, || {
             is_active(controller)
