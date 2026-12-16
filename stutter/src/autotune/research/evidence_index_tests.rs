@@ -116,3 +116,49 @@ fn a_finalized_campaign_reads_the_receipts_it_was_judged_from_not_newer_ones() {
     std::fs::remove_file(&copy).unwrap();
     assert_eq!(at(700), Err("EvidenceIndexMismatch"));
 }
+
+/// A raw record the receipt names but that cannot be read safely is a refusal to finalize; one that is simply not there is
+/// the only absence (P-03).
+#[test]
+fn an_unreadable_raw_record_refuses_finalization_and_only_a_missing_one_is_absent() {
+    let setup = |raw: Option<&dyn Fn(&Path)>| {
+        let root = tempfile::tempdir().unwrap();
+        private(root.path());
+        let intent = intent().digest().unwrap();
+        let campaign_path = root.path().join(&intent[..16]);
+        private(&campaign_path);
+        put(
+            &campaign_path.join("intent.json"),
+            &serde_json::to_vec(&self::intent()).unwrap(),
+        );
+        let (receipt, digest) = matrix(100);
+        put(
+            &root
+                .path()
+                .join(format!("{}1.json", binding().file_prefix())),
+            &receipt,
+        );
+        private(&root.path().join(fault_matrix::EVIDENCE_DIR));
+        if let Some(make) = raw {
+            make(
+                &root
+                    .path()
+                    .join(fault_matrix::EVIDENCE_DIR)
+                    .join(format!("{digest}.json")),
+            );
+        }
+        let campaign = File::open(&campaign_path).unwrap();
+        let result = record(root.path(), &campaign, crate::syscall::geteuid(), 600, None);
+        (root, result)
+    };
+    let (_keep, missing) = setup(None);
+    assert!(missing.is_ok(), "{missing:?}");
+    let (_keep, oversize) = setup(Some(&|path| {
+        put(path, &vec![b'x'; (MAX_BYTES + 1) as usize]);
+    }));
+    assert!(oversize.is_err());
+    let (_keep, not_a_file) = setup(Some(&|path| {
+        std::fs::create_dir(path).unwrap();
+    }));
+    assert!(not_a_file.is_err());
+}

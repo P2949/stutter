@@ -51,14 +51,22 @@ pub struct Judged {
     pub boot_id: Option<String>,
 }
 
-fn read_in(dir: &File, name: &str) -> Option<Vec<u8>> {
-    let file = crate::syscall::openat_nofollow(dir.as_fd(), name).ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
+/// What is at `name` in `dir`: `Ok(None)` only when nothing is there; a file that cannot be opened without following a link,
+/// is not a regular file, is larger than the bound or cannot be read is a refusal, never an absence (P-03).
+fn read_in(dir: &File, name: &str) -> anyhow::Result<Option<Vec<u8>>> {
+    let file = match crate::syscall::openat_nofollow(dir.as_fd(), name) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(anyhow::anyhow!("{name} cannot be opened safely: {error}")),
+    };
+    anyhow::ensure!(file.metadata()?.is_file(), "{name} is not a regular file");
     let mut bytes = Vec::new();
-    file.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() as u64 <= MAX_BYTES).then_some(bytes)
+    file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    anyhow::ensure!(
+        bytes.len() as u64 <= MAX_BYTES,
+        "{name} is larger than the bound"
+    );
+    Ok(Some(bytes))
 }
 
 fn child_dir(parent: &File, name: &str) -> anyhow::Result<File> {
@@ -145,7 +153,7 @@ pub fn record(
                 .collect();
             for digest in digests {
                 let name = format!("{digest}.json");
-                if let Some(bytes) = read_in(&source, &name) {
+                if let Some(bytes) = read_in(&source, &name)? {
                     let listed = format!("{}/{name}", fault_matrix::EVIDENCE_DIR);
                     keep(&target, uid, &name, listed, &bytes, &mut files)?;
                 }
@@ -240,6 +248,8 @@ pub fn judged(
                         &File::from(dir),
                         directory.join(&entry.name).file_name()?.to_str()?,
                     )
+                    .ok()
+                    .flatten()
                 })
                 .is_some_and(|bytes| stutter_core::hash::sha256_hex(&bytes) == entry.sha256);
         if !unchanged || !listed.insert(entry.name.clone()) {
