@@ -80,3 +80,12 @@ fn only_a_reviewed_baseline_covering_every_bank_lifts_it_and_new_events_withhold
     assert!(guard(Some(again), &dir).cpu_pressure_withheld());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_tool_without_guard_state_is_withheld_by_a_recurring_history_and_never_by_a_quiet_journal() {
+    assert!(!cpu_pressure_withheld_by_journal("", 1_800_000_000));
+    assert!(cpu_pressure_withheld_by_journal(
+        &[LINE; 3].join("\n"),
+        1_800_000_000
+    ));
+}

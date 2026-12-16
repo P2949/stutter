@@ -34,6 +34,7 @@ pub mod ops_checks;
 mod owned_study;
 mod owner_refusal_probe;
 pub mod preflight;
+mod pressure_gate;
 pub mod process;
 pub mod production_smoke;
 pub mod real_workload;

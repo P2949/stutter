@@ -16,6 +16,7 @@ use super::{FrameRun, Spec, block_levels, run_path};
 use crate::objective_campaign::{stats::Condition, write_json};
 
 fn spawn_hog(cpu: u32) -> anyhow::Result<Child> {
+    crate::pressure_gate::require_cpu_pressure_allowed("the CPU hog")?;
     Command::new("taskset")
         .args(["-c", &cpu.to_string(), "sh", "-c", "while :; do :; done"])
         .stdout(Stdio::null())

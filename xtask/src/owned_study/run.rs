@@ -437,6 +437,7 @@ pub fn run_with(
 }
 
 pub fn run(manifest: &Manifest, out: &Path) -> anyhow::Result<()> {
+    crate::pressure_gate::require_cpu_pressure_allowed("the owned placement study")?;
     let allowed = effective_cpus_of_self()?;
     manifest.validate(&allowed)?;
     let digest = manifest.digest();

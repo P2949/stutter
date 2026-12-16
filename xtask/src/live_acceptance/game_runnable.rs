@@ -140,6 +140,7 @@ pub(super) fn spawn_contenders(
     dir: &Path,
     contention: Contention,
 ) -> anyhow::Result<Vec<OwnedChild>> {
+    crate::pressure_gate::require_cpu_pressure_allowed("the scheduler-contention load")?;
     let mut children = Vec::new();
     let executable = std::env::current_exe()?;
     match contention {

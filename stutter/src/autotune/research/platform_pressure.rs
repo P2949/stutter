@@ -45,6 +45,14 @@ impl GpuGuard {
     }
 }
 
+/// Whether CPU-pressure work stays withheld given the kernel's machine-check lines (`journalctl -k -b all -o short-unix`).
+/// For tools outside the resident service that create CPU load: they have no guard state, so no reviewed baseline, and a
+/// recurring or severe history withholds them. Reading the journal is the caller's job; it must treat an unreadable one as
+/// withheld.
+pub fn cpu_pressure_withheld_by_journal(machine_check_lines: &str, now_unix: u64) -> bool {
+    super::machine_check::classify(machine_check_lines, now_unix).withholds_cpu_pressure(None)
+}
+
 #[cfg(test)]
 #[path = "platform_pressure_tests.rs"]
 mod tests;

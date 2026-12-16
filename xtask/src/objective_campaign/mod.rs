@@ -146,6 +146,7 @@ fn load_runs(out: &Path, blocks: std::ops::Range<u32>) -> anyhow::Result<Vec<Run
 }
 
 fn spawn_hog(cpu: u32) -> anyhow::Result<Child> {
+    crate::pressure_gate::require_cpu_pressure_allowed("the CPU hog")?;
     Command::new("taskset")
         .args(["-c", &cpu.to_string(), "sh", "-c", "while :; do :; done"])
         .stdout(Stdio::null())
