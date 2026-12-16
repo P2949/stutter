@@ -134,9 +134,25 @@ fn raw(campaign: &File, uid: u32) -> anyhow::Result<Option<Raw>> {
     // reopened and checked against exactly what was read.
     let mut sources = Vec::new();
     for name in names {
-        let Ok(child) = crate::syscall::openat_dir_nofollow(studies.as_fd(), &name).map(File::from)
-        else {
-            continue;
+        // A plain file among the children, or an entry that is gone, holds no child. A link where a directory belongs, or a
+        // directory that cannot be opened (no permission), may hold windows: that is a gap in the coverage, never a skip.
+        let child = match crate::syscall::openat_dir_nofollow(studies.as_fd(), &name) {
+            Ok(dir) => File::from(dir),
+            Err(error) => {
+                let entry = std::fs::symlink_metadata(format!(
+                    "/proc/self/fd/{}/{name}",
+                    std::os::fd::AsRawFd::as_raw_fd(&studies)
+                ));
+                let holds_nothing = match entry {
+                    Err(missing) => missing.kind() == std::io::ErrorKind::NotFound,
+                    Ok(meta) => meta.file_type().is_file(),
+                };
+                if holds_nothing {
+                    continue;
+                }
+                let _ = error;
+                anyhow::bail!("CrosswalkChildWindowsUnreadable");
+            }
         };
         // A child with no window file kept none (it never observed a game). One whose file is there but cannot be read
         // whole is a gap in the coverage, never a silent skip.

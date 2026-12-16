@@ -250,3 +250,16 @@ fn every_inventory_reading_says_what_it_does_not_show_and_no_direct_one_does() {
         );
     }
 }
+
+#[test]
+fn a_child_that_cannot_be_opened_as_a_directory_is_a_gap_but_a_stray_file_is_not_a_child() {
+    let campaign = campaign();
+    child(&campaign, "a", vec![window(40, 0, 0)]);
+    let studies = campaign.dir.path().join("studies");
+    // a file among the children holds no windows
+    std::fs::write(studies.join("note.txt"), b"x").unwrap();
+    assert!(raw(&campaign.file, campaign.uid).unwrap().is_some());
+    // a link where a child directory belongs may hide windows: refused, not skipped
+    std::os::unix::fs::symlink(campaign.dir.path(), studies.join("b")).unwrap();
+    assert!(raw(&campaign.file, campaign.uid).is_err());
+}
