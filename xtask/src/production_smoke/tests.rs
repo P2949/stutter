@@ -581,11 +581,23 @@ fn only_a_token_naming_the_fixture_process_makes_its_transaction_outstanding() {
         {"restored":true,"token":{"records":[{"tid":21,"identity":{"tid":21,"process_pid":20}}]}},
         {"restored":false,"plan":{"tree_pid":30}}
     ]"#;
-    assert_eq!(ledger_outstanding_for(ledger, 10).unwrap(), 1);
-    assert_eq!(ledger_outstanding_for(ledger, 30).unwrap(), 1);
+    assert_eq!(ledger_outstanding_for(ledger, 10, None).unwrap(), 1);
+    assert_eq!(ledger_outstanding_for(ledger, 30, None).unwrap(), 1);
     // restored, a thread id only, and an unrelated process all prove nothing
-    assert_eq!(ledger_outstanding_for(ledger, 20).unwrap(), 0);
-    assert_eq!(ledger_outstanding_for(ledger, 11).unwrap(), 0);
-    assert_eq!(ledger_outstanding_for(ledger, 99).unwrap(), 0);
-    assert!(ledger_outstanding_for("not json", 10).is_err());
+    assert_eq!(ledger_outstanding_for(ledger, 20, None).unwrap(), 0);
+    assert_eq!(ledger_outstanding_for(ledger, 11, None).unwrap(), 0);
+    assert_eq!(ledger_outstanding_for(ledger, 99, None).unwrap(), 0);
+    assert!(ledger_outstanding_for("not json", 10, None).is_err());
+}
+
+#[test]
+fn a_recycled_pid_with_another_start_time_is_not_the_fixtures_token() {
+    let ledger = r#"[
+        {"restored":false,"identity":{"process_pid":10,"process_starttime_ticks":500}},
+        {"restored":false,"identity":{"process_pid":10}}
+    ]"#;
+    // the entry with a different start time is an earlier process that held the pid
+    assert_eq!(ledger_outstanding_for(ledger, 10, Some(900)).unwrap(), 1);
+    assert_eq!(ledger_outstanding_for(ledger, 10, Some(500)).unwrap(), 2);
+    assert_eq!(ledger_outstanding_for(ledger, 10, None).unwrap(), 2);
 }

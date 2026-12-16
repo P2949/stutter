@@ -376,7 +376,8 @@ fn still_applied(user: &str, history: &Path, applied: &mut Applied) -> bool {
         applied.ticks,
     );
     outcome.resolution.is_none()
-        && ledger_for(user, applied.pid).is_ok_and(|outstanding| outstanding > 0)
+        && ledger_for(user, applied.pid, Some(applied.ticks))
+            .is_ok_and(|outstanding| outstanding > 0)
         && placement_changed(&applied.original, &allowed_lists(applied.pid))
 }
 
