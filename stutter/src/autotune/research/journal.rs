@@ -592,14 +592,13 @@ pub(crate) fn interruptions_in(dir: &File) -> anyhow::Result<usize> {
             && name.ends_with(".json")
             && name[..4].bytes().all(|byte| byte.is_ascii_digit())
         {
+            let file = crate::syscall::openat_nofollow(dir.as_fd(), &name)?;
+            anyhow::ensure!(
+                file.metadata()?.is_file(),
+                "journal entry {name} is not a regular file"
+            );
             let mut bytes = Vec::new();
-            Read::read_to_end(
-                &mut Read::take(
-                    crate::syscall::openat_nofollow(dir.as_fd(), &name)?,
-                    1 << 20,
-                ),
-                &mut bytes,
-            )?;
+            Read::read_to_end(&mut Read::take(file, 1 << 20), &mut bytes)?;
             let seal: Seal = serde_json::from_slice(&bytes)?;
             total += usize::from(seal.record.outcome.is_interruption());
         }

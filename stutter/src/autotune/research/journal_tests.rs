@@ -365,3 +365,17 @@ fn an_unsealed_retry_is_adopted_on_recovery_as_that_try() {
     let (_, adopted) = recovery_open(dir.path()).unwrap();
     assert_eq!(adopted, Some(retry));
 }
+
+#[test]
+fn a_journal_slot_that_is_not_a_regular_file_is_an_error_not_a_zero() {
+    let dir = private_dir();
+    fs::create_dir(dir.path().join("0001.json")).unwrap();
+    let handle = fs::File::open(dir.path()).unwrap();
+
+    let error = interruptions_in(&handle).unwrap_err();
+
+    assert!(
+        format!("{error:#}").contains("not a regular file"),
+        "{error:#}"
+    );
+}
