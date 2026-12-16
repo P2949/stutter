@@ -443,5 +443,10 @@ pub fn load_and_attach(
         native_cgroup_filter,
         activation_plan,
         drop_counters,
+        load_generation: NEXT_LOAD_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1,
     })
 }
+
+/// The generation the next load of the BPF programs gets; the first is 1.
+static NEXT_LOAD_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

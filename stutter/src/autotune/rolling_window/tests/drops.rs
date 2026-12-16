@@ -72,3 +72,22 @@ fn loss_in_an_interval_without_any_task_record_still_counts_and_ages_out() {
     window.push_interval_loss(30_000, 0);
     assert_eq!(window.drop_total(), 0);
 }
+
+#[test]
+fn a_counter_that_restarts_and_passes_its_old_reading_is_still_all_new() {
+    let generation = |events: u64, load_generation: u64| DropCountersSnapshot {
+        load_generation,
+        ..lost(events)
+    };
+    // 5 lost, the programs were reloaded, now 8: all 8 happened after the reload.
+    assert_eq!(generation(8, 2).delta_since(&generation(5, 1)).total(), 8);
+    // The same load: 8 after 5 is 3.
+    assert_eq!(generation(8, 1).delta_since(&generation(5, 1)).total(), 3);
+    // The result carries the newer generation, so the next interval compares with it.
+    assert_eq!(
+        generation(8, 2)
+            .delta_since(&generation(5, 1))
+            .load_generation,
+        2
+    );
+}

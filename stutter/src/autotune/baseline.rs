@@ -500,6 +500,7 @@ mod tests {
     fn baseline_window_requires_zero_drop_counters() {
         let mut state = BaselineWindowState::new(config());
         let drop_counters = DropCountersSnapshot {
+            load_generation: 0,
             wakeup_data_insert_failed: 1,
             wakeup_data_stale_entries: 0,
             wakeup_data_replaced_entries: 0,
@@ -618,6 +619,7 @@ mod tests {
         assert_eq!(state.config().baseline_window_ms(), 30_000);
 
         let drop_counters = DropCountersSnapshot {
+            load_generation: 0,
             wakeup_data_insert_failed: 2,
             wakeup_data_stale_entries: 0,
             wakeup_data_replaced_entries: 0,

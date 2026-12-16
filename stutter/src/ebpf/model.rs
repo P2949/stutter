@@ -29,6 +29,8 @@ pub struct LoadedEbpf {
     pub native_cgroup_filter: NativeCgroupFilterStatus,
     pub activation_plan: ProbeActivationPlan,
     pub(crate) drop_counters: PerCpuArray<MapData, u64>,
+    /// Distinguishes this load of the programs from any other in the process (starts at 1).
+    pub(crate) load_generation: u64,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -140,6 +142,10 @@ impl BlockIoCorrelationBasis {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DropCountersSnapshot {
+    /// Which load of the BPF programs these cumulative counters belong to; a different value than the previous
+    /// snapshot means the counters restarted at zero (zero for a snapshot that predates the field).
+    #[serde(default, skip_serializing_if = "is_zero_generation")]
+    pub load_generation: u64,
     #[serde(
         rename = "lost_wakeup_timestamp_inserts",
         alias = "wakeup_data_insert_failed"
@@ -233,61 +239,66 @@ impl DropCountersSnapshot {
     /// program, so a field that went down means the program was reloaded and restarted at zero.
     pub fn delta_since(&self, previous: &Self) -> Self {
         let step = |now: u64, before: u64| if now >= before { now - before } else { now };
+        // A different load of the programs means the kernel counters restarted at zero: what they read now is all
+        // new, even if it already passed the old reading (5, reload, 8 is 8 lost, not 3).
+        let reloaded = self.load_generation != previous.load_generation;
+        let kernel = |now: u64, before: u64| if reloaded { now } else { step(now, before) };
         Self {
-            wakeup_data_insert_failed: step(
+            load_generation: self.load_generation,
+            wakeup_data_insert_failed: kernel(
                 self.wakeup_data_insert_failed,
                 previous.wakeup_data_insert_failed,
             ),
-            wakeup_data_stale_entries: step(
+            wakeup_data_stale_entries: kernel(
                 self.wakeup_data_stale_entries,
                 previous.wakeup_data_stale_entries,
             ),
-            wakeup_data_replaced_entries: step(
+            wakeup_data_replaced_entries: kernel(
                 self.wakeup_data_replaced_entries,
                 previous.wakeup_data_replaced_entries,
             ),
-            wakeup_data_consumed_read_failed: step(
+            wakeup_data_consumed_read_failed: kernel(
                 self.wakeup_data_consumed_read_failed,
                 previous.wakeup_data_consumed_read_failed,
             ),
-            ringbuf_reserve_failed: step(
+            ringbuf_reserve_failed: kernel(
                 self.ringbuf_reserve_failed,
                 previous.ringbuf_reserve_failed,
             ),
-            irq_start_times_insert_failed: step(
+            irq_start_times_insert_failed: kernel(
                 self.irq_start_times_insert_failed,
                 previous.irq_start_times_insert_failed,
             ),
-            block_start_insert_failed: step(
+            block_start_insert_failed: kernel(
                 self.block_start_insert_failed,
                 previous.block_start_insert_failed,
             ),
-            block_fallback_key_collisions: step(
+            block_fallback_key_collisions: kernel(
                 self.block_fallback_key_collisions,
                 previous.block_fallback_key_collisions,
             ),
-            cpu_accounting_untracked: step(
+            cpu_accounting_untracked: kernel(
                 self.cpu_accounting_untracked,
                 previous.cpu_accounting_untracked,
             ),
-            block_zero_keys: step(self.block_zero_keys, previous.block_zero_keys),
-            drm_fence_missing_start: step(
+            block_zero_keys: kernel(self.block_zero_keys, previous.block_zero_keys),
+            drm_fence_missing_start: kernel(
                 self.drm_fence_missing_start,
                 previous.drm_fence_missing_start,
             ),
-            kms_flip_start_insert_failed: step(
+            kms_flip_start_insert_failed: kernel(
                 self.kms_flip_start_insert_failed,
                 previous.kms_flip_start_insert_failed,
             ),
-            drm_fence_insert_failed: step(
+            drm_fence_insert_failed: kernel(
                 self.drm_fence_insert_failed,
                 previous.drm_fence_insert_failed,
             ),
-            process_lifecycle_insert_failed: step(
+            process_lifecycle_insert_failed: kernel(
                 self.process_lifecycle_insert_failed,
                 previous.process_lifecycle_insert_failed,
             ),
-            drm_fence_ambiguous_waiter: step(
+            drm_fence_ambiguous_waiter: kernel(
                 self.drm_fence_ambiguous_waiter,
                 previous.drm_fence_ambiguous_waiter,
             ),
@@ -303,6 +314,7 @@ impl DropCountersSnapshot {
 impl LoadedEbpf {
     pub fn snapshot_drop_counters(&self) -> DropCountersSnapshot {
         DropCountersSnapshot {
+            load_generation: self.load_generation,
             wakeup_data_insert_failed: drop_counter_value(
                 &self.drop_counters,
                 DROP_WAKEUP_DATA_INSERT_FAILED,
@@ -459,4 +471,8 @@ pub(crate) struct MemlockPolicyReport {
     pub raise_attempted: bool,
     pub raise_succeeded: bool,
     pub raise_error: Option<String>,
+}
+
+fn is_zero_generation(generation: &u64) -> bool {
+    *generation == 0
 }
