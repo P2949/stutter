@@ -12,6 +12,7 @@ publish = false
 [dependencies]
 anyhow = { workspace = true, default-features = true }
 cargo_metadata = { workspace = true }
+fancy-regex = "0.11"
 clap = { workspace = true, features = ["help"] }
 libc = { workspace = true }
 serde = { workspace = true }

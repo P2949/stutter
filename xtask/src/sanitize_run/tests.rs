@@ -1,0 +1,170 @@
+use super::*;
+
+fn sanitizer() -> Sanitizer {
+    Sanitizer::with_identity(
+        "real_case",
+        vec!["alice".to_owned(), "ro".to_owned()],
+        "workbox".to_owned(),
+    )
+}
+
+fn text(value: &str, key: Option<&str>) -> String {
+    sanitizer().string(value, key).unwrap()
+}
+
+#[test]
+fn identity_and_session_noise_are_redacted_and_provenance_is_kept() {
+    assert_eq!(
+        text("/home/alice/.local/share/Steam", None),
+        "/redacted/SteamLibrary/Steam"
+    );
+    assert_eq!(
+        text("path /home/alice/x", Some("cmdline")),
+        "path /home/sanitized-user/x"
+    );
+    assert_eq!(text("/run/user/1000/bus", None), "/run/user/UID/bus");
+    assert_eq!(
+        text("user-1000.slice user@1000.service session-3.scope", None),
+        "user-UID.slice user@UID.service session-ID.scope"
+    );
+    assert_eq!(text("window 0xdeadbeef", None), "window 0xSANITIZED");
+    assert_eq!(
+        text("mail bob@corp.example", None),
+        "mail user@example.invalid"
+    );
+    // a short account name (under three letters) is not a token to redact, and a longer word is not hit inside
+    assert_eq!(text("ro alicecooper", None), "ro alicecooper");
+    assert_eq!(text("owner alice here", None), "owner sanitized-user here");
+    // the hostname in any case
+    assert_eq!(
+        text("on WORKBOX and workbox", None),
+        "on SANITIZED-HOST and sanitized-host"
+    );
+}
+
+#[test]
+fn keys_decide_titles_hosts_and_users_and_paths_keep_only_a_safe_basename() {
+    let s = sanitizer();
+    assert_eq!(s.string("My Secret Game", Some("title")), None);
+    assert_eq!(
+        s.string(" Game ", Some("window_title")),
+        Some("Game".to_owned())
+    );
+    assert_eq!(
+        s.string("anything", Some("hostname")).as_deref(),
+        Some("sanitized-host")
+    );
+    assert_eq!(
+        s.string("anything", Some("login")).as_deref(),
+        Some("sanitized-user")
+    );
+    assert_eq!(
+        s.string("/opt/games/Cool Game/run.sh", Some("exe"))
+            .as_deref(),
+        Some("/redacted/path/Cool Game/run.sh")
+    );
+    assert_eq!(
+        text("/usr/lib/libfoo.so", Some("library")),
+        "/usr/lib/libfoo.so"
+    );
+    assert_eq!(
+        text(r"C:\Games\Cool\game.exe", None),
+        r"C:\redacted\game.exe"
+    );
+    assert_eq!(
+        text("/mnt/lib/SteamLibrary/steamapps/common/G/g", None),
+        "/redacted/SteamLibrary/g"
+    );
+}
+
+#[test]
+fn json_values_are_sanitized_in_place_and_the_run_name_is_the_fixture_name() {
+    let s = sanitizer();
+    let value = serde_json::json!({"run_name":"local-run","title":"secret","nested":[{"user":"alice","path":"/home/alice/a"}],"n":1.5});
+    let out = s.json(value, None);
+    assert_eq!(out["run_name"], "real_case");
+    assert_eq!(out["title"], Value::Null);
+    assert_eq!(out["nested"][0]["user"], "sanitized-user");
+    assert_eq!(out["nested"][0]["path"], "/home/sanitized-user/a");
+    assert_eq!(out["n"], 1.5);
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("stutter-sanitize-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn a_directory_is_sanitized_end_to_end_and_the_scan_finds_nothing() {
+    let root = scratch("e2e");
+    let (input, output) = (root.join("in"), root.join("out"));
+    fs::create_dir_all(&input).unwrap();
+    fs::write(
+        input.join("session.json"),
+        r#"{"run_name":"x","user":"alice","cmd":"/home/alice/g --flag"}"#,
+    )
+    .unwrap();
+    fs::write(
+        input.join("interval.json"),
+        "{\"t\":1}\n\n{\"t\":2,\"host\":\"workbox\"}\n",
+    )
+    .unwrap();
+    sanitize_directory(&input, &output, false, &sanitizer()).unwrap();
+    let session: Value =
+        serde_json::from_slice(&fs::read(output.join("session.json")).unwrap()).unwrap();
+    assert_eq!(session["run_name"], "real_case");
+    assert_eq!(session["user"], "sanitized-user");
+    assert_eq!(
+        fs::read_to_string(output.join("interval.json"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+    // a second run needs --force, and then replaces only what this tool wrote
+    assert!(sanitize_directory(&input, &output, false, &sanitizer()).is_err());
+    sanitize_directory(&input, &output, true, &sanitizer()).unwrap();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_output_that_could_destroy_other_data_is_refused() {
+    let root = scratch("unsafe");
+    let input = root.join("in");
+    fs::create_dir_all(&input).unwrap();
+    fs::write(input.join("session.json"), "{}").unwrap();
+    // inside the input
+    assert!(sanitize_directory(&input, &input.join("out"), false, &sanitizer()).is_err());
+    // an existing directory with foreign files
+    let foreign = root.join("foreign");
+    fs::create_dir_all(&foreign).unwrap();
+    fs::write(foreign.join("precious.txt"), "keep").unwrap();
+    assert!(sanitize_directory(&input, &foreign, true, &sanitizer()).is_err());
+    assert!(foreign.join("precious.txt").exists());
+    // no recognized files at all
+    let empty = root.join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    assert!(sanitize_directory(&empty, &root.join("o2"), false, &sanitizer()).is_err());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn leftover_private_data_is_a_finding_and_the_output_is_removed() {
+    let root = scratch("leak");
+    let leaky = root.join("leaky");
+    fs::create_dir_all(&leaky).unwrap();
+    fs::write(leaky.join("session.json"), "/home/bob/x alice@corp.example").unwrap();
+    let findings = find_obvious_leaks(&leaky, &sanitizer());
+    assert!(findings.iter().any(|f| f.contains("home path")));
+    assert!(findings.iter().any(|f| f.contains("email")));
+    // the placeholder an email is replaced with is not itself a leak
+    fs::write(
+        leaky.join("session.json"),
+        "user@example.invalid /home/sanitized-user/x",
+    )
+    .unwrap();
+    assert!(find_obvious_leaks(&leaky, &sanitizer()).is_empty());
+    let _ = fs::remove_dir_all(&root);
+}

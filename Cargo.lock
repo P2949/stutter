@@ -3829,6 +3829,7 @@ dependencies = [
  "anyhow",
  "cargo_metadata",
  "clap",
+ "fancy-regex",
  "libc",
  "serde",
  "serde_json",

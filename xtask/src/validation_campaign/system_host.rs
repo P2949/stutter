@@ -523,16 +523,7 @@ impl CaptureHost for SystemCaptureHost {
     }
 
     fn sanitize(&mut self, raw: &Path, out: &Path, name: &str) -> Result<(), String> {
-        let mut command = Command::new("python3");
-        command
-            .args(["scripts/sanitize-run-artifact.py", "--input"])
-            .arg(raw)
-            .arg("--output")
-            .arg(out)
-            // The sanitizer's own `cargo run` verification would rebuild (and re-link) the pinned
-            // binary; the campaign validates with the pinned binary itself.
-            .args(["--name", name, "--no-verify"]);
-        run_ok(&mut command, "the sanitizer")
+        crate::sanitize_run::sanitize_for_campaign(raw, out, name).map_err(|e| format!("{e:#}"))
     }
 
     fn data_quality(&mut self, dir: &Path) -> Result<String, String> {

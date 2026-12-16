@@ -41,6 +41,7 @@ pub mod refresh_tune_recommendation;
 pub mod release_output;
 pub mod release_package;
 mod renderer_producer;
+pub mod sanitize_run;
 pub mod score_evaluation;
 pub mod score_matrix;
 pub mod score_target;
@@ -152,6 +153,8 @@ pub enum XtaskCommand {
         about = "Verify a portable evidence bundle (fails closed)"
     )]
     EvidenceVerify(evidence_bundle::VerifyArgs),
+    /// Sanitize a recorded run directory into a validation-corpus fixture (replaces the old Python script)
+    SanitizeRun(sanitize_run::SanitizeRunArgs),
     #[command(
         name = "capability-check",
         about = "Fail if a capability is Supported ahead of its evidence"
@@ -598,6 +601,7 @@ fn run(command: XtaskCommand) -> anyhow::Result<()> {
             evidence_bundle::export_bundle(&root, &args.raw, &args.out)
         }
         XtaskCommand::EvidenceVerify(args) => evidence_bundle::verify_bundle(&args.bundle),
+        XtaskCommand::SanitizeRun(args) => sanitize_run::run(&args),
         XtaskCommand::ObjectiveDocs { write, .. } => {
             objective_docs::run_at(&root.join("docs/AUTOTUNE_OBJECTIVES.md"), write)
         }

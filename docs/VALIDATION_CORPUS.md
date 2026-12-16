@@ -130,7 +130,7 @@ stutter/tests/fixtures/runs/
 They must be created from real runs with:
 
 ```text
-scripts/sanitize-run-artifact.py
+cargo xtask sanitize-run
 ```
 
 Do not create fake real recordings in `test_fixture_builder.rs`. The point of
@@ -338,7 +338,7 @@ Do not hand-edit large real recording JSON files. Use the sanitizer.
 Example:
 
 ```bash
-scripts/sanitize-run-artifact.py \
+cargo xtask sanitize-run \
   --input /path/to/real/run \
   --output stutter/tests/fixtures/runs/real_game_thread_scheduler_delay \
   --name real_game_thread_scheduler_delay
@@ -347,7 +347,7 @@ scripts/sanitize-run-artifact.py \
 If the output directory already exists:
 
 ```bash
-scripts/sanitize-run-artifact.py \
+cargo xtask sanitize-run \
   --input /path/to/real/run \
   --output stutter/tests/fixtures/runs/real_game_thread_scheduler_delay \
   --name real_game_thread_scheduler_delay \
@@ -434,7 +434,7 @@ URLs with private query strings
 2. Sanitize it:
 
    ```bash
-   scripts/sanitize-run-artifact.py \
+   cargo xtask sanitize-run \
      --input /path/to/real/run \
      --output stutter/tests/fixtures/runs/real_example_name \
      --name real_example_name
@@ -640,7 +640,7 @@ SCX streams, and other event streams.
 Generated synthetic fixtures should be created through `test_fixture_builder` so
 the JSON shape stays aligned with Rust types.
 
-Real sanitized fixtures should be created through `scripts/sanitize-run-artifact.py`
+Real sanitized fixtures should be created through `cargo xtask sanitize-run`
 so privacy redaction is repeatable and the corpus stays trustworthy.
 
 ## Observation versus causal confidence
