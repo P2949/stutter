@@ -7,9 +7,8 @@ use std::process::Command;
 pub fn gpu_faults_since(since_unix: u64) -> Option<Vec<String>> {
     gpu_faults_with(since_unix, |args| {
         let output = Command::new("journalctl").args(args).output().ok()?;
-        output
-            .status
-            .success()
+        // A successful exit that says on stderr it skipped or could not read part of the journal is not a clean read.
+        (output.status.success() && !stderr_reports_a_problem(&output.stderr))
             .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
     })
 }
@@ -52,4 +51,22 @@ pub fn fault_lines(log: &str) -> Vec<String> {
         .map(str::to_owned)
         .take(20)
         .collect()
+}
+
+/// Whether what a successful `journalctl` wrote to stderr says it skipped, ignored or could not read part of the
+/// journal (a corrupted file, a denied directory). The same words the research journal probe treats as a problem.
+pub fn stderr_reports_a_problem(stderr: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(stderr).to_lowercase();
+    [
+        "corrupt",
+        "ignoring",
+        "truncat",
+        "unclean",
+        "permission denied",
+        "failed",
+        "cannot",
+        "error",
+    ]
+    .iter()
+    .any(|word| text.contains(word))
 }

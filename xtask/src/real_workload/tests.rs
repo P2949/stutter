@@ -246,3 +246,21 @@ fn a_journal_that_shows_nothing_is_unknown_not_clean() {
     });
     assert_eq!(readable.map(|faults| faults.len()), Some(1));
 }
+
+#[test]
+fn a_journal_that_exits_zero_but_reports_skipped_files_is_not_a_clean_read() {
+    use super::health::stderr_reports_a_problem;
+    assert!(!stderr_reports_a_problem(b""));
+    assert!(!stderr_reports_a_problem(
+        b"Hint: You are currently not seeing messages from other users.\n"
+    ));
+    assert!(stderr_reports_a_problem(
+        b"File /var/log/journal/x/system.journal corrupted or uncleanly shut down, renaming and replacing.\n"
+    ));
+    assert!(stderr_reports_a_problem(
+        b"Journal file x is truncated, ignoring file.\n"
+    ));
+    assert!(stderr_reports_a_problem(
+        b"Failed to open directory: Permission denied\n"
+    ));
+}
