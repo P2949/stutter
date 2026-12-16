@@ -291,3 +291,28 @@ fn the_historical_result_needs_the_protected_state_sealed_at_finalization() {
         ["ProtectedStateNotSealedAtFinalization"]
     );
 }
+
+/// W08 N-01/RC-1: a completed campaign's terminal code is its qualification scope. An excluded optional feature or a
+/// justified abstention never reads end to end, and an unknown or empty scope never reads as any known one.
+#[test]
+fn the_completed_code_is_the_scope_and_an_unknown_scope_is_never_end_to_end() {
+    for scope in [
+        "QualifiedEndToEnd",
+        "QualifiedWithExcludedOptionalFeatures",
+        "QualifiedWithJustifiedAbstention",
+    ] {
+        assert_eq!(completed_code(scope), scope);
+    }
+    for unknown in [
+        "",
+        "qualifiedendtoend",
+        "QualifiedEndToEnd ",
+        "PartiallyQualified",
+    ] {
+        assert_eq!(
+            completed_code(unknown),
+            "QualifiedScopeUnrecorded",
+            "{unknown:?}"
+        );
+    }
+}
