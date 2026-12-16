@@ -197,8 +197,11 @@ impl AutotuneRuntime {
         }
 
         let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-        serde_json::to_writer(&mut file, entry)?;
-        file.write_all(b"\n")?;
+        // One write per entry: an append is atomic per call, so a crash or a second appender cannot leave a record
+        // without its newline or split in two.
+        let mut line = serde_json::to_vec(entry)?;
+        line.push(b'\n');
+        file.write_all(&line)?;
 
         Ok(())
     }
