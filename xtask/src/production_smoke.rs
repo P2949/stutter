@@ -16,7 +16,7 @@ use std::{
 use anyhow::{Context, bail, ensure};
 use clap::Args;
 use evidence::{
-    Cursor, Outcome, allowed_lists, fold_outcome, new_records, placement_changed,
+    Cursor, Outcome, allowed_lists, fold_outcome, new_records, new_tasks, placement_changed,
     placement_restored,
 };
 use serde_json::{Value, json};

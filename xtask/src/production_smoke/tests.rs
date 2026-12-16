@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::{
+    evidence::new_tasks,
     matrix::records_up_to,
     units::{immutable_chain, parse_show},
     *,
@@ -628,4 +629,19 @@ fn only_what_was_recorded_before_the_kill_can_show_the_transaction_was_already_o
     };
     fold_outcome(&mut later, &records_up_to(&[reverted(300)], 200), 10, 500);
     assert_eq!(later.resolution, None);
+}
+
+#[test]
+fn tasks_started_since_the_mutation_are_listed_not_judged() {
+    let task = |tid, started, allowed: &str| evidence::TaskPlacement {
+        tid,
+        started,
+        allowed: allowed.to_owned(),
+    };
+    let original = vec![task(1, 10, "0-3"), task(2, 11, "0-3")];
+    let after = vec![task(1, 10, "0-3"), task(2, 99, "0-3"), task(5, 50, "4")];
+    // a reused thread id (another start time) and a brand-new task are both new; the surviving original is not
+    let new = new_tasks(&original, &after);
+    assert_eq!(new, vec![task(2, 99, "0-3"), task(5, 50, "4")]);
+    assert!(new_tasks(&original, &original).is_empty());
 }

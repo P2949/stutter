@@ -18,8 +18,8 @@ use serde_json::Value;
 
 use super::{
     Check, Cursor, Outcome, allowed_lists, fold_outcome, is_active, is_inactive, ledger,
-    ledger_for, new_records, placement_changed, placement_restored, run_text, spawn_fixture,
-    wait_for,
+    ledger_for, new_records, new_tasks, placement_changed, placement_restored, run_text,
+    spawn_fixture, wait_for,
 };
 
 /// An idle always-on controller may use at most this share of one core, averaged over the window.
@@ -562,7 +562,10 @@ pub(super) fn controller_killed_while_applied(
             Check::new(
                 "controller_killed_while_applied_restores_the_placement",
                 restored,
-                format!("{after:?} against {original:?}"),
+                format!(
+                    "{after:?} against {original:?}; tasks started since, judged neither way: {:?}",
+                    new_tasks(&original, &after)
+                ),
             ),
         ],
         Err(error) => vec![Check::new(

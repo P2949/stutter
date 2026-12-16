@@ -232,6 +232,19 @@ pub(super) fn placement_restored(original: &[TaskPlacement], after: &[TaskPlacem
     !kept.is_empty() && kept.iter().all(|(then, now)| then.allowed == now.allowed)
 }
 
+/// The tasks present after that are no incarnation of an original one: started since the mutation. They are neither a
+/// restore nor a failure, but the case reports them so they are never silently dropped from the record.
+pub(super) fn new_tasks(original: &[TaskPlacement], after: &[TaskPlacement]) -> Vec<TaskPlacement> {
+    after
+        .iter()
+        .filter(|now| {
+            !original
+                .iter()
+                .any(|then| then.tid == now.tid && then.started == now.started)
+        })
+        .cloned()
+        .collect()
+}
 /// Whether a read-back placement differs from the original in a way a physical change explains: some original task, as
 /// the same incarnation, now carries another CPU list. A task that merely exited, a process that is gone (empty), or a
 /// task that began later is not a change.
