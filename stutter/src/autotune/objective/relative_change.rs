@@ -17,6 +17,7 @@ pub fn classify_relative_change(
     // non-positive threshold would call an unchanged value a regression.
     if !(baseline.is_finite()
         && candidate.is_finite()
+        && candidate >= 0.0
         && baseline > 0.0
         && threshold_percent.is_finite()
         && threshold_percent > 0.0)
@@ -24,6 +25,9 @@ pub fn classify_relative_change(
         return RelativeChange::Inconclusive(0.0);
     }
     let change_percent = (candidate - baseline) / baseline * 100.0;
+    if !change_percent.is_finite() {
+        return RelativeChange::Inconclusive(0.0);
+    }
     if change_percent >= threshold_percent {
         RelativeChange::Regressed(change_percent)
     } else if -change_percent >= threshold_percent {
@@ -46,6 +50,8 @@ mod tests {
             (10.0, 10.0, 0.0),
             (10.0, 10.0, -1.0),
             (10.0, 10.0, f64::NAN),
+            (10.0, -1.0, 10.0),
+            (f64::MIN_POSITIVE, f64::MAX, 10.0),
         ] {
             assert_eq!(
                 classify_relative_change(baseline, candidate, threshold),

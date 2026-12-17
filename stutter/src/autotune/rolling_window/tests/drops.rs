@@ -91,3 +91,15 @@ fn a_counter_that_restarts_and_passes_its_old_reading_is_still_all_new() {
         2
     );
 }
+
+/// A counter that could not be read is unknown loss, so the window that saw it is not clean.
+#[test]
+fn an_unreadable_counter_counts_as_loss() {
+    let unreadable = DropCountersSnapshot {
+        unreadable_counters: 1,
+        ..Default::default()
+    };
+    assert_eq!(unreadable.total(), 1);
+    assert_eq!(unreadable.total_excluding_block_io(), 1);
+    assert_eq!(unreadable.delta_since(&unreadable).total(), 1);
+}

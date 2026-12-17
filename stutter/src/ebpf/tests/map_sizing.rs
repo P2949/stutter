@@ -216,6 +216,7 @@ fn runnable_and_fault_maps_scale_from_target_pids_entries() {
 #[test]
 fn drop_counter_serializes_wakeup_failures_as_lost_wakeup_timestamps() {
     let snapshot = DropCountersSnapshot {
+        unreadable_counters: 0,
         load_generation: 0,
         wakeup_data_insert_failed: 7,
         wakeup_data_stale_entries: 0,
@@ -264,6 +265,7 @@ fn drop_counter_reads_legacy_wakeup_data_insert_failed_name() {
 #[test]
 fn drop_counter_serializes_stale_wakeup_entries() {
     let snapshot = DropCountersSnapshot {
+        unreadable_counters: 0,
         load_generation: 0,
         wakeup_data_insert_failed: 0,
         wakeup_data_stale_entries: 11,
@@ -297,6 +299,7 @@ fn drop_counter_serializes_stale_wakeup_entries() {
 #[test]
 fn drop_counter_totals_include_stale_wakeup_entries() {
     let snapshot = DropCountersSnapshot {
+        unreadable_counters: 0,
         load_generation: 0,
         wakeup_data_insert_failed: 1,
         wakeup_data_stale_entries: 2,
@@ -324,6 +327,7 @@ fn drop_counter_totals_include_stale_wakeup_entries() {
 #[test]
 fn drop_counter_totals_include_new_wakeup_and_cpu_accounting_counters() {
     let snapshot = DropCountersSnapshot {
+        unreadable_counters: 0,
         load_generation: 0,
         wakeup_data_insert_failed: 0,
         wakeup_data_stale_entries: 0,

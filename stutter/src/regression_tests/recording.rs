@@ -64,6 +64,7 @@ fn recording_serializes_sorted_tasks_schema_histogram_spikes_and_drop_counters()
         ..Default::default()
     }];
     let drop_counters = DropCountersSnapshot {
+        unreadable_counters: 0,
         load_generation: 0,
         wakeup_data_insert_failed: 2,
         wakeup_data_stale_entries: 0,

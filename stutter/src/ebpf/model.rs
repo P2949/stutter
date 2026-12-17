@@ -146,6 +146,9 @@ pub struct DropCountersSnapshot {
     /// snapshot means the counters restarted at zero (zero for a snapshot that predates the field).
     #[serde(default, skip_serializing_if = "is_zero_generation")]
     pub load_generation: u64,
+    /// Kernel counters this snapshot could not read. What they lost is unknown, so each counts as a loss.
+    #[serde(default, skip_serializing_if = "is_zero_generation")]
+    pub unreadable_counters: u64,
     #[serde(
         rename = "lost_wakeup_timestamp_inserts",
         alias = "wakeup_data_insert_failed"
@@ -198,6 +201,7 @@ fn is_zero(count: &u64) -> bool {
 impl DropCountersSnapshot {
     pub fn total(&self) -> u64 {
         self.wakeup_data_insert_failed
+            .saturating_add(self.unreadable_counters)
             .saturating_add(self.wakeup_data_stale_entries)
             .saturating_add(self.wakeup_data_replaced_entries)
             .saturating_add(self.wakeup_data_consumed_read_failed)
@@ -218,6 +222,7 @@ impl DropCountersSnapshot {
 
     pub fn total_excluding_block_io(&self) -> u64 {
         self.wakeup_data_insert_failed
+            .saturating_add(self.unreadable_counters)
             .saturating_add(self.wakeup_data_stale_entries)
             .saturating_add(self.wakeup_data_replaced_entries)
             .saturating_add(self.wakeup_data_consumed_read_failed)
@@ -245,6 +250,7 @@ impl DropCountersSnapshot {
         let kernel = |now: u64, before: u64| if reloaded { now } else { step(now, before) };
         Self {
             load_generation: self.load_generation,
+            unreadable_counters: self.unreadable_counters,
             wakeup_data_insert_failed: kernel(
                 self.wakeup_data_insert_failed,
                 previous.wakeup_data_insert_failed,
@@ -313,76 +319,42 @@ impl DropCountersSnapshot {
 
 impl LoadedEbpf {
     pub fn snapshot_drop_counters(&self) -> DropCountersSnapshot {
+        // A counter that cannot be read is not a counter at zero.
+        let mut unreadable = 0;
+        let mut read = |key| {
+            drop_counter_value(&self.drop_counters, key).unwrap_or_else(|| {
+                unreadable += 1;
+                0
+            })
+        };
         DropCountersSnapshot {
             load_generation: self.load_generation,
-            wakeup_data_insert_failed: drop_counter_value(
-                &self.drop_counters,
-                DROP_WAKEUP_DATA_INSERT_FAILED,
-            ),
-            wakeup_data_stale_entries: drop_counter_value(
-                &self.drop_counters,
-                DROP_WAKEUP_DATA_STALE_ENTRY,
-            ),
-            wakeup_data_consumed_read_failed: drop_counter_value(
-                &self.drop_counters,
-                DROP_WAKEUP_DATA_CONSUMED_READ_FAILED,
-            ),
-            ringbuf_reserve_failed: drop_counter_value(
-                &self.drop_counters,
-                DROP_RINGBUF_RESERVE_FAILED,
-            ),
-            irq_start_times_insert_failed: drop_counter_value(
-                &self.drop_counters,
-                DROP_IRQ_START_TIMES_INSERT_FAILED,
-            ),
-            block_start_insert_failed: drop_counter_value(
-                &self.drop_counters,
-                DROP_BLOCK_START_INSERT_FAILED,
-            ),
-            block_fallback_key_collisions: drop_counter_value(
-                &self.drop_counters,
-                DROP_BLOCK_FALLBACK_KEY_COLLISION,
-            ),
-            wakeup_data_replaced_entries: drop_counter_value(
-                &self.drop_counters,
-                DROP_WAKEUP_DATA_REPLACED_ENTRY,
-            ),
-            cpu_accounting_untracked: drop_counter_value(
-                &self.drop_counters,
-                DROP_CPU_ACCOUNTING_UNTRACKED,
-            ),
-            block_zero_keys: drop_counter_value(&self.drop_counters, DROP_BLOCK_ZERO_KEY),
-            drm_fence_missing_start: drop_counter_value(
-                &self.drop_counters,
-                DROP_DRM_FENCE_MISSING_START,
-            ),
-            kms_flip_start_insert_failed: drop_counter_value(
-                &self.drop_counters,
-                DROP_KMS_FLIP_START_INSERT_FAILED,
-            ),
-            drm_fence_insert_failed: drop_counter_value(
-                &self.drop_counters,
-                DROP_DRM_FENCE_INSERT_FAILED,
-            ),
-            process_lifecycle_insert_failed: drop_counter_value(
-                &self.drop_counters,
-                DROP_PROCESS_LIFECYCLE_INSERT_FAILED,
-            ),
-            drm_fence_ambiguous_waiter: drop_counter_value(
-                &self.drop_counters,
-                DROP_DRM_FENCE_AMBIGUOUS_WAITER,
-            ),
+            wakeup_data_insert_failed: read(DROP_WAKEUP_DATA_INSERT_FAILED),
+            wakeup_data_stale_entries: read(DROP_WAKEUP_DATA_STALE_ENTRY),
+            wakeup_data_consumed_read_failed: read(DROP_WAKEUP_DATA_CONSUMED_READ_FAILED),
+            ringbuf_reserve_failed: read(DROP_RINGBUF_RESERVE_FAILED),
+            irq_start_times_insert_failed: read(DROP_IRQ_START_TIMES_INSERT_FAILED),
+            block_start_insert_failed: read(DROP_BLOCK_START_INSERT_FAILED),
+            block_fallback_key_collisions: read(DROP_BLOCK_FALLBACK_KEY_COLLISION),
+            wakeup_data_replaced_entries: read(DROP_WAKEUP_DATA_REPLACED_ENTRY),
+            cpu_accounting_untracked: read(DROP_CPU_ACCOUNTING_UNTRACKED),
+            block_zero_keys: read(DROP_BLOCK_ZERO_KEY),
+            drm_fence_missing_start: read(DROP_DRM_FENCE_MISSING_START),
+            kms_flip_start_insert_failed: read(DROP_KMS_FLIP_START_INSERT_FAILED),
+            drm_fence_insert_failed: read(DROP_DRM_FENCE_INSERT_FAILED),
+            process_lifecycle_insert_failed: read(DROP_PROCESS_LIFECYCLE_INSERT_FAILED),
+            drm_fence_ambiguous_waiter: read(DROP_DRM_FENCE_AMBIGUOUS_WAITER),
             // Userspace delivery losses are not kernel counters; the event bus stamps them.
             ..DropCountersSnapshot::default()
         }
     }
 }
 
-fn drop_counter_value(counters: &PerCpuArray<MapData, u64>, key: u32) -> u64 {
+fn drop_counter_value(counters: &PerCpuArray<MapData, u64>, key: u32) -> Option<u64> {
     counters
         .get(&key, 0)
+        .ok()
         .map(|values| values.iter().copied().sum())
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

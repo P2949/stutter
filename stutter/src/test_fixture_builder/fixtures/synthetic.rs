@@ -224,6 +224,7 @@ pub(in crate::test_fixture_builder) fn truncated_drop_counters_fixture()
     session.core.spike_events_truncated = true;
     session.core.spike_events_dropped_count = 7;
     session.core.drop_counters = DropCountersSnapshot {
+        unreadable_counters: 0,
         load_generation: 0,
         wakeup_data_insert_failed: 2,
         wakeup_data_stale_entries: 0,
