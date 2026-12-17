@@ -8,6 +8,7 @@ use super::{
     driver::{FailureClass, build_schedule},
     report::{AttemptEvidenceV1, ResearchReportV1, evidence_context_consistent},
     report_store::{read_evidence, read_private},
+    resident_observer::archive::AttemptIndex,
     study_executor::{AttemptsOutcome, judge},
 };
 
@@ -404,19 +405,15 @@ pub(super) fn action_result(
         read("action-receipts.json")?,
     );
     // Each process's own raw window, read alone and exactly one of it: the replay never holds every window's epochs at once.
-    let window_of = |process: &super::child_verify::AttemptProcess| {
-        sole_row_of(dir, uid, super::resident_observer::WINDOWS_FILE, process)
-    };
+    // Each archive is walked once to index it, not once per lookup.
+    let windows = AttemptIndex::of(dir, super::resident_observer::WINDOWS_FILE, uid).ok()?;
+    let window_of =
+        |process: &super::child_verify::AttemptProcess| sole_row_of(&windows, dir, uid, process);
     super::action_epochs::record_matches_epochs(&record, &window_of, &receipts, &processes).ok()?;
     // And the guard facts are what its archived raw events give over those same stretches.
-    let entry_of = |process: &super::child_verify::AttemptProcess| {
-        sole_row_of(
-            dir,
-            uid,
-            super::resident_observer::guard_events::FILE,
-            process,
-        )
-    };
+    let events = AttemptIndex::of(dir, super::resident_observer::guard_events::FILE, uid).ok()?;
+    let entry_of =
+        |process: &super::child_verify::AttemptProcess| sole_row_of(&events, dir, uid, process);
     super::resident_observer::guard_events::record_matches_events(
         &record, &entry_of, &receipts, &processes,
     )
@@ -434,22 +431,19 @@ pub(super) fn action_result_of_child(dir: &File, uid: u32) -> Option<serde_json:
     action_result(dir, uid, &intent, &evidence).map(|result| result.to_json())
 }
 
-/// The one row of the archive `file` that belongs to exactly this attempt process (its attempt, pid and start time),
-/// read alone. None when there is no such row or more than one: a duplicate would let the first hide the second.
+/// The one row of the indexed archive that belongs to exactly this attempt process (its attempt, pid and start time).
+/// None when there is no such row or more than one.
 fn sole_row_of(
+    index: &AttemptIndex,
     dir: &File,
     uid: u32,
-    file: &str,
     process: &super::child_verify::AttemptProcess,
 ) -> Option<serde_json::Value> {
-    let rows = super::resident_observer::archive::read_where(dir, file, uid, |row| {
-        row["attempt"].as_u64() == Some(u64::from(process.slot))
-            && row["pid"].as_u64() == Some(u64::from(process.pid.as_u32()))
-            && row["start_ticks"].as_u64() == Some(process.start_ticks)
-    })
-    .ok()?;
-    let [row] = rows.as_array()?.as_slice() else {
-        return None;
-    };
-    Some(row.clone())
+    index.row(
+        dir,
+        uid,
+        u64::from(process.slot),
+        u64::from(process.pid.as_u32()),
+        process.start_ticks,
+    )
 }

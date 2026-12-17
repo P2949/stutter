@@ -381,3 +381,24 @@ fn the_retention_bound_is_exact_and_a_single_huge_row_is_refused() {
     write(&nested_dir, uid, &encode(NAME, &[nested]).unwrap()).unwrap();
     assert!(read_where_within(&nested_dir, NAME, uid, 4_096, |_| true, |row| row).is_err());
 }
+
+#[test]
+fn an_indexed_row_is_the_one_row_of_its_attempt_and_is_still_checked_against_the_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    let row = |attempt: u64, pid: u64, mark: u64| json!({"attempt": attempt, "pid": pid, "start_ticks": 9, "mark": mark});
+    rewrite_for_test(
+        dir.path(),
+        "w.json",
+        &[row(0, 10, 1), row(1, 11, 2), row(2, 12, 3), row(2, 12, 4)],
+    );
+    let file = File::from(crate::syscall::open_dir_no_symlinks(dir.path()).unwrap());
+    let uid = crate::syscall::geteuid();
+    let index = AttemptIndex::of(&file, "w.json", uid).unwrap();
+    assert_eq!(index.row(&file, uid, 1, 11, 9).unwrap()["mark"], 2);
+    assert_eq!(index.row(&file, uid, 2, 12, 9), None, "claimed twice");
+    assert_eq!(index.row(&file, uid, 3, 13, 9), None, "absent");
+    // A chunk changed after indexing is refused when read.
+    let chunk = dir.path().join(chunk_name("w.json", 0));
+    std::fs::write(chunk, b"{}").unwrap();
+    assert_eq!(index.row(&file, uid, 0, 10, 9), None);
+}

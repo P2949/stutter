@@ -4,7 +4,7 @@
 //! manifest names: a missing, truncated, altered or extra-named chunk refuses the whole archive. Writing is idempotent,
 //! so a persistence interrupted between chunks is completed by the retry, and a conflicting file is never replaced.
 
-use std::fs::File;
+use std::{collections::BTreeMap, fs::File};
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
@@ -60,6 +60,45 @@ fn publish(dir: &File, name: &str, uid: u32, bytes: &[u8], max: u64) -> anyhow::
 }
 
 /// The files `rows` would be stored as: each chunk, then the manifest. Nothing is written.
+/// Which chunk holds each attempt process's row, from one walk of the archive (A48-07). A replay that asks for every
+/// attempt's row then decodes each chunk once to index it and once to read it, not the whole archive every time.
+pub struct AttemptIndex {
+    chunks: Vec<Chunk>,
+    /// By attempt, pid and start time; `None` where more than one row claims them, so a duplicate cannot hide another.
+    positions: BTreeMap<(u64, u64, u64), Option<usize>>,
+}
+
+impl AttemptIndex {
+    pub fn of(dir: &File, manifest: &str, uid: u32) -> anyhow::Result<Self> {
+        let mut positions = BTreeMap::new();
+        let (index, _, _) = load_manifest(dir, manifest, uid)?;
+        for (position, chunk) in index.chunks.iter().enumerate() {
+            let row = read_chunk(dir, chunk, uid)?;
+            let key = (
+                row["attempt"].as_u64(),
+                row["pid"].as_u64(),
+                row["start_ticks"].as_u64(),
+            );
+            if let (Some(attempt), Some(pid), Some(start)) = key {
+                positions
+                    .entry((attempt, pid, start))
+                    .and_modify(|held| *held = None)
+                    .or_insert(Some(position));
+            }
+        }
+        Ok(Self {
+            chunks: index.chunks,
+            positions,
+        })
+    }
+
+    /// The one row of this attempt process, read and verified again. `None` when there is none or more than one.
+    pub fn row(&self, dir: &File, uid: u32, attempt: u64, pid: u64, start: u64) -> Option<Value> {
+        let position = (*self.positions.get(&(attempt, pid, start))?)?;
+        read_chunk(dir, self.chunks.get(position)?, uid).ok()
+    }
+}
+
 #[cfg(test)]
 pub fn encode(manifest: &str, rows: &[Value]) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
     let rows = rows
@@ -211,6 +250,7 @@ pub fn read(dir: &File, manifest: &str, uid: u32) -> anyhow::Result<(Vec<Value>,
     Ok((rows, bytes))
 }
 
+#[cfg(test)]
 /// The rows of the archive that `keep` accepts, as one JSON array, decoding one row at a time so rows nobody asked
 /// about are never held. For the replay readers that only ever look at a few attempts' rows.
 pub fn read_where(
