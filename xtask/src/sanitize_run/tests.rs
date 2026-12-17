@@ -177,3 +177,42 @@ fn an_identity_too_short_to_redact_is_refused_not_silently_dropped() {
     assert!(check_identity("", "workstation").is_err());
     assert!(check_identity("alice", "pc").is_err());
 }
+
+/// A run that fails part-way publishes nothing and keeps the fixture already there; a link or a special file is not read
+/// (A48-08).
+#[test]
+fn a_failed_replacement_keeps_the_previous_fixture_and_only_regular_inputs_are_read() {
+    let root = scratch("atomic");
+    let (input, output) = (root.join("in"), root.join("out"));
+    fs::create_dir_all(&input).unwrap();
+    fs::write(input.join("session.json"), r#"{"t":1}"#).unwrap();
+    sanitize_directory(&input, &output, false, &sanitizer()).unwrap();
+    let kept = fs::read(output.join("session.json")).unwrap();
+
+    fs::write(input.join("session.json"), r#"{"t":2}"#).unwrap();
+    fs::write(input.join("interval.json"), "{\"t\":1}\n{truncated").unwrap();
+    assert!(sanitize_directory(&input, &output, true, &sanitizer()).is_err());
+    assert_eq!(fs::read(output.join("session.json")).unwrap(), kept);
+    assert!(sanitize_directory(&input, &root.join("new"), false, &sanitizer()).is_err());
+    assert!(!root.join("new").exists());
+
+    fs::remove_file(input.join("interval.json")).unwrap();
+    std::os::unix::fs::symlink(input.join("session.json"), input.join("interval.json")).unwrap();
+    assert!(sanitize_directory(&input, &output, true, &sanitizer()).is_err());
+    fs::remove_file(input.join("interval.json")).unwrap();
+    fs::create_dir(input.join("interval.json")).unwrap();
+    assert!(sanitize_directory(&input, &output, true, &sanitizer()).is_err());
+    assert_eq!(fs::read(output.join("session.json")).unwrap(), kept);
+
+    // Nothing staged is left behind, and a sound replacement takes the place of the old one.
+    fs::remove_dir(input.join("interval.json")).unwrap();
+    sanitize_directory(&input, &output, true, &sanitizer()).unwrap();
+    assert_ne!(fs::read(output.join("session.json")).unwrap(), kept);
+    let mut left: Vec<_> = fs::read_dir(&root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["in", "out"]);
+    let _ = fs::remove_dir_all(&root);
+}

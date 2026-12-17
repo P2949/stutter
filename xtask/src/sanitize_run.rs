@@ -3,6 +3,8 @@
 //! identity taken from the account database rather than from a caller's environment, and a leak scan that fails closed.
 use std::{
     fs,
+    io::Read,
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
 
@@ -12,6 +14,8 @@ use serde_json::{Map, Value};
 
 /// Shorter names cannot be told from ordinary text, so none is redacted and none is accepted as an identity.
 const MIN_NAME: usize = 3;
+/// No recorded artifact is anywhere near this; a larger input is refused rather than read without bound.
+const MAX_INPUT_BYTES: u64 = 256 * 1024 * 1024;
 
 const JSON_OBJECT_FILES: &[&str] = &["session.json", "metadata.json"];
 const NDJSON_STREAM_FILES: &[&str] = &[
@@ -474,7 +478,8 @@ fn refuse_unsafe_output(input: &Path, output: &Path) -> anyhow::Result<()> {
         .copied()
         .collect();
     let mut foreign = Vec::new();
-    for entry in fs::read_dir(output)?.flatten() {
+    for entry in fs::read_dir(output)? {
+        let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let regular = entry.file_type().is_ok_and(|kind| kind.is_file());
         if !produced.contains(&name.as_str()) || !regular {
@@ -536,20 +541,86 @@ pub(crate) fn sanitize_directory(
         fs::canonicalize(parent)?.join(output.file_name().context("--output has no file name")?)
     };
     refuse_unsafe_output(&input, &output)?;
-    if output.exists() {
-        ensure!(
-            force,
-            "--output already exists: {}; pass --force to replace it",
-            output.display()
-        );
-        fs::remove_dir_all(&output)?;
+    ensure!(
+        force || !output.exists(),
+        "--output already exists: {}; pass --force to replace it",
+        output.display()
+    );
+    // Everything is written and scanned beside the output and only then moved into place, so a failure publishes nothing
+    // and keeps whatever was there.
+    let staging = sibling(&output, "staging")?;
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&staging)
+        .with_context(|| format!("cannot create {}", staging.display()))?;
+    let published =
+        write_sanitized(&input, &staging, sanitizer).and_then(|()| publish(&staging, &output));
+    if published.is_err() {
+        // The failure being returned matters more than a leftover private directory.
+        let _ = fs::remove_dir_all(&staging);
     }
-    fs::create_dir_all(&output)?;
+    published
+}
+
+fn sibling(output: &Path, what: &str) -> anyhow::Result<PathBuf> {
+    let name = output.file_name().context("--output has no file name")?;
+    Ok(output.with_file_name(format!(
+        ".{}.{what}-{}",
+        name.to_string_lossy(),
+        std::process::id()
+    )))
+}
+
+fn publish(staging: &Path, output: &Path) -> anyhow::Result<()> {
+    if !output.exists() {
+        return Ok(fs::rename(staging, output)?);
+    }
+    let previous = sibling(output, "previous")?;
+    fs::rename(output, &previous)?;
+    if let Err(error) = fs::rename(staging, output) {
+        fs::rename(&previous, output)?;
+        return Err(error.into());
+    }
+    Ok(fs::remove_dir_all(previous)?)
+}
+
+/// The text of a recorded artifact, `None` when the run has no such file. A link, a special file or an oversized one is
+/// refused.
+fn read_input(path: &Path) -> anyhow::Result<Option<String>> {
+    let file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(error).with_context(|| format!("cannot open {}", path.display()));
+        }
+    };
+    ensure!(
+        file.metadata()?.is_file(),
+        "{} is not a regular file",
+        path.display()
+    );
+    let mut text = String::new();
+    file.take(MAX_INPUT_BYTES + 1)
+        .read_to_string(&mut text)
+        .with_context(|| format!("failed to read {}", path.display()))?;
+    ensure!(
+        text.len() as u64 <= MAX_INPUT_BYTES,
+        "{} is larger than the sanitizer accepts",
+        path.display()
+    );
+    Ok(Some(text))
+}
+
+fn write_sanitized(input: &Path, output: &Path, sanitizer: &Sanitizer) -> anyhow::Result<()> {
     let mut copied = false;
     for name in JSON_OBJECT_FILES {
         let source = input.join(name);
-        if source.exists() {
-            let value: Value = serde_json::from_slice(&fs::read(&source)?)
+        if let Some(recorded) = read_input(&source)? {
+            let value: Value = serde_json::from_str(&recorded)
                 .with_context(|| format!("failed to parse {}", source.display()))?;
             let mut text = serde_json::to_string_pretty(&sanitizer.json(value, None))?;
             text.push('\n');
@@ -559,9 +630,9 @@ pub(crate) fn sanitize_directory(
     }
     for name in NDJSON_STREAM_FILES {
         let source = input.join(name);
-        if source.exists() {
+        if let Some(recorded) = read_input(&source)? {
             let mut out = String::new();
-            for (index, line) in fs::read_to_string(&source)?.lines().enumerate() {
+            for (index, line) in recorded.lines().enumerate() {
                 if line.trim().is_empty() {
                     continue;
                 }
@@ -577,10 +648,8 @@ pub(crate) fn sanitize_directory(
     }
     for name in OPTIONAL_TEXT_FILES {
         let source = input.join(name);
-        if source.exists() {
-            let text = sanitizer
-                .string(&fs::read_to_string(&source)?, Some(name))
-                .unwrap_or_default();
+        if let Some(recorded) = read_input(&source)? {
+            let text = sanitizer.string(&recorded, Some(name)).unwrap_or_default();
             fs::write(output.join(name), text)?;
             copied = true;
         }
@@ -596,10 +665,8 @@ pub(crate) fn sanitize_directory(
         "sanitized output is missing required session.json: {}",
         output.display()
     );
-    let leaks = find_obvious_leaks(&output, sanitizer);
+    let leaks = find_obvious_leaks(output, sanitizer);
     if !leaks.is_empty() {
-        // Output that failed the scan must not be left looking like a sanitized fixture.
-        fs::remove_dir_all(&output)?;
         bail!(
             "sanitized output still contains obvious private data:\n{}",
             leaks

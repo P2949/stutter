@@ -125,9 +125,13 @@ fn raw(campaign: &File, uid: u32) -> anyhow::Result<Option<Raw>> {
         "/proc/self/fd/{}",
         std::os::fd::AsRawFd::as_raw_fd(&studies)
     ))?
-    .flatten()
-    .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
-    .collect();
+    .map(|entry| {
+        // A child that cannot be listed or named is a gap in the coverage, never a skip.
+        entry?.file_name().into_string().map_err(|name| {
+            anyhow::anyhow!("a child of the studies directory has no text name: {name:?}")
+        })
+    })
+    .collect::<anyhow::Result<_>>()?;
     names.sort();
     let mut windows: Vec<Value> = Vec::new();
     // The raw window files the observations stand on, by child and digest: the evidence names each, so it can be
