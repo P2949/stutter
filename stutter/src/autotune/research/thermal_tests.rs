@@ -250,9 +250,8 @@ fn a_band_binds_the_pilots_sensors_and_rejects_a_different_sensor() {
         !same.admits(context(9, 2)),
         "another CPU sensor at the same temperature"
     );
-    // Pilot starts from different sensors do not name one.
-    let mixed = band([context(1, 2), context(5, 2)]).unwrap();
-    assert_eq!((mixed.cpu_sensor, mixed.gpu_sensor), (None, None));
+    // Pilot starts from different sensors are not comparable: there is no band (A48-04).
+    assert_eq!(band([context(1, 2), context(5, 2)]), None);
 }
 
 /// A45-10: a matching sensor whose device cannot be identified, or whose reading is unreadable, makes its class unknown

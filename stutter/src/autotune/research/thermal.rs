@@ -255,13 +255,11 @@ pub fn band(contexts: impl IntoIterator<Item = Option<ThermalContext>>) -> Optio
             cpu_limit_mc: limit.cpu_mc,
             gpu_limit_mc: limit.gpu_mc,
         });
-        // The band names a sensor only when every pilot start was read from the same, identified one.
+        // Pilot attempts read from different sensors, or under different critical limits, are not one comparison: there is
+        // no band, never one that quietly forgets which sensor or limit it was (A47-03, A48-04).
         if !first && (band.cpu_sensor != start.cpu_sensor || band.gpu_sensor != start.gpu_sensor) {
-            band.cpu_sensor = None;
-            band.gpu_sensor = None;
+            return None;
         }
-        // Pilot attempts that ran under different critical limits are not one comparison: there is no band, never a band
-        // that quietly forgets its limits and behaves like a legacy one (A47-03).
         if !first && (band.cpu_limit_mc != limit.cpu_mc || band.gpu_limit_mc != limit.gpu_mc) {
             return None;
         }
