@@ -52,6 +52,10 @@ pub struct MachineChecks {
     pub current_severe: bool,
     /// Machine-check records this code could not read. What they reported is unknown, so no review covers them.
     pub unrecognized: u32,
+    /// The firmware they were read on, when the probe can say.
+    pub platform: Option<PlatformIdentity>,
+    /// Every record read, in journal order.
+    pub events: Vec<EventIdentity>,
     pub cpu_pressure: CpuPressureDisposition,
 }
 
@@ -81,60 +85,105 @@ fn parse(line: &str) -> Option<(u32, u32, u64, bool)> {
     ))
 }
 
-/// What the owner reviewed, per bank, when they judged the machine-check history acceptable for pressure experiments. The
-/// application only ever reads this file: it never writes, edits or infers a review (A47-01).
+/// One machine-check record as the owner reviews it, all taken from its line of
+/// `journalctl -k -b all -o short-unix`: the leading timestamp as printed, the CPU, the bank and the status word.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventIdentity {
+    pub time: String,
+    pub processor: u32,
+    pub bank: u32,
+    /// Hexadecimal, as the line prints it.
+    pub status: String,
+}
+
+/// The firmware a review was made under: `/sys/class/dmi/id/bios_version` and the `microcode` line of `/proc/cpuinfo`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PlatformIdentity {
+    pub bios_version: String,
+    pub microcode: String,
+}
+
+impl PlatformIdentity {
+    pub fn of_host() -> Option<Self> {
+        let bios = std::fs::read_to_string("/sys/class/dmi/id/bios_version").ok()?;
+        let cpu = std::fs::read_to_string("/proc/cpuinfo").ok()?;
+        let microcode = cpu
+            .lines()
+            .find_map(|line| line.strip_prefix("microcode")?.split_once(':'))?;
+        Some(Self {
+            bios_version: bios.trim().to_string(),
+            microcode: microcode.1.trim().to_string(),
+        })
+    }
+}
+
+/// The records the owner reviewed when they judged the machine-check history acceptable for pressure experiments, and
+/// the firmware they judged it under. The application only ever reads this file: it never writes, edits, generates or
+/// infers a review (A47-01, A48-01).
 #[derive(Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Baseline {
     pub schema_version: u32,
     pub reviewed_unix: u64,
-    pub banks: Vec<ReviewedBank>,
+    pub bios_version: String,
+    pub microcode: String,
+    pub events: Vec<EventIdentity>,
 }
 
-#[derive(Debug, PartialEq, Eq, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReviewedBank {
-    pub processor: u32,
-    pub bank: u32,
-    pub corrected: u32,
-    pub severe: u32,
-}
-
-pub const BASELINE_SCHEMA: u32 = 1;
+pub const BASELINE_SCHEMA: u32 = 2;
 
 impl MachineChecks {
-    /// Whether CPU-pressure experiments stay withheld. A recurring or severe history withholds them until a reviewed
-    /// baseline covers every bank: a bank absent from the baseline, or with more events than it reviewed, keeps them
-    /// withheld. A journal that later forgets old events only lowers the counts, never raises a clearance.
-    pub fn withholds_cpu_pressure(&self, baseline: Option<&Baseline>) -> bool {
+    /// Whether CPU-pressure experiments stay withheld. Without a review, a recurring or severe history withholds them.
+    /// With one, every retained record must be one the owner listed, under the same firmware: counts are never compared,
+    /// so a journal that forgot old records cannot make room for a new one.
+    pub fn withholds_cpu_pressure(&self, baseline: Option<&Baseline>, now_unix: u64) -> bool {
         if self.unrecognized > 0 {
             return true;
         }
-        if !self.recurring && !self.severe {
-            return false;
-        }
-        let Some(baseline) = baseline.filter(|b| b.schema_version == BASELINE_SCHEMA) else {
-            return true;
+        let Some(baseline) = baseline else {
+            return self.recurring || self.severe;
         };
-        self.banks.iter().any(|bank| {
-            let reviewed = baseline
-                .banks
-                .iter()
-                .find(|r| (r.processor, r.bank) == (bank.processor, bank.bank));
-            reviewed.is_none_or(|r| bank.corrected > r.corrected || bank.severe > r.severe)
+        let same_platform = self.platform.as_ref().is_some_and(|p| {
+            (&p.bios_version, &p.microcode) == (&baseline.bios_version, &baseline.microcode)
+        });
+        if baseline.schema_version != BASELINE_SCHEMA
+            || baseline.reviewed_unix > now_unix
+            || !same_platform
+        {
+            return true;
+        }
+        let mut unused: Vec<&EventIdentity> = baseline.events.iter().collect();
+        !self.events.iter().all(|event| {
+            let dated = event
+                .time
+                .split_once('.')
+                .and_then(|(seconds, _)| seconds.parse::<u64>().ok())
+                .is_some_and(|at| at <= baseline.reviewed_unix);
+            let listed = unused.iter().position(|reviewed| *reviewed == event);
+            dated && listed.map(|index| unused.swap_remove(index)).is_some()
         })
     }
 }
+
 pub fn classify(text: &str, now_unix: u64) -> MachineChecks {
     let mut banks: BTreeMap<(u32, u32), BankSummary> = BTreeMap::new();
     let mut current_severe = false;
     let mut unrecognized = 0;
+    let mut events = Vec::new();
     for line in text.lines() {
         let Some((cpu, bank, status, exception)) = parse(line) else {
             unrecognized += u32::from(line.contains("[Hardware Error]: CPU "));
             continue;
         };
         let at = timestamp(line);
+        let token = |text: Option<&str>| text.unwrap_or_default().to_string();
+        events.push(EventIdentity {
+            time: token(at.and(line.split_whitespace().next())),
+            processor: cpu,
+            bank,
+            status: format!("{status:016x}"),
+        });
         // An event without a time cannot be shown to be old.
         let current = at.is_none_or(|t| now_unix.saturating_sub(t) <= CURRENT_WINDOW_SECONDS);
         let entry = banks.entry((cpu, bank)).or_insert_with(|| BankSummary {
@@ -161,6 +210,8 @@ pub fn classify(text: &str, now_unix: u64) -> MachineChecks {
         current_recurring: banks.iter().any(|b| b.current >= RECURRENCE),
         current_severe,
         unrecognized,
+        events,
+        platform: None,
         cpu_pressure: if recurring || severe || unrecognized > 0 {
             CpuPressureDisposition::Withheld
         } else {
@@ -241,9 +292,11 @@ mod tests {
         let review = Baseline {
             schema_version: BASELINE_SCHEMA,
             reviewed_unix: NOW,
-            banks: Vec::new(),
+            bios_version: String::new(),
+            microcode: String::new(),
+            events: Vec::new(),
         };
-        assert!(result.withholds_cpu_pressure(Some(&review)));
+        assert!(result.withholds_cpu_pressure(Some(&review), NOW));
         assert_eq!(result.cpu_pressure, CpuPressureDisposition::Withheld);
     }
 }

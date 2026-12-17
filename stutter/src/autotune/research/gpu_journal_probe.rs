@@ -230,6 +230,9 @@ impl GpuResetProbe for JournalGpuResetProbe {
 
     fn machine_checks(&mut self) -> Option<super::machine_check::MachineChecks> {
         self.qualify().ok()?;
+        // A journal that does not reach back over the recurrence window cannot say what recurred in it.
+        self.covers(now_unix().saturating_sub(super::machine_check::CURRENT_WINDOW_SECONDS))
+            .ok()?;
         let found = self
             .run(&[
                 "-k",
@@ -245,7 +248,10 @@ impl GpuResetProbe for JournalGpuResetProbe {
         let clean = found.stderr.is_empty() || !stderr_reports_a_problem(&found.stderr);
         let readable = matches!(found.status.code(), Some(0 | 1)) && !found.truncated && clean;
         readable.then(|| {
-            super::machine_check::classify(&String::from_utf8_lossy(&found.stdout), now_unix())
+            let mut checks =
+                super::machine_check::classify(&String::from_utf8_lossy(&found.stdout), now_unix());
+            checks.platform = super::machine_check::PlatformIdentity::of_host();
+            checks
         })
     }
 

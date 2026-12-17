@@ -1,41 +1,58 @@
 use super::*;
 use crate::autotune::research::{
     gpu_health::{GpuResetProbe, ResetScan},
-    machine_check::{BASELINE_SCHEMA, MachineChecks, classify},
+    machine_check::{BASELINE_SCHEMA, MachineChecks, PlatformIdentity, classify},
 };
 
-const LINE: &str =
-    "kernel: mce: [Hardware Error]: CPU 3: Machine Check: 0 Bank 0: 9400004000040150";
+const NOW: u64 = 1_800_000_000;
+const CORRECTED: &str = "9400004000040150";
 
-struct Probe(Option<MachineChecks>);
+/// One record at second `at`.
+fn line(at: u64, status: &str) -> String {
+    format!("{at}.000001 h kernel: mce: [Hardware Error]: CPU 3: Machine Check: 0 Bank 0: {status}")
+}
+
+fn history(seconds: &[u64]) -> MachineChecks {
+    let text: Vec<_> = seconds.iter().map(|at| line(*at, CORRECTED)).collect();
+    classify(&text.join("\n"), NOW)
+}
+
+struct Probe(Option<MachineChecks>, &'static str);
 
 impl GpuResetProbe for Probe {
     fn resets_since(&mut self, _: u64) -> anyhow::Result<ResetScan> {
         anyhow::bail!("not used")
     }
     fn machine_checks(&mut self) -> Option<MachineChecks> {
-        self.0.take()
+        self.0.take().map(|mut checks| {
+            checks.platform = Some(PlatformIdentity {
+                bios_version: self.1.to_string(),
+                microcode: "0x1".to_string(),
+            });
+            checks
+        })
     }
 }
 
-fn guard(checks: Option<MachineChecks>, dir: &Path) -> GpuGuard {
-    GpuGuard::new(Box::new(Probe(checks)), dir.to_path_buf())
+fn withheld(checks: Option<MachineChecks>, bios: &'static str, dir: &Path) -> bool {
+    GpuGuard::new(Box::new(Probe(checks, bios)), dir.to_path_buf()).cpu_pressure_withheld()
 }
 
-fn temp(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("platform-pressure-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-    dir
-}
-
-fn write_baseline(dir: &Path, corrected: u32) {
+/// The owner's review of the corrected records at `seconds`, made at `reviewed`.
+fn write_baseline(dir: &Path, seconds: &[u64], reviewed: u64) {
     use std::os::unix::fs::PermissionsExt;
+    let events: Vec<_> = seconds
+        .iter()
+        .map(|at| {
+            format!(r#"{{"time":"{at}.000001","processor":3,"bank":0,"status":"{CORRECTED}"}}"#)
+        })
+        .collect();
     let path = dir.join(BASELINE_FILE);
     std::fs::write(
         &path,
         format!(
-            r#"{{"schema_version":{BASELINE_SCHEMA},"reviewed_unix":1,"banks":[{{"processor":3,"bank":0,"corrected":{corrected},"severe":0}}]}}"#
+            r#"{{"schema_version":{BASELINE_SCHEMA},"reviewed_unix":{reviewed},"bios_version":"B1","microcode":"0x1","events":[{}]}}"#,
+            events.join(",")
         ),
     )
     .unwrap();
@@ -44,41 +61,52 @@ fn write_baseline(dir: &Path, corrected: u32) {
 
 #[test]
 fn an_unreadable_platform_and_a_recurring_history_withhold_cpu_pressure() {
-    let dir = temp("withhold");
-    assert!(
-        guard(None, &dir).cpu_pressure_withheld(),
-        "unknown is not cleared"
-    );
-    let history = classify(&[LINE; 3].join("\n"), 1_800_000_000);
-    assert!(guard(Some(history), &dir).cpu_pressure_withheld());
-    let quiet = classify("", 1_800_000_000);
-    assert!(!guard(Some(quiet), &dir).cpu_pressure_withheld());
-    std::fs::remove_dir_all(&dir).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    assert!(withheld(None, "B1", dir.path()), "unknown is not cleared");
+    assert!(withheld(Some(history(&[1, 2, 3])), "B1", dir.path()));
+    assert!(!withheld(Some(history(&[])), "B1", dir.path()));
 }
 
 #[test]
-fn only_a_reviewed_baseline_covering_every_bank_lifts_it_and_new_events_withhold_again() {
-    let dir = temp("baseline");
-    write_baseline(&dir, 3);
-    let reviewed = classify(&[LINE; 3].join("\n"), 1_800_000_000);
-    assert!(!guard(Some(reviewed), &dir).cpu_pressure_withheld());
-    let grown = classify(&[LINE; 4].join("\n"), 1_800_000_000);
+fn a_review_lifts_only_the_records_it_lists_under_the_same_firmware() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    write_baseline(dir, &[1, 2, 3], 10);
+    assert!(!withheld(Some(history(&[1, 2, 3])), "B1", dir));
+    // Old records pruned away stay cleared.
+    assert!(!withheld(Some(history(&[3])), "B1", dir));
+    // Old ones pruned and a new one on the same bank: fewer than reviewed, still withheld.
+    assert!(withheld(Some(history(&[3, 11])), "B1", dir));
     assert!(
-        guard(Some(grown), &dir).cpu_pressure_withheld(),
-        "a new event beyond the review"
+        withheld(Some(history(&[11])), "B1", dir),
+        "one fresh corrected record"
     );
-    let other_bank = "mce: [Hardware Error]: CPU 5: Machine Check: 0 Bank 2: 9400004000040150";
-    let text = format!("{}\n{other_bank}", [LINE; 3].join("\n"));
-    assert!(guard(Some(classify(&text, 1_800_000_000)), &dir).cpu_pressure_withheld());
-    // A baseline that is not owned and private is not read, so it clears nothing.
+    assert!(
+        withheld(Some(history(&[3, 3])), "B1", dir),
+        "more copies than reviewed"
+    );
+    let severe = classify(&line(2, "b400004000040150"), NOW);
+    assert!(
+        withheld(Some(severe), "B1", dir),
+        "another status at a reviewed time"
+    );
+    assert!(
+        withheld(Some(history(&[1, 2, 3])), "B2", dir),
+        "another firmware"
+    );
+    // A review dated in the future, or listing a record from after its own date, is not one.
+    write_baseline(dir, &[1], NOW * 2);
+    assert!(withheld(Some(history(&[1])), "B1", dir));
+    write_baseline(dir, &[20], 10);
+    assert!(withheld(Some(history(&[20])), "B1", dir));
+    // A review that is there but not private is not read, and is not taken for none.
+    write_baseline(dir, &[1], 10);
     std::fs::set_permissions(
         dir.join(BASELINE_FILE),
         std::os::unix::fs::PermissionsExt::from_mode(0o666),
     )
     .unwrap();
-    let again = classify(&[LINE; 3].join("\n"), 1_800_000_000);
-    assert!(guard(Some(again), &dir).cpu_pressure_withheld());
-    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(withheld(Some(history(&[])), "B1", dir));
 }
 
 /// A journal of `-n 1`, boot-list, coverage and search answers, each as shell text.

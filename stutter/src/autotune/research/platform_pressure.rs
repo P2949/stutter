@@ -1,7 +1,7 @@
 //! Production enforcement of the platform-health disposition for CPU-pressure experiments (A47-01). The classifier only
 //! reports a disposition; this is the gate every load-creating path asks before it starts any CPU pressure. It fails
 //! closed: an unreadable journal, an unqualified probe, or a recurring or severe machine-check history withholds
-//! pressure unless the owner's reviewed baseline covers every bank. The baseline is read-only here, never written.
+//! pressure; with an owner review, every retained record must be listed in it. The review is read-only here, never written.
 
 use std::path::Path;
 
@@ -15,12 +15,17 @@ use super::{
 pub const BASELINE_FILE: &str = "platform-machine-check-baseline.json";
 const MAX_BASELINE_BYTES: u64 = 64 * 1024;
 
-fn read_baseline(state_dir: &Path) -> Option<Baseline> {
-    serde_json::from_slice(&read_trusted(
-        &state_dir.join(BASELINE_FILE),
-        MAX_BASELINE_BYTES,
-    )?)
-    .ok()
+/// `Ok(None)` when there is no review. A review that is there but cannot be trusted or read is `Err`: it may record
+/// history the journal no longer holds, so it must not be taken for none.
+fn read_baseline(state_dir: &Path) -> Result<Option<Baseline>, ()> {
+    let path = state_dir.join(BASELINE_FILE);
+    match std::fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        _ => read_trusted(&path, MAX_BASELINE_BYTES)
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .map(Some)
+            .ok_or(()),
+    }
 }
 
 /// The journal search reads every boot, so a decision is reused for this long; an answer of "withheld" is never cached
@@ -36,11 +41,12 @@ impl GpuGuard {
         {
             return withheld;
         }
-        let baseline = read_baseline(&self.state_dir);
-        let withheld = self
-            .probe
-            .machine_checks()
-            .is_none_or(|checks| checks.withholds_cpu_pressure(baseline.as_ref()));
+        let withheld = match (read_baseline(&self.state_dir), self.probe.machine_checks()) {
+            (Ok(baseline), Some(checks)) => {
+                checks.withholds_cpu_pressure(baseline.as_ref(), now_unix())
+            }
+            _ => true,
+        };
         self.pressure_cache = Some((std::time::Instant::now(), withheld));
         withheld
     }
@@ -65,7 +71,7 @@ fn refusal(probe: &mut JournalGpuResetProbe, now_unix: u64) -> Option<&'static s
     }
     match probe.machine_checks() {
         None => Some("the machine-check history cannot be read"),
-        Some(checks) if checks.withholds_cpu_pressure(None) => Some(
+        Some(checks) if checks.withholds_cpu_pressure(None, now_unix) => Some(
             "the kernel journal holds a recurring, severe or unrecognized machine-check record",
         ),
         Some(_) => None,
