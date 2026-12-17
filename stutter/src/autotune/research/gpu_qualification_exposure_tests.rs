@@ -31,28 +31,19 @@ fn a_hard_deadline_is_a_bound_and_not_a_claim_of_measured_exposure() {
     assert_eq!(deadline(0), Status::OutsideEnvelope);
 }
 
+/// A legacy receipt is preliminary evidence: whatever its summaries and labels say, no run in it was watched, so it
+/// authorizes no long session (A48-03). The witnessed path is tested with the producer.
 #[test]
-fn a_long_session_needs_proven_uninterrupted_exposure_and_grows_by_at_most_double() {
+fn a_legacy_receipt_never_authorizes_a_long_session() {
     let fx = fixture();
-    let long = |sealed: &Receipt, seconds: u32| {
-        let mut wanted = envelope();
-        wanted.long_session = true;
-        wanted.max_attempt_seconds = seconds;
-        verify_with(&fx, sealed, Some(&wanted), quiet)
-    };
-    // Five short benchmarks sum to more than five minutes but never to one continuous exposure.
-    assert_eq!(long(&receipt(&fx), 1_200), Status::OutsideEnvelope);
-    // A run labelled continuous whose measured render does not fill its window is not one either.
-    let hollow = receipt_with_exposure(&fx, 100.0, 700, CONTINUOUS_STRATUM);
-    assert_eq!(long(&hollow, 200), Status::OutsideEnvelope);
-    // A genuine ten-minute uninterrupted exposure authorizes a twenty-minute session, and no more.
-    let proven = receipt_with_exposure(&fx, 600.0, 700, CONTINUOUS_STRATUM);
-    assert_eq!(long(&proven, 1_200), Status::Qualified);
-    assert_eq!(long(&proven, 1_201), Status::OutsideEnvelope);
-    assert_eq!(long(&proven, 0), Status::OutsideEnvelope);
-    // The same exposure labelled as an ordinary benchmark proves nothing about a long session.
-    let mislabelled = receipt_with_exposure(&fx, 600.0, 700, "native-benchmark");
-    assert_eq!(long(&mislabelled, 1_200), Status::OutsideEnvelope);
+    let mut wanted = envelope();
+    wanted.long_session = true;
+    wanted.max_attempt_seconds = 200;
+    // One at a time: both write the same evidence files.
+    let refused = |sealed: &Receipt| verify_with(&fx, sealed, Some(&wanted), quiet);
+    assert_eq!(refused(&receipt(&fx)), Status::OutsideEnvelope);
+    let labelled = receipt_with_exposure(&fx, 600.0, 700, CONTINUOUS_STRATUM);
+    assert_eq!(refused(&labelled), Status::OutsideEnvelope);
 }
 
 #[test]

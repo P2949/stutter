@@ -2,7 +2,10 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 
-use crate::commands::research::{DispatchTarget, ResearchClientAction, ResearchClientInput};
+use crate::commands::{
+    research::{DispatchTarget, ResearchClientAction, ResearchClientInput},
+    research_qualification::QualificationCommand,
+};
 
 #[derive(Args, Debug)]
 pub(super) struct ResearchArgs {
@@ -51,6 +54,38 @@ enum ResearchCommand {
         /// The exact, root-owned `journalctl` to query.
         #[arg(long)]
         journalctl: PathBuf,
+    },
+    /// Watch a game you are running and record timed GPU readings for a qualification run. Changes nothing.
+    QualificationCapture {
+        /// A private directory for the evidence.
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        run_id: String,
+        /// The game process (the one that holds the GPU).
+        #[arg(long)]
+        pid: u32,
+        #[arg(long)]
+        seconds: u64,
+        #[arg(long, default_value_t = 1_091_500)]
+        game_app_id: u32,
+        #[arg(long)]
+        game_build: String,
+        /// The authorized compatibility tool the game runs under.
+        #[arg(long)]
+        tool: String,
+    },
+    /// Assemble captures into a sealed qualification receipt in the same directory and say what the gate makes of it.
+    /// Installs nothing.
+    QualificationAssemble {
+        #[arg(long)]
+        out: PathBuf,
+        /// The exact, root-owned `journalctl` to query.
+        #[arg(long)]
+        journalctl: PathBuf,
+        /// `<capture>` for ordinary play, or `<capture>:<benchmark summary>`; names inside `--out`.
+        #[arg(long = "run", required = true)]
+        runs: Vec<String>,
     },
     /// Print an intent with its cold arms frozen into it (`prefix_init_arms`): each authorized tool's
     /// compat directory under the study directory is read, read-only. Local only.
@@ -141,6 +176,32 @@ impl From<ResearchArgs> for ResearchClientInput {
                 proton_manifest,
             },
             ResearchCommand::Submit { intent } => ResearchClientAction::Submit(intent),
+            ResearchCommand::QualificationCapture {
+                out,
+                run_id,
+                pid,
+                seconds,
+                game_app_id,
+                game_build,
+                tool,
+            } => ResearchClientAction::Qualification(QualificationCommand::Capture {
+                out,
+                run_id,
+                pid,
+                seconds,
+                game_app_id,
+                game_build,
+                tool,
+            }),
+            ResearchCommand::QualificationAssemble {
+                out,
+                journalctl,
+                runs,
+            } => ResearchClientAction::Qualification(QualificationCommand::Assemble {
+                out,
+                journalctl,
+                runs,
+            }),
             ResearchCommand::Dispatch {
                 context_dir,
                 study_root,

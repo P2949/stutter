@@ -289,6 +289,10 @@ impl Receipt {
         serde_json::to_vec(&copy).unwrap_or_default()
     }
 
+    pub fn seal_record(&mut self) {
+        self.record_sha256 = stutter_core::hash::sha256_hex(&self.hash_input());
+    }
+
     #[cfg(test)]
     pub fn seal(mut self) -> Self {
         self.config_fingerprint = self.config.fingerprint();
@@ -383,8 +387,38 @@ pub fn reconstruct(receipt: &Receipt, evidence_dir: &Path) -> Result<Reconstruct
     for run in &receipt.runs {
         if !seen.insert(("file", run.evidence_file.as_str()))
             || !seen.insert(("id", run.id.as_str()))
+            || run
+                .facts
+                .as_ref()
+                .is_some_and(|facts| !seen.insert(("capture", facts.capture_file.as_str())))
         {
             return Err("a raw capture or run identity is claimed by more than one run");
+        }
+        if run.ended_unix <= run.started_unix
+            || !super::gpu_attempt_marker::is_boot_id(&run.boot_id)
+        {
+            return Err("a launch window or boot is invalid");
+        }
+        let window = run.ended_unix - run.started_unix;
+        // A legacy run's facts would be read by nobody, so it may not carry any.
+        let loaded = if receipt.procedure == super::gpu_qualification_facts::WITNESSED_PROCEDURE {
+            let capture = super::gpu_qualification_facts::capture_of(receipt, run, evidence_dir)?;
+            Some(capture.loaded_seconds())
+        } else if run.facts.is_some() {
+            return Err("a legacy receipt carries witness facts");
+        } else {
+            None
+        };
+        longest = longest.max(window);
+        windows.push((run.started_unix, run.ended_unix));
+        // Ordinary play has no benchmark summary: its capture is the whole evidence.
+        if let Some(loaded) = loaded
+            && run.stratum == CONTINUOUS_STRATUM
+        {
+            read_evidence(evidence_dir, run)?;
+            sustained = sustained.saturating_add(loaded);
+            continuous = continuous.max(loaded);
+            continue;
         }
         let summary: SummaryFile = serde_json::from_slice(&read_evidence(evidence_dir, run)?)
             .map_err(|_| "raw evidence is not a typed benchmark summary")?;
@@ -417,23 +451,11 @@ pub fn reconstruct(receipt: &Receipt, evidence_dir: &Path) -> Result<Reconstruct
         if game.get_or_insert_with(|| data.game_version.clone()) != &data.game_version {
             return Err("benchmark summaries name different game versions");
         }
-        if run.ended_unix <= run.started_unix
-            || !super::gpu_attempt_marker::is_boot_id(&run.boot_id)
-        {
-            return Err("a launch window or boot is invalid");
-        }
         let window = run.ended_unix - run.started_unix;
         if data.time > window as f64 + 1.0 {
             return Err("a benchmark ran longer than the launch window that contains it");
         }
         sustained = sustained.saturating_add(data.time.floor() as u64);
-        // One uninterrupted exposure is a single run of the continuous stratum whose measured render fills its
-        // window; five short benchmarks never add up to one.
-        if run.stratum == CONTINUOUS_STRATUM && data.time >= window as f64 * 0.8 {
-            continuous = continuous.max(data.time.floor() as u64);
-        }
-        longest = longest.max(window);
-        windows.push((run.started_unix, run.ended_unix));
     }
     windows.sort_unstable();
     if windows.windows(2).any(|pair| pair[1].0 < pair[0].1) {
@@ -468,7 +490,8 @@ pub fn verify(
     let Ok(receipt) = serde_json::from_slice::<Receipt>(bytes) else {
         return Status::Unreadable;
     };
-    if receipt.schema != SCHEMA_VERSION || receipt.procedure != PROCEDURE_VERSION {
+    let witnessed = receipt.procedure == super::gpu_qualification_facts::WITNESSED_PROCEDURE;
+    if receipt.schema != SCHEMA_VERSION || !(witnessed || receipt.procedure == PROCEDURE_VERSION) {
         return Status::SchemaMismatch;
     }
     if stutter_core::hash::sha256_hex(&receipt.hash_input()) != receipt.record_sha256
@@ -513,21 +536,10 @@ pub fn verify(
     if receipt.runs.iter().any(|run| !run.clean) {
         return Status::InsufficientEvidence("a launch is recorded unclean");
     }
-    let mut facts = match reconstruct(&receipt, evidence_dir) {
+    let facts = match reconstruct(&receipt, evidence_dir) {
         Ok(facts) => facts,
         Err(why) => return Status::InsufficientEvidence(why),
     };
-    // Typed per-run facts, when a run carries them (or when every run must), hold it to what they say. The continuous
-    // exposure they derive governs long-session admission: it can only lower what the benchmark summaries reconstruct,
-    // never raise it (A47-02).
-    match super::gpu_qualification_facts::check(
-        &receipt,
-        super::gpu_qualification_facts::REQUIRE_RUN_FACTS,
-    ) {
-        Ok(Some(typed)) => facts.continuous_seconds = facts.continuous_seconds.min(typed),
-        Ok(None) => {}
-        Err(why) => return Status::InsufficientEvidence(why),
-    }
     if facts.sustained_seconds < MIN_SUSTAINED_SECONDS {
         return Status::InsufficientEvidence("measured sustained exposure too short");
     }

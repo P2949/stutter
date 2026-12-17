@@ -8,7 +8,7 @@ pub(super) fn put(path: &Path, text: &str) {
 }
 
 /// A fake sysfs `device` directory with the stable fields of a tuned card.
-pub(super) fn device(root: &Path, voltage: &str) -> PathBuf {
+pub(crate) fn device(root: &Path, voltage: &str) -> PathBuf {
     let device = root.join("0000:03:00.0");
     put(&device.join("vendor"), "0x1002\n");
     put(&device.join("device"), "0x7550\n");

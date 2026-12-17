@@ -28,6 +28,8 @@ pub enum ResearchClientAction {
         proton_manifest: Option<PathBuf>,
     },
     Submit(PathBuf),
+    /// Produce GPU qualification evidence. Local and read-only towards the machine.
+    Qualification(crate::commands::research_qualification::QualificationCommand),
     /// Query the kernel journal for GPU resets and persist any unacknowledged one as an incident in
     /// the private study directory. Local only: no campaign, Steam or game is involved.
     HealthCheck {
@@ -221,6 +223,9 @@ fn request(action: ResearchClientAction, uid: u32) -> anyhow::Result<ResearchReq
         ResearchClientAction::SessionDefinition { .. } => {
             anyhow::bail!("session-definition does not use the resident socket")
         }
+        ResearchClientAction::Qualification(_) => {
+            anyhow::bail!("qualification does not use the resident socket")
+        }
         ResearchClientAction::FaultFixtures { .. } => {
             anyhow::bail!("fault-fixtures does not use the resident socket")
         }
@@ -340,6 +345,9 @@ fn dispatch(target: &DispatchTarget, args: &[String], uid: u32) -> anyhow::Resul
 pub async fn run(input: ResearchClientInput) -> anyhow::Result<()> {
     let uid = crate::syscall::geteuid();
     anyhow::ensure!(uid != 0, "research client must be unprivileged");
+    if let ResearchClientAction::Qualification(command) = &input.action {
+        return crate::commands::research_qualification::run(command, uid);
+    }
     if let ResearchClientAction::Dispatch { target, args } = &input.action {
         return dispatch(target, args, uid);
     }
