@@ -319,3 +319,51 @@ fn a_later_attempt_is_a_new_process_and_the_gate_moves_onto_it_alone() {
     }
     panic!("the gate never moved onto the second launch's process");
 }
+
+/// Persisting a finished study may be retried after the gate was disarmed. The second disarm must still see the
+/// applied action: the same judgement, the same records byte for byte, and never an abstention.
+#[test]
+fn a_retry_after_disarm_judges_the_applied_action_the_same_and_leaves_identical_records() {
+    let (root, mut runner, study, gate, parent) = setup(|stage| matches!(stage, Stage::Action(_)));
+    // A kernel the test can move, so that the apply and the restore are both really witnessed.
+    let cpus = std::sync::Arc::new(std::sync::Mutex::new("0-15"));
+    let kernel = cpus.clone();
+    *gate.lock().unwrap() =
+        ActionGate::unarmed(Box::new(|| Some(0))).with_state_probe(Box::new(move |_, _| {
+            Some(crate::autotune::research::action_gate::KernelState {
+                cpus_allowed: (*kernel.lock().unwrap()).into(),
+                cgroup: "0::/app.slice".into(),
+                ..Default::default()
+            })
+        }));
+    assert_eq!(runner.poll(&study, 100).unwrap(), None);
+    let now = parent.issued_unix_seconds + 5;
+    assert!(
+        gate.lock()
+            .unwrap()
+            .permit(Some(ResearchAction::CpuAffinityProfile), game(), now)
+    );
+    *cpus.lock().unwrap() = "0-7";
+    gate.lock()
+        .unwrap()
+        .observe_holdings(true, 0, own_holding());
+    *cpus.lock().unwrap() = "0-15";
+    crate::autotune::research::evidence_producers::report_controller_end(
+        &mut gate.lock().unwrap(),
+        "exp-1",
+    );
+    gate.lock().unwrap().observe_runtime(false, 0);
+
+    let dir = root.path().join("studies").join(&study.study_sha256[..16]);
+    let records = || {
+        let ledger = crate::autotune::research::action_coverage::MUTATION_LEDGER;
+        [ledger, "action-receipts.json"].map(|name| std::fs::read(dir.join(name)).unwrap())
+    };
+    let first = runner.stage_evidence(&study, 1);
+    assert_eq!(first, (Some(true), false));
+    let written = records();
+    assert_eq!(runner.stage_evidence(&study, 1), first);
+    assert_eq!(records(), written);
+    let abstention = crate::autotune::research::action_coverage::ABSTENTION_RECORD;
+    assert!(!dir.join(abstention).exists());
+}
