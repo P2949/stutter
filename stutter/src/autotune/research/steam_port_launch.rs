@@ -155,7 +155,34 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             Class::Health,
             "GpuAttemptMarkerNotDurable",
         )?;
+        self.after_marker(&context.intent)?;
         self.submit_prepared(dispatch, context, request)
+    }
+
+    /// The installation and process scans and the marker's fsync took time, so the deadline and the idle reading are taken
+    /// once more with nothing slow after them (A48-04). Nothing has been sent, so a refusal releases the marker.
+    pub(super) fn after_marker(
+        &mut self,
+        intent: &crate::autotune::research::ResearchIntentV1,
+    ) -> anyhow::Result<()> {
+        let checked = LaunchFailure::require(
+            self.idle_is_fresh(),
+            Class::Environment,
+            "DesktopIdleExpired",
+        )
+        .and_then(|()| {
+            LaunchFailure::require(
+                launch_window_open(intent, std::time::SystemTime::now()),
+                Class::Resource,
+                "AuthorizationExpiredBeforeLaunch",
+            )
+        });
+        if checked.is_err()
+            && let Some(guard) = self.gpu.as_mut()
+        {
+            guard.cancel_proven_undispatched();
+        }
+        checked
     }
 
     /// The last observations before the marker and the manager request, cheapest and most time-sensitive last (A47-05).

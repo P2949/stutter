@@ -17,8 +17,21 @@ pub fn verify_task_identity(
     let tid = identity.tid.as_u32();
     let stat_path = proc_root.join(tid.to_string()).join("stat");
 
-    let Ok(stat_content) = fs::read_to_string(&stat_path) else {
-        return RestoreIdentityStatus::Missing;
+    let stat_content = match fs::read_to_string(&stat_path) {
+        Ok(content) => content,
+        // Only a task that is not there is gone. Any other failure leaves its identity unknown, and an unknown task must
+        // not be counted as having nothing left to restore (A48-05).
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                || error.raw_os_error() == Some(libc::ESRCH) =>
+        {
+            return RestoreIdentityStatus::Missing;
+        }
+        Err(error) => {
+            return RestoreIdentityStatus::Mismatch {
+                reason: format!("unable to read current identity: {error}"),
+            };
+        }
     };
 
     let current_starttime = parse_proc_stat_starttime(&stat_content);
@@ -229,6 +242,21 @@ mod tests {
         let status = verify_task_identity(&proc_root, &identity(42, Some(40), Some(9001)));
 
         assert_eq!(status, RestoreIdentityStatus::SameTask);
+        fs::remove_dir_all(proc_root).ok();
+    }
+
+    #[test]
+    fn a_task_whose_identity_cannot_be_read_is_not_reported_gone() {
+        let proc_root = temp_proc_root("unreadable");
+        // A directory where the stat file belongs: the read fails, and not because nothing is there.
+        fs::create_dir_all(proc_root.join("42/stat")).unwrap();
+
+        let status = verify_task_identity(&proc_root, &identity(42, Some(40), Some(9001)));
+
+        assert!(
+            matches!(status, RestoreIdentityStatus::Mismatch { .. }),
+            "{status:?}"
+        );
         fs::remove_dir_all(proc_root).ok();
     }
 
