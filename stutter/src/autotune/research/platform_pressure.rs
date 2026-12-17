@@ -6,8 +6,9 @@
 use std::path::Path;
 
 use super::{
-    gpu_health::{GpuGuard, read_trusted},
-    machine_check::Baseline,
+    gpu_health::{GpuGuard, GpuResetProbe, read_trusted},
+    gpu_journal_probe::JournalGpuResetProbe,
+    machine_check::{Baseline, CURRENT_WINDOW_SECONDS},
 };
 
 /// The owner's reviewed machine-check baseline, in the guard's private state directory.
@@ -45,12 +46,36 @@ impl GpuGuard {
     }
 }
 
-/// Whether CPU-pressure work stays withheld given the kernel's machine-check lines (`journalctl -k -b all -o short-unix`).
-/// For tools outside the resident service that create CPU load: they have no guard state, so no reviewed baseline, and a
-/// recurring or severe history withholds them. Reading the journal is the caller's job; it must treat an unreadable one as
-/// withheld.
-pub fn cpu_pressure_withheld_by_journal(machine_check_lines: &str, now_unix: u64) -> bool {
-    super::machine_check::classify(machine_check_lines, now_unix).withholds_cpu_pressure(None)
+/// Why a tool without guard state may not create CPU load on this host, or `None` when it may. It has no reviewed
+/// baseline, so it is stricter than the resident service: the same bounded, qualified journal reader must show that the
+/// journal reaches back over the recurrence window and holds no recurring, severe or unreadable machine-check record.
+pub fn cpu_pressure_refusal_on_host(journalctl: &Path) -> Option<&'static str> {
+    match JournalGpuResetProbe::trusted(journalctl.to_path_buf()) {
+        Ok(mut probe) => refusal(&mut probe, now_unix()),
+        Err(_) => Some("there is no trusted journalctl to read the machine-check history with"),
+    }
+}
+
+fn refusal(probe: &mut JournalGpuResetProbe, now_unix: u64) -> Option<&'static str> {
+    if probe
+        .covers(now_unix.saturating_sub(CURRENT_WINDOW_SECONDS))
+        .is_err()
+    {
+        return Some("the kernel journal does not cover the recurrence window");
+    }
+    match probe.machine_checks() {
+        None => Some("the machine-check history cannot be read"),
+        Some(checks) if checks.withholds_cpu_pressure(None) => Some(
+            "the kernel journal holds a recurring, severe or unrecognized machine-check record",
+        ),
+        Some(_) => None,
+    }
+}
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 #[cfg(test)]

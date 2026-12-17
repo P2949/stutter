@@ -50,6 +50,8 @@ pub struct MachineChecks {
     pub current_recurring: bool,
     /// A severe event, or any event without a time, cannot be called historical.
     pub current_severe: bool,
+    /// Machine-check records this code could not read. What they reported is unknown, so no review covers them.
+    pub unrecognized: u32,
     pub cpu_pressure: CpuPressureDisposition,
 }
 
@@ -59,16 +61,23 @@ fn timestamp(line: &str) -> Option<u64> {
     seconds.parse().ok()
 }
 
-/// `mce: [Hardware Error]: CPU 3: Machine Check: 0 Bank 0: 9400004000040150`
-fn parse(line: &str) -> Option<(u32, u32, u64)> {
+/// `mce: [Hardware Error]: CPU 3: Machine Check: 0 Bank 0: 9400004000040150`; a raised #MC says `Machine Check
+/// Exception:`. The last field is whether it was raised.
+fn parse(line: &str) -> Option<(u32, u32, u64, bool)> {
     let rest = line.split("[Hardware Error]: CPU ").nth(1)?;
-    let (cpu, rest) = rest.split_once(": Machine Check: ")?;
+    let (cpu, rest) = rest.split_once(": Machine Check")?;
+    let (exception, rest) = match rest.strip_prefix(" Exception") {
+        Some(rest) => (true, rest),
+        None => (false, rest),
+    };
+    let rest = rest.strip_prefix(": ")?;
     let (_, rest) = rest.split_once(" Bank ")?;
     let (bank, status) = rest.split_once(": ")?;
     Some((
         cpu.trim().parse().ok()?,
         bank.trim().parse().ok()?,
         u64::from_str_radix(status.split_whitespace().next()?, 16).ok()?,
+        exception,
     ))
 }
 
@@ -98,6 +107,9 @@ impl MachineChecks {
     /// baseline covers every bank: a bank absent from the baseline, or with more events than it reviewed, keeps them
     /// withheld. A journal that later forgets old events only lowers the counts, never raises a clearance.
     pub fn withholds_cpu_pressure(&self, baseline: Option<&Baseline>) -> bool {
+        if self.unrecognized > 0 {
+            return true;
+        }
         if !self.recurring && !self.severe {
             return false;
         }
@@ -116,8 +128,10 @@ impl MachineChecks {
 pub fn classify(text: &str, now_unix: u64) -> MachineChecks {
     let mut banks: BTreeMap<(u32, u32), BankSummary> = BTreeMap::new();
     let mut current_severe = false;
+    let mut unrecognized = 0;
     for line in text.lines() {
-        let Some((cpu, bank, status)) = parse(line) else {
+        let Some((cpu, bank, status, exception)) = parse(line) else {
+            unrecognized += u32::from(line.contains("[Hardware Error]: CPU "));
             continue;
         };
         let at = timestamp(line);
@@ -128,7 +142,7 @@ pub fn classify(text: &str, now_unix: u64) -> MachineChecks {
             bank,
             ..BankSummary::default()
         });
-        let severe = status & (STATUS_UC | STATUS_PCC | STATUS_OVER) != 0;
+        let severe = exception || status & (STATUS_UC | STATUS_PCC | STATUS_OVER) != 0;
         if severe {
             entry.severe += 1;
             current_severe |= current;
@@ -146,7 +160,8 @@ pub fn classify(text: &str, now_unix: u64) -> MachineChecks {
         severe,
         current_recurring: banks.iter().any(|b| b.current >= RECURRENCE),
         current_severe,
-        cpu_pressure: if recurring || severe {
+        unrecognized,
+        cpu_pressure: if recurring || severe || unrecognized > 0 {
             CpuPressureDisposition::Withheld
         } else {
             CpuPressureDisposition::Allowed
@@ -212,5 +227,23 @@ mod tests {
         let old = format!("{}.5 h {uc}", NOW - CURRENT_WINDOW_SECONDS - 100);
         let result = classify(&old, NOW);
         assert!(result.severe && !result.current_severe);
+    }
+
+    #[test]
+    fn a_raised_exception_is_severe_and_an_unreadable_record_withholds_despite_any_review() {
+        let raised =
+            "mce: [Hardware Error]: CPU 3: Machine Check Exception: 5 Bank 0: 9400004000040150";
+        let result = classify(raised, NOW);
+        assert!(result.severe && result.unrecognized == 0);
+        let odd = "mce: [Hardware Error]: CPU 3: Something New: 0 Bank 0: 9400004000040150";
+        let result = classify(odd, NOW);
+        assert_eq!(result.unrecognized, 1);
+        let review = Baseline {
+            schema_version: BASELINE_SCHEMA,
+            reviewed_unix: NOW,
+            banks: Vec::new(),
+        };
+        assert!(result.withholds_cpu_pressure(Some(&review)));
+        assert_eq!(result.cpu_pressure, CpuPressureDisposition::Withheld);
     }
 }

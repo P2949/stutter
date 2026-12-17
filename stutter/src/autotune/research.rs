@@ -202,7 +202,7 @@ pub(crate) mod pilot_rule;
 pub(crate) mod planner_observation;
 mod platform_evidence;
 mod platform_pressure;
-pub use platform_pressure::cpu_pressure_withheld_by_journal;
+pub use platform_pressure::cpu_pressure_refusal_on_host;
 pub(crate) mod prefix_freeze;
 #[cfg_attr(
     not(test),

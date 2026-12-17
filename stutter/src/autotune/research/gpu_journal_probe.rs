@@ -147,6 +147,7 @@ impl JournalGpuResetProbe {
         let kernel = self.run(&["-k", "-b", "0", "--no-pager", "-o", "short-unix", "-n", "1"])?;
         anyhow::ensure!(
             kernel.status.success()
+                && !stderr_reports_a_problem(&kernel.stderr)
                 && kernel
                     .stdout
                     .split(|byte| *byte == b'\n')
@@ -157,7 +158,9 @@ impl JournalGpuResetProbe {
         );
         let boots = self.run(&["--list-boots", "--no-pager"])?;
         anyhow::ensure!(
-            boots.status.success() && boots.stdout.iter().any(|byte| !byte.is_ascii_whitespace()),
+            boots.status.success()
+                && !stderr_reports_a_problem(&boots.stderr)
+                && boots.stdout.iter().any(|byte| !byte.is_ascii_whitespace()),
             "the journal boot list is not readable"
         );
         Ok(())
@@ -168,7 +171,7 @@ impl JournalGpuResetProbe {
     /// The journal still holds kernel entries from before `since_unix`. A quiet search of a window the journal no
     /// longer reaches back to (a vacuumed boot, a pruned range) is a gap in coverage, never proof of no events.
     /// `since_unix == 0` asks about everything the journal holds, so there is no earlier boundary to demand.
-    fn covers(&self, since_unix: u64) -> anyhow::Result<()> {
+    pub(super) fn covers(&self, since_unix: u64) -> anyhow::Result<()> {
         if since_unix == 0 {
             return Ok(());
         }
@@ -187,6 +190,7 @@ impl JournalGpuResetProbe {
         ])?;
         anyhow::ensure!(
             earlier.status.success()
+                && !stderr_reports_a_problem(&earlier.stderr)
                 && earlier
                     .stdout
                     .split(|byte| *byte == b'\n')
