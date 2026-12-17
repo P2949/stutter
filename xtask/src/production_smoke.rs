@@ -83,30 +83,42 @@ fn ledger(user: &str) -> anyhow::Result<(usize, usize)> {
 }
 
 /// Whether `value` names process `pid` anywhere in its token: a restore record's `identity.process_pid` or an affinity
-/// plan's `tree_pid`. A thread id or an unrelated number never matches.
+/// plan's `tree_pid`. A thread id or an unrelated number never matches. A token in which any record shows the pid with
+/// another start time is about an earlier process, or is ambiguous, and proves nothing about this one.
 fn names_process(value: &Value, pid: u32, start: Option<u64>) -> bool {
+    named_anywhere(value, pid) && !start.is_some_and(|start| contradicted(value, pid, start))
+}
+
+fn named_anywhere(value: &Value, pid: u32) -> bool {
+    match value {
+        Value::Object(map) => map.iter().any(|(key, inner)| {
+            (matches!(key.as_str(), "process_pid" | "tree_pid") && *inner == pid)
+                || named_anywhere(inner, pid)
+        }),
+        Value::Array(items) => items.iter().any(|inner| named_anywhere(inner, pid)),
+        _ => false,
+    }
+}
+
+fn contradicted(value: &Value, pid: u32, start: u64) -> bool {
     match value {
         Value::Object(map) => {
-            let named = map.iter().any(|(key, inner)| {
-                matches!(key.as_str(), "process_pid" | "tree_pid") && *inner == pid
-            });
-            // A recorded start time that differs is a recycled pid: another process. The worker leaves
-            // `process_starttime_ticks` empty, so the start time it does record, that of the thread identified by the
-            // pid itself (the process's own), is read as well.
+            let named = map.get("process_pid") == Some(&Value::from(pid))
+                || map.get("tree_pid") == Some(&Value::from(pid));
+            // The worker leaves `process_starttime_ticks` empty, so the start time it does record, that of the thread
+            // identified by the pid itself (the process's own), is read as well.
             let recorded = map
                 .get("process_starttime_ticks")
                 .and_then(Value::as_u64)
                 .or_else(|| {
-                    let leader = map.get("tid") == Some(&Value::from(pid))
-                        && map.get("process_pid") == Some(&Value::from(pid));
-                    leader
+                    (map.get("tid") == Some(&Value::from(pid)))
                         .then(|| map.get("starttime_ticks").and_then(Value::as_u64))
                         .flatten()
                 });
-            let recycled = matches!((start, recorded), (Some(want), Some(have)) if want != have);
-            (named && !recycled) || map.values().any(|inner| names_process(inner, pid, start))
+            (named && recorded.is_some_and(|have| have != start))
+                || map.values().any(|inner| contradicted(inner, pid, start))
         }
-        Value::Array(items) => items.iter().any(|inner| names_process(inner, pid, start)),
+        Value::Array(items) => items.iter().any(|inner| contradicted(inner, pid, start)),
         _ => false,
     }
 }

@@ -660,3 +660,12 @@ fn the_start_time_the_worker_really_records_binds_a_token_to_its_process() {
     assert_eq!(ledger_outstanding_for(ledger, 10, Some(500)).unwrap(), 2);
     assert_eq!(ledger_outstanding_for(ledger, 10, None).unwrap(), 2);
 }
+
+#[test]
+fn a_token_with_one_record_of_another_process_generation_proves_nothing() {
+    let ledger = r#"[{"restored":false,"token":{"records":[
+        {"identity":{"tid":10,"process_pid":10,"starttime_ticks":900}},
+        {"identity":{"tid":10,"process_pid":10,"starttime_ticks":500}}
+    ]}}]"#;
+    assert_eq!(ledger_outstanding_for(ledger, 10, Some(900)).unwrap(), 0);
+}
