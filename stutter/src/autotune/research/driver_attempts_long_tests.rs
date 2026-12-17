@@ -649,3 +649,5 @@ mod session_identity_tests;
 
 #[path = "driver_attempts_long_abstention_tests.rs"]
 mod abstention_tests;
+#[path = "driver_attempts_long_retried_tests.rs"]
+mod retried;

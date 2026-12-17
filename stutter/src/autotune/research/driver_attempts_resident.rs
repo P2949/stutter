@@ -220,11 +220,7 @@ impl DriverStudyAttempts {
         let processes = super::super::child_verify_rules::processes_of(evidence);
         let mut attempts = Vec::new();
         for process in &processes {
-            let Some(window) = windows.iter().find(|w| {
-                w.attempt == Some(process.slot)
-                    && w.target.pid == process.pid
-                    && w.target.start_ticks == process.start_ticks
-            }) else {
+            let Some(window) = windows.iter().find(|w| w.observes(process)) else {
                 return Ok(());
             };
             let candidates = match action {
@@ -510,11 +506,7 @@ impl DriverStudyAttempts {
         .unwrap_or_default();
         let mut entries = Vec::new();
         for process in &processes {
-            let Some(window) = windows.iter().find(|window| {
-                window.attempt == Some(process.slot)
-                    && window.target.pid == process.pid
-                    && window.target.start_ticks == process.start_ticks
-            }) else {
+            let Some(window) = windows.iter().find(|window| window.observes(process)) else {
                 return Ok(());
             };
             let bound = telemetry.as_array().is_some_and(|receipts| {
@@ -603,11 +595,10 @@ pub(crate) fn latency_document_with(
                        gate_boundaries: &[crate::metrics::source_clock::ClockBracket]|
      -> Option<serde_json::Value> {
         let process = processes.iter().find(|p| p.slot == slot)?;
-        let (index, window) = windows.iter().enumerate().find(|(_, w)| {
-            w.attempt == Some(slot)
-                && w.target.pid == process.pid
-                && w.target.start_ticks == process.start_ticks
-        })?;
+        let (index, window) = windows
+            .iter()
+            .enumerate()
+            .find(|(_, w)| w.observes(process))?;
         if window.epochs_truncated || window.guard_events_truncated {
             return None;
         }
@@ -679,9 +670,10 @@ pub(crate) fn latency_document_with(
         };
         // A pair measured under two different owner policies compares the policies, not the action.
         let host_of = |slot: u32| {
+            let process = processes.iter().find(|p| p.slot == slot)?;
             windows
                 .iter()
-                .find(|w| w.attempt == Some(slot))
+                .find(|w| w.observes(process))
                 .map(|w| &w.host_samples)
         };
         if let (Some(off_host), Some(on_host)) = (host_of(off), host_of(on))

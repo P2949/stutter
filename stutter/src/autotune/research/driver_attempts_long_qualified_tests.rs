@@ -82,6 +82,7 @@ fn a_long_action_study_with_its_sealed_latency_measurement_qualifies_and_replays
         )
         .unwrap_or_else(|| panic!("the collectors' windows make a valid record"))
     };
+    super::retried::check(&schedule, &processes, &receipts, &windows);
     // The raw windows the record derives from, beside the study, as the resident runtime keeps them.
     super::latency_fixtures::write_guard_events(&path, &windows(20_000_000, 1_500_000));
     let raw: Vec<_> = windows(20_000_000, 1_500_000)
@@ -127,8 +128,7 @@ fn a_long_action_study_with_its_sealed_latency_measurement_qualifies_and_replays
         true,
     );
     assert!(replayed.is_ok(), "{replayed:?}");
-    // Replay: the same function over the same bytes, and a worse tail is a measurement that is still valid but
-    // decides Revert, never Keep.
+    // Replay over the same bytes; a worse tail is still a valid measurement but decides Revert, never Keep.
     let bytes = std::fs::read(&file).unwrap();
     let result = action_latency::verify(&bytes, &schedule, &processes).unwrap();
     assert_eq!(

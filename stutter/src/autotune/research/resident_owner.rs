@@ -4,7 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{ResidentObserver, guard_events::GuardEvent};
+use super::{AttemptResident, ResidentObserver, guard_events::GuardEvent};
+use crate::autotune::research::child_verify::AttemptProcess;
 
 /// The prefix of a counter that names one value an owner reported.
 pub const VALUE_PREFIX: &str = "owner_value:";
@@ -27,6 +28,15 @@ pub fn same_policy(off: &BTreeMap<String, u64>, on: &BTreeMap<String, u64>) -> b
     };
     let (off, on) = (values(off), values(on));
     steady(&off) && off == on
+}
+
+impl AttemptResident {
+    /// Whether this window watched exactly this try of a slot. An interrupted earlier try keeps the slot number.
+    pub fn observes(&self, process: &AttemptProcess) -> bool {
+        self.attempt == Some(process.slot)
+            && self.target.pid == process.pid
+            && self.target.start_ticks == process.start_ticks
+    }
 }
 
 impl ResidentObserver {

@@ -273,9 +273,7 @@ impl DriverStudyAttempts {
                 .iter()
                 .enumerate()
                 .find(|(_, window)| {
-                    window.attempt == Some(*attempt)
-                        && window.target.pid == process.pid
-                        && window.target.start_ticks == process.start_ticks
+                    window.observes(&process)
                         && !window.epochs_truncated
                         && window.lost_events == 0
                         && window.invalid_intervals == 0
