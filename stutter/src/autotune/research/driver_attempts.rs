@@ -352,7 +352,7 @@ impl DriverStudyAttempts {
         // Keep the campaign's own copy of every completed attempt's native files (hashed against the seal as
         // they are copied), then replay them against the sealed records from that copy, and require every
         // completed result to carry a matched runtime.
-        super::raw_archive::archive(&study_dir, &evidence, &*self.results_for)?;
+        self.archive_raw(&study_dir, &evidence)?;
         let long_unit = driver
             .intent()
             .long_work_unit

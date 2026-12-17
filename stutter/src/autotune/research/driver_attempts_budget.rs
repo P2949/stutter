@@ -16,4 +16,20 @@ impl DriverStudyAttempts {
             driver.child_active_seconds(),
         )
     }
+
+    /// Archive the study's raw files within what the operator's evidence budget still allows.
+    pub(super) fn archive_raw(
+        &self,
+        study_dir: &std::fs::File,
+        evidence: &std::collections::BTreeMap<u32, super::super::report::AttemptEvidenceV1>,
+    ) -> anyhow::Result<()> {
+        let studies = open_dir(&self.campaign, super::STUDIES_DIR)?;
+        let (used, limit) = super::super::campaign_budget::evidence_room(&studies, &self.parent)?;
+        super::super::raw_archive::archive_within(
+            study_dir,
+            evidence,
+            &*self.results_for,
+            &mut super::super::raw_archive::Room { used, limit },
+        )
+    }
 }

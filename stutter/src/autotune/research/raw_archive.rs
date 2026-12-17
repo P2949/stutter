@@ -116,13 +116,50 @@ fn components_of(relative: &Path) -> Vec<std::ffi::OsString> {
         .collect()
 }
 
-/// Copy every completed attempt's sealed native files from `results_for(arm)` into the study's archive.
-/// Idempotent: a copy already present must be byte-identical. Both trees are walked by directory
-/// descriptor without following links.
+/// The campaign evidence bytes still unspent when an archive pass starts. A file already archived is on disk and so
+/// already counted; only a new copy is charged, before it is written.
+pub(super) struct Room {
+    pub(super) used: u64,
+    pub(super) limit: u64,
+}
+
+impl Room {
+    fn charge(&mut self, bytes: usize) -> anyhow::Result<()> {
+        let total = self.used.saturating_add(bytes as u64);
+        if total > self.limit {
+            return Err(super::report_store::EvidenceBudgetExceeded {
+                total,
+                limit: self.limit,
+            }
+            .into());
+        }
+        self.used = total;
+        Ok(())
+    }
+}
+
+/// An archive pass with no campaign cap.
+#[cfg(test)]
 pub fn archive(
     study_dir: &File,
     evidence: &BTreeMap<u32, AttemptEvidenceV1>,
     results_for: &dyn Fn(ProtonSource) -> PathBuf,
+) -> anyhow::Result<()> {
+    let mut room = Room {
+        used: 0,
+        limit: u64::MAX,
+    };
+    archive_within(study_dir, evidence, results_for, &mut room)
+}
+
+/// Copy every completed attempt's sealed native files from `results_for(arm)` into the study's archive.
+/// Idempotent: a copy already present must be byte-identical. Both trees are walked by directory
+/// descriptor without following links.
+pub(super) fn archive_within(
+    study_dir: &File,
+    evidence: &BTreeMap<u32, AttemptEvidenceV1>,
+    results_for: &dyn Fn(ProtonSource) -> PathBuf,
+    room: &mut Room,
 ) -> anyhow::Result<()> {
     let mut total = 0u64;
     for item in evidence.values() {
@@ -130,7 +167,7 @@ pub fn archive(
             continue;
         };
         if let Some(record) = native.managed_capture.as_ref() {
-            archive_capture(study_dir, record, &mut total)?;
+            archive_capture(study_dir, record, &mut total, room)?;
         }
         let source_root = File::from(crate::syscall::open_dir_no_symlinks(&results_for(
             native.proton_source,
@@ -172,6 +209,7 @@ pub fn archive(
                         .downcast_ref::<std::io::Error>()
                         .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
                 {
+                    room.charge(bytes.len())?;
                     write_new_bounded(&folder, &leaf, &bytes, MAX_FILE_BYTES)?;
                 }
                 Err(error) => return Err(error),
@@ -200,6 +238,7 @@ pub(super) fn archive_capture(
     study_dir: &File,
     record: &ManagedCaptureRecordV1,
     total: &mut u64,
+    room: &mut Room,
 ) -> anyhow::Result<()> {
     let source = File::from(crate::syscall::open_dir_no_symlinks(&record.capture_dir)?);
     let bytes = read_bounded(&source, &record.frame_log, MAX_CAPTURE_BYTES)?;
@@ -220,6 +259,7 @@ pub(super) fn archive_capture(
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
         {
+            room.charge(bytes.len())?;
             write_new_bounded(&folder, &record.frame_log, &bytes, MAX_CAPTURE_BYTES)?;
         }
         Err(error) => return Err(error),

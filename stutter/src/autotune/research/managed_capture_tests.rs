@@ -257,7 +257,11 @@ fn a_declared_capture_settles_only_with_a_bound_running_authenticated_producer()
     let study_dir = std::fs::File::open(archive.path()).unwrap();
     use crate::autotune::research::raw_archive::{archive_capture, capture_matches};
     assert!(!capture_matches(&study_dir, &record));
-    archive_capture(&study_dir, &record, &mut 0).unwrap();
+    let mut room = crate::autotune::research::raw_archive::Room {
+        used: 0,
+        limit: u64::MAX,
+    };
+    archive_capture(&study_dir, &record, &mut 0, &mut room).unwrap();
     assert!(capture_matches(&study_dir, &record));
     let mut recounted = record.clone();
     recounted.frames = 3;

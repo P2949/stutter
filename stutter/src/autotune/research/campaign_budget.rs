@@ -431,6 +431,16 @@ fn sidecar_bytes(dir: &File, depth: u32) -> anyhow::Result<u64> {
 #[path = "campaign_budget_tests.rs"]
 mod tests;
 
+/// What the campaign has spent in evidence bytes and the most it may.
+pub(super) fn evidence_room(
+    studies: &File,
+    parent: &super::ResearchIntentV1,
+) -> anyhow::Result<(u64, u64)> {
+    let (_, _, limit) = scientific_limits(parent)?;
+    let used = spent(studies, parent.uid, u64::from(parent.max_active_seconds))?;
+    Ok((used.evidence_bytes, limit))
+}
+
 /// Refuse `extra` more bytes in the campaign directory `campaign` when what is already spent plus `extra` would exceed
 /// the evidence bytes the operator authorized. A flat campaign has no studies to spend and no such cap.
 pub fn ensure_extra(

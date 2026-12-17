@@ -137,3 +137,31 @@ fn a_planted_link_or_a_loose_directory_in_the_archive_is_refused_never_followed(
     let results = w.results.clone();
     assert!(archive(&w.study, &w.evidence, &move |_| results.clone()).is_err());
 }
+
+#[test]
+fn a_new_copy_past_the_campaign_evidence_budget_is_refused_before_it_is_written() {
+    let w = world();
+    let results = w.results.clone();
+    let source = move |_| results.clone();
+    let copy = arm_root(&w.study, ProtonSource::Ge).join("run-0001/frames.csv");
+    let mut short = Room {
+        used: 0,
+        limit: 200 * 1024 - 1,
+    };
+    let error = archive_within(&w.study, &w.evidence, &source, &mut short).unwrap_err();
+    assert!(
+        error
+            .downcast_ref::<crate::autotune::research::report_store::EvidenceBudgetExceeded>()
+            .is_some()
+    );
+    assert!(!copy.exists());
+    let mut exact = Room {
+        used: 10,
+        limit: 200 * 1024 + 2 + 10,
+    };
+    archive_within(&w.study, &w.evidence, &source, &mut exact).unwrap();
+    assert_eq!(exact.used, exact.limit);
+    // A retry finds every copy present and charges nothing, so a full budget does not refuse it.
+    let mut full = Room { used: 5, limit: 5 };
+    archive_within(&w.study, &w.evidence, &source, &mut full).unwrap();
+}
