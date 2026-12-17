@@ -5,13 +5,16 @@
 //! never reaches the controller: a second sensor path or a second optimizer is not created, the existing events are
 //! read.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
 use super::{
     action_child::ChildTarget,
     action_epochs::{Epoch, MAX_EPOCHS},
     child_verify::AttemptProcess,
-    resident_membership::RowMembership,
+    resident_membership::{Admission, RowMembership},
 };
 use crate::{
     autotune::{objective::runnable_signal::is_primary_game_class, rolling_window::RollingWindow},
@@ -260,27 +263,18 @@ impl ResidentObserver {
         let mut seen = false;
         let mut pressure_read = false;
         for record in records.iter().filter(|r| is_primary_game_class(r.class)) {
-            match record.process_pid {
-                Some(pid) if pid == running.target.pid.as_u32() => {
-                    // The pid alone is not the process: a row of the same pid under another start time, or none, is an earlier
-                    // or unauthenticated holder, never attributed to the target; the window is no longer known to be its.
-                    if record.process_start_ticks != Some(running.target.start_ticks) {
-                        running.membership.stale_start_rows += 1;
+            let (pid, start) =
+                match running
+                    .membership
+                    .admit(record, &running.target, Path::new("/proc"))
+                {
+                    Admission::Member(pid, start) => (pid, start),
+                    Admission::Unattributed => continue,
+                    Admission::Foreign => {
                         running.target_changed = true;
                         continue;
                     }
-                    running.membership.target_rows += 1;
-                }
-                Some(_) => {
-                    running.membership.other_pid_rows += 1;
-                    running.target_changed = true;
-                    continue;
-                }
-                None => {
-                    running.membership.unattributed_rows += 1;
-                    continue;
-                }
-            }
+                };
             seen = true;
             pressure_read |= record.psi_read;
             let canonical = LatencyHistogram::new().snapshot();
@@ -299,6 +293,7 @@ impl ResidentObserver {
                 running.invalid = running.invalid.saturating_add(1);
                 continue;
             }
+            running.membership.count(pid, start, record.samples);
             for (bucket, incoming) in running.buckets.iter_mut().zip(&record.histogram) {
                 bucket.count = bucket.count.saturating_add(incoming.count);
             }

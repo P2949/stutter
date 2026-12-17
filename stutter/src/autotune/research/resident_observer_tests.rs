@@ -537,13 +537,18 @@ fn every_primary_row_is_counted_by_membership_and_the_split_is_sealed_in_the_win
     assert!(window.target_changed);
     // `observe` itself feeds 12 intervals of the target's game and render-thread rows.
     assert_eq!(
-        window.membership,
-        RowMembership {
-            target_rows: 25,
-            stale_start_rows: 1,
-            other_pid_rows: 1,
-            unattributed_rows: 1,
-        }
+        (
+            window.membership.target_rows,
+            window.membership.stale_start_rows,
+            window.membership.other_pid_rows,
+            window.membership.unattributed_rows,
+        ),
+        (25, 1, 1, 1)
+    );
+    assert_eq!(window.membership.members.len(), 1);
+    assert_eq!(
+        window.membership.members.values().sum::<u64>(),
+        window.events()
     );
     let record = window_record(&window);
     assert_eq!(record["membership"]["target_rows"], 25);

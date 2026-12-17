@@ -152,6 +152,17 @@ pub fn matches_windows(
                 total.checked_add(bucket["count"].as_u64()?)
             })
             .ok_or(WHY)?;
+        // The population is exactly what the processes listed for it put in.
+        let members = window["membership"]["members"]
+            .as_array()
+            .ok_or(WHY)?
+            .iter()
+            .try_fold(0u64, |total, member| {
+                total.checked_add(member["samples"].as_u64()?)
+            });
+        if members != Some(events) {
+            return Err(WHY);
+        }
         // The GPU samples must be of one named device; a window that cannot show that is not evidence of the renderer.
         if counted("gpu_samples")? > 0
             && (counted("gpu_unidentified")? != 0

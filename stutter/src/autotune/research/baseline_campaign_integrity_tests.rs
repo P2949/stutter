@@ -204,6 +204,7 @@ fn the_resident_observation_is_read_from_each_measuring_childs_own_sealed_record
                     "started_unix": p.started_unix, "ended_unix": p.completed_unix,
                     "histogram": [{ "upper_bound_ns": null, "count": 5 }], "max_ns": 1,
                     "lost_events": 0, "invalid_intervals": 0, "target_changed": false,
+                    "membership": { "members": [{ "pid": p.pid.as_u32(), "start_ticks": p.start_ticks, "samples": 5 }] },
                     "cpu_samples": 60, "gpu_samples": 60, "psi_samples": 60, "unattributed_intervals": 0,
                     "gpu_devices": ["renderD128"], "gpu_unidentified": 0, "renderer_nodes": ["renderD128"], "gpu_hardware:renderD128=0000:00:00.0 fixture": 600,
                 })

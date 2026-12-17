@@ -164,6 +164,7 @@ pub(super) fn raw_planner_window(
         "epochs_truncated": false, "cpu_samples": 600, "gpu_samples": 600, "cpu_freq_samples": 600,
         "psi_samples": 600, "gpu_devices": ["renderD128"], "gpu_unidentified": 0, "renderer_nodes": ["renderD128"], "gpu_hardware:renderD128=0000:00:00.0 fixture": 600, "unattributed_intervals": 0, "evaluations": 600, "denied_evaluations": 0,
         "affinity_candidates": 0, "cgroup_candidates": 0,
+        "membership": { "members": [] },
     })
 }
 
