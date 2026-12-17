@@ -196,9 +196,9 @@ impl AutotuneRuntime {
             fs::create_dir_all(parent)?;
         }
 
-        let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-        // One write per entry: an append is atomic per call, so a crash or a second appender cannot leave a record
-        // without its newline or split in two.
+        let mut file = open_for_record(path)?;
+        // One buffer per entry keeps records whole in the ordinary case; a crash can still cut one short, which the next
+        // append ends and the reader reports.
         let mut line = serde_json::to_vec(entry)?;
         line.push(b'\n');
         file.write_all(&line)?;
@@ -207,8 +207,37 @@ impl AutotuneRuntime {
     }
 }
 
+/// Open the decision log to append one record. A record a crash cut short is ended first, so the next one is not glued to
+/// the fragment and lost with it.
+fn open_for_record(path: &std::path::Path) -> std::io::Result<fs::File> {
+    let mut file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(path)?;
+    let length = file.metadata()?.len();
+    if length > 0 {
+        let mut last = [0];
+        std::os::unix::fs::FileExt::read_exact_at(&file, &mut last, length - 1)?;
+        if last != *b"\n" {
+            file.write_all(b"\n")?;
+        }
+    }
+    Ok(file)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_record_cut_short_does_not_take_the_next_one_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("decisions.jsonl");
+        fs::write(&path, b"{\"cut").unwrap();
+        open_for_record(&path).unwrap().write_all(b"{}\n").unwrap();
+        open_for_record(&path).unwrap().write_all(b"{}\n").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"{\"cut\n{}\n{}\n");
+    }
+
     use super::*;
 
     fn stream_entry() -> AutotuneDecisionStreamEntry {
