@@ -319,3 +319,44 @@ fn a_gamemode_comparison_is_the_whole_profile_on_against_off_and_nothing_else_di
     // Everything before the treatment prefix is identical in both arms.
     assert_eq!(base[..base.len() - 2], treat[..treat.len() - 3]);
 }
+
+/// A run that crashed or was killed is not a measurement even when it left frames behind; a clean pair still counts
+/// (XT-13).
+#[test]
+fn a_crashed_or_killed_run_with_frames_is_damaged_not_a_measurement() {
+    use super::run::{Execution, assemble};
+    let manifest = tiny_manifest("b".repeat(64), "gamemode", vec!["x".into()]);
+    let execution = |pair: u32, arm: &str, exit: &str, primary: f64| Execution {
+        slot: pair * 2,
+        pair,
+        arm: arm.into(),
+        exit: exit.into(),
+        frames: 50,
+        metrics: [
+            ("frame_p99_ms".to_owned(), primary),
+            ("frame_mean_ms".to_owned(), 10.0),
+        ]
+        .into(),
+        gpu_faults: Vec::new(),
+        gpu_health_observed: true,
+    };
+    let clean = |pair: u32| {
+        [
+            execution(pair, "baseline", "exited:0", 10.0),
+            execution(pair, "treatment", "exited:0", 8.0),
+        ]
+    };
+    for bad in ["exited:139", "exited:-1", "signalled", "timed_out"] {
+        let mut runs: Vec<Execution> = (0..4).flat_map(clean).collect();
+        runs[1] = execution(0, "treatment", bad, 8.0);
+        let verdict = assemble(&manifest, &runs, true);
+        assert!(!verdict.engineering_pass, "{bad}: {verdict:?}");
+        assert_ne!(verdict.outcome, Outcome::PerformancePass, "{bad}");
+    }
+    let runs: Vec<Execution> = (0..4).flat_map(clean).collect();
+    assert!(assemble(&manifest, &runs, true).engineering_pass);
+    // A deadline end is a declared censoring, not a failure.
+    let mut runs: Vec<Execution> = (0..4).flat_map(clean).collect();
+    runs[1] = execution(0, "treatment", "ended_by_deadline", 8.0);
+    assert!(assemble(&manifest, &runs, true).engineering_pass);
+}
