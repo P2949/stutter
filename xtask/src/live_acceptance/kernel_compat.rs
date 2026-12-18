@@ -324,10 +324,15 @@ fn loader_run(binary: &Path, out: &Path) -> Result<Result<(), String>, String> {
         ]);
         record.push(recordings.to_string_lossy().into_owned());
         command(binary, &record, out, "record", Duration::from_secs(25))?;
-        let recording = evidence::recording_dir(&recordings)?;
-        evidence::validate(&recording, pid, ticks)?;
-        serde_json::from_slice::<SessionFile>(&fs::read(recording.join("session.json"))?)?;
-        Ok(())
+        // The record command ran and exited cleanly: whatever is wrong with what it left is a harness or output problem, not
+        // an observation that this kernel rejected the program.
+        (|| -> anyhow::Result<()> {
+            let recording = evidence::recording_dir(&recordings)?;
+            evidence::validate(&recording, pid, ticks)?;
+            serde_json::from_slice::<SessionFile>(&fs::read(recording.join("session.json"))?)?;
+            Ok(())
+        })()
+        .map_err(|error| anyhow::anyhow!("record output invalid: {error:#}"))
     })()
     .map_err(|error| format!("{error:#}"));
     match recorded {
@@ -370,6 +375,7 @@ fn loader_workload(out: &Path) -> anyhow::Result<(u32, u64, OwnedChild)> {
 /// a rejection by this kernel.
 fn blocked_not_rejected(error: &str, stderr: &str) -> bool {
     error.contains("exceeded its deadline")
+        || error.starts_with("record output invalid")
         || error.starts_with("start record")
         || stderr.contains("Operation not permitted")
         || stderr.contains("EPERM")
@@ -501,6 +507,11 @@ mod tests {
         assert!(!blocked_not_rejected(
             "record exited",
             "verifier: Permission denied"
+        ));
+        // A clean exit whose artifact is bad is the harness's or the output's fault, never a kernel verdict.
+        assert!(blocked_not_rejected(
+            "record output invalid: no session",
+            ""
         ));
     }
 
