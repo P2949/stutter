@@ -164,3 +164,34 @@ fn a_chain_with_an_unverified_or_mismatched_transition_cannot_vouch_for_the_late
     private(&arrived, 0o600);
     assert_eq!(verify(&dir, uid(), &boot("c")).unwrap().sequence, 2);
 }
+
+/// The host is read only once the campaign is locked: a controller cannot start between the reading and the record.
+#[test]
+fn the_host_is_observed_only_while_the_campaign_lock_is_held() {
+    let (_root, dir) = campaign();
+    let seen = std::cell::Cell::new(0);
+    let observe = || {
+        seen.set(seen.get() + 1);
+        assert!(
+            lock(&dir, uid()).is_err(),
+            "the campaign was not locked while the host was read"
+        );
+        Ok(boot("a"))
+    };
+    checkpoint_observing(&dir, uid(), &observe, "", 10).unwrap();
+    assert_eq!(seen.get(), 1);
+    let observe_b = || {
+        seen.set(seen.get() + 1);
+        assert!(lock(&dir, uid()).is_err());
+        Ok(boot("b"))
+    };
+    verify_observing(&dir, uid(), &observe_b).unwrap();
+    assert_eq!(seen.get(), 2);
+    // An unreadable host refuses and records nothing.
+    let failing = || Err(anyhow::anyhow!("host unreadable"));
+    assert!(checkpoint_observing(&dir, uid(), &failing, "", 11).is_err());
+    assert!(
+        lock(&dir, uid()).is_ok(),
+        "the lock is released after a refusal"
+    );
+}

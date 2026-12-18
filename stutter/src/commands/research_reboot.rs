@@ -53,10 +53,10 @@ pub fn run(command: &RebootCommand, uid: u32) -> anyhow::Result<()> {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)?
                 .as_secs();
-            let record = reboot_resume::checkpoint(
+            let record = reboot_resume::checkpoint_observing(
                 &dir,
                 uid,
-                &observe(uid, worker_socket.as_deref())?,
+                &|| observe(uid, worker_socket.as_deref()),
                 continuation,
                 now,
             )?;
@@ -72,11 +72,9 @@ pub fn run(command: &RebootCommand, uid: u32) -> anyhow::Result<()> {
             worker_socket,
         } => {
             let dir = std::fs::File::open(campaign)?;
-            serde_json::to_string_pretty(&reboot_resume::verify(
-                &dir,
-                uid,
-                &observe(uid, worker_socket.as_deref())?,
-            )?)?
+            serde_json::to_string_pretty(&reboot_resume::verify_observing(&dir, uid, &|| {
+                observe(uid, worker_socket.as_deref())
+            })?)?
         }
     };
     println!("{text}");

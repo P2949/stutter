@@ -243,10 +243,23 @@ fn unchanged(record: &Checkpoint, now: &BTreeMap<String, String>) -> anyhow::Res
 }
 
 /// Record the settled, sealed campaign before a reboot. One record a boot; an earlier one must still hold.
+#[cfg(test)]
 pub fn checkpoint(
     campaign: &File,
     uid: u32,
     observed: &Observed,
+    continuation: &str,
+    now: u64,
+) -> anyhow::Result<Checkpoint> {
+    checkpoint_observing(campaign, uid, &|| Ok(observed.clone()), continuation, now)
+}
+
+/// The same, but the host is read only after the campaign lock is held, so what is recorded is what the locked campaign
+/// saw at that moment and not a reading taken before a controller could start (Audit 49 P-05).
+pub fn checkpoint_observing(
+    campaign: &File,
+    uid: u32,
+    observe: &dyn Fn() -> anyhow::Result<Observed>,
     continuation: &str,
     now: u64,
 ) -> anyhow::Result<Checkpoint> {
@@ -255,6 +268,7 @@ pub fn checkpoint(
         "the continuation note is too long"
     );
     let campaign = lock(campaign, uid)?;
+    let observed = &observe()?;
     require_settled(observed)?;
     require_sealed(&campaign, uid)?;
     let mut files = BTreeMap::new();
@@ -302,8 +316,19 @@ pub fn checkpoint(
 }
 
 /// After the reboot: the latest record still describes this campaign, this build and a later, quiet boot.
+#[cfg(test)]
 pub fn verify(campaign: &File, uid: u32, observed: &Observed) -> anyhow::Result<Verified> {
+    verify_observing(campaign, uid, &|| Ok(observed.clone()))
+}
+
+/// The same, reading the host only after the campaign lock is held.
+pub fn verify_observing(
+    campaign: &File,
+    uid: u32,
+    observe: &dyn Fn() -> anyhow::Result<Observed>,
+) -> anyhow::Result<Verified> {
     let campaign = lock(campaign, uid)?;
+    let observed = &observe()?;
     require_settled(observed)?;
     let records = File::from(crate::syscall::openat_dir_nofollow(
         campaign.as_fd(),
