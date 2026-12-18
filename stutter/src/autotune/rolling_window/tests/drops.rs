@@ -35,6 +35,18 @@ fn a_counter_that_restarts_after_a_reload_counts_from_zero() {
 }
 
 #[test]
+fn a_reload_that_passes_the_old_reading_is_all_new_loss_and_the_same_load_is_a_plain_difference() {
+    // E-06: 5, reload, 8 is 8 lost (the kernel counter restarted at zero), not 3.
+    let at = |events: u64, generation: u64| DropCountersSnapshot {
+        load_generation: generation,
+        ..lost(events)
+    };
+    assert_eq!(at(8, 2).delta_since(&at(5, 1)).total(), 8);
+    assert_eq!(at(8, 1).delta_since(&at(5, 1)).total(), 3);
+    assert_eq!(at(2, 2).delta_since(&at(5, 1)).total(), 2);
+}
+
+#[test]
 fn the_window_counts_each_interval_once_however_many_tasks_it_scored() {
     let mut window = RollingWindow::new(Duration::from_secs(30));
     window.push_intervals((1..=40).map(|task| lossy(1000, task, 1)));
