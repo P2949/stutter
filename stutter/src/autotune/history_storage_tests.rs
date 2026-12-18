@@ -142,6 +142,36 @@ fn totals_persist_across_a_restart_and_are_rebuilt_when_the_checkpoint_is_lost()
 }
 
 #[test]
+fn an_action_repeated_across_experiments_counts_per_experiment_and_a_rollback_once_per_transaction()
+{
+    use super::experiment::ExperimentId;
+    let mut totals = HistoryTotals::default();
+    let in_experiment = |experiment: &str, rolled_back: bool| {
+        let mut e = event(7, rolled_back);
+        e.action_id = Some("shared-action".to_owned().into());
+        e.experiment_id = Some(ExperimentId::new(experiment));
+        e
+    };
+    // The same action id in two experiments is two transactions.
+    let mut applied = in_experiment("experiment-a", false);
+    applied.decision.decision = "StartExperiment".to_owned();
+    totals.fold(&applied);
+    let mut applied_b = in_experiment("experiment-b", false);
+    applied_b.decision.decision = "StartExperiment".to_owned();
+    totals.fold(&applied_b);
+    // The same record folded again (a replay) is not a third application.
+    totals.fold(&applied);
+    assert_eq!(totals.actions_applied_total, 2);
+    // Several records mentioning one physical rollback count it once; another experiment's own
+    // rollback of the same action id still counts.
+    totals.fold(&in_experiment("experiment-a", true));
+    totals.fold(&in_experiment("experiment-a", true));
+    assert_eq!(totals.rollbacks_total, 1);
+    totals.fold(&in_experiment("experiment-b", true));
+    assert_eq!(totals.rollbacks_total, 2);
+}
+
+#[test]
 fn the_tail_read_is_bounded_ignores_a_torn_record_and_still_rejects_corruption() {
     let dir = scratch("tail");
     let path = dir.join("history.jsonl");
