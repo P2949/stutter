@@ -21,12 +21,20 @@ pub(super) fn unsupported_exclusions(
     use super::funnel_driver::{NoEligibleSource, production_inputs};
     let dispositions = super::child_ledger::read_dispositions(campaign, uid, parent)?;
     let mut owed = owed_controls(&dispositions);
+    // How many builds a pilot really had to run is rebuilt from its screen's own sealed runs, not taken from the record.
+    let survivors = |pilot: &ChildStudy| {
+        let screen = super::arm_selection::screen_of(parent, pilot).ok()?;
+        let file = campaign.try_clone().ok()?;
+        let fps = super::arm_selection::screen_fps(&file, uid, &screen).ok()?;
+        u32::try_from(super::arm_selection::viable_sources(parent, &fps).len()).ok()
+    };
     owed.extend(affordable_deferrals(
         &super::child_study::plan(parent)?,
         &dispositions,
         &super::child_ledger::read_attempts(campaign, uid, parent)?,
         scientific_attempts(parent)?,
         u32::try_from(parent.tools.len())?,
+        &survivors,
     ));
     let excluded: Vec<_> = dispositions
         .into_iter()
@@ -109,6 +117,7 @@ fn affordable_deferrals(
     attempts: &BTreeMap<String, u32>,
     max_attempts: u32,
     tools: u32,
+    survivors: &dyn Fn(&ChildStudy) -> Option<u32>,
 ) -> Vec<String> {
     let mut left = max_attempts;
     let mut affordable = Vec::new();
@@ -117,15 +126,20 @@ fn affordable_deferrals(
             && study.reason == "DeferredBudget"
             && let Some(planned) = plan.iter().find(|p| p.study_sha256 == study.study_sha256)
         {
-            // A pilot runs every arm that survived screening; at most that is every tool.
-            let most = match study.stage {
-                Stage::Pilot => (1..=tools)
-                    .map(super::pilot_rule::pilot_attempts)
-                    .max()
-                    .unwrap_or(planned.min_attempts),
+            // A pilot runs every arm that survived screening. With a sealed screen that number is known; without one
+            // only the largest schedule, over every tool, can be shown to have fitted.
+            let need = match study.stage {
+                Stage::Pilot => match survivors(planned).filter(|arms| *arms >= 2) {
+                    Some(arms) => super::pilot_rule::pilot_attempts(arms),
+                    None => (1..=tools)
+                        .map(super::pilot_rule::pilot_attempts)
+                        .max()
+                        .unwrap_or(planned.min_attempts)
+                        .max(planned.min_attempts),
+                },
                 _ => planned.min_attempts,
             };
-            if most.max(planned.min_attempts) <= left {
+            if need <= left {
                 affordable.push(study.study_sha256[..16].to_owned());
             }
         }
@@ -197,11 +211,39 @@ mod tests {
             row("b", StudyResult::DeferredBudget, "DeferredBudget"),
         ];
         let spent = BTreeMap::from([("a".repeat(64), 8)]);
-        assert!(affordable_deferrals(&plan, &studies, &spent, 15, 3).is_empty());
+        assert!(affordable_deferrals(&plan, &studies, &spent, 15, 3, &|_| None).is_empty());
         assert_eq!(
-            affordable_deferrals(&plan, &studies, &spent, 16, 3),
+            affordable_deferrals(&plan, &studies, &spent, 16, 3, &|_| None),
             vec!["b".repeat(16)]
         );
+    }
+
+    #[test]
+    fn a_pilot_deferral_is_judged_by_the_builds_that_really_survived_screening() {
+        let digest = "c".repeat(64);
+        let plan = [ChildStudy {
+            study_sha256: digest.clone(),
+            profile: Profile::Cpu,
+            stage: Stage::Pilot,
+            min_attempts: super::super::pilot_rule::pilot_attempts(6),
+            depends_on: Vec::new(),
+        }];
+        let studies = [Disposition {
+            study_sha256: digest,
+            profile: Profile::Cpu,
+            stage: Stage::Pilot,
+            result: Some(StudyResult::DeferredBudget),
+            reason: "DeferredBudget".into(),
+        }];
+        let two = super::super::pilot_rule::pilot_attempts(2);
+        let judged = |left, arms: Option<u32>| {
+            !affordable_deferrals(&plan, &studies, &BTreeMap::new(), left, 6, &|_| arms).is_empty()
+        };
+        // Two builds survived and their schedule fitted: the deferral was not for budget.
+        assert!(judged(two, Some(2)));
+        assert!(!judged(two - 1, Some(2)));
+        // Without a screen nothing smaller than the full schedule can be shown to have fitted.
+        assert!(!judged(two, None));
     }
 
     #[test]
