@@ -43,6 +43,8 @@ pub fn run_service_smoke(root: &Path) -> anyhow::Result<()> {
     require_contains(&openrc_low, "daemon emergency-restore")?;
     require_contains(&openrc_low, "stutter_mode:=apply-low-risk")?;
     require_contains(&openrc_low, "only supports stutter_mode=apply-low-risk")?;
+    require_contains(&openrc_low, "unsupported characters in a service setting")?;
+    require_contains(&openrc_low, "expected a number in a service setting")?;
 
     let openrc_observe = read(openrc.join("stutter-autotune-observe"))?;
     require_contains(&openrc_observe, "stutter_mode:=observe")?;
