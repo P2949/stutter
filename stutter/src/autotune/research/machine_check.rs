@@ -95,6 +95,10 @@ pub struct EventIdentity {
     pub bank: u32,
     /// Hexadecimal, as the line prints it.
     pub status: String,
+    /// Whether the line says `Machine Check Exception`, a raised #MC, and not `Machine Check`: a different record of equal
+    /// time, processor, bank and status. A review written without it covers only the plain record (A49 4.3).
+    #[serde(default)]
+    pub exception: bool,
 }
 
 /// The firmware a review was made under: `/sys/class/dmi/id/bios_version` and the `microcode` line of `/proc/cpuinfo`.
@@ -141,6 +145,11 @@ impl MachineChecks {
         if self.unrecognized > 0 {
             return true;
         }
+        // A severe event inside the current window withholds whatever was reviewed: a review is of history, and a fresh
+        // one has had no time to be history.
+        if self.current_severe {
+            return true;
+        }
         let Some(baseline) = baseline else {
             return self.recurring || self.severe;
         };
@@ -183,6 +192,7 @@ pub fn classify(text: &str, now_unix: u64) -> MachineChecks {
             processor: cpu,
             bank,
             status: format!("{status:016x}"),
+            exception,
         });
         // An event without a time cannot be shown to be old.
         let current = at.is_none_or(|t| now_unix.saturating_sub(t) <= CURRENT_WINDOW_SECONDS);
@@ -278,6 +288,59 @@ mod tests {
         let old = format!("{}.5 h {uc}", NOW - CURRENT_WINDOW_SECONDS - 100);
         let result = classify(&old, NOW);
         assert!(result.severe && !result.current_severe);
+    }
+
+    fn reviewed(text: &str, review_text: &str, at: u64) -> (MachineChecks, Baseline) {
+        let platform = PlatformIdentity {
+            bios_version: "F1".into(),
+            microcode: "0xa".into(),
+        };
+        let mut observed = classify(text, NOW);
+        observed.platform = Some(PlatformIdentity {
+            bios_version: platform.bios_version.clone(),
+            microcode: platform.microcode.clone(),
+        });
+        let review = Baseline {
+            schema_version: BASELINE_SCHEMA,
+            reviewed_unix: at,
+            bios_version: platform.bios_version,
+            microcode: platform.microcode,
+            events: classify(review_text, NOW).events,
+        };
+        (observed, review)
+    }
+
+    #[test]
+    fn a_review_of_a_plain_record_does_not_cover_a_raised_exception_with_the_same_time_cpu_bank_and_status()
+     {
+        let old = NOW - CURRENT_WINDOW_SECONDS - 100;
+        let plain = format!(
+            "{old}.5 h mce: [Hardware Error]: CPU 3: Machine Check: 0 Bank 0: 9400004000040150"
+        );
+        let raised = format!(
+            "{old}.5 h mce: [Hardware Error]: CPU 3: Machine Check Exception: 0 Bank 0: 9400004000040150"
+        );
+        // The same record as reviewed is covered; the identical key but a raised #MC is not the record the owner reviewed.
+        let (seen, review) = reviewed(&plain, &plain, NOW);
+        assert!(!seen.withholds_cpu_pressure(Some(&review), NOW));
+        let (seen, review) = reviewed(&raised, &plain, NOW);
+        assert_eq!(seen.events[0].time, review.events[0].time);
+        assert_eq!(seen.events[0].status, review.events[0].status);
+        assert!(seen.withholds_cpu_pressure(Some(&review), NOW));
+        // And a review that lists the raised record does cover it, once it is old.
+        let (seen, review) = reviewed(&raised, &raised, NOW);
+        assert!(!seen.withholds_cpu_pressure(Some(&review), NOW));
+    }
+
+    #[test]
+    fn a_severe_event_inside_the_current_window_withholds_even_when_the_owner_listed_it() {
+        let fresh = format!(
+            "{}.5 h mce: [Hardware Error]: CPU 1: Machine Check: 0 Bank 4: be00000000800400",
+            NOW - 60
+        );
+        let (seen, review) = reviewed(&fresh, &fresh, NOW);
+        assert!(seen.current_severe);
+        assert!(seen.withholds_cpu_pressure(Some(&review), NOW));
     }
 
     #[test]
