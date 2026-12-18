@@ -26,6 +26,8 @@ pub enum DiscoveryError {
     /// The root exists but is not a private directory of this user's.
     UnsafeRoot,
     TooManyCaptures,
+    /// A directory entry could not be listed or inspected (other than one that vanished): a launch may be hidden behind it.
+    UnreadableEntry,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,9 +98,13 @@ pub fn discover(
     }
     let entries = fs::read_dir(root).map_err(|_| DiscoveryError::UnsafeRoot)?;
     let mut dirs = Vec::new();
-    for entry in entries.flatten() {
-        let Ok(meta) = fs::symlink_metadata(entry.path()) else {
-            continue;
+    for entry in entries {
+        let entry = entry.map_err(|_| DiscoveryError::UnreadableEntry)?;
+        let meta = match fs::symlink_metadata(entry.path()) {
+            Ok(meta) => meta,
+            // An entry that vanished since it was listed holds no launch.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(DiscoveryError::UnreadableEntry),
         };
         let (true, Ok(modified)) = (meta.file_type().is_dir(), meta.modified()) else {
             continue;
