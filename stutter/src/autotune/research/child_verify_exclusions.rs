@@ -29,6 +29,7 @@ pub(super) fn unsupported_exclusions(
         &super::child_ledger::read_attempts(campaign, uid, parent)?,
         scientific_attempts(parent)?,
         u32::try_from(parent.tools.len())?,
+        &super::child_ledger::read_recorded_needs(campaign, uid, parent)?,
         &survivors,
     ));
     let excluded: Vec<_> = dispositions
@@ -112,6 +113,7 @@ fn affordable_deferrals(
     attempts: &BTreeMap<String, u32>,
     max_attempts: u32,
     tools: u32,
+    recorded: &BTreeMap<String, u32>,
     survivors: &dyn Fn(&ChildStudy) -> anyhow::Result<Option<u32>>,
 ) -> Vec<String> {
     let mut left = max_attempts;
@@ -127,7 +129,22 @@ fn affordable_deferrals(
             // schedule: it is reported, never quietly passed.
             let known_survivors = if study.stage == Stage::Pilot {
                 match survivors(planned) {
-                    Ok(known) => known.filter(|arms| *arms >= 2),
+                    Ok(known) => {
+                        let known = known.filter(|arms| *arms >= 2);
+                        // A need the ledger stated that the sealed screen does not reproduce is not a need that can be
+                        // shown to have been the decision's, so the deferral is reported.
+                        if let (Some(arms), Some(stated)) =
+                            (known, recorded.get(&study.study_sha256))
+                            && *stated != super::pilot_rule::pilot_attempts(arms)
+                        {
+                            affordable.push(study.study_sha256[..16].to_owned());
+                            left = left.saturating_sub(
+                                attempts.get(&study.study_sha256).copied().unwrap_or(0),
+                            );
+                            continue;
+                        }
+                        known
+                    }
                     Err(_) => {
                         affordable.push(study.study_sha256[..16].to_owned());
                         left = left.saturating_sub(
@@ -252,9 +269,16 @@ mod tests {
             row("b", StudyResult::DeferredBudget, "DeferredBudget"),
         ];
         let spent = BTreeMap::from([("a".repeat(64), 8)]);
-        assert!(affordable_deferrals(&plan, &studies, &spent, 15, 3, &|_| Ok(None)).is_empty());
+        assert!(
+            affordable_deferrals(&plan, &studies, &spent, 15, 3, &BTreeMap::new(), &|_| Ok(
+                None
+            ))
+            .is_empty()
+        );
         assert_eq!(
-            affordable_deferrals(&plan, &studies, &spent, 16, 3, &|_| Ok(None)),
+            affordable_deferrals(&plan, &studies, &spent, 16, 3, &BTreeMap::new(), &|_| Ok(
+                None
+            )),
             vec!["b".repeat(16)]
         );
     }
@@ -278,8 +302,16 @@ mod tests {
         }];
         let two = super::super::pilot_rule::pilot_attempts(2);
         let judged = |left, arms: Option<u32>| {
-            !affordable_deferrals(&plan, &studies, &BTreeMap::new(), left, 6, &|_| Ok(arms))
-                .is_empty()
+            !affordable_deferrals(
+                &plan,
+                &studies,
+                &BTreeMap::new(),
+                left,
+                6,
+                &BTreeMap::new(),
+                &|_| Ok(arms),
+            )
+            .is_empty()
         };
         // Two builds survived and their schedule fitted: the deferral was not for budget.
         assert!(judged(two, Some(2)));
@@ -307,11 +339,70 @@ mod tests {
         }];
         // Even with far too few attempts for the full schedule, an unreadable screen is reported.
         let unreadable = |_: &ChildStudy| Err(anyhow::anyhow!("sealed screen is torn"));
-        let reported = affordable_deferrals(&plan, &studies, &BTreeMap::new(), 0, 6, &unreadable);
+        let reported = affordable_deferrals(
+            &plan,
+            &studies,
+            &BTreeMap::new(),
+            0,
+            6,
+            &BTreeMap::new(),
+            &unreadable,
+        );
         assert_eq!(reported.len(), 1);
         // An absent screen with too few attempts is a justified deferral and is not reported.
         let absent = |_: &ChildStudy| Ok(None);
-        assert!(affordable_deferrals(&plan, &studies, &BTreeMap::new(), 0, 6, &absent).is_empty());
+        assert!(
+            affordable_deferrals(
+                &plan,
+                &studies,
+                &BTreeMap::new(),
+                0,
+                6,
+                &BTreeMap::new(),
+                &absent
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_stated_need_the_sealed_screen_does_not_reproduce_is_reported() {
+        let digest = "c".repeat(64);
+        let plan = [ChildStudy {
+            study_sha256: digest.clone(),
+            profile: Profile::Cpu,
+            stage: Stage::Pilot,
+            min_attempts: super::super::pilot_rule::pilot_attempts(6),
+            depends_on: Vec::new(),
+        }];
+        let studies = [Disposition {
+            study_sha256: digest.clone(),
+            profile: Profile::Cpu,
+            stage: Stage::Pilot,
+            result: Some(StudyResult::DeferredBudget),
+            reason: "DeferredBudget".into(),
+        }];
+        let three = super::super::pilot_rule::pilot_attempts(3);
+        let two = super::super::pilot_rule::pilot_attempts(2);
+        // Three builds survived and their schedule did not fit: justified when the ledger states that need.
+        let three_arms = |_: &ChildStudy| Ok(Some(3));
+        let stated = |need: u32| BTreeMap::from([(digest.clone(), need)]);
+        let left = three - 1;
+        let reported = |need: u32| {
+            !affordable_deferrals(
+                &plan,
+                &studies,
+                &BTreeMap::new(),
+                left,
+                6,
+                &stated(need),
+                &three_arms,
+            )
+            .is_empty()
+        };
+        assert!(!reported(three));
+        // A deferral that states the smaller two-arm need fits within what was left and is not what the screen shows.
+        assert!(reported(two));
     }
 
     #[test]

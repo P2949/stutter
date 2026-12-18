@@ -136,6 +136,8 @@ pub struct ChildLedger {
     facts: BTreeMap<String, super::decision_facts::DecisionFactsV1>,
     /// The need and availability a producer noted for the budget deferral it is about to return.
     budget_notes: BTreeMap<String, super::deferral_budget::BudgetFacts>,
+    /// The need each recorded budget deferral stated, replayed from the ledger (for a verifier to compare, A48-07).
+    recorded_needs: BTreeMap<String, u32>,
 }
 
 fn name(seq: u32) -> String {
@@ -190,6 +192,7 @@ impl ChildLedger {
             facts_sink: Default::default(),
             facts: BTreeMap::new(),
             budget_notes: BTreeMap::new(),
+            recorded_needs: BTreeMap::new(),
         };
         for (expected, seq) in seqs.into_iter().enumerate() {
             anyhow::ensure!(seq as usize == expected, "gap in the ledger");
@@ -217,18 +220,23 @@ impl ChildLedger {
                 && record.reason == super::deferral_budget::REASON
             {
                 match record.budget {
-                    Some(facts) => facts.justify(
+                    Some(facts) => {
                         ledger
-                            .plan
-                            .iter()
-                            .find(|s| s.study_sha256 == record.study_sha256)
-                            .ok_or_else(|| {
-                                anyhow::anyhow!("ledger names a study that is not in the plan")
-                            })?,
-                        ledger
-                            .max_attempts
-                            .map(|max| max.saturating_sub(ledger.spent)),
-                    )?,
+                            .recorded_needs
+                            .insert(record.study_sha256.clone(), facts.needed);
+                        facts.justify(
+                            ledger
+                                .plan
+                                .iter()
+                                .find(|s| s.study_sha256 == record.study_sha256)
+                                .ok_or_else(|| {
+                                    anyhow::anyhow!("ledger names a study that is not in the plan")
+                                })?,
+                            ledger
+                                .max_attempts
+                                .map(|max| max.saturating_sub(ledger.spent)),
+                        )?;
+                    }
                     None => anyhow::ensure!(
                         record.version < CURRENT_VERSION,
                         "a current budget deferral carries no need"
@@ -601,9 +609,9 @@ pub fn unexecutable_reason(study: &ChildStudy) -> Option<&'static str> {
 
 #[path = "child_ledger_open.rs"]
 mod open;
-pub(super) use open::read_attempts;
 pub use open::{open_for_campaign, read_dispositions, read_rules, settle_unexecuted};
 pub(crate) use open::{open_ledger, read_attempt_counts};
+pub(super) use open::{read_attempts, read_recorded_needs};
 
 #[cfg(test)]
 #[path = "child_ledger_tests.rs"]

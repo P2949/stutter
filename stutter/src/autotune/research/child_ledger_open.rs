@@ -123,6 +123,25 @@ pub fn read_dispositions(
     }
 }
 
+/// The need each recorded budget deferral stated (none without a ledger).
+pub(in crate::autotune::research) fn read_recorded_needs(
+    campaign: &File,
+    uid: u32,
+    intent: &super::super::ResearchIntentV1,
+) -> anyhow::Result<BTreeMap<String, u32>> {
+    match open_ledger(campaign, uid, intent, false) {
+        Ok(ledger) => Ok(ledger.recorded_needs),
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            Ok(BTreeMap::new())
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Attempts each recorded study consumed (none without a ledger).
 pub(in crate::autotune::research) fn read_attempts(
     campaign: &File,
