@@ -181,3 +181,43 @@ fn a_snapshot_of_another_schema_is_reported_unusable_and_the_history_is_shown_in
 
     fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn a_released_action_remembered_by_the_snapshot_is_not_reported_as_in_place() {
+    let dir = temp_dir("released");
+    let history_path = dir.join("history.jsonl");
+    fs::write(&history_path, b"").unwrap();
+    use crate::{actions::ActionId, daemon::state::DaemonWorkloadProfile};
+    let profile = DaemonWorkloadProfile {
+        workload_identity_hash: "w".to_owned(),
+        workload_label: None,
+        candidate_name: "game-ccx".to_owned(),
+        action_id: ActionId::new("cpu-affinity-profile:game"),
+        action_kind: "cpu_affinity_profile".to_owned(),
+        safety_class: SafetyClass::ReversibleLowRisk,
+        kept_unix_nanos: 7,
+        last_validated_unix_nanos: None,
+        diagnostic_baseline_raw_score_total: None,
+        diagnostic_candidate_raw_score_total: None,
+        score_delta: 0,
+        confidence_milli: 0,
+        environment: Default::default(),
+        partition: Default::default(),
+    };
+    let state = DaemonState {
+        profile_memory: crate::daemon::state::DaemonProfileMemory {
+            profiles: vec![profile],
+        },
+        ..DaemonState::default()
+    };
+    DaemonStateSnapshotWriter::new(dir.join("daemon_state.json"))
+        .write(&state)
+        .unwrap();
+
+    // The candidate memory lists it, the (empty) ledger does not: it has been released.
+    assert_eq!(state.profile_memory.sorted_profiles().len(), 1);
+    let status = load_autotune_status(&history_path).unwrap();
+    assert!(status.kept_actions.is_empty(), "{:?}", status.kept_actions);
+
+    fs::remove_dir_all(dir).ok();
+}
