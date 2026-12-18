@@ -113,3 +113,67 @@ fn the_runnable_event_floor_binds_only_an_attempt_that_claims_a_runnable_measure
     );
     assert_eq!(verify(&claimed(1000, 0), &processes()), Ok(()));
 }
+
+fn raw_window(slot: u32, members: serde_json::Value) -> serde_json::Value {
+    let node = "renderD128";
+    let mut window = json!({
+        "attempt": slot, "pid": 100 + slot, "start_ticks": 50 + slot,
+        "lost_events": 0, "invalid_intervals": 0, "target_changed": false,
+        "histogram": [{"count": 3000}, {"count": 2000}],
+        "membership": {"members": members},
+        "cpu_samples": 60, "gpu_samples": 60, "psi_samples": 60,
+        "gpu_unidentified": 0, "gpu_devices": [node], "renderer_nodes": [node],
+        "unattributed_intervals": 0, "cgroup": "0::/app.slice/game",
+        "started_unix": 1_005, "ended_unix": 1_095,
+    });
+    window[format!(
+        "{}{node}=",
+        crate::autotune::research::resident_observer::host_probe::HARDWARE
+    )] = 1.into();
+    window
+}
+
+fn honest_members(slot: u32) -> serde_json::Value {
+    json!([
+        {"pid": 100 + slot, "start_ticks": 50 + slot, "samples": 4000},
+        {"pid": 300 + slot, "start_ticks": 70, "samples": 1000},
+    ])
+}
+
+/// What a member sum alone cannot see: duplicate entries that split one process's count, and members that are not in
+/// one sorted, unique order, still sum to the histogram (A48-06).
+#[test]
+fn member_attribution_must_be_unique_and_ordered() {
+    let windows = |edit: &dyn Fn(&mut Vec<serde_json::Value>)| {
+        let mut all = vec![
+            raw_window(0, honest_members(0)),
+            raw_window(1, honest_members(1)),
+        ];
+        edit(&mut all);
+        serde_json::Value::Array(all)
+    };
+    let bytes = record(|_| {});
+    let check = |all: &serde_json::Value| matches_windows(&bytes, all, &processes());
+    assert_eq!(check(&windows(&|_| {})), Ok(()));
+    // The same process listed twice with its count split: the total is unchanged.
+    assert!(
+        check(&windows(&|all| {
+            all[0]["membership"]["members"] = json!([
+                {"pid": 100, "start_ticks": 50, "samples": 2000},
+                {"pid": 100, "start_ticks": 50, "samples": 2000},
+                {"pid": 300, "start_ticks": 70, "samples": 1000},
+            ]);
+        }))
+        .is_err()
+    );
+    // The same members out of order.
+    assert!(
+        check(&windows(&|all| {
+            all[0]["membership"]["members"] = json!([
+                {"pid": 300, "start_ticks": 70, "samples": 1000},
+                {"pid": 100, "start_ticks": 50, "samples": 4000},
+            ]);
+        }))
+        .is_err()
+    );
+}

@@ -163,6 +163,27 @@ pub fn matches_windows(
         if members != Some(events) {
             return Err(WHY);
         }
+        // Each admitted process appears once, in order: a sum that matches the histogram says nothing about a count split
+        // over duplicate entries. (Whether a listed process really descends from the target needs the raw rows.)
+        let listed: Vec<(u64, u64, u64)> = window["membership"]["members"]
+            .as_array()
+            .ok_or(WHY)?
+            .iter()
+            .map(|member| {
+                Some((
+                    member["pid"].as_u64()?,
+                    member["start_ticks"].as_u64()?,
+                    member["samples"].as_u64()?,
+                ))
+            })
+            .collect::<Option<_>>()
+            .ok_or(WHY)?;
+        if listed
+            .windows(2)
+            .any(|pair| (pair[0].0, pair[0].1) >= (pair[1].0, pair[1].1))
+        {
+            return Err(WHY);
+        }
         // The GPU samples must be of one named device; a window that cannot show that is not evidence of the renderer.
         if counted("gpu_samples")? > 0
             && (counted("gpu_unidentified")? != 0
