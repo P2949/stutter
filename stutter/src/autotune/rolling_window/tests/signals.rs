@@ -251,3 +251,27 @@ fn the_hot_interrupt_is_the_costliest_over_the_window() {
     // And it is scored by all its runs together, not by the other interrupt's longer one.
     assert_eq!(signals.irq_hot_total_ns, Some(4_000_000));
 }
+
+#[test]
+fn a_gpu_is_power_limited_only_when_busy_and_at_a_low_clock_in_megahertz() {
+    let limited = |busy: Option<u32>, clock: Option<u32>| {
+        let mut window = RollingWindow::new(Duration::from_secs(30));
+        window.push_gpu_sample(GpuSample {
+            elapsed_ms: 1,
+            gpu_busy_percent: busy,
+            gpu_clock_mhz: clock,
+            ..GpuSample::default()
+        });
+        window.objective_signals().gpu_power_limited
+    };
+    // 1,478,000,000 Hz is 1478 MHz: a busy GPU at a normal clock is not power limited.
+    assert_eq!(limited(Some(100), Some(1478)), Some(false));
+    // Busy and starved of clock is.
+    assert_eq!(limited(Some(95), Some(300)), Some(true));
+    assert_eq!(limited(Some(100), Some(250)), Some(true));
+    // Either edge missed: a low clock while idle, or just past the clock bound.
+    assert_eq!(limited(Some(94), Some(250)), Some(false));
+    assert_eq!(limited(Some(100), Some(301)), Some(false));
+    // An unread clock proves nothing either way.
+    assert_eq!(limited(Some(100), None), Some(false));
+}
