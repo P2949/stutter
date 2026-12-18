@@ -8,7 +8,7 @@ fn samples_basic_hwmon_fields() {
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("gpu_busy_percent"), "97\n").unwrap();
     fs::write(root.join("freq1_input"), "2200000000\n").unwrap();
-    fs::write(root.join("freq2_input"), "1000000\n").unwrap();
+    fs::write(root.join("freq2_input"), "1000000000\n").unwrap();
     fs::write(root.join("temp1_input"), "61000\n").unwrap();
     fs::write(root.join("power1_average"), "120000000\n").unwrap();
 
@@ -186,4 +186,17 @@ fn temp_dir(name: &str) -> PathBuf {
             .as_nanos()
     ));
     dir
+}
+
+#[test]
+fn clocks_are_read_in_hertz_so_a_busy_low_clock_and_the_hosts_idle_values_convert() {
+    let root = std::env::temp_dir().join(format!("stutter-hwmon-hz-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    // 1,478,000,000 Hz is 1478 MHz; the memory clock is in hertz too.
+    fs::write(root.join("freq1_input"), "1478000000\n").unwrap();
+    fs::write(root.join("freq2_input"), "96000000\n").unwrap();
+    let sample = HwmonReader::from_root(root.clone()).sample(1);
+    assert_eq!(sample.gpu_clock_mhz, Some(1478));
+    assert_eq!(sample.mem_clock_mhz, Some(96));
+    fs::remove_dir_all(root).ok();
 }

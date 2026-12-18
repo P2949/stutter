@@ -65,8 +65,9 @@ impl HwmonReader {
             vram_total_bytes,
             vram_used_percent,
             gpu_clock_mhz,
+            // amdgpu reports freqN_input in hertz, the memory clock included.
             mem_clock_mhz: read_u32_cached(&mut self.freq2_input, &mut self.buf)
-                .map(|khz| khz / 1_000),
+                .map(|hz| hz / 1_000_000),
             temp_millidegrees: read_u32_cached(&mut self.temp1_input, &mut self.buf),
             power_microwatts: read_u64_cached(&mut self.power1_average, &mut self.buf),
             power_limit_reason: None,
