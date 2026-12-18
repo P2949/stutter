@@ -38,7 +38,7 @@ run_or_skip_live() {
     fi
 
     # Check if failure is due to missing permissions or capabilities for eBPF
-    if grep -qiE "permission denied|operation not permitted|failed to load ebpf|capabilities|insufficient" output.log; then
+    if grep -qiE "permission denied|operation not permitted|failed to load ebpf|insufficient (privileges|permissions|capabilities)|missing capabilit" output.log; then
         echo "SKIP: live eBPF smoke requires root/capabilities"
         return 77
     fi
