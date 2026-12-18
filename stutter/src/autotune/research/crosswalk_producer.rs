@@ -116,10 +116,12 @@ fn every_attempt(windows: &[Value], counter: &str) -> bool {
 
 /// `None` when the campaign kept no window with an observation interval.
 fn raw(campaign: &File, uid: u32) -> anyhow::Result<Option<Raw>> {
-    let Ok(studies) =
-        crate::syscall::openat_dir_nofollow(campaign.as_fd(), "studies").map(File::from)
-    else {
-        return Ok(None);
+    // Only a studies directory that is not there kept no windows; a link, a file where it belongs or a refused open may
+    // hide them and is a gap in the coverage, never an absence.
+    let studies = match crate::syscall::openat_dir_nofollow(campaign.as_fd(), "studies") {
+        Ok(dir) => File::from(dir),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => anyhow::bail!("CrosswalkChildWindowsUnreadable"),
     };
     let mut names: Vec<String> = std::fs::read_dir(format!(
         "/proc/self/fd/{}",

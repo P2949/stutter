@@ -263,3 +263,20 @@ fn a_child_that_cannot_be_opened_as_a_directory_is_a_gap_but_a_stray_file_is_not
     std::os::unix::fs::symlink(campaign.dir.path(), studies.join("b")).unwrap();
     assert!(raw(&campaign.file, campaign.uid).is_err());
 }
+
+/// A campaign with no `studies` directory kept no windows; one whose `studies` cannot be opened as a directory may hide
+/// them and is an error, not an absence (A48-07).
+#[test]
+fn a_missing_studies_directory_is_absence_but_an_unopenable_one_is_an_error() {
+    let campaign = campaign();
+    let studies = campaign.dir.path().join("studies");
+    let _ = std::fs::remove_dir_all(&studies);
+    assert!(raw(&campaign.file, campaign.uid).unwrap().is_none());
+    // a link where the directory belongs
+    std::os::unix::fs::symlink(campaign.dir.path(), &studies).unwrap();
+    assert!(raw(&campaign.file, campaign.uid).is_err());
+    std::fs::remove_file(&studies).unwrap();
+    // a plain file where the directory belongs
+    std::fs::write(&studies, b"x").unwrap();
+    assert!(raw(&campaign.file, campaign.uid).is_err());
+}
