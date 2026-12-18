@@ -2,14 +2,12 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use super::tui_panel_deadline::decision_in_seconds_from_event;
 use crate::autotune::{
     controller_journal::{
         ControllerJournalRecord, default_controller_journal_path, read_controller_journal,
     },
-    history::{
-        AutotuneHistoryEvent, ControllerPhase, default_autotune_history_path,
-        read_autotune_history_events,
-    },
+    history::{AutotuneHistoryEvent, default_autotune_history_path, read_autotune_history_events},
     planner::PlannerSummary,
     status::normalized_decision,
 };
@@ -33,10 +31,10 @@ pub struct AutotuneTuiPanelSnapshot {
 }
 
 impl AutotuneTuiPanelSnapshot {
-    pub fn disabled(history_path: PathBuf, journal_path: PathBuf) -> Self {
+    pub fn unknown(history_path: PathBuf, journal_path: PathBuf) -> Self {
         Self {
-            mode: "Observe".to_owned(),
-            phase: "Disabled".to_owned(),
+            mode: "Unknown".to_owned(),
+            phase: "Unknown".to_owned(),
             current_profile: None,
             baseline_score: None,
             candidate_score: None,
@@ -93,13 +91,14 @@ pub fn load_autotune_tui_panel_snapshot(
     };
 
     let Some(last) = history_events.last() else {
-        let mut snapshot = AutotuneTuiPanelSnapshot::disabled(
+        let mut snapshot = AutotuneTuiPanelSnapshot::unknown(
             history_path.to_path_buf(),
             journal_path.to_path_buf(),
         );
         snapshot.current_profile = current_profile_from_journal(journal_record.as_ref());
         snapshot.rollback_available = journal_record_has_active_rollback(journal_record.as_ref());
-        snapshot.warning = warning;
+        let missing = format!("no autotune history at {}", history_path.display());
+        snapshot.warning = warning.or(Some(missing));
         return snapshot;
     };
 
@@ -287,70 +286,6 @@ fn journal_record_has_active_rollback(record: Option<&ControllerJournalRecord>) 
     })
 }
 
-fn decision_in_seconds_from_event(
-    event: &AutotuneHistoryEvent,
-    now_unix_nanos: u128,
-) -> Option<u64> {
-    if let Some(deadline) = deadline_from_scores(event) {
-        if now_unix_nanos >= deadline {
-            return Some(0);
-        }
-
-        return Some(nanos_to_ceil_seconds(
-            deadline.saturating_sub(now_unix_nanos),
-        ));
-    }
-
-    if let Some(remaining_ms) = parse_u64_after_key(&event.reason.clone(), "remaining_ms=") {
-        return Some(ms_to_ceil_seconds(remaining_ms));
-    }
-
-    if let (Some(elapsed_ms), Some(required_ms)) = (
-        parse_u64_after_key(&event.reason.clone(), "elapsed_ms="),
-        parse_u64_after_key(&event.reason.clone(), "required_ms="),
-    ) {
-        return Some(ms_to_ceil_seconds(required_ms.saturating_sub(elapsed_ms)));
-    }
-
-    // No deadline was recorded: none is invented.
-    None
-}
-
-fn deadline_from_scores(event: &AutotuneHistoryEvent) -> Option<u128> {
-    let score = event.score_after.as_ref().or(event.score_before.as_ref())?;
-
-    if matches!(event.phase, ControllerPhase::Measuring) {
-        return Some(score.finished_unix_nanos);
-    }
-
-    None
-}
-
-fn parse_u64_after_key(text: &str, key: &str) -> Option<u64> {
-    let (_, tail) = text.split_once(key)?;
-    let digits = tail
-        .chars()
-        .take_while(|ch| ch.is_ascii_digit())
-        .collect::<String>();
-
-    if digits.is_empty() {
-        None
-    } else {
-        digits.parse::<u64>().ok()
-    }
-}
-
-fn ms_to_ceil_seconds(ms: u64) -> u64 {
-    ms.saturating_add(999) / 1_000
-}
-
-fn nanos_to_ceil_seconds(nanos: u128) -> u64 {
-    nanos
-        .saturating_add(999_999_999)
-        .saturating_div(1_000_000_000)
-        .min(u128::from(u64::MAX)) as u64
-}
-
 fn candidate_name_from_action_id(action_id: Option<&str>) -> Option<String> {
     action_id
         .and_then(|action_id| action_id.split_once(':').map(|(_, value)| value.to_owned()))
@@ -367,8 +302,8 @@ mod tests {
         autotune::{
             controller_journal::write_controller_journal_applied,
             history::{
-                AutotuneDecisionSummary, AutotuneHistoryEvent, AutotuneMode, ObservationSummary,
-                SituationKind, append_autotune_history_event,
+                AutotuneDecisionSummary, AutotuneHistoryEvent, AutotuneMode, ControllerPhase,
+                ObservationSummary, SituationKind, append_autotune_history_event,
             },
         },
         scorer::StutterScore,
@@ -508,7 +443,18 @@ mod tests {
         let snapshot =
             load_autotune_tui_panel_snapshot(&history_path, &journal_path, 118_000_000_000);
 
-        assert_eq!(snapshot.phase, "Disabled");
+        assert_eq!(
+            (snapshot.mode.as_str(), snapshot.phase.as_str()),
+            ("Unknown", "Unknown")
+        );
+        assert!(
+            snapshot
+                .warning
+                .as_deref()
+                .unwrap()
+                .contains("no autotune history at")
+        );
+        assert_eq!(snapshot.phase, "Unknown");
         assert_eq!(
             snapshot.current_profile.as_deref(),
             Some("game-main-suggested")
@@ -652,7 +598,7 @@ mod tests {
         let snapshot =
             load_autotune_tui_panel_snapshot(&history_path, &journal_path, 118_000_000_000);
 
-        assert_eq!(snapshot.phase, "Disabled");
+        assert_eq!(snapshot.phase, "Unknown");
         assert!(
             snapshot
                 .warning

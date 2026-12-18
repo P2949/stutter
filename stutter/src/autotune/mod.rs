@@ -109,3 +109,4 @@ pub(crate) mod startup_recovery;
 pub(crate) mod state;
 pub(crate) mod statistics;
 pub(crate) mod tui_panel;
+mod tui_panel_deadline;
