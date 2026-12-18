@@ -64,6 +64,7 @@ const WORKSPACE_SOURCE_ROOTS: &[&str] = &[
     "stutter-core/src",
     "stutter-report/src",
     "xtask/src",
+    "stutter-validation-runner/src",
     "shared",
 ];
 
