@@ -562,4 +562,12 @@ fn a_declared_capture_qualifies_only_with_its_layer_and_never_without_one() {
         ]);
     }
     assert!(completion.runtime_qualified() && completion.runtime_receipt_consistent());
+    // A valid MangoHud log beside any second recognised layer is no longer exactly the declared producer (T-04).
+    if let Some(runtime) = completion.loaded_runtime.as_mut() {
+        runtime.observe_late_instrumentation([
+            crate::autotune::research::instrumentation_layers::InstrumentationLayer::VkBasalt,
+        ]);
+    }
+    // The record is still internally consistent (a layer ran under a capture); it is just not qualified.
+    assert!(!completion.runtime_qualified() && completion.runtime_receipt_consistent());
 }
