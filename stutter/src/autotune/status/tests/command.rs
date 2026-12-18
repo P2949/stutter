@@ -121,3 +121,30 @@ fn a_snapshot_whose_writer_is_gone_is_called_stale_and_a_live_writer_is_not() {
 
     fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn a_snapshot_written_before_this_boot_is_called_stale_whatever_its_writer_says() {
+    let dir = temp_dir("stale-boot");
+    let history_path = dir.join("history.jsonl");
+    fs::write(&history_path, b"").unwrap();
+    let path = dir.join("daemon_state.json");
+    DaemonStateSnapshotWriter::new(&path)
+        .write(&DaemonState::default())
+        .unwrap();
+    let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(long_ago)
+        .unwrap();
+
+    let status = load_autotune_status(&history_path).unwrap();
+    assert!(
+        status.phase.ends_with("(stale: written before this boot)"),
+        "{}",
+        status.phase
+    );
+
+    fs::remove_dir_all(dir).ok();
+}
