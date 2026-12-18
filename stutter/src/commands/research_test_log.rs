@@ -2,34 +2,12 @@
 //! of `research fault-fixtures`, the intent of `research intent`): a regular file of bounded
 //! size, opened without ever waiting on a writer.
 
-use std::{fs::OpenOptions, io::Read, os::unix::fs::OpenOptionsExt, path::Path};
+use std::path::Path;
 
 const MAX_LOG: u64 = 32 * 1024 * 1024;
 pub(super) const MAX_INTENT: u64 = 16 * 1024;
 
-/// The contents of the regular file at `path`, which may be at most `max` bytes. A named pipe
-/// would block an ordinary open until something wrote to it, and a link could point anywhere:
-/// neither is read.
-pub(super) fn read_bounded(path: &Path, max: u64) -> anyhow::Result<Vec<u8>> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(path)?;
-    let meta = file.metadata()?;
-    anyhow::ensure!(
-        meta.is_file() && meta.len() <= max,
-        "{} must be a regular file of at most {max} bytes",
-        path.display()
-    );
-    let mut bytes = Vec::new();
-    file.take(max + 1).read_to_end(&mut bytes)?;
-    anyhow::ensure!(
-        bytes.len() as u64 <= max,
-        "{} grew past {max} bytes",
-        path.display()
-    );
-    Ok(bytes)
-}
+pub(super) use crate::bounded_file::read_bounded;
 
 pub(super) fn read_test_log(path: &Path) -> anyhow::Result<String> {
     Ok(String::from_utf8(read_bounded(path, MAX_LOG)?)?)

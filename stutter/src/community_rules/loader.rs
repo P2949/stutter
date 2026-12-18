@@ -32,6 +32,9 @@ impl Default for LoadCommunityRulesInput {
     }
 }
 
+/// Rules files are small; one far past this is not a rules file.
+const MAX_RULES_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
 pub fn load_rules_file(path: &Path) -> anyhow::Result<CommunityRulesFile> {
     #[cfg(test)]
     if path == Path::new("__stutter_test_fixture__") {
@@ -41,8 +44,11 @@ pub fn load_rules_file(path: &Path) -> anyhow::Result<CommunityRulesFile> {
         );
     }
 
-    let data = fs::read_to_string(path)
-        .with_context(|| format!("failed to read community rules file {}", path.display()))?;
+    let data = String::from_utf8(crate::bounded_file::read_bounded_following_links(
+        path,
+        MAX_RULES_FILE_BYTES,
+    )?)
+    .with_context(|| format!("community rules file {} is not UTF-8", path.display()))?;
     parse_rules_json(&data, &path.display().to_string())
 }
 
@@ -229,6 +235,27 @@ mod tests {
 
         let db = CommunityRulesDb::from_file(file).unwrap();
         assert_eq!(db.rule_count(), 1);
+    }
+
+    #[test]
+    fn a_rules_file_that_is_a_pipe_is_refused_without_blocking_and_a_linked_one_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.generated.json");
+        fs::write(&real, test_rules_json("linked-game.exe")).unwrap();
+        let link = dir.path().join("link.generated.json");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(load_rules_file(&link).is_ok());
+        let fifo = dir.path().join("pipe.generated.json");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(load_rules_file(&fifo).is_err());
+        // A directory scan meets it too and fails rather than waiting on it.
+        assert!(load_rules_dir(dir.path()).is_err());
     }
 
     #[test]
