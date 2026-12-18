@@ -186,6 +186,34 @@ mod tests {
         "test file-size gate should prevent near-1000-line test modules; split by behavior instead"
     );
 
+    /// The member list in the workspace manifest, not a copy of it, decides what the gates must cover: a crate added to the
+    /// workspace without a gated source root fails here instead of quietly escaping every source gate (B-09 / N-09).
+    #[test]
+    fn every_workspace_member_with_sources_is_under_a_gated_root() {
+        let manifest =
+            std::fs::read_to_string(crate::architecture_tests::workspace_root().join("Cargo.toml"))
+                .unwrap();
+        let members = manifest
+            .split_once("members = [")
+            .and_then(|(_, rest)| rest.split_once(']'))
+            .map(|(list, _)| list)
+            .unwrap();
+        let names: Vec<&str> = members.split('"').skip(1).step_by(2).collect();
+        assert!(names.len() >= 8, "{names:?}");
+        for name in names {
+            let src = format!("{name}/src");
+            if crate::architecture_tests::workspace_root()
+                .join(&src)
+                .is_dir()
+            {
+                assert!(
+                    WORKSPACE_SOURCE_ROOTS.contains(&src.as_str()),
+                    "workspace member {name} has sources outside every gated root"
+                );
+            }
+        }
+    }
+
     #[test]
     fn workspace_source_roots_cover_all_workspace_crate_src_dirs() {
         assert_eq!(
