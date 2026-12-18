@@ -1,25 +1,38 @@
-//! Reading the `cargo test` log that `research fault-fixtures` takes: a regular file of bounded
+//! Reading the small operator-supplied files the research commands take (the `cargo test` log
+//! of `research fault-fixtures`, the intent of `research intent`): a regular file of bounded
 //! size, opened without ever waiting on a writer.
 
 use std::{fs::OpenOptions, io::Read, os::unix::fs::OpenOptionsExt, path::Path};
 
 const MAX_LOG: u64 = 32 * 1024 * 1024;
+pub(super) const MAX_INTENT: u64 = 16 * 1024;
 
-pub(super) fn read_test_log(path: &Path) -> anyhow::Result<String> {
-    // A named pipe would block an ordinary open until something wrote to it, and a link could
-    // point anywhere: neither is a log.
+/// The contents of the regular file at `path`, which may be at most `max` bytes. A named pipe
+/// would block an ordinary open until something wrote to it, and a link could point anywhere:
+/// neither is read.
+pub(super) fn read_bounded(path: &Path, max: u64) -> anyhow::Result<Vec<u8>> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(path)?;
     let meta = file.metadata()?;
     anyhow::ensure!(
-        meta.is_file() && meta.len() <= MAX_LOG,
-        "test log must be a regular file of at most {MAX_LOG} bytes"
+        meta.is_file() && meta.len() <= max,
+        "{} must be a regular file of at most {max} bytes",
+        path.display()
     );
-    let mut log = String::new();
-    file.take(MAX_LOG).read_to_string(&mut log)?;
-    Ok(log)
+    let mut bytes = Vec::new();
+    file.take(max + 1).read_to_end(&mut bytes)?;
+    anyhow::ensure!(
+        bytes.len() as u64 <= max,
+        "{} grew past {max} bytes",
+        path.display()
+    );
+    Ok(bytes)
+}
+
+pub(super) fn read_test_log(path: &Path) -> anyhow::Result<String> {
+    Ok(String::from_utf8(read_bounded(path, MAX_LOG)?)?)
 }
 
 #[cfg(test)]
@@ -45,5 +58,19 @@ mod tests {
         std::os::unix::fs::symlink(&log, &link).unwrap();
         assert!(read_test_log(&link).is_err());
         assert!(read_test_log(dir.path()).is_err());
+    }
+
+    #[test]
+    fn an_intent_over_its_bound_is_refused_and_one_at_the_bound_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("at");
+        std::fs::write(&at, vec![b' '; MAX_INTENT as usize]).unwrap();
+        assert_eq!(
+            read_bounded(&at, MAX_INTENT).unwrap().len(),
+            MAX_INTENT as usize
+        );
+        let over = dir.path().join("over");
+        std::fs::write(&over, vec![b' '; MAX_INTENT as usize + 1]).unwrap();
+        assert!(read_bounded(&over, MAX_INTENT).is_err());
     }
 }

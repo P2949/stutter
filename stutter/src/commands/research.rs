@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use super::research_test_log::read_test_log;
+use super::research_test_log::{MAX_INTENT, read_bounded, read_test_log};
 use crate::autotune::research::{ResearchIntentV1, ResearchRequest};
 
 /// Where the dispatcher finds its armed attempt.
@@ -113,7 +113,7 @@ fn freeze_cold_arms(
     private(intent, false)?;
     private(study_root, true)?;
     let parsed: crate::autotune::research::ResearchIntentV1 =
-        serde_json::from_slice(&std::fs::read(intent)?)?;
+        serde_json::from_slice(&read_bounded(intent, MAX_INTENT)?)?;
     let frozen = crate::autotune::research::prefix_freeze::with_cold_arms(
         &parsed,
         &study_root.join("compatdata"),
