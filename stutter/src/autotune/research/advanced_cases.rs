@@ -232,4 +232,36 @@ mod tests {
         }
         assert_eq!(matrix["rows"].as_array().unwrap().len(), 20);
     }
+
+    /// Per-source outcomes for the FSR4 replacement factor: each source is blocked for its own named reason, and a factor
+    /// no source can prove is reported as having no qualifiable build rather than as studied (Q-07).
+    #[test]
+    fn every_source_has_its_own_reason_for_the_fsr4_replacement_and_none_qualifies() {
+        use crate::autotune::research::ProtonSource::{
+            CachyOs, CachyOsV3, Em, Ge, ValveExperimental, ValveStable,
+        };
+        let reason = |source| feature_proof::source_blocker(source, F::Fsr4);
+        assert_eq!(reason(Ge), Some("FeatureProofDynamicUpgradeUnattested"));
+        assert_eq!(
+            reason(CachyOs),
+            Some("FeatureProofGameSpecificReplacementUnattested")
+        );
+        assert_eq!(
+            reason(CachyOsV3),
+            Some("FeatureProofGameSpecificReplacementUnattested")
+        );
+        for source in [ValveStable, ValveExperimental] {
+            assert_eq!(
+                reason(source),
+                Some("FeatureBackendNotModelled"),
+                "{source:?}"
+            );
+        }
+        // EM ships the replacement, so the backend does not block it, but it takes no environment switch, so it cannot be
+        // studied either: the applicable source and the studiable source are different questions.
+        assert_eq!(reason(Em), None);
+        assert!(feature_proof::replacement_build(Em, F::Fsr4).is_some());
+        assert!(features::factor_env(Em, F::Fsr4, true).is_err());
+        assert!(!has_qualifiable_build(F::Fsr4));
+    }
 }
