@@ -491,3 +491,21 @@ fn irq_allowlist_names_whole_actions_on_the_whole_line() {
     assert!(!allowlist.allows_irq_device("notamdgpu"));
     assert!(!allowlist.allows_irq_device("amdgpu,i801_smbus"));
 }
+
+#[test]
+fn an_allowlist_entry_that_names_nothing_is_rejected_not_taken_as_a_restriction() {
+    let checked = |body: &str| {
+        let toml = format!("[system_wide_allowlist]\n{body}\n");
+        validate_daemon_user_config(&parse_user_config_toml(&toml).unwrap())
+    };
+    for (bad, why) in [
+        (r#"gpu_cards = [""]"#, "empty GPU card"),
+        (r#"gpu_pci_ids = [" 1002:744c"]"#, "padded PCI id"),
+        (r#"irq_devices = ["  "]"#, "blank IRQ device"),
+        (r#"vm_knobs = ["/"]"#, "VM knob naming no knob"),
+        (r#"vm_knobs = [""]"#, "empty VM knob"),
+    ] {
+        assert!(checked(bad).is_err(), "{why}");
+    }
+    assert!(checked("gpu_cards = [\"card0\"]\nvm_knobs = [\"/proc/sys/vm/swappiness\"]").is_ok());
+}
