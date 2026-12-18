@@ -434,6 +434,16 @@ fn test_parse_agent_autotune_limits() {
 }
 
 #[test]
+fn a_misspelled_safety_key_in_the_autotune_section_is_rejected_not_ignored() {
+    // A typo in the root-worker restriction must not silently leave the worker unrestricted (D-02).
+    let toml = "[autotune]\nvalidation_workload_cgrop = \"/sys/fs/cgroup/x\"\n";
+    let error = parse_user_config_toml(toml).unwrap_err().to_string();
+    assert!(error.contains("validation_workload_cgrop"), "{error}");
+    let correct = "[autotune]\nvalidation_workload_cgroup = \"/sys/fs/cgroup/x\"\n";
+    assert!(parse_user_config_toml(correct).is_ok());
+}
+
+#[test]
 fn test_parse_invalid_toml() {
     let toml = r#"
             summary_ms = "not a number"
