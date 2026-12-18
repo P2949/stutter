@@ -65,7 +65,30 @@ async fn bounded_blocking_held<T: Send + 'static>(
 /// The artifact's bytes and the read permit that accounts for them, kept until the response has been sent or dropped.
 pub(crate) struct ArtifactBody {
     data: Option<axum::body::Bytes>,
+}
+
+/// The bytes and the permit that accounts for them. The permit is released when the last handle on the bytes is
+/// dropped, wherever the server handed them, not when this body is (A48-09).
+struct Held {
+    data: Vec<u8>,
     _permit: tokio::sync::OwnedSemaphorePermit,
+}
+
+impl AsRef<[u8]> for Held {
+    fn as_ref(&self) -> &[u8] {
+        &self.data
+    }
+}
+
+impl ArtifactBody {
+    fn new(data: Vec<u8>, permit: tokio::sync::OwnedSemaphorePermit) -> Self {
+        Self {
+            data: Some(axum::body::Bytes::from_owner(Held {
+                data,
+                _permit: permit,
+            })),
+        }
+    }
 }
 
 impl futures_util::Stream for ArtifactBody {
@@ -97,10 +120,7 @@ pub(crate) async fn read_run_artifact(
         read_confined(&runs_dir, &id, &name, MAX_ARTIFACT_BYTES)
     })
     .await?;
-    Ok(ArtifactBody {
-        data: Some(read?.into()),
-        _permit: permit,
-    })
+    Ok(ArtifactBody::new(read?, permit))
 }
 
 fn read_confined(
@@ -229,10 +249,7 @@ mod permit_tests {
         let (bytes, permit) = bounded_blocking_held(&limit, || vec![1_u8, 2, 3])
             .await
             .unwrap();
-        let body = ArtifactBody {
-            data: Some(bytes.into()),
-            _permit: permit,
-        };
+        let body = ArtifactBody::new(bytes, permit);
         assert_eq!(
             limit.available_permits(),
             0,
@@ -245,6 +262,40 @@ mod permit_tests {
         .await;
         assert!(second.is_err(), "no further read while a body is alive");
         drop(body);
+        assert_eq!(limit.available_permits(), 1);
+    }
+
+    /// A server may keep the bytes it was handed after the body is gone; the permit goes on accounting for them until the
+    /// last handle is dropped (A48-09).
+    #[tokio::test]
+    async fn bytes_kept_after_the_body_is_dropped_keep_the_permit() {
+        use futures_util::StreamExt;
+
+        use super::{ArtifactBody, bounded_blocking_held};
+        let limit = Arc::new(Semaphore::new(1));
+        let (bytes, permit) = bounded_blocking_held(&limit, || vec![7_u8; 64])
+            .await
+            .unwrap();
+        let mut body = ArtifactBody::new(bytes, permit);
+        let kept = body.next().await.unwrap().unwrap();
+        assert!(body.next().await.is_none());
+        drop(body);
+        assert_eq!(
+            limit.available_permits(),
+            0,
+            "the retained bytes are still live"
+        );
+        let second = tokio::time::timeout(
+            std::time::Duration::from_millis(50),
+            limit.clone().acquire_owned(),
+        )
+        .await;
+        assert!(
+            second.is_err(),
+            "another read started while the first bytes are retained"
+        );
+        assert_eq!(kept.len(), 64);
+        drop(kept);
         assert_eq!(limit.available_permits(), 1);
     }
 
