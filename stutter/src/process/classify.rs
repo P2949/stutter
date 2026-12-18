@@ -520,3 +520,35 @@ fn contains_known_non_game_exe(text: &str) -> bool {
     .iter()
     .any(|name| text.contains(name))
 }
+
+#[cfg(test)]
+mod runtime_before_game_tests {
+    use super::*;
+
+    const GAME_EXE: &str = "/home/u/.steam/steamapps/common/Game/game.exe";
+    const GAME_CGROUP: &str = "/user.slice/app-steam-game.scope";
+
+    fn class(comm: &str, process_comm: &str, exe: &str) -> TaskClass {
+        classify_task_with_context(comm, process_comm, "", exe, GAME_CGROUP, None)
+    }
+
+    #[test]
+    fn a_steam_runtime_or_launcher_in_a_games_own_path_and_cgroup_is_not_the_game() {
+        assert_eq!(
+            class("pressure-vessel", "pressure-vessel", GAME_EXE),
+            TaskClass::SteamRuntime
+        );
+        assert_eq!(class("bwrap", "bwrap", GAME_EXE), TaskClass::SteamRuntime);
+        assert_eq!(
+            class("worker", "pressure-vessel-wrap", GAME_EXE),
+            TaskClass::SteamRuntime
+        );
+        assert_eq!(class("lutris", "lutris", GAME_EXE), TaskClass::Launcher);
+        // The same path and cgroup with the game's own name is still a game thread.
+        assert_ne!(
+            class("game.exe", "game.exe", GAME_EXE),
+            TaskClass::SteamRuntime
+        );
+        assert_ne!(class("game.exe", "game.exe", GAME_EXE), TaskClass::Launcher);
+    }
+}
