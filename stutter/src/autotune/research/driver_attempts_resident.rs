@@ -104,19 +104,24 @@ impl DriverStudyAttempts {
                 .iter()
                 .any(|record| record["event"] == "request_refused")
         });
-        for (name, bytes) in files {
-            if records.is_empty() && evicted == 0 && !worker_refusal_observed {
-                break;
-            }
+        // The end cursor is written last: with it there, the set was copied whole and a retry leaves it alone, though
+        // the worker's log has grown since. Without it, anything already there must be exactly what would be written.
+        let sealed = super::super::report_store::read_private(
+            study_dir,
+            export_cursor::END_FILE,
+            self.parent.uid,
+        )
+        .is_ok();
+        let held = !records.is_empty() || evicted != 0 || worker_refusal_observed;
+        for (name, bytes) in files.into_iter().filter(|_| held && !sealed) {
             let max = controller_provenance::MAX_BYTES;
-            match super::super::report_store::write_new_bounded(study_dir, name, &bytes, max) {
-                Ok(()) => {}
-                Err(error)
-                    if error
-                        .downcast_ref::<std::io::Error>()
-                        .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) => {}
-                Err(error) => return Err(error),
-            }
+            super::super::report_store::write_sealed(
+                study_dir,
+                name,
+                self.parent.uid,
+                &bytes,
+                max,
+            )?;
         }
         self.archive_unsealed(study_dir, &processes)?;
         Ok(())
@@ -191,16 +196,13 @@ impl DriverStudyAttempts {
             "worker_unavailable": worker.as_ref().err(),
         }))?;
         let max = super::super::controller_provenance::MAX_BYTES;
-        match super::super::report_store::write_new_bounded(study_dir, UNSEALED_FILE, &note, max) {
-            Err(error)
-                if !error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) =>
-            {
-                Err(error)
-            }
-            _ => Ok(()),
-        }
+        super::super::report_store::write_sealed(
+            study_dir,
+            UNSEALED_FILE,
+            self.parent.uid,
+            &note,
+            max,
+        )
     }
 
     /// The planner's own observation that justifies an abstention: for every completed attempt, how often the planner

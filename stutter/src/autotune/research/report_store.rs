@@ -55,6 +55,31 @@ pub(crate) fn write_new_bounded(
     publish(dir, name, bytes, max, false)
 }
 
+/// Publish a sealed record, or accept the one already there only when it is byte for byte the same. An earlier
+/// partial or different record is never taken for this one, and is never replaced.
+pub(crate) fn write_sealed(
+    dir: &File,
+    name: &str,
+    uid: u32,
+    bytes: &[u8],
+    max: u64,
+) -> anyhow::Result<()> {
+    let Err(error) = write_new_bounded(dir, name, bytes, max) else {
+        return Ok(());
+    };
+    if !error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists)
+    {
+        return Err(error);
+    }
+    anyhow::ensure!(
+        read_private_bounded(dir, name, uid, max)? == bytes,
+        "the recorded {name} differs"
+    );
+    Ok(())
+}
+
 /// Atomically replace one private recovery record in the caller's pinned directory.
 pub(crate) fn replace_private(dir: &File, name: &str, bytes: &[u8]) -> anyhow::Result<()> {
     publish(dir, name, bytes, MAX_FILE, true)

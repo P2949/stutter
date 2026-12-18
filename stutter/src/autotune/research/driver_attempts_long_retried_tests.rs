@@ -25,3 +25,20 @@ pub(super) fn check(
         alone
     );
 }
+
+/// A retry that would write the same unsealed note is accepted; a different record under that name is refused and
+/// kept as it is.
+pub(super) fn different_unsealed_note_is_refused(
+    runner: &crate::autotune::research::driver_attempts::DriverStudyAttempts,
+    study: &std::path::Path,
+) {
+    let note = study.join(crate::autotune::research::driver_attempts::UNSEALED_FILE);
+    let again = || runner.archive_unsealed(&std::fs::File::open(study).unwrap(), &[]);
+    again().unwrap();
+    let held = std::fs::read(&note).unwrap();
+    let other: &[u8] = br#"{"processes":[]}"#;
+    std::fs::write(&note, other).unwrap();
+    assert!(again().is_err());
+    assert_eq!(std::fs::read(&note).unwrap(), other);
+    std::fs::write(&note, held).unwrap();
+}
