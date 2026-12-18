@@ -206,6 +206,21 @@ fn chain(records: &File, uid: u32) -> anyhow::Result<Vec<(Checkpoint, String)>> 
         chain.push((record, stutter_core::hash::sha256_hex(&bytes)));
     }
     anyhow::ensure!(used == present.len(), "unexpected reboot records");
+    // Every transition but the last was verified in the boot the next record was written in: a record written on a boot
+    // nobody verified would let the latest check vouch for a transition it never saw (P-05).
+    for pair in chain.windows(2) {
+        let (before, digest) = (&pair[0].0, &pair[0].1);
+        let expected = Arrival {
+            schema: SCHEMA,
+            checkpoint_sha256: digest.clone(),
+            boot_id: pair[1].0.boot_id.clone(),
+        };
+        anyhow::ensure!(
+            arrival(records, uid, before.sequence)?.as_ref() == Some(&expected),
+            "the transition after reboot record {} was never verified in the boot that followed it",
+            before.sequence
+        );
+    }
     Ok(chain)
 }
 
@@ -260,6 +275,12 @@ pub fn checkpoint(
             "this boot already has a reboot record"
         );
         unchanged(latest, &files)?;
+        // The previous record must have been verified in this very boot, or a transition would go unrecorded.
+        anyhow::ensure!(
+            arrival(&records, uid, latest.sequence)?
+                .is_some_and(|arrived| arrived.boot_id == observed.boot_id),
+            "the previous reboot record was not verified in this boot"
+        );
     }
     let sequence = u32::try_from(chain.len())? + 1;
     anyhow::ensure!(sequence <= MAX_RECORDS, "too many reboot records");

@@ -125,3 +125,42 @@ fn nothing_is_recorded_while_work_is_outstanding() {
     assert!(!root.path().join(RECORD_DIR).exists());
     checkpoint(&dir, uid(), &boot("a"), "", 10).unwrap();
 }
+
+#[test]
+fn a_record_written_on_a_boot_that_never_verified_the_previous_one_is_refused() {
+    let (_root, dir) = campaign();
+    checkpoint(&dir, uid(), &boot("a"), "", 10).unwrap();
+    // Boot b arrives and a second record is attempted without verifying the first: the a-to-b transition would go unseen.
+    assert!(checkpoint(&dir, uid(), &boot("b"), "", 11).is_err());
+    verify(&dir, uid(), &boot("b")).unwrap();
+    checkpoint(&dir, uid(), &boot("b"), "", 12).unwrap();
+    // Verified in b, but now the machine is on c: a third record needs the second verified in c first.
+    assert!(checkpoint(&dir, uid(), &boot("c"), "", 13).is_err());
+}
+
+#[test]
+fn a_chain_with_an_unverified_or_mismatched_transition_cannot_vouch_for_the_latest_check() {
+    let (root, dir) = campaign();
+    checkpoint(&dir, uid(), &boot("a"), "", 10).unwrap();
+    verify(&dir, uid(), &boot("b")).unwrap();
+    checkpoint(&dir, uid(), &boot("b"), "", 11).unwrap();
+    let records = root.path().join(RECORD_DIR);
+    let arrived = records.join("resume-0001.arrived.json");
+    let good = fs::read(&arrived).unwrap();
+    // The first transition's arrival is gone: the later boots' check must not stand on it.
+    fs::remove_file(&arrived).unwrap();
+    assert!(verify(&dir, uid(), &boot("c")).is_err());
+    // An arrival naming a different boot than the one the next record was written in is the same break.
+    fs::write(
+        &arrived,
+        String::from_utf8(good.clone())
+            .unwrap()
+            .replace("\"b\"", "\"z\""),
+    )
+    .unwrap();
+    private(&arrived, 0o600);
+    assert!(verify(&dir, uid(), &boot("c")).is_err());
+    fs::write(&arrived, good).unwrap();
+    private(&arrived, 0o600);
+    assert_eq!(verify(&dir, uid(), &boot("c")).unwrap().sequence, 2);
+}
