@@ -1,7 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::Context;
-
 use super::{
     daemon::status_from_daemon_state,
     history::status_from_history_events,
@@ -45,12 +43,21 @@ pub fn autotune_status_command(input: AutotuneStatusCommandInput) -> anyhow::Res
 pub fn load_autotune_status(history_path: &Path) -> anyhow::Result<AutotuneStatus> {
     let daemon_state_path = daemon_state_path_for_history_path(history_path);
     if daemon_state_path.exists() {
-        let state = load_daemon_state(&daemon_state_path).with_context(|| {
-            format!(
-                "failed to load daemon state snapshot {}",
-                daemon_state_path.display()
-            )
-        })?;
+        let state = match load_daemon_state(&daemon_state_path) {
+            Ok(state) => state,
+            // A snapshot this build cannot read (another schema, a torn file) is not a status:
+            // say so and show what the history holds.
+            Err(error) => {
+                let events = read_autotune_history_events(history_path)?;
+                let mut status = status_from_history_events(history_path.to_path_buf(), &events);
+                status.last_decision = format!(
+                    "daemon state snapshot {} is unusable ({error:#}); showing the history instead: {}",
+                    daemon_state_path.display(),
+                    status.last_decision
+                );
+                return Ok(status);
+            }
+        };
         let stale = written_before_this_boot(&daemon_state_path);
         let exited = snapshot_writer(&daemon_state_path)
             .is_some_and(|writer| writer.has_exited(Path::new("/proc")));

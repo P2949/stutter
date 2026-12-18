@@ -148,3 +148,36 @@ fn a_snapshot_written_before_this_boot_is_called_stale_whatever_its_writer_says(
 
     fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn a_snapshot_of_another_schema_is_reported_unusable_and_the_history_is_shown_instead() {
+    let dir = temp_dir("schema-mismatch");
+    let history_path = dir.join("history.jsonl");
+    let mut file = fs::File::create(&history_path).unwrap();
+    serde_json::to_writer(&mut file, &kept_event()).unwrap();
+    file.write_all(b"\n").unwrap();
+    let path = dir.join("daemon_state.json");
+    DaemonStateSnapshotWriter::new(&path)
+        .write(&DaemonState::default())
+        .unwrap();
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    value["schema_version"] = serde_json::json!(u32::MAX);
+    fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+
+    let status = load_autotune_status(&history_path).unwrap();
+    assert!(
+        status.last_decision.contains("is unusable"),
+        "{}",
+        status.last_decision
+    );
+    assert!(
+        status.last_decision.contains("schema_version"),
+        "{}",
+        status.last_decision
+    );
+    // What follows is the history's own account, not a guess at the daemon's.
+    assert_eq!(status.phase, "Cooldown");
+    assert_eq!(status.history_path, history_path);
+
+    fs::remove_dir_all(dir).ok();
+}
