@@ -23,6 +23,7 @@ pub mod kernel_matrix;
 pub mod kpi_observation;
 mod live_acceptance;
 pub mod local_ci;
+pub mod local_ci_filters;
 pub mod local_ci_policy;
 pub mod maturity_report;
 pub mod mutation_campaign;

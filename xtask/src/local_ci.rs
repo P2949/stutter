@@ -340,6 +340,14 @@ fn run_stages(root: &Path, stages: &[&Stage], timeout: std::time::Duration) -> a
                 stage.name,
                 command.args.join(" ")
             );
+            let unmatched = crate::local_ci_filters::unmatched_filters(command, &output);
+            ensure!(
+                unmatched.is_empty(),
+                "CI stage {}: `{}` ran no passing test for {:?}",
+                stage.name,
+                command.args.join(" "),
+                unmatched
+            );
         }
     }
     Ok(())
