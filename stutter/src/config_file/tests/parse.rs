@@ -444,6 +444,32 @@ fn a_misspelled_safety_key_in_the_autotune_section_is_rejected_not_ignored() {
 }
 
 #[test]
+fn a_misspelled_key_in_a_sizing_or_helper_section_is_rejected_not_ignored() {
+    for (section, bad, good) in [
+        (
+            "ebpf_sizing",
+            "ringbuf_size_kib = 64",
+            "ringbuf_size_kb = 64",
+        ),
+        ("mangohud", "tail_idle_sleep = 5", "tail_idle_sleep_ms = 5"),
+        ("alerts", "desktop_timeout = 5", "desktop_timeout_ms = 5"),
+        ("community_rules", "enable = true", "enabled = true"),
+    ] {
+        let error = parse_user_config_toml(&format!("[{section}]\n{bad}\n"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(bad.split(' ').next().unwrap()),
+            "{section}: {error}"
+        );
+        assert!(
+            parse_user_config_toml(&format!("[{section}]\n{good}\n")).is_ok(),
+            "{section}"
+        );
+    }
+}
+
+#[test]
 fn test_parse_invalid_toml() {
     let toml = r#"
             summary_ms = "not a number"

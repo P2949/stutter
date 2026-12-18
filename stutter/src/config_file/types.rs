@@ -119,6 +119,7 @@ pub struct AutotuneConfigFile {
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct EbpfSizingConfigFile {
     pub ringbuf_size_kb: Option<u32>,
     pub wakeup_map_factor: Option<u32>,
@@ -135,17 +136,20 @@ pub struct EbpfSizingConfigFile {
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct MangoHudConfigFile {
     pub tail_idle_sleep_ms: Option<u64>,
     pub alignment_poll_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct AlertsConfigFile {
     pub desktop_timeout_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct CommunityRulesConfigFile {
     pub enabled: Option<bool>,
     pub sources: Option<Vec<String>>,
