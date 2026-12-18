@@ -316,3 +316,6 @@ fn an_interrupted_attempt_is_retried_and_the_campaign_still_verifies() {
         assert_eq!(child.problem, None, "{}", child.study);
     }
 }
+
+#[path = "baseline_campaign_tight_tests.rs"]
+mod tight;
