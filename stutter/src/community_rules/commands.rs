@@ -280,17 +280,18 @@ pub(crate) fn rules_import_command(args: input::RulesImportCommandInput) -> anyh
 
     let json = serde_json::to_string_pretty(&imported)
         .with_context(|| "failed to serialize imported community rules")?;
-    fs::write(&out_path, json)
+    crate::atomic_file::replace_file(&out_path, json.as_bytes(), 0o644)
         .with_context(|| format!("failed to write imported rules to {}", out_path.display()))?;
 
     let metadata_json = serde_json::to_string_pretty(&metadata)
         .with_context(|| "failed to serialize imported community rules metadata")?;
-    fs::write(&metadata_path, metadata_json).with_context(|| {
-        format!(
-            "failed to write imported rules metadata to {}",
-            metadata_path.display()
-        )
-    })?;
+    crate::atomic_file::replace_file(&metadata_path, metadata_json.as_bytes(), 0o644)
+        .with_context(|| {
+            format!(
+                "failed to write imported rules metadata to {}",
+                metadata_path.display()
+            )
+        })?;
 
     print!(
         "{}",
@@ -402,13 +403,15 @@ fn rules_enable_command(name: &str) -> anyhow::Result<()> {
             .with_context(|| format!("failed to create rules directory {}", parent.display()))?;
     }
 
-    fs::copy(&source, &active).with_context(|| {
-        format!(
-            "failed to enable community rules by copying {} to {}",
-            source.display(),
-            active.display()
-        )
-    })?;
+    crate::bounded_file::read_bounded_following_links(&source, 16 * 1024 * 1024)
+        .and_then(|bytes| crate::atomic_file::replace_file(&active, &bytes, 0o644))
+        .with_context(|| {
+            format!(
+                "failed to enable community rules by copying {} to {}",
+                source.display(),
+                active.display()
+            )
+        })?;
 
     println!("enabled community rules {}", source.display());
     println!("active rules file: {}", active.display());
