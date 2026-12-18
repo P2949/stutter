@@ -92,3 +92,32 @@ fn command_reads_history_file_and_renders_text() {
 
     fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn a_snapshot_whose_writer_is_gone_is_called_stale_and_a_live_writer_is_not() {
+    let dir = temp_dir("stale-writer");
+    let history_path = dir.join("history.jsonl");
+    fs::write(&history_path, b"").unwrap();
+    let path = dir.join("daemon_state.json");
+    DaemonStateSnapshotWriter::new(&path)
+        .naming_this_process()
+        .write(&DaemonState::default())
+        .unwrap();
+
+    let live = load_autotune_status(&history_path).unwrap();
+    assert!(!live.phase.contains("stale"), "{}", live.phase);
+
+    // The same file, as if another process (the same pid, a different start time) had written it.
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let ticks = value["writer"]["start_ticks"].as_u64().unwrap();
+    value["writer"]["start_ticks"] = serde_json::json!(ticks + 1);
+    fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+    let gone = load_autotune_status(&history_path).unwrap();
+    assert!(
+        gone.phase.ends_with("(stale: its writer has exited)"),
+        "{}",
+        gone.phase
+    );
+
+    fs::remove_dir_all(dir).ok();
+}
