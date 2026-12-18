@@ -360,3 +360,58 @@ fn a_crashed_or_killed_run_with_frames_is_damaged_not_a_measurement() {
     runs[1] = execution(0, "treatment", "ended_by_deadline", 8.0);
     assert!(assemble(&manifest, &runs, true).engineering_pass);
 }
+
+/// A corrupt frozen manifest or slot seal is refused and left alone, and a binary that changes between slots stops the
+/// study before the next slot starts (XT-13).
+#[test]
+fn corrupt_seals_are_never_overwritten_or_rerun_and_a_changed_binary_stops_the_study() {
+    use super::run::run_guarded;
+    let dir = scratch("seals");
+    let stutter = fake_stutter(&dir);
+    let hash = sha256_hex(&fs::read(&stutter).unwrap());
+    let manifest = tiny_manifest(
+        hash,
+        "taskset:0",
+        vec!["sh".into(), "-c".into(), WORKLOAD.into()],
+    );
+    let manifest_path = manifest_file(&dir, &manifest);
+
+    // An unreadable-as-manifest frozen file is refused, not replaced.
+    let out = dir.join("garbled");
+    fs::create_dir_all(&out).unwrap();
+    fs::write(out.join("manifest.json"), b"{ torn").unwrap();
+    assert!(run(&manifest_path, &out, &stutter, false).is_err());
+    assert_eq!(fs::read(out.join("manifest.json")).unwrap(), b"{ torn");
+    assert!(!out.join("slot-000.json").exists(), "nothing was started");
+
+    // A torn slot seal is an error; the slot is not run again and no later slot starts.
+    let out = dir.join("torn");
+    run(&manifest_path, &out, &stutter, false).unwrap();
+    let seal = out.join("slot-003.json");
+    fs::write(&seal, b"{ torn").unwrap();
+    let later = out.join("slot-004.json");
+    fs::remove_file(&later).unwrap();
+    assert!(run(&manifest_path, &out, &stutter, false).is_err());
+    assert_eq!(fs::read(&seal).unwrap(), b"{ torn");
+    assert!(!later.exists(), "a later slot started after a corrupt one");
+
+    // A binary changed between slots stops the study at that slot.
+    let out = dir.join("swapped");
+    let calls = std::cell::Cell::new(0);
+    let result = run_guarded(&manifest_path, &out, &stutter, false, &|| {
+        calls.set(calls.get() + 1);
+        if calls.get() == 3 {
+            let mut bytes = fs::read(&stutter).unwrap();
+            bytes.extend_from_slice(b"\n# changed\n");
+            fs::write(&stutter, bytes).unwrap();
+        }
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert!(out.join("slot-001.json").exists());
+    assert!(
+        !out.join("slot-002.json").exists(),
+        "a slot ran on a changed binary"
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
