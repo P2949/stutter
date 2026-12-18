@@ -152,6 +152,11 @@ pub fn encode_rows(manifest: &str, rows: Vec<Row>) -> anyhow::Result<Vec<(String
             files.push((file, bytes));
         }
     }
+    // What is written must be readable: the total a reader will accept is the bound on what is written (A48-07).
+    anyhow::ensure!(
+        chunks.iter().map(|chunk| chunk.bytes).sum::<u64>() <= MAX_ARCHIVE_BYTES,
+        "the archive would exceed the total bound a reader accepts"
+    );
     let index = serde_json::to_vec(&Manifest { schema: 2, chunks })?;
     anyhow::ensure!(index.len() as u64 <= MANIFEST_MAX, "manifest too large");
     files.push((manifest.to_owned(), index));

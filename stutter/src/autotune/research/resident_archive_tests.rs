@@ -402,3 +402,19 @@ fn an_indexed_row_is_the_one_row_of_its_attempt_and_is_still_checked_against_the
     std::fs::write(chunk, b"{}").unwrap();
     assert_eq!(index.row(&file, uid, 0, 10, 9), None);
 }
+
+/// Whatever the writer admits, a reader accepts: the total the manifest validation allows is also the write bound.
+#[test]
+fn an_archive_whose_declared_total_no_reader_would_accept_is_refused_at_write() {
+    let written = |count: usize| {
+        (0..count)
+            .map(|_| Row::Written {
+                bytes: MAX_CHUNK_BYTES,
+                sha256: "0".repeat(64),
+            })
+            .collect::<Vec<_>>()
+    };
+    let at_bound = usize::try_from(MAX_ARCHIVE_BYTES / MAX_CHUNK_BYTES).unwrap();
+    assert!(encode_rows("m.json", written(at_bound)).is_ok());
+    assert!(encode_rows("m.json", written(at_bound + 1)).is_err());
+}
