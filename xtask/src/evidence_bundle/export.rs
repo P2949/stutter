@@ -264,7 +264,7 @@ fn readme(receipt: &Value) -> String {
 }
 
 /// Rename `from` to `to` only if `to` does not exist (`renameat2` with `RENAME_NOREPLACE`).
-pub(super) fn publish_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn publish_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
     let cstr = |path: &Path| {
         CString::new(path.as_os_str().as_bytes())

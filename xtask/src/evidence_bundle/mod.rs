@@ -14,7 +14,7 @@ use std::{
 use anyhow::{Context, bail, ensure};
 use serde_json::{Value, json};
 
-mod export;
+pub(crate) mod export;
 mod index_entry;
 pub(crate) mod privacy;
 pub(crate) mod sha256;

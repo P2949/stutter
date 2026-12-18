@@ -553,8 +553,8 @@ pub(crate) fn sanitize_directory(
         .mode(0o700)
         .create(&staging)
         .with_context(|| format!("cannot create {}", staging.display()))?;
-    let published =
-        write_sanitized(&input, &staging, sanitizer).and_then(|()| publish(&staging, &output));
+    let published = write_sanitized(&input, &staging, sanitizer)
+        .and_then(|()| publish(&staging, &output, force));
     if published.is_err() {
         // The failure being returned matters more than a leftover private directory.
         let _ = fs::remove_dir_all(&staging);
@@ -571,9 +571,11 @@ fn sibling(output: &Path, what: &str) -> anyhow::Result<PathBuf> {
     )))
 }
 
-fn publish(staging: &Path, output: &Path) -> anyhow::Result<()> {
-    if !output.exists() {
-        return Ok(fs::rename(staging, output)?);
+fn publish(staging: &Path, output: &Path, force: bool) -> anyhow::Result<()> {
+    // No-replace first: a destination that appears while staging is never overwritten without --force.
+    match crate::evidence_bundle::export::publish_no_replace(staging, output) {
+        Err(error) if force && error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        other => return Ok(other?),
     }
     let previous = sibling(output, "previous")?;
     fs::rename(output, &previous)?;

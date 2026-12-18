@@ -216,3 +216,32 @@ fn a_failed_replacement_keeps_the_previous_fixture_and_only_regular_inputs_are_r
     assert_eq!(left, ["in", "out"]);
     let _ = fs::remove_dir_all(&root);
 }
+
+/// A destination that appears while the export was staged is not replaced unless replacement was asked for.
+#[test]
+fn a_destination_that_appears_during_staging_survives_an_ordinary_publish() {
+    let root = scratch("publish-race");
+    let staging = root.join("staging");
+    let output = root.join("out");
+    fs::create_dir(&staging).unwrap();
+    fs::write(staging.join("new"), "new").unwrap();
+    fs::create_dir(&output).unwrap();
+    fs::write(output.join("theirs"), "theirs").unwrap();
+    assert!(publish(&staging, &output, false).is_err());
+    assert_eq!(fs::read_to_string(output.join("theirs")).unwrap(), "theirs");
+    assert!(
+        staging.join("new").exists(),
+        "the staged export is kept for the caller to remove"
+    );
+    // An explicit replacement still works and removes the old directory.
+    publish(&staging, &output, true).unwrap();
+    assert_eq!(fs::read_to_string(output.join("new")).unwrap(), "new");
+    assert!(!output.join("theirs").exists());
+    // A free destination takes the staged directory.
+    let second = root.join("second");
+    fs::create_dir(&second).unwrap();
+    let free = root.join("free");
+    publish(&second, &free, false).unwrap();
+    assert!(free.is_dir());
+    let _ = fs::remove_dir_all(&root);
+}
