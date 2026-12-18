@@ -170,13 +170,28 @@ pub(crate) fn write_record(dir: &Path, record: &LaunchRecord) -> anyhow::Result<
     Ok(())
 }
 
+/// The capture directory or its record is not confined to this user: a typed failure so a caller never classifies by text.
+#[derive(Debug)]
+pub struct UnsafeCapture(String);
+
+impl std::fmt::Display for UnsafeCapture {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UnsafeCapture {}
+
 /// Reads and validates the launch record of a capture directory.
 pub fn read_launch_record(dir: &Path, uid: u32) -> anyhow::Result<LaunchRecord> {
-    let confined = ConfinedDir::open(dir, uid)
-        .map_err(|error| anyhow::anyhow!("capture directory is unsafe: {error:?}"))?;
-    let (mut file, _) = confined
-        .open_file("launch.json")
-        .map_err(|error| anyhow::anyhow!("launch record is unsafe: {error:?}"))?;
+    let confined = ConfinedDir::open(dir, uid).map_err(|error| {
+        anyhow::Error::new(UnsafeCapture(format!(
+            "capture directory is unsafe: {error:?}"
+        )))
+    })?;
+    let (mut file, _) = confined.open_file("launch.json").map_err(|error| {
+        anyhow::Error::new(UnsafeCapture(format!("launch record is unsafe: {error:?}")))
+    })?;
     let mut text = String::new();
     std::io::Read::read_to_string(&mut file, &mut text)?;
     Ok(serde_json::from_str(&text)?)

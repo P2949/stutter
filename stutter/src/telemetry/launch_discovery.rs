@@ -53,7 +53,10 @@ pub fn verify_launch(
     proc_root: &Path,
 ) -> Result<DiscoveredLaunch, LaunchRejection> {
     let record = read_launch_record(dir, uid).map_err(|error| {
-        if error.to_string().contains("unsafe") {
+        if error
+            .downcast_ref::<crate::game_run::UnsafeCapture>()
+            .is_some()
+        {
             LaunchRejection::UnsafeDirectory
         } else {
             LaunchRejection::BadRecord

@@ -489,3 +489,28 @@ fn many_older_captures_cannot_hide_the_newest_launch() {
     );
     fs::remove_dir_all(&base).unwrap();
 }
+
+/// The kind of rejection follows the typed failure, never the words of an error message (K-06).
+#[test]
+fn an_unsafe_directory_and_a_record_that_merely_says_unsafe_are_told_apart_by_type() {
+    use super::launch_discovery::{LaunchRejection, verify_launch};
+    let root = scratch("typed-rejection");
+    let proc_root = root.join("proc");
+    fs::create_dir_all(&proc_root).unwrap();
+    // A capture directory others can enter is unsafe.
+    let open = capture(&root, "open", &record(10, 5, uid()));
+    fs::set_permissions(&open, fs::Permissions::from_mode(0o777)).unwrap();
+    assert_eq!(
+        verify_launch(&open, uid(), "boot", &proc_root).unwrap_err(),
+        LaunchRejection::UnsafeDirectory
+    );
+    // A private directory whose record text contains the word "unsafe" is only a bad record.
+    let bad = root.join("bad");
+    fs::create_dir_all(&bad).unwrap();
+    fs::set_permissions(&bad, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(bad.join("launch.json"), "this record is unsafe, not JSON").unwrap();
+    assert_eq!(
+        verify_launch(&bad, uid(), "boot", &proc_root).unwrap_err(),
+        LaunchRejection::BadRecord
+    );
+}
