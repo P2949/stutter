@@ -447,3 +447,41 @@ fn a_duplicated_worker_or_a_cgroup_with_no_device_is_not_an_owned_load() {
         Ok(Err("PressureNotOwnedByCampaign"))
     );
 }
+
+#[test]
+fn a_same_named_cgroup_elsewhere_or_a_lookalike_parent_is_not_the_owned_load() {
+    // Q-07: ownership is the exact directory under the campaign's own cgroup, never a name that merely looks right.
+    let attests = |edit: &dyn Fn(&mut PressureControlEvidence)| {
+        let mut bad = good();
+        edit(&mut bad);
+        reconstruct(&bad).map(|receipt| attested(&receipt, &"aa".repeat(32), NOW))
+    };
+    let own = good().load.processes[0].cgroup.clone();
+    let (parent, name) = own.rsplit_once('/').unwrap();
+    // The owned-load name, but under an unrelated directory.
+    let elsewhere = format!("/unrelated{parent}/{name}");
+    assert_eq!(
+        attests(&|e| e
+            .load
+            .processes
+            .iter_mut()
+            .for_each(|w| w.cgroup = elsewhere.clone())),
+        Ok(Err("PressureNotOwnedByCampaign"))
+    );
+    // The right parent but a name that is not an owned-load name.
+    let renamed = format!("{parent}/not-a-load");
+    assert_eq!(
+        attests(&|e| e
+            .load
+            .processes
+            .iter_mut()
+            .for_each(|w| w.cgroup = renamed.clone())),
+        Ok(Err("PressureNotOwnedByCampaign"))
+    );
+    // A parent that only starts like the campaign's own is a different directory.
+    assert_eq!(
+        attests(&|e| e.load.parent_cgroup =
+            format!("{}-sibling", e.load.parent_cgroup.trim_end_matches('/'))),
+        Ok(Err("PressureNotOwnedByCampaign"))
+    );
+}
