@@ -1,7 +1,7 @@
 //! "No authorized build was eligible" and "pressure control not needed" leave no study directory, so
 //! each is decided again from the campaign's own sealed runs and recorded results.
 
-use std::{collections::BTreeMap, fs::File};
+use std::{collections::BTreeMap, fs::File, os::fd::AsFd};
 
 use super::{
     ResearchIntentV1,
@@ -22,12 +22,7 @@ pub(super) fn unsupported_exclusions(
     let dispositions = super::child_ledger::read_dispositions(campaign, uid, parent)?;
     let mut owed = owed_controls(&dispositions);
     // How many builds a pilot really had to run is rebuilt from its screen's own sealed runs, not taken from the record.
-    let survivors = |pilot: &ChildStudy| {
-        let screen = super::arm_selection::screen_of(parent, pilot).ok()?;
-        let file = campaign.try_clone().ok()?;
-        let fps = super::arm_selection::screen_fps(&file, uid, &screen).ok()?;
-        u32::try_from(super::arm_selection::viable_sources(parent, &fps).len()).ok()
-    };
+    let survivors = |pilot: &ChildStudy| sealed_survivors(campaign, uid, parent, pilot);
     owed.extend(affordable_deferrals(
         &super::child_study::plan(parent)?,
         &dispositions,
@@ -117,7 +112,7 @@ fn affordable_deferrals(
     attempts: &BTreeMap<String, u32>,
     max_attempts: u32,
     tools: u32,
-    survivors: &dyn Fn(&ChildStudy) -> Option<u32>,
+    survivors: &dyn Fn(&ChildStudy) -> anyhow::Result<Option<u32>>,
 ) -> Vec<String> {
     let mut left = max_attempts;
     let mut affordable = Vec::new();
@@ -128,8 +123,24 @@ fn affordable_deferrals(
         {
             // A pilot runs every arm that survived screening. With a sealed screen that number is known; without one
             // only the largest schedule, over every tool, can be shown to have fitted.
+            // A sealed screen that cannot be read or judged leaves the deferral unverifiable, not fitted to the largest
+            // schedule: it is reported, never quietly passed.
+            let known_survivors = if study.stage == Stage::Pilot {
+                match survivors(planned) {
+                    Ok(known) => known.filter(|arms| *arms >= 2),
+                    Err(_) => {
+                        affordable.push(study.study_sha256[..16].to_owned());
+                        left = left.saturating_sub(
+                            attempts.get(&study.study_sha256).copied().unwrap_or(0),
+                        );
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
             let need = match study.stage {
-                Stage::Pilot => match survivors(planned).filter(|arms| *arms >= 2) {
+                Stage::Pilot => match known_survivors {
                     Some(arms) => super::pilot_rule::pilot_attempts(arms),
                     None => (1..=tools)
                         .map(super::pilot_rule::pilot_attempts)
@@ -146,6 +157,36 @@ fn affordable_deferrals(
         left = left.saturating_sub(attempts.get(&study.study_sha256).copied().unwrap_or(0));
     }
     affordable
+}
+
+/// How many builds survived a pilot's screen, from the screen's own sealed runs. `Ok(None)`: the screen never ran (it has
+/// no directory), so only the full schedule can be shown to have fitted. `Err`: the screen is there but cannot be read or
+/// judged, which is not the same as absent (A48-07).
+fn sealed_survivors(
+    campaign: &File,
+    uid: u32,
+    parent: &ResearchIntentV1,
+    pilot: &ChildStudy,
+) -> anyhow::Result<Option<u32>> {
+    let screen = super::arm_selection::screen_of(parent, pilot)?;
+    let present = match crate::syscall::openat_dir_nofollow(campaign.as_fd(), "studies") {
+        Ok(studies) => {
+            match crate::syscall::openat_dir_nofollow(studies.as_fd(), &screen.study_sha256[..16]) {
+                Ok(_) => true,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error.into()),
+    };
+    if !present {
+        return Ok(None);
+    }
+    let fps = super::arm_selection::screen_fps(campaign, uid, &screen)?;
+    Ok(Some(u32::try_from(
+        super::arm_selection::viable_sources(parent, &fps).len(),
+    )?))
 }
 
 #[cfg(test)]
@@ -211,9 +252,9 @@ mod tests {
             row("b", StudyResult::DeferredBudget, "DeferredBudget"),
         ];
         let spent = BTreeMap::from([("a".repeat(64), 8)]);
-        assert!(affordable_deferrals(&plan, &studies, &spent, 15, 3, &|_| None).is_empty());
+        assert!(affordable_deferrals(&plan, &studies, &spent, 15, 3, &|_| Ok(None)).is_empty());
         assert_eq!(
-            affordable_deferrals(&plan, &studies, &spent, 16, 3, &|_| None),
+            affordable_deferrals(&plan, &studies, &spent, 16, 3, &|_| Ok(None)),
             vec!["b".repeat(16)]
         );
     }
@@ -237,13 +278,40 @@ mod tests {
         }];
         let two = super::super::pilot_rule::pilot_attempts(2);
         let judged = |left, arms: Option<u32>| {
-            !affordable_deferrals(&plan, &studies, &BTreeMap::new(), left, 6, &|_| arms).is_empty()
+            !affordable_deferrals(&plan, &studies, &BTreeMap::new(), left, 6, &|_| Ok(arms))
+                .is_empty()
         };
         // Two builds survived and their schedule fitted: the deferral was not for budget.
         assert!(judged(two, Some(2)));
         assert!(!judged(two - 1, Some(2)));
         // Without a screen nothing smaller than the full schedule can be shown to have fitted.
         assert!(!judged(two, None));
+    }
+
+    #[test]
+    fn a_pilot_whose_sealed_screen_cannot_be_judged_is_reported_not_fitted_to_the_full_schedule() {
+        let digest = "c".repeat(64);
+        let plan = [ChildStudy {
+            study_sha256: digest.clone(),
+            profile: Profile::Cpu,
+            stage: Stage::Pilot,
+            min_attempts: super::super::pilot_rule::pilot_attempts(6),
+            depends_on: Vec::new(),
+        }];
+        let studies = [Disposition {
+            study_sha256: digest,
+            profile: Profile::Cpu,
+            stage: Stage::Pilot,
+            result: Some(StudyResult::DeferredBudget),
+            reason: "DeferredBudget".into(),
+        }];
+        // Even with far too few attempts for the full schedule, an unreadable screen is reported.
+        let unreadable = |_: &ChildStudy| Err(anyhow::anyhow!("sealed screen is torn"));
+        let reported = affordable_deferrals(&plan, &studies, &BTreeMap::new(), 0, 6, &unreadable);
+        assert_eq!(reported.len(), 1);
+        // An absent screen with too few attempts is a justified deferral and is not reported.
+        let absent = |_: &ChildStudy| Ok(None);
+        assert!(affordable_deferrals(&plan, &studies, &BTreeMap::new(), 0, 6, &absent).is_empty());
     }
 
     #[test]
