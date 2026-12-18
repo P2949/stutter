@@ -450,21 +450,12 @@ mod tests {
 
     #[test]
     fn a_decision_with_no_recorded_deadline_has_none_and_a_recorded_one_is_exact() {
-        let mut event = measuring_event();
-        event.score_before = None;
-        event.reason = "candidate measurement window not complete".to_owned();
-        assert_eq!(decision_in_seconds_from_event(&event, 5_000_000_000), None);
-
-        // Elapsed and required time in the reason give the remainder, rounded up.
+        let (mut event, now) = (measuring_event(), 5_000_000_000);
+        (event.score_before, event.reason) = (None, "not complete".to_owned());
+        assert_eq!(decision_in_seconds_from_event(&event, now), None);
         event.reason = "elapsed_ms=18001 required_ms=30000".to_owned();
-        assert_eq!(
-            decision_in_seconds_from_event(&event, 5_000_000_000),
-            Some(12)
-        );
-
-        // A deadline already passed is zero seconds, never a negative or invented wait.
-        let mut scored = measuring_event();
-        scored.reason = String::new();
+        assert_eq!(decision_in_seconds_from_event(&event, now), Some(12));
+        let scored = measuring_event();
         assert_eq!(
             decision_in_seconds_from_event(&scored, 200_000_000_000),
             Some(0)
