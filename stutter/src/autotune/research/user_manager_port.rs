@@ -47,6 +47,11 @@ pub trait ManagerBus {
         signature: &str,
         body: &[u8],
     ) -> Result<Vec<Value>, BusFault>;
+    /// Authenticate now if the held connection is stale, without sending anything, so a slow authentication happens
+    /// before a caller's last time-sensitive check and not between that check and the send.
+    fn ensure_fresh(&mut self) -> Result<(), BusFault> {
+        Ok(())
+    }
 }
 
 impl ManagerBus for VerifiedUserManager {
@@ -95,6 +100,11 @@ fn valid_unit_name(name: &str) -> bool {
 }
 
 impl<B: ManagerBus> UserManagerPort for DbusUserManagerPort<B> {
+    fn prepare_send(&mut self) -> Result<(), SendError> {
+        // Only an authentication can fail here and nothing has been written to the manager.
+        self.bus.ensure_fresh().map_err(|_| SendError::Rejected)
+    }
+
     fn send_start(&mut self, request: &UserLaunchRequest) -> Result<(), SendError> {
         match self.bus.call(
             MANAGER_PATH,
@@ -234,14 +244,7 @@ where
     M: ManagerBus + Freshness,
     F: FnMut() -> anyhow::Result<M>,
 {
-    fn call(
-        &mut self,
-        path: &str,
-        interface: &str,
-        member: &str,
-        signature: &str,
-        body: &[u8],
-    ) -> Result<Vec<Value>, BusFault> {
+    fn ensure_fresh(&mut self) -> Result<(), BusFault> {
         if !self.current.as_ref().is_some_and(Freshness::is_fresh) {
             // Drop the stale manager before authenticating a new one; never reuse it.
             self.current = None;
@@ -250,6 +253,18 @@ where
                 BusFault::NotSent
             })?);
         }
+        Ok(())
+    }
+
+    fn call(
+        &mut self,
+        path: &str,
+        interface: &str,
+        member: &str,
+        signature: &str,
+        body: &[u8],
+    ) -> Result<Vec<Value>, BusFault> {
+        self.ensure_fresh()?;
         let manager = self.current.as_mut().ok_or(BusFault::NotSent)?;
         manager.call(path, interface, member, signature, body)
     }
@@ -423,7 +438,7 @@ mod tests {
             absent(),
             absent(),
         ]));
-        let outcome = run(&mut port, &request(), &mut |_| Ok(())).unwrap();
+        let outcome = run(&mut port, &request(), &mut |_| Ok(()), &mut || Ok(())).unwrap();
         assert!(matches!(outcome, LaunchOutcome::Ambiguous(_)));
         // Exactly one start call was ever made.
         assert_eq!(
@@ -445,7 +460,7 @@ mod tests {
             unit_path(),
             active_state("active"),
         ]));
-        let outcome = run(&mut port, &request(), &mut |_| Ok(())).unwrap();
+        let outcome = run(&mut port, &request(), &mut |_| Ok(()), &mut || Ok(())).unwrap();
         assert_eq!(outcome, LaunchOutcome::Running);
     }
 

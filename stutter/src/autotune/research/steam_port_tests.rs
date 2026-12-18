@@ -374,13 +374,34 @@ mod transient {
         user_launcher::UserLaunchRequest,
     };
 
+    thread_local! {
+        static EXPIRED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// A wall clock inside the test intent's window until the test says the window closed.
+    fn test_clock() -> std::time::SystemTime {
+        let intent = super::super::super::tests::intent();
+        let at = if EXPIRED.get() {
+            intent.deadline_unix_seconds
+        } else {
+            intent.issued_unix_seconds + 1
+        };
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs(at)
+    }
+
     struct Manager {
         send: Option<Result<(), SendError>>,
         states: Vec<UnitState>,
         sends: Arc<AtomicU32>,
+        /// What the slow authentication step does to the world before the last check.
+        on_prepare: fn(),
     }
 
     impl UserManagerPort for Manager {
+        fn prepare_send(&mut self) -> Result<(), SendError> {
+            (self.on_prepare)();
+            Ok(())
+        }
         fn send_start(&mut self, _: &UserLaunchRequest) -> Result<(), SendError> {
             self.sends.fetch_add(1, Ordering::SeqCst);
             self.send.take().unwrap_or(Err(SendError::AckLost))
@@ -415,6 +436,7 @@ mod transient {
                 send: Some(send),
                 states,
                 sends: sends.clone(),
+                on_prepare: || {},
             }),
             prepare: Box::new(move |_, _| {
                 anyhow::ensure!(prepare_ok, "cannot prepare the request");
@@ -424,7 +446,7 @@ mod transient {
                 })
             }),
         };
-        let port = ProductionSteamPort::new(
+        let mut port = ProductionSteamPort::new(
             "/s".into(),
             "/study".into(),
             "/a".into(),
@@ -433,7 +455,10 @@ mod transient {
             vec![],
             Probe,
         )
-        .with_transient_launcher(launcher);
+        .with_transient_launcher(launcher)
+        .with_wall_clock(test_clock);
+        EXPIRED.set(false);
+        port.idle_at = Some(Instant::now());
         let tmp = tempfile::tempdir().unwrap();
         std::fs::set_permissions(
             tmp.path(),
@@ -483,6 +508,65 @@ mod transient {
         assert!(error.downcast_ref::<LaunchUnresolved>().is_some());
         assert_eq!(sends.load(Ordering::SeqCst), 1);
         assert!(port.unsettled && port.dispatch.is_some());
+    }
+
+    /// The composed production chain (request preparation, both durable launch writes, the manager authentication and the
+    /// last check) refuses when the world changed during the slow steps, and then nothing was sent (A48-04).
+    fn refused_at_the_last_check(setup: impl FnOnce(&mut ProductionSteamPort<Probe>) -> fn()) {
+        let (mut port, dir, slot, context, sends, _tmp) = fixture(Ok(()), vec![], true);
+        let on_prepare = setup(&mut port);
+        let launcher = port.transient.as_mut().unwrap();
+        launcher.manager = Box::new(Manager {
+            send: Some(Ok(())),
+            states: vec![UnitState::Active],
+            sends: sends.clone(),
+            on_prepare,
+        });
+        let dir_for_record = dir.try_clone().unwrap();
+        let error = port.start_unit(dir, &slot, &context).unwrap_err();
+        assert!(
+            error.downcast_ref::<LaunchUnresolved>().is_none(),
+            "{error:#}"
+        );
+        assert_eq!(
+            sends.load(Ordering::SeqCst),
+            0,
+            "no start request may leave"
+        );
+        assert!(!port.unsettled && port.dispatch.is_none());
+        let record = crate::autotune::research::launch_record::read_launch_record(
+            &dir_for_record,
+            crate::syscall::geteuid(),
+        )
+        .unwrap();
+        // The durable phases happened and the refusal is recorded as a provable non-start, not left open.
+        assert!(record.prepared && record.sent);
+        assert_eq!(
+            record.outcome,
+            Some(crate::autotune::research::launch_record::RecordedOutcome::NeverStarted)
+        );
+    }
+
+    #[test]
+    fn an_idle_reading_that_ages_out_during_the_slow_steps_sends_nothing() {
+        refused_at_the_last_check(|port| {
+            // 2.9 s old when the earlier checks passed; the authentication then takes 200 ms.
+            port.idle_at = Instant::now().checked_sub(Duration::from_millis(2_900));
+            || std::thread::sleep(Duration::from_millis(200))
+        });
+    }
+
+    #[test]
+    fn an_authorization_that_expires_during_the_slow_steps_sends_nothing() {
+        refused_at_the_last_check(|_| || EXPIRED.set(true));
+    }
+
+    #[test]
+    fn a_reading_and_window_that_hold_at_the_last_check_do_send() {
+        let (mut port, dir, slot, context, sends, _tmp) =
+            fixture(Ok(()), vec![UnitState::Active], true);
+        port.start_unit(dir, &slot, &context).unwrap();
+        assert_eq!(sends.load(Ordering::SeqCst), 1);
     }
 
     #[test]

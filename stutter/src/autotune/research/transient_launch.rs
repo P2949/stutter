@@ -47,15 +47,20 @@ pub enum LaunchDecision {
 /// `attempt_dir` is the attempt's private directory. A failed durable write before sending
 /// aborts without sending; a failed outcome write leaves the already-durable `Sent` record,
 /// which recovery reads as an unsettled launch.
+/// `gate` is the last time-sensitive check before the request is sent (see `launch_txn::run`).
 pub fn start_attempt(
     port: &mut dyn UserManagerPort,
     attempt_dir: &File,
     request: &UserLaunchRequest,
+    gate: &mut dyn FnMut() -> anyhow::Result<()>,
 ) -> anyhow::Result<LaunchDecision> {
     let unit = request.unit_name.clone();
-    let outcome = run(port, request, &mut |phase| {
-        record_phase(attempt_dir, phase, &unit)
-    })?;
+    let outcome = run(
+        port,
+        request,
+        &mut |phase| record_phase(attempt_dir, phase, &unit),
+        gate,
+    )?;
     // The request was already sent: if the outcome cannot be made durable, the effect stays
     // unresolved rather than becoming a plain error a caller could read as a refusal.
     // Tie later observations to this exact invocation, so a same-named replacement unit can never
@@ -87,8 +92,9 @@ pub fn launch_through_manager(
     port: &mut dyn UserManagerPort,
     attempt_dir: &File,
     request: &UserLaunchRequest,
+    gate: &mut dyn FnMut() -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
-    match start_attempt(port, attempt_dir, request)? {
+    match start_attempt(port, attempt_dir, request, gate)? {
         LaunchDecision::Proceed => Ok(()),
         LaunchDecision::Refused => anyhow::bail!("the user manager refused the launch request"),
         // The launcher already ended, but Steam hands off to the game: its tree is unsettled.
@@ -162,7 +168,7 @@ mod tests {
             sent_when: seen.clone(),
             dir: dir.try_clone().unwrap(),
         };
-        let decision = start_attempt(&mut port, &dir, &request()).unwrap();
+        let decision = start_attempt(&mut port, &dir, &request(), &mut || Ok(())).unwrap();
         // Keep the tempdir alive until the caller is done with the directory handle.
         std::mem::forget(tmp);
         let sent_when = *seen.borrow();
@@ -244,7 +250,7 @@ mod tests {
             sent_when: Rc::new(RefCell::new(None)),
             dir: dir.try_clone().unwrap(),
         };
-        let decision = start_attempt(&mut port, &dir, &request()).unwrap();
+        let decision = start_attempt(&mut port, &dir, &request(), &mut || Ok(())).unwrap();
         assert!(matches!(decision, LaunchDecision::NeedsRecovery(_)));
     }
 
@@ -262,7 +268,7 @@ mod tests {
             sent_when: Rc::new(RefCell::new(None)),
             dir: dir.try_clone().unwrap(),
         };
-        launch_through_manager(&mut port, &dir, &request())
+        launch_through_manager(&mut port, &dir, &request(), &mut || Ok(()))
     }
 
     #[test]

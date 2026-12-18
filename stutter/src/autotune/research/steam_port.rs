@@ -17,6 +17,7 @@ use super::{
     AttemptSlot, SteamClientIdentity, SteamProcessIdentity,
     dispatch_context::{DispatchContextV1, inspect_dispatcher_start},
     driver::LaunchUnresolved,
+    driver_failure::{FailureClass as Class, LaunchFailure},
     gpu_health::{GpuGuard, GpuResetProbe},
     launch_ticket::SteamVerb,
     launch_txn::UserManagerPort,
@@ -55,6 +56,9 @@ const APP_ID: &str = "1091500";
 const MAX_PROC_ENTRIES: usize = 65_536;
 const MAX_COMM_READ: usize = 130;
 const MAX_USER_COMM: usize = 15;
+
+/// The oldest desktop-idle reading that still admits a launch.
+const IDLE_FRESHNESS: Duration = Duration::from_secs(3);
 
 fn launch_window_open(intent: &super::ResearchIntentV1, now: std::time::SystemTime) -> bool {
     now.duration_since(std::time::UNIX_EPOCH)
@@ -185,6 +189,8 @@ pub struct ProductionSteamPort<R: ResultProbe> {
     settle_window: Duration,
     /// When the settlement window of the stop in progress closes (set by its first `stop_step`).
     stop_deadline: Option<Instant>,
+    /// The wall clock the authorization window is judged against. Only a test build ever replaces it.
+    wall_clock: fn() -> std::time::SystemTime,
 }
 
 impl<R: ResultProbe> ProductionSteamPort<R> {
@@ -201,6 +207,7 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             idle_at: None,
             input_idle_at: None,
             proc_root: PathBuf::from("/proc"),
+            wall_clock: std::time::SystemTime::now,
             study_compat_data,
             study_root,
             steamapps,
@@ -228,6 +235,13 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
     /// Name the campaign directory that child studies' dispatch directories live below.
     pub fn with_campaign_dir(mut self, name: String) -> Self {
         self.campaign_dir = Some(name);
+        self
+    }
+
+    /// Test builds judge the authorization window against a fixed clock.
+    #[cfg(test)]
+    pub(super) fn with_wall_clock(mut self, clock: fn() -> std::time::SystemTime) -> Self {
+        self.wall_clock = clock;
         self
     }
 
@@ -332,7 +346,25 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             .ok_or_else(|| anyhow::anyhow!("no transient launcher configured"))?;
         self.unsettled = true;
         self.dispatch = Some((dispatch.try_clone()?, context.clone()));
-        let result = launch_through_manager(&mut *launcher.manager, &dispatch, &request);
+        // The durable launch records and the manager authentication are slower than the checks made before them, so the
+        // idle age and the authorization window are judged once more inside the transaction, with nothing slow between
+        // that reading and the send (A48-04).
+        let (idle_at, intent, clock) = (self.idle_at, context.intent.clone(), self.wall_clock);
+        let mut last_check = move || {
+            LaunchFailure::require(
+                idle_at.is_some_and(|at| at.elapsed() <= IDLE_FRESHNESS),
+                Class::Environment,
+                "DesktopIdleExpired",
+            )?;
+            LaunchFailure::require(
+                launch_window_open(&intent, clock()),
+                Class::Resource,
+                "AuthorizationExpiredBeforeLaunch",
+            )?;
+            Ok(())
+        };
+        let result =
+            launch_through_manager(&mut *launcher.manager, &dispatch, &request, &mut last_check);
         if matches!(&result, Err(error) if error.downcast_ref::<LaunchUnresolved>().is_none()) {
             self.unsettled = false;
             self.dispatch = None;
@@ -342,7 +374,7 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
 
     fn idle_is_fresh(&self) -> bool {
         self.idle_at
-            .is_some_and(|at| at.elapsed() <= Duration::from_secs(3))
+            .is_some_and(|at| at.elapsed() <= IDLE_FRESHNESS)
     }
 
     /// No user input recently, whatever idle inhibitors exist. A launched game holds its own

@@ -53,7 +53,7 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             "BlockedPrivilegedSteamLauncher",
         )?;
         LaunchFailure::require(
-            launch_window_open(&context.intent, std::time::SystemTime::now()),
+            launch_window_open(&context.intent, (self.wall_clock)()),
             Class::Resource,
             "AuthorizationExpiredBeforeLaunch",
         )?;
@@ -138,7 +138,7 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
         // The authorization is only good until its window closes, and the frozen installation, study prefix and tool are what
         // was authorized: both are read again after the slow health verification, immediately before anything is dispatched.
         LaunchFailure::require(
-            launch_window_open(&context.intent, std::time::SystemTime::now()),
+            launch_window_open(&context.intent, (self.wall_clock)()),
             Class::Resource,
             "AuthorizationExpiredBeforeLaunch",
         )?;
@@ -172,7 +172,7 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
         )
         .and_then(|()| {
             LaunchFailure::require(
-                launch_window_open(intent, std::time::SystemTime::now()),
+                launch_window_open(intent, (self.wall_clock)()),
                 Class::Resource,
                 "AuthorizationExpiredBeforeLaunch",
             )

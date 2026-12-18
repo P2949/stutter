@@ -25,6 +25,11 @@ pub enum SendError {
 
 pub trait UserManagerPort {
     fn send_start(&mut self, request: &UserLaunchRequest) -> Result<(), SendError>;
+    /// Everything slow that must happen before the request leaves (for example authenticating a stale manager
+    /// connection), done by the transaction before its last time-sensitive check. A refusal here sent nothing.
+    fn prepare_send(&mut self) -> Result<(), SendError> {
+        Ok(())
+    }
     fn unit_state(&mut self, unit_name: &str) -> anyhow::Result<UnitState>;
     /// The unit's current systemd invocation id (unique per start), when it exists and the id is
     /// readable. A replacement unit with the same name has a different id, so this is what ties
@@ -58,14 +63,25 @@ pub enum LaunchOutcome {
 /// they never prove nothing will start, so they cannot yield `NeverStarted` on their own.
 pub const ABSENT_CONFIRMATIONS: u32 = 3;
 
+/// `gate` is the last time-sensitive check (idle age, authorization window, ...): it runs after every slow step of this
+/// transaction (both durable writes and the manager authentication) and immediately before the request is sent. A gate
+/// that refuses proves nothing was sent, so the outcome is `NeverStarted` and no request is ever resent (A48-04).
 pub fn run(
     port: &mut dyn UserManagerPort,
     request: &UserLaunchRequest,
     persist: &mut dyn FnMut(LaunchPhase) -> anyhow::Result<()>,
+    gate: &mut dyn FnMut() -> anyhow::Result<()>,
 ) -> anyhow::Result<LaunchOutcome> {
     // Durable before the first byte can leave: a crash after this must be recoverable as Sent.
     persist(LaunchPhase::Prepared)?;
     persist(LaunchPhase::Sent)?;
+    if port.prepare_send().is_err() {
+        return Ok(LaunchOutcome::NeverStarted);
+    }
+    if let Err(error) = gate() {
+        log::warn!("launch refused at the last check before sending: {error:#}");
+        return Ok(LaunchOutcome::NeverStarted);
+    }
     match port.send_start(request) {
         // Once the request may have been sent, a failed observation is ambiguity, never a plain
         // error the caller could mistake for a refusal.
@@ -156,10 +172,15 @@ mod tests {
             fail_state: false,
         };
         let mut phases = Vec::new();
-        let outcome = run(&mut port, &request(), &mut |p| {
-            phases.push(p);
-            Ok(())
-        })
+        let outcome = run(
+            &mut port,
+            &request(),
+            &mut |p| {
+                phases.push(p);
+                Ok(())
+            },
+            &mut || Ok(()),
+        )
         .unwrap();
         (outcome, phases, port.sends)
     }
@@ -213,11 +234,40 @@ mod tests {
             proof: true,
             fail_state: false,
         };
-        let outcome = run(&mut port, &request(), &mut |_| Ok(())).unwrap();
+        let outcome = run(&mut port, &request(), &mut |_| Ok(()), &mut || Ok(())).unwrap();
         assert_eq!(outcome, LaunchOutcome::NeverStarted);
         assert_eq!(port.sends, 1);
         let (outcome, ..) = go(Err(SendError::Rejected), &[]);
         assert_eq!(outcome, LaunchOutcome::NeverStarted);
+    }
+
+    #[test]
+    fn the_last_check_runs_after_both_durable_writes_and_a_refusal_there_sends_nothing() {
+        let log = std::cell::RefCell::new(Vec::new());
+        let mut port = Fake {
+            send: Some(Ok(())),
+            states: VecDeque::new(),
+            sends: 0,
+            proof: false,
+            fail_state: false,
+        };
+        let outcome = run(
+            &mut port,
+            &request(),
+            &mut |phase| {
+                log.borrow_mut().push(format!("{phase:?}"));
+                Ok(())
+            },
+            &mut || {
+                log.borrow_mut().push("gate".to_owned());
+                Err(anyhow::anyhow!("the idle reading is stale"))
+            },
+        )
+        .unwrap();
+        // Both phases are durable first (a crash after them recovers as Sent), then the last check, then nothing is sent.
+        assert_eq!(*log.borrow(), ["Prepared", "Sent", "gate"]);
+        assert_eq!(outcome, LaunchOutcome::NeverStarted);
+        assert_eq!(port.sends, 0);
     }
 
     #[test]
@@ -229,9 +279,12 @@ mod tests {
             proof: false,
             fail_state: false,
         };
-        let result = run(&mut port, &request(), &mut |_| {
-            Err(anyhow::anyhow!("disk full"))
-        });
+        let result = run(
+            &mut port,
+            &request(),
+            &mut |_| Err(anyhow::anyhow!("disk full")),
+            &mut || Ok(()),
+        );
         assert!(result.is_err());
         assert_eq!(port.sends, 0);
     }
@@ -246,7 +299,7 @@ mod tests {
                 proof: false,
                 fail_state: true,
             };
-            let outcome = run(&mut port, &request(), &mut |_| Ok(())).unwrap();
+            let outcome = run(&mut port, &request(), &mut |_| Ok(()), &mut || Ok(())).unwrap();
             assert!(matches!(outcome, LaunchOutcome::Ambiguous(_)));
             assert_eq!(port.sends, 1);
         }
