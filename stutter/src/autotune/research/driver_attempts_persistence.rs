@@ -365,32 +365,21 @@ impl DriverStudyAttempts {
                 })
                 .collect();
             let bytes = super::super::feature_proof::record_bytes(factor, &rows);
-            match write_new(study_dir, super::super::feature_proof::FILE, &bytes) {
-                Ok(()) => {}
-                Err(error)
-                    if error
-                        .downcast_ref::<std::io::Error>()
-                        .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) => {}
-                Err(error) => return Err(error),
-            }
+            super::super::report_store::write_once_same(
+                study_dir,
+                super::super::feature_proof::FILE,
+                self.parent.uid,
+                &bytes,
+            )?;
         }
         let bytes =
             crate::autotune::research::init_receipt::feature_receipt_bytes(&self.feature_observed)?;
-        match write_new(
+        super::super::report_store::write_once_same(
             study_dir,
             crate::autotune::research::init_receipt::FEATURE_RECEIPT,
+            self.parent.uid,
             &bytes,
-        ) {
-            Ok(()) => Ok(()),
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) =>
-            {
-                Ok(())
-            }
-            Err(error) => Err(error),
-        }
+        )
     }
 
     /// The initialization observation, recorded once beside the study so an independent verification reads

@@ -80,6 +80,17 @@ pub(crate) fn write_sealed(
     Ok(())
 }
 
+/// Publish a write-once evidence record, or accept the one already there only when it is byte for byte the same: a retry is
+/// idempotent and a different one is refused, never silently kept (DR-8, DX-08).
+pub(crate) fn write_once_same(
+    dir: &File,
+    name: &str,
+    uid: u32,
+    bytes: &[u8],
+) -> anyhow::Result<()> {
+    write_sealed(dir, name, uid, bytes, MAX_FILE)
+}
+
 /// Atomically replace one private recovery record in the caller's pinned directory.
 pub(crate) fn replace_private(dir: &File, name: &str, bytes: &[u8]) -> anyhow::Result<()> {
     publish(dir, name, bytes, MAX_FILE, true)
@@ -553,5 +564,28 @@ mod budget_tests {
         assert!(ensure_evidence_budget(&dir, uid, budget, &item(2)).is_err());
         // Rewriting an existing slot is not counted twice.
         ensure_evidence_budget(&dir, uid, budget, &item(1)).unwrap();
+    }
+
+    #[test]
+    fn a_write_once_record_is_idempotent_for_the_same_bytes_and_refused_for_different_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let dir = File::from(crate::syscall::open_dir_no_symlinks(tmp.path()).unwrap());
+        let uid = crate::syscall::geteuid();
+        // A record already there (a crashed first try) is accepted by a retry that would write the same bytes.
+        write_new(&dir, "latency.json", b"one").unwrap();
+        write_once_same(&dir, "latency.json", uid, b"one").unwrap();
+        // A different record is never silently kept, and the first record is left untouched.
+        let error = write_once_same(&dir, "latency.json", uid, b"two").unwrap_err();
+        assert!(error.to_string().contains("differs"), "{error:#}");
+        assert_eq!(
+            std::fs::read(tmp.path().join("latency.json")).unwrap(),
+            b"one"
+        );
+        // A first write succeeds, and an oversized record is refused before anything is written.
+        write_once_same(&dir, "planner.json", uid, b"x").unwrap();
+        let huge = vec![0_u8; 70_000];
+        assert!(write_once_same(&dir, "big.json", uid, &huge).is_err());
+        assert!(!tmp.path().join("big.json").exists());
     }
 }

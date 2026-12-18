@@ -248,17 +248,12 @@ impl DriverStudyAttempts {
         if planner_observation::verify(&bytes, action, &processes).is_err() {
             return Ok(());
         }
-        match write_new(study_dir, planner_observation::FILE, &bytes) {
-            Ok(()) => Ok(()),
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) =>
-            {
-                Ok(())
-            }
-            Err(error) => Err(error),
-        }
+        super::super::report_store::write_once_same(
+            study_dir,
+            planner_observation::FILE,
+            self.parent.uid,
+            &bytes,
+        )
     }
 
     #[cfg(test)]
@@ -456,17 +451,12 @@ impl DriverStudyAttempts {
         else {
             return Ok(());
         };
-        match write_new(study_dir, action_latency::FILE, &bytes) {
-            Ok(()) => Ok(()),
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) =>
-            {
-                Ok(())
-            }
-            Err(error) => Err(error),
-        }
+        super::super::report_store::write_once_same(
+            study_dir,
+            action_latency::FILE,
+            self.parent.uid,
+            &bytes,
+        )
     }
 
     /// The sealed resident observation G3 stands on, derived from the windows the runtime counted and the facts the
@@ -543,17 +533,12 @@ impl DriverStudyAttempts {
         if resident_observation::verify(&bytes, &processes).is_err() {
             return Ok(());
         }
-        match write_new(study_dir, resident_observation::FILE, &bytes) {
-            Ok(()) => Ok(()),
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) =>
-            {
-                Ok(())
-            }
-            Err(error) => Err(error),
-        }
+        super::super::report_store::write_once_same(
+            study_dir,
+            resident_observation::FILE,
+            self.parent.uid,
+            &bytes,
+        )
     }
 }
 
