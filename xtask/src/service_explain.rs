@@ -37,6 +37,16 @@ pub struct ServiceExplainArgs {
     pub out: PathBuf,
 }
 
+/// The running image of `pid`: its link target for display, and the digest of the bytes read through the link itself,
+/// which opens the running image even after its path was replaced or removed. Unreadable is `None`, never a guess.
+fn running_image(pid: u32) -> (Option<std::path::PathBuf>, Option<String>) {
+    let link = format!("/proc/{pid}/exe");
+    (
+        fs::read_link(&link).ok(),
+        fs::read(&link).ok().map(|bytes| sha256_hex(&bytes)),
+    )
+}
+
 fn unit_info(unit: &str) -> serde_json::Value {
     let shown = Command::new("systemctl")
         .args([
@@ -56,11 +66,7 @@ fn unit_info(unit: &str) -> serde_json::Value {
     let pid: Option<u32> = field("MainPID")
         .and_then(|pid| pid.parse().ok())
         .filter(|pid| *pid != 0);
-    let exe = pid.and_then(|pid| fs::read_link(format!("/proc/{pid}/exe")).ok());
-    // The link itself opens the running image even after its path was replaced or removed.
-    let digest = pid
-        .and_then(|pid| fs::read(format!("/proc/{pid}/exe")).ok())
-        .map(|bytes| sha256_hex(&bytes));
+    let (exe, digest) = pid.map_or((None, None), running_image);
     let configured = field("ExecStart")
         .and_then(|text| {
             text.split("path=")
@@ -189,6 +195,16 @@ mod tests {
     use stutter::api::ownership::KnownOwner;
 
     use super::*;
+
+    #[test]
+    fn the_running_image_is_hashed_through_the_exe_link_and_an_unreadable_one_is_unattested() {
+        let (link, digest) = running_image(std::process::id());
+        let own = std::env::current_exe().unwrap();
+        assert_eq!(link.as_deref(), Some(own.as_path()));
+        assert_eq!(digest, Some(sha256_hex(&fs::read(&own).unwrap())));
+        // A process that is not there has no readable image: absent, not an empty or default digest.
+        assert_eq!(running_image(u32::MAX), (None, None));
+    }
 
     fn status(target: bool, fault: Option<&str>) -> AutotuneStatus {
         serde_json::from_value(serde_json::json!({
