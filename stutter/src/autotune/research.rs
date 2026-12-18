@@ -123,6 +123,7 @@ pub(crate) mod gpu_health;
 mod gpu_health_report;
 pub(crate) mod gpu_journal_probe;
 pub(crate) mod gpu_qualification;
+pub(crate) mod gpu_qualification_discovery;
 pub(crate) mod gpu_qualification_facts;
 pub(crate) mod gpu_qualification_producer;
 mod gpu_summary;
