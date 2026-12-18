@@ -9,6 +9,7 @@ pub mod release;
 pub mod report;
 pub mod research;
 pub mod research_qualification;
+pub mod research_reboot;
 pub mod restore;
 pub mod scenario;
 pub mod service;

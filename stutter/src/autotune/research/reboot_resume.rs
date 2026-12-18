@@ -1,0 +1,342 @@
+//! The handoff around a necessary human reboot (PLAN §8.3, P-05). Nothing here reboots, launches or signals
+//! anything. A campaign is bound to the boot that authorized it, so it never continues afterwards: the record
+//! pins what was settled and sealed before the reboot, and the check after it proves that the boot changed, the
+//! build and system did not, and every sealed record is still the same. Whatever comes next needs its own
+//! authorization and must not run a sealed attempt again.
+
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::Read,
+    os::{
+        fd::{AsFd, AsRawFd},
+        unix::fs::MetadataExt,
+    },
+    path::PathBuf,
+};
+
+use serde::{Deserialize, Serialize};
+
+use super::report_store::{load_and_verify, read_private_bounded, write_new_bounded};
+
+pub const RECORD_DIR: &str = "reboot";
+const SCHEMA: u32 = 1;
+const MAX_FILES: usize = 20_000;
+const MAX_DEPTH: usize = 8;
+const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_RECORD_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_RECORDS: u32 = 64;
+const MAX_CONTINUATION: usize = 512;
+
+/// What the host shows now. Every field is read by the caller; an unreadable one is an error there.
+#[derive(Clone, Debug)]
+pub struct Observed {
+    pub boot_id: String,
+    pub binary_sha256: String,
+    pub system_generation: String,
+    pub game_running: bool,
+    /// Privileged worker transactions not yet restored.
+    pub worker_tokens: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Checkpoint {
+    pub schema: u32,
+    pub sequence: u32,
+    /// Digest of the previous checkpoint's bytes (all zeros for the first).
+    pub previous_sha256: String,
+    pub written_unix: u64,
+    pub boot_id: String,
+    pub intent_sha256: String,
+    pub binary_sha256: String,
+    pub system_generation: String,
+    /// What the owner intends to do afterwards. A note: it authorizes nothing.
+    pub continuation: String,
+    /// Every file of the campaign, by path, with its digest.
+    pub files: BTreeMap<String, String>,
+}
+
+/// The boot a checkpoint was first verified in. A later boot than that is a transition nobody recorded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Arrival {
+    pub schema: u32,
+    pub checkpoint_sha256: String,
+    pub boot_id: String,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Verified {
+    pub sequence: u32,
+    pub intent_sha256: String,
+    pub sealed_files: usize,
+    /// Files that appeared since the checkpoint. They are reported, not trusted.
+    pub added: Vec<String>,
+}
+
+fn record_name(sequence: u32) -> String {
+    format!("resume-{sequence:04}.json")
+}
+
+fn arrival_name(sequence: u32) -> String {
+    format!("resume-{sequence:04}.arrived.json")
+}
+
+/// The campaign directory, held under the lock a running controller holds.
+fn lock(campaign: &File, uid: u32) -> anyhow::Result<File> {
+    let meta = campaign.metadata()?;
+    anyhow::ensure!(
+        meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0,
+        "the campaign directory must be a private directory owned by this user"
+    );
+    let held = File::open(format!("/proc/self/fd/{}", campaign.as_raw_fd()))?;
+    anyhow::ensure!(
+        crate::syscall::flock_exclusive_nonblocking(held.as_fd()),
+        "the campaign is in use; settle and stop it first"
+    );
+    Ok(held)
+}
+
+fn path_of(dir: &File) -> PathBuf {
+    PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()))
+}
+
+fn names(dir: &File) -> anyhow::Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(path_of(dir))? {
+        let name = entry?
+            .file_name()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("a campaign entry has no readable name"))?;
+        anyhow::ensure!(names.len() < MAX_FILES, "too many campaign entries");
+        names.push(name);
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// Digest every file below the campaign, except the records of this module. Anything that is neither an
+/// ordinary file nor a directory, or cannot be read whole, refuses the whole set.
+fn inventory(
+    dir: &File,
+    prefix: &str,
+    depth: usize,
+    files: &mut BTreeMap<String, String>,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(depth <= MAX_DEPTH, "the campaign tree is too deep");
+    for name in names(dir)? {
+        if depth == 0 && name == RECORD_DIR {
+            continue;
+        }
+        let path = format!("{prefix}{name}");
+        let meta = std::fs::symlink_metadata(path_of(dir).join(&name))?;
+        if meta.is_dir() {
+            let child = File::from(crate::syscall::openat_dir_nofollow(dir.as_fd(), &name)?);
+            inventory(&child, &format!("{path}/"), depth + 1, files)?;
+            continue;
+        }
+        anyhow::ensure!(meta.is_file(), "{path} is not an ordinary file");
+        let mut bytes = Vec::new();
+        crate::syscall::openat_nofollow(dir.as_fd(), &name)?
+            .take(MAX_FILE_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        anyhow::ensure!(bytes.len() as u64 <= MAX_FILE_BYTES, "{path} is too large");
+        anyhow::ensure!(files.len() < MAX_FILES, "too many campaign files");
+        files.insert(path, stutter_core::hash::sha256_hex(&bytes));
+    }
+    Ok(())
+}
+
+/// Every study that started is sealed: its report is the one its journal and evidence give.
+fn require_sealed(campaign: &File, uid: u32) -> anyhow::Result<()> {
+    let present = names(campaign)?;
+    if present.iter().any(|name| name == "journal") {
+        load_and_verify(campaign, uid)
+            .map_err(|error| error.context("an attempt is not sealed"))?;
+    }
+    if present.iter().any(|name| name == "studies") {
+        let studies = File::from(crate::syscall::openat_dir_nofollow(
+            campaign.as_fd(),
+            "studies",
+        )?);
+        for name in names(&studies)? {
+            let study = File::from(crate::syscall::openat_dir_nofollow(studies.as_fd(), &name)?);
+            load_and_verify(&study, uid)
+                .map_err(|error| error.context(format!("study {name} is not sealed")))?;
+        }
+    }
+    Ok(())
+}
+
+fn require_settled(observed: &Observed) -> anyhow::Result<()> {
+    anyhow::ensure!(!observed.game_running, "a game or launcher job is running");
+    anyhow::ensure!(
+        observed.worker_tokens == 0,
+        "the privileged worker still holds changes to restore"
+    );
+    anyhow::ensure!(!observed.boot_id.is_empty(), "the boot identity is unknown");
+    Ok(())
+}
+
+fn intent_digest(campaign: &File, uid: u32) -> anyhow::Result<String> {
+    let bytes = read_private_bounded(campaign, "intent.json", uid, MAX_RECORD_BYTES)?;
+    Ok(stutter_core::hash::sha256_hex(&bytes))
+}
+
+/// The records in order, each bound to the one before; a gap, a foreign record or an unknown entry refuses.
+fn chain(records: &File, uid: u32) -> anyhow::Result<Vec<(Checkpoint, String)>> {
+    let present = names(records)?;
+    let mut chain: Vec<(Checkpoint, String)> = Vec::new();
+    let mut used = 0;
+    for sequence in 1..=MAX_RECORDS {
+        if !present.contains(&record_name(sequence)) {
+            break;
+        }
+        let bytes = read_private_bounded(records, &record_name(sequence), uid, MAX_RECORD_BYTES)?;
+        let record: Checkpoint = serde_json::from_slice(&bytes)?;
+        let previous = chain.last().map_or_else(|| "0".repeat(64), |c| c.1.clone());
+        anyhow::ensure!(
+            record.schema == SCHEMA
+                && record.sequence == sequence
+                && record.previous_sha256 == previous,
+            "the reboot record chain is broken at {sequence}"
+        );
+        used += 1 + usize::from(present.contains(&arrival_name(sequence)));
+        chain.push((record, stutter_core::hash::sha256_hex(&bytes)));
+    }
+    anyhow::ensure!(used == present.len(), "unexpected reboot records");
+    Ok(chain)
+}
+
+fn arrival(records: &File, uid: u32, sequence: u32) -> anyhow::Result<Option<Arrival>> {
+    if !names(records)?.contains(&arrival_name(sequence)) {
+        return Ok(None);
+    }
+    let bytes = read_private_bounded(records, &arrival_name(sequence), uid, MAX_RECORD_BYTES)?;
+    Ok(Some(serde_json::from_slice(&bytes)?))
+}
+
+fn unchanged(record: &Checkpoint, now: &BTreeMap<String, String>) -> anyhow::Result<()> {
+    for (path, digest) in &record.files {
+        anyhow::ensure!(
+            now.get(path) == Some(digest),
+            "sealed record {path} was changed or removed"
+        );
+    }
+    Ok(())
+}
+
+/// Record the settled, sealed campaign before a reboot. One record a boot; an earlier one must still hold.
+pub fn checkpoint(
+    campaign: &File,
+    uid: u32,
+    observed: &Observed,
+    continuation: &str,
+    now: u64,
+) -> anyhow::Result<Checkpoint> {
+    anyhow::ensure!(
+        continuation.len() <= MAX_CONTINUATION,
+        "the continuation note is too long"
+    );
+    let campaign = lock(campaign, uid)?;
+    require_settled(observed)?;
+    require_sealed(&campaign, uid)?;
+    let mut files = BTreeMap::new();
+    inventory(&campaign, "", 0, &mut files)?;
+    match crate::syscall::mkdir_private_at(campaign.as_fd(), RECORD_DIR) {
+        Ok(()) => campaign.sync_all()?,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.into()),
+    }
+    let records = File::from(crate::syscall::openat_dir_nofollow(
+        campaign.as_fd(),
+        RECORD_DIR,
+    )?);
+    let chain = chain(&records, uid)?;
+    if let Some((latest, _)) = chain.last() {
+        anyhow::ensure!(
+            latest.boot_id != observed.boot_id,
+            "this boot already has a reboot record"
+        );
+        unchanged(latest, &files)?;
+    }
+    let sequence = u32::try_from(chain.len())? + 1;
+    anyhow::ensure!(sequence <= MAX_RECORDS, "too many reboot records");
+    let record = Checkpoint {
+        schema: SCHEMA,
+        sequence,
+        previous_sha256: chain.last().map_or_else(|| "0".repeat(64), |c| c.1.clone()),
+        written_unix: now,
+        boot_id: observed.boot_id.clone(),
+        intent_sha256: intent_digest(&campaign, uid)?,
+        binary_sha256: observed.binary_sha256.clone(),
+        system_generation: observed.system_generation.clone(),
+        continuation: continuation.to_owned(),
+        files,
+    };
+    let bytes = serde_json::to_vec(&record)?;
+    write_new_bounded(&records, &record_name(sequence), &bytes, MAX_RECORD_BYTES)?;
+    Ok(record)
+}
+
+/// After the reboot: the latest record still describes this campaign, this build and a later, quiet boot.
+pub fn verify(campaign: &File, uid: u32, observed: &Observed) -> anyhow::Result<Verified> {
+    let campaign = lock(campaign, uid)?;
+    require_settled(observed)?;
+    let records = File::from(crate::syscall::openat_dir_nofollow(
+        campaign.as_fd(),
+        RECORD_DIR,
+    )?);
+    let chain = chain(&records, uid)?;
+    let (record, digest) = chain
+        .last()
+        .ok_or_else(|| anyhow::anyhow!("there is no reboot record"))?;
+    anyhow::ensure!(
+        record.boot_id != observed.boot_id,
+        "the machine has not rebooted since the record"
+    );
+    anyhow::ensure!(
+        record.binary_sha256 == observed.binary_sha256,
+        "this is not the build that wrote the record"
+    );
+    anyhow::ensure!(
+        record.system_generation == observed.system_generation,
+        "the system generation changed across the reboot"
+    );
+    anyhow::ensure!(
+        record.intent_sha256 == intent_digest(&campaign, uid)?,
+        "the record belongs to another campaign"
+    );
+    let mut files = BTreeMap::new();
+    inventory(&campaign, "", 0, &mut files)?;
+    unchanged(record, &files)?;
+    let arrived = Arrival {
+        schema: SCHEMA,
+        checkpoint_sha256: digest.clone(),
+        boot_id: observed.boot_id.clone(),
+    };
+    match arrival(&records, uid, record.sequence)? {
+        Some(earlier) => anyhow::ensure!(
+            earlier == arrived,
+            "another boot followed this record: the transition is ambiguous"
+        ),
+        None => write_new_bounded(
+            &records,
+            &arrival_name(record.sequence),
+            &serde_json::to_vec(&arrived)?,
+            MAX_RECORD_BYTES,
+        )?,
+    }
+    files.retain(|path, _| !record.files.contains_key(path));
+    Ok(Verified {
+        sequence: record.sequence,
+        intent_sha256: record.intent_sha256.clone(),
+        sealed_files: record.files.len(),
+        added: files.into_keys().collect(),
+    })
+}
+
+#[cfg(test)]
+#[path = "reboot_resume_tests.rs"]
+mod tests;

@@ -5,6 +5,7 @@ use clap::{Args, Subcommand};
 use crate::commands::{
     research::{DispatchTarget, ResearchClientAction, ResearchClientInput},
     research_qualification::QualificationCommand,
+    research_reboot::RebootCommand,
 };
 
 #[derive(Args, Debug)]
@@ -86,6 +87,24 @@ enum ResearchCommand {
         /// `<capture>` for ordinary play, or `<capture>:<benchmark summary>`; names inside `--out`.
         #[arg(long = "run", required = true)]
         runs: Vec<String>,
+    },
+    /// Before a reboot you have decided on: record the settled, sealed state of a campaign. Never reboots.
+    RebootRecord {
+        #[arg(long)]
+        campaign: PathBuf,
+        /// What you intend to do afterwards. A note only.
+        #[arg(long, default_value = "")]
+        continuation: String,
+        /// The privileged worker's socket, when it is not at the default path.
+        #[arg(long)]
+        worker_socket: Option<PathBuf>,
+    },
+    /// After the reboot: check the build, the system and every sealed record against that record.
+    RebootVerify {
+        #[arg(long)]
+        campaign: PathBuf,
+        #[arg(long)]
+        worker_socket: Option<PathBuf>,
     },
     /// Print an intent with its cold arms frozen into it (`prefix_init_arms`): each authorized tool's
     /// compat directory under the study directory is read, read-only. Local only.
@@ -222,6 +241,22 @@ impl From<ResearchArgs> for ResearchClientInput {
                 study_root,
                 journalctl,
             },
+            ResearchCommand::RebootRecord {
+                campaign,
+                continuation,
+                worker_socket,
+            } => ResearchClientAction::Reboot(RebootCommand::Record {
+                campaign,
+                continuation,
+                worker_socket,
+            }),
+            ResearchCommand::RebootVerify {
+                campaign,
+                worker_socket,
+            } => ResearchClientAction::Reboot(RebootCommand::Verify {
+                campaign,
+                worker_socket,
+            }),
             ResearchCommand::FreezeColdArms { intent, study_root } => {
                 ResearchClientAction::FreezeColdArms { intent, study_root }
             }
