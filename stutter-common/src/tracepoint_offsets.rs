@@ -147,3 +147,50 @@ pub const BLOCK_RQ_REQUIRED_METADATA_FIELDS: &[(&str, usize, u32)] = &[
     ("dev", BLOCK_RQ_DEV_OFFSET, BLOCK_RQ_DEV_MIN_SIZE),
     ("sector", BLOCK_RQ_SECTOR_OFFSET, BLOCK_RQ_SECTOR_MIN_SIZE),
 ];
+
+#[cfg(all(test, feature = "user"))]
+mod tests {
+    use super::*;
+
+    /// Names the first typed field that overlaps another or is unaligned: two readers sharing bytes would read each
+    /// other's values.
+    fn first_defect(fields: &[TracepointFieldSpec]) -> Option<&'static str> {
+        for (index, left) in fields.iter().enumerate() {
+            if left.size != 0 && left.offset % left.size != 0 {
+                return Some(left.name.as_str());
+            }
+            for right in &fields[index + 1..] {
+                let apart = left.offset + left.size <= right.offset
+                    || right.offset + right.size <= left.offset;
+                if left.size != 0 && right.size != 0 && !apart {
+                    return Some(left.name.as_str());
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn no_fixed_layout_table_has_overlapping_or_unaligned_typed_fields() {
+        for (table, fields) in [
+            ("sched_wakeup", SCHED_WAKEUP_FIELDS),
+            ("sched_switch", SCHED_SWITCH_FIELDS),
+            ("sched_migrate_task", SCHED_MIGRATE_TASK_FIELDS),
+            ("cpu_frequency", CPU_FREQUENCY_FIELDS),
+            ("irq_handler", IRQ_HANDLER_FIELDS),
+        ] {
+            assert_eq!(first_defect(fields), None, "{table}");
+        }
+    }
+
+    #[test]
+    fn the_check_catches_a_field_placed_inside_another_and_an_unaligned_one() {
+        let inside = [
+            TracepointFieldSpec::new("a", 8).typed(8, true),
+            TracepointFieldSpec::new("b", 12).typed(4, true),
+        ];
+        assert_eq!(first_defect(&inside), Some("a"));
+        let unaligned = [TracepointFieldSpec::new("c", 10).typed(4, true)];
+        assert_eq!(first_defect(&unaligned), Some("c"));
+    }
+}
