@@ -32,6 +32,13 @@ fn refused_authorization(stderr: &str) -> bool {
     .iter()
     .any(|refusal| stderr.contains(refusal))
 }
+/// Whether a refused suspend request may be repeated through non-interactive sudo. Only a request the system itself refused
+/// is repeated: if the kernel counted a suspend, or the counter can no longer be read, or the failure was anything but a
+/// refusal of authorisation, the request may already have taken effect and is never sent twice.
+fn may_repeat_with_sudo(counter_now: Option<u64>, counter_before: u64, stderr: &str) -> bool {
+    counter_now == Some(counter_before) && refused_authorization(stderr)
+}
+
 fn unix_ms() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -209,8 +216,7 @@ fn case(
             // the kernel counted a suspend, may already have taken effect.
             .or_else(|first| {
                 let refusal = fs::read_to_string(out.join("suspend.stderr")).unwrap_or_default();
-                if suspend_successes() != Some(suspends_before) || !refused_authorization(&refusal)
-                {
+                if !may_repeat_with_sudo(suspend_successes(), suspends_before, &refusal) {
                     return Err(first);
                 }
                 let mut sudo = vec!["-n".to_owned(), program.to_owned()];
@@ -303,4 +309,28 @@ fn case(
     );
     result["cleanup_verified"] = json!(true);
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::may_repeat_with_sudo;
+
+    /// One suspend request only: a request is repeated solely when it was refused authorisation and the kernel's own
+    /// counter shows no suspend happened (XT-01/XT-02).
+    #[test]
+    fn a_suspend_request_is_never_repeated_unless_it_was_refused_and_the_counter_is_unchanged() {
+        let refusal = "Interactive authentication required.";
+        assert!(may_repeat_with_sudo(Some(7), 7, refusal));
+        // The kernel counted a suspend: the request took effect, whatever it reported.
+        assert!(!may_repeat_with_sudo(Some(8), 7, refusal));
+        // The counter cannot be read now (missing stats): nothing can be shown, so nothing is repeated.
+        assert!(!may_repeat_with_sudo(None, 7, refusal));
+        // Anything but a refusal, such as a timeout or a failed resume, is ambiguous.
+        assert!(!may_repeat_with_sudo(Some(7), 7, ""));
+        assert!(!may_repeat_with_sudo(
+            Some(7),
+            7,
+            "Failed to resume: timed out"
+        ));
+    }
 }
