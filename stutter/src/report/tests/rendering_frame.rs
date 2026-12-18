@@ -184,3 +184,17 @@ fn build_spike_density_counts_and_max_latency_by_bucket() {
     assert_eq!(buckets[1].max_latency_ms, 7.0);
     assert_eq!(buckets[1].p99_latency_ms, 7.0);
 }
+
+#[test]
+fn a_thread_named_like_a_template_placeholder_is_data_in_the_rendered_report() {
+    let mut model = test_html_report_model();
+    model.session.tasks[0].comm = "{session_json}{top}".to_owned();
+
+    let html = render_html_report(&model).unwrap();
+
+    // Every spelling of the placeholder in the output is the thread's own name: none was filled in.
+    let spelled = html.matches("{session_json}").count();
+    assert!(spelled >= 1);
+    assert_eq!(spelled, html.matches("{session_json}{top}").count());
+    assert!(html.contains(r#""comm":"{session_json}{top}""#));
+}
