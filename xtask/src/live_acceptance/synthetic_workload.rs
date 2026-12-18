@@ -13,6 +13,8 @@ pub fn workload(
         (3..=600).contains(&seconds),
         "workload duration outside bound"
     );
+    // The generator below burns a CPU for its whole duration whatever the caller is, so its own entry asks (A47-01).
+    let admission = crate::pressure_gate::admit("the owned CPU workload")?;
     let deadline = Instant::now() + Duration::from_secs(seconds);
     ensure!(
         !(wine_helper && exit_on_stdin_eof),
@@ -111,12 +113,14 @@ pub fn workload(
             }
             Ok(())
         })?;
+    let busy_stop = admission.flag();
     let busy = std::thread::Builder::new()
         .name("accept-busy".into())
         .spawn(move || {
             let mut value = 1_u64;
             let mut iterations = 0_u64;
-            while Instant::now() < deadline {
+            while Instant::now() < deadline && !busy_stop.load(std::sync::atomic::Ordering::Relaxed)
+            {
                 value = std::hint::black_box(value.wrapping_mul(1664525).wrapping_add(1013904223));
                 iterations += 1;
                 if iterations & 0xffff == 0 {
@@ -125,11 +129,13 @@ pub fn workload(
             }
             iterations
         })?;
+    let wake_stop = admission.flag();
     let wake = std::thread::Builder::new()
         .name("accept-wake".into())
         .spawn(move || {
             let mut wakes = 0_u64;
-            while Instant::now() < deadline {
+            while Instant::now() < deadline && !wake_stop.load(std::sync::atomic::Ordering::Relaxed)
+            {
                 std::thread::sleep(Duration::from_millis(1));
                 std::hint::black_box(Instant::now());
                 wakes += 1;
@@ -163,6 +169,10 @@ pub fn workload(
     let wake_count = wake
         .join()
         .map_err(|_| anyhow::anyhow!("wakeup workload panicked"))?;
+    ensure!(
+        !admission.stopped(),
+        "the CPU load was withdrawn while it ran: the platform-health decision changed"
+    );
     // Workload-side throughput for overhead acceptance; written once the run ended.
     fs::write(
         ready.with_extension("counts"),

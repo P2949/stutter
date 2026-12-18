@@ -502,8 +502,9 @@ pub fn burst(burst_ms: u64, period_ms: u64, seconds: u64) -> anyhow::Result<()> 
         burst_ms < period_ms && (1..=3_600).contains(&seconds),
         "invalid burst parameters"
     );
+    let admission = crate::pressure_gate::admit("the scheduler-contention burst")?;
     let deadline = Instant::now() + Duration::from_secs(seconds);
-    while Instant::now() < deadline {
+    while Instant::now() < deadline && !admission.stopped() {
         let burst_end = Instant::now() + Duration::from_millis(burst_ms);
         while Instant::now() < burst_end {
             std::hint::black_box(0_u64);

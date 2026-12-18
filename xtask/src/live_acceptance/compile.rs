@@ -10,6 +10,7 @@ pub fn compile(child: &Path, jobs: u32, seconds: u64) -> anyhow::Result<()> {
         (1..=16).contains(&jobs) && (1..=3_600).contains(&seconds),
         "invalid compile parameters"
     );
+    let _admission = crate::pressure_gate::admit("the synthetic compile load")?;
     let mut children = Vec::new();
     for _ in 0..jobs {
         children.push(

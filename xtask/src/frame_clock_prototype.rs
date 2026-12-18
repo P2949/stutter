@@ -72,12 +72,26 @@ pub fn run(args: &FrameClockArgs) -> anyhow::Result<()> {
         .context("the result file must be new")?;
     let (producer_end, controller_end) = UnixStream::pair()?;
     let stop = Arc::new(AtomicBool::new(false));
+    // Spinner threads are CPU pressure: they start only under a current decision and stop if it is withdrawn (A47-01).
+    let admission = if args.spin_threads > 0 {
+        Some(crate::pressure_gate::admit("the frame-clock spin threads")?)
+    } else {
+        None
+    };
+    let withdrawn = admission
+        .as_ref()
+        .map(crate::pressure_gate::Admission::flag);
     let spinners: Vec<_> = (0..args.spin_threads)
         .map(|_| {
             let stop = Arc::clone(&stop);
+            let withdrawn = withdrawn.clone();
             thread::spawn(move || {
                 let mut value = 1_u64;
-                while !stop.load(Ordering::Relaxed) {
+                while !stop.load(Ordering::Relaxed)
+                    && !withdrawn
+                        .as_ref()
+                        .is_some_and(|flag| flag.load(Ordering::Relaxed))
+                {
                     value = std::hint::black_box(
                         value.wrapping_mul(6364136223846793005).wrapping_add(1),
                     );
@@ -115,6 +129,12 @@ pub fn run(args: &FrameClockArgs) -> anyhow::Result<()> {
     for spinner in spinners {
         let _ = spinner.join();
     }
+    ensure!(
+        !admission
+            .as_ref()
+            .is_some_and(|admission| admission.stopped()),
+        "the CPU load was withdrawn while it ran: the platform-health decision changed"
+    );
     let calibration = stream
         .calibration()
         .context("not enough accepted frames to calibrate")?;

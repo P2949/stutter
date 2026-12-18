@@ -121,6 +121,9 @@ impl SystemCaptureHost {
     /// confined to CPUs other than the target's, so the load reaches the target only through
     /// the interrupt.
     pub(super) fn start_traffic(&mut self, seconds: u64) -> Result<(), String> {
+        // The paced senders spin on their CPUs, so this intervention is CPU load like the scheduler burst (A47-01).
+        crate::pressure_gate::require_cpu_pressure_allowed("the network-traffic intervention")
+            .map_err(|error| format!("{error:#}"))?;
         let nic = self.settings.nic.clone().ok_or("no NIC source")?;
         let irq = self.settings.irq.ok_or("no IRQ was frozen")?;
         let target_addr = std::net::SocketAddr::from((nic.gateway, 9));
