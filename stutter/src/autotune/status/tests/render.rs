@@ -49,3 +49,16 @@ fn json_status_serializes() {
     assert!(json.contains("\"kept_actions\""));
     assert!(json.contains("\"rollback_available\": true"));
 }
+
+#[test]
+fn a_real_zero_score_is_shown_as_zero_and_only_a_missing_history_has_no_score() {
+    let mut event = kept_event();
+    event.observation_summary.diagnostic_raw_score_total = 0;
+    let status = status_from_history_events(PathBuf::from("/tmp/history.jsonl"), &[event]);
+    assert_eq!(status.current_score, Some(0));
+    assert!(render_autotune_status_text(&status).contains("current_score: 0\n"));
+
+    let empty = status_from_history_events(PathBuf::from("/tmp/history.jsonl"), &[]);
+    assert_eq!(empty.current_score, None);
+    assert!(render_autotune_status_text(&empty).contains("current_score: none\n"));
+}
