@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+use super::research_test_log::read_test_log;
 use crate::autotune::research::{ResearchIntentV1, ResearchRequest};
 
 /// Where the dispatcher finds its armed attempt.
@@ -585,20 +586,6 @@ fn fault_fixtures(
     )?;
     println!("{}", serde_json::to_string_pretty(&cases)?);
     Ok(())
-}
-
-/// A `cargo test` log: a regular file of bounded size.
-fn read_test_log(path: &std::path::Path) -> anyhow::Result<String> {
-    const MAX_LOG: u64 = 32 * 1024 * 1024;
-    let file = File::open(path)?;
-    let meta = file.metadata()?;
-    anyhow::ensure!(
-        meta.is_file() && meta.len() <= MAX_LOG,
-        "test log must be a regular file of at most {MAX_LOG} bytes"
-    );
-    let mut log = String::new();
-    file.take(MAX_LOG).read_to_string(&mut log)?;
-    Ok(log)
 }
 
 #[cfg(test)]
