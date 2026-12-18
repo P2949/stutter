@@ -384,6 +384,9 @@ pub fn reconstruct(receipt: &Receipt, evidence_dir: &Path) -> Result<Reconstruct
     // One raw file is one capture: the same file (or the same run id) cannot stand behind several runs with their own
     // windows. Equal measured values in distinct files are real data and are not refused.
     let mut seen: std::collections::BTreeSet<(&str, &str)> = std::collections::BTreeSet::new();
+    // The distinct game processes behind the captures: several captures of one process are one launch.
+    let mut processes: std::collections::BTreeSet<(String, u32, u64)> =
+        std::collections::BTreeSet::new();
     for run in &receipt.runs {
         if !seen.insert(("file", run.evidence_file.as_str()))
             || !seen.insert(("id", run.id.as_str()))
@@ -403,6 +406,11 @@ pub fn reconstruct(receipt: &Receipt, evidence_dir: &Path) -> Result<Reconstruct
         // A legacy run's facts would be read by nobody, so it may not carry any.
         let loaded = if receipt.procedure == super::gpu_qualification_facts::WITNESSED_PROCEDURE {
             let capture = super::gpu_qualification_facts::capture_of(receipt, run, evidence_dir)?;
+            processes.insert((
+                capture.boot_id.clone(),
+                capture.pid.as_u32(),
+                capture.start_ticks,
+            ));
             Some(capture.loaded_seconds())
         } else if run.facts.is_some() {
             return Err("a legacy receipt carries witness facts");
@@ -455,14 +463,22 @@ pub fn reconstruct(receipt: &Receipt, evidence_dir: &Path) -> Result<Reconstruct
         if data.time > window as f64 + 1.0 {
             return Err("a benchmark ran longer than the launch window that contains it");
         }
-        sustained = sustained.saturating_add(data.time.floor() as u64);
+        // Elapsed benchmark time is not exposure: a witnessed run counts only the time its own capture shows the game loading
+        // the GPU, so a summary cannot supply seconds the sampler never saw busy.
+        let elapsed = data.time.floor() as u64;
+        sustained = sustained.saturating_add(loaded.map_or(elapsed, |loaded| loaded.min(elapsed)));
     }
     windows.sort_unstable();
     if windows.windows(2).any(|pair| pair[1].0 < pair[0].1) {
         return Err("launch windows overlap");
     }
     Ok(Reconstruction {
-        launches: receipt.runs.len(),
+        // A legacy receipt has no process identity, so its runs are all it can count.
+        launches: if receipt.procedure == super::gpu_qualification_facts::WITNESSED_PROCEDURE {
+            processes.len()
+        } else {
+            receipt.runs.len()
+        },
         sustained_seconds: sustained,
         longest_attempt_seconds: longest,
         continuous_seconds: continuous,
@@ -540,6 +556,10 @@ pub fn verify(
         Ok(facts) => facts,
         Err(why) => return Status::InsufficientEvidence(why),
     };
+    // The runs are counted, but a launch is a game process: several captures of one process are one launch.
+    if facts.launches < MIN_CLEAN_RUNS {
+        return Status::InsufficientEvidence("too few distinct launches");
+    }
     if facts.sustained_seconds < MIN_SUSTAINED_SECONDS {
         return Status::InsufficientEvidence("measured sustained exposure too short");
     }

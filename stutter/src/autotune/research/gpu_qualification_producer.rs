@@ -217,9 +217,11 @@ pub fn assemble(
         if !envelope.proton_sources.contains(&capture.tool) {
             envelope.proton_sources.push(capture.tool.clone());
         }
-        envelope.max_attempt_seconds = envelope
-            .max_attempt_seconds
-            .max(u32::try_from(ended_unix - started_unix)?);
+        envelope.max_attempt_seconds = envelope.max_attempt_seconds.max(u32::try_from(
+            ended_unix
+                .checked_sub(started_unix)
+                .ok_or_else(|| anyhow::anyhow!("{} ends before it starts", input.capture_file))?,
+        )?);
         let (stratum, evidence_file, evidence_sha256) = match &input.summary_file {
             Some(name) => ("native-benchmark", name.clone(), hashed(dir, name)?.1),
             None => (

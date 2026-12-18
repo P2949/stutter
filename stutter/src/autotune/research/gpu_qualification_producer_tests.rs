@@ -115,6 +115,8 @@ impl Machine {
         let mut inputs: Vec<_> = (0..4)
             .map(|n| {
                 let name = format!("bench-{n}.capture");
+                // Each launch is its own process generation.
+                self.process(900 + n);
                 self.play(&name, 70, busy_percent);
                 let summary_file = format!("bench-{n}.json");
                 std::fs::write(self.evidence.join(&summary_file), summary(60.0, 58.0)).unwrap();
@@ -124,6 +126,7 @@ impl Machine {
                 }
             })
             .collect();
+        self.process(900 + 4);
         self.play("play.capture", 600, busy_percent);
         inputs.push(RunInput {
             capture_file: "play.capture".into(),
@@ -223,4 +226,74 @@ fn a_capture_ends_with_its_process_and_a_copied_run_is_not_a_second_run() {
         summary_file: inputs[0].summary_file.clone(),
     };
     assert!(!machine.assemble(&inputs, 0).1.is_qualified());
+}
+
+#[test]
+fn five_captures_of_one_process_are_one_launch_and_do_not_qualify() {
+    let machine = Machine::new();
+    // The programme's exposure, but every capture is of the one process generation (same pid and start tick).
+    let mut inputs = Vec::new();
+    for n in 0..5 {
+        let name = format!("same-{n}.capture");
+        machine.play(&name, 140, 90);
+        let summary_file = format!("same-{n}.json");
+        std::fs::write(machine.evidence.join(&summary_file), summary(60.0, 58.0)).unwrap();
+        inputs.push(RunInput {
+            capture_file: name,
+            summary_file: Some(summary_file),
+        });
+    }
+    let (receipt, status) = machine.assemble(&inputs, 0);
+    assert!(!status.is_qualified(), "{}", receipt.claimed_outcome);
+    assert_eq!(
+        status,
+        Status::InsufficientEvidence("too few distinct launches")
+    );
+}
+
+#[test]
+fn benchmark_summaries_over_an_idle_gpu_supply_no_exposure() {
+    let machine = Machine::new();
+    // Five distinct launches whose summaries claim 60 s each, while the sampler saw the game at 10 % of the GPU.
+    let inputs: Vec<_> = (0..5)
+        .map(|n| {
+            machine.process(900 + n);
+            let name = format!("idle-{n}.capture");
+            machine.play(&name, 70, 10);
+            let summary_file = format!("idle-{n}.json");
+            std::fs::write(machine.evidence.join(&summary_file), summary(60.0, 58.0)).unwrap();
+            RunInput {
+                capture_file: name,
+                summary_file: Some(summary_file),
+            }
+        })
+        .collect();
+    let (receipt, status) = machine.assemble(&inputs, 0);
+    assert_eq!(receipt.sustained_seconds, 0);
+    assert!(!status.is_qualified(), "{}", receipt.claimed_outcome);
+}
+
+#[test]
+fn a_capture_that_ends_before_it_starts_is_refused_not_wrapped() {
+    let machine = Machine::new();
+    let mut inputs = machine.programme(90);
+    let path = machine.evidence.join("play.capture");
+    let mut backwards: Capture = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    backwards.samples.reverse();
+    std::fs::write(&path, serde_json::to_vec(&backwards).unwrap()).unwrap();
+    inputs.truncate(5);
+    // Whatever the verdict, assembling must not panic or wrap a negative window into a huge one.
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        assemble(
+            &machine.evidence,
+            &machine.identity(),
+            &inputs,
+            NOW,
+            &mut |_| Ok(0),
+        )
+    }));
+    assert!(outcome.is_ok(), "assembling a backwards capture panicked");
+    if let Ok(Ok((receipt, status))) = outcome {
+        assert!(!status.is_qualified(), "{}", receipt.claimed_outcome);
+    }
 }
