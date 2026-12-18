@@ -349,6 +349,26 @@ mod tests {
         let _ = fs::remove_dir_all(&directory);
     }
 
+    /// A subtree directory that cannot be read is an error, never skipped as empty (XT-25).
+    #[test]
+    fn an_unreadable_child_directory_is_an_error_not_an_empty_subtree() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("stutter-deleg-eperm-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let child = root.join("child");
+        fs::create_dir_all(&child).unwrap();
+        fs::write(root.join("cgroup.procs"), "").unwrap();
+        fs::write(child.join("cgroup.procs"), "").unwrap();
+        fs::set_permissions(&child, fs::Permissions::from_mode(0o000)).unwrap();
+        let result = populated(&root);
+        fs::set_permissions(&child, fs::Permissions::from_mode(0o700)).unwrap();
+        let _ = fs::remove_dir_all(&root);
+        // Root bypasses mode bits; elsewhere an unreadable child must not read as empty.
+        if crate::sys::effective_uid() != 0 {
+            assert!(result.is_err(), "{result:?}");
+        }
+    }
+
     #[test]
     #[ignore = "live disposable kernel cgroup; requires caller-owned delegation"]
     fn live_containment_end_kills_a_setsid_grandchild_and_spares_an_unrelated_process() {

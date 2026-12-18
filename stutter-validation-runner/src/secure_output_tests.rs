@@ -158,3 +158,31 @@ fn socket_setup_preserves_live_endpoints_and_refuses_non_sockets() {
     );
     assert_eq!(std::fs::read(sentinel).unwrap(), b"unchanged");
 }
+
+/// Temporary files left by a crashed earlier write never block a new write, are never mistaken for the result, and are
+/// left alone (XT-25).
+#[test]
+fn stale_temporary_files_do_not_block_or_become_the_result() {
+    let scratch = Scratch::new("secure-output-stale-temp");
+    let base = scratch.path().join("state");
+    fs::create_dir(&base).unwrap();
+    for number in 0..16 {
+        fs::write(
+            base.join(format!(".stutter-tmp-{}-{number}", std::process::id())),
+            b"stale",
+        )
+        .unwrap();
+    }
+    secure_output::atomic_write(&base.join("receipt.json"), b"fresh", 0o600, None).unwrap();
+    assert_eq!(fs::read(base.join("receipt.json")).unwrap(), b"fresh");
+    for number in 0..16 {
+        let stale = base.join(format!(".stutter-tmp-{}-{number}", std::process::id()));
+        if stale.exists() {
+            assert_eq!(
+                fs::read(&stale).unwrap(),
+                b"stale",
+                "a stale file was reused"
+            );
+        }
+    }
+}
