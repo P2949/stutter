@@ -172,6 +172,28 @@ fn an_action_repeated_across_experiments_counts_per_experiment_and_a_rollback_on
 }
 
 #[test]
+fn nanosecond_timestamps_beyond_two_to_the_53_survive_the_log_exactly() {
+    let path = scratch("big-nanos").join("history.jsonl");
+    // Neither of these is representable as an f64, which is what a JSON reader in a browser uses.
+    let times = [
+        (1u128 << 53) + 1,
+        u128::from(u64::MAX),
+        u128::from(u64::MAX) + 1,
+    ];
+    for time in times {
+        append_autotune_history_event_bounded(&path, &event(time, false), u64::MAX).unwrap();
+    }
+    let read: Vec<u128> = read_autotune_history_events(&path)
+        .unwrap()
+        .iter()
+        .map(|event| event.unix_nanos)
+        .collect();
+    assert_eq!(read, times);
+    assert_ne!(((1u128 << 53) + 1) as f64 as u128, (1u128 << 53) + 1);
+    fs::remove_dir_all(path.parent().unwrap()).ok();
+}
+
+#[test]
 fn the_tail_read_is_bounded_ignores_a_torn_record_and_still_rejects_corruption() {
     let dir = scratch("tail");
     let path = dir.join("history.jsonl");
