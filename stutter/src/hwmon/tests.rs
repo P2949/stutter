@@ -26,6 +26,18 @@ fn samples_basic_hwmon_fields() {
 }
 
 #[test]
+fn a_frequency_in_hertz_is_reported_in_whole_megahertz() {
+    let root = temp_dir("hwmon-hertz");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("freq1_input"), "1478000000\n").unwrap();
+
+    let sample = HwmonReader::from_root(root.clone()).sample(1);
+
+    assert_eq!(sample.gpu_clock_mhz, Some(1478));
+    fs::remove_dir_all(root).ok();
+}
+
+#[test]
 fn nvidia_sample_is_absent_until_worker_records_data() {
     let state = NvidiaState::new();
 
