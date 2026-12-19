@@ -179,4 +179,36 @@ mod tests {
         assert!(connect(&path, started + Duration::from_millis(100)).is_err());
         assert!(started.elapsed() < Duration::from_secs(1));
     }
+
+    #[test]
+    fn a_silent_peer_fails_at_the_read_deadline_without_hanging() {
+        let (_client, server) = UnixStream::pair().unwrap();
+        let started = Instant::now();
+        let result: anyhow::Result<serde_json::Value> =
+            read_frame(&server, started + Duration::from_millis(80));
+        assert!(result.unwrap_err().to_string().contains("deadline"));
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_peer_that_never_reads_the_response_fails_at_the_write_deadline() {
+        let (_client, server) = UnixStream::pair().unwrap();
+        let payload = "x".repeat(MAX_FRAME_BYTES / 2);
+        let started = Instant::now();
+        // The socket buffer is far smaller than the frames, so an unread peer blocks the writer.
+        let outcome = (0..64)
+            .try_for_each(|_| write_frame(&server, &payload, started + Duration::from_millis(150)));
+        assert!(outcome.is_err(), "an unread peer must not absorb 32 MiB");
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn a_peer_that_disconnects_mid_frame_is_an_error_not_a_partial_frame() {
+        let (mut client, server) = UnixStream::pair().unwrap();
+        client.write_all(br#"{"ok":tr"#).unwrap();
+        drop(client);
+        let result: anyhow::Result<serde_json::Value> =
+            read_frame(&server, Instant::now() + Duration::from_secs(1));
+        assert!(result.is_err());
+    }
 }
