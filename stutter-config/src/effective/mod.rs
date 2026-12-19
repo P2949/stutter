@@ -444,4 +444,44 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn the_merge_trace_names_the_default_a_single_layer_and_a_real_override() {
+        let layer = |hwmon: Option<bool>, cpu_freq: Option<bool>| MonitorConfigLayer {
+            hwmon,
+            cpu_freq,
+            ..Default::default()
+        };
+        let resolved = EffectiveMonitorConfig::from_layers(
+            MonitorConfig::default(),
+            Some(layer(Some(true), Some(true))),
+            None,
+            layer(Some(false), None),
+        )
+        .unwrap();
+        let reason = |field: &str| {
+            resolved
+                .merge_trace
+                .iter()
+                .find(|entry| entry.field == field)
+                .map(|entry| (entry.selected_layer, entry.reason))
+        };
+        // Set by the user file, then overridden by the command line.
+        assert_eq!(
+            reason("probes.hwmon"),
+            Some((ConfigSource::Cli, MergeReason::LaterLayerOverride))
+        );
+        // Set by one layer only: not an override, and not the default.
+        assert_eq!(
+            reason("probes.cpu_freq"),
+            Some((ConfigSource::UserFile, MergeReason::LayerValue))
+        );
+        // A field no layer touched stays the default, and a default is no override.
+        let untouched = resolved
+            .merge_trace
+            .iter()
+            .find(|entry| entry.reason == MergeReason::DefaultValue)
+            .expect("some field keeps its default");
+        assert_eq!(untouched.selected_layer, ConfigSource::Default);
+    }
 }
