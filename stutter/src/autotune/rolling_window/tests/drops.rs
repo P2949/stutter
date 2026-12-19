@@ -115,3 +115,24 @@ fn an_unreadable_counter_counts_as_loss() {
     assert_eq!(unreadable.total_excluding_block_io(), 1);
     assert_eq!(unreadable.delta_since(&unreadable).total(), 1);
 }
+
+/// What the bus lost for a consumer is loss like any kernel drop: it is differenced per
+/// interval and fails the window's zero-loss policy.
+#[test]
+fn consumer_side_loss_reaches_the_window_once() {
+    let bus = |frames: u64, intervals: u64| DropCountersSnapshot {
+        consumer_lost_frames: frames,
+        consumer_lost_intervals: intervals,
+        ..Default::default()
+    };
+    let first = bus(2, 1).delta_since(&DropCountersSnapshot::default());
+    assert_eq!(first.total(), 3);
+    let unchanged = bus(2, 1).delta_since(&bus(2, 1));
+    assert_eq!(unchanged.total(), 0);
+
+    let mut window = RollingWindow::new(std::time::Duration::from_secs(30));
+    window.push_intervals([lossy(1000, 1, 0)]);
+    window.push_interval_loss(1000, first.total());
+    window.push_interval_loss(2000, unchanged.total());
+    assert_eq!(window.drop_total(), 3);
+}
