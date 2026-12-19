@@ -248,3 +248,69 @@ pub fn check_percentile_regression(
         ComparisonScope::default(),
     )
 }
+
+#[cfg(test)]
+mod population_tests {
+    use super::*;
+    use crate::summary::model::AggregatedTaskSummary;
+
+    fn diff(compared_tasks: usize, removed_tasks: Vec<AggregatedTaskSummary>) -> RunDiffSummary {
+        RunDiffSummary {
+            baseline_path: PathBuf::from("run-a"),
+            current_path: PathBuf::from("run-b"),
+            baseline_run_name: None,
+            current_run_name: None,
+            baseline_duration_ms: 1000,
+            current_duration_ms: 1000,
+            filter_class: None,
+            compared_tasks,
+            worst_p99_regression: None,
+            worst_max_regression: None,
+            regressions: Vec::new(),
+            improvements: Vec::new(),
+            new_scored_tasks: Vec::new(),
+            new_tasks: Vec::new(),
+            removed_tasks,
+        }
+    }
+
+    fn removed(scored: bool) -> AggregatedTaskSummary {
+        AggregatedTaskSummary {
+            identity: crate::summary::model::TaskIdentitySummary {
+                class: crate::process_tree::TaskClass::Game,
+                process_comm: "game".to_owned(),
+                comm: "render".to_owned(),
+            },
+            samples: 10,
+            p99_ns: 1,
+            max_ns: 1,
+            over_1ms: 0,
+            over_2ms: 0,
+            over_5ms: 0,
+            scored,
+        }
+    }
+
+    #[test]
+    fn a_comparison_of_nothing_is_a_failed_check_not_a_pass() {
+        for allow_removed in [false, true] {
+            let error = ensure_population(&diff(0, Vec::new()), allow_removed).unwrap_err();
+            assert!(
+                error.to_string().contains("no task was measured"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn removed_scored_tasks_fail_unless_explicitly_allowed() {
+        let gone = diff(1, vec![removed(true)]);
+        let error = ensure_population(&gone, false).unwrap_err();
+        assert!(
+            error.to_string().contains("1 scored baseline tasks"),
+            "{error}"
+        );
+        ensure_population(&gone, true).unwrap();
+        ensure_population(&diff(1, vec![removed(false)]), false).unwrap();
+    }
+}
