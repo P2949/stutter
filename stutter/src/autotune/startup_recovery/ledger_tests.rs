@@ -190,3 +190,37 @@ fn earlier_boot_journal_is_retired_and_missing_boot_identity_faults() {
     );
     assert!(executor.restored.borrow().is_empty());
 }
+
+#[test]
+fn a_bookkeeping_failure_on_one_token_does_not_stop_the_others_being_restored() {
+    let mut config = config("aggregate");
+    // Every history write fails, after the restore has already happened.
+    config.history_path = config.journal_path.parent().unwrap().join("history-dir");
+    std::fs::create_dir_all(&config.history_path).unwrap();
+    let ledger = kept_ledger_path(&config.journal_path);
+    record_kept(&ledger, entry("a")).unwrap();
+    record_kept(&ledger, entry("b")).unwrap();
+    crate::autotune::controller_journal::write_controller_journal_phase_with_metadata(
+        &config.journal_path,
+        ControllerJournalState::Keeping,
+        ExperimentId::new("experiment-c"),
+        ActionId::new("cpu-affinity-profile:c"),
+        Some(token("c")),
+        Default::default(),
+    )
+    .unwrap();
+    let mut executor = CountingExecutor::default();
+
+    let error = recover_controller_journal_with_executor(config, &mut executor).unwrap_err();
+
+    assert_eq!(executor.restored.borrow().len(), 3, "{error:#}");
+    let report = format!("{error:#}");
+    for named in [
+        "experiment-a",
+        "experiment-b",
+        "2 of 2",
+        "journal recovery also failed",
+    ] {
+        assert!(report.contains(named), "{named}: {report}");
+    }
+}

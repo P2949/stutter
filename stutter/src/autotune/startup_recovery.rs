@@ -198,9 +198,9 @@ pub fn recover_controller_journal_with_executor<E: StartupRecoveryRollbackExecut
     config: StartupRecoveryConfig,
     executor: &mut E,
 ) -> anyhow::Result<StartupRecoveryOutcome> {
-    let kept = ledger::recover_kept_ledger(&config, executor)?;
-    let journal = recover_journal_record(config, executor)?;
-    Ok(ledger::combine(kept, journal))
+    let kept = ledger::recover_kept_ledger(&config, executor);
+    let journal = recover_journal_record(config, executor);
+    ledger::settle(kept, journal)
 }
 
 fn recover_journal_record<E: StartupRecoveryRollbackExecutor + ?Sized>(
