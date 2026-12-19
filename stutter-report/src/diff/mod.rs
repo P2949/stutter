@@ -524,6 +524,25 @@ mod tests {
         assert_eq!(diff.removed_tasks[0].identity, "removed");
     }
 
+    /// R2-09: two task sets with nothing in common compare nothing. That is reported as an explicit zero with every task
+    /// listed as churn, never as a clean comparison with no regressions.
+    #[test]
+    fn disjoint_task_sets_compare_zero_tasks_and_report_every_task_as_churn() {
+        let diff = diff_report_task_sets(
+            vec![
+                task("old-a", 10, 20, 30, true),
+                task("old-b", 1, 2, 3, false),
+            ],
+            vec![task("new-a", 10, 20, 30, true)],
+        );
+
+        assert_eq!(diff.compared_tasks, 0);
+        assert!(diff.regressions.is_empty() && diff.improvements.is_empty());
+        assert_eq!(diff.removed_tasks.len(), 2);
+        assert_eq!(diff.new_tasks.len(), 1);
+        assert_eq!(diff.new_scored_tasks.len(), 1);
+    }
+
     #[test]
     fn run_diff_reports_score_latency_culprit_and_quality_metadata() {
         let diff = diff_report_runs(ReportRunDiffInput {
