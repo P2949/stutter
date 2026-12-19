@@ -177,15 +177,22 @@ impl ServiceActionService {
 
     /// Worker restart settles every root-issued token before accepting a new connection. The
     /// controller can subsequently repeat its own recovery; completed tokens are idempotent.
+    /// A ledger that cannot be read may hold any number of tokens, so it degrades the worker.
+    fn outstanding(&self) -> anyhow::Result<Vec<IssuedToken>> {
+        let issued = self
+            .read()
+            .inspect_err(|_| self.recovery_degraded.store(true, Ordering::Release))?;
+        Ok(issued
+            .into_iter()
+            .filter(|issued| !issued.restored)
+            .collect())
+    }
+
     pub(super) fn recover_issued(
         &self,
         policy: &crate::daemon_policy::DaemonPolicy,
     ) -> anyhow::Result<()> {
-        let outstanding: Vec<_> = self
-            .read()?
-            .into_iter()
-            .filter(|issued| !issued.restored)
-            .collect();
+        let outstanding = self.outstanding()?;
         let mut failures = Vec::new();
         for issued in &outstanding {
             let result = (|| {
@@ -378,11 +385,7 @@ impl PrivilegedActionService for ServiceActionService {
         &self,
         policy: &crate::daemon_policy::DaemonPolicy,
     ) -> anyhow::Result<usize> {
-        let outstanding = self
-            .read()?
-            .iter()
-            .filter(|issued| !issued.restored)
-            .count();
+        let outstanding = self.outstanding()?.len();
         self.recover_issued(policy)?;
         Ok(outstanding)
     }

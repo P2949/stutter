@@ -112,6 +112,20 @@ fn settling_takes_no_input_and_counts_only_its_own_outstanding_tokens() {
 }
 
 #[test]
+fn an_unreadable_token_ledger_leaves_the_worker_degraded_not_healthy() {
+    let root = crate::test_support::TestRoot::new("corrupt-service-token-ledger");
+    let service = ServiceActionService::new(&root.join("state"), 1000, None);
+    let policy = crate::daemon_policy::DaemonPolicy::apply_medium_risk(
+        crate::daemon_policy::ActionSource::Test,
+    );
+    fs::create_dir_all(root.join("state")).unwrap();
+    fs::write(&service.ledger, b"[{\"schema\": ").unwrap();
+    assert!(service.settle_issued_tokens(&policy).is_err());
+    assert!(service.recovery_degraded());
+    assert_eq!(fs::read(&service.ledger).unwrap(), b"[{\"schema\": ");
+}
+
+#[test]
 fn recovery_attempts_every_issued_token_and_keeps_unresolved_entries_outstanding() {
     let root = crate::test_support::TestRoot::new("settle-all-service-tokens");
     let service = ServiceActionService::new(&root.join("state"), 1000, None);
