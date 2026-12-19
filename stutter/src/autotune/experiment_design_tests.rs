@@ -444,3 +444,26 @@ fn a_budget_too_small_to_represent_is_refused() {
     assert!(bonferroni_confidence(0.05, 0).is_none());
     assert_eq!(bonferroni_confidence(0.05, 5), Some(0.99));
 }
+
+/// CX-13: an interval is never invented. A confidence outside (0, 1), a quantile outside its domain and an overflowing
+/// input all refuse; a very strict multiplicity correction still finds its critical value instead of being cut off.
+#[test]
+fn an_invalid_confidence_or_domain_refuses_and_an_extreme_quantile_is_still_found() {
+    let blocks = [1.0, 2.0, 3.0, 4.0];
+    for confidence in [0.0, 1.0, -0.5, 1.5, f64::NAN, f64::INFINITY] {
+        assert!(
+            paired_interval(&blocks, confidence).is_none(),
+            "{confidence}"
+        );
+    }
+    assert!(paired_interval(&[f64::MAX, -f64::MAX], 0.95).is_none());
+    for (p, df) in [(0.0, 5.0), (1.0, 5.0), (f64::NAN, 5.0), (0.9, 0.5)] {
+        assert!(t_quantile(p, df).is_none(), "{p} {df}");
+    }
+    let strict = t_quantile(1.0 - 1e-9, 3.0).expect("an extreme but usable quantile");
+    assert!(strict > t_quantile(0.995, 3.0).unwrap());
+    let symmetric = t_quantile(1e-9, 3.0).unwrap();
+    assert!((symmetric + strict).abs() < 1e-6 * strict);
+    assert_eq!(bonferroni_confidence(0.05, 0), None);
+    assert_eq!(bonferroni_confidence(1.0, 3), None);
+}
