@@ -7,7 +7,10 @@ use crate::autotune::runtime::AutotuneRuntimeConfig;
 pub fn recover_before_start(
     config: StartupRecoveryConfig,
 ) -> anyhow::Result<StartupRecoveryOutcome> {
-    if config.worker_only_mutation {
+    let worker_only = config.worker_only_mutation;
+    let journal_path = config.journal_path.clone();
+    let mut worker = Ok(0);
+    if worker_only {
         let socket = config.privileged_worker_socket.as_deref().ok_or_else(|| {
             anyhow::anyhow!("worker-only recovery requires an external worker socket")
         })?;
@@ -22,13 +25,10 @@ pub fn recover_before_start(
         )?;
         // The root worker's own ledger settles first: a controller journal that cannot be read must
         // not be the only thing standing between a moved task and its restoration.
-        let settled = crate::daemon::privilege::UnixSocketPrivilegedActionService::new(socket)
-            .settle_issued_tokens()?;
-        if settled > 0 {
-            log::warn!("autotune startup: the worker settled {settled} token(s) it had issued");
-        }
+        worker = crate::daemon::privilege::UnixSocketPrivilegedActionService::new(socket)
+            .settle_issued_tokens();
     }
-    let outcome = recover_controller_journal_on_startup(config)?;
+    let outcome = settle_worker(worker, || recover_controller_journal_on_startup(config))?;
     match &outcome {
         StartupRecoveryOutcome::Recovered {
             experiment_id,
@@ -62,12 +62,41 @@ pub fn recover_before_start(
         StartupRecoveryOutcome::ApplyingWithoutRollback {
             experiment_id,
             action_id,
-        } => log::warn!(
-            "autotune startup recovery: found applying journal without rollback token experiment_id={experiment_id} action_id={action_id}; no automatic rollback attempted"
-        ),
+        } => {
+            // The worker settles every token it issued before this point. Without it, nothing
+            // knows what was written, and the next apply would overwrite the only record.
+            anyhow::ensure!(
+                worker_only,
+                "autotune startup recovery: journal records an apply without a rollback token experiment_id={experiment_id} action_id={action_id}; no automatic restore is possible. Check the target, then move {} aside",
+                journal_path.display()
+            );
+            log::warn!(
+                "autotune startup recovery: journal without rollback token experiment_id={experiment_id} action_id={action_id}; the worker holds its own tokens"
+            );
+        }
         StartupRecoveryOutcome::Clean => {}
     }
     Ok(outcome)
+}
+
+/// The controller journal is attempted whatever the worker's own ledger reported.
+fn settle_worker(
+    worker: anyhow::Result<usize>,
+    journal: impl FnOnce() -> anyhow::Result<StartupRecoveryOutcome>,
+) -> anyhow::Result<StartupRecoveryOutcome> {
+    let outcome = journal();
+    match (worker, outcome) {
+        (Ok(settled), outcome) => {
+            if settled > 0 {
+                log::warn!("autotune startup: the worker settled {settled} token(s) it had issued");
+            }
+            outcome
+        }
+        (Err(worker), Ok(_)) => Err(worker),
+        (Err(worker), Err(journal)) => Err(worker.context(format!(
+            "controller journal recovery also failed: {journal:#}"
+        ))),
+    }
 }
 
 /// The recovery inputs of a live session: the same journal, history and worker socket it will use.
@@ -113,6 +142,58 @@ mod tests {
             std::path::PathBuf::from("/run/x/history.jsonl")
         );
         assert!(recovery.rollback_on_crash_recovery);
+    }
+
+    #[test]
+    fn a_worker_failure_does_not_stop_journal_recovery_and_both_are_reported() {
+        let attempted = std::cell::Cell::new(false);
+        let error = settle_worker(Err(anyhow::anyhow!("worker token stuck")), || {
+            attempted.set(true);
+            Err(anyhow::anyhow!("journal unreadable"))
+        })
+        .unwrap_err();
+        assert!(attempted.get());
+        let text = format!("{error:#}");
+        assert!(
+            text.contains("worker token stuck") && text.contains("journal unreadable"),
+            "{text}"
+        );
+        assert!(
+            settle_worker(Err(anyhow::anyhow!("stuck")), || Ok(
+                StartupRecoveryOutcome::Clean
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn an_apply_without_a_token_stops_a_start_that_has_no_worker_and_is_kept() {
+        let dir = std::env::temp_dir().join(format!(
+            "stutter-gate-tokenless-{}-{}",
+            std::process::id(),
+            crate::audit::unix_nanos_now()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let journal_path = dir.join("controller_journal.json");
+        crate::autotune::controller_journal::write_controller_journal_applying(
+            &journal_path,
+            crate::autotune::experiment::ExperimentId::new("experiment-a"),
+            crate::actions::ActionId::try_new("action-a").unwrap(),
+        )
+        .unwrap();
+        let config = StartupRecoveryConfig {
+            journal_path: journal_path.clone(),
+            audit_path: dir.join("audit.jsonl"),
+            history_path: dir.join("history.jsonl"),
+            state_snapshot_path: dir.join("state.json"),
+            ..StartupRecoveryConfig::default()
+        };
+        let error = recover_before_start(config).unwrap_err().to_string();
+        assert!(error.contains("experiment-a"), "{error}");
+        assert!(error.contains("controller_journal.json"), "{error}");
+        let record =
+            crate::autotune::controller_journal::read_controller_journal(&journal_path).unwrap();
+        assert!(record.may_have_mutated_system());
     }
 
     #[test]

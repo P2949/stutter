@@ -56,6 +56,7 @@ pub(crate) fn apply_journaled_action<A: TuningAction>(
     )?;
     let rollback = RefCell::new(None);
     let rollback_completed = Cell::new(false);
+    let apply_entered = Cell::new(false);
     let hooks = ActionHooks::after_apply(|token| {
         *rollback.borrow_mut() = Some(token.clone());
         write_controller_journal_applied_with_metadata(
@@ -88,7 +89,8 @@ pub(crate) fn apply_journaled_action<A: TuningAction>(
     .with_after_rollback(|_| {
         rollback_completed.set(true);
         write_controller_journal_clean(input.journal_path).map(|_| ())
-    });
+    })
+    .with_before_apply(|| apply_entered.set(true));
     let result = run_audited_action_with_audit_path_and_hooks(
         "autotune candidate",
         action,
@@ -97,6 +99,12 @@ pub(crate) fn apply_journaled_action<A: TuningAction>(
         hooks,
     );
     result.map_err(|source| {
+        // Refused before the action could write: leaving `applying` would read as a lost token.
+        if !apply_entered.get()
+            && let Err(error) = write_controller_journal_clean(input.journal_path)
+        {
+            log::warn!("failed to clear the journal of an action that never applied: {error:#}");
+        }
         JournaledActionFailure {
             source,
             rollback: rollback.into_inner(),
@@ -211,6 +219,36 @@ mod tests {
             Ok(())
         }
     }
+    #[test]
+    fn an_action_refused_before_apply_leaves_a_clean_journal() {
+        let dir = std::env::temp_dir().join(format!(
+            "stutter-journal-refused-{}-{}",
+            std::process::id(),
+            crate::audit::unix_nanos_now()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let journal = dir.join("controller_journal.json");
+        let action = FakeAction::new().with_fail_preflight();
+        apply_journaled_action(
+            &action,
+            ActionRunPolicy::apply_low_risk(
+                crate::daemon_policy::ActionSource::AutotuneRuntime,
+                false,
+            ),
+            JournaledActionInput {
+                journal_path: &journal,
+                audit_path: &dir.join("audit.jsonl"),
+                experiment_id: "experiment-a",
+                metadata: Default::default(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(
+            read_controller_journal(&journal).unwrap().state(),
+            ControllerJournalState::Clean
+        );
+    }
+
     #[test]
     fn controller_transaction_persists_rollback_before_verification() {
         let root = crate::test_support::TestRoot::new("controller-token-before-verify");

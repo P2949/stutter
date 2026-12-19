@@ -275,6 +275,7 @@ where
                 PolicyIntent::Apply,
                 &descriptor,
             )?;
+            hooks.run_before_apply();
             let apply_res =
                 action.apply_with_prepared_rollback(&mut |token| hooks.run_after_prepare(token));
             let rollback = match apply_res {

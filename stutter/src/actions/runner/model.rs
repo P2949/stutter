@@ -28,6 +28,7 @@ pub(crate) struct ActionHooks<'a> {
     after_prepare: Option<Box<AfterApplyHook<'a>>>,
     after_apply: Option<Box<AfterApplyHook<'a>>>,
     after_rollback: Option<Box<RollbackHook<'a>>>,
+    before_apply: Option<Box<dyn FnMut() + 'a>>,
 }
 
 impl<'a> ActionHooks<'a> {
@@ -36,6 +37,7 @@ impl<'a> ActionHooks<'a> {
             after_prepare: None,
             after_apply: None,
             after_rollback: None,
+            before_apply: None,
         }
     }
 
@@ -47,6 +49,7 @@ impl<'a> ActionHooks<'a> {
             after_prepare: None,
             after_apply: Some(Box::new(after_apply)),
             after_rollback: None,
+            before_apply: None,
         }
     }
 
@@ -56,6 +59,22 @@ impl<'a> ActionHooks<'a> {
     {
         self.after_prepare = Some(Box::new(after_prepare));
         self
+    }
+
+    /// Called immediately before the action may first write. A failure reported without this
+    /// having run left the system untouched.
+    pub(crate) fn with_before_apply<F>(mut self, before_apply: F) -> Self
+    where
+        F: FnMut() + 'a,
+    {
+        self.before_apply = Some(Box::new(before_apply));
+        self
+    }
+
+    pub(super) fn run_before_apply(&mut self) {
+        if let Some(hook) = self.before_apply.as_mut() {
+            hook();
+        }
     }
 
     pub(super) fn run_after_prepare(&mut self, token: &RollbackToken) -> ActionHookResult {
