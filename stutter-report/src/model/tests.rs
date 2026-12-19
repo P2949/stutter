@@ -108,3 +108,22 @@ fn an_unknown_data_quality_level_is_refused_not_mapped_to_a_known_one() {
         );
     }
 }
+
+/// CX-19: the same refusal holds for every other enum a stored report is read back into.
+#[test]
+fn every_report_enum_refuses_an_unknown_value() {
+    use super::{EvidenceQuality, PressureKind, RegressionMetric, SpikeClusterSource};
+    fn refused<T: serde::de::DeserializeOwned>(texts: &[&str]) {
+        for text in texts {
+            assert!(serde_json::from_str::<T>(text).is_err(), "{text}");
+        }
+    }
+    serde_json::from_str::<SpikeClusterSource>("\"SpikeEvents\"").unwrap();
+    refused::<SpikeClusterSource>(&["\"Frames\"", "\"spike_events\"", "0", "null"]);
+    serde_json::from_str::<EvidenceQuality>("\"direct\"").unwrap();
+    refused::<EvidenceQuality>(&["\"Direct\"", "\"guessed\"", "{\"missing\":{}}", "null"]);
+    serde_json::from_str::<PressureKind>("\"IoFull\"").unwrap();
+    refused::<PressureKind>(&["\"CpuFull\"", "\"io_full\"", "null"]);
+    serde_json::from_str::<RegressionMetric>("\"p99\"").unwrap();
+    refused::<RegressionMetric>(&["\"p95\"", "\"P99\"", "null"]);
+}
