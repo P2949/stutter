@@ -580,4 +580,40 @@ mod failed_connection_tests {
             );
         }
     }
+
+    /// The controller asks what is still fenced after an exchange failed; the same worker
+    /// answers it instead of being stuck or gone.
+    #[test]
+    fn fence_status_is_answered_after_a_failed_exchange() {
+        let service = InProcessPrivilegedActionService::default();
+        let policy = crate::daemon_policy::DaemonPolicy::apply_medium_risk(
+            crate::daemon_policy::ActionSource::Test,
+        );
+        let (worker_stream, mut client) = UnixStream::pair().unwrap();
+        client.write_all(b"{\"request\":").unwrap();
+        drop(client);
+        let failed = handle_privileged_worker_connection(worker_stream, &service, Some(&policy));
+        assert!(!matches!(failed, Ok(true)));
+
+        let (worker_stream, client) = UnixStream::pair().unwrap();
+        write_frame(
+            &client,
+            &PrivilegedWorkerRequest::FenceStatus,
+            Instant::now() + REQUEST_TIMEOUT,
+        )
+        .unwrap();
+        assert!(
+            !handle_privileged_worker_connection(worker_stream, &service, Some(&policy)).unwrap()
+        );
+        let response: PrivilegedWorkerResponse =
+            read_frame(&client, Instant::now() + RESPONSE_TIMEOUT).unwrap();
+        assert!(
+            matches!(
+                response,
+                PrivilegedWorkerResponse::FenceStatus { .. }
+                    | PrivilegedWorkerResponse::Error { .. }
+            ),
+            "{response:?}"
+        );
+    }
 }
