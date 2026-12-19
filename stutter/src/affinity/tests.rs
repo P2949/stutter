@@ -296,3 +296,18 @@ fn temp_dir(name: &str) -> PathBuf {
     ));
     dir
 }
+
+#[test]
+fn a_cpu_beyond_the_kernel_set_size_is_refused_not_dropped() {
+    let last = CpuMask::parse("1023").unwrap();
+    assert!(last.contains_cpu(1023));
+    for text in ["1024", "0-1024", "5000"] {
+        let error = CpuMask::parse(text).unwrap_err();
+        assert!(
+            error.to_string().contains("outside the supported"),
+            "{text}: {error:#}"
+        );
+    }
+    // A stored restore record naming such a CPU fails to load rather than shrinking.
+    assert!(serde_json::from_str::<CpuMask>("\"0,2048\"").is_err());
+}
