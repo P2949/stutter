@@ -1,4 +1,4 @@
-use super::pushln;
+use super::{push_schema_mismatch, pushln};
 use crate::model::DataQualitySummary;
 
 pub fn render_data_quality(data_quality: &DataQualitySummary) -> String {
@@ -13,6 +13,11 @@ pub fn render_data_quality(data_quality: &DataQualitySummary) -> String {
             "schema: {} expected={}",
             data_quality.schema_version, data_quality.expected_schema_version
         ),
+    );
+    push_schema_mismatch(
+        &mut output,
+        data_quality.schema_version,
+        data_quality.expected_schema_version,
     );
     pushln(
         &mut output,

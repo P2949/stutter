@@ -5,6 +5,19 @@ pub mod frame;
 pub mod header;
 pub mod quality;
 
+/// A run written under another schema than this report reads is said so in the report, not left for the reader to compare
+/// two numbers.
+pub(crate) fn push_schema_mismatch(output: &mut String, found: u32, expected: u32) {
+    if found != expected {
+        pushln(
+            output,
+            format!(
+                "schema_mismatch: run schema {found} is not the schema {expected} this report reads; values may be misread"
+            ),
+        );
+    }
+}
+
 pub(crate) fn pushln(output: &mut String, line: impl AsRef<str>) {
     output.push_str(line.as_ref());
     output.push('\n');
