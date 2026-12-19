@@ -284,6 +284,15 @@ pub fn suggestions_from_candidates_and_dry_run_records(
         candidates.len(),
         records.len()
     );
+    // A record for a different candidate would authorise this one by position.
+    for (candidate, record) in candidates.iter().zip(records.iter()) {
+        anyhow::ensure!(
+            record.candidate_name == candidate.candidate_name(),
+            "dry-run record `{}` does not belong to candidate `{}`",
+            record.candidate_name,
+            candidate.candidate_name()
+        );
+    }
     let mut suggestions = Vec::new();
 
     for (candidate, record) in candidates.iter().zip(records.iter()) {

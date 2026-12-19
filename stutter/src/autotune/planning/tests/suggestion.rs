@@ -641,3 +641,47 @@ fn a_different_number_of_candidates_and_records_is_refused_and_writes_nothing() 
         assert!(!candidate_plan_path(&candidate, &plan_dir).exists());
     }
 }
+
+/// A dry-run record that names a different candidate must not authorise this one
+/// just because it sits at the same position.
+#[test]
+fn a_dry_run_record_for_another_candidate_is_refused_and_writes_nothing() {
+    let plan_dir = temp_candidate_plan_dir("foreign-record");
+    let candidate = CandidateAction::Nice {
+        plan: NiceActionPlan {
+            name: "nice-real".to_owned(),
+            action: NiceAction {
+                targets: vec![TaskIdentity {
+                    tid: (4321).into(),
+                    process_pid: Some((4321).into()),
+                    comm: Some("browser".to_owned()),
+                    starttime_ticks: Some(9),
+                }],
+                nice: 5,
+                policy: NicePolicy::default(),
+            },
+            target_root_pid: Some(4321),
+            evidence: vec![CandidateEvidence::new("cpu_pressure", "high", 0.9)],
+            objective: ObjectiveKind::DesktopInteractivity,
+        },
+    };
+    let foreign = CandidateDryRunRecord {
+        candidate_name: "some-other-candidate".to_owned(),
+        affected_tasks: 1,
+        warnings: Vec::new(),
+        safety_class: SafetyClass::ReversibleLowRisk,
+        eligible: true,
+        reason: None,
+    };
+    let error = suggestions_from_candidates_and_dry_run_records(
+        std::slice::from_ref(&candidate),
+        &[foreign],
+        &plan_dir,
+        None,
+        SafetyClass::ReversibleMediumRisk,
+        "foreign",
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("does not belong"), "{error:#}");
+    assert!(!candidate_plan_path(&candidate, &plan_dir).exists());
+}
