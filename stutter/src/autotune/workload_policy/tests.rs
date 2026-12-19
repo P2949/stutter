@@ -197,3 +197,22 @@ fn linter_rejects_autonomous_system_wide_or_denied_families() {
             && lint.severity == LintSeverity::Error
     }));
 }
+
+/// PL-04: an empty objective list is today the explicit "any objective" rule, not a deny-all, and a non-empty list is
+/// exact. Pinned so the choice can only change on purpose (the design question of rejecting an empty list in config
+/// stays open on the reconciliation row).
+#[test]
+fn an_empty_objective_list_allows_any_objective_and_a_listed_one_only_that_objective() {
+    let rule = |objectives: &[ObjectiveKind]| WorkloadPolicyRule {
+        situation: SituationKind::Unknown,
+        allowed_families: BTreeSet::new(),
+        allowed_objectives: objectives.iter().copied().collect(),
+        autonomous_families: BTreeSet::new(),
+    };
+    let any = rule(&[]);
+    assert!(any.allows_objective(ObjectiveKind::ThermalRecovery));
+    assert!(any.allows_objective(ObjectiveKind::BrowserInteractivity));
+    let only = rule(&[ObjectiveKind::ThermalRecovery]);
+    assert!(only.allows_objective(ObjectiveKind::ThermalRecovery));
+    assert!(!only.allows_objective(ObjectiveKind::BrowserInteractivity));
+}
