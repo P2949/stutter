@@ -54,7 +54,8 @@ pub fn prepare(
     // every process lives in a leaf.
     let _ = fs::write(root.join("cgroup.subtree_control"), CONTROLLERS);
     give_to_owner(&root, uid, gid)?;
-    for entry in fs::read_dir(&root)?.flatten() {
+    for entry in fs::read_dir(&root)? {
+        let entry = entry?;
         let name = entry.file_name();
         let name = name.to_string_lossy();
         let delegable = name == "cgroup.procs"
