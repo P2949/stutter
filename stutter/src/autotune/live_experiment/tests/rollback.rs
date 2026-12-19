@@ -413,3 +413,53 @@ fn a_workload_that_is_gone_has_no_tasks_left_to_verify_a_rollback_against() {
         "a live workload still needs its rollback verified"
     );
 }
+
+/// LX-07: only a trial the session could measure counts against its candidate. The same revert, with the target gone,
+/// leaves the escalating-cooldown counter untouched; with the target present the counter starts.
+#[test]
+fn a_revert_the_session_could_not_measure_is_not_counted_against_the_candidate() {
+    let counted = |target_present: bool| {
+        let journal_path = temp_journal_path(if target_present {
+            "measured-revert"
+        } else {
+            "unmeasured-revert"
+        });
+        let mut manager = LiveExperimentManager::new();
+        manager.set_current_for_tests(nice_live_experiment_with_baseline_config());
+        let mut controller_state = ControllerRuntimeState {
+            unsuccessful_trials: Default::default(),
+            active_experiment: Some(crate::autotune::controller::ActiveExperiment {
+                baseline_signals: Default::default(),
+                experiment_id: ExperimentId::new("experiment-nice"),
+                candidate: medium_risk_candidate(),
+                baseline_score: score(1_000),
+            }),
+            ..ControllerRuntimeState::default()
+        };
+        let mut active_profile_state = ActiveProfileState::default();
+        let mut executor = FakeLiveExecutor {
+            post_rollback_active_config: Some(active_nice_config(42, 0)),
+            ..FakeLiveExecutor::default()
+        };
+        let mut observation = observation(1_200, 400);
+        observation.active_config_snapshot = Some(active_nice_config(42, 5));
+        observation.target_present = target_present;
+        let _ = manager.apply_decision_side_effects_with_executor(
+            medium_input(journal_path, None),
+            LiveExperimentRuntimeState {
+                controller_state: &mut controller_state,
+                active_profile_state: &mut active_profile_state,
+            },
+            &observation,
+            &AutotuneDecision::Revert {
+                experiment_id: ExperimentId::new("experiment-nice"),
+                reason: "candidate regressed".to_owned(),
+            },
+            "candidate regressed",
+            &mut executor,
+        );
+        !controller_state.unsuccessful_trials.is_empty()
+    };
+    assert!(counted(true));
+    assert!(!counted(false));
+}
