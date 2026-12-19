@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, path::PathBuf};
 use super::{
     analyze::{analyze, bootstrap, verdict},
     manifest::{Arm, Manifest, Placement, effective_cpus_of_status, parse_cpulist},
-    run::{Readback, Record, parse_readback, placed_command, readback_matches},
+    run::{Readback, Record, parse_readback, placed_command, preflight_tools, readback_matches},
 };
 
 pub(super) fn scratch(name: &str) -> PathBuf {
@@ -545,4 +545,37 @@ fn completion_markers_must_be_exactly_one_start_and_one_completion() {
         "no elapsed"
     );
     assert!(elapsed_ns("not json\n").is_err());
+}
+
+#[test]
+fn three_surviving_blocks_of_eight_after_timeouts_are_not_a_benefit() {
+    let dir = scratch("survivors");
+    let mut m = manifest(&dir);
+    m.blocks = 8;
+    let mut records = schedule_records(&m, None, |block, arm| {
+        (arm != "split" || block <= 3)
+            .then(|| standard_time(block, arm))
+            .flatten()
+    });
+    for record in records.iter_mut().filter(|r| !r.valid) {
+        record.reason = Some("compile did not succeed: timed out".into());
+    }
+    let report = analyze(&m, &write_legacy(&dir, &records)).expect("analysis");
+    let split = &report["effects"]["split"];
+    assert_eq!(split["blocks"], 3);
+    assert_eq!(split["verdict"], "Inconclusive");
+    assert_eq!(split["reason"], "InformativeCandidateAttrition");
+    assert_eq!(report["attrition"]["split"]["planned"], 8);
+    assert_eq!(report["attrition"]["split"]["recorded"], 8);
+    assert_eq!(report["attrition"]["split"]["compile_failures"], 5);
+}
+
+#[test]
+fn a_missing_tool_is_named_before_any_slot_runs() {
+    let dir = scratch("preflight");
+    let m = manifest(&dir);
+    let empty = Some(dir.clone().into_os_string());
+    let error = preflight_tools(&m, empty, |_| None).expect_err("no tools on PATH");
+    assert!(error.to_string().contains("is not on PATH"), "{error}");
+    assert!(preflight_tools(&m, None, |_| None).is_err());
 }
