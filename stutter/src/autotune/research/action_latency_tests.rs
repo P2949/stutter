@@ -348,3 +348,24 @@ fn an_invalid_pair_cannot_drop_out_of_a_fixed_count_and_leave_a_gain() {
     assert_eq!(decide(4, 3, 0, 0, 0, wide), Decision::Inconclusive);
     assert_eq!(decide(4, 3, 0, 0, 0, None), Decision::Inconclusive);
 }
+
+/// S-02: three improved pairs and one with no effect are a majority, but the interval of the paired change then reaches
+/// below the minimum improvement, so the study is not a keep, and it is not a null either.
+#[test]
+fn three_improved_pairs_and_one_without_effect_are_not_a_keep() {
+    let mixed = check(&record(|v| {
+        v["pairs"] = json!([
+            pair(0, 1, 20 * MS, 3 * MS / 2),
+            pair(3, 2, 20 * MS, 3 * MS / 2),
+            pair(4, 5, 20 * MS, 3 * MS / 2),
+            pair(7, 6, 20 * MS, 20 * MS),
+        ]);
+    }))
+    .unwrap();
+    assert_eq!(
+        (mixed.improved, mixed.no_effect, mixed.regressed),
+        (3, 1, 0)
+    );
+    assert_ne!(mixed.decision, Decision::Keep);
+    assert_ne!(mixed.decision, Decision::Null);
+}
