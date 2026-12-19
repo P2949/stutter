@@ -465,3 +465,65 @@ fn unknown_owner_state_restores_and_unrelated_owners_leave_an_experiment_alone()
     assert!(!runtime.abort_on_owner_appearance(Some(&busy)).unwrap());
     assert!(runtime.has_active_experiment());
 }
+
+/// D-05: GameMode (task priority) arriving while a Nice experiment measures is a claim on the very domain the
+/// experiment changes, so it is restored at once; the same arrival leaves an affinity-free fake alone (shown above).
+#[test]
+fn an_owner_arriving_for_the_domain_a_real_candidate_changes_restores_it() {
+    use crate::{
+        actions::{
+            TaskIdentity,
+            nice::{NiceAction, NicePolicy},
+        },
+        autotune::{
+            objective::ObjectiveKind,
+            planning::{
+                candidate::{CandidateAction, CandidateEvidence},
+                executable_plan::NiceActionPlan,
+            },
+        },
+        integrations::{Daemon, KnownOwner, OwnerReport, SchedExt},
+    };
+    let candidate = CandidateAction::Nice {
+        plan: NiceActionPlan {
+            name: "nice-owner-arrival".to_owned(),
+            action: NiceAction {
+                targets: vec![TaskIdentity {
+                    tid: (1234).into(),
+                    process_pid: Some((1234).into()),
+                    comm: Some("game".to_owned()),
+                    starttime_ticks: Some(77),
+                }],
+                nice: 5,
+                policy: NicePolicy::default(),
+            },
+            target_root_pid: Some(1234),
+            evidence: vec![CandidateEvidence::new("cpu_pressure", "high", 0.9)],
+            objective: ObjectiveKind::DesktopInteractivity,
+        },
+    };
+    let mut daemons = std::collections::BTreeMap::new();
+    for (owner, _) in crate::integrations::owner_domains() {
+        daemons.insert(owner, Daemon::NotRunning);
+    }
+    let quiet = OwnerReport {
+        sched_ext: SchedExt::Disabled,
+        daemons: daemons.clone(),
+    };
+    daemons.insert(KnownOwner::GameMode, Daemon::Running);
+    let busy = OwnerReport {
+        sched_ext: SchedExt::Disabled,
+        daemons,
+    };
+    let mut runtime = simulated_runtime_with_active_experiment();
+    runtime
+        .live_experiments
+        .set_current_for_tests(fake_live_experiment(candidate));
+    runtime
+        .transition_runtime_phase(AutotuneRuntimePhase::MeasuringCandidate, "test")
+        .unwrap();
+    assert!(!runtime.abort_on_owner_appearance(Some(&quiet)).unwrap());
+    assert!(runtime.has_active_experiment());
+    assert!(runtime.abort_on_owner_appearance(Some(&busy)).unwrap());
+    assert!(!runtime.has_active_experiment());
+}
