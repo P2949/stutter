@@ -595,3 +595,49 @@ fn candidate_plan_file_carries_and_enforces_the_operation() {
     );
     let _ = fs::remove_dir_all(&plan_dir);
 }
+
+/// PL-05: candidates and dry-run records are paired by position, so a different count is refused outright and writes no
+/// plan file, instead of silently dropping or misattributing a candidate.
+#[test]
+fn a_different_number_of_candidates_and_records_is_refused_and_writes_nothing() {
+    let plan_dir = temp_candidate_plan_dir("length-mismatch");
+    let candidate = CandidateAction::Nice {
+        plan: NiceActionPlan {
+            name: "nice-mismatch".to_owned(),
+            action: NiceAction {
+                targets: vec![TaskIdentity {
+                    tid: (4321).into(),
+                    process_pid: Some((4321).into()),
+                    comm: Some("browser".to_owned()),
+                    starttime_ticks: Some(9),
+                }],
+                nice: 5,
+                policy: NicePolicy::default(),
+            },
+            target_root_pid: Some(4321),
+            evidence: vec![CandidateEvidence::new("cpu_pressure", "high", 0.9)],
+            objective: ObjectiveKind::DesktopInteractivity,
+        },
+    };
+    let record = CandidateDryRunRecord {
+        candidate_name: candidate.candidate_name().to_owned(),
+        affected_tasks: 1,
+        warnings: Vec::new(),
+        safety_class: candidate.safety_class(),
+        eligible: true,
+        reason: None,
+    };
+    for records in [Vec::new(), vec![record.clone(), record.clone()]] {
+        let error = suggestions_from_candidates_and_dry_run_records(
+            std::slice::from_ref(&candidate),
+            &records,
+            &plan_dir,
+            None,
+            SafetyClass::ReversibleMediumRisk,
+            "mismatch",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("dry-run records"), "{error:#}");
+        assert!(!candidate_plan_path(&candidate, &plan_dir).exists());
+    }
+}
