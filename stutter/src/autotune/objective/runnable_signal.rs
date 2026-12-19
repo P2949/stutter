@@ -398,4 +398,24 @@ mod target_signal_tests {
         let signal = runnable_signals_for_target(&[interval], 10, 77);
         assert!(signal.runnable_latency_p99_ns.unwrap() >= 2_000_000);
     }
+
+    /// LX-01: the 1, 2 and 5 ms tail counts are strictly greater-than. An event exactly on a threshold is not over it, one
+    /// nanosecond more is, and an equal count of each is counted exactly.
+    #[test]
+    fn events_exactly_on_a_threshold_are_not_over_it_and_one_nanosecond_more_is() {
+        for threshold in [1_000_000_u64, 2_000_000, 5_000_000] {
+            let mut histogram = LatencyHistogram::new();
+            for _ in 0..7 {
+                histogram.record(threshold);
+            }
+            for _ in 0..7 {
+                histogram.record(threshold + 1);
+            }
+            assert_eq!(
+                tail_count(&histogram.snapshot(), threshold),
+                7,
+                "{threshold}"
+            );
+        }
+    }
 }
