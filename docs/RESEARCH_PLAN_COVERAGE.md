@@ -1665,3 +1665,14 @@ The agent did not create `gpu-stability-acks`.
 Remaining blockers for commissioning:
 - the GPU incident acknowledgement (human-only);
 - an owner-granted switch scope for the Audit 37 candidate. The candidate was dry-activated only; it was not switched.
+
+## Reading the crosswalk correctly (Audit 49, B-18)
+
+- The twelve rows the plan closes as Observed name a closure role (`planned_closure`), not a physical test. A row
+  reads as observed only through `observed_disposition` with a digest of the campaign's own evidence; with none it is
+  `NotObservedInThisCampaign`, and a row the plan blocks or excludes is never a missing signal.
+- The live G1 reading in `RESEARCH_CHILD_FUNNEL.md` (`g1-live-ipc-2026-11-17.json`) describes the controller at that
+  date. It is a historical observation, not a statement about the currently deployed build, and a later controller may
+  answer differently; re-observe before relying on it.
+- Documentation here follows code and evidence. A claim with no passing test or retained evidence file is a plan, not a
+  result, and nothing in these files authorizes a physical run, a deploy or an acknowledgement.
