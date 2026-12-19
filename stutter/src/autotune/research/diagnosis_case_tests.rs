@@ -427,3 +427,29 @@ fn a_ruling_out_is_recomputed_from_the_topology_it_names() {
     );
     assert!(!ruled("", "0-3", &["0,1"]).leaves_no_separate_core());
 }
+
+/// A definite claim the oracle has no name for, made about a clean idle game, is a false positive and is kept.
+#[test]
+fn an_irq_claimed_on_the_clean_idle_case_is_kept_and_scored_as_a_false_positive() {
+    let irq = attempt(saw(gpu(40), &[StutterCause::IrqDelayCandidate]), QUIET_NS);
+    let row = judged(DiagnosisCase::CleanIdle, &bare(), &quiet(), &irq).unwrap();
+    assert!(!row.abstained && row.reported.is_empty(), "{row:?}");
+    assert_eq!(row.unmapped, ["IrqDelayCandidate"]);
+    let truths = vec![DiagnosisCase::CleanIdle.truth_row()];
+    let evaluation = evaluate(&CaseFile {
+        schema: 1,
+        committed_unix: 900,
+        truths_sha256: truths_digest(&truths),
+        truths,
+        diagnoses: vec![row],
+    })
+    .unwrap();
+    assert_eq!(
+        (
+            evaluation.false_positive_cases,
+            evaluation.correct_abstentions
+        ),
+        (1, 0),
+        "{evaluation:?}"
+    );
+}
