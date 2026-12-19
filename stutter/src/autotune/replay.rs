@@ -603,6 +603,24 @@ mod tests {
     }
 
     #[test]
+    fn one_kernel_drop_alone_makes_an_otherwise_clean_replay_low_quality() {
+        let root = replay_fixture_root("drop-only");
+        let mut artifacts = session_io::load_run_artifacts(
+            &root.join("gpu_bound"),
+            ArtifactSelection::autotune_replay(),
+        )
+        .unwrap();
+        assert!(!is_low_quality_replay(&artifacts));
+        artifacts.session.core.drop_counters.ringbuf_reserve_failed = 1;
+        assert!(is_low_quality_replay(&artifacts));
+        assert_eq!(
+            low_quality_reasons(&artifacts),
+            ["eBPF drop counters observed: 1"]
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn session_tasks_convert_to_target_snapshot_parts() {
         let tasks = vec![
             session_task(7, true, TaskClass::Game),
