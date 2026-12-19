@@ -154,8 +154,14 @@ fn authorized_requests_are_receipted_and_unauthorized_peers_cannot_overwrite_the
         },
     );
     conflicting.request_id = request.request_id.clone();
-    let conflict = server.handle(peer(me()), conflicting);
+    let conflict = server.handle(peer(me()), conflicting.clone());
     assert_eq!(conflict.status, ResponseStatus::Rejected);
+    let again = server.handle(peer(me()), conflicting);
+    assert_eq!(again.status, ResponseStatus::Rejected, "rejected replay");
+    assert_eq!(
+        fs::read(server.state.receipts().join(&receipt)).unwrap(),
+        original
+    );
     assert_eq!(calls.0.lock().unwrap().len(), 1, "conflicting replay ran");
     assert_eq!(
         calls.0.lock().unwrap().len(),
