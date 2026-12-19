@@ -60,6 +60,19 @@ const BUILD: &[CommandSpec] = &[
         ],
     ),
     spec("cargo", &["test", "-p", "xtask"]),
+    // The Wayland probe is compiled out of the default features, so its tests run only with the feature on.
+    spec(
+        "cargo",
+        &[
+            "test",
+            "-p",
+            "stutter",
+            "--features",
+            "wayland-probe",
+            "--lib",
+            "wayland_probe",
+        ],
+    ),
     spec("cargo", &["test", "-p", "stutter-validation-runner"]),
 ];
 
