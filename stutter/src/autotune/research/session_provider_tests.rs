@@ -326,15 +326,14 @@ fn a_descendant_that_left_the_group_is_ended_and_shown_gone() {
     )
     .unwrap();
     session.start().unwrap();
+    // The shell creates the file before it writes the pid into it: wait for the number, not the file.
     let began = Instant::now();
-    while !pidfile.exists() && began.elapsed() < Duration::from_secs(5) {
+    let read_pid =
+        || -> Option<u32> { std::fs::read_to_string(&pidfile).ok()?.trim().parse().ok() };
+    while read_pid().is_none() && began.elapsed() < Duration::from_secs(5) {
         std::thread::sleep(Duration::from_millis(20));
     }
-    let escaped: u32 = std::fs::read_to_string(&pidfile)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
+    let escaped: u32 = read_pid().expect("the escaped descendant never wrote its pid");
     assert!(std::path::Path::new(&format!("/proc/{escaped}")).exists());
     assert_eq!(session.stop(), Ok(()));
     let began = Instant::now();
