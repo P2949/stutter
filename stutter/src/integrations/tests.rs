@@ -545,3 +545,19 @@ fn the_real_fifteen_byte_scx_helper_thread_is_a_kernel_helper_and_an_impostor_is
     );
     fs::remove_dir_all(&base).unwrap();
 }
+
+/// D-05: TuneD appearing mid-experiment is noticed for the CPU-power and VM-knob domains it manages and for nothing else.
+#[test]
+fn tuned_appearing_during_an_experiment_is_noticed_for_its_own_domains_only() {
+    let base = root("tuned-appear");
+    let (proc_root, sys) = (base.join("proc"), base.join("sys"));
+    fs::create_dir_all(&proc_root).unwrap();
+    let before = claimed_domains(&probe(&proc_root, &sys));
+    process(&proc_root, 1, "tuned");
+    let busy = probe(&proc_root, &sys);
+    assert!(owner_appeared_for(&before, &busy, Op::VmSwappiness));
+    assert!(owner_appeared_for(&before, &busy, Op::CpuPowerGovernor));
+    assert!(!owner_appeared_for(&before, &busy, Op::Nice));
+    assert!(!owner_appeared_for(&before, &busy, Op::CpuAffinityProfile));
+    fs::remove_dir_all(&base).unwrap();
+}
