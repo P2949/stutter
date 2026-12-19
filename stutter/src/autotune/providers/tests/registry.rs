@@ -78,3 +78,31 @@ fn registered_providers_expose_complete_policy_metadata() {
         );
     }
 }
+
+/// PL-00: the registry is exactly this set of families for this policy. Adding or removing a provider has to change
+/// this list on purpose; the boundary is that nothing outside it proposes an action.
+#[test]
+fn the_registry_is_exactly_the_documented_set_of_families() {
+    let mut families = CandidateProviderRegistry::default_for_policy(
+        &policy_with_system_wide_suggestions(DaemonMode::Suggest),
+    )
+    .families();
+    families.sort_unstable();
+    let before = families.len();
+    families.dedup();
+    assert_eq!(before, families.len(), "a family is registered twice");
+    assert_eq!(
+        families,
+        [
+            "cgroup_placement",
+            "cpu_affinity_profile",
+            "cpu_power",
+            "gpu_power",
+            "ionice",
+            "irq_affinity",
+            "nice",
+            "uclamp",
+            "vm_knob",
+        ]
+    );
+}
