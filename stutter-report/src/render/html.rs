@@ -112,6 +112,7 @@ fn render_header(html: &mut String, header: &ReportHeaderSummary) {
         "expected_schema_version",
         &header.expected_schema_version.to_string(),
     );
+    push_schema_mismatch(html, header.schema_version, header.expected_schema_version);
     push_dt_dd(html, "run_name", &header.run_name);
     push_dt_dd(html, "duration_ms", &header.duration_ms.to_string());
     push_dt_dd(html, "stop_reason", &header.stop_reason);
@@ -161,6 +162,11 @@ fn render_data_quality(html: &mut String, data_quality: &DataQualitySummary) {
         html,
         "expected_schema_version",
         &data_quality.expected_schema_version.to_string(),
+    );
+    push_schema_mismatch(
+        html,
+        data_quality.schema_version,
+        data_quality.expected_schema_version,
     );
     push_dt_dd(
         html,
@@ -406,6 +412,20 @@ fn push_optional_dt_dd(html: &mut String, name: &str, value: Option<&str>) {
     }
 }
 
+/// A run written under another schema than this report reads is said so in the report itself, not left for the reader to
+/// compare two numbers.
+fn push_schema_mismatch(html: &mut String, found: u32, expected: u32) {
+    if found != expected {
+        push_dt_dd(
+            html,
+            "schema_mismatch",
+            &format!(
+                "run schema {found} is not the schema {expected} this report reads; values may be misread"
+            ),
+        );
+    }
+}
+
 fn push_dt_dd(html: &mut String, name: &str, value: &str) {
     html.push_str("        <dt>");
     html.push_str(&escape_html(name));
@@ -626,5 +646,37 @@ mod tests {
         assert!(!html.contains("launcher<&>"));
         assert!(!html.contains("render<&>"));
         assert!(!html.contains("low sample count <unsafe>"));
+    }
+
+    #[test]
+    fn a_run_of_another_schema_is_flagged_in_the_report_and_a_matching_one_is_not() {
+        let render_with = |found: u32| {
+            let mut model = ReportModel::new().with_run_id(RunId::new("run-schema"));
+            model.header = Some(ReportHeaderSummary {
+                file_path: "runs/run/summary.json".to_owned(),
+                schema_version: found,
+                expected_schema_version: 22,
+                run_name: "run".to_owned(),
+                duration_ms: 1,
+                stop_reason: "completed".to_owned(),
+                manual_pids: Vec::new(),
+                tree_roots: Vec::new(),
+                include_comm: Vec::new(),
+                exclude_comm: Vec::new(),
+                event_stream_warning: None,
+                watch_process: "game".to_owned(),
+                persistent: false,
+                csv_stream: "none".to_owned(),
+                active_target_pids_count: 0,
+            });
+            let mut quality = minimal_data_quality(DataQualityLevel::High);
+            quality.schema_version = found;
+            model.data_quality = Some(quality);
+            render_report(&model)
+        };
+        let mismatched = render_with(21);
+        assert_eq!(mismatched.matches("schema_mismatch").count(), 2);
+        assert!(mismatched.contains("run schema 21 is not the schema 22"));
+        assert!(!render_with(22).contains("schema_mismatch"));
     }
 }
