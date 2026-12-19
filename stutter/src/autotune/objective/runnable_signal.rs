@@ -368,4 +368,34 @@ mod target_signal_tests {
             );
         }
     }
+
+    /// E-05/E-10: the objective follows the histogram, not the record's own percentile fields. A record whose stored p99
+    /// reads low (as a truncated raw store would) still yields the heavy tail the histogram holds.
+    #[test]
+    fn the_signal_follows_the_histogram_when_the_records_own_percentile_reads_low() {
+        let mut histogram = LatencyHistogram::new();
+        for _ in 0..1_900 {
+            histogram.record(500_000);
+        }
+        for _ in 0..100 {
+            histogram.record(20_000_000);
+        }
+        let snapshot = histogram.snapshot();
+        let interval = IntervalRecord {
+            process_pid: Some(10),
+            process_start_ticks: Some(77),
+            class: TaskClass::Game,
+            samples: 2_000,
+            max_ns: 20_000_000,
+            p95_ns: 500_000,
+            p99_ns: 500_000,
+            over_1ms: tail_count(&snapshot, 1_000_000),
+            over_2ms: tail_count(&snapshot, 2_000_000),
+            over_5ms: tail_count(&snapshot, 5_000_000),
+            histogram: snapshot,
+            ..Default::default()
+        };
+        let signal = runnable_signals_for_target(&[interval], 10, 77);
+        assert!(signal.runnable_latency_p99_ns.unwrap() >= 2_000_000);
+    }
 }
