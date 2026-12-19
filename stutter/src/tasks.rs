@@ -58,16 +58,21 @@ impl BpfTaskMap for AyaHashMap<MapData, u32, u8> {
         AyaHashMap::insert(self, k, v, f).map_err(|e| anyhow::anyhow!(e))
     }
     fn remove(&mut self, k: &u32) -> anyhow::Result<()> {
-        // A key that is already gone is what was asked for; failing would drop the rest of the diff.
-        match AyaHashMap::remove(self, k) {
-            Err(aya::maps::MapError::KeyNotFound) => Ok(()),
-            Err(aya::maps::MapError::SyscallError(error))
-                if error.io_error.kind() == std::io::ErrorKind::NotFound =>
-            {
-                Ok(())
-            }
-            other => other.map_err(|e| anyhow::anyhow!(e)),
+        removed_or_already_absent(AyaHashMap::remove(self, k))
+    }
+}
+
+/// A key that is already gone is what was asked for (the exit hook removes it first); failing would drop the
+/// rest of the diff.
+fn removed_or_already_absent(result: Result<(), aya::maps::MapError>) -> anyhow::Result<()> {
+    match result {
+        Err(aya::maps::MapError::KeyNotFound) => Ok(()),
+        Err(aya::maps::MapError::SyscallError(error))
+            if error.io_error.kind() == std::io::ErrorKind::NotFound =>
+        {
+            Ok(())
         }
+        other => other.map_err(|e| anyhow::anyhow!(e)),
     }
 }
 
@@ -120,13 +125,17 @@ impl TaskTracker {
             );
         }
 
-        self.handle_replacements(
+        let replaced = self.handle_replacements(
             &snapshot.tasks,
             input.tree_events,
             &mut prev_faults_map,
             input.elapsed_ms,
             input.recording_started,
         );
+        // The exit hook dropped a reused thread id from the kernel filter; the task now holding it must be added back.
+        for tid in replaced {
+            input.target_pid_map.insert(tid, 1, 0)?;
+        }
 
         let diffs: Vec<(TargetDiffAction, TaskInfo)> = {
             let active_snapshot = self.active_targets.clone();
@@ -250,7 +259,8 @@ impl TaskTracker {
         prev_faults_map: &mut Option<&mut AyaHashMap<MapData, u32, [u64; 2]>>,
         elapsed_ms: u64,
         recording_started: Option<Instant>,
-    ) {
+    ) -> Vec<u32> {
+        let mut replaced = Vec::new();
         for (tid, desired) in desired_tasks {
             if let Some(active) = self.active_targets.get(tid)
                 && !crate::process_tree::same_logical_task(active, desired)
@@ -293,8 +303,10 @@ impl TaskTracker {
 
                 self.active_targets.insert(*tid, desired.clone());
                 self.known_targets.insert(*tid, desired.clone());
+                replaced.push(tid_raw);
             }
         }
+        replaced
     }
 }
 
@@ -557,5 +569,103 @@ mod retention_tests {
 
         let kept: Vec<u32> = tracker.stats_by_task.keys().map(|t| t.as_u32()).collect();
         assert_eq!(kept, vec![3, 4, 5]);
+    }
+}
+
+#[cfg(test)]
+mod churn_tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use crate::process_tree::{TargetSnapshot, TaskClass};
+
+    #[derive(Default)]
+    struct Filter(BTreeSet<u32>);
+
+    impl BpfTaskMap for Filter {
+        fn insert(&mut self, k: u32, _: u8, _: u64) -> anyhow::Result<()> {
+            self.0.insert(k);
+            Ok(())
+        }
+        fn remove(&mut self, k: &u32) -> anyhow::Result<()> {
+            self.0.remove(k);
+            Ok(())
+        }
+    }
+
+    fn task(tid: u32, started: u64) -> TaskInfo {
+        TaskInfo {
+            tid: tid.into(),
+            process_pid: tid.into(),
+            process_ppid: 1.into(),
+            comm: "worker".into(),
+            process_comm: "game".into(),
+            process_starttime_ticks: Some(started),
+            task_starttime_ticks: Some(started),
+            exe_dev: None,
+            exe_ino: None,
+            class: TaskClass::Game,
+            sched_policy: None,
+            from_cgroup: false,
+        }
+    }
+
+    async fn refresh(tracker: &mut TaskTracker, filter: &mut Filter, tasks: Vec<TaskInfo>) {
+        let snapshot = TargetSnapshot {
+            tasks: tasks.into_iter().map(|t| (t.task_id(), t)).collect(),
+            process_roots: BTreeSet::new(),
+            budget_report: Default::default(),
+        };
+        tracker
+            .refresh_internal(RefreshInternalInput {
+                snapshot,
+                max_tasks: 4_096,
+                tree_events: &mut Vec::new(),
+                elapsed_ms: 1,
+                recording_started: None,
+                prev_faults_map: None,
+                target_pid_map: filter,
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_thread_id_reused_between_scans_is_put_back_into_the_kernel_filter() {
+        let (mut tracker, mut filter) = (TaskTracker::default(), Filter::default());
+        refresh(&mut tracker, &mut filter, vec![task(7, 10)]).await;
+        // The exit hook removes the id when the first holder exits.
+        filter.0.remove(&7);
+
+        refresh(&mut tracker, &mut filter, vec![task(7, 20)]).await;
+
+        assert!(filter.0.contains(&7));
+        assert_eq!(
+            tracker.active_targets[&Tid::from(7_u32)].task_starttime_ticks,
+            Some(20)
+        );
+    }
+
+    #[tokio::test]
+    async fn process_churn_keeps_retention_bounded_and_the_filter_exact() {
+        let (mut tracker, mut filter) = (TaskTracker::default(), Filter::default());
+        for batch in 0..12_u32 {
+            let tasks = (1..=1_000)
+                .map(|n| task(batch * 1_000 + n, u64::from(batch) + 1))
+                .collect();
+            refresh(&mut tracker, &mut filter, tasks).await;
+            let active: BTreeSet<u32> = tracker.active_targets.keys().map(|t| t.as_u32()).collect();
+            assert_eq!(filter.0, active);
+        }
+        let bound = MAX_INACTIVE_TASKS + tracker.active_targets.len();
+        assert!(tracker.stats_by_task.len() <= bound);
+        assert!(tracker.known_targets.len() <= bound);
+        assert!(tracker.task_exe_inodes.len() <= bound);
+    }
+
+    #[test]
+    fn a_key_the_exit_hook_already_removed_is_not_an_error() {
+        assert!(removed_or_already_absent(Err(aya::maps::MapError::KeyNotFound)).is_ok());
+        assert!(removed_or_already_absent(Err(aya::maps::MapError::ProgramNotLoaded)).is_err());
     }
 }
