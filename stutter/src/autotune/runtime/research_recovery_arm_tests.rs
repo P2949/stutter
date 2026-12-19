@@ -47,3 +47,21 @@ fn a_marker_without_its_settings_file_keeps_recovery_unresolved() {
     assert!(restore_arm(&study, ProtonSource::Ge, crate::syscall::geteuid()).is_err());
     assert!(marker.exists());
 }
+
+#[test]
+fn a_failed_historical_fallback_reports_the_primary_error_first_and_keeps_both() {
+    let root = study();
+    let dir = crate::syscall::open_dir_no_symlinks(root.path()).unwrap();
+    let primary = anyhow::anyhow!("primary-recovery-marker");
+    let error = recover_completed_or_report(&dir, crate::syscall::geteuid(), 1, primary)
+        .err()
+        .expect("an empty campaign directory has no completed history")
+        .to_string();
+    let first = error
+        .find("campaign recovery failed (primary-recovery-marker)")
+        .expect("primary error");
+    let second = error
+        .find("completed-history verification failed (")
+        .expect("fallback error");
+    assert!(first < second, "{error}");
+}

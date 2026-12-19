@@ -290,6 +290,79 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_or_zero_target_start_tick_is_refused_before_any_mutation() {
+        use crate::{
+            actions::cgroup::{CgroupPlacementAction, CgroupPlacementTarget},
+            autotune::planning::{
+                candidate::CandidateAction, executable_plan::CgroupPlacementActionPlan,
+            },
+        };
+        let refusal = |candidate: CandidateAction| {
+            let request = PrivilegedWorkerRequest::DryRun {
+                plan: PrivilegedWorkerCandidatePlan::from_plan_request(
+                    &CandidatePlanRequest::from_candidate(
+                        candidate,
+                        crate::audit::unix_nanos_now(),
+                    ),
+                ),
+                policy: crate::daemon_policy::DaemonPolicy::apply_medium_risk(
+                    crate::daemon_policy::ActionSource::Test,
+                ),
+                context: Default::default(),
+                max_plan_age_nanos: 1_000_000_000,
+            };
+            validate_request(&request).err().is_some_and(|error| {
+                format!("{error:#}").contains("candidate_plan_metadata_mismatch")
+            })
+        };
+        let affinity = |ticks: Option<u64>| {
+            let mut candidate = CandidateAction::cpu_affinity_profile_for(
+                crate::profiles::Profile {
+                    name: "bounded-wire".into(),
+                    rules: vec![],
+                },
+                std::process::id(),
+                crate::autotune::objective::ObjectiveKind::GameRunnableLatency,
+            );
+            if let CandidateAction::CpuAffinityProfile { plan } = &mut candidate {
+                plan.tree_starttime_ticks = ticks;
+            }
+            candidate
+        };
+        let cgroup = |root: Option<u64>, task: Option<u64>| CandidateAction::CgroupPlacement {
+            plan: CgroupPlacementActionPlan {
+                name: "owned-game".into(),
+                target_root_pid: Some(42),
+                target_root_starttime_ticks: root,
+                evidence: vec![],
+                objective: crate::autotune::objective::ObjectiveKind::GameRunnableLatency,
+                action: CgroupPlacementAction {
+                    cgroup_root: "/sys/fs/cgroup".into(),
+                    target_cgroup: "/owned/game".into(),
+                    targets: vec![CgroupPlacementTarget {
+                        identity: crate::actions::TaskIdentity {
+                            tid: 42u32.into(),
+                            process_pid: Some(42u32.into()),
+                            comm: None,
+                            starttime_ticks: task,
+                        },
+                        class: crate::process_tree::TaskClass::Game,
+                    }],
+                    cpuset_cpus: None,
+                    cpuset_mems: None,
+                },
+            },
+        };
+        assert!(!refusal(affinity(Some(100))));
+        assert!(!refusal(cgroup(Some(100), Some(100))));
+        for bad in [None, Some(0)] {
+            assert!(refusal(affinity(bad)), "{bad:?}");
+            assert!(refusal(cgroup(bad, Some(100))), "{bad:?}");
+            assert!(refusal(cgroup(Some(100), bad)), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn the_controller_uid_comes_from_the_passwd_database_without_a_program() {
         let passwd = "root:x:0:0::/root:/bin/sh\nalice:x:1000:100::/home/alice:/bin/sh\nbad:x:nan:1::/:/bin/sh\n";
         assert_eq!(uid_in_passwd(passwd, "alice"), Some(1000));

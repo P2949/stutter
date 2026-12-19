@@ -231,3 +231,16 @@ fn an_unreadable_target_is_unknown_not_gone_and_never_a_stale_candidate() {
     assert!(format!("{error:#}").contains("target_revalidation_unreadable"));
     fs::remove_dir_all(proc_root).ok();
 }
+
+#[test]
+fn caller_cannot_extend_the_candidate_plan_age_limit() {
+    let service = InProcessPrivilegedActionService::default();
+    let mut request = fake_apply_request();
+    request.plan.created_unix_nanos = crate::audit::unix_nanos_now() - 31_000_000_000;
+    request.max_plan_age_nanos = u128::MAX;
+
+    let err = service.apply_candidate(request).unwrap_err().to_string();
+
+    assert!(err.contains("stale_candidate_plan"), "{err}");
+    assert!(err.contains("30000000000"), "{err}");
+}
