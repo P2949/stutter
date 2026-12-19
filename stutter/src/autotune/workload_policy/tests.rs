@@ -263,3 +263,19 @@ fn a_high_risk_family_made_autonomous_without_high_risk_apply_is_a_lint_error() 
         "resctrl"
     ));
 }
+
+/// PL-04: no shipped default rule leans on the empty-objective wildcard. A rule that allows any family names at least
+/// one objective, so "any objective" is something a user writes, never something a default does by omission.
+#[test]
+fn no_shipped_default_rule_with_families_leaves_its_objectives_empty() {
+    for rule in WorkloadPolicyMatrix::default_rules().rules {
+        if !rule.allowed_families.is_empty() {
+            assert!(
+                !rule.allowed_objectives.is_empty(),
+                "{:?} allows families {:?} with no objective list",
+                rule.situation,
+                rule.allowed_families
+            );
+        }
+    }
+}
