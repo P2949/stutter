@@ -527,3 +527,22 @@ fn an_owner_arriving_for_the_domain_a_real_candidate_changes_restores_it() {
     assert!(runtime.abort_on_owner_appearance(Some(&busy)).unwrap());
     assert!(!runtime.has_active_experiment());
 }
+
+/// A candidate that was running when the machine suspended has no measurement to keep it
+/// on after resume: nothing is recorded as kept and the window starts empty.
+#[test]
+fn a_candidate_running_across_a_suspend_is_never_recorded_as_kept() {
+    use crate::daemon::lifecycle::LifecycleClockSample;
+    let mut runtime = simulated_runtime_with_active_experiment();
+    for (boottime_ms, monotonic_ms) in [(1_000_000, 1_000), (1_060_000, 2_000)] {
+        runtime
+            .observe_lifecycle_clock(LifecycleClockSample {
+                boottime_ms,
+                monotonic_ms,
+            })
+            .unwrap();
+    }
+    assert!(!runtime.has_kept_actions());
+    assert!(!runtime.live_experiments.has_active_experiment());
+    assert_eq!(runtime.controller.window.interval_count(), 0);
+}
