@@ -106,3 +106,23 @@ fn the_registry_is_exactly_the_documented_set_of_families() {
         ]
     );
 }
+
+/// PL-12: the apply-low-risk registry carries only the affinity provider, so no manual-only provider is asked every
+/// tick on the apply path, while Suggest keeps the wider set it offers by hand.
+#[test]
+fn the_apply_low_risk_registry_does_not_carry_the_manual_only_providers_suggest_offers() {
+    let families = |mode| {
+        let mut families = CandidateProviderRegistry::default_for_policy(&policy(mode)).families();
+        families.sort_unstable();
+        families
+    };
+    let apply = families(DaemonMode::ApplyLowRisk);
+    for manual_only in ["irq_affinity", "cpu_power", "gpu_power", "vm_knob"] {
+        assert!(!apply.contains(&manual_only), "{manual_only}");
+    }
+    assert_eq!(apply, ["cpu_affinity_profile"]);
+    let suggest = families(DaemonMode::Suggest);
+    for family in ["nice", "ionice", "uclamp", "cgroup_placement"] {
+        assert!(suggest.contains(&family), "{family}");
+    }
+}
