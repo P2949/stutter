@@ -385,6 +385,28 @@ mod tests {
     }
 
     #[test]
+    fn interval_csv_carries_the_loss_total_under_its_own_column() {
+        let dir = temp_dir("interval-csv-loss");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("interval.csv");
+        let mut record = test_interval_record();
+        record.drop_counters.ringbuf_reserve_failed = 3;
+        record.drop_counters.consumer_lost_frames = 4;
+        write_interval_csv(&path, &[record]).unwrap();
+
+        let csv = fs::read_to_string(&path).unwrap();
+        let mut lines = csv.lines();
+        let column = lines
+            .next()
+            .unwrap()
+            .split(',')
+            .position(|name| name == "cumulative_drop_counters_total")
+            .unwrap();
+        assert_eq!(lines.next().unwrap().split(',').nth(column), Some("7"));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn interval_csv_writer_streams_header_and_rows() {
         let dir = temp_dir("interval-csv-writer");
         fs::create_dir_all(&dir).unwrap();
