@@ -1,1 +1,0 @@
-//! Candidate provider collection boundary.

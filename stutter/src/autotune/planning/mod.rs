@@ -1,5 +1,4 @@
 pub(crate) mod candidate;
-pub(crate) mod collect;
 pub(crate) mod denial;
 pub(crate) mod dry_run;
 pub(crate) mod evaluate;
