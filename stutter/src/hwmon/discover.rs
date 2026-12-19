@@ -316,4 +316,16 @@ mod unique_device_tests {
         card(root.path(), "card1");
         assert_eq!(discover_hwmon_root(root.path()), None);
     }
+
+    #[test]
+    fn a_named_card_binds_to_its_own_sensors_and_an_unknown_or_unsafe_name_binds_to_none() {
+        let root = tempfile::tempdir().unwrap();
+        let first = card(root.path(), "card0");
+        let second = card(root.path(), "card1");
+        assert_eq!(discover_drm_hwmon_root(root.path(), "card0"), Some(first));
+        assert_eq!(discover_drm_hwmon_root(root.path(), "card1"), Some(second));
+        for name in ["card7", "", "../card0", "card0/device"] {
+            assert_eq!(discover_drm_hwmon_root(root.path(), name), None, "{name:?}");
+        }
+    }
 }
