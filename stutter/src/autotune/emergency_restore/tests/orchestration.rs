@@ -151,6 +151,36 @@ fn keeping_journal_and_kept_ledger_restore_the_shared_token_only_once() {
 }
 
 #[test]
+fn a_second_restore_after_the_first_replays_nothing_because_every_token_was_retired() {
+    let dir = temp_dir("restart-after-restore");
+    let journal_path = command_input_for_dir(&dir, false)
+        .journal_path
+        .clone()
+        .unwrap();
+    let token = RollbackToken::NiceRestore {
+        records: Vec::new(),
+    };
+    let experiment_id = ExperimentId::try_new("restart-restore").unwrap();
+    let mut record = ControllerJournalRecord::for_phase(
+        ControllerJournalState::Keeping,
+        experiment_id,
+        ActionId::try_new("nice:set:1:targets:0").unwrap(),
+        Some(token.clone()),
+    );
+    record.worker_managed = Some(false);
+    write_controller_journal_record(&journal_path, &record).unwrap();
+    record_kept_entry(&journal_path, "restart-restore", token);
+
+    let first = restore_known_autotune_actions(command_input_for_dir(&dir, false)).unwrap();
+    assert_eq!(first.restored_actions, 1);
+    // A new process meets only what was persisted: nothing is left to apply again.
+    let second = restore_known_autotune_actions(command_input_for_dir(&dir, false)).unwrap();
+    assert_eq!(second.restored_actions, 0);
+    assert_ne!(second.status, AutotuneRestoreStatus::Restored);
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn dry_run_previews_kept_ledger_without_retiring_it() {
     let dir = temp_dir("dry-run-kept-ledger");
     let input = command_input_for_dir(&dir, true);
