@@ -566,3 +566,47 @@ fn a_worker_that_misreports_its_snapshot_digest_is_never_committed() {
     assert_eq!(journaled.load(Ordering::SeqCst), 0);
     assert!(result.is_err());
 }
+
+/// The controller commits and then disappears before reading the answer. The action is
+/// applied once (the controller journaled its token before committing) and the worker
+/// goes on serving.
+#[test]
+fn a_lost_apply_response_applies_once_and_the_worker_keeps_serving() {
+    if !unix_socket_bind_supported() {
+        return;
+    }
+    let worker = Worker::start("two-phase-lost-response");
+    {
+        let (mut stream, mut reader) = raw_exchange(&worker.socket);
+        let digest = match read_response(&mut reader) {
+            PrivilegedWorkerResponse::Prepared {
+                snapshot_digest, ..
+            } => snapshot_digest,
+            other => panic!("{other:?}"),
+        };
+        send(
+            &mut stream,
+            &PrivilegedWorkerRequest::CommitPrepared {
+                commit: true,
+                snapshot_digest: digest,
+            },
+        );
+        drop(reader);
+        drop(stream);
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while worker.mutations() == 0 && std::time::Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(worker.mutations(), 1);
+    // A following exchange is served.
+    let (_stream, mut reader) = raw_exchange(&worker.socket);
+    assert!(matches!(
+        read_response(&mut reader),
+        PrivilegedWorkerResponse::Prepared { .. }
+    ));
+    drop(reader);
+    drop(_stream);
+    assert_eq!(worker.mutations(), 1);
+    worker.stop();
+}
