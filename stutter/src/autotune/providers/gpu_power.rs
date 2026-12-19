@@ -416,6 +416,30 @@ mod tests {
             plan.action.pp_power_profile_mode.as_deref(),
             Some("3D_FULL_SCREEN")
         );
+
+        // The same GPU with that profile already active gets no proposal.
+        let mut already = system_context.clone();
+        already.active_config.gpu_power.devices =
+            vec![crate::autotune::observation::GpuPowerRuntimeState {
+                device: "card77".to_owned(),
+                power_dpm_force_performance_level: Some("auto".to_owned()),
+                pp_power_profile_mode: crate::actions::gpu_power::active_profile(
+                    "NUM MODE_NAME\n  0 BOOTUP_DEFAULT :\n  1 3D_FULL_SCREEN*:\n",
+                ),
+            }];
+        assert!(
+            provider
+                .propose(&CandidateProviderInput {
+                    observation: &observation,
+                    daemon_policy: &policy,
+                    capabilities: &observation.capabilities,
+                    system_health: &observation.system_health,
+                    system_context: &already,
+                    controller_state: &ControllerRuntimeState::default(),
+                    profiles: &[],
+                })
+                .is_empty()
+        );
     }
 
     fn policy() -> crate::daemon::DaemonPolicy {
