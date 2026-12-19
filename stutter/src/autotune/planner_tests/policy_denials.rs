@@ -71,6 +71,34 @@ mod tests {
         assert!(!both_fine.contains(&CandidateDenyReason::SituationLowConfidence));
     }
 
+    /// PL-03: whatever reason the policy gives, the candidate is denied; a code the mapping does not know is a typed
+    /// rejection, never an eligible candidate.
+    #[test]
+    fn any_policy_rejection_code_maps_to_a_typed_denial() {
+        use crate::autotune::planning::policy::deny_reason_from_policy;
+        for code in [
+            "",
+            "brand_new_reason",
+            "ACTION_FAMILY_DENIED",
+            " cooldown_active",
+            "x\0y",
+        ] {
+            assert_eq!(
+                deny_reason_from_policy(code),
+                CandidateDenyReason::PolicyRejected,
+                "{code:?}"
+            );
+        }
+        assert_eq!(
+            deny_reason_from_policy("action_family_denied"),
+            CandidateDenyReason::DeniedFamily
+        );
+        assert_eq!(
+            deny_reason_from_policy("data_quality_blocked"),
+            CandidateDenyReason::DataQualityLow
+        );
+    }
+
     #[test]
     fn missing_external_owner_report_denies_mutation_before_dry_run() {
         let candidate = cpu_affinity_candidate("unknown-owner-state");
