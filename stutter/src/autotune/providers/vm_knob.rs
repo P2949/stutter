@@ -459,6 +459,39 @@ mod tests {
     }
 
     #[test]
+    fn a_low_swappiness_is_never_raised_and_memory_pressure_alone_is_not_swap() {
+        let provider = VmKnobProvider;
+        let proposed = |observation: &AutotuneObservation, swappiness: &str| {
+            let system_context = system_context_with_knobs(BTreeMap::from([(
+                "sys/vm/swappiness".to_owned(),
+                swappiness.to_owned(),
+            )]));
+            provider
+                .propose(&CandidateProviderInput {
+                    observation,
+                    daemon_policy: &policy(),
+                    capabilities: &observation.capabilities,
+                    system_health: &observation.system_health,
+                    system_context: &system_context,
+                    controller_state: &ControllerRuntimeState::default(),
+                    profiles: &[],
+                })
+                .len()
+        };
+        let mut swapping = observation();
+        swapping.objective_signals.swap_activity_events = Some(12);
+        assert_eq!(proposed(&swapping, "60"), 1);
+        for low in ["0", "1", "10"] {
+            assert_eq!(proposed(&swapping, low), 0, "swappiness={low}");
+        }
+        let mut memory_only = observation();
+        memory_only
+            .objective_signals
+            .memory_pressure_some_avg10_percent = Some(40.0);
+        assert_eq!(proposed(&memory_only, "60"), 0);
+    }
+
+    #[test]
     fn vm_knob_provider_rejects_already_target_value() {
         let provider = VmKnobProvider;
         let mut observation = observation();
