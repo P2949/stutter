@@ -84,3 +84,18 @@ Save both run directories and note:
 - nonzero drop counters
 - tracepoint preflight warnings
 - kernel version and `/sys/devices/system/cpu/possible`
+
+## CPU Frequency Flood
+
+`power/cpu_frequency` fires for every frequency change on every CPU and shares the
+`EVENTS` ring buffer with scheduler events. Check that a flood of it is counted, not
+silent: record once with `--cpu-freq` and once with `--no-cpu-freq` under the same
+bursty workload and a small buffer.
+
+```bash
+sudo stutter monitor --duration 10s --target-pid "$PID" --cpu-freq --ebpf-ringbuf-size-kb 64
+sudo stutter monitor --duration 10s --target-pid "$PID" --no-cpu-freq --ebpf-ringbuf-size-kb 64
+```
+
+Expected result: any extra loss in the `--cpu-freq` run appears as
+`DROP_RINGBUF_RESERVE_FAILED` or degraded data quality.

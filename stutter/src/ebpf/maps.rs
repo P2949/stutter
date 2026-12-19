@@ -36,11 +36,9 @@ const MEMLOCK_BUDGET_NUMERATOR: u64 = 3;
 const MEMLOCK_BUDGET_DENOMINATOR: u64 = 4;
 
 // Conservative userspace budgeting estimate for one logical wakeup-state slot.
-// Each slot now reserves both WAKEUP_DATA and WAKEUP_CONSUMED entries, so this
-// is intentionally larger than the raw eBPF-private WakeupData struct size and
-// includes kernel map metadata, alignment, hash storage overhead, and safety
-// margin when splitting the available map-memory budget.
-pub(crate) const WAKEUP_DATA_MAP_ENTRY_BUDGET_BYTES: u64 = 128;
+// Each slot reserves an entry in all three wakeup maps (WAKEUP_DATA, WAKEUP_CONSUMED and WAKEUP_SEQ): a hash entry
+// costs about 80, 80 and 64 bytes with its kernel header, so this leaves margin over their sum.
+pub(crate) const WAKEUP_DATA_MAP_ENTRY_BUDGET_BYTES: u64 = 256;
 pub(crate) const MIN_WAKEUP_DATA_ENTRIES: u32 = 4_096;
 pub(crate) const MAX_WAKEUP_DATA_ENTRIES: u32 = 1_048_576;
 pub(crate) const MIN_EVENTS_RINGBUF_BYTES: u32 = 64 * 1024;

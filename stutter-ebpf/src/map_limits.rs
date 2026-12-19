@@ -57,7 +57,8 @@ pub(crate) const WAKEUP_DATA_MAP_MAX_ENTRIES: u32 =
 
 /// Runnable CPU-state entries compiled into the BPF object.
 ///
-/// This is an LRU map keyed by TID. It should scale with monitored-task churn,
+/// This is a plain hash map keyed by TID, never LRU: evicting live state would corrupt the runnable depth.
+/// It should scale with monitored-task churn,
 /// not CPU count.
 pub(crate) const RUNNABLE_TASK_CPU_MAP_MAX_ENTRIES: u32 =
     TARGET_PIDS_MAP_MAX_ENTRIES * RUNNABLE_TASK_CPU_PER_TARGET_MULTIPLIER;

@@ -160,3 +160,45 @@ fn ebpf_ringbuf_events_are_emitted_from_struct_literals() {
         "emit_ringbuf_event! must keep the single raw ring-buffer write site centralized",
     );
 }
+
+/// Every BPF map is in the capacity guide under its own name, and an LRU map's row says that it evicts.
+#[test]
+fn the_capacity_guide_names_every_map_and_says_which_ones_evict() {
+    let root = ebpf_src_root();
+    let guide = fs::read_to_string(root.join("../../docs/EBPF_CAPACITY.md"))
+        .unwrap_or_else(|err| panic!("failed to read the capacity guide: {err}"));
+    let mut maps = Vec::new();
+    for entry in fs::read_dir(&root).unwrap_or_else(|err| panic!("{err}")) {
+        let path = entry.unwrap_or_else(|err| panic!("{err}")).path();
+        let source = fs::read_to_string(&path).unwrap_or_else(|err| panic!("{err}"));
+        let mut lines = source.lines();
+        while let Some(line) = lines.next() {
+            if line.trim() != "#[map]" {
+                continue;
+            }
+            let declaration = lines
+                .by_ref()
+                .find(|line| line.contains("static "))
+                .unwrap_or_default();
+            let (name, kind) = declaration
+                .split_once("static ")
+                .and_then(|(_, rest)| rest.split_once(':'))
+                .unwrap_or_else(|| panic!("unreadable map declaration: {declaration}"));
+            maps.push((name.to_owned(), kind.trim().starts_with("Lru")));
+        }
+    }
+    assert!(maps.len() > 10, "{maps:?}");
+    for (name, lru) in maps {
+        // The counter array is documented by the constant that sizes it.
+        let named = if name == "DROP_COUNTERS" {
+            "DROP_COUNTERS_MAX".to_owned()
+        } else {
+            name.clone()
+        };
+        let row = guide
+            .lines()
+            .find(|line| line.starts_with('|') && line.contains(&format!("`{named}`")))
+            .unwrap_or_else(|| panic!("{name} has no row in docs/EBPF_CAPACITY.md"));
+        assert!(!lru || row.contains("evict"), "{name} is LRU: {row}");
+    }
+}

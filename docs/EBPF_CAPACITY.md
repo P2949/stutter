@@ -66,7 +66,8 @@ because BPF map capacities are fixed when the object is loaded.
 | `RUNNABLE_TASK_CPU` | `target_pids_entries * 64` | `ebpf_sizing.runnable_task_cpu_factor` | none | Runnable CPU-state churn causes incomplete migration/wakeup accounting. | More locked memory in a hash map keyed by TID. |
 | `PREV_FAULTS` | `target_pids_entries * 128` | `ebpf_sizing.prev_faults_factor` | none | Page-fault delta tracking loses state under target churn. | More locked memory in a hash map keyed by TID. |
 | `IRQ_START_TIMES` | `1_024` | `ebpf_sizing.irq_start_entries` | none | IRQ entry/exit pairing drops during high IRQ concurrency. | Extra locked memory for short-lived IRQ correlation records. |
-| `BLOCK_START` | `16_384` | `ebpf_sizing.block_start_entries` | `--ebpf-block-start-entries` | Block I/O start insert drops or fallback-key collisions appear. | More locked memory; stale in-flight block requests retain slots longer. |
+| `BLOCK_START` | `16_384` | `ebpf_sizing.block_start_entries` | `--ebpf-block-start-entries` | The oldest pending requests are evicted and report no latency, or fallback-key collisions appear. | More locked memory; stale in-flight block requests retain slots longer. |
+| `TARGET_PENDING_WAKEUPS`, `CPU_RUNNABLE_DEPTH` | `BPF_MAX_TRACKED_CPUS` slots each | none (compile-time) | none | Never at run time; CPUs past the bound are counted with `DROP_CPU_ACCOUNTING_UNTRACKED`. | One `u32` per slot per array. |
 | `KMS_FLIP_STARTS` | `4_096` | `ebpf_sizing.kms_flip_start_entries` | none | KMS request/done matching loses starts under heavy display activity. | More locked memory for display correlation. |
 | `FENCE_WAIT_STARTS` | `4_096` | `ebpf_sizing.drm_fence_wait_start_entries` | `--ebpf-drm-fence-wait-start-entries` | The oldest pending waits are evicted and report no duration. | More locked memory for fence wait correlation. |
 | `FENCE_WAITERS` | `4_096` (shares `FENCE_WAIT_STARTS`) | `ebpf_sizing.drm_fence_wait_start_entries` | `--ebpf-drm-fence-wait-start-entries` | Per-fence waiter counts; an evicted count makes the fence's later waits ambiguous (`DROP_DRM_FENCE_AMBIGUOUS_WAITER`) and its signal unrecorded. | Same sizing knob as `FENCE_WAIT_STARTS`. |
@@ -95,7 +96,7 @@ sizes maps before loading the BPF object.
 | `MAX_EVENTS_RINGBUF_BYTES` | `16 MiB` | Maximum event ring-buffer size. | Upper bound for automatic sizing and `--ringbuf-size-kb`. |
 | `MIN_WAKEUP_DATA_ENTRIES` | `4_096` | Minimum wakeup-map entries after userspace sizing. | Lower bound for automatic sizing and `--wakeup-map-factor`. |
 | `MAX_WAKEUP_DATA_ENTRIES` | `1_048_576` | Maximum wakeup-map entries after userspace sizing. | Upper bound for automatic sizing and `--wakeup-map-factor`. |
-| `WAKEUP_DATA_MAP_ENTRY_BUDGET_BYTES` | `128` | Conservative userspace budget per logical wakeup slot. | Includes both wakeup maps, kernel metadata, alignment, and margin. |
+| `WAKEUP_DATA_MAP_ENTRY_BUDGET_BYTES` | `256` | Conservative userspace budget per logical wakeup slot. | Includes all three wakeup maps, kernel metadata, alignment, and margin. |
 
 The automatic sizing budget ratios are intentionally conservative:
 
