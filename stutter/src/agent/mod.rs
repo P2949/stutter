@@ -121,7 +121,6 @@ pub(crate) mod recording_stop;
 pub(crate) mod responses;
 pub(crate) mod routes;
 pub(crate) mod server;
-pub(crate) mod startup;
 pub(crate) mod state;
 
 pub(crate) use artifacts::{AGENT_ARTIFACT_ALLOWLIST, read_run_artifact};
