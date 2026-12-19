@@ -309,6 +309,36 @@ mod tests {
         fs::remove_dir_all(proc_root).ok();
     }
 
+    #[test]
+    fn the_owning_process_start_time_must_be_readable_and_unchanged_for_a_worker_thread() {
+        let proc_root = temp_proc_root("process-start");
+        write_task(&proc_root, 42, 40, "game", 9001);
+        let mut recorded = identity(42, Some(40), Some(9001));
+        recorded.process_starttime_ticks = Some(7000);
+
+        // The leader is gone or unreadable: the thread cannot be tied to its process.
+        let status = verify_task_identity(&proc_root, &recorded);
+        assert!(
+            matches!(&status, RestoreIdentityStatus::Mismatch { reason } if reason.contains("unable to verify")),
+            "{status:?}"
+        );
+
+        // The pid now belongs to a later process.
+        write_task(&proc_root, 40, 40, "leader", 8000);
+        let status = verify_task_identity(&proc_root, &recorded);
+        assert!(
+            matches!(&status, RestoreIdentityStatus::Mismatch { reason } if reason.contains("process_starttime_ticks mismatch")),
+            "{status:?}"
+        );
+
+        write_task(&proc_root, 40, 40, "leader", 7000);
+        assert_eq!(
+            verify_task_identity(&proc_root, &recorded),
+            RestoreIdentityStatus::SameTask
+        );
+        fs::remove_dir_all(proc_root).ok();
+    }
+
     #[cfg(unix)]
     #[test]
     fn comm_and_exe_mismatches_are_advisory() {
