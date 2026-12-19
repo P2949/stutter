@@ -366,4 +366,21 @@ mod tests {
         bus.emit(finished_event("b")).await;
         assert_eq!(bus.dropped_counts().get("remote_stream:finished"), Some(&1));
     }
+
+    #[tokio::test]
+    async fn lost_frames_are_reported_in_an_interval_that_has_no_target_records() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let mut bus = MonitorEventBus::new(Some(tx));
+        let frame = || MonitorEvent::Frame {
+            event: Box::default(),
+        };
+        bus.emit(frame()).await;
+        // The queue is saturated: the next two frames are lost.
+        bus.emit(frame()).await;
+        bus.emit(frame()).await;
+        assert_eq!(rx.recv().await.unwrap().kind(), "frame");
+        // `interval_event` carries no records.
+        bus.emit(interval_event(1)).await;
+        assert_eq!(stamped(rx.recv().await), (1, 0, 2));
+    }
 }
