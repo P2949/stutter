@@ -99,6 +99,8 @@ fn freeze_cold_arms(
     uid: u32,
 ) -> anyhow::Result<()> {
     use std::os::unix::fs::MetadataExt;
+    crate::bounded_file::require_plain_absolute(intent, "the intent")?;
+    crate::bounded_file::require_plain_absolute(study_root, "the study root")?;
     let private = |path: &std::path::Path, dir: bool| -> anyhow::Result<()> {
         let meta = std::fs::symlink_metadata(path)?;
         anyhow::ensure!(
@@ -129,6 +131,7 @@ fn health_check(
     uid: u32,
 ) -> anyhow::Result<()> {
     use std::os::unix::fs::MetadataExt;
+    crate::bounded_file::require_plain_absolute(study_root, "the study root")?;
     let meta = std::fs::symlink_metadata(study_root)?;
     anyhow::ensure!(
         meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0,
@@ -156,6 +159,7 @@ fn deploy_receipt(
     use std::os::unix::fs::MetadataExt;
 
     use crate::autotune::research::deploy_receipt as deploy;
+    crate::bounded_file::require_plain_absolute(study_root, "the study root")?;
     let meta = std::fs::symlink_metadata(study_root)?;
     anyhow::ensure!(
         meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0,
@@ -565,6 +569,7 @@ fn fault_fixtures(
     binary_sha256: &str,
     uid: u32,
 ) -> anyhow::Result<()> {
+    crate::bounded_file::require_plain_absolute(study_root, "the study root")?;
     let meta = std::fs::symlink_metadata(study_root)?;
     anyhow::ensure!(
         meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0,

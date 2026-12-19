@@ -3,6 +3,20 @@
 
 use std::{fs::OpenOptions, io::Read, os::unix::fs::OpenOptionsExt, path::Path};
 
+/// A path an operator names for durable research state: absolute and without `..`, so what it
+/// means does not depend on the working directory or on a link-free walk.
+pub(crate) fn require_plain_absolute(path: &Path, what: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        path.is_absolute()
+            && !path
+                .components()
+                .any(|part| matches!(part, std::path::Component::ParentDir)),
+        "{what} must be an absolute path without `..`: {}",
+        path.display()
+    );
+    Ok(())
+}
+
 /// The contents of the regular file at `path`, which may be at most `max` bytes. A named pipe
 /// would block an ordinary open until something wrote to it, and a link could point anywhere:
 /// neither is read.
@@ -71,5 +85,21 @@ mod tests {
         assert_eq!(read_bounded_following_links(&link, 64).unwrap(), b"x");
         assert!(read_bounded_following_links(&fifo, 64).is_err());
         assert!(read_bounded(dir.path(), 64).is_err());
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    #[test]
+    fn a_research_path_must_be_absolute_and_free_of_parent_steps() {
+        assert!(require_plain_absolute(Path::new("/home/u/studies/one"), "x").is_ok());
+        for bad in ["studies/one", "./studies", "/home/u/../v/studies", ""] {
+            assert!(
+                require_plain_absolute(Path::new(bad), "x").is_err(),
+                "{bad}"
+            );
+        }
     }
 }
