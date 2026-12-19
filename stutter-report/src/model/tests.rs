@@ -92,3 +92,19 @@ fn wake_graph_typed_ids_preserve_json_numbers() {
     assert_eq!(decoded.waker_tid, Tid::new(1234));
     assert_eq!(decoded.wakee_tid, Tid::new(5678));
 }
+
+/// CX-19: an unknown quality level is refused when the model is read, never mapped to a known one.
+#[test]
+fn an_unknown_data_quality_level_is_refused_not_mapped_to_a_known_one() {
+    use super::DataQualityLevel;
+    assert_eq!(
+        serde_json::from_str::<DataQualityLevel>("\"High\"").unwrap(),
+        DataQualityLevel::High
+    );
+    for text in ["\"Critical\"", "\"high\"", "\"\"", "3", "null"] {
+        assert!(
+            serde_json::from_str::<DataQualityLevel>(text).is_err(),
+            "{text}"
+        );
+    }
+}
