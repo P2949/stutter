@@ -96,6 +96,12 @@ impl Sensor for NumaFaultSensor {
             None => degraded = Some("vmstat NUMA counters became unreadable".to_owned()),
             Some(now) => {
                 if let Some(before) = &self.previous {
+                    // A counter that was there last time and is gone now is a lost
+                    // measurement, not a zero.
+                    for key in before.keys().filter(|key| !now.contains_key(*key)) {
+                        lost += 1;
+                        degraded = Some(format!("{key} disappeared"));
+                    }
                     for (key, after) in &now {
                         let Some(was) = before.get(key) else { continue };
                         if after >= was {

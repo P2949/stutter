@@ -71,3 +71,23 @@ fn this_process_numa_maps_read_for_real_does_not_panic() {
         assert!(summary.mappings > 0);
     }
 }
+
+#[test]
+fn a_counter_that_vanishes_from_an_otherwise_present_set_is_lost_not_zero() {
+    let dir = proc_with(100, 60, 10, "vanish");
+    let mut sensor = NumaFaultSensor::new(dir.clone());
+    sensor.start().unwrap();
+    sensor.sample(1);
+    // The migration counters are gone; the hint-fault counters are still there.
+    fs::write(
+        dir.join("vmstat"),
+        "numa_hint_faults 150\nnuma_hint_faults_local 90\n",
+    )
+    .unwrap();
+    let reading = sensor.sample(2);
+    // numa_pages_migrated, pgmigrate_success and pgmigrate_fail all disappeared.
+    assert_eq!(reading.lost, 3);
+    assert!(!reading.values.contains_key("numa_pages_migrated_delta"));
+    assert_eq!(reading.values["numa_hint_faults_delta"], 50.0);
+    assert!(matches!(sensor.health(), SensorHealth::Degraded(_)));
+}
