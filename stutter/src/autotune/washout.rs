@@ -42,11 +42,6 @@ impl WashoutWindowConfig {
         Duration::from_millis(self.verify_interval_ms)
     }
 
-    pub fn with_washout_seconds(mut self, seconds: u64) -> Self {
-        self.washout_seconds = seconds;
-        self
-    }
-
     pub fn with_washout(mut self, seconds: u64, verify_interval_ms: u64) -> Self {
         self.washout_seconds = seconds.clamp(MIN_WASHOUT_SECONDS, MAX_WASHOUT_SECONDS);
         self.verify_interval_ms = verify_interval_ms.clamp(
@@ -392,7 +387,8 @@ mod tests {
 
     #[test]
     fn washout_seconds_can_be_overridden_internally() {
-        let config = WashoutWindowConfig::default().with_washout_seconds(25);
+        let config =
+            WashoutWindowConfig::default().with_washout(25, DEFAULT_WASHOUT_VERIFY_INTERVAL_MS);
 
         assert_eq!(config.washout_seconds, 25);
         assert_eq!(config.washout_duration(), Duration::from_secs(25));
