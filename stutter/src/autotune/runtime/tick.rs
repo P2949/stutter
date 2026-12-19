@@ -287,11 +287,14 @@ impl AutotuneRuntime {
     }
 
     fn push_diagnosis(&mut self, diagnosis: LiveDiagnosisEntry) {
-        self.controller.window.push_diagnosis(diagnosis.clone());
-        self.recent_diagnoses.push_back(diagnosis);
-        while self.recent_diagnoses.len() > DEFAULT_RECENT_DIAGNOSIS_LIMIT {
-            self.recent_diagnoses.pop_front();
-        }
+        self.controller.window.push_diagnosis(diagnosis);
+    }
+
+    /// The newest diagnoses the measurement window still holds: they age out with it and are
+    /// cleared with it, so nothing about a process long gone keeps shaping the situation.
+    pub(super) fn recent_diagnoses(&self) -> Vec<LiveDiagnosisEntry> {
+        let mut held = self.controller.window.recent_diagnoses_vec();
+        held.split_off(held.len().saturating_sub(DEFAULT_RECENT_DIAGNOSIS_LIMIT))
     }
 
     fn evaluate_and_emit(
@@ -513,7 +516,7 @@ impl AutotuneRuntime {
                 .filter(|_| self.latest_focus.is_none())),
             active_target_count: self.target_state.active_targets,
             active_tasks: &self.target_state.active_tasks,
-            recent_diagnoses: self.recent_diagnoses.iter().cloned().collect(),
+            recent_diagnoses: self.recent_diagnoses(),
             proc_root: Path::new("/proc"),
             sys_root: Path::new("/sys"),
             activity_level: self.activity_classifier.classify(),

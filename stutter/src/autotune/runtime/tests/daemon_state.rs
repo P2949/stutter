@@ -67,15 +67,18 @@ fn daemon_state_snapshot_serializes_live_runtime_state() {
         ringbuf_reserve_failed: 7,
         ..DropCountersSnapshot::default()
     };
-    runtime.recent_diagnoses.push_back(LiveDiagnosisEntry {
-        attributed: Default::default(),
-        elapsed_ms: 12_345,
-        cause: StutterCause::GpuBoundCandidate,
-        confidence: Confidence::High,
-        anchor_class: TaskClass::Game,
-        anchor_comm: "game".to_owned(),
-        evidence: vec!["gpu busy".to_owned()],
-    });
+    runtime
+        .controller
+        .window
+        .push_diagnosis(crate::diagnosis::LiveDiagnosisEntry {
+            attributed: Default::default(),
+            elapsed_ms: 12_345,
+            cause: StutterCause::GpuBoundCandidate,
+            confidence: Confidence::High,
+            anchor_class: TaskClass::Game,
+            anchor_comm: "game".to_owned(),
+            evidence: vec!["gpu busy".to_owned()],
+        });
     runtime
         .live_experiments
         .set_current_for_tests(LiveExperiment {

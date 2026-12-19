@@ -188,7 +188,7 @@ impl AutotuneRuntime {
             });
         }
 
-        for diagnosis in &self.recent_diagnoses {
+        for diagnosis in &self.recent_diagnoses() {
             degraded.push(DaemonDegradedStatus {
                 category: "recent_diagnosis".to_owned(),
                 message: format!(

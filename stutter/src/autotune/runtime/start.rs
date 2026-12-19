@@ -1,4 +1,4 @@
-use std::{collections::VecDeque, time::Duration};
+use std::time::Duration;
 
 use super::{kept_release::candidate_memory_path_for, *};
 
@@ -53,7 +53,6 @@ impl AutotuneRuntime {
             sensor_hub: super::sensor_hub::SensorHub::new(std::path::Path::new("/proc")),
             context_cache: std::sync::Mutex::default(),
             claimed_domains: std::collections::BTreeSet::new(),
-            recent_diagnoses: VecDeque::new(),
             activity_classifier: ActivityClassifier::new(5),
             live_experiments: LiveExperimentManager::new(),
             phase_machine: AutotuneRuntimePhaseMachine::default(),

@@ -546,3 +546,43 @@ fn a_candidate_running_across_a_suspend_is_never_recorded_as_kept() {
     assert!(!runtime.live_experiments.has_active_experiment());
     assert_eq!(runtime.controller.window.interval_count(), 0);
 }
+
+/// A diagnosis belongs to the measurement window: once the window has moved past it, or has
+/// been cleared, it no longer describes the system.
+#[test]
+fn an_old_or_cleared_diagnosis_no_longer_shapes_the_observation() {
+    let mut runtime = simulated_runtime_with_active_experiment();
+    let diagnosis = |elapsed_ms| crate::diagnosis::LiveDiagnosisEntry {
+        attributed: Default::default(),
+        elapsed_ms,
+        cause: crate::diagnosis::StutterCause::Unknown,
+        confidence: crate::diagnosis::Confidence::High,
+        anchor_class: crate::process_tree::TaskClass::Game,
+        anchor_comm: "gone".to_owned(),
+        evidence: Vec::new(),
+    };
+    runtime.controller.window.push_diagnosis(diagnosis(1_000));
+    assert_eq!(runtime.recent_diagnoses().len(), 1);
+    // Intervals keep arriving with no target at all.
+    runtime.controller.window.push_interval_loss(3_600_000, 0);
+    assert!(runtime.recent_diagnoses().is_empty());
+
+    runtime
+        .controller
+        .window
+        .push_diagnosis(diagnosis(3_600_000));
+    assert_eq!(runtime.recent_diagnoses().len(), 1);
+    runtime.clear_measurement_window();
+    assert!(runtime.recent_diagnoses().is_empty());
+
+    for offset in 0..40 {
+        runtime
+            .controller
+            .window
+            .push_diagnosis(diagnosis(3_600_000 + offset));
+    }
+    assert_eq!(
+        runtime.recent_diagnoses().len(),
+        crate::autotune::runtime::DEFAULT_RECENT_DIAGNOSIS_LIMIT
+    );
+}

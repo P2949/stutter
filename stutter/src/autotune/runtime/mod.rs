@@ -1,4 +1,3 @@
-use std::collections::VecDeque;
 #[cfg(test)]
 use std::time::Duration;
 #[cfg(test)]
@@ -68,7 +67,6 @@ use crate::{
         rolling_window::RollingWindow,
     },
     daemon::DaemonPolicy,
-    diagnosis::LiveDiagnosisEntry,
     ebpf_loader::DropCountersSnapshot,
 };
 #[cfg(test)]
@@ -105,7 +103,6 @@ pub struct AutotuneRuntime {
     latest_drop_counters: DropCountersSnapshot,
     /// The last cumulative BPF snapshot, to turn the next one into a per-interval loss.
     previous_drop_counters: DropCountersSnapshot,
-    recent_diagnoses: VecDeque<LiveDiagnosisEntry>,
     activity_classifier: ActivityClassifier,
     live_experiments: LiveExperimentManager,
     phase_machine: AutotuneRuntimePhaseMachine,
