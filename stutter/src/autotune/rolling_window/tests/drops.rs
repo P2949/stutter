@@ -129,6 +129,8 @@ fn consumer_side_loss_reaches_the_window_once() {
     assert_eq!(first.total(), 3);
     let unchanged = bus(2, 1).delta_since(&bus(2, 1));
     assert_eq!(unchanged.total(), 0);
+    // A restarted monitor has a new bus counting from zero: its readings are all new.
+    assert_eq!(bus(1, 0).delta_since(&bus(2, 1)).total(), 1);
 
     let mut window = RollingWindow::new(std::time::Duration::from_secs(30));
     window.push_intervals([lossy(1000, 1, 0)]);
