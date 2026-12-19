@@ -558,3 +558,26 @@ mod bounded_control_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod failed_connection_tests {
+    use std::io::Write;
+
+    use super::*;
+
+    /// `false` means the accept loop goes on to the next connection.
+    #[test]
+    fn a_malformed_or_abandoned_request_is_answered_or_dropped_and_the_worker_keeps_serving() {
+        let service = InProcessPrivilegedActionService::default();
+        for bytes in [&b"not json\n"[..], &b"{\"request\":\"unknown\"}\n"[..], b""] {
+            let (worker_stream, mut client) = UnixStream::pair().unwrap();
+            client.write_all(bytes).unwrap();
+            client.shutdown(std::net::Shutdown::Write).unwrap();
+            let outcome = handle_privileged_worker_connection(worker_stream, &service, None);
+            assert!(
+                !matches!(outcome, Ok(true)),
+                "{bytes:?} must not end the worker"
+            );
+        }
+    }
+}
