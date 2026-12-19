@@ -569,6 +569,19 @@ mod transient {
         assert_eq!(sends.load(Ordering::SeqCst), 1);
     }
 
+    /// DX-06: the installation, tool, prefix and entitlement are requalified immediately before each launch. A host whose
+    /// frozen installation cannot be proven (here: none exists) closes the window with the typed code and sends nothing.
+    #[test]
+    fn a_launch_whose_frozen_installation_cannot_be_requalified_sends_nothing() {
+        let (mut port, _dir, slot, context, sends, _tmp) = fixture(Ok(()), vec![], true);
+        let error = port.launch(&slot, &context).unwrap_err();
+        let failure = error
+            .downcast_ref::<crate::autotune::research::driver_failure::LaunchFailure>()
+            .expect("a typed launch failure");
+        assert_eq!(failure.code, "SafeWindowClosed");
+        assert_eq!(sends.load(Ordering::SeqCst), 0);
+        assert!(!port.unsettled && port.dispatch.is_none());
+    }
     #[test]
     fn a_preparation_failure_sends_nothing_and_leaves_no_trace() {
         let (mut port, dir, slot, context, sends, _tmp) = fixture(Ok(()), vec![], false);
