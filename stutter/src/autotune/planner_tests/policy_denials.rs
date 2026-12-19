@@ -36,6 +36,41 @@ mod tests {
         );
     }
 
+    /// PL-03: focus AND situation confidence must both reach the policy minimum, and a NaN is never a pass.
+    #[test]
+    fn focus_and_situation_confidence_are_each_required_and_nan_is_denied() {
+        let denied = |focus: f32, situation: f32| {
+            let mut observation = observation_for_situation(
+                SituationKind::GameCpuSchedulerPressure,
+                FocusGroupKind::Game,
+            );
+            observation.focus_confidence = focus;
+            observation.situation.confidence = situation;
+            evaluate_candidate_with_runner(
+                &policy(DaemonMode::Suggest),
+                &observation,
+                &observation.capabilities,
+                &ControllerRuntimeState::default(),
+                cpu_affinity_candidate("confidence-gates"),
+                1.0,
+                &mut CountingDryRunner::default(),
+            )
+            .deny_reasons
+        };
+        let high_focus_low_situation = denied(0.95, 0.3);
+        assert!(high_focus_low_situation.contains(&CandidateDenyReason::SituationLowConfidence));
+        assert!(!high_focus_low_situation.contains(&CandidateDenyReason::FocusLowConfidence));
+        let low_focus_high_situation = denied(0.3, 0.95);
+        assert!(low_focus_high_situation.contains(&CandidateDenyReason::FocusLowConfidence));
+        assert!(!low_focus_high_situation.contains(&CandidateDenyReason::SituationLowConfidence));
+        assert!(denied(f32::NAN, 0.95).contains(&CandidateDenyReason::FocusLowConfidence));
+        assert!(denied(0.95, f32::NAN).contains(&CandidateDenyReason::SituationLowConfidence));
+        assert!(denied(f32::INFINITY, 0.95).contains(&CandidateDenyReason::FocusLowConfidence));
+        let both_fine = denied(0.95, 0.95);
+        assert!(!both_fine.contains(&CandidateDenyReason::FocusLowConfidence));
+        assert!(!both_fine.contains(&CandidateDenyReason::SituationLowConfidence));
+    }
+
     #[test]
     fn missing_external_owner_report_denies_mutation_before_dry_run() {
         let candidate = cpu_affinity_candidate("unknown-owner-state");
