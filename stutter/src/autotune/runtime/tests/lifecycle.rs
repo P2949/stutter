@@ -586,3 +586,58 @@ fn an_old_or_cleared_diagnosis_no_longer_shapes_the_observation() {
         crate::autotune::runtime::DEFAULT_RECENT_DIAGNOSIS_LIMIT
     );
 }
+
+/// A kept action is not being measured, so a suspend leaves it in place; what must survive is
+/// the authority to restore it, and a later stop uses it.
+#[test]
+fn a_kept_action_stays_restorable_across_a_suspend_and_is_released_on_stop() {
+    use crate::{autotune::kept::KeptCandidateState, daemon::lifecycle::LifecycleClockSample};
+    let mut config = AutotuneRuntimeConfig::apply_low_risk(None, Some(1234), None)
+        .with_simulated_action_effects();
+    config.history_log = None;
+    let mut runtime = AutotuneRuntime::new(config);
+    let candidate = CandidateAction::fake(
+        crate::actions::ActionId::new("fake-kept-across-suspend".to_owned()),
+        SafetyClass::ReversibleLowRisk,
+    );
+    let window = fake_live_experiment(candidate.clone()).baseline_score;
+    runtime
+        .controller
+        .active_profile_state
+        .record_kept_candidate(
+            KeptCandidateState::new(
+                ExperimentId::new("kept-across-suspend"),
+                candidate,
+                window.clone(),
+                window,
+                RollbackToken::NiceRestore {
+                    records: Vec::new(),
+                },
+                1,
+                "kept",
+            ),
+            crate::autotune::comparison::ExperimentResult::Improved {
+                improvement_percent: 50.0,
+            },
+        )
+        .unwrap();
+    for (boottime_ms, monotonic_ms) in [(1_000_000, 1_000), (1_060_000, 2_000)] {
+        runtime
+            .observe_lifecycle_clock(LifecycleClockSample {
+                boottime_ms,
+                monotonic_ms,
+            })
+            .unwrap();
+    }
+    assert!(runtime.has_kept_actions(), "the restore authority was lost");
+
+    super::super::session::settle_before_worker_shutdown(
+        &mut runtime,
+        Ok("stop requested".to_owned()),
+        |runtime| {
+            assert!(!runtime.has_kept_actions());
+            Ok(())
+        },
+    )
+    .unwrap();
+}
