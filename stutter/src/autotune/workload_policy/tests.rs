@@ -216,3 +216,50 @@ fn an_empty_objective_list_allows_any_objective_and_a_listed_one_only_that_objec
     assert!(only.allows_objective(ObjectiveKind::ThermalRecovery));
     assert!(!only.allows_objective(ObjectiveKind::BrowserInteractivity));
 }
+
+/// PL-09: the high-risk-family lint is reachable. A high-risk family listed as autonomous while apply is on and
+/// high-risk apply is off is an error, and an unlisted family or a non-apply mode is not flagged for it.
+#[test]
+fn a_high_risk_family_made_autonomous_without_high_risk_apply_is_a_lint_error() {
+    let policy = |mode: crate::daemon_policy::DaemonMode| {
+        let mut config = crate::daemon::config::DaemonConfig::from_preset(
+            crate::daemon::config::DaemonPreset::GamingLowRisk,
+            crate::daemon_policy::ActionSource::Test,
+        );
+        config.mode = mode;
+        crate::daemon::policy::build_daemon_policy(crate::daemon::policy::DaemonPolicyBuildInput {
+            config: &config,
+            remote_context: None,
+        })
+    };
+    let matrix = |family: &str| WorkloadPolicyMatrix {
+        rules: vec![WorkloadPolicyRule {
+            situation: SituationKind::GameFocused,
+            allowed_families: [family.to_owned()].into_iter().collect(),
+            allowed_objectives: BTreeSet::new(),
+            autonomous_families: [family.to_owned()].into_iter().collect(),
+        }],
+    };
+    let flagged = |mode, family: &str| {
+        let policy = policy(mode);
+        assert!(!policy.allow_high_risk);
+        lint_workload_policy(&matrix(family), &policy)
+            .iter()
+            .any(|lint| {
+                lint.kind == WorkloadPolicyLintKind::HighRiskFamilyIsAutonomous
+                    && lint.severity == LintSeverity::Error
+            })
+    };
+    assert!(flagged(
+        crate::daemon_policy::DaemonMode::ApplyLowRisk,
+        "resctrl"
+    ));
+    assert!(!flagged(
+        crate::daemon_policy::DaemonMode::ApplyLowRisk,
+        "nice"
+    ));
+    assert!(!flagged(
+        crate::daemon_policy::DaemonMode::Suggest,
+        "resctrl"
+    ));
+}
