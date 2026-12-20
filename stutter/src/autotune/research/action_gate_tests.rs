@@ -268,6 +268,53 @@ mod kernel_state {
         );
     }
 
+    /// An administrator narrows the game's cpuset while the experiment runs. Reverting the action cannot return the
+    /// original effective mask, and the gate does not read that clamp as a restoration; it stays an unproven restoration
+    /// until the kernel again shows the original.
+    #[test]
+    fn an_external_cpuset_clamp_during_the_experiment_is_not_read_as_a_restoration() {
+        let shared = Arc::new(Mutex::new(Some(state("0-15", "0::/app.slice"))));
+        let mut g = probed(&shared);
+        assert!(g.permit(Some(CPU), target(), NOW));
+        *shared.lock().unwrap() = Some(state("2-3", "0::/app.slice"));
+        g.observe(view(true, 0, Some(1)));
+        // The controller reverted and the worker holds no token, but the effective mask is the clamp, not the original.
+        *shared.lock().unwrap() = Some(state("0-7", "0::/app.slice"));
+        g.observe(view(false, 0, Some(0)));
+        let evidence = g.evidence();
+        assert!(
+            !evidence.clean && evidence.receipts.is_empty(),
+            "{evidence:?}"
+        );
+        // The clamp lifts and the original mask returns: only now is it a restoration.
+        *shared.lock().unwrap() = Some(state("0-15", "0::/app.slice"));
+        g.observe(view(false, 0, Some(0)));
+        assert!(g.evidence().clean && g.evidence().receipts.len() == 1);
+    }
+
+    /// The leader is back on its original CPUs while one thread is still pinned: a partial restoration is none.
+    #[test]
+    fn a_leader_restored_while_a_thread_is_still_pinned_is_not_a_restoration() {
+        let with_threads = |leader: &str, thread: &str| KernelState {
+            root_pid: Some(4242),
+            cpus_allowed: leader.into(),
+            cgroup: "0::/app.slice".into(),
+            tasks: [(4242, leader.to_owned()), (4243, thread.to_owned())].into(),
+            ..Default::default()
+        };
+        let shared = Arc::new(Mutex::new(Some(with_threads("0-15", "0-15"))));
+        let mut g = probed(&shared);
+        assert!(g.permit(Some(CPU), target(), NOW));
+        *shared.lock().unwrap() = Some(with_threads("2-3", "2-3"));
+        g.observe(view(true, 0, Some(1)));
+        *shared.lock().unwrap() = Some(with_threads("0-15", "2-3"));
+        g.observe(view(false, 0, Some(0)));
+        assert!(!g.evidence().clean && g.evidence().receipts.is_empty());
+        *shared.lock().unwrap() = Some(with_threads("0-15", "0-15"));
+        g.observe(view(false, 0, Some(0)));
+        assert!(g.evidence().clean && g.evidence().receipts.len() == 1);
+    }
+
     #[test]
     fn a_target_whose_state_cannot_be_read_is_never_permitted_an_action() {
         let shared = Arc::new(Mutex::new(None));
