@@ -60,15 +60,14 @@ fn repo(name: &str) -> (Repo, PathBuf, PathBuf) {
         std::env::temp_dir().join(format!("stutter-release-bin-{name}-{}", std::process::id()));
     fs::create_dir_all(&scratch).unwrap();
     let binary = scratch.join("stutter");
-    fs::write(
-        &binary,
-        format!("#!/bin/sh\necho 'stutter 0.1.0 (git {short})'\n"),
-    )
-    .unwrap();
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
-    let object = scratch.join("stutter.bpf.o");
     let mut elf = b"\x7fELF".to_vec();
     elf.extend(vec![0_u8; 128]);
+    // The stub stops reading its script at `exit`, and carries the object after it as a real binary does.
+    let mut bytes = format!("#!/bin/sh\necho 'stutter 0.1.0 (git {short})'\nexit 0\n").into_bytes();
+    bytes.extend(&elf);
+    fs::write(&binary, bytes).unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+    let object = scratch.join("stutter.bpf.o");
     fs::write(&object, elf).unwrap();
     (Repo(root), binary, object)
 }
@@ -195,4 +194,26 @@ fn binary_version_parsing_requires_a_git_revision() {
     );
     assert!(parse_binary_version("stutter 0.1.0").is_err());
     assert!(parse_binary_version("other 0.1.0 (git x)").is_err());
+}
+
+#[test]
+fn an_object_the_binary_does_not_embed_is_refused_even_when_it_is_a_valid_elf() {
+    let (repo, binary, object) = repo("foreign-object");
+    // A different, perfectly well-formed object: what a stale build directory leaves behind.
+    let mut other = b"\x7fELF".to_vec();
+    other.extend(vec![1_u8; 128]);
+    let foreign = object.with_file_name("stale.bpf.o");
+    fs::write(&foreign, &other).unwrap();
+    let out = repo
+        .0
+        .join("../")
+        .join(format!("stutter-release-foreign-{}", std::process::id()));
+    let out = out.components().collect::<PathBuf>();
+    let _ = fs::remove_dir_all(&out);
+    let error = package(&repo.0, &binary, &foreign, &out).unwrap_err();
+    assert!(format!("{error:#}").contains("does not embed"), "{error:#}");
+    assert!(!out.exists(), "nothing is written for a mismatched object");
+    assert!(binary_embeds(&binary, &fs::read(&object).unwrap()).unwrap());
+    assert!(!binary_embeds(&binary, &other).unwrap());
+    assert!(!binary_embeds(&binary, &[]).unwrap());
 }

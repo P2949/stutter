@@ -235,6 +235,10 @@ pub fn verify_release(args: &VerifyArgs) -> anyhow::Result<()> {
             && sha256_hex(&object) == manifest["bpf_object"]["sha256"].as_str().unwrap_or(""),
         "eBPF object digest or requirement differs from the manifest"
     );
+    ensure!(
+        super::binary_embeds(&binary, &object)?,
+        "the packaged binary does not embed the packaged eBPF object"
+    );
 
     // 4. Support statement and claims never exceed the registry.
     let capabilities = capability_registry();

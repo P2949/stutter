@@ -82,6 +82,13 @@ pub(crate) fn run(root: &Path, program: &str, args: &[&str]) -> anyhow::Result<S
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
 }
 
+/// Whether `binary` holds `object` byte for byte. The binary embeds the object it was built with, so a packaged object that
+/// is not inside it came from another build directory, whatever digest a manifest records for it.
+pub(crate) fn binary_embeds(binary: &Path, object: &[u8]) -> anyhow::Result<bool> {
+    let bytes = fs::read(binary).with_context(|| format!("read {}", binary.display()))?;
+    Ok(!object.is_empty() && bytes.windows(object.len()).any(|window| window == object))
+}
+
 pub(crate) fn file_sha256(path: &Path) -> anyhow::Result<String> {
     Ok(sha256_hex(
         &fs::read(path).with_context(|| format!("read {}", path.display()))?,
@@ -155,6 +162,10 @@ pub fn package_release(root: &Path, args: &PackageArgs) -> anyhow::Result<()> {
     ensure!(
         bpf.len() > 64 && bpf.starts_with(b"\x7fELF"),
         "eBPF object is empty or not an ELF file"
+    );
+    ensure!(
+        binary_embeds(&args.binary, &bpf)?,
+        "the binary does not embed this eBPF object; it was built from another build directory"
     );
 
     fs::create_dir_all(&args.out)?;
