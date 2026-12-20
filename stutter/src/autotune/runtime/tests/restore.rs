@@ -583,6 +583,37 @@ fn accepted_external_resync_settles_and_retires_each_worker_managed_kept_entry()
             .unwrap()
             .is_clean()
     );
+
+    // A controller that restarts over the same files finds nothing left to replay.
+    #[derive(Default)]
+    struct Replay(usize);
+    impl crate::autotune::startup_recovery::StartupRecoveryRollbackExecutor for Replay {
+        fn rollback(
+            &mut self,
+            _: &RollbackToken,
+        ) -> anyhow::Result<crate::autotune::startup_recovery::StartupRecoveryRollbackSummary>
+        {
+            self.0 += 1;
+            anyhow::bail!("a retired token was replayed")
+        }
+    }
+    let mut replay = Replay::default();
+    let outcome = crate::autotune::startup_recovery::recover_controller_journal_with_executor(
+        crate::autotune::startup_recovery::StartupRecoveryConfig {
+            journal_path: journal_path.clone(),
+            audit_path: dir.join("audit.jsonl"),
+            history_path: dir.join("history.jsonl"),
+            state_snapshot_path: dir.join("daemon-state.json"),
+            ..Default::default()
+        },
+        &mut replay,
+    )
+    .unwrap();
+    assert_eq!(replay.0, 0);
+    assert_eq!(
+        outcome,
+        crate::autotune::startup_recovery::StartupRecoveryOutcome::Clean
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 
