@@ -487,3 +487,67 @@ fn a_retry_directory_orders_after_its_first_try_and_before_the_next_slot() {
         assert_eq!(attempt_order(bad), None, "{bad}");
     }
 }
+
+/// A crash between creating the context and finishing its write leaves a file nothing can read as a context: no
+/// dispatch is authorized from it, no ticket is burned, and it is neither repaired nor replaced.
+#[test]
+fn a_torn_dispatch_context_authorizes_nothing_burns_nothing_and_is_not_rearmed() {
+    let (dir, file, intent, slot) = fixture();
+    let now = intent.issued_unix_seconds + 1;
+    arm_attempt(&file, &intent, &slot, spec(), (now, 60)).unwrap();
+    mark_launch_requested(&file).unwrap();
+    let path = dir.path().join(CONTEXT_NAME);
+    let whole = std::fs::read(&path).unwrap();
+    std::fs::write(&path, &whole[..whole.len() / 2]).unwrap();
+    assert!(read_context(&file, intent.uid).is_err());
+    assert!(
+        authorize_dispatch(
+            &file,
+            &argv("run"),
+            &env(),
+            intent.uid,
+            now + 1,
+            &|_, _| Ok(()),
+            &|_| Ok(u64::MAX),
+        )
+        .is_err()
+    );
+    let burned = std::fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .any(|entry| entry.file_name().to_string_lossy().starts_with("used-"));
+    assert!(!burned, "an unreadable context must not consume a ticket");
+    assert!(arm_attempt(&file, &intent, &slot, spec(), (now, 60)).is_err());
+    assert_eq!(std::fs::read(&path).unwrap().len(), whole.len() / 2);
+}
+
+/// A dispatcher that died after creating its record's temporary file leaves it in place: the record is never
+/// committed over it, and nothing removes it as if it were provably uncommitted.
+#[test]
+fn a_leftover_dispatcher_temp_blocks_the_record_and_is_kept() {
+    let (dir, file, mut intent, slot) = fixture();
+    intent.boot_id = crate::telemetry::identity::read_boot_id().unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    intent.issued_unix_seconds = now - 1;
+    intent.deadline_unix_seconds = now + 3_600;
+    arm_attempt(&file, &intent, &slot, spec(), (now, 60)).unwrap();
+    mark_launch_requested(&file).unwrap();
+    let (_, ticket) = authorize_dispatch(
+        &file,
+        &argv("run"),
+        &env(),
+        intent.uid,
+        now + 1,
+        &|_, _| Ok(()),
+        &|_| Ok(u64::MAX),
+    )
+    .unwrap();
+    let temp = dir.path().join("dispatcher-run.json.tmp");
+    std::fs::write(&temp, b"{\"torn\":").unwrap();
+    assert!(record_dispatcher_start(&file, &ticket).is_err());
+    assert!(!dir.path().join("dispatcher-run.json").exists());
+    assert_eq!(std::fs::read(&temp).unwrap(), b"{\"torn\":");
+}
