@@ -143,4 +143,82 @@ mod tests {
         );
         assert!(!gpu_bound.eligible);
     }
+
+    fn deny_for_cpu_power(
+        candidate: CandidateAction,
+        operations: &[&str],
+    ) -> (Vec<CandidateDenyReason>, Vec<String>, usize) {
+        let mut policy = policy(DaemonMode::Suggest);
+        policy
+            .system_wide_allowlist
+            .cpu_policies
+            .insert("policy0".to_owned());
+        for operation in operations {
+            policy
+                .system_wide_allowlist
+                .operations
+                .insert((*operation).to_owned());
+        }
+        let mut observation = observation_for_situation(
+            SituationKind::GameCpuSchedulerPressure,
+            FocusGroupKind::Game,
+        );
+        enable_capability_for_candidate(&mut observation, &candidate);
+        let mut dry_runner = CountingDryRunner::default();
+        let evaluation = evaluate_candidate_with_runner(
+            &policy,
+            &observation,
+            &observation.capabilities,
+            &ControllerRuntimeState::default(),
+            candidate,
+            1.0,
+            &mut dry_runner,
+        );
+        (
+            evaluation.deny_reasons,
+            evaluation.deny_messages,
+            dry_runner.calls,
+        )
+    }
+
+    /// An action that names no target cannot be matched against the allowlist, so it is denied as unidentified, not
+    /// waved through as matching nothing.
+    #[test]
+    fn a_system_wide_action_that_names_no_target_is_denied_as_unidentified() {
+        let candidate = cpu_power_candidate("cpu-power-no-target");
+        let (reasons, messages, calls) = deny_for_cpu_power(candidate, &["cpu_power"]);
+        assert_eq!(calls, 0);
+        assert!(reasons.contains(&CandidateDenyReason::SystemWideTargetNotAllowlisted));
+        assert!(
+            messages
+                .iter()
+                .any(|message| message.contains("not identified")),
+            "{messages:?}"
+        );
+    }
+
+    /// An allowlisted resource is still refused when its exact operation is not on the operation allowlist.
+    #[test]
+    fn an_allowlisted_resource_still_needs_its_operation_allowlisted() {
+        let mut candidate = cpu_power_candidate("cpu-power-operation");
+        let CandidateAction::CpuPower { plan } = &mut candidate else {
+            panic!("expected CPU power candidate");
+        };
+        plan.policies = vec!["policy0".to_owned()];
+        let (reasons, messages, calls) = deny_for_cpu_power(candidate.clone(), &[]);
+        assert_eq!(calls, 0);
+        assert!(reasons.contains(&CandidateDenyReason::SystemWideTargetNotAllowlisted));
+        assert!(
+            messages
+                .iter()
+                .any(|message| message.contains("operation allowlist")),
+            "{messages:?}"
+        );
+        let operation = candidate.operation_kind().as_str().to_owned();
+        let (reasons, messages, _) = deny_for_cpu_power(candidate, &[operation.as_str()]);
+        assert!(
+            !messages.iter().any(|message| message.contains("allowlist")),
+            "{reasons:?} {messages:?}"
+        );
+    }
 }
