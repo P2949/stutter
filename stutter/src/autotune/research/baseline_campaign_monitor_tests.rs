@@ -165,6 +165,58 @@ fn a_health_stop_is_acted_on_while_the_monitor_is_still_switching() {
     });
     super::super::baseline_campaign::HEALTH_STOP.with(|stop| stop.set(false));
     assert!(stopped, "{:?}", run.driver.dispositions());
+    // A stopped study leaves nothing measured: the monitor is asked back and not left off.
+    for _ in 0..5 {
+        let _ = run.driver.tick(&mut || Ok(()));
+    }
+    assert!(
+        !switch.lock().unwrap().wanted_off(),
+        "the monitor was left wanted off after the study stopped"
+    );
+}
+
+#[test]
+fn a_study_that_runs_out_of_active_budget_asks_the_monitor_back() {
+    let switch: SharedMonitorSwitch = Default::default();
+    let mut run = six_arm_campaign_of(
+        Some(Default::default()),
+        Some(switch.clone()),
+        SETTINGS,
+        |parent| {
+            parent.factors = vec![ResearchFactor::StutterObservation];
+            parent.max_active_seconds = parent.max_attempt_seconds;
+            parent.max_owned_pressure_seconds_per_study = 0;
+        },
+        |hook| hook,
+    );
+    let mut ended = false;
+    for _ in 0..4_000 {
+        let step = run.driver.tick(&mut || Ok(())).unwrap();
+        ended |= matches!(
+            step,
+            Step::ActiveBudgetExhausted | Step::Done | Step::Expired
+        );
+        let mut switch = switch.lock().unwrap();
+        let wanted = switch.wanted_off();
+        if wanted != switch.observed().off {
+            if wanted {
+                switch.stopped();
+            } else {
+                switch.restarted();
+            }
+        }
+        if !switch.observed().off {
+            switch.interval();
+        }
+        if ended {
+            break;
+        }
+    }
+    assert!(ended, "{:?}", run.driver.dispositions());
+    for _ in 0..5 {
+        let _ = run.driver.tick(&mut || Ok(()));
+    }
+    assert!(!switch.lock().unwrap().wanted_off());
 }
 
 /// G3 exempts exactly the proven off attempts of a monitoring study that was permitted no action.
