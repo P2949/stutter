@@ -6,6 +6,7 @@ mod dry_run;
 mod llc;
 #[cfg(test)]
 mod suggestion;
+mod suggestion_origin;
 #[cfg(test)]
 mod support;
 #[cfg(test)]
