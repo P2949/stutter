@@ -186,3 +186,47 @@ fn stale_temporary_files_do_not_block_or_become_the_result() {
         }
     }
 }
+
+/// The parent is swapped for a link to a directory outside the campaign while the writes run. Each write either lands in
+/// the real parent, or is refused; the outside sentinel directory gains nothing and keeps its bytes.
+#[test]
+fn a_parent_swapped_for_a_symlink_during_writes_never_reaches_the_outside_directory() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let scratch = Scratch::new("secure-output-race");
+    let outside = scratch.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("sentinel"), b"unchanged").unwrap();
+    let target = scratch.path().join("target");
+    fs::create_dir(&target).unwrap();
+    let done = AtomicBool::new(false);
+
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !done.load(Ordering::Acquire) {
+                let _ = fs::remove_dir_all(&target);
+                let _ = symlink(&outside, &target);
+                let _ = fs::remove_file(&target);
+                let _ = fs::create_dir(&target);
+            }
+        });
+        for round in 0..400_u32 {
+            let _ = secure_output::atomic_write(
+                &target.join("receipt.json"),
+                format!("round {round}").as_bytes(),
+                0o600,
+                None,
+            );
+        }
+        done.store(true, Ordering::Release);
+    });
+
+    let mut names: Vec<_> = fs::read_dir(&outside)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, vec![std::ffi::OsString::from("sentinel")]);
+    assert_eq!(fs::read(outside.join("sentinel")).unwrap(), b"unchanged");
+}
