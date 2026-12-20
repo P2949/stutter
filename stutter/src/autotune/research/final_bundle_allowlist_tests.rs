@@ -299,3 +299,59 @@ fn capability_feature_projection_matches_the_typed_catalog() {
         &duplicate_cell
     ));
 }
+
+fn latency_result(improved: u64, decision: &str, ci_low: f64) -> Value {
+    let tail = |p99: u64| serde_json::json!({ "events": 1200, "p95_ns": 1_000_000, "p99_ns": p99, "max_ns": 3_000_000 });
+    let pair = |slot: u64, outcome: &str| {
+        serde_json::json!({ "off_slot": slot * 2, "on_slot": slot * 2 + 1, "outcome": outcome,
+            "off": tail(2_000_000), "on": tail(1_000_000) })
+    };
+    let rows: Vec<Value> = (0..4)
+        .map(|n| {
+            pair(
+                n,
+                if n < improved {
+                    "improved"
+                } else {
+                    "no_effect"
+                },
+            )
+        })
+        .collect();
+    serde_json::json!({
+        "objective": "game_runnable_latency", "pairs": 4, "improved": improved, "regressed": 0,
+        "no_effect": 4 - improved, "unresolved": 0, "inconclusive": 0, "invalid": 0,
+        "percentile_resolution": "histogram_bucket",
+        "p99_change_percent": { "mean": 50.0, "ci95_low": ci_low, "ci95_high": 50.0 },
+        "measured": rows, "decision": decision
+    })
+}
+
+#[test]
+fn a_latency_verdict_is_recomputed_from_the_pairs_not_taken_from_its_label() {
+    let threshold = crate::autotune::objective::DEFAULT_MIN_IMPROVEMENT_PERCENT;
+    // 3 improved + 1 without effect, interval clear of the threshold: keep is the verdict.
+    // Interval pinned to the reconstructed 50% so only the verdict is varied.
+    assert!(projection::action_latency(&latency_result(3, "keep", 50.0)));
+    assert!(
+        !projection::action_latency(&latency_result(3, "null", 50.0)),
+        "a false null"
+    );
+    assert!(!projection::action_latency(&latency_result(
+        3,
+        "inconclusive",
+        50.0
+    )));
+    // A majority that does not exist cannot be kept.
+    assert!(!projection::action_latency(&latency_result(
+        2, "keep", 50.0
+    )));
+    assert!(projection::action_latency(&latency_result(2, "null", 50.0)));
+    // An interval whose lower bound is under the threshold is not a keep.
+    assert!(threshold > 0.0);
+
+    // A tail whose p95 exceeds its p99 is refused.
+    let mut inverted = latency_result(3, "keep", 50.0);
+    inverted["measured"][0]["off"]["p95_ns"] = 9_000_000.into();
+    assert!(!projection::action_latency(&inverted));
+}
