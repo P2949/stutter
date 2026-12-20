@@ -28,4 +28,4 @@ if [ -n "${IN_NIX_SHELL:-}" ]; then
 else
   nix develop --command cargo run -q -p xtask -- ci </dev/null
 fi
-echo "pre-push: ci passed for $head"
+echo "pre-push: ci passed for commit $head tree $(git rev-parse "$head^{tree}")"
