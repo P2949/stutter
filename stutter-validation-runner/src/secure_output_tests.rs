@@ -230,3 +230,30 @@ fn a_parent_swapped_for_a_symlink_during_writes_never_reaches_the_outside_direct
     assert_eq!(names, vec![std::ffi::OsString::from("sentinel")]);
     assert_eq!(fs::read(outside.join("sentinel")).unwrap(), b"unchanged");
 }
+
+#[test]
+fn restricting_a_socket_changes_that_socket_and_refuses_a_link_or_a_file_in_its_place() {
+    let scratch = Scratch::new("secure-output-socket");
+    let socket = scratch.path().join("worker.sock");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    secure_output::restrict_socket(&socket, 0o600, None).unwrap();
+    assert_eq!(
+        fs::metadata(&socket).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    // The name now leads to a file elsewhere: neither its mode nor its bytes may change.
+    let outside = scratch.path().join("outside");
+    fs::write(&outside, b"unchanged").unwrap();
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::remove_file(&socket).unwrap();
+    symlink(&outside, &socket).unwrap();
+    assert!(secure_output::restrict_socket(&socket, 0o600, None).is_err());
+    assert_eq!(
+        fs::metadata(&outside).unwrap().permissions().mode() & 0o777,
+        0o644
+    );
+    fs::remove_file(&socket).unwrap();
+    fs::write(&socket, b"not a socket").unwrap();
+    assert!(secure_output::restrict_socket(&socket, 0o600, None).is_err());
+}

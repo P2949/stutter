@@ -194,6 +194,29 @@ pub(crate) fn remove_owned_socket(path: &Path, expected_uid: u32) -> io::Result<
     }
 }
 
+/// Set the mode, and when given the owner, of the socket at `path` through one descriptor opened without following a
+/// link, so a replacement of the name between the check and the change cannot redirect either to another file.
+pub(crate) fn restrict_socket(path: &Path, mode: u32, owner: Option<(u32, u32)>) -> io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let pinned = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)?;
+    if !pinned.metadata()?.file_type().is_socket() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "refusing to change a replaced or foreign socket entry",
+        ));
+    }
+    // The descriptor's own link names the pinned inode, never whatever the path names now.
+    let through = std::path::PathBuf::from(format!("/proc/self/fd/{}", pinned.as_raw_fd()));
+    std::fs::set_permissions(&through, std::fs::Permissions::from_mode(mode))?;
+    if let Some((uid, gid)) = owner {
+        std::os::unix::fs::chown(&through, Some(uid), Some(gid))?;
+    }
+    Ok(())
+}
+
 /// Atomically replace one file through its pinned parent directory, without following a parent
 /// or temporary-file symlink.
 pub(crate) fn atomic_write(

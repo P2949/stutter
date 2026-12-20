@@ -3,7 +3,7 @@
 //! minimal capability set before `exec`.
 use std::{
     fs,
-    os::unix::{ffi::OsStringExt, fs::PermissionsExt, process::CommandExt},
+    os::unix::{ffi::OsStringExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -384,12 +384,13 @@ impl ActionExecutor for SystemExecutor {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))
-            .map_err(|e| failure(format!("chmod socket: {e}")))?;
-        if self.drop_to_owner {
-            std::os::unix::fs::chown(&socket, Some(auth.owner_uid), Some(auth.owner_gid))
-                .map_err(|e| failure(format!("chown socket: {e}")))?;
-        }
+        crate::secure_output::restrict_socket(
+            &socket,
+            0o600,
+            self.drop_to_owner
+                .then_some((auth.owner_uid, auth.owner_gid)),
+        )
+        .map_err(|e| failure(format!("restrict socket: {e}")))?;
         let pid = child.id();
         *slot = Some(child);
         Ok(json!({"socket": socket, "pid": pid, "already_running": false}))
