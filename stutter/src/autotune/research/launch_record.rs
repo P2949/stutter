@@ -220,6 +220,10 @@ pub fn request_settled(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::autotune::research::{
+        launch_txn::{SendError, UserManagerPort, run},
+        user_launcher::UserLaunchRequest,
+    };
 
     fn fresh() -> (tempfile::TempDir, File) {
         let tmp = tempfile::tempdir().unwrap();
@@ -466,5 +470,86 @@ mod tests {
             read_launch_record(&dir2, uid()).unwrap().invocation_id,
             None
         );
+    }
+
+    struct Port {
+        sends: u32,
+        send: Option<SendError>,
+    }
+
+    impl UserManagerPort for Port {
+        fn send_start(&mut self, _: &UserLaunchRequest) -> Result<(), SendError> {
+            self.sends += 1;
+            self.send.take().map_or(Ok(()), Err)
+        }
+        fn unit_state(&mut self, _: &str) -> anyhow::Result<UnitState> {
+            Ok(UnitState::Absent)
+        }
+        fn proves_never_executable(&mut self, _: &str) -> anyhow::Result<bool> {
+            Ok(false)
+        }
+    }
+
+    // `crash_at` 0: before Prepared is durable; 1: between Prepared and Sent; 3: Sent durable, the
+    // request has left (or not) and the outcome is not written; 4: the outcome is written too.
+    fn crash_run(crash_at: u32, send: Option<SendError>) -> (LaunchRecord, u32) {
+        let (_tmp, dir) = fresh();
+        let mut port = Port { sends: 0, send };
+        let request = UserLaunchRequest {
+            unit_name: UNIT.into(),
+            body: Vec::new(),
+        };
+        let mut step = 0;
+        let result = run(
+            &mut port,
+            &request,
+            &mut |phase| {
+                if step == crash_at {
+                    anyhow::bail!("crash before step {step}");
+                }
+                step += 1;
+                record_phase(&dir, phase, UNIT)
+            },
+            &mut || Ok(()),
+        );
+        if let (4, Ok(outcome)) = (crash_at, &result) {
+            record_outcome(&dir, UNIT, outcome).unwrap();
+        }
+        (read_launch_record(&dir, uid()).unwrap(), port.sends)
+    }
+
+    #[test]
+    fn a_crash_at_every_durable_step_leaves_a_record_recovery_reads_conservatively() {
+        // Nothing is durable, or only Prepared: nothing was sent, so the attempt is settled.
+        for (crash_at, prepared) in [(0, false), (1, true)] {
+            let (record, sends) = crash_run(crash_at, None);
+            assert_eq!((record.prepared, record.sent, sends), (prepared, false, 0));
+            assert!(request_settled(&record, None, None));
+        }
+        // Sent is durable but no outcome: never settled under any later observation; sent at most once.
+        for send in [None, Some(SendError::AckLost), Some(SendError::Rejected)] {
+            let (record, sends) = crash_run(3, send);
+            assert!(record.sent && record.outcome.is_none());
+            assert_eq!(sends, 1);
+            for seen in [
+                None,
+                Some(UnitState::Absent),
+                Some(UnitState::Active),
+                Some(UnitState::Finished),
+            ] {
+                assert!(!request_settled(&record, seen, None), "{seen:?}");
+            }
+        }
+        // A lost acknowledgement with no manager proof stays ambiguous once written.
+        let (record, sends) = crash_run(4, Some(SendError::AckLost));
+        assert_eq!(
+            (record.outcome, sends),
+            (Some(RecordedOutcome::Ambiguous), 1)
+        );
+        assert!(!request_settled(&record, Some(UnitState::Absent), None));
+        // Only a rejection settles.
+        let (record, _) = crash_run(4, Some(SendError::Rejected));
+        assert_eq!(record.outcome, Some(RecordedOutcome::NeverStarted));
+        assert!(request_settled(&record, None, None));
     }
 }
