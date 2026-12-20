@@ -259,6 +259,83 @@ mod tests {
                 .is_err()
         );
     }
+    fn game_plan(target: &str) -> CandidateAction {
+        CandidateAction::CgroupPlacement {
+            plan: crate::autotune::planning::executable_plan::CgroupPlacementActionPlan {
+                name: "owned-game".into(),
+                target_root_pid: Some(42),
+                target_root_starttime_ticks: Some(100),
+                evidence: vec![],
+                objective: crate::autotune::objective::ObjectiveKind::GameRunnableLatency,
+                action: crate::actions::cgroup::CgroupPlacementAction {
+                    cgroup_root: "/sys/fs/cgroup".into(),
+                    target_cgroup: target.into(),
+                    targets: vec![],
+                    cpuset_cpus: None,
+                    cpuset_mems: None,
+                },
+            },
+        }
+    }
+
+    fn policy_with_game(game: Option<&str>) -> crate::daemon_policy::DaemonPolicy {
+        let mut policy = crate::daemon_policy::DaemonPolicy::apply_medium_risk(
+            crate::daemon_policy::ActionSource::Test,
+        );
+        policy.cgroup_targets.game_cgroup = game.map(Into::into);
+        policy
+    }
+
+    #[test]
+    fn a_cgroup_move_needs_a_configured_game_cgroup_and_only_that_one_in_any_spelling() {
+        let reason = |result: anyhow::Result<()>| format!("{:#}", result.unwrap_err());
+        // No administrator configuration: there is no destination to compare with, so nothing is allowed.
+        let unconfigured = policy_with_game(None);
+        assert!(
+            reason(ServiceTargets::policy(
+                &game_plan("/owned/game"),
+                &unconfigured
+            ))
+            .contains("game_cgroup_not_configured")
+        );
+        let policy = policy_with_game(Some("/owned/game"));
+        // The same cgroup spelled with a trailing or doubled slash or a current-directory component is the same one.
+        for same in ["/owned/game/", "/owned//game", "/owned/./game"] {
+            ServiceTargets::policy(&game_plan(same), &policy).unwrap_or_else(|error| {
+                panic!("{same}: {error:#}");
+            });
+        }
+        // A parent traversal that would land on another cgroup, a relative path, a sibling that only shares a prefix and
+        // the cgroup root are all refused.
+        for other in [
+            "/owned/game/../background",
+            "/owned/background/../game",
+            "owned/game",
+            "/owned/game-extra",
+            "/owned",
+            "/",
+        ] {
+            assert!(
+                ServiceTargets::policy(&game_plan(other), &policy).is_err(),
+                "{other} must be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cgroup_move_for_another_objective_is_refused_even_to_the_game_cgroup() {
+        let CandidateAction::CgroupPlacement { mut plan } = game_plan("/owned/game") else {
+            unreachable!()
+        };
+        plan.objective = crate::autotune::objective::ObjectiveKind::StutterScore;
+        let error = ServiceTargets::policy(
+            &CandidateAction::CgroupPlacement { plan },
+            &policy_with_game(Some("/owned/game")),
+        )
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("cgroup_objective_denied"));
+    }
+
     #[test]
     fn uid_and_component_bounded_cgroup_are_required_at_each_boundary() {
         let root = crate::test_support::TestRoot::new("service-target-owner");
