@@ -6,6 +6,7 @@
 //! independent run id, the clock window, the population and loss, the exit status and the SHA-256
 //! of every artifact file, and refuses an oversize, truncated or tampered file.
 mod diagnostics;
+mod diagnostics_perf;
 #[cfg(test)]
 mod diagnostics_tests;
 mod hyperfine;

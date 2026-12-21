@@ -114,7 +114,19 @@ fn a_perf_report_gives_sample_shares_per_symbol_and_skips_headers_and_noise() {
     let report = import_perf_report(text).unwrap();
     assert_eq!(value(&report, "game:game:render_frame"), 41.2);
     assert_eq!(value(&report, "game:libc.so.6:memcpy"), 7.05);
-    assert_eq!(report.scores.len(), 3, "an impossible share is skipped");
+    assert_eq!(
+        report.scores.len(),
+        4,
+        "three rows and the count of what was skipped"
+    );
+    // The impossible 150 % share is not a score, but it is counted, never silently dropped.
+    assert_eq!(value(&report, "malformed_rows"), 1.0);
+    assert!(!report.scores.iter().any(|s| s.label.contains("overflow")));
+    let clean = import_perf_report("    41.20%  game  game  [.] render_frame\n").unwrap();
+    assert!(
+        !clean.scores.iter().any(|s| s.label == "malformed_rows"),
+        "a clean report carries no malformed-row score"
+    );
     assert!(!report.application_proof);
     assert!(import_perf_report("# only a header\n").is_err());
 }
