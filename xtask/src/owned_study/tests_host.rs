@@ -198,3 +198,16 @@ fn a_host_that_turns_busy_cancels_a_long_compile_and_its_pressure_within_a_bound
     ));
     assert!(why.is_some_and(|w| w.contains("incomplete")));
 }
+
+#[test]
+fn a_busy_or_unreadable_host_is_blocked_never_a_pass_or_a_failure_of_the_work() {
+    use super::host::idle_verdict;
+    assert!(idle_verdict(HostState::Safe).is_ok());
+    for state in [
+        HostState::Busy("steam".to_owned()),
+        HostState::Incomplete("proc".to_owned()),
+    ] {
+        let error = idle_verdict(state).expect_err("not idle").to_string();
+        assert!(error.starts_with("BLOCKED: "), "{error}");
+    }
+}

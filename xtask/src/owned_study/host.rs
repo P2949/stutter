@@ -88,7 +88,12 @@ fn inspect_process(dir: &Path) -> io::Result<Seen> {
 
 /// Refuses to start load or live work unless this host is verifiably free of games.
 pub fn require_idle_host() -> anyhow::Result<()> {
-    match inspect(Path::new("/proc"), std::process::id()) {
+    idle_verdict(inspect(Path::new("/proc"), std::process::id()))
+}
+
+/// A busy or unreadable host is BLOCKED (not a failure of the thing under test, and never a pass).
+pub(super) fn idle_verdict(state: HostState) -> anyhow::Result<()> {
+    match state {
         HostState::Safe => Ok(()),
         HostState::Busy(what) => {
             anyhow::bail!("BLOCKED: a game or launcher is running ({what})")
