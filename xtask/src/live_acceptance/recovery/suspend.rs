@@ -39,6 +39,25 @@ fn may_repeat_with_sudo(counter_now: Option<u64>, counter_before: u64, stderr: &
     counter_now == Some(counter_before) && refused_authorization(stderr)
 }
 
+/// What the kernel's own counter says about a suspend request, whatever the command reported.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Acceptance {
+    /// A counter could not be read: acceptance can be neither shown nor excluded.
+    Unknown,
+    /// The counter did not move: the system did not suspend.
+    NotCounted,
+    /// The counter rose: the system suspended, whatever the command said.
+    Counted,
+}
+
+fn acceptance(before: Option<u64>, after: Option<u64>) -> Acceptance {
+    match (before, after) {
+        (Some(before), Some(after)) if after > before => Acceptance::Counted,
+        (Some(_), Some(_)) => Acceptance::NotCounted,
+        _ => Acceptance::Unknown,
+    }
+}
+
 fn unix_ms() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -225,7 +244,8 @@ fn case(
             })
             .map_err(|error| {
                 blocked(format!(
-                    "suspend command failed or never resumed: {error:#}"
+                    "suspend command failed or never resumed ({:?}): {error:#}",
+                    acceptance(Some(suspends_before), suspend_successes())
                 ))
             })?;
         let handled = wait_file(&out.join("resume-handled.json"), &mut controller, 120)?;
@@ -313,7 +333,7 @@ fn case(
 
 #[cfg(test)]
 mod tests {
-    use super::may_repeat_with_sudo;
+    use super::{Acceptance, acceptance, may_repeat_with_sudo};
 
     /// One suspend request only: a request is repeated solely when it was refused authorisation and the kernel's own
     /// counter shows no suspend happened (XT-01/XT-02).
@@ -332,5 +352,18 @@ mod tests {
             7,
             "Failed to resume: timed out"
         ));
+    }
+
+    #[test]
+    fn the_kernel_counter_decides_acceptance_not_the_command_or_a_missing_reading() {
+        // A command that errored after the kernel counted a suspend was still accepted.
+        assert_eq!(acceptance(Some(7), Some(8)), Acceptance::Counted);
+        assert_eq!(acceptance(Some(7), Some(7)), Acceptance::NotCounted);
+        // A counter that went backwards is no acceptance either.
+        assert_eq!(acceptance(Some(7), Some(6)), Acceptance::NotCounted);
+        // Missing stats before or after prove nothing.
+        assert_eq!(acceptance(None, Some(8)), Acceptance::Unknown);
+        assert_eq!(acceptance(Some(7), None), Acceptance::Unknown);
+        assert_eq!(acceptance(None, None), Acceptance::Unknown);
     }
 }
