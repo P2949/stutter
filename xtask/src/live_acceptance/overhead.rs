@@ -384,6 +384,16 @@ fn series(samples: &[&Sample], select: fn(&Sample) -> Option<f64>) -> Value {
     }
 }
 
+/// A probe set is PASS only when it completed every round: a set that lost one is not comparable with the complete
+/// baselines, so it is DEGRADED, never a PASS and never silently a smaller sample.
+fn set_status(completed: usize, rounds: u32) -> &'static str {
+    if completed == rounds as usize {
+        "PASS"
+    } else {
+        "DEGRADED"
+    }
+}
+
 pub(super) fn run(
     root: &Path,
     out: &Path,
@@ -502,13 +512,10 @@ pub(super) fn run(
                 );
                 continue;
             }
-            // A set that lost a round is not comparable with the complete baselines.
-            let status = if refs.len() == rounds as usize {
+            let status = set_status(refs.len(), rounds);
+            if status == "PASS" {
                 cases.push(json!({"name":id,"status":"PASS"}));
-                "PASS"
-            } else {
-                "DEGRADED"
-            };
+            }
             let throughput = series(&refs, |s| Some(s.throughput));
             let median = throughput["median"].as_f64().unwrap_or(0.0);
             let overhead = throughput_overhead_percent(disabled.median, median);
@@ -591,6 +598,15 @@ mod tests {
         assert_eq!(throughput_overhead_percent(100.0, 97.5), Some(2.5));
         assert_eq!(throughput_overhead_percent(0.0, 1.0), None);
         assert!((cpu_percent(250, 10.0, 100.0) - 25.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_probe_set_that_lost_a_round_is_degraded_never_pass() {
+        assert_eq!(set_status(3, 3), "PASS");
+        assert_eq!(set_status(2, 3), "DEGRADED");
+        assert_eq!(set_status(0, 3), "DEGRADED");
+        // More runs than rounds is not a clean set either.
+        assert_eq!(set_status(4, 3), "DEGRADED");
     }
 
     #[test]
