@@ -261,6 +261,9 @@ fn a_journal_that_exits_zero_but_reports_skipped_files_is_not_a_clean_read() {
         b"Journal file x is truncated, ignoring file.\n"
     ));
     assert!(stderr_reports_a_problem(
+        b"No journal files were opened due to insufficient permissions.\n"
+    ));
+    assert!(stderr_reports_a_problem(
         b"Failed to open directory: Permission denied\n"
     ));
 }

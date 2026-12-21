@@ -63,6 +63,7 @@ pub fn stderr_reports_a_problem(stderr: &[u8]) -> bool {
         "truncat",
         "unclean",
         "permission denied",
+        "insufficient permission",
         "failed",
         "cannot",
         "error",
