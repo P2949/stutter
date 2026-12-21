@@ -302,6 +302,31 @@ fn claim_holdout(calibration: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The fixed split: read when present, made only when the file is absent. An unreadable or
+/// unparsable split is an error and is never reshuffled; a fixture that appeared later is refused.
+pub(super) fn load_or_make_split(
+    split_path: &Path,
+    fixtures: &[Fixture],
+) -> anyhow::Result<Vec<SplitEntry>> {
+    match fs::read(split_path) {
+        Ok(bytes) => {
+            let split: Vec<SplitEntry> = serde_json::from_slice(&bytes)?;
+            let known: std::collections::BTreeSet<&str> =
+                split.iter().map(|e| e.fixture.as_str()).collect();
+            if fixtures.iter().any(|f| !known.contains(f.name.as_str())) {
+                bail!("fixtures appeared after the split was fixed; it is never reshuffled");
+            }
+            Ok(split)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let split = build_split(fixtures);
+            write_atomic(split_path, &serde_json::to_vec_pretty(&split)?)?;
+            Ok(split)
+        }
+        Err(error) => Err(error).context("read the calibration split"),
+    }
+}
+
 /// Splits (once), sweeps the parts allowed by `mode` for every family whose impact study
 /// passed and, in the final mode, decides.
 pub fn calibrate(
@@ -324,24 +349,7 @@ pub fn calibrate(
         "the final holdout evaluation was already run; it is never repeated"
     );
     let split_path = study.calibration().join("split.json");
-    let split: Vec<SplitEntry> = match fs::read(&split_path) {
-        Ok(bytes) => {
-            let split: Vec<SplitEntry> = serde_json::from_slice(&bytes)?;
-            let known: std::collections::BTreeSet<&str> =
-                split.iter().map(|e| e.fixture.as_str()).collect();
-            if fixtures.iter().any(|f| !known.contains(f.name.as_str())) {
-                bail!("fixtures appeared after the split was fixed; it is never reshuffled");
-            }
-            split
-        }
-        // Only an absent split may be made: an unreadable one must not be reshuffled.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let split = build_split(&fixtures);
-            write_atomic(&split_path, &serde_json::to_vec_pretty(&split)?)?;
-            split
-        }
-        Err(error) => return Err(error).context("read the calibration split"),
-    };
+    let split = load_or_make_split(&split_path, &fixtures)?;
     if mode == Mode::Final {
         claim_holdout(&study.calibration())?;
     }

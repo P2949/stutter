@@ -356,7 +356,7 @@ mod promotion {
 mod calibration {
     use serde_json::json;
 
-    use super::super::calibrate::{Decision, Part, Row, build_split, decide};
+    use super::super::calibrate::{Decision, Part, Row, build_split, decide, load_or_make_split};
     use crate::diagnosis_calibration::parse_fixture;
 
     fn row(t: f64, tp: u64, fp: u64, fn_: u64, fh: u64) -> Row {
@@ -413,6 +413,40 @@ mod calibration {
                 "{scenario}: {cal}/{hold}"
             );
         }
+    }
+
+    #[test]
+    fn only_an_absent_split_is_made_and_an_unreadable_or_stale_one_is_never_reshuffled() {
+        let dir = crate::evidence_bundle::tests::Dir::new("split-load");
+        let fixtures: Vec<_> = (0..6)
+            .map(|i| fixture(&format!("a-{i}"), "v2-scheduler-positive"))
+            .collect();
+        let path = dir.0.join("split.json");
+        let made = load_or_make_split(&path, &fixtures).expect("absent: made");
+        assert!(path.is_file());
+        assert_eq!(
+            load_or_make_split(&path, &fixtures).expect("present: read"),
+            made
+        );
+        let more: Vec<_> = (0..7)
+            .map(|i| fixture(&format!("a-{i}"), "v2-scheduler-positive"))
+            .collect();
+        let stale = load_or_make_split(&path, &more).expect_err("a fixture appeared later");
+        assert!(
+            format!("{stale:#}").contains("never reshuffled"),
+            "{stale:#}"
+        );
+        let before = std::fs::read(&path).expect("read");
+        assert_eq!(before, std::fs::read(&path).expect("unchanged"));
+        // Unreadable (a directory where the file should be) and torn files are errors, not a new split.
+        let unreadable = dir.0.join("unreadable.json");
+        std::fs::create_dir(&unreadable).expect("dir");
+        assert!(load_or_make_split(&unreadable, &fixtures).is_err());
+        assert!(unreadable.is_dir(), "nothing was written over it");
+        let torn = dir.0.join("torn.json");
+        std::fs::write(&torn, b"[{\"capture").expect("torn");
+        assert!(load_or_make_split(&torn, &fixtures).is_err());
+        assert_eq!(std::fs::read(&torn).expect("read"), b"[{\"capture");
     }
 
     #[test]
