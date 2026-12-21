@@ -123,3 +123,45 @@ fn a_device_without_msi_vectors_owns_its_legacy_line_and_storage_keeps_a_shared_
 
     assert!(IrqOwner::of(&owners, 16).is_storage_or_unknown());
 }
+
+#[test]
+fn an_nvme_irq_that_is_named_like_a_gpu_is_high_risk_through_its_pci_class() {
+    use crate::actions::irq_affinity::IrqAffinityRisk::{HighRisk, ReversibleMediumRisk};
+    let root = std::env::temp_dir().join(format!("stutter-irq-misnamed-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    // /proc/interrupts says "amdgpu" for IRQ 77, but sysfs says an NVMe controller owns it.
+    device(&root, "0000:02:00.0", "0x010802", &[77]);
+    device(&root, "0000:03:00.0", "0x030000", &[78]);
+    let owners = attribute_irqs(&root);
+    assert_eq!(
+        risk_with_attribution(ReversibleMediumRisk, &IrqOwner::of(&owners, 77)),
+        HighRisk
+    );
+    // The same name on an IRQ that really is the display device keeps its name-based risk.
+    assert_eq!(
+        risk_with_attribution(ReversibleMediumRisk, &IrqOwner::of(&owners, 78)),
+        ReversibleMediumRisk
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn the_device_scan_is_bounded_whatever_the_tree_holds() {
+    let root = std::env::temp_dir().join(format!("stutter-irq-bound-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    for index in 0..4200_u32 {
+        device(
+            &root,
+            &format!("0000:{index:05x}"),
+            "0x020000",
+            &[10_000 + index],
+        );
+    }
+    let owners = attribute_irqs(&root);
+    assert!(
+        !owners.is_empty() && owners.len() <= 4096,
+        "{} owners read",
+        owners.len()
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
