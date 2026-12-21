@@ -119,14 +119,15 @@ pub fn rows(report: &Value, key: &str) -> Vec<Row> {
         .collect()
 }
 
-fn mixed_false_high(report: &Value, threshold: f64) -> u64 {
+/// `None` when the report has no mixed row at that threshold: missing evidence is not zero.
+fn mixed_false_high(report: &Value, threshold: f64) -> Option<u64> {
     report["mixed_sweep"]
         .as_array()
         .into_iter()
         .flatten()
         .find(|row| row["threshold"].as_f64() == Some(threshold))
+        .filter(|row| row["mixed_case_count"].as_u64() != Some(0))
         .and_then(|row| row["mixed_false_high_causal_claims"].as_u64())
-        .unwrap_or(0)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -224,9 +225,14 @@ pub fn decide(
         "holdout false-high confidence increases",
     );
     check(
-        mixed_false_high(holdout_report, best.threshold)
-            <= mixed_false_high(holdout_report, current),
-        "mixed/confounded behavior worsens on the holdout",
+        matches!(
+            (
+                mixed_false_high(holdout_report, best.threshold),
+                mixed_false_high(holdout_report, current),
+            ),
+            (Some(best), Some(current)) if best <= current
+        ),
+        "mixed/confounded behavior worsens or is unobserved on the holdout",
     );
     let _ = calibration_report;
     if failures.is_empty() {

@@ -452,10 +452,11 @@ mod calibration {
     #[test]
     fn a_threshold_is_replaced_only_when_the_holdout_agrees() {
         let none = json!({});
+        let clean = json!({"mixed_sweep": [{"threshold": 2.0, "mixed_false_high_causal_claims": 0}, {"threshold": 1.0, "mixed_false_high_causal_claims": 0}]});
         // Calibration prefers 1.0 (better recall, same precision); the holdout confirms.
         let calibration = [row(2.0, 3, 0, 7, 0), row(1.0, 6, 0, 4, 0)];
         let holdout = [row(2.0, 2, 0, 8, 0), row(1.0, 5, 0, 5, 0)];
-        let decision = decide(2.0, &calibration, &holdout, &none, &none);
+        let decision = decide(2.0, &calibration, &holdout, &none, &clean);
         assert!(decision.changed && decision.selected == 1.0, "{decision:?}");
         // The holdout shows more false positives: retain.
         let worse = [row(2.0, 2, 0, 8, 0), row(1.0, 5, 3, 5, 0)];
