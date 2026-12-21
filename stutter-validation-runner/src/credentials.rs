@@ -110,13 +110,23 @@ fn apply_to_current_process(
         inheritable: capabilities.0,
     })?;
     sys::clear_ambient()?;
-    for capability in 0..=LAST_CAPABILITY {
-        if capabilities.contains(capability) {
-            sys::raise_ambient(capability)?;
-        }
-    }
+    raise_wanted_ambient(capabilities, sys::raise_ambient)?;
     sys::keep_caps_across_setuid(false)?;
     sys::set_no_new_privs()
+}
+
+/// Raises each wanted capability as an ambient one, in numeric order, and stops at the first refusal: a capability the
+/// child was meant to keep but could not is an error, never a silently weaker child.
+fn raise_wanted_ambient(
+    capabilities: CapabilitySet,
+    mut raise: impl FnMut(u32) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    for capability in 0..=LAST_CAPABILITY {
+        if capabilities.contains(capability) {
+            raise(capability)?;
+        }
+    }
+    Ok(())
 }
 
 fn drop_bounding_set(
@@ -166,6 +176,37 @@ mod bounding_set_tests {
             .unwrap_err()
             .raw_os_error(),
             Some(libc::EPERM)
+        );
+    }
+
+    #[test]
+    fn an_ambient_raise_the_kernel_refuses_fails_the_child_and_stops_at_that_capability() {
+        let wanted = CapabilitySet::of(&[CAP_SYS_NICE, CAP_DAC_READ_SEARCH]);
+        let mut raised = Vec::new();
+        assert!(
+            raise_wanted_ambient(wanted, |capability| {
+                raised.push(capability);
+                Ok(())
+            })
+            .is_ok()
+        );
+        assert_eq!(raised, vec![CAP_DAC_READ_SEARCH, CAP_SYS_NICE]);
+        let mut attempted = Vec::new();
+        let refused = raise_wanted_ambient(wanted, |capability| {
+            attempted.push(capability);
+            Err(std::io::Error::from_raw_os_error(libc::EPERM))
+        })
+        .unwrap_err();
+        assert_eq!(refused.raw_os_error(), Some(libc::EPERM));
+        assert_eq!(
+            attempted,
+            vec![CAP_DAC_READ_SEARCH],
+            "no later capability is tried after a refusal"
+        );
+        // An empty set raises nothing and cannot fail.
+        assert!(
+            raise_wanted_ambient(CapabilitySet::of(&[]), |_| unreachable!("nothing wanted"))
+                .is_ok()
         );
     }
 
