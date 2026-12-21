@@ -62,6 +62,7 @@ design and are checked by the verifier.
 | `stutter/src/session_io/load_json_tests.rs` | 1 |
 | `stutter/src/syscall.rs` | 48 |
 | `stutter/src/syscall/ambient/syscall.rs` | 2 |
+| `stutter/src/syscall/peer/syscall.rs` | 2 |
 | `stutter/src/syscall/syscalls.rs` | 2 |
 | `stutter/src/syscall/unix_diag/syscall.rs` | 7 |
 | `stutter/src/wayland_probe/ffi.rs` | 1 |

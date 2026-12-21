@@ -15,6 +15,10 @@ pub(crate) use unix_diag::unix_diag_dump;
 mod rename;
 pub use rename::{rename_noreplace_at, rename_replace_at};
 
+#[path = "syscall/peer/syscall.rs"]
+mod peer;
+pub use peer::{pidfd_pid, unix_peer_pidfd};
+
 #[cfg(feature = "wayland-probe")]
 pub fn register_unix_stream_readiness(
     stream: std::os::unix::net::UnixStream,

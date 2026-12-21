@@ -260,8 +260,17 @@ impl SeatSocketSink {
     /// that nobody else can write, and the same inode the peer executes. The same user is not the same program.
     pub fn require_helper(&mut self, helper: &Path, expected_uid: u32) -> Result<(), &'static str> {
         let named = trusted_helper(helper, expected_uid)?;
-        let (pid, _, _) =
+        let (credential_pid, _, _) =
             crate::syscall::unix_peer_credentials(&self.stream).map_err(|_| "SinkPeerUnknown")?;
+        // Prefer the pidfd the kernel attaches to the connection: it stays that one process, so a pid read
+        // from it cannot be a recycled number. A kernel without the option keeps the credential pid.
+        let pid = match crate::syscall::unix_peer_pidfd(&self.stream) {
+            Ok(pidfd) => crate::syscall::pidfd_pid(&pidfd).ok_or("SinkPeerUnknown")?,
+            Err(_) => credential_pid,
+        };
+        if pid != credential_pid {
+            return Err("SinkPeerUnknown");
+        }
         let exe = format!("/proc/{pid}/exe");
         let executable = File::open(&exe).map_err(|_| "SinkPeerUnknown")?;
         let running = executable.metadata().map_err(|_| "SinkPeerUnknown")?;
