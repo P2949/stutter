@@ -116,3 +116,31 @@ fn busy_takes_precedence_over_incomplete() {
     add(&root, 61, "gamescope", "gamescope");
     assert!(matches!(inspect(&root, 1), HostState::Busy(_)));
 }
+
+#[test]
+fn every_wine_and_third_party_launcher_marker_is_busy_by_name() {
+    for (comm, cmdline) in [
+        ("wineserver", "wineserver -p"),
+        ("wine-preloader", "wine-preloader /games/x.exe"),
+        ("wine64-preloader", "wine64-preloader /games/x.exe"),
+        ("lutris-wrapper", "lutris-wrapper: Some Game"),
+        ("heroic", "heroic --no-sandbox"),
+        ("python3", "python3 /usr/bin/lutris-wrapper game"),
+    ] {
+        let root = scratch("host-launchers");
+        add(&root, 20, "bash", "bash");
+        add(&root, 21, comm, cmdline);
+        assert!(matches!(inspect(&root, 1), HostState::Busy(_)), "{comm}");
+    }
+    // The same words only mentioned by a shell or a grep are not launchers.
+    for mention in ["bash", "zsh", "grep", "pgrep"] {
+        let root = scratch("host-mention");
+        add(
+            &root,
+            22,
+            mention,
+            &format!("{mention} lutris-wrapper heroic wineserver"),
+        );
+        assert_eq!(inspect(&root, 1), HostState::Safe, "{mention}");
+    }
+}
