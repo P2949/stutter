@@ -240,7 +240,7 @@ impl Birth {
         }
         Ok(())
     }
-    fn write(&self, initial: bool) -> anyhow::Result<()> {
+    pub(super) fn write(&self, initial: bool) -> anyhow::Result<()> {
         let path = self
             .registry
             .path

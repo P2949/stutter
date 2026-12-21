@@ -250,3 +250,107 @@ fn live_parent_sigkill_kills_markerless_descendants() {
         "crash-resume reconciliation must remove the empty owned group"
     );
 }
+
+fn own_start_ticks() -> u64 {
+    let stat = fs::read_to_string("/proc/self/stat").unwrap();
+    stat.rsplit_once(") ")
+        .and_then(|(_, fields)| fields.split_whitespace().nth(19))
+        .and_then(|ticks| ticks.parse().ok())
+        .expect("own start ticks")
+}
+
+fn birth_in(
+    scratch: &crate::tests::Scratch,
+    boot: &str,
+    name: &str,
+    pid: u32,
+    ticks: u64,
+) -> journal::Birth {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(scratch.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let uid = crate::sys::effective_uid();
+    journal::Birth {
+        registry: journal::Registry {
+            path: scratch.path().to_owned(),
+            uid,
+            boot: "this-boot".into(),
+        },
+        record: journal::Record {
+            version: 1,
+            boot: boot.into(),
+            uid,
+            pid,
+            ticks,
+            parent: "/sys/fs/cgroup/fixture".into(),
+            parent_id: journal::KernelId {
+                device: 1,
+                inode: 2,
+            },
+            name: name.into(),
+            resource: None,
+        },
+    }
+}
+
+/// The retained journal controls: a record from another boot is retired without touching anything it names, and a record
+/// whose owner is still the same process is left for that owner.
+#[test]
+fn reconciling_retires_another_boots_record_and_leaves_a_live_owners_record() {
+    let scratch = crate::tests::Scratch::new("reconcile-boot");
+    let other_boot = birth_in(
+        &scratch,
+        "an-earlier-boot",
+        "stutter-owned-validation-424242-5-1",
+        424_242,
+        5,
+    );
+    other_boot.write(true).unwrap();
+    let ticks = own_start_ticks();
+    let live = birth_in(
+        &scratch,
+        "this-boot",
+        &format!("stutter-owned-validation-{}-{ticks}-2", std::process::id()),
+        std::process::id(),
+        ticks,
+    );
+    live.write(true).unwrap();
+    assert_eq!(live.registry.records().unwrap().len(), 2);
+
+    cleanup::reconcile_owned(&live.registry).unwrap();
+
+    let remaining = live.registry.records().unwrap();
+    assert_eq!(remaining.len(), 1, "{remaining:?}");
+    assert_eq!(remaining[0].name, live.record.name);
+}
+
+#[test]
+fn a_journal_record_owned_by_another_uid_or_with_a_forged_name_is_refused() {
+    let scratch = crate::tests::Scratch::new("reconcile-owner");
+    let mut foreign = birth_in(
+        &scratch,
+        "this-boot",
+        "stutter-owned-validation-424242-5-1",
+        424_242,
+        5,
+    );
+    foreign.record.uid += 1;
+    // Whether the write itself refuses or the reader does, the record is never accepted as this uid's.
+    let accepted = foreign.write(true).is_ok() && foreign.registry.records().is_ok();
+    assert!(!accepted, "another uid's record must be refused");
+
+    let scratch = crate::tests::Scratch::new("reconcile-forged");
+    let mut forged = birth_in(
+        &scratch,
+        "this-boot",
+        "stutter-owned-validation-424242-5-1",
+        424_242,
+        5,
+    );
+    // The name says one owner, the fields another.
+    forged.record.pid = 424_243;
+    let accepted = forged.write(true).is_ok() && forged.registry.records().is_ok();
+    assert!(
+        !accepted,
+        "a record whose name disagrees with its owner must be refused"
+    );
+}
