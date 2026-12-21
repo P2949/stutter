@@ -278,4 +278,31 @@ mod tests {
         drop(server);
         writer.join().unwrap();
     }
+
+    #[test]
+    fn a_report_waits_longer_than_a_status_and_replies_up_to_the_shared_limit_are_read_whole() {
+        let usual = Duration::from_secs(5);
+        assert_eq!(reply_deadline(&ResearchRequest::Status {}, usual), usual);
+        for slow in [ResearchRequest::Report {}, ResearchRequest::Verify {}] {
+            assert!(reply_deadline(&slow, usual) > usual);
+        }
+        let reply = |body: usize| {
+            let (mut client, server) = UnixStream::pair().unwrap();
+            let writer = std::thread::spawn(move || {
+                let mut frame = vec![b'x'; body];
+                frame.push(b'\n');
+                let _ = client.write_all(&frame);
+            });
+            let read = read_frame(&server, MAX_RESPONSE_BYTES, Duration::from_secs(5));
+            drop(server);
+            writer.join().unwrap();
+            read
+        };
+        assert_eq!(reply(10 * 1024).unwrap().len(), 10 * 1024 + 1);
+        assert_eq!(
+            reply(MAX_RESPONSE_BYTES - 1).unwrap().len(),
+            MAX_RESPONSE_BYTES
+        );
+        assert!(reply(MAX_RESPONSE_BYTES).is_err());
+    }
 }
