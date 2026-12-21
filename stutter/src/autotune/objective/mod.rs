@@ -374,6 +374,14 @@ fn compare_result_for_objective(
         return result;
     }
 
+    if let Some(what) = common::guard_signal_without_baseline(&input) {
+        return ExperimentResult::Inconclusive {
+            reason: format!(
+                "the candidate shows {what} but the baseline could not say whether it already did"
+            ),
+        };
+    }
+
     match input.objective {
         ObjectiveKind::StutterScore => stutter_score::compare(generic_score_result),
         ObjectiveKind::GameFramePacing => game_frame_pacing::compare(input, generic_score_result),

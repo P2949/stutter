@@ -82,6 +82,29 @@ pub(super) fn reject_if_power_or_thermal_regressed(
     None
 }
 
+/// A candidate that reports thermal degradation, throttling or power limiting against a baseline that could not
+/// say is not a favorable sentinel: the effect cannot be told apart from what was already happening.
+pub(super) fn guard_signal_without_baseline(
+    input: &ObjectiveComparisonInput<'_>,
+) -> Option<&'static str> {
+    let (baseline, candidate) = (input.baseline_signals, input.candidate_signals);
+    if baseline.thermal_degraded.is_none() && candidate.thermal_degraded == Some(true) {
+        Some("thermal degradation")
+    } else if baseline.thermal_throttle_count.is_none()
+        && candidate
+            .thermal_throttle_count
+            .is_some_and(|count| count > 0)
+    {
+        Some("thermal throttling")
+    } else if baseline.cpu_power_limited.is_none() && candidate.cpu_power_limited == Some(true) {
+        Some("CPU power limiting")
+    } else if baseline.gpu_power_limited.is_none() && candidate.gpu_power_limited == Some(true) {
+        Some("GPU power limiting")
+    } else {
+        None
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PrimaryMetricComparison {
     Improved,

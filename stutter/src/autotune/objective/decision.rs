@@ -401,6 +401,14 @@ fn guard_failures_for(
     }
 
     failures.extend(power_or_thermal_guard_failures(input));
+    if let Some(what) = super::common::guard_signal_without_baseline(input) {
+        failures.push(guard_failure(
+            "baseline_unknown",
+            format!(
+                "the candidate shows {what} but the baseline could not say whether it already did"
+            ),
+        ));
+    }
     failures.extend(objective_specific_guard_failures(input));
 
     failures
