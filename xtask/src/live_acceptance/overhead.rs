@@ -2,15 +2,16 @@
 //! with the project's own order mechanism (`tune --order`). Unavailable probe sets are
 //! reported as DEGRADED, never synthesized, and no acceptable-overhead target is chosen:
 //! results are bounded claims tied to workload, kernel, probe set, commit and variation.
-use std::{collections::BTreeMap, os::unix::fs::PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 
 use stutter::api::{
     autotune::runnable_signals_for_target,
     recorder::{IntervalRecord, SessionFile},
-    tune_recommendation::counterbalanced_order,
 };
 
-use super::{evidence::LiveAcceptanceSuite, overhead_external::ExternalWorkload, *};
+use super::{
+    evidence::LiveAcceptanceSuite, overhead_external::ExternalWorkload, overhead_rounds, *,
+};
 
 pub(super) const CONFIGS: [(&str, &str); 6] = [
     ("A", "profiler disabled"),
@@ -459,40 +460,20 @@ pub(super) fn run(
             None => json!({"label":"disposable game-path workload","declared_by":"harness"}),
         };
         stage = "runs";
-        let mut samples: Vec<Vec<Sample>> = (0..CONFIGS.len()).map(|_| Vec::new()).collect();
-        let mut degraded: BTreeMap<&str, String> = BTreeMap::new();
-        let mut order_log = Vec::new();
-        for round in 1..=rounds {
-            let order = counterbalanced_order(CONFIGS.len(), round, seed);
-            order_log.push(json!({"round":round,"order":order.iter().map(|i| CONFIGS[*i].0).collect::<Vec<_>>()}));
-            for (position, index) in order.into_iter().enumerate() {
-                let (id, _) = CONFIGS[index];
-                if degraded.contains_key(id) {
-                    continue;
-                }
-                let attempt = record_flags(id, irq).and_then(|flags| {
-                    let dir = out.join(format!("runs/round{round:02}-pos{position}-{id}"));
-                    let workload = match (&external, &game) {
-                        (Some(external), _) => Workload::External(external),
-                        (None, Some(game)) => Workload::Disposable { game, cpu },
-                        (None, None) => anyhow::bail!("no workload configured"),
-                    };
-                    run_one(&binary, workload, &dir, flags.as_deref(), seconds)
-                });
-                match attempt {
-                    Ok(sample) => samples[index].push(sample),
-                    // A (no profiler) and B (scheduler core) are required baselines: a
-                    // missing or invalid round fails the suite instead of shrinking n.
-                    Err(error) if id == "A" || id == "B" => {
-                        return Err(error
-                            .context(format!("required baseline {id} failed in round {round}")));
-                    }
-                    Err(error) => {
-                        degraded.insert(id, format!("{error:#}"));
-                    }
-                }
-            }
-        }
+        let overhead_rounds::Rounds {
+            samples,
+            degraded,
+            order_log,
+        } = overhead_rounds::run_rounds(rounds, seed, |round, position, id| {
+            let flags = record_flags(id, irq)?;
+            let dir = out.join(format!("runs/round{round:02}-pos{position}-{id}"));
+            let workload = match (&external, &game) {
+                (Some(external), _) => Workload::External(external),
+                (None, Some(game)) => Workload::Disposable { game, cpu },
+                (None, None) => anyhow::bail!("no workload configured"),
+            };
+            run_one(&binary, workload, &dir, flags.as_deref(), seconds)
+        })?;
         stage = "analysis";
         ensure!(
             samples[0].len() == rounds as usize && samples[1].len() == rounds as usize,
@@ -567,6 +548,8 @@ pub(super) fn run(
 
 #[cfg(test)]
 mod tests {
+    use stutter::api::tune_recommendation::counterbalanced_order;
+
     use super::*;
 
     #[test]

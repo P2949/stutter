@@ -18,6 +18,7 @@ mod game_runnable;
 mod kernel_compat;
 mod overhead;
 mod overhead_external;
+mod overhead_rounds;
 pub(crate) mod recovery;
 mod runner_burst;
 mod score_degradation;
