@@ -323,6 +323,31 @@ mod tests {
     }
 
     #[test]
+    fn the_background_cgroup_is_never_accepted_in_place_of_the_game_cgroup() {
+        let reason = |result: anyhow::Result<()>| format!("{:#}", result.unwrap_err());
+        // Both roles configured: a plan aimed at the background cgroup is not the game destination.
+        let mut both = policy_with_game(Some("/owned/game"));
+        both.cgroup_targets.background_cgroup = Some("/owned/background".into());
+        assert!(
+            reason(ServiceTargets::policy(
+                &game_plan("/owned/background"),
+                &both
+            ))
+            .contains("cgroup_destination_not_game_target")
+        );
+        // Only the background role configured: there is still no game destination, so nothing is allowed.
+        let mut background_only = policy_with_game(None);
+        background_only.cgroup_targets.background_cgroup = Some("/owned/background".into());
+        for target in ["/owned/background", "/owned/game"] {
+            assert!(
+                reason(ServiceTargets::policy(&game_plan(target), &background_only))
+                    .contains("game_cgroup_not_configured"),
+                "{target}"
+            );
+        }
+    }
+
+    #[test]
     fn a_cgroup_move_for_another_objective_is_refused_even_to_the_game_cgroup() {
         let CandidateAction::CgroupPlacement { mut plan } = game_plan("/owned/game") else {
             unreachable!()
