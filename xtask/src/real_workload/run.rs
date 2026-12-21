@@ -119,6 +119,7 @@ fn execute_one(
     out: &Path,
     slot: u32,
     candidate: &Candidate,
+    gpu_faults: GpuLog<'_>,
 ) -> anyhow::Result<(Execution, Option<FrameMetrics>)> {
     let arm = manifest.arm_at(slot);
     let capture_root = out.join("captures").join(format!("slot-{slot:03}"));
@@ -154,7 +155,7 @@ fn execute_one(
         out.join(format!("slot-{slot:03}.log")),
         format!("{}\n{}", run.stdout, run.stderr),
     )?;
-    let faults = gpu_faults_since(started);
+    let faults = gpu_faults(started);
     let parsed = newest_log(&capture_root)
         .and_then(|log| fs::read_to_string(log).ok())
         .and_then(|csv| metrics(&csv, manifest.warmup_seconds as f64 * 1000.0));
@@ -207,12 +208,34 @@ pub fn run(
 }
 
 /// `host_idle` is asked before every slot and an error starts nothing further.
+/// How the kernel log is asked for GPU faults since a time: `None` when it cannot be read.
+pub type GpuLog<'a> = &'a dyn Fn(u64) -> Option<Vec<String>>;
+
 pub fn run_guarded(
     manifest_path: &Path,
     out: &Path,
     stutter_bin: &Path,
     require_gpu_health: bool,
     host_idle: &dyn Fn() -> anyhow::Result<()>,
+) -> anyhow::Result<RunReport> {
+    run_with_gpu_log(
+        manifest_path,
+        out,
+        stutter_bin,
+        require_gpu_health,
+        host_idle,
+        &gpu_faults_since,
+    )
+}
+
+/// `run_guarded` with the kernel-log reader supplied, so GPU health can be shown unknown without a real journal.
+pub fn run_with_gpu_log(
+    manifest_path: &Path,
+    out: &Path,
+    stutter_bin: &Path,
+    require_gpu_health: bool,
+    host_idle: &dyn Fn() -> anyhow::Result<()>,
+    gpu_log: GpuLog<'_>,
 ) -> anyhow::Result<RunReport> {
     let manifest: Manifest = serde_json::from_slice(&fs::read(manifest_path)?)
         .with_context(|| format!("{} is not a manifest", manifest_path.display()))?;
@@ -283,7 +306,7 @@ pub fn run_guarded(
             Err(_) => {}
         }
         ensure!(
-            !require_gpu_health || gpu_faults_since(now_unix()).is_some(),
+            !require_gpu_health || gpu_log(now_unix()).is_some(),
             "the kernel log cannot be read, so GPU health is unknown; nothing is started"
         );
         host_idle()?;
@@ -293,7 +316,7 @@ pub fn run_guarded(
                 == manifest.binary_sha256,
             "the stutter binary changed during the study; nothing further is started"
         );
-        let (execution, _) = execute_one(&manifest, stutter_bin, out, slot, &candidate)?;
+        let (execution, _) = execute_one(&manifest, stutter_bin, out, slot, &candidate, gpu_log)?;
         publish(&result_path, &serde_json::to_string_pretty(&execution)?)?;
         let fault = !execution.gpu_faults.is_empty();
         executions.push(execution);

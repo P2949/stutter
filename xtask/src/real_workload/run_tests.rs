@@ -415,3 +415,39 @@ fn corrupt_seals_are_never_overwritten_or_rerun_and_a_changed_binary_stops_the_s
     );
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// XT-12: with GPU health required, a kernel log that cannot be read starts nothing, and one that is unreadable only
+/// after the first slot stops the study before the next.
+#[test]
+fn an_unreadable_kernel_log_starts_no_slot_and_stops_the_study_when_it_goes_dark() {
+    use super::run::run_with_gpu_log;
+    let dir = scratch("dark-log");
+    let stutter = fake_stutter(&dir);
+    let hash = sha256_hex(&fs::read(&stutter).unwrap());
+    let manifest = tiny_manifest(
+        hash,
+        "taskset:0",
+        vec!["sh".into(), "-c".into(), WORKLOAD.into()],
+    );
+    let manifest_path = manifest_file(&dir, &manifest);
+
+    let out = dir.join("never-readable");
+    let result = run_with_gpu_log(&manifest_path, &out, &stutter, true, &|| Ok(()), &|_| None);
+    assert!(format!("{:#}", result.unwrap_err()).contains("GPU health is unknown"));
+    assert!(!out.join("slot-000.json").exists(), "a slot started blind");
+
+    let out = dir.join("goes-dark");
+    let reads = std::cell::Cell::new(0);
+    let result = run_with_gpu_log(&manifest_path, &out, &stutter, true, &|| Ok(()), &|_| {
+        reads.set(reads.get() + 1);
+        // Read 1 gates slot 0, read 2 is slot 0's own check, read 3 gates slot 1 and finds the log gone.
+        (reads.get() < 3).then(Vec::new)
+    });
+    assert!(result.is_err());
+    assert!(out.join("slot-000.json").exists());
+    assert!(
+        !out.join("slot-001.json").exists(),
+        "a slot ran with no log"
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
