@@ -250,7 +250,12 @@ fn the_fence_is_owned_exclusively_and_lifted_only_after_settlement() {
     assert!(may_write(None, Some("ours")).is_err());
     // Release: our own unchanged fence, once settled; never a foreign one; nothing when we wrote none.
     assert_eq!(may_release(Some("ours"), Some("ours"), true), Ok(true));
-    assert!(may_release(Some("ours"), Some("ours"), false).is_err());
+    let kept = may_release(Some("ours"), Some("ours"), false).unwrap_err();
+    assert!(
+        kept.contains("expires on its own") && kept.contains("outstanding token"),
+        "{kept}"
+    );
+
     assert!(may_release(Some("theirs"), Some("ours"), true).is_err());
     assert!(may_release(None, Some("ours"), true).is_err());
     assert_eq!(may_release(Some("foreign"), None, true), Ok(false));

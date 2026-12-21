@@ -57,7 +57,7 @@ pub(super) fn may_release(
                 Ok(true)
             } else {
                 Err(
-                    "tokens are not proven settled: the restrictive fence is kept in place"
+                    "tokens are not proven settled: the restrictive fence is kept in place. It expires on its own; to lift it sooner, first confirm the root ledger holds no outstanding token, and never delete a fence you did not verify is this run's own"
                         .to_owned(),
                 )
             }
