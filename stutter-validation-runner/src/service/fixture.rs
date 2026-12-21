@@ -134,8 +134,12 @@ struct FixtureProof {
 }
 impl FixtureProof {
     fn revalidate(&self, auth: &Authorization) -> Result<(), Denial> {
-        verify_target(Path::new("/proc"), self.pid, self.ticks, auth.owner_uid)?;
-        let image = fs::metadata(format!("/proc/{}/exe", self.pid))
+        self.revalidate_in(Path::new("/proc"), auth.owner_uid)
+    }
+
+    fn revalidate_in(&self, proc_root: &Path, owner_uid: u32) -> Result<(), Denial> {
+        verify_target(proc_root, self.pid, self.ticks, owner_uid)?;
+        let image = fs::metadata(proc_root.join(self.pid.to_string()).join("exe"))
             .map_err(|error| failure(error.to_string()))?;
         if (image.dev(), image.ino()) != self.executable {
             return Err(failure("fixture executable identity changed"));
@@ -175,5 +179,44 @@ mod tests {
         for state in ["activating", "active", "deactivating", "reloading", ""] {
             assert!(!stopped(state), "{state}");
         }
+    }
+
+    #[test]
+    fn a_fixture_is_refused_once_its_identity_start_time_or_executable_changes() {
+        use std::os::unix::fs::MetadataExt;
+        let pid = std::process::id();
+        let proc_root = std::path::Path::new("/proc");
+        let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+        let ticks: u64 = stat
+            .rsplit_once(") ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .nth(19)
+            .unwrap()
+            .parse()
+            .unwrap();
+        let uid = std::fs::metadata("/proc/self").unwrap().uid();
+        let image = std::fs::metadata("/proc/self/exe").unwrap();
+        let proof = |ticks, executable| super::FixtureProof {
+            pid,
+            ticks,
+            executable,
+        };
+        let exe = (image.dev(), image.ino());
+        assert!(proof(ticks, exe).revalidate_in(proc_root, uid).is_ok());
+        // A recycled pid has another start time.
+        assert!(proof(ticks + 1, exe).revalidate_in(proc_root, uid).is_err());
+        // A replaced executable image is refused even with the same pid and start time.
+        let error = proof(ticks, (exe.0, exe.1 + 1))
+            .revalidate_in(proc_root, uid)
+            .unwrap_err();
+        assert!(error.1.contains("executable identity changed"), "{error:?}");
+        // A different owner is refused.
+        assert!(
+            proof(ticks, exe)
+                .revalidate_in(proc_root, uid.wrapping_add(1))
+                .is_err()
+        );
     }
 }
