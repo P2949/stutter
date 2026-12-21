@@ -101,6 +101,26 @@ mod tests {
     }
 
     #[test]
+    fn a_protected_processs_thread_is_denied_by_either_id_and_a_stranger_is_not() {
+        let observation = AutotuneObservation {
+            focus_kind: Some(FocusGroupKind::Game),
+            focus_confidence: 0.95,
+            protected_tasks: vec![ProtectedTask {
+                tid: (56).into(),
+                process_pid: (55).into(),
+                comm: "pipewire".to_owned(),
+                class: TaskClass::AudioRealtime,
+                reason: "audio realtime task".to_owned(),
+            }],
+            ..AutotuneObservation::default()
+        };
+        // The thread id and the owning process id are both refused; an unrelated id is not.
+        assert!(!mutation_allowed_for_pid(56, "nice", &observation).is_allowed());
+        assert!(!mutation_allowed_for_pid(55, "nice", &observation).is_allowed());
+        assert!(mutation_allowed_for_pid(57, "nice", &observation).is_allowed());
+    }
+
+    #[test]
     fn confident_unprotected_pid_is_allowed() {
         let observation = AutotuneObservation {
             focus_kind: Some(FocusGroupKind::Compile),
