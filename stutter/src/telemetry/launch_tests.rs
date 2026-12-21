@@ -514,3 +514,32 @@ fn an_unsafe_directory_and_a_record_that_merely_says_unsafe_are_told_apart_by_ty
         LaunchRejection::BadRecord
     );
 }
+
+#[test]
+fn a_new_epoch_keeps_what_its_own_poll_lost_and_drops_what_the_old_epoch_lost() {
+    let csv = "fps,frametime,elapsed\n60,16.6,1000000\nnot,a,row\n";
+    let (base, proc_root, _dir, mut source) = launched("epoch-loss", csv);
+    let now = Instant::now();
+    let dropped =
+        |source: &ManagedFrameSource| source.shared_status().lock().unwrap().dropped_frames;
+
+    // The poll that finds the new epoch also rejected a row: that loss is the new epoch's own.
+    source.poll(&proc_root, now, 100);
+    source.record_alignment(0.5, 2);
+    assert!(
+        dropped(&source) >= 3,
+        "one rejected row and two unplaced frames"
+    );
+    source.begin_epoch_loss_window();
+    assert_eq!(
+        dropped(&source),
+        1,
+        "the unplaced frames belonged to the old epoch; the poll's own rejected row stays"
+    );
+
+    // A later poll finds another new epoch with nothing rejected in it: the earlier loss stays behind.
+    source.poll(&proc_root, now, 100);
+    source.begin_epoch_loss_window();
+    assert_eq!(dropped(&source), 0);
+    fs::remove_dir_all(&base).unwrap();
+}
