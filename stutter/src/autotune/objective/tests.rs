@@ -2,6 +2,7 @@ use super::{decision::ObjectiveOutcome, *};
 mod compile_fixed_work;
 mod contract_matrix;
 mod guard_without_baseline;
+mod mechanism_only;
 mod runnable;
 use crate::{
     autotune::{
