@@ -22,9 +22,18 @@ pub fn aggregate_profile_rank(runs: &[TuneCandidateSummary]) -> impl Ord {
     let over_5ms: Vec<u64> = valid_runs.iter().map(|r| r.over_5ms).collect();
     let over_2ms: Vec<u64> = valid_runs.iter().map(|r| r.over_2ms).collect();
     let over_1ms: Vec<u64> = valid_runs.iter().map(|r| r.over_1ms).collect();
-    let frame_over_50ms: Vec<u64> = valid_runs.iter().map(|r| r.frame_over_50ms).collect();
-    let frame_over_33ms: Vec<u64> = valid_runs.iter().map(|r| r.frame_over_33ms).collect();
-    let frame_over_16ms: Vec<u64> = valid_runs.iter().map(|r| r.frame_over_16ms).collect();
+    let frame_over_50ms: Vec<u64> = valid_runs
+        .iter()
+        .map(|r| over_rate_ppm(r.frame_over_50ms, r.frame_count))
+        .collect();
+    let frame_over_33ms: Vec<u64> = valid_runs
+        .iter()
+        .map(|r| over_rate_ppm(r.frame_over_33ms, r.frame_count))
+        .collect();
+    let frame_over_16ms: Vec<u64> = valid_runs
+        .iter()
+        .map(|r| over_rate_ppm(r.frame_over_16ms, r.frame_count))
+        .collect();
     let frame_p99s: Vec<u64> = valid_runs
         .iter()
         .map(|r| (r.frame_p99_ms * 1000.0) as u64)
@@ -289,4 +298,23 @@ pub fn median_u64(mut values: Vec<u64>) -> u64 {
 
 pub fn worst_u64(values: Vec<u64>) -> u64 {
     values.into_iter().max().unwrap_or(0)
+}
+
+/// Frames over a threshold per million frames, so a profile that renders more frames in the same time is not ranked worse
+/// for it. A run that recorded no frame count keeps its raw count as the worst-case rate (one frame), never as zero.
+fn over_rate_ppm(over: u64, frames: usize) -> u64 {
+    over.saturating_mul(1_000_000) / frames.max(1) as u64
+}
+
+#[cfg(test)]
+mod rate_tests {
+    use super::over_rate_ppm;
+
+    #[test]
+    fn ranking_compares_slow_frames_by_rate_not_by_how_many_frames_ran() {
+        assert_eq!(over_rate_ppm(10, 1_000), over_rate_ppm(20, 2_000));
+        assert!(over_rate_ppm(10, 2_000) < over_rate_ppm(10, 1_000));
+        assert_eq!(over_rate_ppm(0, 0), 0);
+        assert_eq!(over_rate_ppm(3, 0), 3_000_000);
+    }
 }
