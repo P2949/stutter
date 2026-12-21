@@ -60,39 +60,21 @@ pub(super) fn formal_metrics_between_profiles(
         ),
         statistics::compare_lower_is_better_metric(
             "frame_over_16ms",
-            "frames",
-            &other_runs
-                .iter()
-                .map(|run| run.frame_over_16ms as f64)
-                .collect::<Vec<_>>(),
-            &best_runs
-                .iter()
-                .map(|run| run.frame_over_16ms as f64)
-                .collect::<Vec<_>>(),
+            "per_1000_frames",
+            &frame_rates(&other_runs, |run| run.frame_over_16ms),
+            &frame_rates(&best_runs, |run| run.frame_over_16ms),
         ),
         statistics::compare_lower_is_better_metric(
             "frame_over_33ms",
-            "frames",
-            &other_runs
-                .iter()
-                .map(|run| run.frame_over_33ms as f64)
-                .collect::<Vec<_>>(),
-            &best_runs
-                .iter()
-                .map(|run| run.frame_over_33ms as f64)
-                .collect::<Vec<_>>(),
+            "per_1000_frames",
+            &frame_rates(&other_runs, |run| run.frame_over_33ms),
+            &frame_rates(&best_runs, |run| run.frame_over_33ms),
         ),
         statistics::compare_lower_is_better_metric(
             "frame_over_50ms",
-            "frames",
-            &other_runs
-                .iter()
-                .map(|run| run.frame_over_50ms as f64)
-                .collect::<Vec<_>>(),
-            &best_runs
-                .iter()
-                .map(|run| run.frame_over_50ms as f64)
-                .collect::<Vec<_>>(),
+            "per_1000_frames",
+            &frame_rates(&other_runs, |run| run.frame_over_50ms),
+            &frame_rates(&best_runs, |run| run.frame_over_50ms),
         ),
         statistics::compare_lower_is_better_metric(
             "max_latency_ns",
@@ -174,4 +156,62 @@ fn neutral_side_labels(value: &str) -> String {
         .replace("tuned_median", "selected_median")
         .replace("baseline=", "comparison=")
         .replace("tuned=", "selected=")
+}
+
+/// Frames over a threshold per thousand frames, one value per run. Runs of different length are compared by rate, never
+/// by raw count; a run with no frames has no rate and is left out rather than read as zero.
+fn frame_rates(
+    runs: &[&super::TuneCandidateSummary],
+    over: impl Fn(&super::TuneCandidateSummary) -> u64,
+) -> Vec<f64> {
+    runs.iter()
+        .filter(|run| run.frame_count > 0)
+        .map(|run| over(run) as f64 * 1000.0 / run.frame_count as f64)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::tune::{TuneCandidateSummary, TuneCoverageMetrics};
+
+    fn run(frames: usize, over_16: u64) -> TuneCandidateSummary {
+        TuneCandidateSummary {
+            profile: "p".to_owned(),
+            iteration: 1,
+            run_dir: PathBuf::from("/tmp/p-1"),
+            applied_tasks: 1,
+            profile_plan: None,
+            warmup_seconds: 1,
+            measure_seconds: 1,
+            interval_count: 2,
+            samples: 100,
+            scored_samples: 100,
+            diagnostic_raw_score_total: 0,
+            over_1ms: 0,
+            over_2ms: 0,
+            over_5ms: 0,
+            max_latency_ns: 0,
+            frame_count: frames,
+            frame_max_ms: 0.0,
+            frame_p99_ms: 0.0,
+            frame_over_16ms: over_16,
+            frame_over_33ms: 0,
+            frame_over_50ms: 0,
+            coverage: TuneCoverageMetrics::default(),
+            valid: true,
+        }
+    }
+
+    #[test]
+    fn frame_threshold_counts_are_compared_as_rates_and_a_frameless_run_has_none() {
+        // Twice the frames and twice the slow frames is the same rate, not twice the harm.
+        let short = run(1_000, 10);
+        let long = run(2_000, 20);
+        let empty = run(0, 0);
+        let rates = frame_rates(&[&short, &long, &empty], |run| run.frame_over_16ms);
+        assert_eq!(rates, vec![10.0, 10.0]);
+    }
 }
