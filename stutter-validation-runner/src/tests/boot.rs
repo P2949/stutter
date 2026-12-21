@@ -441,3 +441,69 @@ fn status_reports_the_boot_facts_the_kernel_stage_needs() {
     assert_eq!(described["kernel_release"], "6.1");
     assert_eq!(described["entries"][0]["id"], "a");
 }
+
+#[test]
+fn a_grub_that_cannot_write_its_boot_state_selects_nothing_and_a_clear_it_cannot_confirm_fails() {
+    let shell = Arc::new(
+        FakeShell::default()
+            .with(
+                "grub-editenv - list",
+                Ok("saved_entry=gnulinux-simple-aaaa\n"),
+            )
+            .with("grub-reboot --version", Ok("grub-reboot 2.12"))
+            .with(
+                "grub-reboot kernel-b",
+                Err("cannot write grubenv: read-only file system"),
+            ),
+    );
+    let adapter = Grub::new(shell.clone(), "/boot/grub/grub.cfg");
+    assert!(
+        adapter
+            .set_oneshot("kernel-b")
+            .unwrap_err()
+            .contains("read-only")
+    );
+    // Nothing else was attempted to work around it: no unset, no editenv write, no reboot.
+    assert!(
+        shell.calls().iter().all(|call| !call.contains("unset")
+            && !call.contains("reboot kernel-b ")
+            && !call.contains("systemctl")),
+        "{:?}",
+        shell.calls()
+    );
+    // A clear that reports success while the variable is still set is not a restoration.
+    let stuck = Grub::new(
+        Arc::new(
+            FakeShell::default()
+                .with("grub-editenv - unset next_entry", Ok(""))
+                .with("grub-editenv - list", Ok("next_entry=kernel-b\n")),
+        ),
+        "/boot/grub/grub.cfg",
+    );
+    assert!(
+        stuck
+            .restore_default()
+            .unwrap_err()
+            .contains("still reports")
+    );
+}
+
+#[test]
+fn only_the_listed_boot_tools_have_a_trusted_path_and_nothing_else_is_run() {
+    for program in [
+        "sh",
+        "../bin/sh",
+        "/bin/sh",
+        "grub-editenv/../sh",
+        "grub-reboot ",
+        "",
+    ] {
+        let error = crate::boot::SystemShell
+            .run(program, &["-c", "true"])
+            .unwrap_err();
+        assert!(
+            error.contains("no trusted absolute path"),
+            "{program:?}: {error}"
+        );
+    }
+}
