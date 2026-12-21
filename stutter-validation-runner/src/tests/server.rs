@@ -25,7 +25,7 @@ use crate::{
 #[derive(Default)]
 pub(super) struct Calls(Mutex<Vec<String>>);
 
-struct FakeExecutor(Arc<Calls>);
+pub(super) struct FakeExecutor(pub(super) Arc<Calls>);
 
 impl ActionExecutor for FakeExecutor {
     fn live_suite(&self, _a: &Authorization, e: &Envelope) -> Result<Value, Denial> {
@@ -46,12 +46,12 @@ impl ActionExecutor for FakeExecutor {
     }
 }
 
-struct FakeBoot {
-    calls: Arc<Calls>,
-    state_dir: std::path::PathBuf,
-    fail_reboot: bool,
-    fail_restore: bool,
-    one_shot: Mutex<Option<String>>,
+pub(super) struct FakeBoot {
+    pub(super) calls: Arc<Calls>,
+    pub(super) state_dir: std::path::PathBuf,
+    pub(super) fail_reboot: bool,
+    pub(super) fail_restore: bool,
+    pub(super) one_shot: Mutex<Option<String>>,
 }
 
 impl BootControl for FakeBoot {
@@ -173,7 +173,7 @@ fn authorized_requests_are_receipted_and_unauthorized_peers_cannot_overwrite_the
 struct DuplicateBarrierExecutor {
     started: Arc<Barrier>,
     release: Arc<Barrier>,
-    calls: Arc<AtomicUsize>,
+    pub(super) calls: Arc<AtomicUsize>,
 }
 
 impl ActionExecutor for DuplicateBarrierExecutor {
@@ -240,7 +240,7 @@ fn concurrent_duplicate_request_cannot_dispatch_effect_twice() {
 }
 
 struct ReceiptFailureExecutor {
-    calls: AtomicUsize,
+    pub(super) calls: AtomicUsize,
     receipts: std::path::PathBuf,
 }
 
