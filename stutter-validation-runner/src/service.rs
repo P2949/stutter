@@ -57,6 +57,20 @@ fn undo_failed_install(
     }
 }
 
+/// Install, reload the service manager, then record ownership, stopping at the first failure and undoing what a failed
+/// install left behind. The three steps are supplied so the order and the rollback are tested without a real systemd.
+fn install_with_rollback(
+    paths: &[PathBuf],
+    install: impl FnOnce() -> Result<(), Denial>,
+    reload: impl Fn() -> Result<(), Denial>,
+    record: impl FnOnce() -> Result<(), Denial>,
+) -> Result<(), Denial> {
+    match install().and_then(|()| reload()).and_then(|()| record()) {
+        Ok(()) => Ok(()),
+        Err(cause) => Err(undo_failed_install(paths, cause, reload)),
+    }
+}
+
 pub fn account_name(passwd: &str, uid: u32, gid: u32) -> Result<String, Denial> {
     let matches: Vec<_> = passwd
         .lines()
@@ -222,39 +236,38 @@ pub fn execute(auth: &Authorization, action: BoundedServiceAction) -> Result<Val
             let binary = pin_authorized_binaries(auth)?;
             // Nothing above existed, so anything a failed install leaves is ours to remove;
             // without the receipt it could never be uninstalled.
-            let installed = (|| -> Result<(), Denial> {
-                let output = Command::new(&binary)
-                    .args([
-                        "service",
-                        "install",
-                        "--mode",
-                        "system-bounded-autotune",
-                        "--controller-user",
-                        &user,
-                        "--unit-dir",
-                        "/run/systemd/system",
-                        "--config-dir",
-                        "/run/stutter-bounded-service-validation",
-                        "--binary",
-                    ])
-                    .arg(&binary)
-                    .env("PATH", ROOT_PATH)
-                    .output()
-                    .map_err(|error| failure(error.to_string()))?;
-                if !output.status.success() {
-                    return Err(failure(format!(
-                        "pinned service install failed: {}",
-                        String::from_utf8_lossy(&output.stderr)
-                    )));
-                }
-                systemctl(&["daemon-reload"])?;
-                ownership::record(auth, &user)
-            })();
-            if let Err(error) = installed {
-                return Err(undo_failed_install(&ownership::paths(&user), error, || {
-                    systemctl(&["daemon-reload"]).map(drop)
-                }));
-            }
+            install_with_rollback(
+                &ownership::paths(&user),
+                || {
+                    let output = Command::new(&binary)
+                        .args([
+                            "service",
+                            "install",
+                            "--mode",
+                            "system-bounded-autotune",
+                            "--controller-user",
+                            &user,
+                            "--unit-dir",
+                            "/run/systemd/system",
+                            "--config-dir",
+                            "/run/stutter-bounded-service-validation",
+                            "--binary",
+                        ])
+                        .arg(&binary)
+                        .env("PATH", ROOT_PATH)
+                        .output()
+                        .map_err(|error| failure(error.to_string()))?;
+                    if !output.status.success() {
+                        return Err(failure(format!(
+                            "pinned service install failed: {}",
+                            String::from_utf8_lossy(&output.stderr)
+                        )));
+                    }
+                    Ok(())
+                },
+                || systemctl(&["daemon-reload"]).map(drop),
+                || ownership::record(auth, &user),
+            )?;
         }
         BoundedServiceAction::UninstallPinned => {
             systemctl(&["stop", &controller, &worker])?;
@@ -474,6 +487,48 @@ fn process_snapshot(properties: &str, pinned: Option<&Path>, expected_sha256: &s
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_install_steps_run_in_order_stop_at_the_first_failure_and_roll_back() {
+        let dir = std::env::temp_dir().join(format!("stutter-vr-steps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let receipt = dir.join("receipt");
+        let run = |fail_at: &str| {
+            std::fs::write(&receipt, b"x").unwrap();
+            let calls = std::cell::RefCell::new(Vec::new());
+            let step = |name: &'static str| {
+                calls.borrow_mut().push(name);
+                if name == fail_at {
+                    Err(failure(format!("{name} failed")))
+                } else {
+                    Ok(())
+                }
+            };
+            let result = install_with_rollback(
+                std::slice::from_ref(&receipt),
+                || step("install"),
+                || step("reload"),
+                || step("record"),
+            );
+            (result, calls.into_inner(), receipt.exists())
+        };
+        let (result, calls, left) = run("none");
+        assert!(result.is_ok() && left);
+        assert_eq!(calls, ["install", "reload", "record"]);
+        let (result, calls, left) = run("install");
+        assert!(result.unwrap_err().1.contains("install failed"));
+        assert_eq!(
+            calls,
+            ["install", "reload"],
+            "no reload or record after the install failed, one to undo"
+        );
+        assert!(!left);
+        let (result, calls, left) = run("record");
+        assert!(result.unwrap_err().1.contains("record failed"));
+        assert_eq!(calls, ["install", "reload", "record", "reload"]);
+        assert!(!left);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_failed_install_removes_its_receipt_reloads_once_and_reports_the_original_cause() {
         let dir = std::env::temp_dir().join(format!("stutter-vr-undo-{}", std::process::id()));
