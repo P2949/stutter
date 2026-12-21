@@ -267,3 +267,34 @@ fn a_journal_that_exits_zero_but_reports_skipped_files_is_not_a_clean_read() {
         b"Failed to open directory: Permission denied\n"
     ));
 }
+
+#[test]
+fn an_unreadable_library_or_manifest_is_an_error_not_no_match_and_only_an_absent_one_is_empty() {
+    let dir = std::env::temp_dir().join(format!("stutter-inventory-errors-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // An absent library has no titles, and with no titles nothing qualifies.
+    assert!(steam_titles(&dir.join("absent")).unwrap().is_empty());
+    // A library that is not a directory cannot be read: that is not "no installed game".
+    let file = dir.join("not-a-directory");
+    std::fs::write(&file, b"x").unwrap();
+    assert!(steam_titles(&file).is_err());
+    assert!(collect(&file, &[]).is_err());
+    // A manifest that cannot be read fails the whole inventory rather than being skipped.
+    let library = dir.join("steamapps");
+    std::fs::create_dir_all(library.join("appmanifest_9.acf")).unwrap();
+    std::fs::write(
+        library.join("appmanifest_1.acf"),
+        "\"AppState\"\n{\n\t\"name\"\t\t\"Some Game\"\n}\n",
+    )
+    .unwrap();
+    assert!(steam_titles(&library).is_err());
+    // Files that are not app manifests are not read at all.
+    std::fs::remove_dir(library.join("appmanifest_9.acf")).unwrap();
+    std::fs::create_dir_all(library.join("appmanifest_7.txt")).unwrap();
+    assert_eq!(
+        steam_titles(&library).unwrap(),
+        vec!["Some Game".to_owned()]
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
