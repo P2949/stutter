@@ -117,3 +117,56 @@ fn pruning_touches_only_this_owners_real_capture_directories() {
     assert!(root.join("not-a-capture").exists());
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn a_running_launchs_capture_survives_pruning_however_old_and_a_dead_one_does_not() {
+    let root = root("prune-live");
+    fs::create_dir_all(&root).unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let uid = crate::syscall::geteuid();
+    let me = std::process::id();
+    let ticks = live_process(Path::new("/proc"), me).unwrap().start_ticks;
+    let boot_id = read_boot_id().unwrap();
+    let record = |pid: u32, start_ticks: u64| LaunchRecord {
+        launch_id: "id".into(),
+        boot_id: boot_id.clone(),
+        uid,
+        pid,
+        start_ticks,
+        argv: vec!["game".into()],
+        mangohud_requested: true,
+    };
+    // Oldest first: a live launch (this process), the same pid with another start time (a recycled
+    // pid), then two newer captures that fill the quota.
+    for (index, launch) in [
+        Some(record(me, ticks)),
+        Some(record(me, ticks + 1)),
+        None,
+        None,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dir = root.join(format!("{index:032x}"));
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        if let Some(launch) = launch {
+            fs::write(
+                dir.join("launch.json"),
+                serde_json::to_vec(&launch).unwrap(),
+            )
+            .unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    assert_eq!(prune_captures(&root, uid, 2).unwrap(), 1);
+    assert!(
+        root.join(format!("{:032x}", 0)).exists(),
+        "the live launch's capture was removed"
+    );
+    assert!(
+        !root.join(format!("{:032x}", 1)).exists(),
+        "a recycled pid kept a capture alive"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
