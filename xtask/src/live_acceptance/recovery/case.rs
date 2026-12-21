@@ -15,11 +15,11 @@ impl Drop for Actor {
             && self.child.0.try_wait().ok().flatten().is_none()
             && start_ticks(self.pid).ok() == Some(self.ticks)
         {
-            let _ = Command::new("kill")
-                .args(["-KILL", "--", &self.pid.to_string()])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+            let _ = crate::process::ownership::kill_verified(
+                std::path::Path::new("/proc"),
+                self.pid,
+                self.ticks,
+            );
         }
     }
 }
@@ -31,11 +31,12 @@ impl Actor {
         );
         if self.traced {
             ensure!(
-                Command::new("kill")
-                    .args(["-KILL", "--", &self.pid.to_string()])
-                    .status()?
-                    .success(),
-                "controller SIGKILL command failed"
+                crate::process::ownership::kill_verified(
+                    std::path::Path::new("/proc"),
+                    self.pid,
+                    self.ticks
+                ),
+                "controller SIGKILL through a verified pidfd failed"
             );
         } else {
             self.child.0.kill()?;

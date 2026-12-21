@@ -117,6 +117,41 @@ pub fn marked_processes(proc_root: &Path, uid: u32) -> Vec<Marked> {
     found
 }
 
+/// Opens a pidfd for `pid` and keeps it only when the process still has the expected start time,
+/// so the handle can never be a recycled process.
+fn open_verified(proc_root: &Path, pid: u32, start_ticks_expected: u64) -> Option<OwnedFd> {
+    if pid <= 1 {
+        return None;
+    }
+    // SAFETY: pidfd_open takes a positive pid and zero flags and returns a new owned fd.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    if fd < 0 {
+        return None;
+    }
+    // SAFETY: pidfd_open succeeded and returned a fresh fd owned by this scope.
+    let handle = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+    (start_ticks(proc_root, pid) == Some(start_ticks_expected)).then_some(handle)
+}
+
+fn send_signal(fd: &OwnedFd, sig: libc::c_int) -> bool {
+    // SAFETY: fd is an owned process handle, with no siginfo and no flags.
+    unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            fd.as_raw_fd(),
+            sig,
+            std::ptr::null::<libc::siginfo_t>(),
+            0,
+        ) == 0
+    }
+}
+
+/// SIGKILLs exactly the process that has this pid and start time: the identity is checked after
+/// the pidfd is open, so a recycled pid is never signalled. False when it is not that process.
+pub fn kill_verified(proc_root: &Path, pid: u32, start_ticks: u64) -> bool {
+    open_verified(proc_root, pid, start_ticks).is_some_and(|fd| send_signal(&fd, libc::SIGKILL))
+}
+
 /// TERM, wait up to `grace`, then KILL each listed process, re-checking its identity first so a
 /// recycled pid is never signalled. Returns how many were signalled.
 pub fn terminate(proc_root: &Path, targets: &[Marked], grace: Duration) -> usize {
@@ -126,32 +161,10 @@ pub fn terminate(proc_root: &Path, targets: &[Marked], grace: Duration) -> usize
     let handles: Vec<(&Marked, OwnedFd)> = targets
         .iter()
         .filter_map(|target| {
-            if target.pid <= 1 {
-                return None;
-            }
-            // SAFETY: pidfd_open takes a positive pid and zero flags and returns a new owned fd.
-            let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, target.pid, 0) };
-            if fd < 0 {
-                return None;
-            }
-            // SAFETY: pidfd_open succeeded and returned a fresh fd owned by this scope.
-            let handle = unsafe { OwnedFd::from_raw_fd(fd as i32) };
-            (start_ticks(proc_root, target.pid) == Some(target.start_ticks))
-                .then_some((target, handle))
+            open_verified(proc_root, target.pid, target.start_ticks).map(|handle| (target, handle))
         })
         .collect();
-    let signal = |fd: &OwnedFd, sig: libc::c_int| {
-        // SAFETY: fd is an owned process handle, with no siginfo and no flags.
-        unsafe {
-            libc::syscall(
-                libc::SYS_pidfd_send_signal,
-                fd.as_raw_fd(),
-                sig,
-                std::ptr::null::<libc::siginfo_t>(),
-                0,
-            ) == 0
-        }
-    };
+    let signal = send_signal;
     let mut signalled = 0;
     for (_, fd) in &handles {
         signalled += usize::from(signal(fd, libc::SIGTERM));
@@ -195,6 +208,25 @@ mod tests {
         }
         assert_eq!(Owner::parse("12:10").unwrap().stage, 0);
         assert_eq!(Owner::parse("12:10:4").unwrap().stage, 4);
+    }
+
+    #[test]
+    fn kill_verified_kills_the_identified_process_and_nothing_else() {
+        let mut sentinel = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let proc = Path::new("/proc");
+        let ticks = start_ticks(proc, sentinel.id()).unwrap();
+        assert!(!kill_verified(proc, sentinel.id(), ticks + 1));
+        assert!(!kill_verified(proc, 0, 0) && !kill_verified(proc, 1, 1));
+        assert!(sentinel.try_wait().unwrap().is_none());
+        assert!(kill_verified(proc, sentinel.id(), ticks));
+        let status = sentinel.wait().unwrap();
+        assert_eq!(
+            std::os::unix::process::ExitStatusExt::signal(&status),
+            Some(9)
+        );
     }
 
     #[test]
