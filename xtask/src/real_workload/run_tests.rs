@@ -432,22 +432,69 @@ fn an_unreadable_kernel_log_starts_no_slot_and_stops_the_study_when_it_goes_dark
     let manifest_path = manifest_file(&dir, &manifest);
 
     let out = dir.join("never-readable");
-    let result = run_with_gpu_log(&manifest_path, &out, &stutter, true, &|| Ok(()), &|_| None);
+    let result = run_with_gpu_log(
+        &manifest_path,
+        &out,
+        &stutter,
+        true,
+        &|| Ok(()),
+        &|_| None,
+        &|_| {},
+    );
     assert!(format!("{:#}", result.unwrap_err()).contains("GPU health is unknown"));
     assert!(!out.join("slot-000.json").exists(), "a slot started blind");
 
     let out = dir.join("goes-dark");
     let reads = std::cell::Cell::new(0);
-    let result = run_with_gpu_log(&manifest_path, &out, &stutter, true, &|| Ok(()), &|_| {
-        reads.set(reads.get() + 1);
-        // Read 1 gates slot 0, read 2 is slot 0's own check, read 3 gates slot 1 and finds the log gone.
-        (reads.get() < 3).then(Vec::new)
-    });
+    let result = run_with_gpu_log(
+        &manifest_path,
+        &out,
+        &stutter,
+        true,
+        &|| Ok(()),
+        &|_| {
+            reads.set(reads.get() + 1);
+            // Read 1 gates slot 0, read 2 is slot 0's own check, read 3 gates slot 1 and finds the log gone.
+            (reads.get() < 3).then(Vec::new)
+        },
+        &|_| {},
+    );
     assert!(result.is_err());
     assert!(out.join("slot-000.json").exists());
     assert!(
         !out.join("slot-001.json").exists(),
         "a slot ran with no log"
     );
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The frozen cooldown is waited between measurements, never before the first and never skipped.
+#[test]
+fn the_frozen_cooldown_separates_every_pair_of_slots() {
+    use super::run::run_with_gpu_log;
+    let dir = scratch("cooldown");
+    let stutter = fake_stutter(&dir);
+    let hash = sha256_hex(&fs::read(&stutter).unwrap());
+    let mut manifest = tiny_manifest(
+        hash,
+        "taskset:0",
+        vec!["sh".into(), "-c".into(), WORKLOAD.into()],
+    );
+    manifest.cooldown_seconds = 7;
+    let manifest_path = manifest_file(&dir, &manifest);
+    let waits = std::cell::RefCell::new(Vec::new());
+    let out = dir.join("out");
+    run_with_gpu_log(
+        &manifest_path,
+        &out,
+        &stutter,
+        false,
+        &|| Ok(()),
+        &|_| Some(Vec::new()),
+        &|wait| waits.borrow_mut().push(wait),
+    )
+    .unwrap();
+    // Eight slots (four pairs) have seven gaps, each the frozen length.
+    assert_eq!(*waits.borrow(), vec![std::time::Duration::from_secs(7); 7]);
     fs::remove_dir_all(&dir).unwrap();
 }

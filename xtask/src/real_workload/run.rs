@@ -225,6 +225,7 @@ pub fn run_guarded(
         require_gpu_health,
         host_idle,
         &gpu_faults_since,
+        &std::thread::sleep,
     )
 }
 
@@ -236,6 +237,7 @@ pub fn run_with_gpu_log(
     require_gpu_health: bool,
     host_idle: &dyn Fn() -> anyhow::Result<()>,
     gpu_log: GpuLog<'_>,
+    pause: &dyn Fn(Duration),
 ) -> anyhow::Result<RunReport> {
     let manifest: Manifest = serde_json::from_slice(&fs::read(manifest_path)?)
         .with_context(|| format!("{} is not a manifest", manifest_path.display()))?;
@@ -316,6 +318,10 @@ pub fn run_with_gpu_log(
                 == manifest.binary_sha256,
             "the stutter binary changed during the study; nothing further is started"
         );
+        // The frozen cooldown separates one measurement from the next; the first slot has nothing before it.
+        if slot > 0 && manifest.cooldown_seconds > 0 {
+            pause(Duration::from_secs(manifest.cooldown_seconds));
+        }
         let (execution, _) = execute_one(&manifest, stutter_bin, out, slot, &candidate, gpu_log)?;
         publish(&result_path, &serde_json::to_string_pretty(&execution)?)?;
         let fault = !execution.gpu_faults.is_empty();
