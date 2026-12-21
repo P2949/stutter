@@ -536,4 +536,27 @@ mod tests {
         assert!(compare(&low, &barely).is_err());
         assert!(high["runnable_over_5ms"].as_u64().unwrap() > 0);
     }
+
+    fn child(program: &str, arg: &str) -> OwnedChild {
+        OwnedChild(Command::new(program).arg(arg).spawn().unwrap())
+    }
+
+    #[test]
+    fn a_dead_or_unready_contender_is_no_pressure() {
+        let mut live = child("sleep", "30");
+        assert!(contender_ticks(&mut live).is_ok());
+        let mut gone = child("true", "");
+        gone.0.wait().unwrap();
+        let error = contender_ticks(&mut gone).unwrap_err().to_string();
+        assert!(error.contains("exited"), "{error}");
+        // A hog that never published its ready file ends the wait with an error.
+        let dir = std::env::temp_dir().join(format!("gr-ready-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut none: Vec<OwnedChild> = Vec::new();
+        let error = wait_for_contenders(&dir, &mut none, Contention::Hogs(1))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not ready"), "{error}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
