@@ -163,3 +163,23 @@ fn a_load_comparison_needs_matched_offered_load_and_never_rewards_more_errors() 
         .is_err()
     );
 }
+
+#[test]
+fn runs_that_mostly_fail_are_not_compared_even_when_the_candidate_fails_less() {
+    let run = |completed, errors, p99_ms| LoadRun {
+        offered_per_second: 1000.0,
+        completed,
+        errors,
+        p99_ms,
+    };
+    // 10 % of the baseline's requests failed: its latency does not describe the service.
+    let noisy = run(9_000, 1_000, 50.0);
+    let calmer = run(9_500, 500, 10.0);
+    assert!(compare_load(noisy, calmer, 5.0, 10.0).is_err());
+    assert!(compare_load(noisy, noisy, 5.0, 10.0).is_err());
+    // Exactly at the 5 % ceiling is still comparable; just over it is not.
+    let at_ceiling = run(9_500, 500, 50.0);
+    assert!(compare_load(at_ceiling, run(9_500, 500, 30.0), 5.0, 10.0).is_ok());
+    let over = run(9_499, 501, 50.0);
+    assert!(compare_load(over, run(9_499, 501, 30.0), 5.0, 10.0).is_err());
+}

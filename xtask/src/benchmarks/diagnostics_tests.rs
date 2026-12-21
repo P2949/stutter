@@ -224,3 +224,22 @@ Reads Completed:       10,       40KiB\n";
     assert_eq!(value("process.kworker/u8:2.697.queued_sectors"), 24.0);
     assert_eq!(value("reads_completed"), 10.0);
 }
+
+#[test]
+fn a_label_that_repeats_keeps_every_value_under_a_label_of_its_own() {
+    let text = "    10.00%  game  game  [.] render_frame\n     5.00%  game  game  [.] render_frame\n     2.00%  game  game  [.] render_frame\n";
+    let report = import_perf_report(text).unwrap();
+    let labels: Vec<&str> = report.scores.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "game:game:render_frame",
+            "game:game:render_frame#2",
+            "game:game:render_frame#3"
+        ]
+    );
+    assert_eq!(
+        report.scores.iter().map(|s| s.value).collect::<Vec<_>>(),
+        [10.0, 5.0, 2.0]
+    );
+}
