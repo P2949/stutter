@@ -18,6 +18,7 @@ mod packaging;
 mod process;
 mod recording;
 mod resume;
+mod saturation;
 mod server;
 mod worker;
 

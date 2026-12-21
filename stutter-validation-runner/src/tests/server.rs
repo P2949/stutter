@@ -23,7 +23,7 @@ use crate::{
 };
 
 #[derive(Default)]
-struct Calls(Mutex<Vec<String>>);
+pub(super) struct Calls(Mutex<Vec<String>>);
 
 struct FakeExecutor(Arc<Calls>);
 
@@ -89,7 +89,7 @@ impl BootControl for FakeBoot {
     }
 }
 
-fn server(scratch: &Scratch, fail_reboot: bool) -> (Server, Arc<Calls>) {
+pub(super) fn server(scratch: &Scratch, fail_reboot: bool) -> (Server, Arc<Calls>) {
     let calls = Arc::new(Calls::default());
     let state_dir = scratch.path().join("state");
     fs::create_dir_all(&state_dir).unwrap();
