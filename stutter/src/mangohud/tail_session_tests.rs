@@ -197,3 +197,26 @@ fn a_huge_malformed_backlog_is_read_a_bounded_amount_per_poll_and_counted() {
         (log.len() - HEADER.len() - row(1).len()).div_ceil(12)
     );
 }
+
+#[test]
+fn a_fifo_in_place_of_the_log_is_refused_without_blocking() {
+    let dir = dir("fifo");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(dir.join("log.csv"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let (mut session, now) = session(&dir, TailConfig::default());
+    let (sender, receiver) = std::sync::mpsc::channel();
+    // A reader that waited for a writer would never return, so the poll runs on its own thread.
+    std::thread::spawn(move || {
+        let state = session.poll(now, 5, &mut Vec::new());
+        let _ = sender.send(state);
+    });
+    assert_eq!(
+        receiver.recv_timeout(Duration::from_secs(5)).unwrap(),
+        TailState::Failed(TailFailure::UnsafeSource)
+    );
+}
