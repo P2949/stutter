@@ -23,6 +23,8 @@ pub(super) struct SensorHub {
     /// The cgroup whose pressure the `psi_cgroup` sensor currently follows.
     tracked_cgroup: Option<String>,
     tracked_process: Option<(u32, u64)>,
+    /// The topology the running sensors last measured under.
+    topology: Option<String>,
     escalator: Escalator,
     pmu_targets: PmuTargets,
     started: Instant,
@@ -123,6 +125,7 @@ impl SensorHub {
             cgroup_root: cgroup_root.to_path_buf(),
             tracked_cgroup: None,
             tracked_process: None,
+            topology: None,
             escalator: Escalator::new(Thresholds::default()),
             pmu_targets,
             started,
@@ -183,6 +186,23 @@ impl SensorHub {
     }
 
     /// The threads the PMU sensor would count if an escalation started it.
+    /// A sensor of cumulative counters must not difference across a change of CPUs, devices, power source or
+    /// knobs: the first sample under a new topology starts the deltas afresh. The first topology seen is no change.
+    pub(super) fn note_topology(&mut self, signature: Option<&str>) {
+        let Some(signature) = signature else { return };
+        if self
+            .topology
+            .as_deref()
+            .is_some_and(|known| known != signature)
+        {
+            let restarted = self.registry.restart_running();
+            log::info!("sensor_topology_changed restarted={restarted}");
+        }
+        if self.topology.as_deref() != Some(signature) {
+            self.topology = Some(signature.to_owned());
+        }
+    }
+
     pub(super) fn set_pmu_targets(&self, active: &crate::process_tree::TaskMap) {
         if let Ok(mut targets) = self.pmu_targets.lock() {
             *targets = Some((active.clone(), crate::metrics::TaskStatsMap::default()));

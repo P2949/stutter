@@ -120,6 +120,25 @@ impl SensorRegistry {
         Ok(())
     }
 
+    /// Restarts every running sensor so a delta never spans a change of topology: each one drops what it
+    /// remembered from before. The start time stays, so repeated restarts never extend an expensive
+    /// sensor past its duration cap; one that cannot start again is stopped instead of kept.
+    pub fn restart_running(&mut self) -> usize {
+        let mut restarted = 0;
+        for entry in self.entries.values_mut() {
+            if entry.running_since.is_none() {
+                continue;
+            }
+            entry.sensor.stop();
+            if entry.sensor.start().is_ok() {
+                restarted += 1;
+            } else {
+                entry.running_since = None;
+            }
+        }
+        restarted
+    }
+
     /// Samples every running sensor, stopping any expensive one past its duration cap.
     pub fn sample_all(&mut self, now_ns: u64) -> Vec<SensorReading> {
         let max = self.budget.max_duration_ns;
@@ -181,5 +200,99 @@ impl SensorRegistry {
             .iter()
             .map(|(id, entry)| (*id, entry.cost_ns))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod restart_tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+    use crate::autotune::sensors::{SensorDescriptor, SensorHealth, SensorScope};
+
+    struct Remembering {
+        log: Arc<Mutex<Vec<&'static str>>>,
+        start_ok: bool,
+    }
+
+    impl Sensor for Remembering {
+        fn descriptor(&self) -> SensorDescriptor {
+            SensorDescriptor {
+                id: "remembering",
+                cost: SensorCost::Cheap,
+                scope: SensorScope::System,
+                requires: "nothing",
+            }
+        }
+        fn probe(&self) -> Availability {
+            Availability::Available
+        }
+        fn start(&mut self) -> Result<(), String> {
+            self.log.lock().unwrap().push("start");
+            if self.start_ok {
+                Ok(())
+            } else {
+                Err("gone".into())
+            }
+        }
+        fn sample(&mut self, monotonic_ns: u64) -> SensorReading {
+            SensorReading {
+                sensor: "remembering".into(),
+                monotonic_ns,
+                scope: SensorScope::System,
+                quality: crate::autotune::objective::ObjectiveSignalQuality::Direct,
+                values: Default::default(),
+                lost: 0,
+                provenance: "fake".into(),
+            }
+        }
+        fn health(&self) -> SensorHealth {
+            SensorHealth::Healthy
+        }
+        fn stop(&mut self) {
+            self.log.lock().unwrap().push("stop");
+        }
+    }
+
+    #[test]
+    fn a_topology_change_restarts_running_sensors_only_and_a_failed_restart_stops_one() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut registry = SensorRegistry::default();
+        registry.register(Box::new(Remembering {
+            log: log.clone(),
+            start_ok: true,
+        }));
+        // Nothing is running yet: nothing is restarted.
+        assert_eq!(registry.restart_running(), 0);
+        assert!(log.lock().unwrap().is_empty());
+        registry.activate("remembering", 5).unwrap();
+        log.lock().unwrap().clear();
+        assert_eq!(registry.restart_running(), 1);
+        assert_eq!(
+            *log.lock().unwrap(),
+            ["stop", "start"],
+            "state is dropped before it is read again"
+        );
+        assert_eq!(
+            registry.sample_all(10).len(),
+            1,
+            "a restarted sensor keeps sampling"
+        );
+
+        let mut failing = SensorRegistry::default();
+        failing.register(Box::new(Remembering {
+            log: Arc::new(Mutex::new(Vec::new())),
+            start_ok: true,
+        }));
+        failing.activate("remembering", 5).unwrap();
+        failing.entries.get_mut("remembering").unwrap().sensor = Box::new(Remembering {
+            log: Arc::new(Mutex::new(Vec::new())),
+            start_ok: false,
+        });
+        assert_eq!(failing.restart_running(), 0);
+        assert!(
+            failing.sample_all(10).is_empty(),
+            "a sensor that cannot restart is not kept"
+        );
     }
 }
