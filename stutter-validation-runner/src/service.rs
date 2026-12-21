@@ -27,6 +27,36 @@ fn failure(message: impl Into<String>) -> Denial {
     (ErrorCode::ExecutionFailed, message.into())
 }
 
+/// Remove what a failed install left behind (the ownership receipt, which only this install could have written) and reload
+/// the service manager, then report the original failure. A path that cannot be removed or a reload that fails is reported
+/// with the original cause, never swallowed.
+fn undo_failed_install(
+    paths: &[PathBuf],
+    cause: Denial,
+    reload: impl FnOnce() -> Result<(), Denial>,
+) -> Denial {
+    for path in paths {
+        match fs::remove_file(path) {
+            Ok(()) => {}
+            Err(missing) if missing.kind() == std::io::ErrorKind::NotFound => {}
+            Err(left) => {
+                return failure(format!(
+                    "install failed and {} could not be removed: {left}: {}",
+                    path.display(),
+                    cause.1
+                ));
+            }
+        }
+    }
+    match reload() {
+        Ok(()) => cause,
+        Err(reload_error) => failure(format!(
+            "install failed ({}) and the service manager could not be reloaded: {}",
+            cause.1, reload_error.1
+        )),
+    }
+}
+
 pub fn account_name(passwd: &str, uid: u32, gid: u32) -> Result<String, Denial> {
     let matches: Vec<_> = passwd
         .lines()
@@ -221,21 +251,9 @@ pub fn execute(auth: &Authorization, action: BoundedServiceAction) -> Result<Val
                 ownership::record(auth, &user)
             })();
             if let Err(error) = installed {
-                for path in ownership::paths(&user) {
-                    match fs::remove_file(&path) {
-                        Ok(()) => {}
-                        Err(missing) if missing.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(left) => {
-                            return Err(failure(format!(
-                                "install failed and {} could not be removed: {left}: {}",
-                                path.display(),
-                                error.1
-                            )));
-                        }
-                    }
-                }
-                systemctl(&["daemon-reload"])?;
-                return Err(error);
+                return Err(undo_failed_install(&ownership::paths(&user), error, || {
+                    systemctl(&["daemon-reload"]).map(drop)
+                }));
             }
         }
         BoundedServiceAction::UninstallPinned => {
@@ -456,6 +474,39 @@ fn process_snapshot(properties: &str, pinned: Option<&Path>, expected_sha256: &s
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_failed_install_removes_its_receipt_reloads_once_and_reports_the_original_cause() {
+        let dir = std::env::temp_dir().join(format!("stutter-vr-undo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let receipt = dir.join("receipt");
+        std::fs::write(&receipt, b"x").unwrap();
+        let absent = dir.join("never-written");
+        let reloads = std::cell::Cell::new(0);
+        let cause = failure("unit publish failed");
+        let error = undo_failed_install(&[receipt.clone(), absent], cause.clone(), || {
+            reloads.set(reloads.get() + 1);
+            Ok(())
+        });
+        assert_eq!(error, cause);
+        assert!(!receipt.exists());
+        assert_eq!(reloads.get(), 1);
+
+        // A failed reload is reported with the original cause.
+        let error = undo_failed_install(&[], cause.clone(), || Err(failure("reload refused")));
+        assert!(error.1.contains("unit publish failed") && error.1.contains("reload refused"));
+
+        // A path that cannot be removed stops the undo before any reload.
+        let stuck = dir.join("stuck");
+        std::fs::create_dir_all(stuck.join("inside")).unwrap();
+        let error = undo_failed_install(std::slice::from_ref(&stuck), cause, || {
+            reloads.set(reloads.get() + 1);
+            Ok(())
+        });
+        assert!(error.1.contains("could not be removed"), "{error:?}");
+        assert_eq!(reloads.get(), 1, "a reload ran after a removal failed");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_source_must_be_a_regular_file_within_the_bound() {
         let dir = std::env::temp_dir().join(format!("stutter-vr-src-{}", std::process::id()));
