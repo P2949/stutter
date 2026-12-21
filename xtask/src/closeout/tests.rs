@@ -334,3 +334,42 @@ fn a_committed_report_must_match_the_pin_and_the_current_body() {
     assert!(committed_report_matches(&root, "abc", fresh).is_err());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn an_ignored_test_is_pending_live_evidence_and_an_ordinary_or_look_alike_one_is_not() {
+    let root = scratch_tree("live-pending");
+    let file = "stutter/src/live_tests.rs";
+    fs::write(
+        root.join(file),
+        "#[test]\nfn ordinary() {}\n\n/// needs root\n#[test]\n#[ignore = \"live\"]\nfn needs_live() {}\n\nfn ignored_in_name_only() {}\n// #[ignore]\n#[test]\nfn commented_ignore_above() {}\n",
+    )
+    .unwrap();
+    let item = |id: &str, positive: &str, negative: &str| subcaps::Item {
+        id: id.to_string(),
+        entry: "entry".to_string(),
+        kind: "operation".to_string(),
+        anchor: "anchor".to_string(),
+        symbol: "symbol".to_string(),
+        positive_test: positive.to_string(),
+        negative_test: negative.to_string(),
+        positive_file: file.to_string(),
+        negative_file: file.to_string(),
+    };
+    let manifest = subcaps::Manifest {
+        baseline: Vec::new(),
+        items: vec![
+            item("A", "ordinary", "commented_ignore_above"),
+            item("B", "needs_live", "ordinary"),
+            item("C", "ordinary", "needs_live"),
+        ],
+    };
+    let pending = subcaps::live_pending(&manifest, &root);
+    // Only the genuinely ignored test is pending, once per item that names it, never as evidence.
+    assert_eq!(
+        pending.into_iter().collect::<Vec<_>>(),
+        vec![
+            format!("B: needs_live ({file})"),
+            format!("C: needs_live ({file})")
+        ]
+    );
+}
