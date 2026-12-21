@@ -483,6 +483,16 @@ mod continuation {
     }
 
     #[test]
+    fn an_unreadable_sibling_list_is_an_error_not_a_core_with_no_sibling() {
+        let error = super::super::facts::smt_siblings(4_000_000).expect_err("no such CPU");
+        assert!(
+            format!("{error:#}").contains("thread_siblings_list"),
+            "{error:#}"
+        );
+        assert!(super::super::facts::smt_siblings(0).is_ok_and(|cpus| cpus.contains(&0)));
+    }
+
+    #[test]
     fn only_unchanged_families_have_the_same_definition() {
         let old = StudyConfig::parse(TEXT).unwrap();
         let changed =

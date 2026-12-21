@@ -144,3 +144,57 @@ fn every_wine_and_third_party_launcher_marker_is_busy_by_name() {
         assert_eq!(inspect(&root, 1), HostState::Safe, "{mention}");
     }
 }
+
+#[test]
+fn a_host_that_turns_busy_cancels_a_long_compile_and_its_pressure_within_a_bound() {
+    use std::{
+        process::Command,
+        sync::atomic::{AtomicBool, Ordering},
+        time::{Duration, Instant},
+    };
+
+    use super::run::run_watched;
+    use crate::process::supervisor::{ExecutionPolicy, Outcome};
+
+    let mut command = Command::new("sleep");
+    command.arg("300");
+    let pressure = AtomicBool::new(false);
+    let started = Instant::now();
+    let (compiled, why) = run_watched(
+        command,
+        ExecutionPolicy::bounded(Duration::from_secs(120)),
+        &|| HostState::Busy("steam".to_owned()),
+        &pressure,
+    );
+    let compiled = compiled.expect("the supervised compile is reaped");
+    assert!(
+        matches!(compiled.outcome, Outcome::Cancelled),
+        "{:?}",
+        compiled.outcome
+    );
+    assert!(why.is_some_and(|w| w.contains("steam")));
+    assert!(
+        pressure.load(Ordering::SeqCst),
+        "the pressure beside the compile stops too"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "cancelled promptly, not at the 300 s end"
+    );
+
+    // An unreadable host stops it the same way: unknown is not safe.
+    let mut command = Command::new("sleep");
+    command.arg("300");
+    let pressure = AtomicBool::new(false);
+    let (compiled, why) = run_watched(
+        command,
+        ExecutionPolicy::bounded(Duration::from_secs(120)),
+        &|| HostState::Incomplete("proc unreadable".to_owned()),
+        &pressure,
+    );
+    assert!(matches!(
+        compiled.expect("reaped").outcome,
+        Outcome::Cancelled
+    ));
+    assert!(why.is_some_and(|w| w.contains("incomplete")));
+}

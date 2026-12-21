@@ -144,7 +144,7 @@ fn stop_reason(state: &HostState) -> Option<String> {
 
 /// Runs the compile while looking at the host every two seconds: a game that starts stops both
 /// the compile and the pressure beside it.
-fn run_watched(
+pub(super) fn run_watched(
     command: Command,
     mut policy: ExecutionPolicy,
     host: &dyn Fn() -> HostState,
