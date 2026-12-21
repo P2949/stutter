@@ -365,3 +365,31 @@ fn policy() -> crate::daemon::DaemonPolicy {
         remote_context: None,
     })
 }
+
+fn overlap_in_evidence(total_ns: Option<u64>) -> String {
+    let mut observation = observation_with_irq_pressure();
+    // The single longest run alone would score 0.2; the hot IRQ's aggregate time is five times it.
+    observation.objective_signals.irq_worst_overlap_ns = Some(1_000_000);
+    observation.objective_signals.irq_hot_total_ns = total_ns;
+    let mut system_context = system_context_with_irq_line(vec![10_000, 2, 20_000, 30_000]);
+    system_context.inventory.irq_default_smp_affinity = Some("f".to_owned());
+    let proposals = IrqAffinityProvider.propose(&CandidateProviderInput {
+        observation: &observation,
+        daemon_policy: &policy(),
+        capabilities: &observation.capabilities,
+        system_health: &observation.system_health,
+        system_context: &system_context,
+        controller_state: &ControllerRuntimeState::default(),
+        profiles: &[],
+    });
+    let CandidateAction::IrqAffinity { plan } = &proposals[0].candidate else {
+        panic!("expected irq affinity candidate");
+    };
+    plan.evidence[0].value.clone()
+}
+
+#[test]
+fn the_overlap_score_uses_the_hot_irqs_aggregate_time_and_falls_back_to_the_longest_run() {
+    assert!(overlap_in_evidence(Some(5_000_000)).contains("overlap_score=1.000"));
+    assert!(overlap_in_evidence(None).contains("overlap_score=0.200"));
+}
