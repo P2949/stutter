@@ -161,7 +161,13 @@ fn new_production_unwrap_expect_calls_require_invariant_or_allowlist() {
 
     let mut violations = Vec::new();
 
-    for file in rust_files_under(&crate_src_root()) {
+    // The validation runner is a root-run service; it is held to the same gate as the product crate.
+    let runner_src = super::workspace_root().join("stutter-validation-runner/src");
+    assert!(runner_src.is_dir(), "the runner sources must be scanned");
+    for file in rust_files_under(&crate_src_root())
+        .into_iter()
+        .chain(rust_files_under(&runner_src))
+    {
         let relative_path = relative_to_crate_root(&file);
         if allowlisted_existing_unwrap_expect_file(&relative_path).is_some() {
             continue;

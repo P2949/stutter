@@ -99,7 +99,10 @@ impl Server {
 
     #[cfg(test)]
     pub(crate) fn set_before_reboot_gate(&self, gate: Arc<RebootTestGate>) {
-        *self.before_reboot.lock().expect("test reboot gate lock") = Some(gate);
+        *self
+            .before_reboot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(gate);
     }
 
     /// Authorizes and reserves a request before any effect; only authorized outcomes are receipted.
@@ -394,7 +397,7 @@ impl Server {
                 if let Some(gate) = self
                     .before_reboot
                     .lock()
-                    .expect("test reboot gate lock")
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .take()
                 {
                     gate.entered.wait();
@@ -472,7 +475,10 @@ impl Server {
                 .name(format!("stutter-validation-connection-{index}"))
                 .spawn(move || {
                     loop {
-                        let connection = receiver.lock().unwrap().recv();
+                        let connection = receiver
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .recv();
                         let Ok((stream, peer, deadline)) = connection else {
                             break;
                         };

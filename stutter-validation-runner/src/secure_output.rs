@@ -242,7 +242,9 @@ pub(crate) fn atomic_write(
             std::process::id(),
             NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
         ))
-        .expect("generated temp name has no NUL");
+        .map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidInput, "generated temp name has a NUL")
+        })?;
         match open_new_file_at(&directory, &candidate, 0o600) {
             Ok(created) => {
                 file = Some(created);
@@ -253,13 +255,12 @@ pub(crate) fn atomic_write(
             Err(error) => return Err(error),
         }
     }
-    let mut file = file.ok_or_else(|| {
+    let (mut file, temp) = file.zip(temp).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::AlreadyExists,
             "cannot allocate atomic temp file",
         )
     })?;
-    let temp = temp.expect("temp file allocated");
     let write_result = (|| {
         if let Some((uid, gid)) = owner {
             // SAFETY: file is an open descriptor for the new temporary file.
@@ -323,7 +324,7 @@ pub(crate) fn atomic_symlink(target: &Path, link: &Path) -> io::Result<()> {
         std::process::id(),
         NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
     ))
-    .expect("generated temp name has no NUL");
+    .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "generated link name has a NUL"))?;
     let target = CString::new(target.as_os_str().as_bytes())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "symlink target contains NUL"))?;
     // SAFETY: directory is pinned and both names are NUL-terminated.
