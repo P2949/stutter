@@ -120,10 +120,25 @@ pub(super) fn new_records(path: &Path, cursor: &mut Cursor) -> Vec<Value> {
         .rposition(|byte| *byte == b'\n')
         .map_or(0, |at| at + 1);
     cursor.offset += complete as u64;
-    String::from_utf8_lossy(&bytes[..complete])
+    // A complete line that is not a record is a parse failure, not a shorter history: the evidence
+    // is then incomplete and the smoke cannot pass on it.
+    let mut malformed = 0_u64;
+    let records = String::from_utf8_lossy(&bytes[..complete])
         .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect()
+        .filter(|line| !line.trim().is_empty())
+        .filter_map(|line| {
+            let parsed = serde_json::from_str(line).ok();
+            malformed += u64::from(parsed.is_none());
+            parsed
+        })
+        .collect();
+    if malformed > 0 {
+        note_incomplete(format!(
+            "the controller's history {} holds {malformed} malformed record(s)",
+            path.display()
+        ));
+    }
+    records
 }
 
 /// What the controller did to the fixture: it was applied, and how that experiment ended.

@@ -669,3 +669,26 @@ fn a_token_with_one_record_of_another_process_generation_proves_nothing() {
     ]}}]"#;
     assert_eq!(ledger_outstanding_for(ledger, 10, Some(900)).unwrap(), 0);
 }
+
+#[test]
+fn a_complete_history_line_that_is_not_a_record_makes_the_evidence_incomplete() {
+    let dir = std::env::temp_dir().join(format!("smoke-malformed-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("history.jsonl");
+    // Blank lines and an unfinished tail are not parse failures.
+    fs::write(&path, "{\"a\":1}\n\n{\"a\":").unwrap();
+    let mut cursor = Cursor::at_start(&path);
+    assert_eq!(new_records(&path, &mut cursor).len(), 1);
+    assert!(!evidence::completeness().detail.contains("malformed"));
+    // A finished line that does not parse is kept out of the records and reported.
+    fs::write(&path, "{\"a\":1}\n\n{\"a\":2 oops}\n{\"a\":3}\n").unwrap();
+    assert_eq!(new_records(&path, &mut cursor).len(), 1);
+    let completeness = evidence::completeness();
+    assert!(!completeness.passed);
+    assert!(
+        completeness.detail.contains("1 malformed record(s)"),
+        "{}",
+        completeness.detail
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
