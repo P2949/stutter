@@ -175,4 +175,19 @@ mod tests {
         describe(&mut out, "cpu confirm", &row, true);
         assert!(out.contains("ranking by effect"), "{out}");
     }
+
+    #[test]
+    fn two_arms_both_equivalent_to_the_control_are_never_a_proven_order() {
+        let arm = |source: &str, mean: f64, low: f64, high: f64, verdict: &str| {
+            json!({ "source": source, "mean_effect_percent": mean, "ci_low_percent": low,
+                "ci_high_percent": high, "numeric_verdict": verdict })
+        };
+        // Disjoint intervals, yet both inside the equivalence margin: the order means nothing.
+        let both = json!({ "arms": [arm("a", 1.0, 0.8, 1.2, "equivalent"),
+            arm("b", 0.0, -0.2, 0.2, "equivalent")] });
+        assert!(!ranking(&both).1);
+        let one = json!({ "arms": [arm("a", 4.0, 3.0, 5.0, "improved"),
+            arm("b", 0.0, -0.2, 0.2, "equivalent")] });
+        assert!(ranking(&one).1);
+    }
 }
