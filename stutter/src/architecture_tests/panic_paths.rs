@@ -155,7 +155,13 @@ fn new_production_panic_paths_require_allowlist_or_invariant() {
 
     let mut violations = Vec::new();
 
-    for file in rust_files_under(&crate_src_root()) {
+    // The validation runner is a root-run service; it is held to the same gate as the product crate.
+    let runner_src = super::workspace_root().join("stutter-validation-runner/src");
+    assert!(runner_src.is_dir(), "the runner sources must be scanned");
+    let files = rust_files_under(&crate_src_root())
+        .into_iter()
+        .chain(rust_files_under(&runner_src));
+    for file in files {
         for call in production_panic_calls_in_file(&file) {
             if allowlisted_production_panic_call(&call.path, call.line_number, call.macro_name)
                 .is_some()
