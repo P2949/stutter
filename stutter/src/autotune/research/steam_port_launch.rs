@@ -242,18 +242,7 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             return false;
         };
         let intent = &context.intent;
-        let game_matches = installation.app_id == intent.app_id
-            && installation.build_id == intent.build_id
-            && installation.manifest_update_status == SteamUpdateStatus::NoPendingUpdateIndicated
-            && installation.game_executable_sha256.as_deref()
-                == Some(intent.game_executable_sha256.as_str())
-            && intent
-                .launcher_executable_sha256
-                .as_ref()
-                .is_none_or(|expected| {
-                    installation.launcher_executable_sha256.as_ref() == Some(expected)
-                });
-        game_matches
+        installation_is_the_frozen_one(&installation, intent)
             && self.steamapps.parent().is_some_and(|steam_root| {
                 entitlement::authenticated_account_has_played(
                     &self.proc_root,
@@ -344,3 +333,26 @@ pub(super) fn gpu_envelope(
         long_session: super::super::long_session::runs_long_attempts(intent),
     }
 }
+
+/// Whether the installation read just now is the one the study froze: the same app and build, no pending update, and the
+/// recorded game (and, when frozen, launcher) executable hashes. Any drift refuses the launch (DX-06).
+fn installation_is_the_frozen_one(
+    installation: &crate::autotune::research::CyberpunkInstallation,
+    intent: &crate::autotune::research::ResearchIntentV1,
+) -> bool {
+    installation.app_id == intent.app_id
+        && installation.build_id == intent.build_id
+        && installation.manifest_update_status == SteamUpdateStatus::NoPendingUpdateIndicated
+        && installation.game_executable_sha256.as_deref()
+            == Some(intent.game_executable_sha256.as_str())
+        && intent
+            .launcher_executable_sha256
+            .as_ref()
+            .is_none_or(|expected| {
+                installation.launcher_executable_sha256.as_ref() == Some(expected)
+            })
+}
+
+#[cfg(test)]
+#[path = "steam_port_requalify_tests.rs"]
+mod requalify_tests;
