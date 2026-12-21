@@ -35,7 +35,7 @@ pub struct Server {
     pub state: StateDir,
     executor: Arc<dyn ActionExecutor>,
     boot: Arc<dyn BootControl>,
-    online_cpus: std::collections::BTreeSet<u32>,
+    pub(crate) online_cpus: std::collections::BTreeSet<u32>,
     /// One exclusive action (suite, burst, boot step) at a time.
     busy: Mutex<()>,
     /// Set before cancellation waits for `busy`, so an admitted reboot can still observe it.

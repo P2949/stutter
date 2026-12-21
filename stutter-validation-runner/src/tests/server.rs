@@ -23,7 +23,7 @@ use crate::{
 };
 
 #[derive(Default)]
-pub(super) struct Calls(Mutex<Vec<String>>);
+pub(super) struct Calls(pub(super) Mutex<Vec<String>>);
 
 pub(super) struct FakeExecutor(pub(super) Arc<Calls>);
 

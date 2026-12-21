@@ -21,6 +21,7 @@ mod recording;
 mod resume;
 mod saturation;
 mod server;
+mod sparse_cpu;
 mod worker;
 
 pub(super) const MANIFEST: &str =
