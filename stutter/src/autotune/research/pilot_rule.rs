@@ -478,6 +478,28 @@ mod tests {
     }
 
     #[test]
+    fn drifting_any_frozen_band_edge_under_the_old_digest_is_not_a_consistent_rule() {
+        let rule = rule_with(band());
+        assert!(rule.is_consistent());
+        let edges: [fn(&mut super::super::thermal::ThermalBand); 4] = [
+            |b| b.cpu_low_mc += 10_000,
+            |b| b.cpu_high_mc += 10_000,
+            |b| b.gpu_low_mc += 10_000,
+            |b| b.gpu_high_mc += 10_000,
+        ];
+        for drift in edges {
+            let mut drifted = rule.clone();
+            let mut edited = band();
+            drift(&mut edited);
+            drifted.thermal_band = Some(edited);
+            assert!(
+                !drifted.is_consistent(),
+                "a band edge drifted 10 C after freezing"
+            );
+        }
+    }
+
+    #[test]
     fn a_pilot_whose_spread_overflows_is_refused_not_zero() {
         assert_eq!(
             freeze(&[f64::MAX, f64::MAX, f64::MAX]),
