@@ -205,3 +205,34 @@ fn arbitrary_bytes_never_panic_the_importers_or_become_an_accepted_artifact() {
         assert!(hyperfine::import(hostile.as_bytes()).is_err(), "{hostile}");
     }
 }
+
+#[test]
+fn a_hyperfine_run_without_one_zero_exit_code_per_timed_run_is_not_clean() {
+    for (name, export) in [
+        (
+            "empty codes",
+            r#"{"results":[{"command":"x","times":[1.0,1.1],"exit_codes":[]}]}"#,
+        ),
+        (
+            "missing codes",
+            r#"{"results":[{"command":"x","times":[1.0,1.1]}]}"#,
+        ),
+        (
+            "fewer codes than runs",
+            r#"{"results":[{"command":"x","times":[1.0,1.1],"exit_codes":[0]}]}"#,
+        ),
+        (
+            "a null code",
+            r#"{"results":[{"command":"x","times":[1.0],"exit_codes":[null]}]}"#,
+        ),
+        (
+            "a non-zero code",
+            r#"{"results":[{"command":"x","times":[1.0,1.1],"exit_codes":[0,2]}]}"#,
+        ),
+    ] {
+        let runs = hyperfine::import(export.as_bytes()).unwrap();
+        assert!(!runs[0].all_exited_zero, "{name} must not be clean");
+    }
+    let clean = r#"{"results":[{"command":"x","times":[1.0,1.1],"exit_codes":[0,0]}]}"#;
+    assert!(hyperfine::import(clean.as_bytes()).unwrap()[0].all_exited_zero);
+}
