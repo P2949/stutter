@@ -1,5 +1,7 @@
+mod baseline_sample;
 mod builder;
 mod fix_validation;
+mod frame_rate;
 mod model;
 mod render;
 

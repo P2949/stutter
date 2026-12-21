@@ -5,13 +5,17 @@ use std::{
 
 use anyhow::Context;
 
-use super::model::{
-    BaselineTuneConfidenceMetadata, BaselineTuneRecommendation, BaselineTuneRecommendationOptions,
+use super::{
+    baseline_sample::BaselineSample,
+    frame_rate::rate_per_thousand,
+    model::{
+        BaselineTuneConfidenceMetadata, BaselineTuneRecommendation,
+        BaselineTuneRecommendationOptions,
+    },
 };
 use crate::{
     artifacts::ArtifactSelection,
-    scorer::{self, StutterScore},
-    session_io,
+    scorer, session_io,
     tune::{
         self, RankingConfidence, TuneCandidateSummary, TuneSummary,
         recommendation::TuneRecommendationVerdict,
@@ -21,19 +25,6 @@ use crate::{
 
 const BASELINE_MIN_SCORED_SAMPLES: u64 = 50;
 const LOW_BASELINE_SCORE_TOTAL: u64 = 100;
-
-struct BaselineSample {
-    run_dir: PathBuf,
-    scenario_name: Option<String>,
-    scenario_hash: Option<String>,
-    workload_label: Option<String>,
-    route_label: Option<String>,
-    score: StutterScore,
-    frame_count: usize,
-    scored_samples: u64,
-    intervals_empty: bool,
-    valid: bool,
-}
 
 #[cfg(test)]
 pub fn build_baseline_tune_recommendation(
@@ -567,30 +558,30 @@ fn formal_metric_comparisons(
             "frame_over_16ms",
             "per_1000_frames",
             &baseline_metric_values(baselines, |sample| {
-                per_thousand_frames(sample.score.frame_over_16ms, sample.frame_count)
+                rate_per_thousand(sample.score.frame_over_16ms, sample.frame_count)
             }),
             &tuned_metric_values(tuned, |candidate| {
-                per_thousand_frames(candidate.frame_over_16ms, candidate.frame_count)
+                rate_per_thousand(candidate.frame_over_16ms, candidate.frame_count)
             }),
         ),
         statistics::compare_lower_is_better_metric(
             "frame_over_33ms",
             "per_1000_frames",
             &baseline_metric_values(baselines, |sample| {
-                per_thousand_frames(sample.score.frame_over_33ms, sample.frame_count)
+                rate_per_thousand(sample.score.frame_over_33ms, sample.frame_count)
             }),
             &tuned_metric_values(tuned, |candidate| {
-                per_thousand_frames(candidate.frame_over_33ms, candidate.frame_count)
+                rate_per_thousand(candidate.frame_over_33ms, candidate.frame_count)
             }),
         ),
         statistics::compare_lower_is_better_metric(
             "frame_over_50ms",
             "per_1000_frames",
             &baseline_metric_values(baselines, |sample| {
-                per_thousand_frames(sample.score.frame_over_50ms, sample.frame_count)
+                rate_per_thousand(sample.score.frame_over_50ms, sample.frame_count)
             }),
             &tuned_metric_values(tuned, |candidate| {
-                per_thousand_frames(candidate.frame_over_50ms, candidate.frame_count)
+                rate_per_thousand(candidate.frame_over_50ms, candidate.frame_count)
             }),
         ),
         statistics::compare_lower_is_better_metric(
@@ -701,26 +692,4 @@ fn optional_median_f64(values: &[f64]) -> Option<f64> {
         .filter(|value| value.is_finite() && *value > 0.0)
         .collect::<Vec<_>>();
     (!values.is_empty()).then(|| statistics::median_f64(&values))
-}
-
-/// Frames over a threshold per thousand frames, so runs of different length compare by rate. A run with no frames has
-/// no rate (not finite, so it is left out) rather than a rate of zero.
-fn per_thousand_frames(over: u64, frames: usize) -> f64 {
-    if frames == 0 {
-        f64::NAN
-    } else {
-        over as f64 * 1000.0 / frames as f64
-    }
-}
-
-#[cfg(test)]
-mod rate_tests {
-    use super::per_thousand_frames;
-
-    #[test]
-    fn a_longer_baseline_is_compared_by_rate_and_a_frameless_one_has_none() {
-        assert_eq!(per_thousand_frames(10, 1_000), 10.0);
-        assert_eq!(per_thousand_frames(20, 2_000), 10.0);
-        assert!(per_thousand_frames(0, 0).is_nan());
-    }
 }
