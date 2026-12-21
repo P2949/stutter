@@ -19,4 +19,6 @@ pub use driver::{StudyArgs, run};
 #[cfg(test)]
 mod locate_tests;
 #[cfg(test)]
+mod promote_tests;
+#[cfg(test)]
 mod tests;
