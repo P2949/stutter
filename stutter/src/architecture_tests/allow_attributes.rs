@@ -6,17 +6,33 @@ use super::{crate_src_root, relative_to_crate_root, scanners::rust_files_under};
 
 #[test]
 fn allow_attributes_are_forbidden() {
-    let files = rust_files_under(&crate_src_root());
+    let workspace_root = crate_src_root()
+        .parent()
+        .and_then(|p| p.parent())
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_default();
+    let mut files = Vec::new();
+    for krate in [
+        "stutter",
+        "stutter-common",
+        "stutter-config",
+        "stutter-core",
+        "stutter-ebpf",
+        "stutter-report",
+        "stutter-validation-runner",
+        "xtask",
+    ] {
+        files.extend(rust_files_under(&workspace_root.join(krate).join("src")));
+    }
+    assert!(
+        files.len() > 500,
+        "the workspace scan found only {} files",
+        files.len()
+    );
     let mut violations = Vec::new();
 
     for file in files {
         let relative_path = relative_to_crate_root(&file);
-        if relative_path == "src/report/model.rs"
-            || relative_path == "src/report/render/text.rs"
-            || relative_path == "src/autotune/planning/profile_candidates/mod.rs"
-        {
-            continue;
-        }
         let source = fs::read_to_string(&file).unwrap_or_default();
 
         for (zero_based_line, line) in source.lines().enumerate() {
