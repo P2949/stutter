@@ -313,3 +313,50 @@ fn cgroup_placement_is_autonomous_only_in_its_own_graduated_tuple() {
     other_objective.objective = ObjectiveKind::StutterScore;
     assert!(autonomous_apply_gate(&other_objective).is_err());
 }
+
+#[test]
+fn an_override_waives_product_maturity_but_never_the_prepared_transaction() {
+    let contracts = [CONTRACT];
+    // An operation that is not manual-only but has no implemented prepared transaction.
+    let unprepared = [
+        MutationOperationKind::IoPrio,
+        MutationOperationKind::VmSwappiness,
+    ];
+    for operation in unprepared {
+        assert!(!operation.is_manual_only() && !operation.prepared_transaction_implemented());
+        let grant = ValidationOverride {
+            operation,
+            objective: ObjectiveKind::GameRunnableLatency,
+            campaign_id: "c".to_owned(),
+        };
+        let mut gated = input(operation, ObjectiveKind::GameRunnableLatency);
+        gated.validation_override = Some(&grant);
+        assert_eq!(
+            autonomous_apply_gate_with(&gated, facts(&contracts)),
+            Err(AutonomousDenial::PreparedTransactionMissing),
+            "{operation:?}"
+        );
+    }
+    // A prepared operation whose capability tier is not yet Supported is exactly what a campaign exercises.
+    let grant = ValidationOverride {
+        operation: MutationOperationKind::CpuAffinityProfile,
+        objective: ObjectiveKind::GameRunnableLatency,
+        campaign_id: "c".to_owned(),
+    };
+    let mut gated = affinity();
+    gated.validation_override = Some(&grant);
+    let unsupported = GateFacts {
+        maturity: ObjectiveMaturity::Validating,
+        capability_supported: false,
+        ..facts(&contracts)
+    };
+    assert_eq!(autonomous_apply_gate_with(&gated, unsupported), Ok(()));
+    // Without the override the same facts are refused.
+    gated.validation_override = None;
+    assert_eq!(
+        autonomous_apply_gate_with(&gated, unsupported),
+        Err(AutonomousDenial::ObjectiveNotSupported(
+            ObjectiveMaturity::Validating
+        ))
+    );
+}

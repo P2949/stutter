@@ -237,6 +237,11 @@ pub(crate) fn autonomous_apply_gate_with(
             return Err(AutonomousDenial::OutsideValidationScope);
         }
         if grant.objective == input.objective {
+            // The override waives product maturity (the objective's and the capability tier's), which is what a
+            // campaign exists to earn; it never waives an operation that has no implemented prepared transaction.
+            if !input.operation.prepared_transaction_implemented() {
+                return Err(AutonomousDenial::PreparedTransactionMissing);
+            }
             return match facts.maturity {
                 ObjectiveMaturity::Experimental => {
                     Err(AutonomousDenial::ObjectiveNotSupported(facts.maturity))
