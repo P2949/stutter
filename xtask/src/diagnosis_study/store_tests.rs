@@ -1,0 +1,42 @@
+//! The study's append-only logs: only an absent log is empty, and only a torn last line is dropped.
+use std::fs;
+
+use super::store::{append_ndjson, read_ndjson};
+
+type Line = serde_json::Value;
+
+#[test]
+fn only_an_absent_log_is_empty_and_an_unreadable_or_interior_corrupt_one_is_an_error() {
+    let guard = crate::evidence_bundle::tests::Dir::new("ndjson");
+    let dir = guard.0.clone();
+    assert!(
+        read_ndjson::<Line>(&dir.join("absent.ndjson"))
+            .expect("absent")
+            .is_empty()
+    );
+
+    // A directory where the log should be is unreadable: it must not restart what already ran.
+    let unreadable = dir.join("unreadable.ndjson");
+    fs::create_dir(&unreadable).expect("dir");
+    assert!(read_ndjson::<Line>(&unreadable).is_err());
+    assert!(append_ndjson(&unreadable, &serde_json::json!({"a": 1})).is_err());
+    assert!(unreadable.is_dir());
+
+    // Corruption before the last complete line is an error, not a silently shorter history.
+    let interior = dir.join("interior.ndjson");
+    fs::write(&interior, "{\"a\":1}\n{garbage\n{\"a\":3}\n").expect("interior");
+    let error = read_ndjson::<Line>(&interior).expect_err("interior corruption");
+    assert!(format!("{error:#}").contains("parse"), "{error:#}");
+    let before = fs::read(&interior).expect("read");
+    assert!(read_ndjson::<Line>(&interior).is_err());
+    assert_eq!(
+        fs::read(&interior).expect("read"),
+        before,
+        "reading repairs nothing"
+    );
+
+    // A torn last line alone is dropped.
+    let torn = dir.join("torn.ndjson");
+    fs::write(&torn, "{\"a\":1}\n{\"a\":").expect("torn");
+    assert_eq!(read_ndjson::<Line>(&torn).expect("torn tail").len(), 1);
+}
