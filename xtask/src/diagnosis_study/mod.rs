@@ -17,4 +17,6 @@ pub mod store;
 pub use driver::{StudyArgs, run};
 
 #[cfg(test)]
+mod locate_tests;
+#[cfg(test)]
 mod tests;

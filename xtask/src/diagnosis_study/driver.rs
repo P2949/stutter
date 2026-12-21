@@ -176,7 +176,7 @@ fn load_config(root: &Path) -> anyhow::Result<(StudyConfig, String, Vec<u8>)> {
     Ok((config, sha, bytes))
 }
 
-fn locate(root: &Path, explicit: Option<PathBuf>) -> anyhow::Result<StudyDir> {
+pub(super) fn locate(root: &Path, explicit: Option<PathBuf>) -> anyhow::Result<StudyDir> {
     if let Some(path) = explicit {
         return Ok(StudyDir(if path.is_absolute() {
             path
