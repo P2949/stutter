@@ -347,11 +347,45 @@ fn a_latency_verdict_is_recomputed_from_the_pairs_not_taken_from_its_label() {
         2, "keep", 50.0
     )));
     assert!(projection::action_latency(&latency_result(2, "null", 50.0)));
-    // An interval whose lower bound is under the threshold is not a keep.
     assert!(threshold > 0.0);
 
     // A tail whose p95 exceeds its p99 is refused.
     let mut inverted = latency_result(3, "keep", 50.0);
     inverted["measured"][0]["off"]["p95_ns"] = 9_000_000.into();
     assert!(!projection::action_latency(&inverted));
+}
+
+#[test]
+fn an_interval_whose_lower_bound_is_under_the_threshold_is_not_a_keep() {
+    let tail = |p99: u64| serde_json::json!({ "events": 1200, "p95_ns": 500_000, "p99_ns": p99, "max_ns": 3_000_000 });
+    // Pair p99 changes of 60, 2, 55 and 1 percent: a majority improved, yet the interval reaches below the threshold.
+    let ons = [800_000_u64, 1_960_000, 900_000, 1_980_000];
+    let changes: Vec<f64> = ons
+        .iter()
+        .map(|on| 100.0 * (2_000_000.0 - *on as f64) / 2_000_000.0)
+        .collect();
+    let interval = crate::autotune::statistics::paired_interval(&changes, 0.95).unwrap();
+    assert!(interval.low < crate::autotune::objective::DEFAULT_MIN_IMPROVEMENT_PERCENT);
+    let result = |decision: &str| {
+        let rows: Vec<Value> = ons
+            .iter()
+            .enumerate()
+            .map(|(n, on)| {
+                serde_json::json!({ "off_slot": n * 2, "on_slot": n * 2 + 1, "outcome": "improved",
+                    "off": tail(2_000_000), "on": tail(*on) })
+            })
+            .collect();
+        serde_json::json!({
+            "objective": "game_runnable_latency", "pairs": 4, "improved": 4, "regressed": 0,
+            "no_effect": 0, "unresolved": 0, "inconclusive": 0, "invalid": 0,
+            "percentile_resolution": "histogram_bucket",
+            "p99_change_percent": { "mean": interval.mean, "ci95_low": interval.low, "ci95_high": interval.high },
+            "measured": rows, "decision": decision
+        })
+    };
+    assert!(
+        !projection::action_latency(&result("keep")),
+        "a keep below the threshold"
+    );
+    assert!(projection::action_latency(&result("inconclusive")));
 }
