@@ -579,3 +579,28 @@ fn a_missing_tool_is_named_before_any_slot_runs() {
     assert!(error.to_string().contains("is not on PATH"), "{error}");
     assert!(preflight_tools(&m, None, |_| None).is_err());
 }
+
+#[test]
+fn a_scoped_study_needs_the_user_bus_and_an_unscoped_one_does_not() {
+    let dir = scratch("preflight-bus");
+    let tools = dir.join("bin");
+    std::fs::create_dir_all(&tools).expect("bin");
+    for tool in ["sh", "sed", "stress-ng", "taskset", "systemd-run"] {
+        std::fs::write(tools.join(tool), b"").expect("tool");
+    }
+    let path = Some(tools.into_os_string());
+    let unscoped = manifest(&dir);
+    preflight_tools(&unscoped, path.clone(), |_| None).expect("no bus needed without a scope");
+
+    let mut scoped = manifest(&dir);
+    scoped.candidates[0].compile = Placement::ScopeWeight(100);
+    let unset = preflight_tools(&scoped, path.clone(), |_| None).expect_err("no runtime dir");
+    assert!(unset.to_string().contains("XDG_RUNTIME_DIR"), "{unset}");
+    let runtime = dir.join("run");
+    std::fs::create_dir_all(&runtime).expect("run");
+    let variable = |_: &str| Some(runtime.clone().into_os_string());
+    let nobus = preflight_tools(&scoped, path.clone(), variable).expect_err("no bus");
+    assert!(nobus.to_string().contains("no user bus"), "{nobus}");
+    std::fs::write(runtime.join("bus"), b"").expect("bus");
+    preflight_tools(&scoped, path, variable).expect("tools and bus present");
+}
