@@ -43,6 +43,16 @@ fn allow_attributes_are_forbidden() {
 
             let allow_bang = format!("{}allow(", "#![");
             let allow_hash = format!("{}allow(", "#[");
+            let expect_hash = format!("{}expect(", "#[");
+            let reviewed = relative_path.ends_with("src/autotune/research.rs")
+                || relative_path.ends_with("src/integrations/dbus/client.rs");
+            if trimmed.contains(&expect_hash) && !reviewed {
+                violations.push(format!(
+                    "{}:{}: expect attributes are limited to the two reviewed, reasoned exceptions",
+                    relative_path,
+                    zero_based_line + 1
+                ));
+            }
             if trimmed.contains(&allow_bang) || trimmed.contains(&allow_hash) {
                 violations.push(format!(
                     "{}:{}: allow attributes are architecture debt; fix the warning or add a narrowly reviewed architecture exception",
