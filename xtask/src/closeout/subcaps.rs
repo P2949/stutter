@@ -185,6 +185,19 @@ pub fn live_pending(manifest: &Manifest, root: &Path) -> BTreeSet<String> {
         .collect()
 }
 
+/// The harness path of the test function named `test`, from `--list` output. A name that only contains it is not it.
+fn listed_path<'a>(listing: &'a str, test: &str) -> Option<&'a str> {
+    listing
+        .lines()
+        .filter_map(|line| line.strip_suffix(": test"))
+        .find(|path| path.rsplit("::").next() == Some(test))
+}
+
+/// A listed test is not a passed one: exactly one must have run and passed.
+fn executed_and_passed(success: bool, output: &str) -> bool {
+    success && output.contains("test result: ok. 1 passed; 0 failed")
+}
+
 /// Runs every non-ignored positive and negative test of every item and requires each to execute
 /// and pass: at least one test matched, none failed. Returns how many distinct tests ran.
 pub fn run_tests(manifest: &Manifest, root: &Path) -> anyhow::Result<usize> {
@@ -207,11 +220,7 @@ pub fn run_tests(manifest: &Manifest, root: &Path) -> anyhow::Result<usize> {
                 .output()
                 .with_context(|| format!("list {test}"))?;
             let listing = String::from_utf8_lossy(&list.stdout);
-            let Some(path) = listing
-                .lines()
-                .filter_map(|line| line.strip_suffix(": test"))
-                .find(|path| path.rsplit("::").next() == Some(test.as_str()))
-            else {
+            let Some(path) = listed_path(&listing, test) else {
                 failures.push(format!(
                     "{}: {test} is not listed by the test harness",
                     item.id
@@ -226,8 +235,7 @@ pub fn run_tests(manifest: &Manifest, root: &Path) -> anyhow::Result<usize> {
             run.args(["--", "--exact", path]);
             let output = run.output().with_context(|| format!("run {test}"))?;
             let text = String::from_utf8_lossy(&output.stdout);
-            let ran_one = text.contains("test result: ok. 1 passed; 0 failed");
-            if !output.status.success() || !ran_one {
+            if !executed_and_passed(output.status.success(), &text) {
                 failures.push(format!(
                     "{}: {test} did not run and pass exactly once",
                     item.id
@@ -357,4 +365,37 @@ pub fn code_changes<'a>(changed: &[&'a str]) -> Vec<&'a str> {
         .copied()
         .filter(|path| !(path.starts_with("docs/") || path.ends_with(".md")))
         .collect()
+}
+
+#[cfg(test)]
+mod execution_tests {
+    use super::{executed_and_passed, listed_path};
+
+    #[test]
+    fn a_test_that_is_listed_ignored_or_merely_look_alike_has_not_passed() {
+        let listing =
+            "a::tests::refuses_it: test\na::tests::refuses_it_twice: test\nrefuses_it: benchmark\n";
+        assert_eq!(
+            listed_path(listing, "refuses_it"),
+            Some("a::tests::refuses_it")
+        );
+        assert_eq!(listed_path(listing, "refuses"), None);
+        assert!(executed_and_passed(
+            true,
+            "test result: ok. 1 passed; 0 failed; 0 ignored"
+        ));
+        for output in [
+            "test result: ok. 0 passed; 0 failed; 1 ignored",
+            "test result: ok. 0 passed; 0 failed; 0 ignored",
+            "test result: FAILED. 0 passed; 1 failed",
+            "test result: ok. 2 passed; 0 failed",
+            "",
+        ] {
+            assert!(!executed_and_passed(true, output), "{output}");
+        }
+        assert!(!executed_and_passed(
+            false,
+            "test result: ok. 1 passed; 0 failed"
+        ));
+    }
 }
