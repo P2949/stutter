@@ -1,4 +1,5 @@
-//! The only module with `unsafe`: thin, checked wrappers over Linux syscalls. Every function
+//! Thin, checked wrappers over Linux syscalls. This is not the crate's only `unsafe`: `docs/UNSAFE_INVENTORY.md` lists
+//! every file that has some, and the architecture tests require a `SAFETY` comment at each site. Every function here
 //! is async-signal-safe (plain syscalls, no allocation) so they can run between `fork` and
 //! `exec` in a `pre_exec` hook.
 use std::io;
