@@ -586,3 +586,39 @@ fn workload_profile_serializes_candidate_raw_score_total_name() {
     assert!(json.contains("diagnostic_candidate_raw_score_total"));
     assert!(!json.contains(&legacy_candidate_raw_score_total_name()));
 }
+
+#[test]
+fn a_profile_with_no_recorded_environment_does_not_validate() {
+    let current = DaemonProfileEnvironment {
+        kernel_version: Some("6.18".to_owned()),
+        ..DaemonProfileEnvironment::default()
+    };
+    let mut profile = DaemonWorkloadProfile {
+        workload_identity_hash: "hash".to_owned(),
+        workload_label: None,
+        candidate_name: "candidate".to_owned(),
+        action_id: crate::actions::ActionId::new("nice:1".to_owned()),
+        action_kind: "nice".to_owned(),
+        safety_class: crate::actions::SafetyClass::ReversibleLowRisk,
+        kept_unix_nanos: 1,
+        last_validated_unix_nanos: Some(1),
+        diagnostic_baseline_raw_score_total: None,
+        diagnostic_candidate_raw_score_total: None,
+        score_delta: 0,
+        confidence_milli: 500,
+        environment: DaemonProfileEnvironment::default(),
+        partition: DaemonProfilePartition::default(),
+    };
+    let unknown = profile.validation(&current, 2);
+    assert!(
+        unknown
+            .reason_codes
+            .contains(&"environment_unknown".to_owned())
+    );
+    profile.environment = DaemonProfileEnvironment {
+        kernel_version: Some("6.12".to_owned()),
+        ..DaemonProfileEnvironment::default()
+    };
+    let stale = profile.validation(&current, 2);
+    assert!(stale.reason_codes.contains(&"kernel_changed".to_owned()));
+}

@@ -46,6 +46,9 @@ impl CandidateMemory {
         let action_id = candidate.action_id();
         let record = CandidateMemoryRecord {
             action_id: action_id.clone(),
+            environment: Some(Box::new(
+                crate::daemon::state::DaemonProfileEnvironment::current(),
+            )),
             candidate_name: candidate.candidate_name().to_owned(),
             last_tried_unix_nanos: input.now_unix_nanos,
             result: input.result,

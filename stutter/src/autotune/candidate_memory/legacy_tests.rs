@@ -136,3 +136,23 @@ fn a_kept_result_speaks_only_for_the_topology_it_was_measured_on() {
     }
     assert!(memory.workload_rank_hint(&kept, &context).is_none());
 }
+
+#[test]
+fn a_result_keeps_the_environment_it_was_measured_in() {
+    let context = context_with_distribution(Vec::new());
+    let mut memory = CandidateMemory::default();
+    record(
+        &mut memory,
+        &fake_candidate(),
+        &context,
+        CandidateMemoryResult::Kept,
+    );
+    assert_eq!(
+        memory.records[0].environment.as_deref(),
+        Some(&crate::daemon::state::DaemonProfileEnvironment::current())
+    );
+    let mut stored = serde_json::to_value(&memory.records[0]).unwrap();
+    stored.as_object_mut().unwrap().remove("environment");
+    let legacy: CandidateMemoryRecord = serde_json::from_value(stored).unwrap();
+    assert!(legacy.environment.is_none());
+}

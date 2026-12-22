@@ -20,8 +20,8 @@ use crate::{
         policy::DaemonMode,
         state::{
             DAEMON_STATE_SCHEMA_VERSION, DaemonDecisionState, DaemonDegradedStatus,
-            DaemonFaultState, DaemonPhase, DaemonProfileEnvironment, DaemonProfileMemory,
-            DaemonProfilePartition, DaemonState, DaemonTargetState, DaemonWorkloadProfile,
+            DaemonFaultState, DaemonPhase, DaemonProfileMemory, DaemonProfilePartition,
+            DaemonState, DaemonTargetState, DaemonWorkloadProfile,
         },
     },
 };
@@ -67,7 +67,6 @@ impl AutotuneRuntime {
     }
 
     fn daemon_profile_memory_snapshot(&self) -> DaemonProfileMemory {
-        let environment = DaemonProfileEnvironment::current();
         let profiles = self
             .controller
             .state
@@ -78,6 +77,7 @@ impl AutotuneRuntime {
             .map(|record| {
                 let (action_kind, safety_class) =
                     daemon_profile_action_kind_and_safety_class(record.action_id.as_str());
+                let environment = record.environment.as_deref().cloned().unwrap_or_default();
                 DaemonWorkloadProfile {
                     // The workload the result was measured on, not whatever runs now.
                     workload_identity_hash: record.context_hash.as_str().to_owned(),
@@ -94,11 +94,11 @@ impl AutotuneRuntime {
                     // Profile confidence currently uses the raw diagnostic score delta as a coarse
                     // historical hint. It is not an active experiment keep/revert decision.
                     confidence_milli: daemon_profile_confidence_milli(record.score_delta),
-                    environment: environment.clone(),
                     partition: DaemonProfilePartition {
                         scheduler_label: environment.scheduler_label.clone(),
                         ..DaemonProfilePartition::default()
                     },
+                    environment,
                 }
             })
             .collect();

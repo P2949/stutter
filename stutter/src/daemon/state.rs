@@ -333,6 +333,11 @@ impl DaemonWorkloadProfile {
             reason_codes.push("missing_workload_identity_hash".to_owned());
         }
 
+        // With nothing recorded, no later change could be noticed.
+        if self.environment == DaemonProfileEnvironment::default() {
+            reason_codes.push("environment_unknown".to_owned());
+        }
+
         push_profile_environment_mismatch(
             &mut reason_codes,
             "hardware_changed",

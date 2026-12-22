@@ -42,6 +42,9 @@ pub struct CandidateClassCount {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CandidateMemoryRecord {
     pub action_id: ActionId,
+    /// Where the result was measured. A record from an older store has none, and none is invented for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<Box<crate::daemon::state::DaemonProfileEnvironment>>,
     pub candidate_name: String,
     pub last_tried_unix_nanos: u128,
     pub result: CandidateMemoryResult,
