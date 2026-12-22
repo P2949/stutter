@@ -176,6 +176,38 @@ fn an_ambiguous_shared_or_incomplete_log_is_refused() {
     assert!(authenticate(&headerless, uid(), "boot", (500, 9), 0).is_err());
 }
 
+/// The log is the file the game was seen writing, reached by its own name and by no other: one swapped in afterwards, a
+/// second link to it and a symlink standing in for it are all refused.
+#[test]
+fn a_swapped_hard_linked_or_symlinked_log_is_not_the_games() {
+    let (_dir, compat) = study();
+    let ready = |name: &str| {
+        let mut capture = prepare(&CONTRACT, &compat, uid()).unwrap().0;
+        bind_process(&capture, uid(), "boot", 500, 9).unwrap();
+        write_log(&capture.dir, name, LOG, 0o600);
+        let writing = observed(&mut capture, name);
+        (capture, writing)
+    };
+    let check = |capture: &AttemptCaptureV1| authenticate(capture, uid(), "boot", (500, 9), 0);
+
+    let (swapped, _held) = ready("a.csv");
+    check(&swapped).unwrap();
+    // The same name now holds other bytes in another file.
+    write_log(&swapped.dir, "a.tmp", LOG, 0o600);
+    std::fs::rename(swapped.dir.join("a.tmp"), swapped.dir.join("a.csv")).unwrap();
+    assert!(check(&swapped).is_err());
+
+    let (linked, _held) = ready("a.csv");
+    std::fs::hard_link(linked.dir.join("a.csv"), linked.dir.join("kept.bin")).unwrap();
+    assert!(check(&linked).is_err());
+
+    let (pointed, _held) = ready("a.csv");
+    std::fs::rename(pointed.dir.join("a.csv"), pointed.dir.join("elsewhere.bin")).unwrap();
+    std::os::unix::fs::symlink(pointed.dir.join("elsewhere.bin"), pointed.dir.join("a.csv"))
+        .unwrap();
+    assert!(check(&pointed).is_err());
+}
+
 /// Audit 37 section 3: a declared capture settles into the completion only when its layer ran, it was bound to the game
 /// and its producer authenticates; without a declaration nothing changes.
 #[test]
