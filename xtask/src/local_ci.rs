@@ -59,6 +59,8 @@ const BUILD: &[CommandSpec] = &[
             "warnings",
         ],
     ),
+    // `--all-targets` skips doctests, among them the `compile_fail` proofs of what callers cannot construct.
+    spec("cargo", &["test", "--doc"]),
     spec("cargo", &["test", "-p", "xtask"]),
     // The Wayland probe is compiled out of the default features, so its tests run only with the feature on.
     spec(

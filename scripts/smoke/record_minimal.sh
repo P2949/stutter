@@ -49,7 +49,8 @@ popd > /dev/null
 # Handle skip condition
 if [ $STATUS -eq 77 ]; then
     echo "SKIP: live eBPF smoke requires root/capabilities"
-    exit 0
+    # A skip is not a pass.
+    exit 77
 fi
 
 if [ $STATUS -ne 0 ]; then

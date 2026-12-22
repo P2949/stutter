@@ -18,6 +18,12 @@ This directory contains smoke tests for validating the `stutter` tool in both bu
 - These are **smoke tests**, not benchmarks. They are intended to verify functional correctness and artifact structure, not to measure performance characteristics.
 - Output from live tests is directed to `target/stutter-smoke/` by default.
 
+## What CI does not check
+
+The CI stages build the eBPF object but never load it, so the kernel verifier is not exercised there: only the
+live tests (on a host with capabilities, or in the VM below) show that the programs are accepted by a kernel. A live
+script that lacks the privilege to try exits 77, which is not a pass.
+
 ## Live tests in a VM
 
 `ebpf_vm.nix` boots a NixOS VM, runs both live smoke scripts as root and records with every optional

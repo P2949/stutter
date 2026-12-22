@@ -54,7 +54,8 @@ popd > /dev/null
 
 if [ $STATUS -eq 77 ]; then
     echo "SKIP: live eBPF smoke requires root/capabilities"
-    exit 0
+    # A skip is not a pass.
+    exit 77
 elif [ $STATUS -eq 124 ]; then
     echo "timeout expected (status 124); continuing to validation..."
 elif [ $STATUS -ne 0 ]; then
