@@ -8,9 +8,22 @@ fn test_program(dir: &std::path::Path) -> String {
     script(dir, "test-program.sh", "exit 0")
 }
 
+/// Writes an executable script through a child, so this process never holds a write descriptor to it: a parallel test's
+/// `fork` would inherit one and make the first `exec` fail with `ETXTBSY`.
 fn script(dir: &std::path::Path, name: &str, body: &str) -> String {
     let path = dir.join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    let mut writer = std::process::Command::new("sh")
+        .args(["-c", "cat > \"$0\""])
+        .arg(&path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(
+        &mut writer.stdin.take().unwrap(),
+        format!("#!/bin/sh\n{body}\n").as_bytes(),
+    )
+    .unwrap();
+    assert!(writer.wait().unwrap().success());
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
     path.to_str().unwrap().to_owned()
 }
