@@ -177,4 +177,41 @@ mod sample_count_tests {
         assert_eq!(escalator.observe(&readings, 2), None);
         assert!(escalator.observe(&readings, 3).is_some());
     }
+
+    #[test]
+    fn pressure_and_oom_signs_of_one_hypothesis_share_one_streak_across_samples() {
+        let mut escalator = Escalator::new(Thresholds::default());
+        let psi = [reading("psi_system", "memory_some_avg10", 50.0)];
+        let oom = [reading("oom_guard", "oom_kill_delta", 2.0)];
+        assert_eq!(escalator.observe(&psi, 1), None);
+        assert_eq!(escalator.observe(&oom, 2), None);
+        let trigger = escalator.observe(&psi, 3).expect("three samples in a row");
+        assert_eq!(trigger.hypothesis, Hypothesis::MemoryPressure);
+        assert_eq!(trigger.diagnostic_sensor, None);
+    }
+
+    #[test]
+    fn a_calm_or_missing_sample_resets_the_streak_and_the_cooldown_holds_a_repeat_back() {
+        let mut escalator = Escalator::new(Thresholds::default());
+        let busy = [reading("psi_system", "cpu_some_avg10", 80.0)];
+        let calm = [reading("psi_system", "cpu_some_avg10", 1.0)];
+        for step in 1..=2 {
+            assert_eq!(escalator.observe(&busy, step), None);
+        }
+        assert_eq!(escalator.observe(&calm, 3), None, "calm resets");
+        assert_eq!(escalator.observe(&busy, 4), None);
+        assert_eq!(escalator.observe(&busy, 5), None);
+        assert_eq!(escalator.observe(&[], 6), None, "no reading is no breach");
+        for step in 7..=8 {
+            assert_eq!(escalator.observe(&busy, step), None);
+        }
+        let first = escalator.observe(&busy, 9).expect("three in a row");
+        assert_eq!(first.diagnostic_sensor, Some("pmu_threads"));
+        // Held back by the cooldown however long the pressure lasts, then allowed again once it has passed.
+        for step in 10..=20 {
+            assert_eq!(escalator.observe(&busy, step), None, "step {step}");
+        }
+        let later = 9 + Thresholds::default().cooldown_ns;
+        assert!(escalator.observe(&busy, later).is_some());
+    }
 }
