@@ -1,3 +1,5 @@
+#[path = "smoke_lib_tests.rs"]
+mod smoke_lib_tests;
 use clap::CommandFactory;
 
 use super::{Cli, SMOKE_COMMANDS, VALIDATION_COMMANDS};
