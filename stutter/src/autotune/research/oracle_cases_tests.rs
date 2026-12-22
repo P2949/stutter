@@ -358,3 +358,33 @@ fn external_work_is_a_typed_record_not_a_substring_and_a_load_case_must_carry_on
     assert!(external_work_qualified("D2", ""));
     assert!(external_work_qualified("D5", ""));
 }
+
+#[test]
+fn a_grade_carries_the_recorded_basis_gate_target_action_and_external_work_not_a_summary() {
+    let truth = TruthRow {
+        case_id: "c".into(),
+        injected: Some("runnable_delay".into()),
+    };
+    let mut recorded = row("c", 2, &["runnable_delay"], true, true);
+    recorded.basis = vec!["anchor:wakeup>5ms".into(), "evidence:runnable-share".into()];
+    recorded.gate = "plans=3 offers=1 loss=0".into();
+    recorded.target = "pid=42 start=9000".into();
+    recorded.actions = "applied affinity, restored".into();
+    recorded.external_work = "owned compile, pgid 77".into();
+    let graded = grade(&truth, &recorded, "set-7");
+    assert_eq!(graded.holdout_id, "set-7");
+    assert_eq!(graded.hypothesis_basis, recorded.basis);
+    assert_eq!(graded.gate_account, "plans=3 offers=1 loss=0");
+    assert_eq!(graded.target_identity, "pid=42 start=9000");
+    assert_eq!(graded.action_account, "applied affinity, restored");
+    assert_eq!(graded.external_work_guardrail, "owned compile, pgid 77");
+    // Nothing recorded stays empty: it is not filled with an invented witness.
+    let bare = grade(
+        &truth,
+        &row("c", 2, &["runnable_delay"], false, true),
+        "set-7",
+    );
+    assert!(bare.hypothesis_basis.is_empty() && bare.gate_account.is_empty());
+    assert!(bare.target_identity.is_empty() && bare.action_account.is_empty());
+    assert!(bare.external_work_guardrail.is_empty());
+}
