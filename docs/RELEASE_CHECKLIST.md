@@ -54,7 +54,7 @@ These flags should only be passed when the packaging evidence exists.
 ## Release contract (v0.1.0 and later)
 
 `cargo run -p xtask -- release-package --binary BIN --bpf-object OBJ --out DIR` builds,
-from a clean committed tree, the artifacts named below; `release-verify DIR [--expect-commit SHA]`
+from a clean committed tree, the artifacts named below; `release-verify DIR [--expect-commit SHA] [--expect-sums-sha256 HEX]`
 recomputes and checks them independently. `cargo run -p xtask -- release-check [--out DIR]
 [--expected-tag vX.Y.Z]` is the local release gate: it builds `stutter --release`, locates the
 required eBPF object, runs both commands and checks the tag against the crate version. It runs
@@ -74,6 +74,10 @@ exact-RC path below. There is no hosted release workflow.
 **eBPF object:** the supported package ships `lib/stutter/stutter.bpf.o` and the binary
 embeds an identical object (`STUTTER_BPF_OBJECT` is only a runtime override). A missing,
 empty or non-ELF object is a release failure, never a warning.
+
+Both commands take `--expect-sums-sha256`, the SHA-256 of `SHA256SUMS` recorded outside the release
+directory. It is checked before anything is unpacked. Without it the checks prove only that the
+directory agrees with itself.
 
 `release-verify` checks digests and `SHA256SUMS` coverage, unpacks both archives, matches
 the packaged layout and file digests, requires the `Cargo.lock` digest to equal the source
@@ -124,7 +128,7 @@ remain the reference for what each step runs.
 
 ## Installed-package smoke
 
-`cargo run -p xtask -- release-install-smoke --package DIR --recording RECORDING [--expect-commit SHA]`
+`cargo run -p xtask -- release-install-smoke --package DIR --recording RECORDING [--expect-commit SHA] [--expect-sums-sha256 HEX]`
 unpacks the packaged tarball and exercises the installed binary on the exact-RC observation
 recording. The expected version, git revision, Supported capability list and eBPF digest come from
 the package's own `release-manifest.json`, not from a validation-campaign manifest. Nothing is

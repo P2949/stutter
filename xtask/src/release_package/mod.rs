@@ -56,6 +56,10 @@ pub struct VerifyArgs {
     /// The commit the release must be for, known from outside the release directory.
     #[arg(long)]
     pub expect_commit: Option<String>,
+    /// SHA-256 of the release's `SHA256SUMS`, obtained from outside the release directory. It pins
+    /// every artifact; without it a consistently rewritten directory is indistinguishable.
+    #[arg(long)]
+    pub expect_sums_sha256: Option<String>,
     /// Also require every live suite needed by Supported capabilities to have a verified PASS
     /// bundle for exactly this release's commit, supplied with `--acceptance-bundle`. The
     /// committed docs/evidence/index.json is historical and never satisfies this gate.
@@ -65,6 +69,18 @@ pub struct VerifyArgs {
     /// the release commit.
     #[arg(long = "acceptance-bundle", value_name = "BUNDLE")]
     pub acceptance_bundle: Vec<PathBuf>,
+}
+
+/// Refuse a release whose `SHA256SUMS` is not the one the caller was told to expect.
+fn check_expected_sums(dir: &Path, expected: Option<&str>) -> anyhow::Result<()> {
+    if let Some(expected) = expected {
+        let actual = file_sha256(&dir.join(SUMS_NAME))?;
+        ensure!(
+            actual == expected,
+            "{SUMS_NAME} has digest {actual}, not the expected {expected}; nothing was unpacked"
+        );
+    }
+    Ok(())
 }
 
 pub(crate) fn run(root: &Path, program: &str, args: &[&str]) -> anyhow::Result<String> {

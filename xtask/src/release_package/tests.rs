@@ -85,6 +85,7 @@ fn package(root: &Path, binary: &Path, object: &Path, out: &Path) -> anyhow::Res
 
 fn verify(dir: &Path, require_acceptance: bool) -> anyhow::Result<()> {
     verify_release(&VerifyArgs {
+        expect_sums_sha256: None,
         expect_commit: None,
         dir: dir.to_owned(),
         require_acceptance,

@@ -12,10 +12,13 @@ use std::{
 use anyhow::bail;
 use serde_json::Value;
 
-use super::{MANIFEST_NAME, SUMS_NAME, verify::member_files};
-use crate::validation_campaign::{
-    repository::{file_sha256, reports_revision},
-    shell::{Shell, SystemShell},
+use super::{MANIFEST_NAME, SUMS_NAME, check_expected_sums, verify::member_files};
+use crate::{
+    evidence_bundle::is_hex,
+    validation_campaign::{
+        repository::{file_sha256, reports_revision},
+        shell::{Shell, SystemShell},
+    },
 };
 
 #[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
@@ -32,6 +35,10 @@ pub struct InstallSmokeArgs {
     /// Also require the package to be for exactly this commit.
     #[arg(long)]
     pub expect_commit: Option<String>,
+    /// SHA-256 of the release's `SHA256SUMS`, obtained from outside the release directory. It pins
+    /// every artifact; without it a consistently rewritten directory is indistinguishable.
+    #[arg(long)]
+    pub expect_sums_sha256: Option<String>,
 }
 
 /// What the package itself says it is, read back from the installed binary.
@@ -102,6 +109,9 @@ pub fn smoke(
         .filter_map(|c| c.as_str().map(str::to_owned))
         .collect();
     let packaged = packaged_digests(&manifest)?;
+    if !is_hex(revision, 40) {
+        return Err("manifest git_revision is not a full commit id".to_owned());
+    }
     if let Some(expected) = expect_commit
         && revision != expected
     {
@@ -267,6 +277,7 @@ pub fn run(args: &InstallSmokeArgs) -> anyhow::Result<()> {
             scratch.as_path()
         }
     };
+    check_expected_sums(&args.package, args.expect_sums_sha256.as_deref())?;
     let result = smoke(
         &SystemShell,
         &args.package,
@@ -495,6 +506,31 @@ mod tests {
             let error = smoke_of(&spec).unwrap_err();
             assert!(error.contains(expected), "{error}");
         }
+    }
+
+    #[test]
+    fn an_externally_expected_sums_digest_is_checked_and_a_short_revision_refused() {
+        let package = package(&spec());
+        let sums = file_sha256(&package.dir.join(SUMS_NAME)).unwrap();
+        check_expected_sums(&package.dir.0, Some(&sums)).unwrap();
+        check_expected_sums(&package.dir.0, None).unwrap();
+        let other = "0".repeat(64);
+        let error = check_expected_sums(&package.dir.0, Some(&other)).unwrap_err();
+        assert!(error.to_string().contains("nothing was unpacked"));
+
+        let manifest = package.dir.join(MANIFEST_NAME);
+        let text = fs::read_to_string(&manifest).unwrap();
+        fs::write(&manifest, text.replace(REVISION, &REVISION[..7])).unwrap();
+        let install = Dir::new("install-short");
+        let error = smoke(
+            &SystemShell,
+            &package.dir.0,
+            &package.recording.0,
+            &install.join("x"),
+            None,
+        )
+        .unwrap_err();
+        assert!(error.contains("full commit id"), "{error}");
     }
 
     #[test]

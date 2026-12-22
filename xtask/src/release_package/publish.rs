@@ -71,6 +71,7 @@ pub fn publish_with(
     verify(&VerifyArgs {
         dir: dir.to_path_buf(),
         expect_commit: None,
+        expect_sums_sha256: None,
         require_acceptance: true,
         acceptance_bundle: args.acceptance_bundle.clone(),
     })

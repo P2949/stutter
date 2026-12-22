@@ -8,8 +8,8 @@ use stutter::api::capabilities::{Capability, CapabilityTier, capability_registry
 
 use super::{
     MANIFEST_NAME, RELEASE_SCHEMA_VERSION, SBOM_NAME, SUMS_NAME, SUPPORT_NAME, VerifyArgs,
-    acceptance::check_acceptance, file_sha256, layout_entries, parse_binary_version, run,
-    sbom::cyclonedx_from_lock,
+    acceptance::check_acceptance, check_expected_sums, file_sha256, layout_entries,
+    parse_binary_version, run, sbom::cyclonedx_from_lock,
 };
 use crate::evidence_bundle::{is_hex, sha256::sha256_hex};
 
@@ -102,6 +102,7 @@ fn unpack(archive: &Path, into: &Path, prefix: &str) -> anyhow::Result<BTreeSet<
 
 pub fn verify_release(args: &VerifyArgs) -> anyhow::Result<()> {
     let dir = fs::canonicalize(&args.dir)?;
+    check_expected_sums(&dir, args.expect_sums_sha256.as_deref())?;
     let manifest: Value = serde_json::from_slice(&fs::read(dir.join(MANIFEST_NAME))?)?;
     ensure!(
         manifest["schema_version"] == RELEASE_SCHEMA_VERSION,
