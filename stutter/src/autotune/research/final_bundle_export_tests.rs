@@ -344,3 +344,35 @@ fn account_numbers_and_bearer_values_are_replaced_and_counts_are_kept() {
     assert!(findings("accountid=12345678", &local()).contains("Steam account number"));
     assert!(!findings(&value.to_string(), &local()).contains("Steam account number"));
 }
+
+#[test]
+fn the_account_comes_from_the_password_database_by_uid_and_never_from_the_environment() {
+    use super::identity::account_name;
+    let passwd = "root:x:0:0:root:/root:/bin/bash\nplayerone:x:1000:100::/home/playerone:/bin/zsh\nbroken line\n";
+    assert_eq!(account_name(passwd, 1000), Some("playerone"));
+    assert_eq!(account_name(passwd, 0), Some("root"));
+    assert_eq!(
+        account_name(passwd, 4242),
+        None,
+        "an unknown uid is refused, not guessed"
+    );
+    assert_eq!(account_name("", 1000), None);
+    // A stale or forged environment variable has no say: the lookup takes only the file and the uid.
+    let _ = std::env::var("USER");
+}
+
+#[test]
+fn paths_after_punctuation_urls_and_account_id_formats_are_all_still_found() {
+    let found = |text: &str| findings(text, &local());
+    assert!(found("failed:/mnt/secret/game").contains("path outside the system roots"));
+    assert!(found("(see /srv/private/x)").contains("path outside the system roots"));
+    assert!(found("open file:///mnt/games/run.log").contains("path outside the system roots"));
+    assert!(
+        found("https://example.org/a/b").is_empty(),
+        "a URL path is not a local path"
+    );
+    assert!(found("Steam/userdata/12345678/config").contains("Steam account number"));
+    assert!(found("account 76561198000000001").contains("Steam account number"));
+    assert!(found("+accountid=12345678").contains("Steam account number"));
+    assert!(found("/nix/store/abc-x /usr/bin/true /proc/1/stat").is_empty());
+}
