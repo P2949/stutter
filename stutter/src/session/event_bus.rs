@@ -307,6 +307,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_restarted_monitor_starts_its_loss_counts_from_zero() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let mut bus = MonitorEventBus::new(Some(tx));
+        for ms in 1..=3 {
+            bus.emit(interval_event(ms)).await;
+        }
+        assert_eq!(stamped(rx.recv().await), (1, 0, 0));
+        bus.flush().await;
+        assert!(
+            !bus.dropped_counts().is_empty(),
+            "the first monitor lost an interval"
+        );
+
+        // The monitor restarts: a new bus for the same consumer, with a fresh queue.
+        let (tx, mut rx) = mpsc::channel(1);
+        let mut restarted = MonitorEventBus::new(Some(tx));
+        assert!(restarted.dropped_counts().is_empty());
+        restarted.emit(interval_event(10)).await;
+        assert_eq!(
+            stamped(rx.recv().await),
+            (10, 0, 0),
+            "nothing carried over from the old bus"
+        );
+    }
+
+    #[tokio::test]
     async fn one_subscribers_loss_is_not_anothers() {
         let (slow_tx, mut slow_rx) = mpsc::channel(1);
         let (fast_tx, mut fast_rx) = mpsc::channel(8);
