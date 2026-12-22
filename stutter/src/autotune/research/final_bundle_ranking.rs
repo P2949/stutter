@@ -190,4 +190,28 @@ mod tests {
             arm("b", 0.0, -0.2, 0.2, "equivalent")] });
         assert!(ranking(&one).1);
     }
+
+    #[test]
+    fn one_overlap_anywhere_in_the_order_or_a_missing_interval_leaves_no_proven_winner() {
+        let arm = |source: &str, mean: f64, low: serde_json::Value, high: serde_json::Value| {
+            json!({ "source": source, "mean_effect_percent": mean, "ci_low_percent": low,
+                "ci_high_percent": high, "numeric_verdict": "improved" })
+        };
+        let clear = json!({ "arms": [arm("a", 9.0, json!(8.0), json!(10.0)),
+            arm("b", 5.0, json!(4.0), json!(6.0)), arm("c", 1.0, json!(0.0), json!(2.0))] });
+        assert!(ranking(&clear).1);
+        // Only the lower pair overlaps.
+        let mut lower = clear.clone();
+        lower["arms"][2]["ci_high_percent"] = json!(4.5);
+        assert!(!ranking(&lower).1);
+        // An arm with no interval cannot be shown separated from its neighbour.
+        let mut missing = clear.clone();
+        missing["arms"][1]["ci_low_percent"] = serde_json::Value::Null;
+        assert!(!ranking(&missing).1);
+        // A lone arm is not ranked against anything and says nothing.
+        let lone = json!({ "report": { "arms": [arm("a", 9.0, json!(8.0), json!(10.0))] } });
+        let mut text = String::new();
+        describe(&mut text, "cpu confirm", &lone, true);
+        assert!(text.is_empty(), "{text}");
+    }
 }
