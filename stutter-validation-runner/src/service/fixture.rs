@@ -120,9 +120,19 @@ pub(super) fn attach(
     let destination = leaf(auth)?;
     for proof in owned {
         proof.revalidate(auth)?;
-        crate::delegation::attach(&destination, proof.pid)
-            .map_err(|error| failure(error.to_string()))?;
+        attach_and_read_back(&destination, proof.pid)?;
         proof.revalidate(auth)?;
+    }
+    Ok(())
+}
+
+/// A write the kernel accepted is not membership: the group has to list the task afterwards.
+fn attach_and_read_back(leaf: &Path, pid: u32) -> Result<(), Denial> {
+    crate::delegation::attach(leaf, pid).map_err(|error| failure(error.to_string()))?;
+    let members = fs::read_to_string(leaf.join("cgroup.procs"))
+        .map_err(|error| failure(error.to_string()))?;
+    if !members.lines().any(|line| line.trim().parse() == Ok(pid)) {
+        return Err(failure("fixture task is not in the destination cgroup"));
     }
     Ok(())
 }
@@ -217,6 +227,19 @@ mod tests {
             proof(ticks, exe)
                 .revalidate_in(proc_root, uid.wrapping_add(1))
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn an_attach_that_the_group_does_not_list_afterwards_is_an_error() {
+        let kept = crate::tests::Scratch::new("attach-kept");
+        assert!(super::attach_and_read_back(kept.path(), 4242).is_ok());
+        let swallowed = crate::tests::Scratch::new("attach-swallowed");
+        std::os::unix::fs::symlink("/dev/null", swallowed.path().join("cgroup.procs")).unwrap();
+        let error = super::attach_and_read_back(swallowed.path(), 4242).unwrap_err();
+        assert!(
+            error.1.contains("not in the destination cgroup"),
+            "{error:?}"
         );
     }
 }
