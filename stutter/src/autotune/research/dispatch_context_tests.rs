@@ -498,8 +498,10 @@ fn a_torn_dispatch_context_authorizes_nothing_burns_nothing_and_is_not_rearmed()
     mark_launch_requested(&file).unwrap();
     let path = dir.path().join(CONTEXT_NAME);
     let whole = std::fs::read(&path).unwrap();
-    std::fs::write(&path, &whole[..whole.len() / 2]).unwrap();
-    assert!(read_context(&file, intent.uid).is_err());
+    for cut in [0, 1, whole.len() - 1, whole.len() / 2] {
+        std::fs::write(&path, &whole[..cut]).unwrap();
+        assert!(read_context(&file, intent.uid).is_err(), "{cut} bytes read");
+    }
     assert!(
         authorize_dispatch(
             &file,

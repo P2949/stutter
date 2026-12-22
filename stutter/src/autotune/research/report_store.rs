@@ -503,6 +503,36 @@ mod budget_tests {
         assert!(!tmp.path().join(format!(".{name}.tmp")).exists());
     }
 
+    /// The write-once path every launch record takes, failed at each of its durable steps.
+    #[test]
+    fn a_write_once_record_failed_at_any_step_is_absent_or_whole() {
+        for failure in [
+            FailurePoint::PartialWrite,
+            FailurePoint::FileSync,
+            FailurePoint::Rename,
+            FailurePoint::DirectorySync,
+        ] {
+            let renamed = matches!(failure, FailurePoint::DirectorySync);
+            let (_tmp, dir) = private_dir();
+            let uid = crate::syscall::geteuid();
+            let name = "sent.json";
+            let ops = FailingPublishOps(failure);
+            assert!(publish_with(&dir, name, b"complete", MAX_FILE, false, &ops).is_err());
+            if renamed {
+                assert_eq!(read_private(&dir, name, uid).unwrap(), b"complete");
+                assert!(write_new(&dir, name, b"other").is_err());
+            } else {
+                let absent = read_private(&dir, name, uid).unwrap_err();
+                assert_eq!(
+                    absent.downcast_ref::<std::io::Error>().map(|e| e.kind()),
+                    Some(std::io::ErrorKind::NotFound)
+                );
+                write_new(&dir, name, b"complete").unwrap();
+            }
+            assert_eq!(read_private(&dir, name, uid).unwrap(), b"complete");
+        }
+    }
+
     #[test]
     fn a_record_is_published_atomically_and_never_replaced() {
         let (tmp, dir) = private_dir();
