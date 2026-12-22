@@ -218,3 +218,73 @@ fn an_object_the_binary_does_not_embed_is_refused_even_when_it_is_a_valid_elf() 
     assert!(!binary_embeds(&binary, &other).unwrap());
     assert!(!binary_embeds(&binary, &[]).unwrap());
 }
+
+/// Every digest in a hand-built package agrees, but its binary does not carry its eBPF object.
+#[test]
+fn a_self_consistent_package_whose_binary_lacks_its_object_is_refused_by_verification() {
+    let (repo, binary, object) = repo("rebuilt");
+    let base =
+        std::env::temp_dir().join(format!("stutter-release-handbuilt-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (out, tree) = (base.join("out"), base.join("tree"));
+    fs::create_dir_all(&tree).unwrap();
+    package(&repo.0, &binary, &object, &out).unwrap();
+    verify(&out, false).unwrap();
+
+    let name = "stutter-0.1.0-linux-x86_64";
+    let tarball = format!("{name}.tar.gz");
+    let tar = |args: &[&str]| {
+        let status = std::process::Command::new("tar")
+            .args(args)
+            .current_dir(&tree)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    };
+    let packed = out.join(&tarball).to_string_lossy().into_owned();
+    tar(&["-xzf", &packed]);
+    let mut other = b"\x7fELF".to_vec();
+    other.extend(vec![1_u8; 128]);
+    let member = "lib/stutter/stutter.bpf.o";
+    fs::write(tree.join(name).join(member), &other).unwrap();
+    tar(&["-czf", &packed, name]);
+
+    let manifest_path = out.join(MANIFEST_NAME);
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["bpf_object"]["sha256"] = json!(sha256_hex(&other));
+    let rewrite = |list: &mut Value, key: &str, wanted: &str, digest: String| {
+        let entry = list
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|entry| entry[key] == wanted)
+            .unwrap();
+        entry["sha256"] = json!(digest);
+    };
+    let tar_digest = file_sha256(&out.join(&tarball)).unwrap();
+    rewrite(
+        &mut manifest["packaged_files"],
+        "path",
+        member,
+        sha256_hex(&other),
+    );
+    rewrite(&mut manifest["artifacts"], "name", &tarball, tar_digest);
+    fs::write(
+        &manifest_path,
+        serde_json::to_vec_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+    let sums: String = fs::read_to_string(out.join(SUMS_NAME))
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let file = line.split_once("  ").unwrap().1;
+            format!("{}  {file}\n", file_sha256(&out.join(file)).unwrap())
+        })
+        .collect();
+    fs::write(out.join(SUMS_NAME), sums).unwrap();
+
+    let error = format!("{:#}", verify(&out, false).unwrap_err());
+    assert!(error.contains("does not embed"), "{error}");
+    let _ = fs::remove_dir_all(&base);
+}
