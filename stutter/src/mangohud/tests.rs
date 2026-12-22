@@ -475,3 +475,28 @@ fn bench_mangohud_10k_rows() {
     assert_eq!(events.len(), 10_000);
     println!("Parsed 10k MangoHud rows in {:?}", duration);
 }
+
+#[test]
+fn the_whole_file_route_refuses_a_symlink_and_skips_an_oversize_line_without_losing_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("mangohud.csv");
+    let huge = "9".repeat(guarded::MAX_LINE_BYTES * 3);
+    let text = MANGOHUD_WITH_METADATA.to_owned()
+        + &huge
+        + "\n49.9,20.5,3,0,0,44,0,950,0,0,0,10,2,0,800,80000000\n";
+    fs::write(&real, text).unwrap();
+    let events = read_frame_events(&real, 0, None, None, None).unwrap();
+    assert_eq!(
+        events.len(),
+        3,
+        "the two rows, the oversize line dropped, then the next row"
+    );
+    assert_eq!(events[2].frametime_ms, 20.5);
+
+    let link = dir.path().join("link.csv");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    assert!(
+        read_frame_events(&link, 0, None, None, None).is_err(),
+        "a symlinked log is not read"
+    );
+}
