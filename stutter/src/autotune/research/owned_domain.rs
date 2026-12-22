@@ -394,3 +394,62 @@ mod hidden_process_tests {
         assert_eq!(view.unattributed, 1);
     }
 }
+
+#[cfg(test)]
+mod unreadable_candidate_tests {
+    use std::path::Path;
+
+    use super::*;
+
+    fn stat_line(state: &str, ticks: u64) -> String {
+        format!("1 (x) {state}{} {ticks}\n", " 0".repeat(18))
+    }
+
+    /// A process of this user whose environment cannot be read is unknown inside the attempt window
+    /// and ignored outside it; one that cannot even be inspected blocks only if it names the study.
+    #[test]
+    fn unreadable_candidates_are_counted_only_where_ownership_could_matter() {
+        let proc = tempfile::tempdir().unwrap();
+        std::fs::write(proc.path().join("stat"), "btime 1000\n").unwrap();
+        let uid = crate::syscall::geteuid();
+        let study = Path::new("/studies/prefix-a");
+        let make = |pid: &str, stat: Option<String>, environ: Option<&[u8]>, unreadable: bool| {
+            let dir = proc.path().join(pid);
+            std::fs::create_dir(&dir).unwrap();
+            if let Some(stat) = stat {
+                std::fs::write(dir.join("stat"), stat).unwrap();
+            }
+            if unreadable {
+                // Opens, but reading it is an error.
+                std::fs::create_dir(dir.join("environ")).unwrap();
+            } else if let Some(environ) = environ {
+                std::fs::write(dir.join("environ"), environ).unwrap();
+            }
+        };
+        // Started at boot + 600 s; the window opens at 1500.
+        let inside = stat_line("S", 100 * 600);
+        let before = stat_line("S", 100);
+        let carried = b"A=1\0STEAM_COMPAT_DATA_PATH=/studies/prefix-a\0".as_slice();
+        let other = b"STEAM_COMPAT_DATA_PATH=/studies/prefix-b\0".as_slice();
+        // Window 1500: start 1600 is inside, start 1001 is long before it.
+        make("200", Some(inside.clone()), None, true); // unreadable, inside: unknown
+        make("201", Some(before.clone()), None, true); // unreadable, before: ignored
+        make("202", Some(inside.clone()), Some(carried), false); // carried, inside: owned
+        make("203", Some(before.clone()), Some(carried), false); // carried, before: unattributed
+        make("204", Some(inside.clone()), Some(other), false); // another study: ignored
+        make("205", Some(stat_line("Z", 100 * 600)), Some(carried), false); // zombie: ignored
+        make("206", None, Some(carried), false); // cannot be inspected, names the study
+        make("207", None, Some(other), false); // cannot be inspected, does not
+        let view = observe_domain(proc.path(), uid, study, 0, 1_500).unwrap();
+        assert_eq!(
+            view.owned
+                .iter()
+                .map(|p| p.pid.as_u32())
+                .collect::<Vec<_>>(),
+            [202]
+        );
+        // 200 (unknown), 203 (predates), 206 (uninspectable but names the study).
+        assert_eq!(view.unattributed, 3);
+        assert!(!view.is_clear());
+    }
+}
