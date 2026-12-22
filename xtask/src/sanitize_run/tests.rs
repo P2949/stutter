@@ -274,3 +274,41 @@ fn an_output_naming_the_input_by_any_path_is_refused_and_the_input_survives() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+/// The home and working directories, and whatever contains them, are never an output. Only the refusal is asked here:
+/// a test of a destructive guard must not depend on the guard to protect the real directories.
+#[test]
+fn the_home_and_working_directories_are_never_an_output() {
+    let root = scratch("roots");
+    let input = fs::canonicalize(&root).unwrap();
+    let cwd = fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+    let home = fs::canonicalize(std::env::var_os("HOME").expect("HOME is set")).unwrap();
+    for protected in [&cwd, &home] {
+        for output in protected.ancestors() {
+            let error = refuse_unsafe_output(&input, output)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("must not be or contain"), "{error}");
+        }
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn private_data_the_redaction_misses_fails_the_scan_and_publishes_nothing() {
+    let root = scratch("scan");
+    let (input, output) = (root.join("in"), root.join("out"));
+    fs::create_dir_all(&input).unwrap();
+    // Values are redacted; a key is kept as it is, so only the scan can catch this.
+    fs::write(input.join("session.json"), r#"{"bob@corp.example":1}"#).unwrap();
+    let error = sanitize_directory(&input, &output, false, &sanitizer())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("obvious private data"), "{error}");
+    let left: Vec<_> = fs::read_dir(&root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["in"]);
+    let _ = fs::remove_dir_all(&root);
+}

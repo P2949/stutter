@@ -35,10 +35,10 @@ pub struct InstallSmokeArgs {
     /// Also require the package to be for exactly this commit.
     #[arg(long)]
     pub expect_commit: Option<String>,
-    /// SHA-256 of the release's `SHA256SUMS`, obtained from outside the release directory. It pins
-    /// every artifact; without it a consistently rewritten directory is indistinguishable.
+    /// SHA-256 of the release's `SHA256SUMS`, obtained from outside the release directory. Required:
+    /// this command runs the packaged binary, and only an outside digest says which binary that is.
     #[arg(long)]
-    pub expect_sums_sha256: Option<String>,
+    pub expect_sums_sha256: String,
 }
 
 /// What the package itself says it is, read back from the installed binary.
@@ -277,7 +277,7 @@ pub fn run(args: &InstallSmokeArgs) -> anyhow::Result<()> {
             scratch.as_path()
         }
     };
-    check_expected_sums(&args.package, args.expect_sums_sha256.as_deref())?;
+    check_expected_sums(&args.package, Some(&args.expect_sums_sha256))?;
     let result = smoke(
         &SystemShell,
         &args.package,
@@ -531,6 +531,24 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.contains("full commit id"), "{error}");
+    }
+
+    #[test]
+    fn the_command_does_not_run_a_package_nothing_outside_it_vouches_for() {
+        #[derive(clap::Parser)]
+        struct Cli {
+            #[command(flatten)]
+            args: InstallSmokeArgs,
+        }
+        let parse = |extra: &[&str]| {
+            let words = ["x", "--package", "p", "--recording", "r"];
+            <Cli as clap::Parser>::try_parse_from(words.iter().chain(extra))
+        };
+        assert!(parse(&[]).is_err());
+        assert!(parse(&["--expect-commit", REVISION]).is_err());
+        let digest = "a".repeat(64);
+        let parsed = parse(&["--expect-sums-sha256", &digest]).unwrap();
+        assert_eq!(parsed.args.expect_sums_sha256, digest);
     }
 
     #[test]
