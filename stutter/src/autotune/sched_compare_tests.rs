@@ -113,3 +113,12 @@ fn a_mismatched_unpaired_duplicate_or_thin_comparison_is_refused() {
         Err(CompareRefused::BadValue)
     );
 }
+
+#[test]
+fn a_certain_but_negligible_change_is_not_a_verdict() {
+    for candidate in [9.999_999, 10.000_001, 9.95, 10.05] {
+        let result =
+            compare_schedulers(&set(&[10.0; 4], &[candidate; 4]), "default", "lavd", 0.95).unwrap();
+        assert_eq!(result.verdict, Verdict::Inconclusive, "{candidate}");
+    }
+}

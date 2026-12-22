@@ -23,6 +23,12 @@ pub(crate) fn render_run_diff_summary(diff: &RunDiffSummary, top: usize) -> Stri
     );
     pushln(&mut output, "");
 
+    pushln(
+        &mut output,
+        "a task's p99 is its worst thread's p99, not a pooled percentile",
+    );
+    pushln(&mut output, "");
+
     pushln(&mut output, "summary highlights");
     pushln(&mut output, "------------------");
     if let Some(worst) = &diff.worst_max_regression {

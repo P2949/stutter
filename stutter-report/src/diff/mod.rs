@@ -47,7 +47,7 @@ impl ReportDiff {
 pub struct ReportDiffTask<I> {
     pub identity: I,
     pub samples: u64,
-    pub p95_ns: u64,
+    pub p95_ns: Option<u64>,
     pub p99_ns: u64,
     pub max_ns: u64,
     pub over_1ms: u64,
@@ -61,9 +61,10 @@ pub struct ReportTaskDelta<I> {
     pub identity: I,
     pub baseline_samples: u64,
     pub current_samples: u64,
-    pub baseline_p95_ns: u64,
-    pub current_p95_ns: u64,
-    pub delta_p95_ns: i64,
+    pub baseline_p95_ns: Option<u64>,
+    pub current_p95_ns: Option<u64>,
+    /// `None` when either side has no p95: an unmeasured percentile is not a zero one.
+    pub delta_p95_ns: Option<i64>,
     pub baseline_p99_ns: u64,
     pub current_p99_ns: u64,
     pub delta_p99_ns: i64,
@@ -202,7 +203,7 @@ where
 
     let worst_p95_regression = regressions
         .iter()
-        .filter(|delta| delta.delta_p95_ns > 0)
+        .filter(|delta| delta.delta_p95_ns.is_some_and(|change| change > 0))
         .max_by_key(|delta| delta.delta_p95_ns)
         .cloned();
     let worst_p99_regression = regressions
@@ -285,7 +286,10 @@ fn task_delta<I>(
         current_samples: current.samples,
         baseline_p95_ns: baseline.p95_ns,
         current_p95_ns: current.p95_ns,
-        delta_p95_ns: current.p95_ns as i64 - baseline.p95_ns as i64,
+        delta_p95_ns: current
+            .p95_ns
+            .zip(baseline.p95_ns)
+            .map(|(current, baseline)| current as i64 - baseline as i64),
         baseline_p99_ns: baseline.p99_ns,
         current_p99_ns: current.p99_ns,
         delta_p99_ns: current.p99_ns as i64 - baseline.p99_ns as i64,
@@ -332,7 +336,12 @@ fn material_moves<I>(delta: &ReportTaskDelta<I>) -> [Ordering; 4] {
     [
         latency(delta.delta_max_ns, delta.baseline_max_ns),
         latency(delta.delta_p99_ns, delta.baseline_p99_ns),
-        latency(delta.delta_p95_ns, delta.baseline_p95_ns),
+        delta
+            .delta_p95_ns
+            .zip(delta.baseline_p95_ns)
+            .map_or(Ordering::Equal, |(change, baseline)| {
+                latency(change, baseline)
+            }),
         tail,
     ]
 }
@@ -347,14 +356,14 @@ where
     (
         left.delta_max_ns.max(0),
         left.delta_p99_ns.max(0),
-        left.delta_p95_ns.max(0),
+        left.delta_p95_ns.unwrap_or(0).max(0),
         left.delta_over_1ms.max(0),
         &left.identity,
     )
         .cmp(&(
             right.delta_max_ns.max(0),
             right.delta_p99_ns.max(0),
-            right.delta_p95_ns.max(0),
+            right.delta_p95_ns.unwrap_or(0).max(0),
             right.delta_over_1ms.max(0),
             &right.identity,
         ))
@@ -370,14 +379,14 @@ where
     (
         left.delta_max_ns.min(0),
         left.delta_p99_ns.min(0),
-        left.delta_p95_ns.min(0),
+        left.delta_p95_ns.unwrap_or(0).min(0),
         left.delta_over_1ms.min(0),
         &left.identity,
     )
         .cmp(&(
             right.delta_max_ns.min(0),
             right.delta_p99_ns.min(0),
-            right.delta_p95_ns.min(0),
+            right.delta_p95_ns.unwrap_or(0).min(0),
             right.delta_over_1ms.min(0),
             &right.identity,
         ))
@@ -584,7 +593,7 @@ mod tests {
         ReportDiffTask {
             identity,
             samples: 1,
-            p95_ns,
+            p95_ns: Some(p95_ns),
             p99_ns,
             max_ns,
             over_1ms: p99_ns / 10,

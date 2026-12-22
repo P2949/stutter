@@ -533,5 +533,10 @@ mod tail_tests {
         assert!(!compare("over_5ms", &steady, &[8.0, 8.0, 8.0, 8.0]));
         let noisy = [1.0, 50.0, 90.0, 20.0];
         assert!(!compare("max_latency_ns", &noisy, &[2.0, 55.0, 95.0, 30.0]));
+        // Consistently a hair worse is certain and still noise.
+        for metric in ["over_5ms", "max_latency_ns"] {
+            assert!(!compare(metric, &steady, &[10.000_001; 4]));
+            assert!(compare(metric, &steady, &[10.2; 4]));
+        }
     }
 }

@@ -127,7 +127,7 @@ fn report_task_from_aggregate(task: &AggregatedTaskSummary) -> ReportDiffTask<Ta
     ReportDiffTask {
         identity: task.identity.clone(),
         samples: task.samples,
-        p95_ns: 0,
+        p95_ns: None,
         p99_ns: task.p99_ns,
         max_ns: task.max_ns,
         over_1ms: task.over_1ms,

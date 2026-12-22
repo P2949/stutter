@@ -13,6 +13,8 @@ use super::statistics::{Interval, paired_interval};
 
 /// Fewest paired blocks a comparison needs.
 pub const MIN_BLOCKS: usize = 3;
+/// Smallest mean change, in percent of the baseline, that is a verdict rather than noise.
+pub const MIN_EFFECT_PERCENT: f64 = 1.0;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SchedulerRun {
@@ -137,9 +139,10 @@ pub fn compare_schedulers(
         })
         .collect();
     let interval = paired_interval(&improvements, confidence).ok_or(CompareRefused::BadValue)?;
-    let verdict = if interval.low > 0.0 {
+    // Certain but negligible is not a result: the mean change must also be large enough to matter.
+    let verdict = if interval.low > 0.0 && interval.mean >= MIN_EFFECT_PERCENT {
         Verdict::CandidateBetter
-    } else if interval.high < 0.0 {
+    } else if interval.high < 0.0 && interval.mean <= -MIN_EFFECT_PERCENT {
         Verdict::CandidateWorse
     } else {
         Verdict::Inconclusive

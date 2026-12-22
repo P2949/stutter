@@ -513,13 +513,13 @@ fn valid_candidates_for_profile<'a>(
         .collect()
 }
 
-/// Significantly worse, or worse by more than a twentieth of the baseline median. The largest
-/// single latency is one sample, so only significance counts there.
+/// Significantly worse by more than a hundredth of the baseline median, or worse by more than a
+/// twentieth of it. The largest single latency is one sample, so only significance counts there.
 pub(super) fn materially_worse(metric: &FormalMetricComparison) -> bool {
     let worse_by = metric.tuned_median - metric.baseline_median;
     metric.enough_samples
         && worse_by > 0.0
-        && (metric.statistically_significant
+        && (metric.statistically_significant && worse_by > metric.baseline_median * 0.01
             || metric.metric != "max_latency_ns" && worse_by > metric.baseline_median * 0.05)
 }
 
