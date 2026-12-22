@@ -384,7 +384,7 @@ fn the_runtimes_archivers_make_the_controllers_and_the_workers_accounts_that_the
     let _turn = crate::autotune::research::evidence_archive::TAP_TEST_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let run = |worker_shows_the_action: bool| {
+    let run = |worker_shows_the_action: bool, partial: bool| {
         let (root, runner, study, gate, _parent) = build(&unit().definition_sha256);
         let archive: SharedJournalArchive =
             std::sync::Arc::new(std::sync::Mutex::new(JournalArchive::default()));
@@ -443,7 +443,16 @@ fn the_runtimes_archivers_make_the_controllers_and_the_workers_accounts_that_the
             }));
         });
         FIXED_SESSIONS.set(true);
+        let held =
+            partial.then(|| fail_on_a_partial_journal(&mut runner, &study, &gate, root.path()));
         let outcome = run_acting(&mut runner, &study, &gate);
+        for (file, bytes) in held.into_iter().flatten() {
+            assert!(
+                std::fs::read(&file).ok() == Some(bytes),
+                "gone or changed: {}",
+                file.display()
+            );
+        }
         ON_ACT.with(|hook| *hook.borrow_mut() = None);
         crate::autotune::controller_journal::set_journal_tap(None);
         let path = root.path().join("studies").join(&study.study_sha256[..16]);
@@ -467,7 +476,7 @@ fn the_runtimes_archivers_make_the_controllers_and_the_workers_accounts_that_the
         (outcome, path, root)
     };
     // The archivers wrote both accounts, and the replay (the same function the live outcome uses) joins them.
-    let (outcome, path, _root) = run(true);
+    let (outcome, path, _root) = run(true, false);
     assert_eq!(outcome.stage_evidence, Some(true));
     for file in ["controller-journal.json", "worker-transactions.json"] {
         assert!(path.join(file).is_file(), "{file} was archived");
@@ -481,8 +490,15 @@ fn the_runtimes_archivers_make_the_controllers_and_the_workers_accounts_that_the
         "applying, measuring and the verified end of every treated attempt"
     );
     // A worker audit that never shows the action leaves the study without its corroboration.
-    let (outcome, _path, _root) = run(false);
+    let (outcome, _path, _root) = run(false, false);
     assert_eq!(outcome.stage_evidence, Some(false));
+    // A copy cut short before the restore never stands in for the whole journal.
+    let (outcome, path, _root) = run(true, true);
+    assert_eq!(outcome.stage_evidence, Some(true));
+    let journal: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path.join("controller-journal.json")).unwrap())
+            .unwrap();
+    assert_eq!(journal.as_array().unwrap().len(), 3 * 4);
 }
 
 /// The abstention's planner observation comes from the runtime's own decision stream: with the planner evaluating the

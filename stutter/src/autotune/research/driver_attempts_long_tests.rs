@@ -392,13 +392,22 @@ fn run_acting(
     study: &ChildStudy,
     gate: &Shared,
 ) -> AttemptsOutcome {
+    try_run_acting(runner, study, gate).unwrap()
+}
+
+/// As `run_acting`, returning the first error of a poll.
+fn try_run_acting(
+    runner: &mut DriverStudyAttempts,
+    study: &ChildStudy,
+    gate: &Shared,
+) -> anyhow::Result<AttemptsOutcome> {
     let (sighted, tokens, study_dir) = RIG.with(|rig| rig.borrow().clone().expect("a built study"));
     let mut journal: Vec<serde_json::Value> = Vec::new();
     let mut worker = crate::autotune::research::evidence_producers::WorkerExport::default();
     let mut acted = std::collections::BTreeSet::new();
     for _ in 0..20_000 {
-        if let Some(outcome) = runner.poll(study, 100).unwrap() {
-            return outcome;
+        if let Some(outcome) = runner.poll(study, 100)? {
+            return Ok(outcome);
         }
         let Some(process) = *sighted.lock().unwrap() else {
             continue;
@@ -651,3 +660,38 @@ mod session_identity_tests;
 mod abstention_tests;
 #[path = "driver_attempts_long_retried_tests.rs"]
 mod retried;
+
+/// Plant the start of a controller journal, run the study until its end fails on it, and remove it again. Returns every
+/// record the failed end had already written, which a retry must leave exactly as it is.
+fn fail_on_a_partial_journal(
+    runner: &mut DriverStudyAttempts,
+    study: &ChildStudy,
+    gate: &Shared,
+    root: &std::path::Path,
+) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    assert_eq!(runner.poll(study, 100).unwrap(), None);
+    let dir = root.join("studies").join(&study.study_sha256[..16]);
+    let partial = dir.join(crate::autotune::research::controller_provenance::FILE);
+    std::fs::write(&partial, b"[]").unwrap();
+    std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let error = try_run_acting(runner, study, gate).unwrap_err();
+    assert!(format!("{error:#}").contains("differs"), "{error:#}");
+    assert_eq!(std::fs::read(&partial).unwrap(), b"[]");
+    std::fs::remove_file(&partial).unwrap();
+    let held: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        // A refused write leaves its temporary behind; that is not a record, and a retry clears it.
+        .filter(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            path.is_file() && !name.starts_with('.')
+        })
+        .map(|path| {
+            let bytes = std::fs::read(&path).unwrap();
+            (path, bytes)
+        })
+        .collect();
+    assert!(!held.is_empty(), "records written before the journal");
+    held
+}
