@@ -279,6 +279,25 @@ fn a_declared_capture_settles_only_with_a_bound_running_authenticated_producer()
         Err("ManagedCaptureForeignLayer")
     );
     assert!(foreign.managed_capture.is_none());
+    // So is each other recognised layer on its own, an unknown Vulkan layer included.
+    use crate::autotune::research::instrumentation_layers::InstrumentationLayer as Layer;
+    for layer in [
+        Layer::GameMode,
+        Layer::ReShade,
+        Layer::ObsCapture,
+        Layer::UnknownVulkanLayer,
+    ] {
+        let mut beside = completion();
+        if let Some(runtime) = beside.loaded_runtime.as_mut() {
+            runtime.observe_late_instrumentation([layer]);
+        }
+        assert_eq!(
+            settle(Some(capture.clone()), true, &mut beside),
+            Err("ManagedCaptureForeignLayer"),
+            "{layer:?}"
+        );
+        assert!(beside.managed_capture.is_none(), "{layer:?}");
+    }
     let mut settled = completion();
     assert_eq!(settle(Some(capture), true, &mut settled), Ok(()));
     let record = settled.managed_capture.expect("settled");
