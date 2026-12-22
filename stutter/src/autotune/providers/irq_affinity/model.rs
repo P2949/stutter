@@ -15,6 +15,7 @@ use crate::{
         },
         situation::SituationKind,
     },
+    irq_attribution::IrqOwnerCache,
     irq_inspect::{IrqLine, classify_irq_device, is_numeric_irq},
     process_tree::TaskClass,
 };
@@ -42,8 +43,21 @@ pub struct CpuPlacementMap {
     pub candidate_irq_cpus: BTreeSet<u32>,
 }
 
-#[derive(Default)]
-pub struct IrqAffinityProvider;
+pub struct IrqAffinityProvider {
+    owners: IrqOwnerCache,
+}
+
+impl IrqAffinityProvider {
+    pub fn new(owners: IrqOwnerCache) -> Self {
+        Self { owners }
+    }
+}
+
+impl Default for IrqAffinityProvider {
+    fn default() -> Self {
+        Self::new(IrqOwnerCache::default())
+    }
+}
 
 impl CandidateProvider for IrqAffinityProvider {
     fn family(&self) -> &'static str {
@@ -83,9 +97,9 @@ impl CandidateProvider for IrqAffinityProvider {
                     evidence_model.irq,
                     evidence_model.device.clone(),
                     evidence_model.suggested_mask.clone(),
-                    crate::irq_attribution::attributed_risk(
-                        evidence_model.irq,
+                    crate::irq_attribution::risk_with_attribution(
                         device_class.default_risk(),
+                        &self.owners.owner(evidence_model.irq),
                     ),
                     evidence,
                 ),

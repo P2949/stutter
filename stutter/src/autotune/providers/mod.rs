@@ -160,7 +160,7 @@ impl CandidateProviderRegistry {
             && policy.allow_medium_risk_apply;
 
         if system_wide_suggestions || medium_risk_apply {
-            registry.register(Box::new(irq_affinity::IrqAffinityProvider));
+            registry.register(Box::new(irq_affinity::IrqAffinityProvider::default()));
             registry.register(Box::new(cpu_power::CpuPowerProvider));
             registry.register(Box::new(gpu_power::GpuPowerProvider));
             registry.register(Box::new(vm_knob::VmKnobProvider));

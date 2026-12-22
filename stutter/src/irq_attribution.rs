@@ -5,7 +5,13 @@
 //! attribution: an IRQ with no such file is `Unattributed`, never guessed from its name, and the
 //! PCI class code (not the name) says whether the owner is storage, network or display. This reads
 //! only; whether anything may steer an IRQ is a separate, stricter decision.
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -124,44 +130,44 @@ pub fn risk_with_attribution(
     }
 }
 
-/// The risk for `irq` on the real host: the name-based risk, raised by what sysfs says owns the
-/// IRQ. In unit tests there is no real sysfs to consult, so the name-based risk stands.
-pub fn attributed_risk(
-    irq: u32,
-    name_risk: crate::actions::irq_affinity::IrqAffinityRisk,
-) -> crate::actions::irq_affinity::IrqAffinityRisk {
-    #[cfg(test)]
-    {
-        let _ = irq;
-        name_risk
-    }
-    #[cfg(not(test))]
-    {
-        risk_with_attribution(name_risk, &host_owner(irq))
+const HOST_PCI_ROOT: &str = "/sys/bus/pci/devices";
+/// How long one device scan answers for. Planning asks on every pass.
+const SCAN_TTL: Duration = Duration::from_secs(60);
+
+type Scan = (Instant, BTreeMap<u32, IrqOwner>);
+
+/// The bounded device scan of one PCI root, kept for a while. An IRQ the kept scan does not name is unattributed,
+/// which is the cautious answer.
+pub struct IrqOwnerCache {
+    pci_root: PathBuf,
+    ttl: Duration,
+    scan: Mutex<Option<Scan>>,
+}
+
+impl Default for IrqOwnerCache {
+    fn default() -> Self {
+        Self::new(PathBuf::from(HOST_PCI_ROOT), SCAN_TTL)
     }
 }
 
-/// The owner of `irq` on this host. Planning asks on every pass, so the bounded device scan is kept for a minute; an IRQ
-/// the kept scan does not name is unattributed, which is the cautious answer.
-#[cfg(not(test))]
-fn host_owner(irq: u32) -> IrqOwner {
-    use std::{
-        sync::{Mutex, PoisonError},
-        time::{Duration, Instant},
-    };
-    type Scan = (Instant, BTreeMap<u32, IrqOwner>);
-    static SCAN: Mutex<Option<Scan>> = Mutex::new(None);
-    let mut scan = SCAN.lock().unwrap_or_else(PoisonError::into_inner);
-    if scan
-        .as_ref()
-        .is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(60))
-    {
-        let owners = attribute_irqs(Path::new("/sys/bus/pci/devices"));
-        *scan = Some((Instant::now(), owners));
+impl IrqOwnerCache {
+    pub fn new(pci_root: PathBuf, ttl: Duration) -> Self {
+        Self {
+            pci_root,
+            ttl,
+            scan: Mutex::new(None),
+        }
     }
-    scan.as_ref().map_or(IrqOwner::Unattributed, |(_, owners)| {
-        IrqOwner::of(owners, irq)
-    })
+
+    pub fn owner(&self, irq: u32) -> IrqOwner {
+        let mut scan = self.scan.lock().unwrap_or_else(PoisonError::into_inner);
+        if scan.as_ref().is_none_or(|(at, _)| at.elapsed() >= self.ttl) {
+            *scan = Some((Instant::now(), attribute_irqs(&self.pci_root)));
+        }
+        scan.as_ref().map_or(IrqOwner::Unattributed, |(_, owners)| {
+            IrqOwner::of(owners, irq)
+        })
+    }
 }
 
 #[cfg(test)]

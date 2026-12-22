@@ -1,7 +1,8 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 use super::model::*;
 use crate::{
+    actions::irq_affinity::IrqAffinityRisk,
     autotune::{
         controller::ControllerRuntimeState,
         observation::{
@@ -20,6 +21,7 @@ use crate::{
     },
     daemon_policy::{DaemonPolicyBuildInput, build_daemon_policy},
     focus::FocusGroupKind,
+    irq_attribution::IrqOwnerCache,
     irq_inspect::IrqLine,
     process_tree::TaskClass,
     system_inventory::SystemInventory,
@@ -27,7 +29,7 @@ use crate::{
 
 #[test]
 fn irq_provider_selects_hot_irq_from_structured_telemetry() {
-    let provider = IrqAffinityProvider;
+    let provider = IrqAffinityProvider::default();
     let mut observation = observation();
     observation.objective_signals.irq_overlap_count = Some(2);
     observation.objective_signals.irq_worst_overlap_ns = Some(4_000_000);
@@ -74,7 +76,7 @@ fn irq_provider_selects_hot_irq_from_structured_telemetry() {
 
 #[test]
 fn irq_provider_emits_no_proposal_when_structured_irq_evidence_is_missing() {
-    let provider = IrqAffinityProvider;
+    let provider = IrqAffinityProvider::default();
     let observation = observation();
     let system_context = system_context();
 
@@ -93,7 +95,7 @@ fn irq_provider_emits_no_proposal_when_structured_irq_evidence_is_missing() {
 
 #[test]
 fn irq_provider_emits_no_proposal_when_suggested_cpu_mask_is_unrepresentable() {
-    let provider = IrqAffinityProvider;
+    let provider = IrqAffinityProvider::default();
     let mut observation = observation();
     observation.objective_signals.irq_overlap_count = Some(1);
     observation.objective_signals.irq_worst_overlap_ns = Some(4_000_000);
@@ -132,7 +134,7 @@ fn irq_provider_emits_no_proposal_when_suggested_cpu_mask_is_unrepresentable() {
 
 #[test]
 fn irq_provider_avoids_audio_compositor_and_reserved_cpus() {
-    let provider = IrqAffinityProvider;
+    let provider = IrqAffinityProvider::default();
     let mut observation = observation_with_irq_pressure();
     observation.active_tasks = vec![
         task(10, TaskClass::AudioRealtime),
@@ -178,7 +180,7 @@ fn irq_provider_avoids_audio_compositor_and_reserved_cpus() {
 
 #[test]
 fn irq_provider_prefers_housekeeping_over_focused_workload_cpu() {
-    let provider = IrqAffinityProvider;
+    let provider = IrqAffinityProvider::default();
     let mut observation = observation_with_irq_pressure();
     observation.active_tasks = vec![task(10, TaskClass::GameRenderThread)];
     observation.active_config_snapshot = Some(ActiveConfigSnapshot {
@@ -215,7 +217,7 @@ fn irq_provider_prefers_housekeeping_over_focused_workload_cpu() {
 
 #[test]
 fn irq_provider_rejects_when_only_candidate_cpu_is_protected() {
-    let provider = IrqAffinityProvider;
+    let provider = IrqAffinityProvider::default();
     let mut observation = observation_with_irq_pressure();
     observation.objective_signals.irq_hot_cpu = Some(1);
     observation.active_tasks = vec![task(10, TaskClass::AudioRealtime)];
@@ -258,7 +260,7 @@ fn irq_provider_does_not_propose_the_mask_already_in_place() {
     let mut system_context = system_context_with_irq_line(vec![20, 1]);
     system_context.inventory.irq_default_smp_affinity = Some("2".to_owned());
 
-    let proposals = IrqAffinityProvider.propose(&CandidateProviderInput {
+    let proposals = IrqAffinityProvider::default().propose(&CandidateProviderInput {
         observation: &observation,
         daemon_policy: &policy(),
         capabilities: &observation.capabilities,
@@ -373,7 +375,7 @@ fn overlap_in_evidence(total_ns: Option<u64>) -> String {
     observation.objective_signals.irq_hot_total_ns = total_ns;
     let mut system_context = system_context_with_irq_line(vec![10_000, 2, 20_000, 30_000]);
     system_context.inventory.irq_default_smp_affinity = Some("f".to_owned());
-    let proposals = IrqAffinityProvider.propose(&CandidateProviderInput {
+    let proposals = IrqAffinityProvider::default().propose(&CandidateProviderInput {
         observation: &observation,
         daemon_policy: &policy(),
         capabilities: &observation.capabilities,
@@ -392,4 +394,95 @@ fn overlap_in_evidence(total_ns: Option<u64>) -> String {
 fn the_overlap_score_uses_the_hot_irqs_aggregate_time_and_falls_back_to_the_longest_run() {
     assert!(overlap_in_evidence(Some(5_000_000)).contains("overlap_score=1.000"));
     assert!(overlap_in_evidence(None).contains("overlap_score=0.200"));
+}
+
+/// A PCI tree holding one device of `class` that owns IRQ 146.
+fn pci_tree(class: &str) -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    add_pci_device(root.path(), "0000:01:00.0", class);
+    root
+}
+
+fn add_pci_device(root: &std::path::Path, slot: &str, class: &str) {
+    let device = root.join(slot);
+    std::fs::create_dir_all(device.join("msi_irqs")).unwrap();
+    std::fs::write(device.join("class"), class).unwrap();
+    std::fs::write(device.join("msi_irqs/146"), "msi").unwrap();
+}
+
+fn proposed_risk(pci_root: &std::path::Path) -> IrqAffinityRisk {
+    let provider = IrqAffinityProvider::new(IrqOwnerCache::new(pci_root.into(), Duration::ZERO));
+    let observation = observation_with_irq_pressure();
+    let mut system_context = system_context_with_irq_line(vec![10_000, 2, 20_000, 30_000]);
+    system_context.inventory.irq_default_smp_affinity = Some("f".to_owned());
+    let proposals = provider.propose(&CandidateProviderInput {
+        observation: &observation,
+        daemon_policy: &policy(),
+        capabilities: &observation.capabilities,
+        system_health: &observation.system_health,
+        system_context: &system_context,
+        controller_state: &ControllerRuntimeState::default(),
+        profiles: &[],
+    });
+    let CandidateAction::IrqAffinity { plan } = &proposals[0].candidate else {
+        panic!("expected irq affinity candidate");
+    };
+    plan.action.risk
+}
+
+#[test]
+fn the_provider_raises_the_risk_by_what_owns_the_irq_not_by_its_name() {
+    // Every line here is named "amdgpu"; only the PCI class differs.
+    let display = proposed_risk(pci_tree("0x030000").path());
+    assert_ne!(display, IrqAffinityRisk::HighRisk);
+    assert_eq!(
+        proposed_risk(pci_tree("0x010802").path()),
+        IrqAffinityRisk::HighRisk
+    );
+}
+
+#[test]
+fn an_irq_the_provider_cannot_attribute_is_high_risk() {
+    let root = tempfile::tempdir().unwrap();
+    assert_eq!(proposed_risk(root.path()), IrqAffinityRisk::HighRisk);
+    assert_eq!(
+        proposed_risk(&root.path().join("unreadable-or-absent")),
+        IrqAffinityRisk::HighRisk
+    );
+}
+
+#[test]
+fn the_device_scan_is_kept_until_it_expires() {
+    let root = pci_tree("0x030000");
+    let kept = IrqOwnerCache::new(root.path().into(), Duration::from_secs(3600));
+    let rescanned = IrqOwnerCache::new(root.path().into(), Duration::ZERO);
+    assert!(!kept.owner(146).is_storage_or_unknown());
+    assert!(!rescanned.owner(146).is_storage_or_unknown());
+    add_pci_device(root.path(), "0000:02:00.0", "0x010802");
+    assert!(!kept.owner(146).is_storage_or_unknown());
+    assert!(rescanned.owner(146).is_storage_or_unknown());
+}
+
+#[test]
+fn an_offline_cpu_in_the_default_mask_is_never_the_target() {
+    let provider = IrqAffinityProvider::default();
+    let observation = observation_with_irq_pressure();
+    // CPU 1 is offline: /proc/interrupts has columns for CPUs 0, 2 and 3 only.
+    let mut system_context = system_context_with_irq_line(vec![30_000, 20_000, 2]);
+    system_context.inventory.irq_lines[0].cpus = vec![0, 2, 3];
+    system_context.inventory.irq_default_smp_affinity = Some("f".to_owned());
+    let proposals = provider.propose(&CandidateProviderInput {
+        observation: &observation,
+        daemon_policy: &policy(),
+        capabilities: &observation.capabilities,
+        system_health: &observation.system_health,
+        system_context: &system_context,
+        controller_state: &ControllerRuntimeState::default(),
+        profiles: &[],
+    });
+    let CandidateAction::IrqAffinity { plan } = &proposals[0].candidate else {
+        panic!("expected irq affinity candidate");
+    };
+    // The quietest column is the third one, which is CPU 3; read as a CPU number it would be CPU 2.
+    assert_eq!(plan.action.smp_affinity, "8");
 }
