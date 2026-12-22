@@ -248,3 +248,29 @@ fn live_action_end_kills_a_detached_descendant_and_spares_an_unrelated_process()
     sentinel.kill().unwrap();
     sentinel.wait().unwrap();
 }
+
+/// Only the two campaign binaries have a protected snapshot; any other program has none and is refused.
+#[test]
+fn a_privileged_plan_for_a_program_without_a_snapshot_is_refused() {
+    let auth = authorization("/work/stutter");
+    let mut plan = plan_live_suite(
+        &auth,
+        &envelope(
+            "live-observation",
+            suite(LiveSuite::Observation, Some(20), None),
+        ),
+    )
+    .unwrap();
+    for program in [
+        "/usr/bin/sh",
+        "/work/stutter/target/debug/other",
+        "/work/stutter/target/release/stutter.old",
+        "stutter",
+    ] {
+        plan.program = program.into();
+        assert!(
+            rewrite_privileged_plan(&auth, &plan).is_err(),
+            "{program} was given a privileged launch"
+        );
+    }
+}
