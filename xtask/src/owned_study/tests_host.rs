@@ -242,3 +242,66 @@ fn a_forced_termination_or_an_early_exit_is_recorded_as_why_the_arm_does_not_cou
         "{why}"
     );
 }
+
+/// Everything that starts live work asks for an idle host first; a new entry point belongs in this list.
+#[test]
+fn every_live_entry_point_asks_for_an_idle_host_before_it_starts() {
+    let entries = [
+        ("local_ci.rs", "pub fn ci_live(", "require_idle_host"),
+        (
+            "live_acceptance/mod.rs",
+            "pub fn run(root: &Path, suite: Suite)",
+            "require_idle_host",
+        ),
+        (
+            "diagnosis_study/driver.rs",
+            "fn prepare(root: &Path, explicit",
+            "require_idle_host",
+        ),
+        (
+            "real_workload/mod.rs",
+            "pub fn run(args: &RealWorkloadArgs)",
+            "require_idle_host",
+        ),
+        (
+            "owned_study/run.rs",
+            "let host = || inspect(",
+            "run_with(manifest, out, &context, &host",
+        ),
+    ];
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for (file, entry, gate) in entries {
+        let text = std::fs::read_to_string(root.join(file)).unwrap();
+        let body = text
+            .split_once(entry)
+            .unwrap_or_else(|| panic!("{file}: {entry}"))
+            .1;
+        let window: String = body.chars().take(1_200).collect();
+        assert!(
+            window.contains(gate),
+            "{file}: {entry} does not reach {gate}"
+        );
+    }
+}
+
+#[test]
+fn evidence_from_a_dirty_or_mismatched_source_is_refused() {
+    use crate::evidence_metadata::require_clean;
+    let clean = serde_json::json!({
+        "source_dirty": false,
+        "source_matches_binary": true,
+        "source_matches_harness": true,
+    });
+    require_clean(&clean).unwrap();
+    for (field, bad) in [
+        ("source_dirty", true),
+        ("source_matches_binary", false),
+        ("source_matches_harness", false),
+    ] {
+        let mut record = clean.clone();
+        record[field] = bad.into();
+        assert!(require_clean(&record).is_err(), "{field}={bad}");
+        record.as_object_mut().unwrap().remove(field);
+        assert!(require_clean(&record).is_err(), "{field} missing");
+    }
+}
