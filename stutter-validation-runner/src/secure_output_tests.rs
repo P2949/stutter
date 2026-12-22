@@ -257,3 +257,29 @@ fn restricting_a_socket_changes_that_socket_and_refuses_a_link_or_a_file_in_its_
     fs::write(&socket, b"not a socket").unwrap();
     assert!(secure_output::restrict_socket(&socket, 0o600, None).is_err());
 }
+
+/// A root-owned snapshot is only as immutable as the directories above it: an existing ancestor another user can
+/// write, or that another user owns, refuses the path and nothing is created below it.
+#[test]
+fn an_absolute_directory_below_a_writable_or_foreign_ancestor_is_refused() {
+    let scratch = Scratch::new("secure-output-chain");
+    let held = scratch.path().join("held");
+    fs::create_dir(&held).unwrap();
+    fs::set_permissions(&held, fs::Permissions::from_mode(0o755)).unwrap();
+    let metadata = fs::metadata(&held).unwrap();
+    let owner = (metadata.uid(), metadata.gid());
+    let prepare =
+        |path: &Path, owner| secure_output::prepare_absolute_directory(path, Some(owner), 0o755);
+    prepare(&held.join("ok/leaf"), owner).unwrap();
+
+    for mode in [0o775, 0o757] {
+        fs::set_permissions(&held, fs::Permissions::from_mode(mode)).unwrap();
+        let error = prepare(&held.join("leaf"), owner).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{mode:o}");
+        assert!(!held.join("leaf").exists(), "{mode:o}");
+    }
+    fs::set_permissions(&held, fs::Permissions::from_mode(0o755)).unwrap();
+    let error = prepare(&held.join("leaf"), (owner.0 + 1, owner.1)).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert!(!held.join("leaf").exists());
+}
