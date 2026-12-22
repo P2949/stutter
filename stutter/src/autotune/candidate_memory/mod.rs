@@ -11,4 +11,6 @@ pub(crate) use model::{
 };
 
 #[cfg(test)]
+mod legacy_tests;
+#[cfg(test)]
 mod tests;

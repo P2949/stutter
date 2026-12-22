@@ -15,14 +15,16 @@ use crate::{
     process_tree::TaskClass,
 };
 
-fn fake_candidate() -> crate::autotune::planning::candidate::CandidateAction {
+pub(super) fn fake_candidate() -> crate::autotune::planning::candidate::CandidateAction {
     crate::autotune::planning::candidate::CandidateAction::fake(
         ActionId::new("cpu-affinity-profile:test".to_owned()),
         SafetyClass::ReversibleLowRisk,
     )
 }
 
-fn context_with_distribution(distribution: Vec<CandidateClassCount>) -> CandidateContextHashInput {
+pub(super) fn context_with_distribution(
+    distribution: Vec<CandidateClassCount>,
+) -> CandidateContextHashInput {
     CandidateContextHashInput {
         workload_identity: WorkloadIdentity::new("workload-a"),
         workload_root_pid: Some(1234),
