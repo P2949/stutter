@@ -181,3 +181,36 @@ fn actual_viable_arm_count_sets_the_pilot_cost_before_any_study_directory_exists
     assert!(runner.poll(&study, 8).is_err());
     assert!(!root.path().join("studies").exists());
 }
+
+#[test]
+fn a_receipt_on_disk_that_differs_from_what_this_run_saw_is_refused() {
+    let (root, mut runner, study, _) = attempts(Host::finishing());
+    assert_eq!(runner.poll(&study, 100).unwrap(), None);
+    let dir = root.path().join("studies").join(&study.study_sha256[..16]);
+    let pinned = std::fs::File::from(crate::syscall::open_dir_no_symlinks(&dir).unwrap());
+
+    // With nothing observed, nothing is recorded or claimed.
+    assert_eq!(runner.init_receipt(&pinned).unwrap(), None);
+    assert!(runner.settings_receipt(&pinned).unwrap().is_empty());
+
+    runner.init_observed = Some(true);
+    runner.applied_settings = vec!["a".repeat(64)];
+    for _retry in 0..2 {
+        assert_eq!(runner.init_receipt(&pinned).unwrap(), Some(true));
+        assert_eq!(
+            runner.settings_receipt(&pinned).unwrap(),
+            runner.applied_settings
+        );
+    }
+
+    runner.init_observed = Some(false);
+    runner.applied_settings = vec!["b".repeat(64)];
+    assert!(runner.init_receipt(&pinned).is_err());
+    assert!(runner.settings_receipt(&pinned).is_err());
+
+    // The first record stands and is what a process that observed nothing reads back.
+    runner.init_observed = None;
+    runner.applied_settings.clear();
+    assert_eq!(runner.init_receipt(&pinned).unwrap(), Some(true));
+    assert_eq!(runner.settings_receipt(&pinned).unwrap(), ["a".repeat(64)]);
+}

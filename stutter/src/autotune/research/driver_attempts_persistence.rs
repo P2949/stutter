@@ -313,8 +313,9 @@ impl DriverStudyAttempts {
         }
     }
 
-    /// The settings digests the applied profile left, recorded once beside the study (an existing record
-    /// wins), and returned; empty when no profile was applied.
+    /// The settings digests the applied profile left, recorded once beside the study and returned; with
+    /// no profile applied, whatever was recorded before. A record that differs from what was applied
+    /// is refused, never read back in its place.
     pub(super) fn settings_receipt(
         &self,
         study_dir: &std::fs::File,
@@ -323,18 +324,13 @@ impl DriverStudyAttempts {
             SETTINGS_RECEIPT, read_settings_receipt, settings_receipt_bytes,
         };
         if !self.applied_settings.is_empty() {
-            match write_new(
+            super::super::report_store::write_once_same(
                 study_dir,
                 SETTINGS_RECEIPT,
+                self.parent.uid,
                 &settings_receipt_bytes(&self.applied_settings)?,
-            ) {
-                Ok(()) => return Ok(self.applied_settings.clone()),
-                Err(error)
-                    if error
-                        .downcast_ref::<std::io::Error>()
-                        .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) => {}
-                Err(error) => return Err(error),
-            }
+            )?;
+            return Ok(self.applied_settings.clone());
         }
         Ok(crate::autotune::research::report_store::read_private(
             study_dir,
@@ -383,7 +379,8 @@ impl DriverStudyAttempts {
     }
 
     /// The initialization observation, recorded once beside the study so an independent verification reads
-    /// exactly what the live judgement stood on. An existing record wins (a retry never re-decides it).
+    /// exactly what the live judgement stood on. A record that differs from this run's observation is
+    /// refused; with no observation, the recorded one is read.
     pub(super) fn init_receipt(&self, study_dir: &std::fs::File) -> anyhow::Result<Option<bool>> {
         let arms: Vec<&str> = self
             .parent
@@ -394,18 +391,13 @@ impl DriverStudyAttempts {
         if let Some(observed) = self.init_observed {
             let bytes =
                 serde_json::to_vec(&serde_json::json!({ "arms": arms, "all_warm": observed }))?;
-            match write_new(
+            super::super::report_store::write_once_same(
                 study_dir,
                 crate::autotune::research::init_receipt::INIT_RECEIPT,
+                self.parent.uid,
                 &bytes,
-            ) {
-                Ok(()) => return Ok(Some(observed)),
-                Err(error)
-                    if error
-                        .downcast_ref::<std::io::Error>()
-                        .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) => {}
-                Err(error) => return Err(error),
-            }
+            )?;
+            return Ok(Some(observed));
         }
         match crate::autotune::research::report_store::read_private(
             study_dir,
