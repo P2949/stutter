@@ -512,4 +512,41 @@ mod tests {
         assert_ne!(first.inventory_hash, second.inventory_hash);
         fs::remove_dir_all(root).ok();
     }
+
+    #[test]
+    fn the_inventory_hash_ignores_cumulative_irq_counts_but_not_the_set_of_lines() {
+        let root = temp_root("irq-hash");
+        let proc_root = root.join("proc");
+        let sys_root = root.join("sys");
+        let probe = || {
+            SystemInventory::probe_root(&SystemInventoryRoot {
+                proc_root: proc_root.clone(),
+                sys_root: sys_root.clone(),
+            })
+        };
+        let table = |first: u64, second: u64, extra: &str| {
+            format!(
+                "           CPU0       CPU1\n146:  {first}  {second}   PCI-MSI 524288-edge amdgpu\n{extra}"
+            )
+        };
+        write(&proc_root.join("interrupts"), &table(10, 20, ""));
+        let before = probe();
+        write(&proc_root.join("interrupts"), &table(9_999, 123_456, ""));
+        let counted = probe();
+        assert_eq!(
+            before.inventory_hash, counted.inventory_hash,
+            "cumulative counts moved the hash"
+        );
+        write(
+            &proc_root.join("interrupts"),
+            &table(9_999, 123_456, "147:  1  2   PCI-MSI 1-edge nvme0q1\n"),
+        );
+        assert_ne!(before.inventory_hash, probe().inventory_hash);
+        write(
+            &proc_root.join("interrupts"),
+            &table(10, 20, "").replace("amdgpu", "renamed"),
+        );
+        assert_ne!(before.inventory_hash, probe().inventory_hash);
+        fs::remove_dir_all(root).ok();
+    }
 }
