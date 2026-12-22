@@ -326,3 +326,38 @@ fn repeated_retirement_is_idempotent_and_survives_a_torn_revocation_marker() {
     std::fs::write(&marker, b"").unwrap();
     assert!(retire_unclaimed_tickets(fd(&dir), intent.uid, &ids).is_err());
 }
+
+/// What a crash can leave of each write: a ticket cut short is never claimable, and a claim marker cut short still
+/// blocks a second claim and is never read as "nobody claimed it".
+#[test]
+fn every_torn_state_of_publishing_and_claiming_a_ticket_fails_closed() {
+    let (dir, intent, slot) = fixture();
+    let ticket = issue_launch_ticket(fd(&dir), &intent, &slot, SteamVerb::Run, 11, 60).unwrap();
+    let expected = binding(&intent, &slot, SteamVerb::Run).unwrap();
+    let path = dir.path().join(format!("ticket-{}.json", ticket.ticket_id));
+    let marker = dir.path().join(format!("used-{}", ticket.ticket_id));
+    let whole = std::fs::read(&path).unwrap();
+    let claim = || consume_launch_ticket(fd(&dir), &ticket.ticket_id, &expected, 12);
+    let live = || has_live_claim(&std::fs::File::from(fd(&dir)), intent.uid);
+
+    for cut in [0, 1, whole.len() / 2, whole.len() - 1] {
+        std::fs::write(&path, &whole[..cut]).unwrap();
+        assert!(claim().is_err(), "a ticket of {cut} bytes was claimed");
+        assert!(!marker.exists(), "a ticket of {cut} bytes left a claim");
+    }
+    std::fs::write(&path, &whole).unwrap();
+    assert!(!live().unwrap());
+    assert_eq!(claim().unwrap(), ticket);
+    let digest = std::fs::read(&marker).unwrap();
+    assert!(live().unwrap());
+
+    for cut in [0, 1, digest.len() / 2, digest.len()] {
+        std::fs::write(&marker, &digest[..cut]).unwrap();
+        assert!(claim().is_err(), "claimed again over {cut} marker bytes");
+        assert_eq!(std::fs::read(&marker).unwrap(), &digest[..cut]);
+        match cut {
+            0 => assert!(live().is_err(), "an empty marker is ambiguous"),
+            _ => assert!(live().unwrap()),
+        }
+    }
+}
