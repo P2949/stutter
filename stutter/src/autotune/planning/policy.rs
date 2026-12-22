@@ -87,3 +87,42 @@ pub(crate) fn deny_reason_from_policy(reason_code: &str) -> CandidateDenyReason 
         _ => CandidateDenyReason::PolicyRejected,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_policy_reason_code_maps_to_a_typed_denial_and_an_unknown_one_is_a_rejection_not_an_allow()
+     {
+        use CandidateDenyReason::*;
+        for (code, expected) in [
+            ("action_family_not_enabled", DisabledFamily),
+            ("action_family_denied", DeniedFamily),
+            ("safety_class_too_high", SafetyClassTooHigh),
+            ("effect_scope_not_allowed", EffectScopeTooBroad),
+            ("system_wide_action_blocked", EffectScopeTooBroad),
+            ("capability_unavailable", CapabilityMissing),
+            ("data_quality_blocked", DataQualityLow),
+            ("system_health_blocked", HealthDegraded),
+            ("explicit_target_required", NoExplicitTarget),
+            ("confidence_too_low", ProviderConfidenceTooLow),
+            ("cooldown_active", CooldownActive),
+            ("high_risk_apply_not_implemented", ManualOnlyHighRisk),
+            (
+                "medium_risk_apply_requires_explicit_unlock",
+                ManualOnlyHighRisk,
+            ),
+        ] {
+            assert_eq!(deny_reason_from_policy(code), expected, "{code}");
+        }
+        // A deny the planner has never heard of is still a typed ineligibility.
+        for arbitrary in ["", "some_future_deny", "ALLOW", "action_family_denied "] {
+            assert_eq!(
+                deny_reason_from_policy(arbitrary),
+                PolicyRejected,
+                "{arbitrary:?}"
+            );
+        }
+    }
+}
