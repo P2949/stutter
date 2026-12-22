@@ -39,6 +39,33 @@ fn may_repeat_with_sudo(counter_now: Option<u64>, counter_before: u64, stderr: &
     counter_now == Some(counter_before) && refused_authorization(stderr)
 }
 
+/// Runs one command: program, arguments and the label its output is stored under.
+type Runner<'a> = dyn FnMut(&str, &[String], &str) -> anyhow::Result<()> + 'a;
+
+/// Sends one suspend request through `run`. A suite that runs outside the user's login session (a delegated cgroup
+/// subtree) is refused interactive authorisation; non-interactive sudo is the same fallback the RTC alarm uses, never a
+/// password prompt. Only a refused request is repeated: one that timed out, or after which the kernel counted a suspend,
+/// may already have taken effect.
+fn request_suspend(
+    program: &str,
+    words: &[String],
+    suspends_before: u64,
+    counter: &dyn Fn() -> Option<u64>,
+    run: &mut Runner<'_>,
+    refusal: &dyn Fn() -> String,
+) -> anyhow::Result<()> {
+    run(program, words, "suspend")
+        .or_else(|first| {
+            if !may_repeat_with_sudo(counter(), suspends_before, &refusal()) {
+                return Err(first);
+            }
+            let mut sudo = vec!["-n".to_owned(), program.to_owned()];
+            sudo.extend_from_slice(words);
+            run("sudo", &sudo, "suspend-sudo")
+        })
+        .map_err(|error| command_failure(acceptance(Some(suspends_before), counter()), &error))
+}
+
 /// What the kernel's own counter says about a suspend request, whatever the command reported.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Acceptance {
@@ -237,27 +264,16 @@ fn case(
         let program = words.next().context("empty suspend command")?;
         let words = words.map(str::to_owned).collect::<Vec<_>>();
         let timeout = Duration::from_secs(options.resume_timeout_seconds);
-        command(Path::new(program), &words, out, "suspend", timeout)
-            // A suite that runs outside the user's login session (a delegated cgroup subtree)
-            // is refused interactive authorisation; non-interactive sudo is the same fallback the
-            // RTC alarm uses, never a password prompt.
-            // Only a refused request is repeated. A request that timed out, or one after which
-            // the kernel counted a suspend, may already have taken effect.
-            .or_else(|first| {
-                let refusal = fs::read_to_string(out.join("suspend.stderr")).unwrap_or_default();
-                if !may_repeat_with_sudo(suspend_successes(), suspends_before, &refusal) {
-                    return Err(first);
-                }
-                let mut sudo = vec!["-n".to_owned(), program.to_owned()];
-                sudo.extend(words.clone());
-                command(Path::new("sudo"), &sudo, out, "suspend-sudo", timeout)
-            })
-            .map_err(|error| {
-                command_failure(
-                    acceptance(Some(suspends_before), suspend_successes()),
-                    &error,
-                )
-            })?;
+        request_suspend(
+            program,
+            &words,
+            suspends_before,
+            &suspend_successes,
+            &mut |program, words, label| {
+                command(Path::new(program), words, out, label, timeout).map(|_| ())
+            },
+            &|| fs::read_to_string(out.join("suspend.stderr")).unwrap_or_default(),
+        )?;
         let handled = wait_file(&out.join("resume-handled.json"), &mut controller, 120)?;
         let status = controller.0.wait()?;
         ensure!(status.success(), "controller exited with {status}");
@@ -343,7 +359,7 @@ fn case(
 
 #[cfg(test)]
 mod tests {
-    use super::{Acceptance, acceptance, command_failure, may_repeat_with_sudo};
+    use super::{Acceptance, acceptance, command_failure, may_repeat_with_sudo, request_suspend};
 
     /// One suspend request only: a request is repeated solely when it was refused authorisation and the kernel's own
     /// counter shows no suspend happened (XT-01/XT-02).
@@ -390,5 +406,62 @@ mod tests {
             assert!(label(unproven).starts_with("BLOCKED:"), "{unproven:?}");
         }
         assert!(label(Acceptance::Counted).contains("(Counted): timed out"));
+    }
+
+    /// Runs the request against a fake system: what each command does, what the kernel counter reads afterwards and what
+    /// the refused command printed. Returns the labels sent and the outcome.
+    fn request(
+        results: &[bool],
+        counter_after: Option<u64>,
+        stderr: &str,
+    ) -> (Vec<String>, Result<(), String>) {
+        let mut sent = Vec::new();
+        let outcome = request_suspend(
+            "systemctl",
+            &["suspend".to_owned()],
+            7,
+            &|| counter_after,
+            &mut |program, words, label| {
+                sent.push(format!("{label}:{program} {}", words.join(" ")));
+                if results[sent.len() - 1] {
+                    Ok(())
+                } else {
+                    Err(anyhow::anyhow!("command failed"))
+                }
+            },
+            &|| stderr.to_owned(),
+        )
+        .map_err(|error| format!("{error:#}"));
+        (sent, outcome)
+    }
+
+    #[test]
+    fn a_fake_suspend_is_sent_once_unless_refused_and_is_labelled_by_what_the_kernel_counted() {
+        let refused = "Interactive authentication required.";
+        let plain = "suspend:systemctl suspend";
+        let sudo = "suspend-sudo:sudo -n systemctl suspend";
+        let (sent, outcome) = request(&[true], Some(8), "");
+        assert_eq!((sent, outcome), (vec![plain.to_owned()], Ok(())));
+        // Accepted, then an error such as a failed resume: one request, and a failure rather than a blocked run.
+        let (sent, outcome) = request(&[false], Some(8), refused);
+        assert_eq!(sent, [plain]);
+        assert!(!outcome.unwrap_err().starts_with("BLOCKED:"));
+        // No readable counter: nothing can be shown, so nothing is repeated.
+        let (sent, outcome) = request(&[false], None, refused);
+        assert_eq!(sent, [plain]);
+        assert!(outcome.unwrap_err().starts_with("BLOCKED:"));
+        // Refused and not counted: repeated through non-interactive sudo exactly once.
+        let (sent, outcome) = request(&[false, true], Some(7), refused);
+        assert_eq!(
+            (sent, outcome),
+            (vec![plain.to_owned(), sudo.to_owned()], Ok(()))
+        );
+        let (sent, outcome) = request(&[false, false], Some(7), refused);
+        assert_eq!(sent, [plain, sudo]);
+        assert!(outcome.unwrap_err().starts_with("BLOCKED:"));
+        // A failure that is no refusal is never repeated.
+        let (sent, outcome) = request(&[false], Some(7), "timed out");
+        assert_eq!(sent, [plain]);
+        assert!(outcome.unwrap_err().starts_with("BLOCKED:"));
     }
 }
