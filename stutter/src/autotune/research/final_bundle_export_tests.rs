@@ -376,3 +376,33 @@ fn paths_after_punctuation_urls_and_account_id_formats_are_all_still_found() {
     assert!(found("+accountid=12345678").contains("Steam account number"));
     assert!(found("/nix/store/abc-x /usr/bin/true /proc/1/stat").is_empty());
 }
+
+#[test]
+fn a_file_that_cannot_be_scanned_or_is_not_defined_refuses_the_whole_copy() {
+    let mut files = full_bundle();
+    assert!(
+        build(&files, &local()).is_ok(),
+        "the untouched fixture bundle is copied"
+    );
+    // Malformed JSON cannot be redacted or scanned: it is refused, never copied as it came.
+    let report = files
+        .iter()
+        .position(|(name, _)| *name == "report.json")
+        .unwrap();
+    files[report].1 = b"{not json".to_vec();
+    let refused = build(&files, &local()).expect_err("a malformed file refuses the copy");
+    assert!(
+        refused.to_string().contains("unreadable content"),
+        "{refused}"
+    );
+    // A file the bundle does not define is refused even when it holds nothing private.
+    let mut files = full_bundle();
+    files.push(("notes.txt", b"harmless".to_vec()));
+    let refused = build(&files, &local()).expect_err("an undefined file refuses the copy");
+    assert!(
+        refused
+            .to_string()
+            .contains("a file the bundle does not define"),
+        "{refused}"
+    );
+}
