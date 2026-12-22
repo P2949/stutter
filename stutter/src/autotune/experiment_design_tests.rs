@@ -467,3 +467,30 @@ fn an_invalid_confidence_or_domain_refuses_and_an_extreme_quantile_is_still_foun
     assert_eq!(bonferroni_confidence(0.05, 0), None);
     assert_eq!(bonferroni_confidence(1.0, 3), None);
 }
+
+/// An extreme multiplicity correction pushes the critical value far past any fixed bracket; it must still be the true
+/// quantile (df 1 is the Cauchy `tan`, df 2 has the closed form `(2p-1)/sqrt(2p(1-p))`), never a truncated bound.
+#[test]
+fn an_extreme_multiplicity_quantile_is_the_true_one_not_a_truncated_bound() {
+    let tail = 1e-9_f64;
+    let p = 1.0 - tail;
+    let cauchy = t_quantile(p, 1.0).unwrap();
+    let exact_cauchy = 1.0 / (std::f64::consts::PI * tail).tan();
+    assert!(
+        (cauchy / exact_cauchy - 1.0).abs() < 1e-4,
+        "{cauchy} vs {exact_cauchy}"
+    );
+    let two = t_quantile(p, 2.0).unwrap();
+    let exact_two = (2.0 * p - 1.0) / (2.0 * p * (1.0 - p)).sqrt();
+    assert!((two / exact_two - 1.0).abs() < 1e-4, "{two} vs {exact_two}");
+    // The lower tail mirrors it, and the quantile grows with the multiplicity.
+    assert!((t_quantile(tail, 2.0).unwrap() + two).abs() < 1e-6 * two);
+    let mut last = 0.0;
+    for looks in [1_u32, 10, 1_000, 1_000_000] {
+        let confidence = bonferroni_confidence(0.05, looks).unwrap();
+        let interval = paired_interval(&[1.0, 2.0, 3.0, 4.5], confidence).unwrap();
+        let width = interval.high - interval.low;
+        assert!(width > last, "{looks} looks: {width} after {last}");
+        last = width;
+    }
+}
