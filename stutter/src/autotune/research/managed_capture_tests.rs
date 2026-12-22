@@ -309,3 +309,104 @@ fn a_declared_capture_settles_only_with_a_bound_running_authenticated_producer()
         "same size, other content"
     );
 }
+
+/// Every sealed capture names its own attempt's process, the declared contract and a capture no other attempt used.
+#[test]
+fn a_sealed_capture_record_must_match_its_own_attempt_and_the_declared_contract() {
+    use crate::autotune::research::cyberpunk::{
+        CyberpunkBenchmarkCompletion, CyberpunkProcessIdentity, CyberpunkScenario,
+        NativeBenchmarkMetrics,
+    };
+    let native = |pid: u32, start_ticks: u64, capture: Option<ManagedCaptureRecordV1>| {
+        CyberpunkBenchmarkCompletion {
+            schema_version: 1,
+            app_id: 1_091_500,
+            build_id: 1,
+            scene: CyberpunkScenario::BuiltinBenchmark,
+            settings_sha256: "c".repeat(64),
+            proton_source: crate::autotune::research::ProtonSource::Ge,
+            proton_identity_sha256: "e".repeat(64),
+            process: CyberpunkProcessIdentity {
+                pid: stutter_core::ids::Pid::new(pid),
+                start_ticks,
+                uid: 1000,
+                app_id: 1_091_500,
+                build_id: 1,
+                executable_sha256: "a".repeat(64),
+            },
+            started_unix_nanos: 1,
+            completed_unix_nanos: 2,
+            result_directory: "result".into(),
+            metrics: NativeBenchmarkMetrics {
+                average_fps: 60.0,
+                minimum_fps: None,
+                maximum_fps: None,
+            },
+            context: None,
+            loaded_runtime: None,
+            runtime_binding: None,
+            managed_capture: capture,
+            files: Vec::new(),
+        }
+    };
+    let record = |id: &str, pid: u32, start_ticks: u64, frames: u64| ManagedCaptureRecordV1 {
+        contract: CONTRACT,
+        capture_id: id.to_owned(),
+        frame_log: "a.csv".into(),
+        frame_log_sha256: "0".repeat(64),
+        frames,
+        pid,
+        start_ticks,
+        capture_dir: PathBuf::from("/unused"),
+    };
+    let check = |natives: Vec<CyberpunkBenchmarkCompletion>, contract| {
+        records_consistent(natives.iter(), contract)
+    };
+    let good = vec![
+        native(1, 10, Some(record("one", 1, 10, 5))),
+        native(2, 20, Some(record("two", 2, 20, 5))),
+    ];
+    assert!(check(good, Some(CONTRACT)));
+    // Another process, another start time, no frames, or a capture two attempts share.
+    for bad in [
+        vec![native(1, 10, Some(record("one", 9, 10, 5)))],
+        vec![native(1, 10, Some(record("one", 1, 11, 5)))],
+        vec![native(1, 10, Some(record("one", 1, 10, 0)))],
+        vec![
+            native(1, 10, Some(record("one", 1, 10, 5))),
+            native(2, 20, Some(record("one", 2, 20, 5))),
+        ],
+        // A declared contract with no capture, and a capture nothing declared.
+        vec![native(1, 10, None)],
+    ] {
+        assert!(!check(bad, Some(CONTRACT)));
+    }
+    assert!(!check(
+        vec![native(1, 10, Some(record("one", 1, 10, 5)))],
+        None
+    ));
+    assert!(check(vec![native(1, 10, None)], None));
+}
+
+/// The read back is bounded: a log past the limit is refused by its size before it is read (a sparse file stands in).
+#[test]
+fn a_frame_log_past_the_read_limit_is_refused() {
+    let (_dir, compat) = study();
+    let mut capture = prepare(&CONTRACT, &compat, uid()).unwrap().0;
+    bind_process(&capture, uid(), "boot", 500, 9).unwrap();
+    write_log(&capture.dir, "a.csv", LOG, 0o600);
+    let _writing = observed(&mut capture, "a.csv");
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(capture.dir.join("a.csv"))
+        .unwrap()
+        .set_len(MAX_FRAME_LOG_BYTES + 1)
+        .unwrap();
+    let error = authenticate(&capture, uid(), "boot", (500, 9), 0).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("larger than the read-back limit"),
+        "{error}"
+    );
+}
