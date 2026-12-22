@@ -360,3 +360,39 @@ fn an_override_waives_product_maturity_but_never_the_prepared_transaction() {
         ))
     );
 }
+
+/// PL-00: the registry is a documented boundary. Any change to what may be applied autonomously, including a
+/// prerequisite, has to be made here as well.
+#[test]
+fn the_registry_is_exactly_these_two_contracts() {
+    assert_eq!(
+        AUTONOMOUS_CONTRACTS,
+        [
+            AutonomousContract {
+                operation: MutationOperationKind::CpuAffinityProfile,
+                workload: WorkloadKind::Game,
+                pressure: PressureKind::Scheduler,
+                objective: ObjectiveKind::GameRunnableLatency,
+                effect_scope: ActionEffectScope::LocalProcessTree,
+                prerequisites: &[
+                    "explicit_or_stable_game_target",
+                    "baseline_runnable_population_of_at_least_1000_samples",
+                    "prepared_rollback_token_durable_before_first_write",
+                ],
+            },
+            AutonomousContract {
+                operation: MutationOperationKind::CgroupPlacement,
+                workload: WorkloadKind::Game,
+                pressure: PressureKind::Scheduler,
+                objective: ObjectiveKind::GameRunnableLatency,
+                effect_scope: ActionEffectScope::Cgroup,
+                prerequisites: &[
+                    "administrator_configured_game_cgroup_target",
+                    "explicit_or_stable_game_target",
+                    "baseline_runnable_population_of_at_least_1000_samples",
+                    "prepared_rollback_token_durable_before_first_write",
+                ],
+            },
+        ]
+    );
+}
