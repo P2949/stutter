@@ -359,3 +359,43 @@ fn a_setting_study_and_a_monitoring_study_compose_in_one_campaign() {
         );
     }
 }
+
+/// Handing the monitor back never rewrites how the study ended: a cancelled study stays cancelled on every later tick and
+/// is not credited as qualified, and a stopped one earns no qualification.
+#[test]
+fn restoring_the_monitor_on_cancel_does_not_turn_the_ending_into_a_success() {
+    let (mut run, switch) = campaign();
+    assert!(!drive(&mut run, &switch, Session::Ignores, 4_000));
+    run.driver.cancel();
+    for _ in 0..5 {
+        let step = run.driver.tick(&mut || Ok(())).unwrap();
+        assert!(matches!(step, Step::Cancelled), "{step:?}");
+    }
+    assert!(!switch.lock().unwrap().wanted_off());
+    assert_ne!(
+        monitoring_study(&run).0,
+        Some(StudyResult::Qualified),
+        "a cancelled monitoring study was credited"
+    );
+}
+
+#[test]
+fn restoring_the_monitor_after_a_health_stop_keeps_the_stop_and_credits_nothing() {
+    let (mut run, switch) = campaign();
+    assert!(!drive(&mut run, &switch, Session::Ignores, 4_000));
+    super::super::baseline_campaign::HEALTH_STOP.with(|stop| stop.set(true));
+    let mut stopped = false;
+    for _ in 0..5 {
+        stopped |= matches!(
+            run.driver.tick(&mut || Ok(())).unwrap(),
+            Step::Stopped(_) | Step::Halted(_)
+        );
+    }
+    super::super::baseline_campaign::HEALTH_STOP.with(|stop| stop.set(false));
+    assert!(stopped);
+    for _ in 0..5 {
+        let _ = run.driver.tick(&mut || Ok(())).unwrap();
+    }
+    assert!(!switch.lock().unwrap().wanted_off());
+    assert_ne!(monitoring_study(&run).0, Some(StudyResult::Qualified));
+}
