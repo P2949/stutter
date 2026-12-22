@@ -2,6 +2,8 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
+source scripts/smoke/lib.sh
+schema_version=$(session_schema_version)
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -9,9 +11,9 @@ trap 'rm -rf "$tmp"' EXIT
 run="$tmp/run"
 mkdir -p "$run"
 
-cat >"$run/session.json" <<'JSON'
+cat >"$run/session.json" <<JSON
 {
-  "schema_version": 18,
+  "schema_version": ${schema_version},
   "run_name": "advisor-offline",
   "started_at": {"unix_seconds": 0, "unix_nanos": 0, "system_time_debug": "test"},
   "ended_at": {"unix_seconds": 1, "unix_nanos": 0, "system_time_debug": "test"},
@@ -54,6 +56,9 @@ RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-nightly-2026-06-06}" cargo run -p stutter 
 grep -q "Verdict" "$md_out"
 
 RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-nightly-2026-06-06}" cargo run -p stutter --quiet -- advisor --run "$run" --json >"$json_out"
-jq -e '.schema_version == 2 and has("verdict") and (.recommendations | type == "array")' "$json_out" >/dev/null
+# A run with no task and no interval can only ask for more data, and must not propose a change.
+jq -e '.schema_version == 2 and .verdict == "CollectMoreData" and .data_quality == "Medium"
+    and ([.recommendations[].title] == ["Collect more comparable data"])
+    and all(.recommendations[], .fix_plans[]; .safety_class == "ObserveOnly" or .safety_risk.safety_class == "ObserveOnly")' "$json_out" >/dev/null
 
 echo "PASS advisor_offline"

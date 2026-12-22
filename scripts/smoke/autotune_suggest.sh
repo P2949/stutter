@@ -57,10 +57,8 @@ trap cleanup EXIT
     >"${STDOUT_LOG}" \
     2>"${STDERR_LOG}"
 
-test -s "${DECISION_LOG}"
-grep -F '"mode":"suggest"' "${DECISION_LOG}" >/dev/null
-grep -F '"decision":"noop"' "${DECISION_LOG}" >/dev/null
-grep -E 'autotune profiles=|candidate|suggest' "${STDOUT_LOG}" >/dev/null
+source "${SCRIPT_DIR}/lib.sh"
+require_decisions_about_target "${DECISION_LOG}" Suggest "${TREE_PID}"
 
 echo "autotune suggest smoke passed"
 echo "profiles=${PROFILES}"

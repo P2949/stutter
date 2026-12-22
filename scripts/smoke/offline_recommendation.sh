@@ -2,6 +2,8 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
+source scripts/smoke/lib.sh
+schema_version=$(session_schema_version)
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -10,9 +12,9 @@ baseline="$tmp/baseline"
 tune="$tmp/tune"
 mkdir -p "$baseline" "$tune"
 
-cat >"$baseline/session.json" <<'JSON'
+cat >"$baseline/session.json" <<JSON
 {
-  "schema_version": 18,
+  "schema_version": ${schema_version},
   "run_name": "baseline",
   "started_at": {"unix_seconds": 0, "unix_nanos": 0, "system_time_debug": "test"},
   "ended_at": {"unix_seconds": 1, "unix_nanos": 0, "system_time_debug": "test"},
@@ -149,10 +151,13 @@ md_out="$tmp/recommend.md"
 json_out="$tmp/recommend.json"
 
 RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-nightly-2026-06-06}" cargo run -p stutter --quiet -- recommend --baseline "$baseline" --tune "$tune" >"$md_out"
-grep -q "Verdict" "$md_out"
+grep -q "NeedsRetest\|Needs retest" "$md_out"
 grep -q "Best profile" "$md_out"
 
 RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-nightly-2026-06-06}" cargo run -p stutter --quiet -- recommend --baseline "$baseline" --tune "$tune" --json >"$json_out"
-jq -e '.best_profile == "game-main-on-2-5" and (.verdict | IN("Recommended", "NeedsRetest", "NoRecommendation"))' "$json_out" >/dev/null
+# The tool derives these from the fixtures: 1210 from the baseline intervals, one baseline run is too few to trust.
+jq -e '.best_profile == "game-main-on-2-5" and .verdict == "NeedsRetest" and .confidence == "High"
+    and .diagnostic_baseline_raw_score_total == 1210 and .best_median_diagnostic_raw_score_total == 900
+    and .score_delta_abs == 310 and .baseline_valid_runs == 1' "$json_out" >/dev/null
 
 echo "PASS offline_recommendation"

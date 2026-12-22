@@ -47,3 +47,30 @@ run_or_skip_live() {
 
     return $status
 }
+
+# The decision log must show that the run observed the given target in the given mode, and that it started no
+# experiment. A banner or an empty target cannot satisfy this.
+require_decisions_about_target() {
+    local log="$1" mode="$2" tree_pid="$3"
+    if ! jq -se --arg mode "$mode" --argjson pid "$tree_pid" '
+        length > 0
+        and all(.[]; .mode == $mode and (.decision == "observed" or ($mode == "Suggest" and .decision == "suggested")))
+        and any(.[]; .target_root_pid == $pid and .active_target_count >= 1
+            and ($mode != "Suggest" or .planner != null))
+    ' "$log" >/dev/null; then
+        echo "FAIL: ${log} does not show ${mode} decisions about target ${tree_pid}" >&2
+        return 1
+    fi
+}
+
+# The session schema version the current source writes, so fixtures do not carry their own copy.
+session_schema_version() {
+    local version
+    version=$(sed -n 's/^pub const SESSION_SCHEMA_VERSION.*new(\([0-9][0-9]*\));$/\1/p' \
+        "$(repo_root)/stutter/src/recorder/mod.rs")
+    if [ -z "$version" ]; then
+        echo "FAIL: cannot read SESSION_SCHEMA_VERSION from the source" >&2
+        return 1
+    fi
+    echo "$version"
+}

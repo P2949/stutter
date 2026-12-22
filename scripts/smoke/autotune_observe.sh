@@ -50,9 +50,8 @@ trap cleanup EXIT
     >"${STDOUT_LOG}" \
     2>"${STDERR_LOG}"
 
-test -s "${DECISION_LOG}"
-grep -F '"mode":"observe"' "${DECISION_LOG}" >/dev/null
-grep -F '"decision":"noop"' "${DECISION_LOG}" >/dev/null
+source "${SCRIPT_DIR}/lib.sh"
+require_decisions_about_target "${DECISION_LOG}" Observe "${TREE_PID}"
 
 echo "autotune observe smoke passed"
 echo "decision_log=${DECISION_LOG}"

@@ -47,3 +47,69 @@ fn only_the_programs_own_final_privilege_error_skips_and_anything_else_fails() {
     // A time limit that was reached means the program ran.
     assert_eq!(run("echo \"Error: permission denied\" >&2; exit 124"), 124);
 }
+
+/// Runs a real autotune smoke script against a stand-in `stutter` that logs `record` for the target it was given.
+/// `TREE` in the record becomes that target.
+fn autotune_smoke(script: &str, record: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    let guard = crate::evidence_bundle::tests::Dir::new("smoke-autotune");
+    let fake = guard.0.join("stutter");
+    let body = format!(
+        "#!/usr/bin/env bash\nwhile [ $# -gt 0 ]; do\n  case $1 in\n    --tree-pid) tree=$2 ;;\n    \
+         --decision-log) log=$2 ;;\n  esac\n  shift\ndone\necho 'autotune profiles=x count=1 candidates=c'\n\
+         record='{record}'\necho \"${{record//TREE/$tree}}\" >\"$log\"\n"
+    );
+    std::fs::write(&fake, body).expect("fake");
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let root = std::env::current_dir()
+        .expect("cwd")
+        .ancestors()
+        .find(|dir| dir.join("scripts/smoke/lib.sh").is_file())
+        .expect("repo root")
+        .to_owned();
+    Command::new("bash")
+        .arg(root.join("scripts/smoke").join(script))
+        .env("STUTTER_BIN", &fake)
+        .env("OUT_DIR", guard.0.join("out"))
+        .env("SOAK_SECONDS", "1")
+        .env_remove("STUTTER_TREE_PID")
+        .env_remove("DECISION_LOG")
+        .output()
+        .expect("bash")
+        .status
+        .success()
+}
+
+/// The runtime's own spelling: debug-format modes and `decision_label` values.
+fn record(mode: &str, decision: &str, target: &str, planner: &str) -> String {
+    format!(
+        "{{\"mode\":\"{mode}\",\"decision\":\"{decision}\",\"target_root_pid\":{target},\
+         \"active_target_count\":1,\"planner\":{planner}}}"
+    )
+}
+
+#[test]
+fn the_observe_smoke_needs_an_observation_of_its_own_target_and_no_experiment() {
+    let smoke = |record: String| autotune_smoke("autotune_observe.sh", &record);
+    assert!(smoke(record("Observe", "observed", "TREE", "null")));
+    assert!(!smoke(record("Observe", "observed", "1", "null")));
+    assert!(!smoke(record("Suggest", "observed", "TREE", "null")));
+    assert!(!smoke(record(
+        "Observe",
+        "candidate_started",
+        "TREE",
+        "null"
+    )));
+    assert!(!smoke(String::new()));
+}
+
+#[test]
+fn the_suggest_smoke_is_not_satisfied_by_the_banner_without_planning() {
+    let smoke = |record: String| autotune_smoke("autotune_suggest.sh", &record);
+    assert!(smoke(record("Suggest", "observed", "TREE", "{}")));
+    assert!(smoke(record("Suggest", "suggested", "TREE", "{}")));
+    assert!(!smoke(record("Suggest", "observed", "TREE", "null")));
+    assert!(!smoke(record("Suggest", "candidate_started", "TREE", "{}")));
+    assert!(!smoke(record("Observe", "observed", "TREE", "{}")));
+}
