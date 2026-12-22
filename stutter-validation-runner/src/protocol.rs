@@ -190,4 +190,28 @@ mod deadline_tests {
         let mut byte = [0_u8; 1];
         assert_eq!(reader.read(&mut byte).unwrap(), 0);
     }
+
+    #[test]
+    fn a_peer_reading_slowly_cannot_extend_the_absolute_write_deadline() {
+        let (mut writer, mut reader) = UnixStream::pair().unwrap();
+        // Fill the socket so the frame has to wait for the reader.
+        writer.set_nonblocking(true).unwrap();
+        while writer.write(&[0_u8; 4096]).is_ok() {}
+        while writer.write(&[0_u8; 1]).is_ok() {}
+        writer.set_nonblocking(false).unwrap();
+        let trickle = thread::spawn(move || {
+            let mut byte = [0_u8; 1];
+            for _ in 0..40 {
+                thread::sleep(Duration::from_millis(10));
+                let _ = reader.read(&mut byte);
+            }
+            reader
+        });
+        let started = Instant::now();
+        let large = serde_json::json!("x".repeat(MAX_FRAME_BYTES - 8));
+        let result = write_frame_deadline(&mut writer, &large, started + Duration::from_millis(80));
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_millis(350));
+        drop(trickle.join().unwrap());
+    }
 }
