@@ -145,7 +145,8 @@ pub(crate) fn pin_authorized_binaries(auth: &Authorization) -> Result<PathBuf, D
 }
 
 fn read_authorized(path: &Path, expected: &str, what: &str) -> Result<Vec<u8>, Denial> {
-    let bytes = read_regular_bounded(path).map_err(|error| failure(error.to_string()))?;
+    let bytes = read_regular_bounded(path)
+        .map_err(|error| failure(format!("service source {what}: {error}")))?;
     if sha256_hex(&bytes) != expected {
         return Err(failure(format!(
             "service source {what} differs from root authorization"

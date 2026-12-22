@@ -5,7 +5,7 @@ use std::{
     fs,
     os::unix::{ffi::OsStringExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     time::{Duration, Instant},
 };
 
@@ -19,6 +19,7 @@ use crate::{
 };
 
 mod helpers;
+mod launch;
 pub(crate) use helpers::rewrite_privileged_plan;
 use helpers::{campaign_dir, contain_end, recording_attempt};
 #[cfg(test)]
@@ -181,23 +182,6 @@ impl SystemExecutor {
         secure_output::prepare_directory(&base, relative, owner)
             .map_err(|error| failure(format!("prepare output directory: {error}")))
     }
-
-    fn command(plan: &PlannedCommand) -> Command {
-        let mut command = Command::new(&plan.program);
-        command
-            .args(&plan.args)
-            .current_dir(&plan.cwd)
-            .env_clear()
-            .env("PATH", &plan.path_env)
-            .env("HOME", &plan.attempt_dir)
-            .stdin(Stdio::null())
-            // Its own group, so a timeout or the end of the run can end every descendant.
-            .process_group(0);
-        if let Some(cargo_home) = &plan.cargo_home {
-            command.env("CARGO_HOME", cargo_home);
-        }
-        command
-    }
 }
 
 impl SystemExecutor {
@@ -215,13 +199,7 @@ impl SystemExecutor {
         if self.cancellation.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(failure("campaign action was cancelled before launch"));
         }
-        let owned_plan = if self.drop_to_owner {
-            crate::service::pin_authorized_binaries(auth)?;
-            rewrite_privileged_plan(auth, plan)?
-        } else {
-            plan.clone()
-        };
-        let plan = &owned_plan;
+        let plan = &launch::LaunchPlan::snapshot(self.drop_to_owner, auth, plan)?;
         self.prepare_dir(auth, &plan.attempt_dir)?;
         let logs = plan.attempt_dir.join("logs");
         self.prepare_dir(auth, &logs)?;
@@ -235,7 +213,7 @@ impl SystemExecutor {
             .then_some((auth.owner_uid, auth.owner_gid));
         let log = secure_output::create_exclusive_file(&base, relative_log, owner)
             .map_err(|error| failure(format!("create log: {error}")))?;
-        let mut command = Self::command(plan);
+        let mut command = plan.command();
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         // Without a suite-delegated leaf every action runs in a fresh kernel-owned cgroup, so a
         // detached (setsid) or environment-cleared descendant cannot outlive the action. There is
@@ -352,17 +330,12 @@ impl ActionExecutor for SystemExecutor {
         }
         verify_pinned(&stutter_path(auth), &auth.stutter_sha256)?;
         let plan = plan_privileged_worker(auth, &self.worker_dir);
-        let plan = if self.drop_to_owner {
-            crate::service::pin_authorized_binaries(auth)?;
-            rewrite_privileged_plan(auth, &plan)?
-        } else {
-            plan
-        };
+        let plan = launch::LaunchPlan::snapshot(self.drop_to_owner, auth, &plan)?;
         let socket = plan.raw.clone();
         crate::secure_output::prepare_socket_parent(&socket, auth.owner_uid)
             .map_err(|e| failure(format!("prepare worker socket: {e}")))?;
         // Runs with the runner's own identity (root): the whole point is the privileged writes.
-        let mut command = Self::command(&plan);
+        let mut command = plan.command();
         command
             .env("HOME", &self.worker_dir)
             .stdout(Stdio::null())
@@ -581,14 +554,9 @@ impl ActionExecutor for SystemExecutor {
         };
         let (cpu, seconds) = (*cpu, *seconds);
         let plan = plan_scheduler_burst(auth, envelope)?;
-        let plan = if self.drop_to_owner {
-            crate::service::pin_authorized_binaries(auth)?;
-            rewrite_privileged_plan(auth, &plan)?
-        } else {
-            plan
-        };
+        let plan = launch::LaunchPlan::snapshot(self.drop_to_owner, auth, &plan)?;
         verify_pinned(&xtask_path(auth), &auth.xtask_sha256)?;
-        let mut command = Self::command(&plan);
+        let mut command = plan.command();
         command.stdout(Stdio::null()).stderr(Stdio::null());
         // While still privileged: pin to the target CPU and take SCHED_FIFO priority. Both
         // persist across the id/capability drop and the exec that follow.
