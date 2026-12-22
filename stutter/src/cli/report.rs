@@ -296,6 +296,7 @@ pub(super) struct CheckArgs {
     #[arg(long = "baseline", value_name = "PATH")]
     pub(super) baseline: PathBuf,
 
+    /// Must be the same workload on the same CPU hardware as the baseline, and no more than twice as long or short.
     #[arg(long = "current", value_name = "PATH")]
     pub(super) current: PathBuf,
 

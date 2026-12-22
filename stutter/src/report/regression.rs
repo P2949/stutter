@@ -54,6 +54,35 @@ fn ensure_comparable_sessions(baseline: &SessionFile, current: &SessionFile) -> 
                 .is_newer_than(crate::recorder::SESSION_SCHEMA_VERSION),
         "regression_check_failed: the runs' session schemas differ or are newer than this stutter binary"
     );
+    // Kernels may differ: that is often what is being compared. The hardware and the length may not.
+    let hardware = |session: &SessionFile| {
+        let metadata = &session.core.metadata;
+        let topology = metadata
+            .cpu_topology
+            .iter()
+            .map(|cpu| {
+                (
+                    cpu.cpu,
+                    cpu.core_id.clone(),
+                    cpu.physical_package_id.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        (metadata.cpu_possible.clone(), topology)
+    };
+    anyhow::ensure!(
+        hardware(baseline) == hardware(current),
+        "regression_check_failed: the runs were recorded on different CPU hardware"
+    );
+    // The maximum grows with the length of a run.
+    let (short, long) = (
+        baseline.core.duration_ms.min(current.core.duration_ms),
+        baseline.core.duration_ms.max(current.core.duration_ms),
+    );
+    anyhow::ensure!(
+        long <= short.saturating_mul(2),
+        "regression_check_failed: one run is more than twice as long as the other ({short} ms and {long} ms)"
+    );
     for (field, before, after) in [
         (
             "workload_label",

@@ -33,7 +33,7 @@ fn report_check_detects_regression_from_new_scored_task() {
             ended_at: mk_dummy_time(),
             monotonic_start_ns: Some(0),
             monotonic_end_ns: Some(1000),
-            duration_ms: 1,
+            duration_ms: 1000,
             mangohud_start_offset: None,
             mangohud_first_frame_monotonic_ns: None,
             mangohud_first_frame_raw_elapsed_ms: None,
@@ -94,4 +94,65 @@ fn report_check_detects_regression_from_new_scored_task() {
 
     let _ = fs::remove_dir_all(baseline_dir);
     let _ = fs::remove_dir_all(current_dir);
+}
+
+/// Two copies of one recording, the second changed by `change`, compared with a threshold nothing reaches.
+fn check_after(change: impl FnOnce(&mut serde_json::Value)) -> Result<(), String> {
+    let root = tempfile::tempdir().unwrap();
+    let (baseline, current) = (root.path().join("baseline"), root.path().join("current"));
+    write_minimal_recording_fixture(&baseline);
+    write_minimal_recording_fixture(&current);
+    let path = current.join("session.json");
+    let mut session: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    change(&mut session);
+    fs::write(&path, serde_json::to_vec(&session).unwrap()).unwrap();
+    report::check_percentile_regression(&baseline, &current, 1e9).map_err(|error| error.to_string())
+}
+
+#[test]
+fn a_run_that_cannot_be_compared_is_refused_rather_than_passed() {
+    check_after(|_| {}).expect("two copies of one recording compare");
+    let refused = |change: fn(&mut serde_json::Value), why: &str| {
+        let error = check_after(change).unwrap_err();
+        assert!(error.contains(why), "{why}: {error}");
+    };
+    refused(
+        |s| s["workload_label"] = "another".into(),
+        "workload_label differs",
+    );
+    refused(
+        |s| s["route_label"] = "another".into(),
+        "route_label differs",
+    );
+    refused(|s| s["intervals_dropped"] = 1.into(), "lost events");
+    refused(
+        |s| s["event_stream_write_errors"] = 1.into(),
+        "of low quality",
+    );
+    refused(
+        |s| s["metadata"]["cpu_possible"] = "0-127".into(),
+        "different CPU hardware",
+    );
+    refused(
+        |s| s["duration_ms"] = (s["duration_ms"].as_u64().unwrap() * 3).into(),
+        "more than twice as long",
+    );
+    check_after(|s| s["metadata"]["kernel_osrelease"] = "another".into())
+        .expect("a kernel change is comparable");
+}
+
+#[test]
+fn a_run_is_not_compared_with_itself_and_thresholds_must_be_finite_and_positive() {
+    let root = tempfile::tempdir().unwrap();
+    let run = root.path().join("run");
+    write_minimal_recording_fixture(&run);
+    let error = report::check_percentile_regression(&run, &run, 1e9).unwrap_err();
+    assert!(error.to_string().contains("same run"), "{error}");
+    for threshold in [f64::NAN, f64::INFINITY, -1.0] {
+        let error = report::check_percentile_regression(&run, &run, threshold).unwrap_err();
+        assert!(
+            error.to_string().contains("finite and non-negative"),
+            "{error}"
+        );
+    }
 }
