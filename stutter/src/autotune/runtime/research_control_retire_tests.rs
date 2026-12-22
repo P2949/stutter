@@ -125,3 +125,38 @@ fn facts_answers_with_the_residents_own_values_or_names_why_it_has_none() {
         "{refused}"
     );
 }
+
+#[test]
+fn the_facts_answer_is_small_read_only_and_carries_no_path_or_account() {
+    let (_parent, dir) = campaign_dir();
+    let (_, facts) = fixture();
+    let mut coordinator = ResearchCoordinator::new(Some(dir), Some(facts), "Ready");
+    let before = coordinator.status();
+    let answer = send(&mut coordinator, ResearchRequest::Facts {}, 100);
+    assert!(answer.len() <= 4096, "{} bytes", answer.len());
+    assert!(
+        !answer.contains("/home/") && !answer.contains("/nix/"),
+        "{answer}"
+    );
+    assert!(!answer.to_ascii_lowercase().contains("steamid"), "{answer}");
+    assert_eq!(
+        coordinator.status(),
+        before,
+        "asking for facts changes nothing"
+    );
+}
+
+#[test]
+fn a_facts_request_cannot_carry_facts_of_its_own() {
+    assert!(serde_json::from_str::<ResearchRequest>(r#"{"verb":"facts"}"#).is_ok());
+    for body in [
+        r#"{"verb":"facts","source_sha256":"00"}"#,
+        r#"{"verb":"facts","facts":{"build_id":1}}"#,
+        r#"{"verb":"facts","policy_sha256":"00","boot_id":"x"}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<ResearchRequest>(body).is_err(),
+            "{body} was accepted"
+        );
+    }
+}
