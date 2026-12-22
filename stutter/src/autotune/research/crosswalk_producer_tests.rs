@@ -109,6 +109,21 @@ fn a_single_attempt_short_of_the_floor_or_a_campaign_with_no_windows_observes_no
     assert!(verified(Some(&record), &c.file, c.uid, &"cd".repeat(32)).is_err());
 }
 
+#[test]
+fn a_window_that_claims_zero_psi_samples_never_observes_the_pressure_dossier() {
+    let c = campaign();
+    // Every other channel looked enough times; PSI reports none (a forged or broken zero).
+    child(
+        &c,
+        "0123456789abcdef",
+        vec![window(0, 50, 50), window(0, 50, 50)],
+    );
+    produce(&c.file, c.uid, CAMPAIGN).unwrap();
+    let seen = observed(&c).expect("the other dossiers were observed");
+    assert!(!seen.contains(&"5.22".to_owned()), "{seen:?}");
+    assert!(seen.contains(&"5.13".to_owned()), "{seen:?}");
+}
+
 /// In a real campaign the study directory holds one subdirectory per campaign, and the producer writes the record
 /// there. The report must read it from that same directory: looking in the study directory above it finds nothing.
 #[test]
