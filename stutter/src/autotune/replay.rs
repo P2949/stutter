@@ -621,6 +621,24 @@ mod tests {
     }
 
     #[test]
+    fn what_the_bus_lost_for_a_consumer_also_makes_a_replay_low_quality() {
+        let root = replay_fixture_root("consumer-loss");
+        let mut artifacts = session_io::load_run_artifacts(
+            &root.join("gpu_bound"),
+            ArtifactSelection::autotune_replay(),
+        )
+        .unwrap();
+        artifacts.session.core.drop_counters.consumer_lost_frames = 2;
+        artifacts.session.core.drop_counters.consumer_lost_intervals = 1;
+        assert!(is_low_quality_replay(&artifacts));
+        assert_eq!(
+            low_quality_reasons(&artifacts),
+            ["eBPF drop counters observed: 3"]
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn session_tasks_convert_to_target_snapshot_parts() {
         let tasks = vec![
             session_task(7, true, TaskClass::Game),
