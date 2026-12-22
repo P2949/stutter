@@ -553,3 +553,37 @@ fn a_leftover_dispatcher_temp_blocks_the_record_and_is_kept() {
     assert!(!dir.path().join("dispatcher-run.json").exists());
     assert_eq!(std::fs::read(&temp).unwrap(), b"{\"torn\":");
 }
+
+/// A crash while writing the launch-requested marker: the launch still counts as requested, so it is never sent again,
+/// while the dispatcher cannot read when it was requested and so consumes nothing.
+#[test]
+fn a_torn_launch_marker_is_still_requested_and_authorizes_no_dispatch() {
+    let (dir, file, intent, slot) = fixture();
+    let now = intent.issued_unix_seconds + 1;
+    arm_attempt(&file, &intent, &slot, spec(), (now, 60)).unwrap();
+    assert!(!launch_marker_present(&file, intent.uid).unwrap());
+    mark_launch_requested(&file).unwrap();
+    let path = dir.path().join(LAUNCH_REQUESTED_NAME);
+    let whole = std::fs::read(&path).unwrap();
+    for cut in [0, 1, whole.len() / 2, whole.len() - 1] {
+        std::fs::write(&path, &whole[..cut]).unwrap();
+        assert!(launch_marker_present(&file, intent.uid).unwrap(), "{cut}");
+        assert!(mark_launch_requested(&file).is_err(), "{cut}");
+        let dispatched = authorize_dispatch(
+            &file,
+            &argv("run"),
+            &env(),
+            intent.uid,
+            now + 1,
+            &|_, _| Ok(()),
+            &|_| Ok(u64::MAX),
+        );
+        assert!(dispatched.is_err(), "{cut} bytes authorized a dispatch");
+        assert_eq!(std::fs::read(&path).unwrap(), &whole[..cut]);
+    }
+    let burned = std::fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .any(|entry| entry.file_name().to_string_lossy().starts_with("used-"));
+    assert!(!burned);
+}
