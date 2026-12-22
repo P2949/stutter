@@ -208,3 +208,44 @@ fn a_feature_row_states_configured_activated_functional_and_measured_apart() {
     assert_eq!(blocked["configured"], false);
     assert!(blocked["activated"].is_null());
 }
+
+/// Any one failed campaign-level gate withdraws every claim, even with a reproduced holdout and verified raw files.
+#[test]
+fn each_campaign_gate_alone_withdraws_the_best_configuration_claim() {
+    let response = |field: Option<&str>, result: &str| {
+        let mut response = json!({
+            "verdict": { "final_gate_qualified": true, "loaded_runtime_qualified": true,
+                "raw_files_verified": true, "restoration_verified": true },
+            "child_studies": [ { "study_sha256": "aaaa", "profile": "cpu", "stage": {"stage": "holdout"},
+                "result": result, "reason": "" } ],
+            "child_reports": { "missing": [], "children": [ { "study": "aaaa", "reconstruction": true,
+                "raw_files_verified": true, "replication": "reproduced",
+                "report": { "arms": [ { "source": "ge", "pairs": 8, "numeric_verdict": "improved" } ] } } ] }
+        });
+        if let Some(field) = field {
+            response["verdict"][field] = false.into();
+        }
+        section(&response)
+    };
+    let whole = response(None, "qualified");
+    assert!(
+        whole.contains("cpu holdout (aaaa): best source-qualified configuration: ge"),
+        "{whole}"
+    );
+    for field in [
+        "final_gate_qualified",
+        "loaded_runtime_qualified",
+        "raw_files_verified",
+        "restoration_verified",
+    ] {
+        let text = response(Some(field), "qualified");
+        assert!(
+            text.contains("so no configuration is claimed")
+                && !text.contains("best source-qualified"),
+            "{field}: {text}"
+        );
+    }
+    // A holdout whose own plan entry did not qualify is no result either.
+    let blocked = response(None, "blocked");
+    assert!(!blocked.contains("best source-qualified"), "{blocked}");
+}
