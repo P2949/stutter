@@ -439,4 +439,19 @@ mod claim_tests {
         claim_holdout(&dir.0).unwrap();
         assert!(claim_holdout(&dir.0).is_err());
     }
+
+    #[test]
+    fn a_claim_survives_the_evaluation_that_died_after_it_and_blocks_any_retry() {
+        let dir = crate::evidence_bundle::tests::Dir::new("holdout-crash");
+        claim_holdout(&dir.0).unwrap();
+        // The evaluation dies here, before any decision is written: nothing removes the claim.
+        let claim = dir.0.join("holdout-claim.json");
+        assert!(claim.is_file());
+        let error = claim_holdout(&dir.0).expect_err("the holdout was already looked at");
+        assert!(
+            format!("{error:#}").contains("already claimed"),
+            "{error:#}"
+        );
+        assert_eq!(std::fs::read(&claim).unwrap(), b"{\"claimed\":true}\n");
+    }
 }
