@@ -168,6 +168,34 @@ mod tests {
     }
 
     #[test]
+    fn an_in_place_truncation_restarts_from_the_top_and_a_fifo_is_refused_without_blocking() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("log.ndjson");
+        std::fs::write(&path, "one\ntwo\nthree\n").unwrap();
+        let mut tail = NdjsonTail::from_start(&path);
+        assert_eq!(tail.read_records().unwrap().len(), 3);
+        std::fs::write(&path, "four\n").unwrap();
+        assert_eq!(tail.read_records().unwrap(), ["four"]);
+
+        let fifo = dir.path().join("fifo.ndjson");
+        // mkfifo through the tool keeps unsafe out of this module.
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut tail = NdjsonTail::from_start(&fifo);
+        let started = std::time::Instant::now();
+        assert!(tail.read_records().is_err(), "a FIFO is not a log");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "no blocking open"
+        );
+    }
+
+    #[test]
     fn a_malformed_record_does_not_take_the_valid_ones_with_it() {
         let parsed = parse_records(
             Path::new("log"),
