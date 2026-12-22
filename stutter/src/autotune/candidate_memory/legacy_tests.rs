@@ -70,3 +70,69 @@ fn a_legacy_record_without_a_summary_keeps_its_cooldown_but_grants_no_credit() {
     );
     assert!(memory.workload_rank_hint(&kept, &context).is_none());
 }
+
+#[test]
+fn an_unknown_topology_keeps_cooldowns_but_shares_no_credit() {
+    let mut context = context_with_distribution(vec![model::CandidateClassCount {
+        class: TaskClass::Game,
+        count: 4,
+    }]);
+    context.cpu_topology_signature = Some("inventory+unknown-topology+boot".to_owned());
+    let reverted = fake_candidate();
+    let kept = CandidateAction::fake(
+        ActionId::new("cpu-affinity-profile:kept".to_owned()),
+        SafetyClass::ReversibleLowRisk,
+    );
+    let mut memory = CandidateMemory::default();
+    record(
+        &mut memory,
+        &reverted,
+        &context,
+        CandidateMemoryResult::Reverted,
+    );
+    record(&mut memory, &kept, &context, CandidateMemoryResult::Kept);
+    assert!(
+        memory
+            .cooldown_remaining_for_workload_action(&reverted, &context, 2_000)
+            .is_some()
+    );
+    assert!(memory.workload_rank_hint(&kept, &context).is_none());
+}
+
+#[test]
+fn a_kept_result_speaks_only_for_the_topology_it_was_measured_on() {
+    let mut context = context_with_distribution(vec![model::CandidateClassCount {
+        class: TaskClass::Game,
+        count: 4,
+    }]);
+    context.cpu_topology_signature = Some("inventory+eight-cpus+boot".to_owned());
+    let reverted = fake_candidate();
+    let kept = CandidateAction::fake(
+        ActionId::new("cpu-affinity-profile:kept".to_owned()),
+        SafetyClass::ReversibleLowRisk,
+    );
+    let mut memory = CandidateMemory::default();
+    record(
+        &mut memory,
+        &reverted,
+        &context,
+        CandidateMemoryResult::Reverted,
+    );
+    record(&mut memory, &kept, &context, CandidateMemoryResult::Kept);
+    assert_eq!(memory.workload_rank_hint(&kept, &context), Some(-100));
+
+    let mut hotplugged = context.clone();
+    hotplugged.cpu_topology_signature = Some("inventory+six-cpus+boot".to_owned());
+    assert!(memory.workload_rank_hint(&kept, &hotplugged).is_none());
+    assert!(
+        memory
+            .cooldown_remaining_for_workload_action(&reverted, &hotplugged, 2_000)
+            .is_some(),
+        "a topology change cleared a cooldown"
+    );
+    // A store written before the signature was kept.
+    for entry in &mut memory.workload_actions {
+        entry.topology_signature = None;
+    }
+    assert!(memory.workload_rank_hint(&kept, &context).is_none());
+}

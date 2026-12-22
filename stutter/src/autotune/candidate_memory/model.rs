@@ -91,6 +91,9 @@ pub struct WorkloadActionMemory {
     pub exe_dev: Option<u64>,
     pub exe_ino: Option<u64>,
     pub cgroup_path: Option<String>,
+    /// The context signature the result was measured on. A record without it grants no credit where one is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topology_signature: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity_summary: Option<CandidateIdentitySummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -107,11 +110,18 @@ impl WorkloadActionMemory {
     }
 
     /// Whether this entry may count in the candidate's favour: it must be undamaged and name the
-    /// same workload identity exactly. Penalties and cooldowns need only `matches_context`.
+    /// same workload identity exactly, on a topology that could be read. Penalties and cooldowns need only
+    /// `matches_context`.
     pub fn grants_credit(&self, context: &CandidateContextHashInput) -> bool {
+        let context = context.clone().normalized();
+        let topology = context.cpu_topology_signature.as_deref();
         !self.is_degraded()
+            && !topology.is_some_and(|signature| {
+                signature.contains(crate::autotune::runtime::UNKNOWN_TOPOLOGY)
+            })
+            && self.topology_signature.as_deref() == topology
             && self.identity_summary.is_some()
-            && self.identity_summary == context.clone().normalized().workload_identity_summary()
+            && self.identity_summary == context.workload_identity_summary()
     }
 
     pub fn matches_context(&self, context: &CandidateContextHashInput) -> bool {

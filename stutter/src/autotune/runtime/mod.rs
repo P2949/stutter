@@ -37,6 +37,7 @@ pub(crate) mod worker;
 
 pub(crate) use config::validate_runtime_config;
 pub use config::{AutotuneRuntimeConfig, daemon_config_for_runtime_mode};
+pub(crate) use context_signature::UNKNOWN_TOPOLOGY;
 pub use daemon_state::daemon_phase_from_controller_phase;
 pub(crate) use decision_view::data_quality_label;
 pub(crate) use phase::AutotuneRuntimePhase;

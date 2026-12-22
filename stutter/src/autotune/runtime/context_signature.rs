@@ -18,6 +18,8 @@ use crate::{
 };
 
 const TTL: Duration = Duration::from_secs(60);
+/// Stands for every topology that could not be read, so it identifies none of them.
+pub(crate) const UNKNOWN_TOPOLOGY: &str = "unknown-topology";
 
 /// How the three parts are joined; a pure function so the format is fixed and testable.
 pub(super) fn compose(
@@ -46,16 +48,15 @@ pub(super) fn cgroup_cpus(root: &Path, cgroup: &str) -> Option<Vec<u32>> {
 }
 
 fn compute(inventory_hash: &str, cgroup: Option<&str>) -> String {
-    let system = Path::new("/sys/devices/system");
+    compute_at(Path::new("/sys/devices/system"), inventory_hash, cgroup)
+}
+
+fn compute_at(system: &Path, inventory_hash: &str, cgroup: Option<&str>) -> String {
     let environment =
         BootEnvironment::read_at(Path::new("/proc"), Path::new("/sys"), Path::new("/run"));
     let Ok(base) = TopologyModel::read_at(system) else {
-        // Still a full key, so a result from an unreadable topology only matches its own kind.
-        return compose(
-            inventory_hash,
-            "unknown-topology",
-            &environment.context_hash,
-        );
+        // Still a full key, so cooldowns recorded here keep applying. It never carries credit: see `grants_credit`.
+        return compose(inventory_hash, UNKNOWN_TOPOLOGY, &environment.context_hash);
     };
     let effective = cgroup
         .and_then(|cgroup| cgroup_cpus(Path::new("/sys/fs/cgroup"), cgroup))
@@ -85,5 +86,21 @@ impl AutotuneRuntime {
         let value = compute(inventory_hash, cgroup);
         *cache = Some((now, cache_key, value.clone()));
         value
+    }
+}
+
+#[cfg(test)]
+mod unknown_tests {
+    #[test]
+    fn an_unreadable_topology_is_marked_as_unknown_and_a_readable_one_is_not() {
+        let empty = tempfile::tempdir().unwrap();
+        assert!(
+            super::compute_at(empty.path(), "inventory", None).contains(super::UNKNOWN_TOPOLOGY)
+        );
+        let system = std::path::Path::new("/sys/devices/system");
+        assert!(
+            !super::compute_at(system, "inventory", None).contains(super::UNKNOWN_TOPOLOGY),
+            "this host's topology was not readable"
+        );
     }
 }

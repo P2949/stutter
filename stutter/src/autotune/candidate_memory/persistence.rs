@@ -135,6 +135,7 @@ impl CandidateMemory {
                 .map(|fingerprint| fingerprint.ino()),
             cgroup_path: context.cgroup_path.clone(),
             identity_summary: context.workload_identity_summary(),
+            topology_signature: context.cpu_topology_signature.clone(),
             degraded_reason: None,
         };
 
