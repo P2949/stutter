@@ -95,6 +95,30 @@ fn command_failure(acceptance: Acceptance, error: &anyhow::Error) -> anyhow::Err
     }
 }
 
+/// The kernel's count after the resume, which must be readable and higher: a command that returned and a controller
+/// that reacted do not show that the machine slept.
+fn counted_after(before: u64, after: Option<u64>) -> anyhow::Result<u64> {
+    let after = after.context("suspend_stats is unreadable after resume")?;
+    ensure!(
+        after > before,
+        "kernel suspend_stats did not record a successful suspend"
+    );
+    Ok(after)
+}
+
+/// Cleans up whatever the case did, then reports the case. A case that passed but left an owned task running is not a
+/// pass.
+fn after_cleanup(
+    result: anyhow::Result<Value>,
+    cleanup: impl FnOnce() -> anyhow::Result<bool>,
+) -> anyhow::Result<Value> {
+    let clean = cleanup()?;
+    let mut result = result?;
+    ensure!(clean, "owned helper cleanup/reaping failed");
+    result["cleanup_verified"] = json!(true);
+    Ok(result)
+}
+
 fn unix_ms() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -325,41 +349,61 @@ fn case(
             "independent readback differs after resume"
         );
         write_json(&out.join("restored.json"), &procfs::value(&restored))?;
-        let suspends_after =
-            suspend_successes().context("suspend_stats is unreadable after resume")?;
-        ensure!(
-            suspends_after > suspends_before,
-            "kernel suspend_stats did not record a successful suspend"
-        );
+        let suspends_after = counted_after(suspends_before, suspend_successes())?;
         Ok(
             json!({"status":"PASS","processes":3,"tasks":5,"pre_suspend":pre,"resume":handled,
             "kernel_suspend_stats":{"before":suspends_before,"after":suspends_after},
             "independent_restoration":true}),
         )
     })();
-    let _ = workload.0.kill();
-    let root_reaped = workload.0.wait().is_ok();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !procfs::stopped(&before) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let cleanup = procfs::stopped(&before);
-    write_json(
-        &out.join("cleanup.json"),
-        &json!({"root_reaped":root_reaped,"all_owned_task_identities_ceased_running":cleanup}),
-    )?;
-    let mut result = result?;
-    ensure!(
-        cleanup && root_reaped,
-        "owned helper cleanup/reaping failed"
-    );
-    result["cleanup_verified"] = json!(true);
-    Ok(result)
+    after_cleanup(result, || {
+        let _ = workload.0.kill();
+        let root_reaped = workload.0.wait().is_ok();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !procfs::stopped(&before) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let stopped = procfs::stopped(&before);
+        write_json(
+            &out.join("cleanup.json"),
+            &json!({"root_reaped":root_reaped,"all_owned_task_identities_ceased_running":stopped}),
+        )?;
+        Ok(stopped && root_reaped)
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Acceptance, acceptance, command_failure, may_repeat_with_sudo, request_suspend};
+    use super::{
+        Acceptance, acceptance, after_cleanup, command_failure, counted_after,
+        may_repeat_with_sudo, request_suspend,
+    };
+
+    #[test]
+    fn a_resume_without_a_readable_higher_kernel_count_is_not_a_suspend() {
+        assert_eq!(counted_after(7, Some(8)).unwrap(), 8);
+        for after in [None, Some(7), Some(6)] {
+            assert!(counted_after(7, after).is_err(), "{after:?}");
+        }
+    }
+
+    #[test]
+    fn cleanup_runs_whatever_the_case_did_and_a_dirty_pass_is_not_a_pass() {
+        let mut ran = 0;
+        let failed = after_cleanup(Err(anyhow::anyhow!("failed resume")), || {
+            ran += 1;
+            Ok(true)
+        });
+        assert_eq!(failed.unwrap_err().to_string(), "failed resume");
+        let dirty = after_cleanup(Ok(serde_json::json!({})), || {
+            ran += 1;
+            Ok(false)
+        });
+        assert!(dirty.unwrap_err().to_string().contains("cleanup"));
+        let clean = after_cleanup(Ok(serde_json::json!({})), || Ok(true)).unwrap();
+        assert_eq!(clean["cleanup_verified"], true);
+        assert_eq!(ran, 2);
+    }
 
     /// One suspend request only: a request is repeated solely when it was refused authorisation and the kernel's own
     /// counter shows no suspend happened (XT-01/XT-02).
