@@ -575,7 +575,7 @@ fn confidence_for(
     }
 }
 
-fn pair_quality(
+pub(super) fn pair_quality(
     baseline: ObjectiveSignalQuality,
     candidate: ObjectiveSignalQuality,
 ) -> ObjectiveSignalQuality {

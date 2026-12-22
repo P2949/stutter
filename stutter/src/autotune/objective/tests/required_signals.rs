@@ -50,3 +50,20 @@ fn each_objective_names_exactly_its_own_missing_mandatory_signals() {
         ["irq_overlap_count", "irq_worst_overlap_ns"]
     );
 }
+
+/// Two windows of identical source quality keep it; two of different quality are only as good as the worse one.
+#[test]
+fn a_pair_is_as_good_as_its_worse_window_and_identical_quality_is_kept() {
+    use ObjectiveSignalQuality::{Approximate, Derived, Direct, Missing};
+
+    use super::super::decision::pair_quality;
+    let order = [Direct, Derived, Approximate, Missing];
+    for (i, a) in order.into_iter().enumerate() {
+        assert_eq!(pair_quality(a, a), a, "identical quality {a:?} is kept");
+        for (j, b) in order.into_iter().enumerate() {
+            let worse = order[i.max(j)];
+            assert_eq!(pair_quality(a, b), worse, "{a:?} with {b:?}");
+            assert_eq!(pair_quality(b, a), worse, "{b:?} with {a:?}");
+        }
+    }
+}
