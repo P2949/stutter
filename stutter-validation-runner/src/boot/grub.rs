@@ -39,6 +39,36 @@ fn quoted_after<'a>(line: &'a str, marker: &str) -> Option<&'a str> {
     Some(&rest[start..start + end])
 }
 
+/// The block braces on one line of GRUB script: those inside quotes, escaped, or in a comment are text. `quote`
+/// carries an unclosed quote over to the next line.
+fn block_braces(line: &str, quote: &mut Option<char>) -> (usize, usize) {
+    let (mut opens, mut closes) = (0, 0);
+    let mut escaped = false;
+    let mut word_start = true;
+    for character in line.chars() {
+        if escaped {
+            escaped = false;
+        } else if let Some(open) = *quote {
+            // A backslash escapes inside double quotes only.
+            escaped = open == '"' && character == '\\';
+            if character == open {
+                *quote = None;
+            }
+        } else {
+            match character {
+                '#' if word_start => break,
+                '\\' => escaped = true,
+                '\'' | '"' => *quote = Some(character),
+                '{' => opens += 1,
+                '}' => closes += 1,
+                _ => {}
+            }
+        }
+        word_start = quote.is_none() && !escaped && (character.is_whitespace() || character == ';');
+    }
+    (opens, closes)
+}
+
 /// Parses `menuentry` blocks, nesting `submenu`s into `>`-joined ids as `grub-reboot` expects.
 pub fn parse_grub_cfg(text: &str) -> Vec<BootEntry> {
     let mut entries = Vec::new();
@@ -46,6 +76,7 @@ pub fn parse_grub_cfg(text: &str) -> Vec<BootEntry> {
     let mut depth = 0_usize;
     let mut current: Option<BootEntry> = None;
     let mut current_depth = 0_usize;
+    let mut quote = None;
     for line in text.lines() {
         let trimmed = line.trim_start();
         if trimmed.starts_with("submenu ") {
@@ -82,8 +113,8 @@ pub fn parse_grub_cfg(text: &str) -> Vec<BootEntry> {
                 entry.version = image.rsplit_once("vmlinuz-").map(|(_, v)| v.to_owned());
             }
         }
-        depth += trimmed.matches('{').count();
-        let closes = trimmed.matches('}').count();
+        let (opens, closes) = block_braces(trimmed, &mut quote);
+        depth += opens;
         for _ in 0..closes {
             depth = depth.saturating_sub(1);
             if current.is_some() && depth == current_depth {

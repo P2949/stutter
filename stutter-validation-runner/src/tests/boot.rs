@@ -507,3 +507,37 @@ fn only_the_listed_boot_tools_have_a_trusted_path_and_nothing_else_is_run() {
         );
     }
 }
+
+#[test]
+fn braces_in_quotes_escapes_and_comments_do_not_move_grub_entry_boundaries() {
+    let config = r#"
+submenu 'Advanced } options' $menuentry_id_option 'adv' {
+    # a stray } in a comment
+    menuentry 'Linux :} {{ test' --class "a}b" $menuentry_id_option 'one' {
+        echo "first line }
+        second line } of one string" \}
+        linux /boot/vmlinuz-6.1.0 root=UUID=x
+    }
+    menuentry 'Plain' $menuentry_id_option 'two' {
+        if [ x${feature} = xy ]; then echo '}'; fi
+        linux /boot/vmlinuz-6.2.0
+    }
+}
+menuentry 'Outside' $menuentry_id_option 'three' {
+    linux /boot/vmlinuz-6.3.0
+}
+"#;
+    let entries = crate::boot::grub::parse_grub_cfg(config);
+    let found = entries
+        .iter()
+        .map(|entry| (entry.id.as_str(), entry.version.as_deref().unwrap()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        found,
+        [
+            ("adv>one", "6.1.0"),
+            ("adv>two", "6.2.0"),
+            ("three", "6.3.0")
+        ]
+    );
+}
