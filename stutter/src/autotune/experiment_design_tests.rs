@@ -494,3 +494,27 @@ fn an_extreme_multiplicity_quantile_is_the_true_one_not_a_truncated_bound() {
         last = width;
     }
 }
+
+/// A loss that clears the equivalence margin is harmful even though it is smaller than the useful effect: with a useful
+/// effect of 5% and a margin of 3%, a firm -4% is a regression, a firm -2% is equivalent and a loss whose interval
+/// still reaches back inside the margin is only uncertain.
+#[test]
+fn a_firm_loss_beyond_the_margin_is_harmful_even_below_the_useful_effect() {
+    let mut design = fixed();
+    design.min_effect_percent = 5.0;
+    design.equivalence_margin_percent = 3.0;
+    design.validate().unwrap();
+    let around = |center: f64, spread: f64| -> Vec<f64> {
+        (0..8).map(|i| center + (i as f64 - 3.5) * spread).collect()
+    };
+    let decide = |values: Vec<f64>| design.analyse(&values, 1, false).unwrap();
+    let harmful = decide(around(-4.0, 0.1));
+    assert!(harmful.interval.2 <= -3.0, "{:?}", harmful.interval);
+    assert_eq!(harmful.decision, Decision::Harmful);
+    assert_eq!(decide(around(-2.0, 0.1)).decision, Decision::Equivalent);
+    let reaching = decide(around(-4.0, 1.5));
+    assert!(reaching.interval.2 > -3.0, "{:?}", reaching.interval);
+    assert_eq!(reaching.decision, Decision::Uncertain);
+    // A small gain is neither useful nor a loss.
+    assert_eq!(decide(around(4.0, 0.1)).decision, Decision::Uncertain);
+}
