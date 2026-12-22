@@ -220,3 +220,40 @@ fn a_fifo_in_place_of_the_log_is_refused_without_blocking() {
         TailState::Failed(TailFailure::UnsafeSource)
     );
 }
+
+#[test]
+fn rejects_and_a_saturated_downstream_together_lose_no_valid_frame_and_count_every_reject() {
+    let dir = dir("rejects-and-saturation");
+    let mut text = HEADER.to_owned();
+    for ms in 1..=40 {
+        text.push_str(&row(ms * 20));
+        if ms % 4 == 0 {
+            text.push_str("not,a,frame\n");
+        }
+    }
+    fs::write(dir.join("log.csv"), text).unwrap();
+    let (mut session, now) = session(&dir, TailConfig::default());
+    let mut all = Vec::new();
+    for _ in 0..60 {
+        let mut out = Vec::new();
+        // Room of 3: the downstream is full far more often than it is ready.
+        session.poll(now, 3, &mut out);
+        assert!(out.len() <= 3);
+        all.extend(out);
+    }
+    assert_eq!(
+        all.len(),
+        40,
+        "every valid frame arrives, none dropped for lack of room"
+    );
+    assert!(
+        all.windows(2)
+            .all(|pair| pair[0].event.elapsed_ms < pair[1].event.elapsed_ms)
+    );
+    assert_eq!(session.counters().frames, 40);
+    assert_eq!(
+        session.counters().rejected_lines,
+        10,
+        "each malformed row counted exactly once"
+    );
+}
