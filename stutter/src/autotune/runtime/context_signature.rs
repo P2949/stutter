@@ -69,23 +69,49 @@ fn compute_at(system: &Path, inventory_hash: &str, cgroup: Option<&str>) -> Stri
     )
 }
 
+/// What a cached signature depends on that can change while the inventory does not: which CPUs are online and which
+/// the target's cgroup may use. Two small reads, so a hotplug or cpuset change is seen on the next tick.
+fn cache_key(system: &Path, cgroups: &Path, inventory_hash: &str, cgroup: Option<&str>) -> String {
+    let online = std::fs::read_to_string(system.join("cpu/online")).unwrap_or_default();
+    let allowed = cgroup.and_then(|cgroup| cgroup_cpus(cgroups, cgroup));
+    format!(
+        "{inventory_hash}\n{}\n{}\n{allowed:?}",
+        cgroup.unwrap_or(""),
+        online.trim()
+    )
+}
+
+/// The cached value while it is younger than `TTL` and its key is unchanged.
+fn cached(
+    cache: &mut Option<(Instant, String, String)>,
+    key: String,
+    value: impl FnOnce() -> String,
+) -> String {
+    let now = Instant::now();
+    if let Some((at, for_key, value)) = cache.as_ref()
+        && now.duration_since(*at) < TTL
+        && *for_key == key
+    {
+        return value.clone();
+    }
+    let value = value();
+    *cache = Some((now, key, value.clone()));
+    value
+}
+
 impl AutotuneRuntime {
     /// The signature for `inventory_hash`, cached for `TTL` so sysfs is not walked every tick.
     pub(super) fn context_signature(&self, inventory_hash: &str, cgroup: Option<&str>) -> String {
-        let cache_key = format!("{inventory_hash}\n{}", cgroup.unwrap_or(""));
         let Ok(mut cache) = self.context_cache.lock() else {
             return compute(inventory_hash, cgroup);
         };
-        let now = Instant::now();
-        if let Some((at, for_key, value)) = cache.as_ref()
-            && now.duration_since(*at) < TTL
-            && *for_key == cache_key
-        {
-            return value.clone();
-        }
-        let value = compute(inventory_hash, cgroup);
-        *cache = Some((now, cache_key, value.clone()));
-        value
+        let key = cache_key(
+            Path::new("/sys/devices/system"),
+            Path::new("/sys/fs/cgroup"),
+            inventory_hash,
+            cgroup,
+        );
+        cached(&mut cache, key, || compute(inventory_hash, cgroup))
     }
 }
 
@@ -102,5 +128,38 @@ mod unknown_tests {
             !super::compute_at(system, "inventory", None).contains(super::UNKNOWN_TOPOLOGY),
             "this host's topology was not readable"
         );
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::{cache_key, cached};
+
+    #[test]
+    fn an_unchanged_key_is_answered_from_the_cache() {
+        let mut cache = None;
+        assert_eq!(cached(&mut cache, "a".into(), || "one".into()), "one");
+        assert_eq!(cached(&mut cache, "a".into(), || "two".into()), "one");
+        assert_eq!(cached(&mut cache, "b".into(), || "two".into()), "two");
+    }
+
+    #[test]
+    fn a_hotplug_or_cpuset_change_changes_the_key_at_once() {
+        let system = tempfile::tempdir().unwrap();
+        let cgroups = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(system.path().join("cpu")).unwrap();
+        std::fs::create_dir_all(cgroups.path().join("game")).unwrap();
+        let online = system.path().join("cpu/online");
+        let cpus = cgroups.path().join("game/cpuset.cpus.effective");
+        std::fs::write(&online, "0-7\n").unwrap();
+        std::fs::write(&cpus, "0-7\n").unwrap();
+        let key = || cache_key(system.path(), cgroups.path(), "inventory", Some("/game"));
+        let first = key();
+        assert_eq!(key(), first);
+        std::fs::write(&cpus, "0-3\n").unwrap();
+        let narrowed = key();
+        assert_ne!(narrowed, first);
+        std::fs::write(&online, "0-5\n").unwrap();
+        assert_ne!(key(), narrowed);
     }
 }
