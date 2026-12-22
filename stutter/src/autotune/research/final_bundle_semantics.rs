@@ -126,7 +126,7 @@ pub(crate) fn studies(response: &Value) -> Result<(), &'static str> {
         }
         if planned
             .iter()
-            .filter(|digest| digest.starts_with(name))
+            .filter(|digest| super::names_study(name, digest))
             .count()
             != 1
         {

@@ -128,6 +128,16 @@ fn planned_studies_are_unique_and_each_child_row_names_exactly_one() {
     let mut foreign = response();
     foreign["child_reports"] = json!({"children": [child("9999999999999999")]});
     assert_eq!(studies(&foreign), Err("BundleChildWithoutOneStudy"));
+    // A shorter prefix is no name even when only one study begins with it: the report would join nothing to it.
+    for short in ["1", "11111111", "111111111111111"] {
+        let mut abbreviated = response();
+        abbreviated["child_reports"] = json!({"children": [child(short)]});
+        assert_eq!(
+            studies(&abbreviated),
+            Err("BundleChildWithoutOneStudy"),
+            "{short}"
+        );
+    }
     let mut unnamed = response();
     unnamed["child_reports"] = json!({"children": [child("")]});
     assert_eq!(studies(&unnamed), Err("BundleChildUnidentified"));
