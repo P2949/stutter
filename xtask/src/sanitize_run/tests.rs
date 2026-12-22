@@ -245,3 +245,32 @@ fn a_destination_that_appears_during_staging_survives_an_ordinary_publish() {
     assert!(free.is_dir());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn an_output_naming_the_input_by_any_path_is_refused_and_the_input_survives() {
+    let root = scratch("alias");
+    let input = root.join("runs/in");
+    fs::create_dir_all(&input).unwrap();
+    fs::write(input.join("session.json"), r#"{"user":"alice"}"#).unwrap();
+    let alias = root.join("alias");
+    std::os::unix::fs::symlink(&input, &alias).unwrap();
+    for output in [
+        input.clone(),
+        input.join("."),
+        input.join("../in"),
+        alias,
+        root.join("runs"),
+        root.clone(),
+    ] {
+        for force in [false, true] {
+            let refused = sanitize_directory(&input, &output, force, &sanitizer());
+            let error = refused.unwrap_err().to_string();
+            assert!(error.contains("must not be or contain"), "{error}");
+        }
+    }
+    assert_eq!(
+        fs::read_to_string(input.join("session.json")).unwrap(),
+        r#"{"user":"alice"}"#
+    );
+    let _ = fs::remove_dir_all(&root);
+}

@@ -4,6 +4,7 @@
 //! `release-manifest.json`, so a release does not depend on a validation-campaign manifest. The
 //! Core Validation campaign's install-smoke task calls the same implementation.
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -60,6 +61,21 @@ fn step(
     }
 }
 
+/// Path and digest of every file the manifest says the tarball holds.
+fn packaged_digests(manifest: &Value) -> Result<BTreeMap<String, String>, String> {
+    manifest["packaged_files"]
+        .as_array()
+        .ok_or("manifest has no packaged_files")?
+        .iter()
+        .map(
+            |file| match (file["path"].as_str(), file["sha256"].as_str()) {
+                (Some(path), Some(digest)) => Ok((path.to_owned(), digest.to_owned())),
+                _ => Err("manifest lists a packaged file without a path and digest".to_owned()),
+            },
+        )
+        .collect()
+}
+
 /// Unpacks `package` into `install` and checks the installed binary, capabilities, doctor, help
 /// surfaces, the recording and the eBPF object against `release-manifest.json`.
 pub fn smoke(
@@ -85,6 +101,7 @@ pub fn smoke(
         .iter()
         .filter_map(|c| c.as_str().map(str::to_owned))
         .collect();
+    let packaged = packaged_digests(&manifest)?;
     if let Some(expected) = expect_commit
         && revision != expected
     {
@@ -111,7 +128,13 @@ pub fn smoke(
         package,
         "listing the tarball",
     )?;
-    member_files(&listing, &name).map_err(|e| e.to_string())?;
+    let members = member_files(&listing, &name).map_err(|e| e.to_string())?;
+    if !members.iter().eq(packaged.keys()) {
+        return Err(format!(
+            "the package holds {members:?}, the manifest lists {:?}",
+            packaged.keys().collect::<Vec<_>>()
+        ));
+    }
     prepare_install(install)?;
     step(
         shell,
@@ -126,6 +149,12 @@ pub fn smoke(
         install,
         "unpacking the tarball",
     )?;
+    // Nothing from the package runs unless every file is byte for byte what the manifest names.
+    for (path, digest) in &packaged {
+        if file_sha256(&install.join(path)).ok().as_ref() != Some(digest) {
+            return Err(format!("packaged digest differs for {path}"));
+        }
+    }
     let binary = install.join("bin/stutter");
     let bin = binary.to_string_lossy().into_owned();
     let reported = step(shell, &bin, &["--version"], install, "stutter --version")?;
@@ -288,6 +317,13 @@ mod tests {
         bpf: &'static [u8],
         manifest_digest: Option<String>,
         recording: bool,
+        manifest_fault: Option<Fault>,
+    }
+
+    #[derive(Clone, Copy)]
+    enum Fault {
+        Unlisted,
+        Altered,
     }
 
     fn spec() -> Spec {
@@ -298,6 +334,7 @@ mod tests {
             bpf: ELF,
             manifest_digest: None,
             recording: true,
+            manifest_fault: None,
         }
     }
 
@@ -333,6 +370,14 @@ mod tests {
                 .unwrap()
                 .success()
         );
+        let mut packaged = ["bin/stutter", "lib/stutter/stutter.bpf.o"]
+            .map(|path| json!({"path": path, "sha256": file_sha256(&root.join(path)).unwrap()}))
+            .to_vec();
+        match spec.manifest_fault {
+            Some(Fault::Unlisted) => drop(packaged.pop()),
+            Some(Fault::Altered) => packaged[0]["sha256"] = json!("0".repeat(64)),
+            None => {}
+        }
         let digest = spec
             .manifest_digest
             .clone()
@@ -344,6 +389,7 @@ mod tests {
                 "git_revision": REVISION,
                 "supported_capabilities": ["bounded_autotune_controller", "doctor"],
                 "bpf_object": {"sha256": digest},
+                "packaged_files": packaged,
             }))
             .unwrap(),
         )
@@ -432,6 +478,23 @@ mod tests {
             ..spec()
         };
         assert!(smoke_of(&wrong_digest).unwrap_err().contains("eBPF"));
+    }
+
+    #[test]
+    fn a_file_the_manifest_does_not_describe_is_refused_before_anything_runs() {
+        for (fault, expected) in [
+            (Fault::Unlisted, "the manifest lists"),
+            (Fault::Altered, "digest differs for bin/stutter"),
+        ] {
+            let spec = Spec {
+                manifest_fault: Some(fault),
+                // Had the binary run, its version would have been the refusal instead.
+                reported_version: "0.1.0".to_owned(),
+                ..spec()
+            };
+            let error = smoke_of(&spec).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+        }
     }
 
     #[test]

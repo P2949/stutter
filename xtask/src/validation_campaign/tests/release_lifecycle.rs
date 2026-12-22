@@ -33,6 +33,7 @@ use crate::{
 };
 
 const BPF: &[u8] = b"\x7fELF-object";
+const BIN: &[u8] = b"packaged-binary";
 
 fn commit(c: char) -> String {
     c.to_string().repeat(40)
@@ -110,7 +111,10 @@ impl Machine {
                 let head = world.head.borrow().clone();
                 let manifest = json!({"version":"0.1.0","git_revision":head,
                     "supported_capabilities": manifest().policy.capabilities.supported,
-                    "bpf_object":{"sha256":sha256_hex(BPF)}});
+                    "bpf_object":{"sha256":sha256_hex(BPF)},
+                    "packaged_files": [
+                        {"path":"bin/stutter","sha256":sha256_hex(BIN)},
+                        {"path":"lib/stutter/stutter.bpf.o","sha256":sha256_hex(BPF)}]});
                 fs::write(out.join("release-manifest.json"), manifest.to_string()).unwrap();
                 fs::write(out.join("stutter-0.1.0-linux-x86_64.tar.gz"), b"tarball").unwrap();
                 fs::write(
@@ -208,14 +212,19 @@ impl Shell for Machine {
             "a hosted-service call during local verification"
         );
         if program == "tar" && args.first() == Some(&"-tvzf") {
-            let member = "-rwxr-xr-x u/g 1 2026-01-01 00:00 stutter-0.1.0-linux-x86_64/bin/stutter";
-            return done(0, member, "");
+            let members = ["bin/stutter", "lib/stutter/stutter.bpf.o"]
+                .map(|path| {
+                    format!("-rwxr-xr-x u/g 1 2026-01-01 00:00 stutter-0.1.0-linux-x86_64/{path}")
+                })
+                .join("\n");
+            return done(0, &members, "");
         }
         if program == "tar" {
             let install = PathBuf::from(arg_after(args, "-C").unwrap());
             fs::create_dir_all(install.join("lib/stutter")).unwrap();
             fs::create_dir_all(install.join("bin")).unwrap();
             fs::write(install.join("lib/stutter/stutter.bpf.o"), BPF).unwrap();
+            fs::write(install.join("bin/stutter"), BIN).unwrap();
             return done(0, "", "");
         }
         if program == "cargo" {
