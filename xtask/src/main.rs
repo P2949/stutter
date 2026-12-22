@@ -49,6 +49,8 @@ pub mod score_matrix;
 pub mod score_target;
 pub mod service_campaign;
 mod service_explain;
+#[cfg(test)]
+mod smoke_lib_tests;
 pub mod soak;
 pub mod validation_campaign;
 pub mod workflow;
