@@ -274,3 +274,63 @@ fn a_privileged_plan_for_a_program_without_a_snapshot_is_refused() {
         );
     }
 }
+
+#[test]
+fn every_controller_kind_and_capability_route_launches_only_snapshots() {
+    use crate::model::ControllerKind;
+
+    for (controller, campaign) in [
+        (ControllerKind::CoreValidation, "core-abc1234-1"),
+        (
+            ControllerKind::MutationGraduation,
+            "mut-cpu-affinity-profile-abc1234-1",
+        ),
+        (ControllerKind::ServiceGraduation, "service-abc1234-1"),
+    ] {
+        let mut auth = authorization("/work/stutter");
+        auth.controller = controller;
+        auth.campaign_id = campaign.to_owned();
+        let snapshots = format!("/var/lib/stutter/service-bin-1000/{campaign}/");
+        let suite_plan = plan_live_suite(
+            &auth,
+            &envelope(
+                "live-observation",
+                suite(LiveSuite::Observation, Some(20), None),
+            ),
+        )
+        .unwrap();
+        // The profiling routes (suite, scheduler burst) and the privileged worker.
+        for plan in [
+            suite_plan,
+            crate::process::plan_scheduler_burst(
+                &auth,
+                &envelope(
+                    "burst",
+                    Request::ExecuteSchedulerBurst {
+                        cpu: 0,
+                        burst_ms: 1,
+                        period_ms: 10,
+                        seconds: 1,
+                    },
+                ),
+            )
+            .unwrap(),
+            crate::process::plan_privileged_worker(&auth, std::path::Path::new("/run/worker")),
+        ] {
+            let rewritten = rewrite_privileged_plan(&auth, &plan).unwrap();
+            assert!(
+                rewritten.program.starts_with(&snapshots),
+                "{controller:?}: {:?}",
+                rewritten.program
+            );
+            assert!(
+                !rewritten
+                    .args
+                    .iter()
+                    .any(|arg| arg.contains("/work/stutter/target/")),
+                "{controller:?}: {:?}",
+                rewritten.args
+            );
+        }
+    }
+}
