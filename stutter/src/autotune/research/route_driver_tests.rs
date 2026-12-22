@@ -503,3 +503,73 @@ fn the_helper_that_plays_a_session_is_part_of_the_definition_a_unit_must_carry()
     assert_ne!(of(Some("aa")), of(Some("bb")));
     assert_eq!(of(Some("aa")), of(Some("aa")));
 }
+
+/// Plays the whole route with the millisecond clock advancing `step_ms` on every read, the second
+/// clock following it. Returns the record and what the input was told.
+fn play_in_steps(step_ms: u64) -> (LongSessionRecord, Vec<String>) {
+    let (mut driver, sent, clock) = driver(true);
+    driver.start(&unit()).unwrap();
+    driver.observe_process(Some(process()));
+    let mut ms = 0_u64;
+    loop {
+        clock.store(10_000 + ms / 1_000, Ordering::SeqCst);
+        driver.observe_attempt_elapsed_ms(Some(7_000 + ms));
+        match driver.poll() {
+            LongProgress::Running => {}
+            LongProgress::Completed(record) => {
+                let events = sent.lock().unwrap().events.clone();
+                return (*record, events);
+            }
+            other => panic!("{other:?} at {ms} ms"),
+        }
+        ms += step_ms;
+        assert!(
+            ms <= 1_300_000,
+            "the route never completed at {step_ms} ms steps"
+        );
+    }
+}
+
+#[test]
+fn a_route_polled_every_half_second_or_every_one_and_a_half_keeps_its_full_measured_duration() {
+    for step_ms in [500, 1_500] {
+        let (record, events) = play_in_steps(step_ms);
+        let measured = record.measurement_ended_ms - record.measurement_started_ms;
+        assert!(
+            measured >= 1_200_000,
+            "{step_ms} ms steps measured only {measured} ms"
+        );
+        assert_eq!(record.ended_unix - record.started_unix, 1_200);
+        assert!(
+            record.max_poll_gap_seconds.unwrap() <= MAX_POLL_GAP_SECONDS,
+            "{step_ms} ms steps"
+        );
+        // Each phase is observed back to back from the one before, with no gap or overlap.
+        for pair in record.phases.windows(2) {
+            assert_eq!(pair[0].observed_ms[1], pair[1].observed_ms[0], "{step_ms}");
+        }
+        // Within a phase the input is never told time running backwards.
+        let mut last = 0_u64;
+        for event in &events {
+            if event.starts_with("begin:") {
+                last = 0;
+            } else if let Some(ms) = event.strip_prefix("tick:") {
+                let ms: u64 = ms.parse().unwrap();
+                assert!(ms >= last, "{step_ms} ms steps: {ms} after {last}");
+                last = ms;
+            }
+        }
+    }
+}
+
+#[test]
+fn a_route_stopped_short_of_its_full_duration_never_completes() {
+    let (mut driver, _, clock) = driver(true);
+    driver.start(&unit()).unwrap();
+    driver.observe_process(Some(process()));
+    for ms in (0..1_199_000_u64).step_by(500) {
+        clock.store(10_000 + ms / 1_000, Ordering::SeqCst);
+        driver.observe_attempt_elapsed_ms(Some(7_000 + ms));
+        assert_eq!(driver.poll(), LongProgress::Running, "at {ms} ms");
+    }
+}
