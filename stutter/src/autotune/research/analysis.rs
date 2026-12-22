@@ -207,6 +207,27 @@ mod tests {
         }
     }
 
+    /// Degenerate samples are judged exactly as given: the interval is not widened with invented noise, and it stands only
+    /// for independent pairs, so a design that repeats a block id or a sample below four pairs is refused.
+    #[test]
+    fn identical_pairs_give_an_exact_interval_and_only_independent_blocks_count() {
+        let outcome = analyse_pairs(&rule(4), &[100.0; 4], &[110.0; 4], false).unwrap();
+        assert_eq!(
+            (outcome.ci_low, outcome.mean_effect, outcome.ci_high),
+            (0.1, 0.1, 0.1)
+        );
+        let mut repeated = rule(4);
+        repeated.design.block_ids = vec!["block-0".into(); 4];
+        assert_eq!(
+            analyse_pairs(&repeated, &[100.0; 4], &[110.0; 4], false),
+            Err(Refused::InvalidRule)
+        );
+        assert_eq!(
+            analyse_pairs(&rule(3), &[100.0; 3], &[110.0; 3], false),
+            Err(Refused::InvalidRule)
+        );
+    }
+
     #[test]
     fn a_loss_beyond_the_equivalence_margin_is_a_regression_and_an_overlap_is_not_a_winner() {
         let control = [100.0; 4];
