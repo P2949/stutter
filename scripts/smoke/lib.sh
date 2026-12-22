@@ -74,3 +74,11 @@ session_schema_version() {
     fi
     echo "$version"
 }
+
+# Well-formed but empty means nothing was recorded.
+require_recorded_tasks() {
+    if ! jq -e '(.tasks | length) > 0' "$1" >/dev/null; then
+        echo "FAIL: the session records no task" >&2
+        return 1
+    fi
+}

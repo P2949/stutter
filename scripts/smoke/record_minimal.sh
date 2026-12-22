@@ -92,11 +92,7 @@ for req in metadata.json session.json; do
     jq -e . "${ACTUAL_DIR}/${req}" >/dev/null
 done
 
-# Well-formed but empty means nothing was recorded.
-if ! jq -e '(.tasks | length) > 0' "${ACTUAL_DIR}/session.json" >/dev/null; then
-    echo "FAIL: the session records no task"
-    exit 1
-fi
+require_recorded_tasks "${ACTUAL_DIR}/session.json"
 
 # Optional NDJSON files (validate only if present)
 for opt in interval.json tree_events.json scx_events.json irq_events.json gpu_samples.json frame_events.json block_io_events.json; do

@@ -113,3 +113,33 @@ fn the_suggest_smoke_is_not_satisfied_by_the_banner_without_planning() {
     assert!(!smoke(record("Suggest", "candidate_started", "TREE", "{}")));
     assert!(!smoke(record("Observe", "observed", "TREE", "{}")));
 }
+
+#[test]
+fn an_empty_or_malformed_recording_is_not_a_recording() {
+    let accepts = |session: &str| {
+        let guard = crate::evidence_bundle::tests::Dir::new("smoke-session");
+        std::fs::write(guard.0.join("session.json"), session).expect("session");
+        let lib = std::env::current_dir()
+            .expect("cwd")
+            .ancestors()
+            .map(|dir| dir.join("scripts/smoke/lib.sh"))
+            .find(|path| path.is_file())
+            .expect("scripts/smoke/lib.sh");
+        Command::new("bash")
+            .arg("-c")
+            .arg(format!(
+                ". '{}'\nrequire_recorded_tasks session.json",
+                lib.display()
+            ))
+            .current_dir(&guard.0)
+            .output()
+            .expect("bash")
+            .status
+            .success()
+    };
+    assert!(accepts(r#"{"tasks":[{"tid":1}]}"#));
+    assert!(!accepts(r#"{"tasks":[]}"#));
+    assert!(!accepts(r#"{}"#));
+    assert!(!accepts("not json"));
+    assert!(!accepts(""));
+}
