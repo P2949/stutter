@@ -40,3 +40,26 @@ fn only_an_absent_log_is_empty_and_an_unreadable_or_interior_corrupt_one_is_an_e
     fs::write(&torn, "{\"a\":1}\n{\"a\":").expect("torn");
     assert_eq!(read_ndjson::<Line>(&torn).expect("torn tail").len(), 1);
 }
+
+#[test]
+fn concurrent_appenders_each_keep_every_record_and_a_torn_tail_is_repaired_once() {
+    let guard = crate::evidence_bundle::tests::Dir::new("ndjson-append");
+    let path = guard.0.join("runs.ndjson");
+    fs::write(&path, "{\"w\":9,\"n\":0}\n{\"torn\":").expect("torn tail");
+    let workers: Vec<_> = (0..4)
+        .map(|w| {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                for n in 0..25 {
+                    append_ndjson(&path, &serde_json::json!({"w": w, "n": n})).expect("append");
+                }
+            })
+        })
+        .collect();
+    for worker in workers {
+        worker.join().expect("worker");
+    }
+    let records = read_ndjson::<Line>(&path).expect("every line parses");
+    assert_eq!(records.len(), 101, "the intact record and all 100 appends");
+    assert!(records.iter().all(|r| r.get("torn").is_none()));
+}

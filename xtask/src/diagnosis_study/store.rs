@@ -166,6 +166,8 @@ pub fn append_ndjson<T: Serialize>(path: &Path, record: &T) -> anyhow::Result<()
         .read(true)
         .append(true)
         .open(path)?;
+    // Exclusive for the repair and the append: two appenders must not truncate each other's record.
+    file.lock()?;
     // A torn last line would otherwise swallow this record too.
     let mut held = Vec::new();
     file.read_to_end(&mut held)?;
