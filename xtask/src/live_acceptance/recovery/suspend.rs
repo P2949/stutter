@@ -58,6 +58,16 @@ fn acceptance(before: Option<u64>, after: Option<u64>) -> Acceptance {
     }
 }
 
+/// A failed suspend command after which the kernel counted a suspend is a failed suspend/resume, not a blocked run;
+/// only a suspend that did not happen, or cannot be shown either way, is blocked.
+fn command_failure(acceptance: Acceptance, error: &anyhow::Error) -> anyhow::Error {
+    let message = format!("suspend command failed or never resumed ({acceptance:?}): {error:#}");
+    match acceptance {
+        Acceptance::Counted => anyhow::anyhow!("{message}"),
+        Acceptance::NotCounted | Acceptance::Unknown => blocked(message),
+    }
+}
+
 fn unix_ms() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -243,10 +253,10 @@ fn case(
                 command(Path::new("sudo"), &sudo, out, "suspend-sudo", timeout)
             })
             .map_err(|error| {
-                blocked(format!(
-                    "suspend command failed or never resumed ({:?}): {error:#}",
-                    acceptance(Some(suspends_before), suspend_successes())
-                ))
+                command_failure(
+                    acceptance(Some(suspends_before), suspend_successes()),
+                    &error,
+                )
             })?;
         let handled = wait_file(&out.join("resume-handled.json"), &mut controller, 120)?;
         let status = controller.0.wait()?;
@@ -333,7 +343,7 @@ fn case(
 
 #[cfg(test)]
 mod tests {
-    use super::{Acceptance, acceptance, may_repeat_with_sudo};
+    use super::{Acceptance, acceptance, command_failure, may_repeat_with_sudo};
 
     /// One suspend request only: a request is repeated solely when it was refused authorisation and the kernel's own
     /// counter shows no suspend happened (XT-01/XT-02).
@@ -365,5 +375,20 @@ mod tests {
         assert_eq!(acceptance(None, Some(8)), Acceptance::Unknown);
         assert_eq!(acceptance(Some(7), None), Acceptance::Unknown);
         assert_eq!(acceptance(None, None), Acceptance::Unknown);
+    }
+
+    #[test]
+    fn a_command_error_after_a_counted_suspend_is_a_failure_not_a_blocked_run() {
+        let error = anyhow::anyhow!("timed out");
+        let label = |acceptance| format!("{:#}", command_failure(acceptance, &error));
+        // The run status is BLOCKED exactly when the message says so.
+        assert!(
+            !label(Acceptance::Counted).starts_with("BLOCKED:"),
+            "accepted suspend"
+        );
+        for unproven in [Acceptance::NotCounted, Acceptance::Unknown] {
+            assert!(label(unproven).starts_with("BLOCKED:"), "{unproven:?}");
+        }
+        assert!(label(Acceptance::Counted).contains("(Counted): timed out"));
     }
 }
