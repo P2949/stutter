@@ -279,3 +279,22 @@ fn no_shipped_default_rule_with_families_leaves_its_objectives_empty() {
         }
     }
 }
+
+#[test]
+fn a_family_matches_its_own_kind_and_separated_variants_but_never_a_longer_word() {
+    use super::r#match::family_matches;
+    assert!(family_matches("nice", "nice"));
+    for variant in ["nice:game", "nice-game", "nice_game"] {
+        assert!(family_matches(variant, "nice"), "{variant}");
+    }
+    // A family named as a prefix of another word is not that word.
+    for other in ["nicer", "nicest", "niceness", "nice2", "nice.x"] {
+        assert!(!family_matches(other, "nice"), "{other}");
+    }
+    assert!(
+        !family_matches("nice", "nice_game"),
+        "a narrower family does not widen to its parent"
+    );
+    assert!(!family_matches("", "nice"));
+    assert!(!family_matches("nice", ""));
+}
