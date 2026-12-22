@@ -901,6 +901,8 @@ percentile_scope=histogram
 
 Histogram percentiles are approximate bucket upper bounds. `max` and threshold counters remain exact. Older recordings may still show `percentile_scope=capped_prefix`; for those, trust `max` and threshold counters more than p95/p99.
 
+A latency sample covers a wakeup up to the switch-in that follows it. Time a task waits to run again after being preempted, without a new wakeup, is not measured, so these values are not total run-queue wait.
+
 `target_pending_wakeups` is a profiler-side counter of wakeups for monitored tasks, not Linux kernel runqueue depth. In reports, `target_pending_on_switch_cpu` means other monitored wakeup records still pending on the CPU that actually ran the task after this task was dequeued from its original wakeup target CPU. It is useful as a rough target-local pressure signal, but do not score it as the queue depth that delayed the task.
 
 Block I/O overlap records the run-level `block_io_correlation_basis`. When request pointer offsets match between issue and completion tracepoints it uses `request-pointer`; otherwise it falls back to approximate `dev+sector` hashing, where concurrent same-sector requests can collide.
@@ -992,7 +994,7 @@ The `--tui` mode uses ratatui and crossterm alternate-screen rendering. It shows
 ## Generated JSON files (overview)
 
 - `metadata.json` — run metadata: CLI flags, `run_name`, timestamps, and schema version.
-- `session.json` — per-task summary for the full session. Contains per-task histograms, sample counts, `max`, `percentile_scope` (either `capped_prefix` or `histogram` depending on whether exact samples were retained), and task identity fields (tid, process_pid, comm, class).
+- `session.json` — per-task summary for the full session. Contains per-task histograms, sample counts, `max`, `percentile_scope` (`exact` while every sample was stored, `histogram` once the raw sample store was full; older recordings may show `capped_prefix`), and task identity fields (tid, process_pid, comm, class).
 - `interval.json` — periodic interval summaries matching `--summary-ms`, used by `report` for time-windowed analysis.
 - `spike_events.json` — detected latency spike clusters used by the HTML report and cluster summaries.
 - `irq_events.json` — IRQ enter/exit capture when `--irq-latency` is enabled.

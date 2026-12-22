@@ -247,6 +247,31 @@ fn truncated_snapshot_uses_histogram_percentiles() {
     assert_eq!(snapshot.samples_truncated, 4_000);
     assert_eq!(snapshot.p95_ns, 2_000_000);
     assert_eq!(snapshot.p99_ns, 2_000_000);
+    // E-05/E-10: only the raw store is cut; every sample still counts.
+    assert_eq!(snapshot.count, metrics::MAX_EXACT_SAMPLES as u64 + 4_000);
+    assert_eq!(snapshot.max_ns, 2_000_000);
+    assert_eq!(snapshot.over_1ms, 4_000);
+    assert_eq!(
+        snapshot.histogram.iter().map(|b| b.count).sum::<u64>(),
+        snapshot.count
+    );
+}
+
+#[test]
+fn a_truncated_percentile_in_the_open_bucket_reports_the_observed_maximum() {
+    let mut stats = metrics::LatencyStats::new();
+
+    for _ in 0..metrics::MAX_EXACT_SAMPLES {
+        stats.record(1_000);
+    }
+    for _ in 0..4_000 {
+        stats.record(10_000_000_000);
+    }
+
+    let snapshot = stats.snapshot().unwrap();
+
+    assert_eq!(snapshot.percentile_scope, "histogram");
+    assert_eq!(snapshot.p99_ns, 10_000_000_000);
 }
 
 #[test]
