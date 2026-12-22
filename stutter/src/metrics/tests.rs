@@ -155,3 +155,45 @@ mod latency_bookkeeping_tests {
         assert_eq!(session_perf.instructions, Some(200));
     }
 }
+
+#[test]
+fn a_recorded_spike_carries_the_decoded_6_18_idle_and_preempt_bits_and_a_negative_state() {
+    let mut stats = TaskStats::new(123, "test".to_string(), 0);
+    let mut event = SchedulerEvent {
+        kind: stutter_common::EVENT_RUNNABLE_LATENCY,
+        tid: 123,
+        cpu: 0,
+        wakeup_target_cpu: 0,
+        prio: 120,
+        waker_tid: 0,
+        target_pending_wakeups: 0,
+        observed_runnable_depth: 0,
+        maj_flt: 0,
+        min_flt: 0,
+        wakeup_ns: 100,
+        switch_ns: 200,
+        latency_ns: 5_000,
+        comm: [0; 16],
+        switch_prev_pid: 7,
+        _pad0: 0,
+        switch_prev_state: 0,
+    };
+    for (step, (raw, label)) in [
+        (0x80_i64, "idle"),
+        (0x100, "preempted"),
+        (0x101, "interruptible_sleep"),
+        (-1, "preempted"),
+        (0, "running"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        event.switch_prev_state = raw;
+        // Strictly growing latency keeps the newest spike first in the latency-ordered list.
+        event.latency_ns = 5_000 + step as u64;
+        stats.record(&event, 1000, 0, None);
+        let spike = stats.top_spikes.first().expect("a spike was kept");
+        assert_eq!(spike.switch_prev_state, raw);
+        assert_eq!(spike.switch_prev_state_label, label, "raw state {raw:#x}");
+    }
+}
