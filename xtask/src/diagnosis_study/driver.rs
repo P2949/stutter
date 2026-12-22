@@ -319,7 +319,7 @@ fn group_of(run: &RunRecord) -> String {
     }
 }
 
-fn promote_family(
+pub(super) fn promote_family(
     study: &StudyDir,
     study_id: &str,
     runs: &[RunRecord],

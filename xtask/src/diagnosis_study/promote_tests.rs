@@ -83,3 +83,23 @@ fn a_copy_never_overwrites_different_content_and_is_never_a_hard_link() {
         "only regular files are copied"
     );
 }
+
+#[test]
+fn a_family_whose_promotion_fails_returns_an_error_and_promotes_nothing_it_did_not_finish() {
+    use super::driver::promote_family;
+    let guard = crate::evidence_bundle::tests::Dir::new("promote-family");
+    let study = study(&guard);
+    let original = study.fixtures().join("real_v2_x");
+    fs::create_dir_all(&original).expect("fixture dir");
+    // The accepted capture has no fixture.toml: the family is an error, never a count to pass on.
+    let result = promote_family(&study, "s", &[run()], Family::Scheduler, 1, &"b".repeat(64));
+    assert!(result.is_err());
+    assert!(!study.calibration().join("fixtures/real_v2_x").exists());
+    // Mixed, rejected and out-of-range-pair runs are not promoted at all.
+    let mut skipped = run();
+    skipped.accepted = false;
+    assert_eq!(
+        promote_family(&study, "s", &[skipped], Family::Scheduler, 1, "d").expect("none"),
+        0
+    );
+}
