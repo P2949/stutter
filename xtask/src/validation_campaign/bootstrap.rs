@@ -27,7 +27,12 @@ use super::{
     state::{CampaignDir, unix_ms, write_atomic},
 };
 
+/// Where the installed root runner listens.
+#[cfg(not(test))]
 pub const DEFAULT_SOCKET: &str = "/run/stutter-validation/runner.sock";
+/// A test never reaches the host's installed runner: a campaign command it runs would cancel or change real work there.
+#[cfg(test)]
+pub const DEFAULT_SOCKET: &str = "/nonexistent/stutter-validation-test/runner.sock";
 /// The task id the controller uses for campaign-level requests (status, resume, cancel).
 pub const CAMPAIGN_TASK: &str = "campaign";
 

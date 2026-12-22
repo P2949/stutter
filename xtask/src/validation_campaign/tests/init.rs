@@ -78,6 +78,14 @@ fn init_rejects_an_invalid_manifest_and_one_outside_the_repository() {
     assert!(error.contains("inside the repository"), "{error}");
 }
 
+/// The cancel below once reached the installed runner on every run of this suite.
+#[test]
+fn the_default_runner_socket_of_a_test_is_never_the_hosts() {
+    let socket = Path::new(crate::validation_campaign::bootstrap::DEFAULT_SOCKET);
+    assert!(!socket.starts_with("/run"), "{socket:?}");
+    assert!(!socket.exists(), "{socket:?}");
+}
+
 #[test]
 fn the_cli_lifecycle_init_status_next_verify_report_and_cancel() {
     use crate::validation_campaign::{
