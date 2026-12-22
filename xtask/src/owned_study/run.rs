@@ -26,6 +26,23 @@ use super::{
 };
 use crate::process::supervisor::{self, ExecutionPolicy, Outcome};
 
+/// Why a finished arm does not count, if it does not: the host turned unsafe, the compile did not exit successfully
+/// (killed at its limit and cancelled included), or the pressure processes ended before they were told to.
+pub(super) fn arm_invalidity(
+    unsafe_host: Option<String>,
+    compile: &Outcome,
+    hogs: &Outcome,
+) -> Option<String> {
+    if let Some(why) = unsafe_host {
+        return Some(format!("the host became unsafe during the arm: {why}"));
+    }
+    if !matches!(compile, Outcome::Exited(status) if status.success()) {
+        return Some(format!("compile did not succeed: {compile:?}"));
+    }
+    (!matches!(hogs, Outcome::Cancelled))
+        .then(|| "the pressure generator did not run for the whole compile".to_owned())
+}
+
 /// What each target prints to stderr before it execs: the kernel's own view of its CPU set and the
 /// cpu.weight of the cgroup it is in. The role is `$0`; the real command is `"$@"`.
 const READBACK: &str = r#"echo "READBACK $0 cpus=$(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' /proc/self/status) weight=$(cat /sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/cpu.weight 2>/dev/null)" >&2; exec "$@""#;
@@ -268,19 +285,9 @@ impl SlotRunner for RealRunner<'_> {
             return Ok(Err(format!("stopped before the compile: {why}")));
         }
         let compiled = compiled.context("the compile did not start")??;
-        if let Some(why) = stopped_during.or_else(|| stop_reason(&(self.host)())) {
-            return Ok(Err(format!("the host became unsafe during the arm: {why}")));
-        }
-        if !matches!(compiled.outcome, Outcome::Exited(status) if status.success()) {
-            return Ok(Err(format!(
-                "compile did not succeed: {:?}",
-                compiled.outcome
-            )));
-        }
-        if !matches!(hogs.outcome, Outcome::Cancelled) {
-            return Ok(Err(
-                "the pressure generator did not run for the whole compile".into(),
-            ));
+        let unsafe_host = stopped_during.or_else(|| stop_reason(&(self.host)()));
+        if let Some(why) = arm_invalidity(unsafe_host, &compiled.outcome, &hogs.outcome) {
+            return Ok(Err(why));
         }
         for (role, placement, stderr) in [
             ("compile", &arm.compile, &compiled.stderr),

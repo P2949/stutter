@@ -211,3 +211,34 @@ fn a_busy_or_unreadable_host_is_blocked_never_a_pass_or_a_failure_of_the_work() 
         assert!(error.starts_with("BLOCKED: "), "{error}");
     }
 }
+
+#[test]
+fn a_forced_termination_or_an_early_exit_is_recorded_as_why_the_arm_does_not_count() {
+    use std::{os::unix::process::ExitStatusExt, process::ExitStatus};
+
+    use super::run::arm_invalidity;
+    use crate::process::supervisor::Outcome;
+
+    let exited = |raw| Outcome::Exited(ExitStatus::from_raw(raw));
+    let held = Outcome::Cancelled;
+    assert_eq!(arm_invalidity(None, &exited(0), &held), None);
+    // Killed at its limit, cancelled, a non-zero exit and death by signal.
+    for compile in [
+        Outcome::TimedOut,
+        Outcome::Cancelled,
+        exited(1 << 8),
+        exited(9),
+    ] {
+        let why = arm_invalidity(None, &compile, &held).unwrap();
+        assert!(why.contains("compile did not succeed"), "{why}");
+    }
+    for hogs in [exited(0), exited(1 << 8), exited(9), Outcome::TimedOut] {
+        let why = arm_invalidity(None, &exited(0), &hogs).unwrap();
+        assert!(why.contains("pressure generator"), "{why}");
+    }
+    let why = arm_invalidity(Some("steam".to_owned()), &exited(0), &held).unwrap();
+    assert!(
+        why.contains("became unsafe") && why.contains("steam"),
+        "{why}"
+    );
+}
