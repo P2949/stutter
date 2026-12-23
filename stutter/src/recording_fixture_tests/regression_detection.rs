@@ -133,6 +133,7 @@ fn a_run_that_cannot_be_compared_is_refused_rather_than_passed() {
         |s| s["metadata"]["cpu_possible"] = "0-127".into(),
         "different CPU hardware",
     );
+    refused(|s| s["schema_version"] = 1.into(), "session schemas differ");
     refused(
         |s| s["duration_ms"] = (s["duration_ms"].as_u64().unwrap() * 3).into(),
         "more than twice as long",

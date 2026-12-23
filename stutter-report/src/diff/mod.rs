@@ -471,6 +471,23 @@ mod tests {
     }
 
     #[test]
+    fn an_unmeasured_p95_has_no_delta_and_is_not_a_zero() {
+        let unmeasured = || {
+            let mut row = task("render", 0, 1_000_000, 1_000_000, true);
+            row.p95_ns = None;
+            vec![row]
+        };
+        let mut measured = unmeasured();
+        measured[0].p95_ns = Some(5_000_000);
+
+        let diff = diff_report_task_sets(unmeasured(), measured);
+
+        assert_eq!(diff.compared_tasks, 1);
+        assert!(diff.regressions.is_empty() && diff.improvements.is_empty());
+        assert!(diff.worst_p95_regression.is_none());
+    }
+
+    #[test]
     fn noise_and_a_longer_run_are_not_regressions() {
         let run = |samples, p99, max, over_1ms| {
             let mut row = task("render", p99, p99, max, true);
