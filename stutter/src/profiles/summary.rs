@@ -95,8 +95,6 @@ where
             continue;
         };
 
-        summary.checked_tasks += 1;
-
         if let Some(desired_mask) = &rule.affinity {
             let original_mask = match read_allowed_mask(task.task_id()) {
                 Ok(mask) => mask,
@@ -142,6 +140,9 @@ where
                 pending_tids.insert(task.task_id());
             }
         }
+
+        // Counted only once everything was read: an exited task skips this.
+        summary.checked_tasks += 1;
     }
 
     summary.pending_changes = pending_tids.len();

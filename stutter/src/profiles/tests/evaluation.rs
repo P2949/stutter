@@ -447,3 +447,53 @@ fn profile_matched_task_count_counts_only_matching_rules() {
     assert!(profile_matches_task(tasks.get(&7).unwrap(), &profile));
     assert!(!profile_matches_task(tasks.get(&8).unwrap(), &profile));
 }
+
+/// A task that exits before it can be read back was not checked. If every one has, nothing was
+/// verified, and an empty population must not pass as an applied profile.
+#[test]
+fn a_task_that_exited_before_the_readback_is_not_counted_as_checked() {
+    let tasks = BTreeMap::from([
+        (7.into(), test_task(7, TaskClass::Game, "a")),
+        (8.into(), test_task(8, TaskClass::Game, "b")),
+    ]);
+    let profile = Profile {
+        name: "exited".to_owned(),
+        rules: vec![ProfileRule {
+            affinity: Some(CpuMask::parse("0").unwrap()),
+            nice: Some(5),
+            ionice: None,
+            match_class: vec![TaskClass::Game],
+            match_comm: Vec::new(),
+        }],
+    };
+    let gone = || std::io::Error::from_raw_os_error(libc::ESRCH);
+
+    let all_gone = profile_apply_summary_with_readers(
+        &tasks,
+        &profile,
+        |_| Err(gone()),
+        |_| panic!("an exited task is not read further"),
+        |_| Ok(0),
+    )
+    .unwrap();
+    assert_eq!(all_gone.checked_tasks, 0);
+    assert_eq!(all_gone.pending_changes, 0);
+
+    // Gone between the affinity and the nice read, on one of the two.
+    let one_gone = profile_apply_summary_with_readers(
+        &tasks,
+        &profile,
+        |_| Ok(CpuMask::parse("0").unwrap()),
+        |tid| {
+            if tid.as_u32() == 7 {
+                Err(anyhow::Error::from(gone()))
+            } else {
+                Ok(5)
+            }
+        },
+        |_| Ok(0),
+    )
+    .unwrap();
+    assert_eq!(one_gone.checked_tasks, 1);
+    assert_eq!(one_gone.pending_changes, 0);
+}
