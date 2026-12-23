@@ -198,3 +198,37 @@ fn a_thread_named_like_a_template_placeholder_is_data_in_the_rendered_report() {
     assert_eq!(spelled, html.matches("{session_json}{top}").count());
     assert!(html.contains(r#""comm":"{session_json}{top}""#));
 }
+
+#[test]
+fn a_spike_with_no_time_is_in_no_density_bucket() {
+    let spikes = vec![
+        SpikeEvent {
+            elapsed_ms: None,
+            latency_ns: 9_000_000,
+            ..Default::default()
+        },
+        SpikeEvent {
+            elapsed_ms: Some(150),
+            latency_ns: 1_000_000,
+            ..Default::default()
+        },
+    ];
+
+    let buckets = build_spike_density(&spikes, 100);
+
+    assert_eq!(buckets.len(), 1);
+    assert_eq!(buckets[0].start_ms, 100);
+    assert_eq!(buckets[0].count, 1);
+}
+
+#[test]
+fn a_session_that_records_no_block_correlation_is_not_claimed_as_exact() {
+    let mut session = minimal_session_for_report_test();
+    session.core.block_io_correlation_basis = String::new();
+    session.core.block_io_correlation_confidence = String::new();
+
+    assert_eq!(
+        crate::report::analysis::block_io_correlation_confidence(&session),
+        "medium"
+    );
+}
