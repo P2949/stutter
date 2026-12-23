@@ -77,3 +77,39 @@ fn hwmon_permission_denied_fixture_ignores_unreadable_files() {
     let sample = reader.sample(10);
     assert_eq!(sample.gpu_busy_percent, None);
 }
+
+#[test]
+fn the_nvidia_fallback_names_one_device_and_never_another_card() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pci = tmp.path().join("pci");
+    let drm = tmp.path().join("drm");
+    let add = |address: &str, vendor: &str, class: &str, card: Option<&str>| {
+        let device = pci.join(address);
+        std::fs::create_dir_all(&device).unwrap();
+        std::fs::write(device.join("vendor"), vendor).unwrap();
+        std::fs::write(device.join("class"), class).unwrap();
+        if let Some(card) = card {
+            std::fs::create_dir_all(drm.join(card)).unwrap();
+            std::os::unix::fs::symlink(&device, drm.join(card).join("device")).unwrap();
+        }
+    };
+    let fallback = |named| super::discover::nvidia_fallback_address(&drm, &pci, named);
+    add("0000:00:02.0", "0x8086\n", "0x030000\n", Some("card0"));
+    assert_eq!(fallback(None), None);
+    add("0000:01:00.0", "0x10de\n", "0x030000\n", Some("card1"));
+    add("0000:01:00.1", "0x10de\n", "0x040300\n", None);
+    let first = Some("0000:01:00.0".to_owned());
+    // The audio function is not a second GPU.
+    assert_eq!(fallback(None), first);
+    assert_eq!(fallback(Some("card1")), first);
+    // A named card of another vendor, or one that is absent, borrows nothing.
+    assert_eq!(fallback(Some("card0")), None);
+    assert_eq!(fallback(Some("card9")), None);
+    add("0000:02:00.0", "0x10de\n", "0x030200\n", Some("card2"));
+    assert_eq!(fallback(None), None);
+    assert_eq!(fallback(Some("card2")), Some("0000:02:00.0".to_owned()));
+    // Another card with sensors of its own makes the unnamed choice ambiguous.
+    std::fs::remove_dir_all(pci.join("0000:02:00.0")).unwrap();
+    std::fs::write(drm.join("card0/temp1_input"), "1").unwrap();
+    assert_eq!(fallback(None), None);
+}

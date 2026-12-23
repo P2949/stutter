@@ -4,7 +4,7 @@ use std::{
 };
 
 use super::{
-    classify::{has_nvidia_pci_device, start_nvidia_smi_thread},
+    classify::{nvidia_address_of, sole_nvidia_gpu, start_nvidia_smi_thread},
     model::{HwmonProbeReport, HwmonReader},
 };
 
@@ -45,7 +45,11 @@ pub fn probe_hwmon_with_options(
             .or_else(|| discover_hwmon_root(Path::new("/sys/class/hwmon")))
     };
 
-    let nvidia_fallback_available = has_nvidia_pci_device();
+    let nvidia_fallback_available = match selected_root.as_deref() {
+        Some(root) => nvidia_address_at(root),
+        None => nvidia_without_hwmon(root_override, drm_card, render_node),
+    }
+    .is_some();
     if selected_root.is_none() && !nvidia_fallback_available {
         warnings.push("no GPU hwmon root discovered".to_owned());
     }
@@ -134,9 +138,14 @@ impl HwmonReader {
                     .and_then(|name| name.to_str())
                     .map(str::to_owned),
             ))
-        } else if has_nvidia_pci_device() {
+        } else if let Some(address) = nvidia_without_hwmon(root_override, drm_card, render_node) {
             let mut reader = Self::empty();
-            reader.nvidia_state = Some(start_nvidia_smi_thread());
+            reader.drm_card = drm_card.map(str::to_owned);
+            reader.render_node = render_node
+                .and_then(|node| node.file_name())
+                .and_then(|name| name.to_str())
+                .map(str::to_owned);
+            reader.nvidia_state = Some(start_nvidia_smi_thread(address));
             Some(reader)
         } else {
             None
@@ -194,8 +203,10 @@ impl HwmonReader {
             nvidia_state: None,
         };
 
-        if reader.gpu_busy.is_none() && has_nvidia_pci_device() {
-            reader.nvidia_state = Some(start_nvidia_smi_thread());
+        if reader.gpu_busy.is_none()
+            && let Some(address) = nvidia_address_at(&root)
+        {
+            reader.nvidia_state = Some(start_nvidia_smi_thread(address));
         }
 
         reader
@@ -204,9 +215,54 @@ impl HwmonReader {
 
 /// The GPU sensor directory when exactly one device has one. With several there is no telling which
 /// the game uses, so none is chosen; a card or render node has to be named.
+/// The NVIDIA device whose sensors `root` holds, if that is what it is.
+fn nvidia_address_at(root: &Path) -> Option<String> {
+    nvidia_address_of(&root.join("device")).or_else(|| nvidia_address_of(root))
+}
+
+fn nvidia_without_hwmon(
+    root_override: Option<&Path>,
+    drm_card: Option<&str>,
+    render_node: Option<&Path>,
+) -> Option<String> {
+    // A sensor directory the user named and that was refused is not replaced by another device.
+    if root_override.is_some() {
+        return None;
+    }
+    let named = drm_card.or_else(|| render_node?.file_name()?.to_str());
+    nvidia_fallback_address(
+        Path::new("/sys/class/drm"),
+        Path::new("/sys/bus/pci/devices"),
+        named,
+    )
+}
+
+/// Which NVIDIA device may stand in when no hwmon directory was selected: the named one if it is
+/// NVIDIA, or else the only one, and only while no other card offers sensors to choose from.
+pub(super) fn nvidia_fallback_address(
+    drm_root: &Path,
+    pci_root: &Path,
+    named: Option<&str>,
+) -> Option<String> {
+    match named {
+        Some(name) if name.contains('/') => None,
+        Some(name) => nvidia_address_of(&drm_root.join(name).join("device")),
+        None if sensor_directories(drm_root).is_empty() => sole_nvidia_gpu(pci_root),
+        None => None,
+    }
+}
+
 pub(super) fn discover_hwmon_root(root: &Path) -> Option<PathBuf> {
+    let found = sensor_directories(root);
+    (found.len() == 1)
+        .then(|| found.into_values().next())
+        .flatten()
+}
+
+/// Every sensor directory under `root`, one for each device however many names lead to it.
+fn sensor_directories(root: &Path) -> std::collections::BTreeMap<PathBuf, PathBuf> {
     let mut found = std::collections::BTreeMap::new();
-    for entry in fs::read_dir(root).ok()?.flatten() {
+    for entry in fs::read_dir(root).into_iter().flatten().flatten() {
         let path = entry.path();
         let sensors = first_hwmon_child(&path.join("device/hwmon")).or_else(|| {
             (path.join("gpu_busy_percent").exists() || path.join("temp1_input").exists())
@@ -218,9 +274,7 @@ pub(super) fn discover_hwmon_root(root: &Path) -> Option<PathBuf> {
             found.entry(real).or_insert(sensors);
         }
     }
-    (found.len() == 1)
-        .then(|| found.into_values().next())
-        .flatten()
+    found
 }
 
 pub(super) fn discover_drm_hwmon_root(drm_root: &Path, drm_name: &str) -> Option<PathBuf> {

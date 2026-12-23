@@ -1,38 +1,48 @@
 use std::{
     fs,
-    sync::{Arc, OnceLock, atomic::Ordering},
+    path::Path,
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
 use super::model::{NvidiaSample, NvidiaState, NvidiaWorker};
 
-pub(super) fn has_nvidia_pci_device() -> bool {
-    static NVIDIA_PCI_PRESENT: OnceLock<bool> = OnceLock::new();
-
-    *NVIDIA_PCI_PRESENT.get_or_init(has_nvidia_pci_device_uncached)
-}
-
-fn has_nvidia_pci_device_uncached() -> bool {
-    let Ok(entries) = fs::read_dir("/sys/bus/pci/devices") else {
-        return false;
-    };
-    for entry in entries.flatten() {
-        if let Ok(vendor) = fs::read_to_string(entry.path().join("vendor"))
-            && vendor.trim() == "0x10de"
-        {
-            return true;
-        }
+/// The PCI address of the device at `device`, if it is an NVIDIA one.
+pub(super) fn nvidia_address_of(device: &Path) -> Option<String> {
+    let vendor = fs::read_to_string(device.join("vendor")).ok()?;
+    if vendor.trim() != "0x10de" {
+        return None;
     }
-    false
+    let real = fs::canonicalize(device).ok()?;
+    real.file_name()?.to_str().map(str::to_owned)
 }
 
-pub(super) fn start_nvidia_smi_thread() -> NvidiaWorker {
+/// The address of the only NVIDIA display device, or nothing when there is none or a choice.
+pub(super) fn sole_nvidia_gpu(pci_root: &Path) -> Option<String> {
+    let mut gpus = fs::read_dir(pci_root)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|device| {
+            // Class 0x03 is a display controller; the card's audio function is not.
+            fs::read_to_string(device.join("class"))
+                .is_ok_and(|class| class.trim().starts_with("0x03"))
+        })
+        .filter_map(|device| nvidia_address_of(&device));
+    let first = gpus.next()?;
+    gpus.next().is_none().then_some(first)
+}
+
+/// Samples the one device at `address`; without `-i`, `nvidia-smi` lists every GPU and the first
+/// line would be read as the game's.
+pub(super) fn start_nvidia_smi_thread(address: String) -> NvidiaWorker {
     let state = Arc::new(NvidiaState::new());
 
     let state_clone = state.clone();
     std::thread::spawn(move || {
         while !state_clone.shutdown.load(Ordering::Relaxed) {
             let output = std::process::Command::new("nvidia-smi")
+                .args(["-i", address.as_str()])
                 .args([
                     "--query-gpu=utilization.gpu,memory.used,memory.total",
                     "--format=csv,noheader,nounits",
