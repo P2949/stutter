@@ -317,3 +317,15 @@ fn the_live_client_sign_in_is_observed() {
     // The inventory's sign-in agrees with the client's own session: a signed-in session is never reported as signed out.
     assert!(process.logged_in || !matches!(login, SteamLogin::Authenticated { .. }));
 }
+
+/// A clock that falls back an hour inside the session is not resolved by guessing which hour a stamp meant.
+#[test]
+fn a_clock_fold_in_the_session_is_unknown() {
+    let folded = current(&format!(
+        "{SIGNED_IN}[2026-12-08 01:14:12] [Logged On, 4, 7] [U:1:42] RecvMsgClientLogOnResponse() : processing complete\n"
+    ));
+    assert_eq!(
+        observe(&folded, BUILD, STARTED, STARTED + 600, utc),
+        SteamLogin::Unknown
+    );
+}

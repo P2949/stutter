@@ -149,10 +149,14 @@ impl Sensor for NumaSensor {
                     "local_node",
                     "other_node",
                 ] {
-                    let (Some(&after), Some(&was)) =
-                        (now.counters.get(key), before.counters.get(key))
-                    else {
-                        continue;
+                    let (after, was) = match (now.counters.get(key), before.counters.get(key)) {
+                        (Some(&after), Some(&was)) => (after, was),
+                        (None, Some(_)) => {
+                            lost += 1;
+                            degraded = Some(format!("numastat {key} disappeared"));
+                            continue;
+                        }
+                        _ => continue,
                     };
                     if after >= was {
                         values.insert(format!("{key}_delta"), (after - was) as f64);
@@ -357,7 +361,17 @@ impl Sensor for ResctrlSensor {
     }
 
     fn sample(&mut self, monotonic_ns: u64) -> SensorReading {
-        let values = self.inventory().unwrap_or_default();
+        let values = match self.inventory() {
+            Ok(values) => {
+                self.health = SensorHealth::Healthy;
+                values
+            }
+            // A failed read is not an inventory with nothing in it.
+            Err(reason) => {
+                self.health = SensorHealth::Failed(reason);
+                BTreeMap::new()
+            }
+        };
         reading(
             "resctrl_inventory",
             SensorScope::System,
@@ -402,3 +416,7 @@ mod numa_tests {
         let _ = fs::remove_dir_all(&system);
     }
 }
+
+#[cfg(test)]
+#[path = "memory_domains_tests.rs"]
+mod tests;
