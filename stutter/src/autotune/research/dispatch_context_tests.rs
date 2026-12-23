@@ -587,3 +587,28 @@ fn a_torn_launch_marker_is_still_requested_and_authorizes_no_dispatch() {
         .any(|entry| entry.file_name().to_string_lossy().starts_with("used-"));
     assert!(!burned);
 }
+
+/// A look-alike overlay or a user's own layer path is refused while the one-use ticket is still unspent.
+#[test]
+fn a_hostile_overlay_or_layer_path_is_refused_before_a_ticket_is_spent() {
+    let (_dir, file, now) = armed();
+    let euid = crate::syscall::geteuid();
+    let dispatch = |env: &BTreeMap<String, String>| {
+        authorize_dispatch(&file, &argv("run"), env, euid, now, &|_, _| Ok(()), &|_| {
+            Ok(u64::MAX)
+        })
+    };
+    for (key, value) in [
+        ("LD_PRELOAD", "/tmp/gameoverlayrenderer.so"),
+        ("VK_LAYER_PATH", "/home/u/layers"),
+        (
+            "VK_IMPLICIT_LAYER_PATH",
+            "/usr/lib/pressure-vessel/overrides/share/vulkan/implicit_layer.d:/tmp",
+        ),
+    ] {
+        let mut hostile = env();
+        hostile.insert(key.into(), value.into());
+        assert!(dispatch(&hostile).is_err(), "{key}={value}");
+    }
+    dispatch(&env()).expect("the ticket was not spent by the refusals");
+}
