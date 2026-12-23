@@ -64,6 +64,8 @@
         # reachability probe. No hosted-service client: verification is local-only.
         pkgs.vkmark
         pkgs.vulkan-tools
+        # The present layer's C harness includes the loader interface headers (xtask tests).
+        pkgs.vulkan-headers
         pkgs.mangohud
         pkgs.fio
         pkgs.stress-ng

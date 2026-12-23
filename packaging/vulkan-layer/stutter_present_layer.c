@@ -31,6 +31,7 @@
 #define EXPORT __attribute__((visibility("default")))
 
 static PFN_vkGetInstanceProcAddr next_gipa;
+static VkInstance layer_instance; /* one instance per process, by design */
 static PFN_vkGetDeviceProcAddr next_gdpa;
 static PFN_vkQueuePresentKHR next_present;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -107,7 +108,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL layer_create_instance(const VkInstanceCrea
     link->u.pLayerInfo = link->u.pLayerInfo->pNext;
     PFN_vkCreateInstance create = (PFN_vkCreateInstance)next_gipa(NULL, "vkCreateInstance");
     if (!create) return VK_ERROR_INITIALIZATION_FAILED;
-    return create(ci, alloc, instance);
+    VkResult r = create(ci, alloc, instance);
+    if (r == VK_SUCCESS) layer_instance = *instance;
+    return r;
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL layer_create_device(VkPhysicalDevice pd, const VkDeviceCreateInfo *ci,
@@ -117,7 +120,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL layer_create_device(VkPhysicalDevice pd, c
     PFN_vkGetInstanceProcAddr gipa = link->u.pLayerInfo->pfnNextGetInstanceProcAddr;
     next_gdpa = link->u.pLayerInfo->pfnNextGetDeviceProcAddr;
     link->u.pLayerInfo = link->u.pLayerInfo->pNext;
-    PFN_vkCreateDevice create = (PFN_vkCreateDevice)gipa(NULL, "vkCreateDevice");
+    PFN_vkCreateDevice create = (PFN_vkCreateDevice)gipa(layer_instance, "vkCreateDevice");
     if (!create || !next_gdpa) return VK_ERROR_INITIALIZATION_FAILED;
     VkResult r = create(pd, ci, alloc, device);
     if (r == VK_SUCCESS) next_present = (PFN_vkQueuePresentKHR)next_gdpa(*device, "vkQueuePresentKHR");
