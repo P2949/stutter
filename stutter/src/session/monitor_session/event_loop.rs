@@ -391,10 +391,7 @@ impl MonitorSession {
                         let flags = kms_flip_flag_names(event.flags);
                         let source = kms_flip_provider_name(event.provider).to_owned();
                         let driver = display_driver_from_source(&source);
-                        let card = (event.card_minor != 0)
-                            .then(|| format!("card{}", event.card_minor))
-                            .or_else(|| self.config.kms_timing.drm_card.clone())
-                            .or_else(|| self.config.drm_fence.display_card.clone());
+                        let card = crate::session::display_timing::kms_flip_card(event.card_minor);
                         let connector = self
                             .config
                             .kms_timing
