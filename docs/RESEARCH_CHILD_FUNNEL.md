@@ -872,6 +872,10 @@ physical machine, which the GPU incident halt forbids starting.
 
 ## The worker's own audit corroborates every receipt; a feature qualifies through the campaign (eighteenth audit)
 
+Superseded: the campaign now joins each receipt to the worker's own transaction export, `worker-transactions.json`
+(`research/worker_provenance.rs`). Neither `worker-audit.json` nor `worker-audit-unavailable.json` is written any more; the
+two later paragraphs that name them are kept as the record of that round.
+
 `research/worker_provenance.rs`: the privileged worker writes its own boundary decisions to its audit log (`daemon_privilege`
 events: stage, verdict, operation, action id, timestamp from its own clock). The campaign keeps an archive of those events
 for the study (the production `AuditEvent` type, `worker-audit.json`), and the replay joins it to every receipt: inside

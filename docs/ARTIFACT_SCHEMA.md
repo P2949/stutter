@@ -1126,6 +1126,20 @@ when it cannot be made safely it holds only `refused.json`, which names files an
 field from the named children's sealed windows and rejects the whole record if any row differs. Verdict and
 qualification wording is described in `docs/RESEARCH_CHILD_FUNNEL.md`.
 
+## Other research campaign records
+
+Beside the studies of a campaign, private to its owner; none is part of the redacted export unless listed above:
+
+- `context.json` and one-use tickets: what the Steam-invoked dispatcher may launch.
+- `launch-prepared-v1.json`, `launch-sent-v1.json`, `launch-outcome-v1.json`: whether a requested launch is settled.
+- `gpu-attempt-active.json`: written before a GPU-exposing launch and sealed after its health check.
+- `worker-transactions.json`, or `worker-transactions-unavailable.json` with the reason; `worker-export-start.json` and
+  `worker-export-end.json` bound the copied part of the worker's export.
+- `outside-work.json`: the fixed-work compile measured beside an action study.
+- `diagnosis-case.json`, `oracle-truth-campaign.json`, `oracle-capture-campaign.json`: diagnosis cases.
+- `fault-probe-*.json`, `fault-obligation-outcomes.json`, `fault-matrix-indexed.json`, `deploy-receipt-indexed.json` and
+  `evidence-index.json`: the fault matrix and the campaign's own copy of the receipts its verdict was judged from.
+
 ## What a runnable latency covers
 
 A latency sample is the time from a task's wakeup (`sched_wakeup` or `sched_wakeup_new`) to its

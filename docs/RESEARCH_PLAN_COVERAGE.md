@@ -5,10 +5,19 @@ needs the real Cyberpunk process, the real isolated session or the real root wor
 GPU incident halt is in force (`stutter research status` reports `UnsafeToResume`). Nothing here is evidence that a Cyberpunk
 result exists. Module paths are under `stutter/src/autotune/research/`.
 
+Current-state corrections (2026-12-23). The sections below are dated records; where they differ from this, this holds:
+
+* The controller-can-not-read-the-audit limit below is superseded: receipts are checked against the worker's own export,
+  `worker-transactions.json` (P0.2 and P0.3 below). `worker-audit.json` is no longer written.
+* "A running controller ... the deployed controller predates them" no longer holds for the build; what is still missing is
+  a physical run.
+* A test or fixture result is not a physical result. No crosswalk row, the twelve planned `Observed` rows included, stands
+  for a physical test.
+
 | Package | Built and tested offline | Physical or human remainder |
 | --- | --- | --- |
 | P0 host qualification | `host_hardware`, `host_baseline`, `protected_state` (baseline, preterminal seal), `entitlement`, `game_facts`, G0 inventory | attestation of the live host at campaign start |
-| P1 contract, lease, IPC | `lease`, `lease_inspect`, `journal`, `control_socket`, `protocol`, `deploy_receipt` (strict newest-record reads), runtime `research_control*` | the running controller (binary 6922c7c6, read 2026-11-29) has no research command; deploying one needs an explicit request |
+| P1 contract, lease, IPC | `lease`, `lease_inspect`, `journal`, `control_socket`, `protocol`, `deploy_receipt` (strict newest-record reads), runtime `research_control*` | the deployed build (511aade7, read 2026-12-23) has the research command; no physical campaign has run on it |
 | P2 native benchmark, CP-LONG | `cyberpunk`, `native_context` (resolution, dynamic scaling, software renderer), `native_probe`, `long_session`, `long_receipt`, `route_driver`, `scripted_input`, `isolated_seat`, `seat_socket_sink`, `seat_helper`, `uinput_injector` | the isolated session itself, the virtual keyboard registered in it, and its scene/save identity |
 | P3 six Proton builds, Steam | `steam_host`, `steam_port`, `steam_port_launch`, `steam_inventory`, `dispatcher`, `profile_hook`, `profile_applier` (production CPU/GPU profiles), non-blocking `abort_step` | installed-tool qualification and real runs |
 | P4 resident observations | `resident_observer` (fed by the runtime's interval, GPU, frame, CPU-frequency and decision events), `telemetry_observer`, `resident_observation`, `evidence_producers` | a running controller feeding them (the live service is older) |
