@@ -198,3 +198,21 @@ mod enforcement {
         assert_eq!(check(&no_script), Err("PrefixOwnStampUnknown"));
     }
 }
+
+/// A link above the prefix is no better than a link inside it: the walk follows none.
+#[test]
+fn a_prefix_reached_through_a_linked_ancestor_is_indeterminate() {
+    let player = arm(3, Some("11.0-100"), true);
+    let study = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(
+        player.path().parent().unwrap(),
+        study.path().join("compatdata"),
+    )
+    .unwrap();
+    let through = study
+        .path()
+        .join("compatdata")
+        .join(player.path().file_name().unwrap());
+    assert_eq!(observe(player.path()).class, PrefixClass::Warm);
+    assert_eq!(observe(&through).class, PrefixClass::Indeterminate);
+}

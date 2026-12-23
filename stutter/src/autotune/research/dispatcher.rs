@@ -533,6 +533,27 @@ mod tests {
         let launch = plan(&argv("run"), &steam).unwrap();
         assert!(!launch.env.contains_key("LD_LIBRARY_PATH"));
         assert!(!launch.env.contains_key("SESSION_COOKIE"));
+        // Ambient driver and device selection never reaches the game either.
+        for key in [
+            "VK_ICD_FILENAMES",
+            "VK_DRIVER_FILES",
+            "VK_ADD_DRIVER_FILES",
+            "DRI_PRIME",
+        ] {
+            let mut selecting = env();
+            selecting.insert(key.into(), "/tmp/other-driver".into());
+            let launch = plan(&argv("run"), &selecting).unwrap();
+            assert!(!launch.env.contains_key(key), "{key}");
+        }
+        // A value that can change the measured condition changes the digest.
+        let mut other_prefix = env();
+        other_prefix.insert("STEAM_COMPAT_MOUNTS".into(), "/mnt/games".into());
+        assert_ne!(
+            plan(&argv("run"), &other_prefix)
+                .unwrap()
+                .effective_env_sha256,
+            launch.effective_env_sha256
+        );
         assert_eq!(
             launch.env["DXVK_SHADER_CACHE_PATH"],
             "/home/u/study/cache/ge/dxvk"
