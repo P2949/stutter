@@ -91,9 +91,7 @@ impl AutotuneRuntime {
                     diagnostic_baseline_raw_score_total: None,
                     diagnostic_candidate_raw_score_total: None,
                     score_delta: record.score_delta,
-                    // Profile confidence currently uses the raw diagnostic score delta as a coarse
-                    // historical hint. It is not an active experiment keep/revert decision.
-                    confidence_milli: daemon_profile_confidence_milli(record.score_delta),
+                    confidence_milli: KEPT_ON_ONE_TRIAL_CONFIDENCE_MILLI,
                     partition: DaemonProfilePartition {
                         scheduler_label: environment.scheduler_label.clone(),
                         ..DaemonProfilePartition::default()
@@ -257,15 +255,9 @@ pub(crate) fn daemon_profile_action_kind_and_safety_class(
     }
 }
 
-pub(crate) fn daemon_profile_confidence_milli(raw_score_delta: i64) -> u16 {
-    if raw_score_delta < 0 {
-        900
-    } else if raw_score_delta == 0 {
-        600
-    } else {
-        350
-    }
-}
+/// A kept record stands on one comparison. Its raw score delta depends on window length and sample
+/// count, so it says nothing about how far to trust that.
+const KEPT_ON_ONE_TRIAL_CONFIDENCE_MILLI: u16 = 500;
 
 pub(crate) fn history_phase(phase: ControllerPhase) -> HistoryControllerPhase {
     match phase {

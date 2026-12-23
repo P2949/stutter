@@ -259,4 +259,12 @@ fn daemon_state_snapshot_serializes_live_runtime_state() {
         value["profile_memory"]["profiles"][0]["action_kind"],
         "cpu_affinity_profile"
     );
+    // One kept comparison is the same evidence whichever way its raw score total moved.
+    for score_delta in [-500, 0, 500] {
+        runtime.controller.state.candidate_memory.records[0].score_delta = score_delta;
+        assert_eq!(
+            runtime.daemon_state_snapshot().profile_memory.profiles[0].confidence_milli,
+            500
+        );
+    }
 }

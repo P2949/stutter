@@ -505,7 +505,7 @@ fn imported_rules_files(dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-fn sanitize_rules_name(name: &str) -> String {
+pub(super) fn sanitize_rules_name(name: &str) -> String {
     let sanitized = name
         .chars()
         .map(|ch| {

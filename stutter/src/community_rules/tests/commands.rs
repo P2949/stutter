@@ -399,3 +399,13 @@ fn load_user_rules_combines_multiple_json_files() {
     let db = load_community_rules(&config).unwrap();
     assert_eq!(db.rule_count(), 2);
 }
+
+#[test]
+fn a_rules_name_cannot_leave_the_rules_directory() {
+    for name in ["../../etc/passwd", "/etc/passwd", "..", ".", "a/../b", ""] {
+        let sanitized = super::commands::sanitize_rules_name(name);
+
+        assert!(!sanitized.is_empty(), "{name:?}");
+        assert!(!sanitized.contains(['/', '.']), "{name:?} -> {sanitized:?}");
+    }
+}
