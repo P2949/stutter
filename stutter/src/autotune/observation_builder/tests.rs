@@ -152,7 +152,7 @@ fn builder_uses_configured_online_data_quality_policy() {
             .data_quality
             .reasons()
             .iter()
-            .any(|reason| reason.contains("fewer than min_scored_samples"))
+            .any(|reason| reason.text.contains("fewer than min_scored_samples"))
     );
 }
 

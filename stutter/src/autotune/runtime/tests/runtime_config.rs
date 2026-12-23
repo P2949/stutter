@@ -54,7 +54,7 @@ fn runtime_observation_uses_configured_online_data_quality_policy() {
             .data_quality
             .reasons()
             .iter()
-            .any(|reason| reason.contains("fewer than min_scored_samples"))
+            .any(|reason| reason.text.contains("fewer than min_scored_samples"))
     );
 }
 
@@ -256,13 +256,19 @@ fn data_quality_label_names_high_medium_low() {
     assert_eq!(data_quality_label(&OnlineDataQuality::High), "High");
     assert!(
         data_quality_label(&OnlineDataQuality::Medium {
-            reasons: vec!["reason".to_owned()]
+            reasons: vec![crate::autotune::quality::QualityReason::new(
+                crate::autotune::quality::OnlineDataQualityReasonCode::MeasurementUncertain,
+                "reason"
+            )]
         })
         .starts_with("Medium")
     );
     assert!(
         data_quality_label(&OnlineDataQuality::Low {
-            reasons: vec!["reason".to_owned()]
+            reasons: vec![crate::autotune::quality::QualityReason::new(
+                crate::autotune::quality::OnlineDataQualityReasonCode::MeasurementUncertain,
+                "reason"
+            )]
         })
         .starts_with("Low")
     );

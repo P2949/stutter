@@ -94,7 +94,7 @@ pub(crate) fn decision_safety_class(decision: &AutotuneDecision) -> Option<Safet
 pub(crate) fn data_quality_label(quality: &OnlineDataQuality) -> String {
     match quality {
         OnlineDataQuality::High => "High".to_owned(),
-        OnlineDataQuality::Medium { reasons } => format!("Medium: {}", reasons.join("; ")),
-        OnlineDataQuality::Low { reasons } => format!("Low: {}", reasons.join("; ")),
+        OnlineDataQuality::Medium { .. } => format!("Medium: {}", quality.reason_text()),
+        OnlineDataQuality::Low { .. } => format!("Low: {}", quality.reason_text()),
     }
 }

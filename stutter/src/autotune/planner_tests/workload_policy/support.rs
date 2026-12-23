@@ -195,7 +195,10 @@ pub(super) fn build_fixture_observation(case: &PlannerGoldenCase) -> AutotuneObs
 
     if case.low_data_quality {
         observation.data_quality = OnlineDataQuality::Low {
-            reasons: vec!["fixture low data quality".to_owned()],
+            reasons: vec![crate::autotune::quality::QualityReason::new(
+                crate::autotune::quality::OnlineDataQualityReasonCode::MeasurementUncertain,
+                "fixture low data quality",
+            )],
         };
     }
 

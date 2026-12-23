@@ -506,7 +506,10 @@ mod tests {
             TaskClass::BrowserForeground,
         );
         observation.data_quality = OnlineDataQuality::Low {
-            reasons: vec!["drop_counter_total".to_owned()],
+            reasons: vec![crate::autotune::quality::QualityReason::new(
+                crate::autotune::quality::OnlineDataQualityReasonCode::DropCountersHigh,
+                "drop_counter_total",
+            )],
         };
 
         let classification = classify_situation(&observation);

@@ -183,7 +183,7 @@ pub mod autotune {
 
         pub use crate::autotune::{
             observation::{AutotuneObservation, WorkloadIdentity},
-            quality::OnlineDataQuality,
+            quality::{OnlineDataQuality, OnlineDataQualityReasonCode, QualityReason},
         };
     }
 

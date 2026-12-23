@@ -1,7 +1,7 @@
 use super::{
     frame::{frame_count_low_reason, frame_count_medium_reason},
     policy::OnlineDataQualityPolicy,
-    reason::OnlineDataQuality,
+    reason::{OnlineDataQuality, OnlineDataQualityReasonCode, QualityReason},
     score::scored_identity_overlap_ratio,
 };
 use crate::tune::comparability::ScoredIdentityCount;
@@ -28,50 +28,72 @@ impl<'a> OnlineDataQualityInput<'a> {
         let mut medium_reasons = Vec::new();
 
         if self.scored_intervals < policy.min_scored_intervals {
-            low_reasons.push(format!(
-                "fewer than min_scored_intervals: scored_intervals={} min_scored_intervals={}",
-                self.scored_intervals, policy.min_scored_intervals
+            low_reasons.push(QualityReason::new(
+                OnlineDataQualityReasonCode::InsufficientSamples,
+                format!(
+                    "fewer than min_scored_intervals: scored_intervals={} min_scored_intervals={}",
+                    self.scored_intervals, policy.min_scored_intervals
+                ),
             ));
         }
 
         if self.scored_samples < policy.min_scored_samples {
-            low_reasons.push(format!(
-                "fewer than min_scored_samples: scored_samples={} min_scored_samples={}",
-                self.scored_samples, policy.min_scored_samples
+            low_reasons.push(QualityReason::new(
+                OnlineDataQualityReasonCode::InsufficientSamples,
+                format!(
+                    "fewer than min_scored_samples: scored_samples={} min_scored_samples={}",
+                    self.scored_samples, policy.min_scored_samples
+                ),
             ));
         }
 
         if self.scored_task_count == 0 {
-            low_reasons.push("zero scored tasks".to_owned());
+            low_reasons.push(QualityReason::new(
+                OnlineDataQualityReasonCode::InsufficientSamples,
+                "zero scored tasks".to_owned(),
+            ));
         }
 
         if self.drop_counter_total > policy.max_drop_counter_total {
-            low_reasons.push(format!(
+            low_reasons.push(QualityReason::new(
+                OnlineDataQualityReasonCode::DropCountersHigh,
+                format!(
                 "drop counters above policy max: drop_counter_total={} max_drop_counter_total={}",
                 self.drop_counter_total, policy.max_drop_counter_total
+            ),
             ));
         } else if self.drop_counter_total > 0 {
-            medium_reasons.push(format!(
+            medium_reasons.push(QualityReason::new(
+                OnlineDataQualityReasonCode::DropCountersHigh,
+                format!(
                 "drop counters are nonzero but within policy max: drop_counter_total={} max_drop_counter_total={}",
                 self.drop_counter_total, policy.max_drop_counter_total
+            ),
             ));
         }
 
         if self.target_identity_shifted {
-            low_reasons.push("target identity shifted during candidate measurement".to_owned());
+            low_reasons.push(QualityReason::new(
+                OnlineDataQualityReasonCode::WorkloadChanged,
+                "target identity shifted during candidate measurement".to_owned(),
+            ));
         }
 
         if !self.target_present {
-            low_reasons.push("target disappeared".to_owned());
+            low_reasons.push(QualityReason::new(
+                OnlineDataQualityReasonCode::TargetMissing,
+                "target disappeared".to_owned(),
+            ));
         }
 
         let frame_data_required =
             policy.frame_data_policy.requires_frames() || self.frame_data_required;
         if frame_data_required && self.frame_count == 0 {
-            low_reasons.push(
+            low_reasons.push(QualityReason::new(
+                OnlineDataQualityReasonCode::FrameDataInvalid,
                 "frame data mismatch when frame-based scoring is required: no frame data"
                     .to_owned(),
-            );
+            ));
         }
 
         if policy.frame_data_policy.checks_frame_count_mismatch() {
@@ -95,16 +117,22 @@ impl<'a> OnlineDataQualityInput<'a> {
             self.candidate_scored_identity_counts,
         ) {
             if overlap_ratio < policy.low_identity_overlap_ratio {
-                low_reasons.push(format!(
+                low_reasons.push(QualityReason::new(
+                OnlineDataQualityReasonCode::WorkloadChanged,
+                format!(
                     "target identity shifted during candidate measurement: scored identity overlap {:.1}% is below {:.1}%",
                     overlap_ratio * 100.0,
                     policy.low_identity_overlap_ratio * 100.0
-                ));
+                ),
+            ));
             } else if overlap_ratio < policy.medium_identity_overlap_ratio {
-                medium_reasons.push(format!(
-                    "scored identity overlap {:.1}% is below {:.1}%",
-                    overlap_ratio * 100.0,
-                    policy.medium_identity_overlap_ratio * 100.0
+                medium_reasons.push(QualityReason::new(
+                    OnlineDataQualityReasonCode::WorkloadChanged,
+                    format!(
+                        "scored identity overlap {:.1}% is below {:.1}%",
+                        overlap_ratio * 100.0,
+                        policy.medium_identity_overlap_ratio * 100.0
+                    ),
                 ));
             }
         }

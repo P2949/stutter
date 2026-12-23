@@ -52,7 +52,10 @@ fn unsafe_observation_bypasses_active_window_wait() {
 
     let mut low_quality = safe();
     low_quality.data_quality = crate::autotune::quality::OnlineDataQuality::Low {
-        reasons: vec!["stale target sample".to_owned()],
+        reasons: vec![crate::autotune::quality::QualityReason::new(
+            crate::autotune::quality::OnlineDataQualityReasonCode::MeasurementUncertain,
+            "stale target sample",
+        )],
     };
     assert!(manager.active_window_decision(&low_quality).is_none());
 

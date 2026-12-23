@@ -99,7 +99,10 @@ fn daemon_state_snapshot_serializes_live_runtime_state() {
 
     let mut observation = high_quality_game_observation_with_focus_confidence(0.95);
     observation.data_quality = OnlineDataQuality::Low {
-        reasons: vec!["low scored samples".to_owned()],
+        reasons: vec![crate::autotune::quality::QualityReason::new(
+            crate::autotune::quality::OnlineDataQualityReasonCode::MeasurementUncertain,
+            "low scored samples",
+        )],
     };
     observation.drop_counter_total = 7;
     observation.score.total = 999;

@@ -7,8 +7,24 @@ use super::{input::OnlineDataQualityInput, policy::OnlineDataQualityPolicy};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum OnlineDataQuality {
     High,
-    Medium { reasons: Vec<String> },
-    Low { reasons: Vec<String> },
+    Medium { reasons: Vec<QualityReason> },
+    Low { reasons: Vec<QualityReason> },
+}
+
+/// One finding about the data: what kind it is, and the measured detail for a person.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QualityReason {
+    pub code: OnlineDataQualityReasonCode,
+    pub text: String,
+}
+
+impl QualityReason {
+    pub fn new(code: OnlineDataQualityReasonCode, text: impl Into<String>) -> Self {
+        Self {
+            code,
+            text: text.into(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -42,11 +58,17 @@ impl OnlineDataQualityReasonCode {
 }
 
 impl OnlineDataQuality {
-    pub fn reasons(&self) -> &[String] {
+    pub fn reasons(&self) -> &[QualityReason] {
         match self {
             Self::High => &[],
             Self::Medium { reasons } | Self::Low { reasons } => reasons,
         }
+    }
+
+    /// Every reason's text, for a message.
+    pub fn reason_text(&self) -> String {
+        let texts: Vec<&str> = self.reasons().iter().map(|r| r.text.as_str()).collect();
+        texts.join("; ")
     }
 
     pub fn is_high(&self) -> bool {
@@ -68,7 +90,7 @@ impl OnlineDataQuality {
     pub fn reason_codes(&self) -> Vec<OnlineDataQualityReasonCode> {
         self.reasons()
             .iter()
-            .map(|reason| data_quality_reason_code_for_reason(reason))
+            .map(|reason| reason.code)
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect()
@@ -82,9 +104,7 @@ impl OnlineDataQuality {
     }
 
     pub fn primary_reason_code(&self) -> Option<OnlineDataQualityReasonCode> {
-        self.reasons()
-            .first()
-            .map(|reason| data_quality_reason_code_for_reason(reason))
+        self.reasons().first().map(|reason| reason.code)
     }
 
     pub fn evaluate(input: OnlineDataQualityInput<'_>) -> Self {
@@ -95,41 +115,10 @@ impl OnlineDataQuality {
 impl Default for OnlineDataQuality {
     fn default() -> Self {
         Self::Low {
-            reasons: vec!["no online data has been evaluated".to_owned()],
+            reasons: vec![QualityReason::new(
+                OnlineDataQualityReasonCode::MeasurementUncertain,
+                "no online data has been evaluated",
+            )],
         }
-    }
-}
-
-fn data_quality_reason_code_for_reason(reason: &str) -> OnlineDataQualityReasonCode {
-    let lower = reason.to_ascii_lowercase();
-
-    if lower.contains("fewer than min_scored_intervals")
-        || lower.contains("fewer than min_scored_samples")
-        || lower.contains("zero scored tasks")
-        || lower.contains("insufficient")
-    {
-        OnlineDataQualityReasonCode::InsufficientSamples
-    } else if lower.contains("target disappeared") || lower.contains("target missing") {
-        OnlineDataQualityReasonCode::TargetMissing
-    } else if lower.contains("focus") && lower.contains("confidence") {
-        OnlineDataQualityReasonCode::FocusLowConfidence
-    } else if lower.contains("drop counters") || lower.contains("dropped events") {
-        OnlineDataQualityReasonCode::DropCountersHigh
-    } else if lower.contains("target identity shifted")
-        || lower.contains("workload changed")
-        || lower.contains("scored identity overlap")
-    {
-        OnlineDataQualityReasonCode::WorkloadChanged
-    } else if lower.contains("thermal") || lower.contains("overheat") {
-        OnlineDataQualityReasonCode::ThermalDegraded
-    } else if lower.contains("no frame data")
-        || lower.contains("one window has frames and the other has none")
-        || lower.contains("frame data mismatch")
-    {
-        OnlineDataQualityReasonCode::FrameDataInvalid
-    } else if lower.contains("frame count differs") {
-        OnlineDataQualityReasonCode::FrameCountMismatch
-    } else {
-        OnlineDataQualityReasonCode::MeasurementUncertain
     }
 }

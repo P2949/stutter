@@ -69,7 +69,7 @@ fn policy_required_frame_data_without_frames_is_low_quality() {
         quality
             .reasons()
             .iter()
-            .any(|reason| reason.contains("no frame data"))
+            .any(|reason| reason.text.contains("no frame data"))
     );
 }
 
@@ -97,7 +97,7 @@ fn low_when_scored_intervals_are_below_policy_minimum() {
         quality
             .reasons()
             .iter()
-            .any(|reason| reason.contains("fewer than min_scored_intervals"))
+            .any(|reason| reason.text.contains("fewer than min_scored_intervals"))
     );
 }
 
@@ -113,7 +113,7 @@ fn low_when_scored_samples_are_below_policy_minimum() {
         quality
             .reasons()
             .iter()
-            .any(|reason| reason.contains("fewer than min_scored_samples"))
+            .any(|reason| reason.text.contains("fewer than min_scored_samples"))
     );
 }
 
@@ -129,7 +129,7 @@ fn low_when_scored_task_count_is_zero() {
         quality
             .reasons()
             .iter()
-            .any(|reason| reason == "zero scored tasks")
+            .any(|reason| reason.text == "zero scored tasks")
     );
 }
 
@@ -145,7 +145,7 @@ fn low_when_drop_counters_exceed_policy_max() {
         quality
             .reasons()
             .iter()
-            .any(|reason| reason.contains("drop counters above policy max"))
+            .any(|reason| reason.text.contains("drop counters above policy max"))
     );
 }
 
@@ -157,12 +157,11 @@ fn low_when_target_identity_shifted() {
     let quality = OnlineDataQuality::evaluate(input);
 
     assert!(quality.is_low());
-    assert!(
-        quality
-            .reasons()
-            .iter()
-            .any(|reason| reason.contains("target identity shifted during candidate measurement"))
-    );
+    assert!(quality.reasons().iter().any(|reason| {
+        reason
+            .text
+            .contains("target identity shifted during candidate measurement")
+    }));
 }
 
 #[test]
@@ -177,7 +176,7 @@ fn low_when_target_disappeared() {
         quality
             .reasons()
             .iter()
-            .any(|reason| reason == "target disappeared")
+            .any(|reason| reason.text == "target disappeared")
     );
 }
 
@@ -194,7 +193,7 @@ fn low_when_frame_data_required_but_missing() {
         quality
             .reasons()
             .iter()
-            .any(|reason| reason.contains("no frame data"))
+            .any(|reason| reason.text.contains("no frame data"))
     );
 }
 
@@ -209,12 +208,11 @@ fn low_when_frame_count_has_zero_nonzero_mismatch() {
     let quality = OnlineDataQuality::evaluate(input);
 
     assert!(quality.is_low());
-    assert!(
-        quality
-            .reasons()
-            .iter()
-            .any(|reason| reason.contains("one window has frames and the other has none"))
-    );
+    assert!(quality.reasons().iter().any(|reason| {
+        reason
+            .text
+            .contains("one window has frames and the other has none")
+    }));
 }
 
 #[test]
@@ -235,7 +233,7 @@ fn low_when_scored_identity_overlap_is_below_tune_threshold() {
         quality
             .reasons()
             .iter()
-            .any(|reason| reason.contains("scored identity overlap"))
+            .any(|reason| reason.text.contains("scored identity overlap"))
     );
 }
 
@@ -252,7 +250,7 @@ fn medium_when_frame_count_differs_but_not_enough_for_low() {
         quality
             .reasons()
             .iter()
-            .any(|reason| reason.contains("frame count differs"))
+            .any(|reason| reason.text.contains("frame count differs"))
     );
 }
 
@@ -284,10 +282,22 @@ fn reason_codes_are_stable_and_deduplicated_for_low_quality() {
 fn reason_codes_cover_workload_frame_focus_and_thermal_reasons() {
     let quality = OnlineDataQuality::Low {
         reasons: vec![
-            "target identity shifted during candidate measurement".to_owned(),
-            "frame data mismatch when frame-based scoring is required: no frame data".to_owned(),
-            "focus confidence below policy threshold".to_owned(),
-            "thermal degraded".to_owned(),
+            crate::autotune::quality::QualityReason::new(
+                crate::autotune::quality::OnlineDataQualityReasonCode::WorkloadChanged,
+                "target identity shifted during candidate measurement",
+            ),
+            crate::autotune::quality::QualityReason::new(
+                crate::autotune::quality::OnlineDataQualityReasonCode::FrameDataInvalid,
+                "frame data mismatch when frame-based scoring is required: no frame data",
+            ),
+            crate::autotune::quality::QualityReason::new(
+                crate::autotune::quality::OnlineDataQualityReasonCode::FocusLowConfidence,
+                "focus confidence below policy threshold",
+            ),
+            crate::autotune::quality::QualityReason::new(
+                crate::autotune::quality::OnlineDataQualityReasonCode::ThermalDegraded,
+                "thermal degraded",
+            ),
         ],
     };
 

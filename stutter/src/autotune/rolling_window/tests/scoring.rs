@@ -141,7 +141,7 @@ fn window_score_quality_is_low_when_policy_requires_frames_and_none_exist() {
             .data_quality
             .reasons()
             .iter()
-            .any(|reason| reason.contains("no frame data"))
+            .any(|reason| reason.text.contains("no frame data"))
     );
 }
 
@@ -160,7 +160,7 @@ fn window_score_quality_is_low_for_empty_window() {
             .data_quality
             .reasons()
             .iter()
-            .any(|reason| reason.contains("fewer than min_scored_intervals"))
+            .any(|reason| reason.text.contains("fewer than min_scored_intervals"))
     );
 }
 
@@ -189,7 +189,7 @@ fn window_score_quality_is_low_when_drop_counters_are_nonzero() {
             .data_quality
             .reasons()
             .iter()
-            .any(|reason| reason.contains("drop counters above policy max"))
+            .any(|reason| reason.text.contains("drop counters above policy max"))
     );
 }
 

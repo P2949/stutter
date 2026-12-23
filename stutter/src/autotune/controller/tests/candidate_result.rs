@@ -107,7 +107,10 @@ fn target_disappeared_reverts_active_experiment() {
     let mut observation = high_quality_observation(90);
     observation.target_present = false;
     observation.data_quality = OnlineDataQuality::Low {
-        reasons: vec!["target disappeared".to_owned()],
+        reasons: vec![crate::autotune::quality::QualityReason::new(
+            crate::autotune::quality::OnlineDataQualityReasonCode::MeasurementUncertain,
+            "target disappeared",
+        )],
     };
 
     let decision = decide_autotune_transition(&policy, &state, &observation, None);

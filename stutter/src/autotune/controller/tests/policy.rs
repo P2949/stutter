@@ -108,7 +108,10 @@ fn policy_low_data_quality_blocks_action() {
     let state = ControllerRuntimeState::default();
     let mut observation = high_quality_observation(100);
     observation.data_quality = OnlineDataQuality::Low {
-        reasons: vec!["fewer than min_scored_samples".to_owned()],
+        reasons: vec![crate::autotune::quality::QualityReason::new(
+            crate::autotune::quality::OnlineDataQualityReasonCode::MeasurementUncertain,
+            "fewer than min_scored_samples",
+        )],
     };
     let candidate = candidate_with_safety_class(SafetyClass::ReversibleLowRisk);
 
@@ -268,7 +271,10 @@ fn low_data_quality_blocks_experiment() {
     let state = ControllerRuntimeState::default();
     let mut observation = high_quality_observation(100);
     observation.data_quality = OnlineDataQuality::Low {
-        reasons: vec!["fewer than min_scored_samples".to_owned()],
+        reasons: vec![crate::autotune::quality::QualityReason::new(
+            crate::autotune::quality::OnlineDataQualityReasonCode::MeasurementUncertain,
+            "fewer than min_scored_samples",
+        )],
     };
     let candidate = candidate_with_safety_class(SafetyClass::ReversibleLowRisk);
 

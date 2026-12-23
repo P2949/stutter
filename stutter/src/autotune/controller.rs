@@ -272,12 +272,12 @@ pub fn decide_autotune_transition(
             };
         }
 
-        if let OnlineDataQuality::Low { reasons } = &observation.data_quality {
+        if observation.data_quality.is_low() {
             return AutotuneDecision::Revert {
                 experiment_id: active.experiment_id.clone(),
                 reason: format!(
                     "low data quality during active experiment: {}",
-                    reasons.join("; ")
+                    observation.data_quality.reason_text()
                 ),
             };
         }
@@ -393,9 +393,12 @@ pub fn decide_autotune_transition(
         };
     }
 
-    if let OnlineDataQuality::Low { reasons } = &observation.data_quality {
+    if observation.data_quality.is_low() {
         return AutotuneDecision::Noop {
-            reason: format!("low data quality blocks experiment: {}", reasons.join("; ")),
+            reason: format!(
+                "low data quality blocks experiment: {}",
+                observation.data_quality.reason_text()
+            ),
         };
     }
 
