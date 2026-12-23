@@ -316,3 +316,31 @@ fn the_completed_code_is_the_scope_and_an_unknown_scope_is_never_end_to_end() {
         );
     }
 }
+
+/// An optional feature no build can switch is excluded and named in the scope; an unproven one is not excluded.
+#[test]
+fn an_excluded_optional_feature_never_reads_as_end_to_end() {
+    use crate::autotune::research::ResearchFactor;
+    let raw = raw(2, 2, 0);
+    let feature = |reason: &'static str| Disposition {
+        stage: Stage::Feature(ResearchFactor::NtSync),
+        result: Some(StudyResult::Blocked),
+        reason: reason.into(),
+        ..study(None)
+    };
+    let with = |reason| {
+        let studies = [study(Some(StudyResult::Qualified)), feature(reason)];
+        judge(&all_true(&raw, &studies, &[]))
+    };
+    let excluded = with("BlockedNoEligibleSource");
+    assert!(excluded.child_studies_qualified);
+    assert_eq!(
+        excluded.qualification_scope,
+        "QualifiedWithExcludedOptionalFeatures"
+    );
+    assert_eq!(
+        completed_code(excluded.qualification_scope),
+        "QualifiedWithExcludedOptionalFeatures"
+    );
+    assert!(!with("FeatureFunctionalUnproven").child_studies_qualified);
+}

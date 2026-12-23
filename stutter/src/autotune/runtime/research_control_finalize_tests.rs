@@ -63,3 +63,16 @@ fn a_completed_receipt_requires_its_prepared_decision_report_and_bundle() {
     .unwrap();
     assert!(verify_completed_receipt(&dir, uid, &report).is_err());
 }
+
+/// A recovered completion keeps the scope its decision recorded.
+#[test]
+fn a_recorded_scope_is_the_recovered_completion_code() {
+    let code = |scope: serde_json::Value| {
+        recorded_code(&serde_json::json!({ "qualification_scope": scope }))
+    };
+    assert_eq!(
+        code("QualifiedWithExcludedOptionalFeatures".into()),
+        "QualifiedWithExcludedOptionalFeatures"
+    );
+    assert_eq!(code(serde_json::Value::Null), "QualifiedScopeUnrecorded");
+}
