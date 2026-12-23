@@ -695,3 +695,6 @@ mod tests {
         fs::remove_dir_all(root).ok();
     }
 }
+#[cfg(test)]
+#[path = "health_ceiling_tests.rs"]
+mod ceiling_tests;
