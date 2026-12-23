@@ -4,6 +4,7 @@
 //! matching, application, rendering, or warning logic.
 
 mod cache;
+mod clamp;
 mod evaluation;
 mod explain;
 mod parsing;

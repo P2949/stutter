@@ -77,22 +77,9 @@ impl PreparedAffinityProfile {
                 mutation_started = true;
                 match affinity::set_affinity(change.record.tid, &change.record.applied_mask) {
                     Ok(()) => {
-                        let effective = affinity::read_allowed_mask(change.record.tid)
-                            .context("failed to read back prepared affinity after commit")?;
-                        let recorded = persist_effective_mask(
-                            &self.restore_path,
-                            &change.record,
-                            effective.clone(),
-                        )?;
-                        if effective != change.record.applied_mask {
-                            anyhow::bail!(
-                                "prepared affinity was clamped for TID {}: requested={} effective={}",
-                                change.record.tid,
-                                change.record.applied_mask.to_range_string(),
-                                effective.to_range_string()
-                            );
-                        }
-                        result.affinity_records.push(recorded);
+                        result
+                            .affinity_records
+                            .push(record_effective_mask(&self.restore_path, &change.record)?);
                     }
                     Err(error) if error.raw_os_error() == Some(libc::ESRCH) => {}
                     Err(error) => return Err(error).context("prepared affinity commit failed"),
@@ -106,6 +93,26 @@ impl PreparedAffinityProfile {
             mutation_started,
         })
     }
+}
+
+/// Reads back what the kernel applied, which may be narrower than what was asked for, and records it
+/// durably before anything can fail: a restore only undoes a mask recorded as Stutter's.
+pub(super) fn record_effective_mask(
+    restore_path: &Path,
+    planned: &affinity::AffinityRecord,
+) -> anyhow::Result<affinity::AffinityRecord> {
+    let effective = affinity::read_allowed_mask(planned.tid)
+        .context("failed to read back affinity after setting it")?;
+    if effective == planned.applied_mask {
+        return Ok(planned.clone());
+    }
+    persist_effective_mask(restore_path, planned, effective.clone())?;
+    anyhow::bail!(
+        "affinity was clamped for TID {}: requested={} effective={}",
+        planned.tid,
+        planned.applied_mask.to_range_string(),
+        effective.to_range_string()
+    )
 }
 
 fn persist_effective_mask(

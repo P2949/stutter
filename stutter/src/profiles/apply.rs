@@ -4,6 +4,7 @@ use super::{
     Profile,
     ioprio::profile_ioprio_policy,
     plan::{ProfileApplyCache, ProfileApplyPlan, planned_profile_apply},
+    prepared,
     summary::ProfileApplyResult,
     verify::{preflight_profile_plan, verify_affinity_plan},
     warnings::warn_profile_offline_cpus,
@@ -144,7 +145,7 @@ fn apply_managed_profile_to_tree_with_cache(
     let mut result = result_from_plan(&planned);
     result.affinity_records.clear();
 
-    if let Err(err) = apply_profile_plan(&planned, &mut result) {
+    if let Err(err) = apply_profile_plan(&planned, &mut result, &restore_path) {
         if let Err(restore_err) = profile_restore::restore_saved(&restore_path) {
             anyhow::bail!(
                 "profile apply failed: {err:#}; emergency restore failed: {restore_err:#}"
@@ -175,10 +176,16 @@ fn apply_managed_profile_to_tree_with_cache(
 fn apply_profile_plan(
     plan: &ProfileApplyPlan,
     result: &mut ProfileApplyResult,
+    restore_path: &std::path::Path,
 ) -> anyhow::Result<()> {
     for planned in &plan.affinity_changes {
         match affinity::set_affinity(planned.record.tid, &planned.record.applied_mask) {
-            Ok(()) => result.affinity_records.push(planned.record.clone()),
+            Ok(()) => result
+                .affinity_records
+                .push(prepared::record_effective_mask(
+                    restore_path,
+                    &planned.record,
+                )?),
             Err(err) if err.raw_os_error() == Some(libc::ESRCH) => {}
             Err(err) => {
                 anyhow::bail!(
