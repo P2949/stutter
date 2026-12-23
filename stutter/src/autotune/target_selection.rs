@@ -149,6 +149,7 @@ pub fn mutable_task_snapshots_for_observation_with_mode(
         .filter(|task| {
             mutable_task_matches_workload_starttime(task, expected_process_starttime_ticks)
         })
+        .filter(|task| mode == TargetSelectionMode::Suggest || has_start_ticks(task))
         .filter(|task| {
             mutable_task_allowed(
                 task,
@@ -165,6 +166,13 @@ pub fn mutable_task_snapshots_for_observation_with_mode(
         used_fallback_root,
         missing_active_snapshots,
     }
+}
+
+/// Without start ticks a recycled TID cannot be told apart, so it is never offered for mutation.
+fn has_start_ticks(task: &ActiveTaskSnapshot) -> bool {
+    task.task_starttime_ticks
+        .or(task.process_starttime_ticks)
+        .is_some()
 }
 
 fn mutable_task_matches_workload_starttime(
@@ -593,8 +601,16 @@ mod tests {
                 .iter()
                 .map(|target| target.tid.as_u32())
                 .collect::<Vec<_>>(),
-            vec![10, 11, 14]
+            vec![10, 11]
         );
+
+        // A task nobody can identify is still shown when only suggesting.
+        let shown = mutable_task_targets_for_observation_with_mode(
+            &observation,
+            TaskTargetSelector::GameRenderAndWorkers,
+            TargetSelectionMode::Suggest,
+        );
+        assert!(shown.items.iter().any(|target| target.tid.as_u32() == 14));
     }
 
     #[test]
