@@ -577,3 +577,81 @@ mod fence_tests {
         targets(&world).task(world.root.path(), 501).unwrap();
     }
 }
+
+#[cfg(test)]
+mod prepared_tests {
+    use stutter_core::ids::Tid;
+
+    use super::*;
+    use crate::{actions::CgroupRestoreRecord, autotune::objective::ObjectiveKind};
+
+    #[test]
+    fn a_prepared_snapshot_is_refused_unless_it_names_only_an_owned_population() {
+        let root = crate::test_support::TestRoot::new("service-prepared");
+        let targets = ServiceTargets::new(crate::syscall::geteuid(), None);
+        let candidate = CandidateAction::cpu_affinity_profile_for(
+            crate::profiles::Profile {
+                name: "prepared".into(),
+                rules: vec![],
+            },
+            std::process::id(),
+            ObjectiveKind::GameRunnableLatency,
+        );
+        let refusal = |token: &RollbackToken| {
+            format!("{:#}", targets.prepared(&candidate, token).unwrap_err())
+        };
+        let affinity = |body: &str| {
+            let path = root.path().join("restore.json");
+            fs::write(&path, body).unwrap();
+            RollbackToken::CpuAffinityRestoreFile {
+                path,
+                affected_tasks: 1,
+            }
+        };
+
+        assert!(
+            refusal(&affinity(r#"{"schema_version":1}"#))
+                .contains("bounded_service_prepared_population_empty")
+        );
+        assert!(
+            refusal(&affinity(
+                r#"{"schema_version":1,"nice_records":[{"tid":1,"original_nice":0,"applied_nice":1}]}"#
+            ))
+            .contains("bounded_service_unexpected_profile_actions")
+        );
+        assert!(
+            refusal(&RollbackToken::CgroupRestore {
+                records: Vec::new(),
+                cpuset: None,
+            })
+            .contains("bounded_service_prepared_population_empty")
+        );
+        let unidentified = CgroupRestoreRecord {
+            tid: Tid::from(std::process::id()),
+            original_cgroup: PathBuf::from("/original"),
+            identity: None,
+            original_cgroup_id: None,
+            applied_cgroup: None,
+            applied_cgroup_id: None,
+        };
+        assert!(
+            refusal(&RollbackToken::CgroupRestore {
+                records: vec![unidentified],
+                cpuset: None,
+            })
+            .contains("bounded_service_cgroup_applied_identity_missing")
+        );
+        let other = targets
+            .prepared(
+                &candidate,
+                &RollbackToken::NiceRestore {
+                    records: Vec::new(),
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(
+            other.downcast_ref::<PrivilegedWorkerError>(),
+            Some(PrivilegedWorkerError::BoundedServiceTargetBoundaryUnimplemented)
+        ));
+    }
+}
