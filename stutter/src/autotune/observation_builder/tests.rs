@@ -530,3 +530,32 @@ fn samples_left_in_the_window_do_not_make_an_exited_target_present() {
     assert!(!exited.target_present);
     assert!(build(1).target_present);
 }
+
+#[test]
+fn a_protected_processs_helpers_are_protected_and_what_it_launched_is_not() {
+    let task = |tid: u32, parent: u32, executable: u64, class: TaskClass| {
+        let mut task = task_info(tid, tid, "task", class, Some(1));
+        task.process_ppid = parent.into();
+        task.exe_dev = Some(1);
+        task.exe_ino = Some(executable);
+        (task.task_id(), task)
+    };
+    let tasks: crate::process_tree::TaskMap = [
+        task(10, 1, 2, TaskClass::Compositor),
+        task(11, 10, 2, TaskClass::Unknown),
+        task(12, 11, 2, TaskClass::Unknown),
+        task(13, 10, 3, TaskClass::Game),
+        // Same executable again, but reached only through the launched game.
+        task(14, 13, 2, TaskClass::Unknown),
+    ]
+    .into_iter()
+    .collect();
+
+    let protected: Vec<u32> =
+        crate::autotune::observation_builder::tasks::protected_tasks_from_active_tasks(&tasks)
+            .iter()
+            .map(|task| task.tid.as_u32())
+            .collect();
+
+    assert_eq!(protected, vec![10, 11, 12]);
+}

@@ -244,3 +244,41 @@ fn caller_cannot_extend_the_candidate_plan_age_limit() {
     assert!(err.contains("stale_candidate_plan"), "{err}");
     assert!(err.contains("30000000000"), "{err}");
 }
+
+#[test]
+fn a_session_critical_process_and_its_helpers_are_refused_at_the_worker() {
+    let proc_root = temp_proc_root("session-critical");
+    let compositor = proc_root.join("compositor-binary");
+    let game = proc_root.join("game-binary");
+    fs::write(&compositor, "").unwrap();
+    fs::write(&game, "").unwrap();
+    for (pid, ppid, comm, executable) in [
+        (300, 1, "gamescope", &compositor),
+        (301, 300, "helper", &compositor),
+        (302, 300, "game", &game),
+    ] {
+        write_expected_task(&proc_root, pid, pid, comm, 12345);
+        let dir = proc_root.join(pid.to_string());
+        fs::write(
+            dir.join("status"),
+            format!("Name:\t{comm}\nTgid:\t{pid}\nPPid:\t{ppid}\n"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(executable, dir.join("exe")).unwrap();
+    }
+
+    for (pid, comm) in [(300, "gamescope"), (301, "helper")] {
+        let candidate = nice_candidate(target(pid, pid, comm, 12345));
+        let error = revalidate_candidate_targets(&candidate, &proc_root).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("target_revalidation_session_critical"),
+            "{pid}: {error}"
+        );
+    }
+    let launched = nice_candidate(target(302, 302, "game", 12345));
+    revalidate_candidate_targets(&launched, &proc_root).unwrap();
+
+    fs::remove_dir_all(proc_root).ok();
+}

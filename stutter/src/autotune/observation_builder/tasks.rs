@@ -1,10 +1,14 @@
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
 
 use crate::{
     autotune::observation::{
         ActiveTaskSnapshot, ProtectedTask, is_protected_task_class, protected_task_reason,
     },
-    process_tree::TaskMap,
+    process_tree::{TaskClass, TaskMap},
 };
 
 /// Resolve the selected process tree from the target snapshot. A focus group
@@ -56,17 +60,62 @@ pub(crate) fn runnable_target_identities(
 }
 
 pub(crate) fn protected_tasks_from_active_tasks(active_tasks: &TaskMap) -> Vec<ProtectedTask> {
+    let mut processes = BTreeMap::new();
+    let mut protected = BTreeMap::new();
+    for task in active_tasks.values() {
+        let pid = task.process_id().as_u32();
+        let executable = task.exe_dev.zip(task.exe_ino);
+        processes.insert(pid, (task.parent_process_id().as_u32(), executable));
+        if is_protected_task_class(task.class) {
+            protected.insert(pid, task.class);
+        }
+    }
     active_tasks
         .values()
-        .filter(|task| is_protected_task_class(task.class))
-        .map(|task| ProtectedTask {
-            tid: task.task_id(),
-            process_pid: task.process_id(),
-            comm: task.comm.clone(),
-            class: task.class,
-            reason: protected_task_reason(task.class).to_owned(),
+        .filter_map(|task| {
+            let reason = if is_protected_task_class(task.class) {
+                protected_task_reason(task.class).to_owned()
+            } else {
+                let class = helper_of(task.process_id().as_u32(), &processes, &protected)?;
+                format!(
+                    "helper of a protected process: {}",
+                    protected_task_reason(class)
+                )
+            };
+            Some(ProtectedTask {
+                tid: task.task_id(),
+                process_pid: task.process_id(),
+                comm: task.comm.clone(),
+                class: task.class,
+                reason,
+            })
         })
         .collect()
+}
+
+/// A process's parent and the (device, inode) of its executable.
+type Lineage = (u32, Option<(u64, u64)>);
+
+/// A descendant running the same executable as a protected ancestor is part of that program. An
+/// application a compositor launched runs another one and is not.
+fn helper_of(
+    pid: u32,
+    processes: &BTreeMap<u32, Lineage>,
+    protected: &BTreeMap<u32, TaskClass>,
+) -> Option<TaskClass> {
+    let (mut parent, executable) = *processes.get(&pid)?;
+    let executable = executable?;
+    for _ in 0..64 {
+        let (grandparent, parent_executable) = *processes.get(&parent)?;
+        if parent_executable != Some(executable) {
+            return None;
+        }
+        if let Some(class) = protected.get(&parent) {
+            return Some(*class);
+        }
+        parent = grandparent;
+    }
+    None
 }
 
 pub(crate) fn active_task_snapshots_from_active_tasks(

@@ -30,6 +30,11 @@ pub enum TargetRevalidationError {
         expected: String,
         actual: Option<String>,
     },
+    /// The task belongs to something the desktop session depends on.
+    SessionCritical {
+        tid: u32,
+        class: crate::process_tree::TaskClass,
+    },
     /// The task's state could not be established; this is not evidence that it is gone.
     Unreadable {
         tid: u32,
@@ -45,6 +50,7 @@ impl TargetRevalidationError {
             Self::ProcessPidMismatch { .. } => "target_revalidation_process_pid_mismatch",
             Self::CommMismatch { .. } => "target_revalidation_comm_mismatch",
             Self::Unreadable { .. } => "target_revalidation_unreadable",
+            Self::SessionCritical { .. } => "target_revalidation_session_critical",
         }
     }
 }
@@ -80,6 +86,11 @@ impl fmt::Display for TargetRevalidationError {
             } => write!(
                 f,
                 "{}: tid={tid} expected_comm={expected:?} actual_comm={actual:?}",
+                self.reason_code()
+            ),
+            Self::SessionCritical { tid, class } => write!(
+                f,
+                "{}: tid={tid} is {class:?} and is never changed",
                 self.reason_code()
             ),
             Self::Unreadable { tid, detail } => {
@@ -118,6 +129,39 @@ pub(crate) fn revalidate_candidate_targets(
         })?;
     }
 
+    refuse_session_critical_targets(candidate, proc_root)?;
+
+    Ok(())
+}
+
+/// Per-task actions only: a profile or placement names its tree root, which may well be the
+/// compositor that launched the game being tuned.
+fn refuse_session_critical_targets(
+    candidate: &CandidateAction,
+    proc_root: &Path,
+) -> anyhow::Result<()> {
+    let targets = match candidate {
+        CandidateAction::Nice { plan } => plan.action.targets.clone(),
+        CandidateAction::IoPrio { plan } => plan.action.targets.clone(),
+        CandidateAction::Uclamp { plan } => plan.action.targets.clone(),
+        CandidateAction::CgroupPlacement { plan } => plan
+            .action
+            .targets
+            .iter()
+            .map(|target| target.identity.clone())
+            .collect(),
+        _ => Vec::new(),
+    };
+    for target in targets {
+        let tid = target.tid.as_u32();
+        let process_pid = target.process_pid.map_or(tid, |pid| pid.as_u32());
+        let comm = target.comm.as_deref().unwrap_or_default();
+        if let Some(class) =
+            crate::autotune::protection::live_session_critical_class(proc_root, process_pid, comm)
+        {
+            return Err(TargetRevalidationError::SessionCritical { tid, class }.into());
+        }
+    }
     Ok(())
 }
 
