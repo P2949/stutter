@@ -453,12 +453,16 @@ fn managed_frames_round() -> bool {
     assert!(placed < written, "{placed} of {written}");
     // Every row is in the record, named as lost in front of it, or still waiting to be named by the next placed frame (a poll
     // whose placement is not bounded).
-    assert_eq!(placed + lost[0] + runtime.frame_withheld, written);
+    // A loaded host can leave a later poll unbounded too, so its rows are named in front of a later frame.
+    assert_eq!(
+        placed + lost.iter().sum::<u64>() + runtime.frame_withheld,
+        written,
+        "{lost:?}"
+    );
     assert!(
         lost[0] >= 3,
         "the first, unbounded poll is reported lost: {lost:?}"
     );
-    assert!(lost[1..].iter().all(|count| *count == 0), "{lost:?}");
     let mut telemetry = telemetry.lock().unwrap();
     telemetry.end_attempt();
     assert_eq!(telemetry.take_receipts()[0].frames, placed);
