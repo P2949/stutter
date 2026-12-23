@@ -341,3 +341,35 @@ fn cpu_affinity_profile_match_supports_broad_fallback_rules() {
 
     assert!(active_match.is_match());
 }
+
+#[test]
+fn an_unrelated_focus_is_not_taken_for_the_recorded_tree() {
+    let root_pid = std::process::id();
+    let candidate = CandidateAction::CpuAffinityProfile {
+        plan: crate::autotune::planning::executable_plan::CpuAffinityProfilePlan {
+            profile_name: "kept".to_owned(),
+            profile: Profile {
+                name: "kept".to_owned(),
+                rules: Vec::new(),
+            },
+            tree_pid: root_pid,
+            tree_starttime_ticks: crate::process_tree::process_starttime_at(
+                std::path::Path::new("/proc"),
+                root_pid,
+            ),
+            objective: crate::autotune::objective::ObjectiveKind::GameRunnableLatency,
+        },
+    };
+    // Focus moved to a process outside the tree the action was applied to.
+    let elsewhere = vec![active_task(1)];
+
+    let result = candidate.matches_active_config(ActiveConfigMatchInput {
+        snapshot: &ActiveConfigSnapshot::default(),
+        active_tasks: &elsewhere,
+    });
+
+    assert!(
+        matches!(result, ActiveConfigMatch::Matches { .. }),
+        "{result:?}"
+    );
+}
