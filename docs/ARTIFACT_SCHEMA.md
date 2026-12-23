@@ -132,6 +132,10 @@ Version behavior:
   structurally deserializable.
 - Newer schema versions are incompatible. Validation should fail.
 - Metadata and session schema versions should be compatible with each other.
+- An unknown enumeration value fails the load; it is never mapped to a default.
+
+Nanosecond fields are 64-bit integers and Unix timestamps exceed 2^53, so a consumer must parse them
+with an integer-aware JSON parser. JavaScript's `JSON.parse` rounds them.
 
 `stutter report --analysis-json` includes these data-quality fields:
 

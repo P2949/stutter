@@ -360,3 +360,20 @@ fn docs_example_artifacts_validate() {
         root.display()
     );
 }
+
+#[test]
+fn an_unknown_enum_value_in_a_session_is_refused_not_mapped() {
+    let root = write_corpus("unknown-value");
+    let path = root
+        .join("clean_run")
+        .join(artifact_file_name(ArtifactKind::Session));
+    let mut session: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert!(session["tasks"][0]["class"].is_string(), "{session}");
+    session["tasks"][0]["class"] = "NotAClass".into();
+    write_json_pretty(&path, &session);
+
+    let error = session_io::load_session(&root.join("clean_run")).unwrap_err();
+
+    assert!(format!("{error:#}").contains("NotAClass"), "{error:#}");
+    fs::remove_dir_all(root).ok();
+}
