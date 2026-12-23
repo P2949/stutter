@@ -508,3 +508,47 @@ fn importer_skips_unknown_class_rules_instead_of_importing_unknown() {
     assert_eq!(imported.report.imported_rules, 0);
     assert!(imported.file.rules.is_empty());
 }
+
+#[test]
+fn a_link_back_to_a_parent_is_walked_once() {
+    let dir = tempdir().unwrap();
+    write_rule_file(
+        &dir.path().join("games/a.rules"),
+        r#"{"name":"first-game","type":"Game"}"#,
+    );
+    std::os::unix::fs::symlink(dir.path(), dir.path().join("games/again")).unwrap();
+
+    let imported = import_ananicy_rules(import_input(dir.path())).unwrap();
+
+    assert_eq!(imported.report.scanned_files, 1);
+    assert_eq!(imported.report.imported_rules, 1);
+}
+
+#[test]
+fn a_rule_source_that_is_a_pipe_or_too_large_is_refused_and_a_linked_file_is_read() {
+    let dir = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    let real = outside.path().join("real.rules");
+    write_rule_file(&real, r#"{"name":"linked-game","type":"Game"}"#);
+    std::os::unix::fs::symlink(&real, dir.path().join("link.rules")).unwrap();
+    let imported = import_ananicy_rules(import_input(dir.path())).unwrap();
+    assert_eq!(imported.report.imported_rules, 1);
+
+    let pipe = dir.path().join("pipe.rules");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let error = import_ananicy_rules(import_input(dir.path())).unwrap_err();
+    assert!(format!("{error:#}").contains("regular file"), "{error:#}");
+    fs::remove_file(&pipe).unwrap();
+
+    fs::write(
+        dir.path().join("big.rules"),
+        vec![b'\n'; 4 * 1024 * 1024 + 1],
+    )
+    .unwrap();
+    let error = import_ananicy_rules(import_input(dir.path())).unwrap_err();
+    assert!(format!("{error:#}").contains("at most"), "{error:#}");
+}

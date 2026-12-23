@@ -63,6 +63,9 @@ enum RuleImportDecision {
     SkipUnknownClass,
 }
 
+/// Largest single Ananicy source file the importer reads.
+const MAX_RULE_SOURCE_BYTES: u64 = 4 * 1024 * 1024;
+
 pub fn import_ananicy_rules(input: ImportInput) -> anyhow::Result<ImportedCommunityRules> {
     anyhow::ensure!(
         input.source_dir.is_dir(),
@@ -71,7 +74,7 @@ pub fn import_ananicy_rules(input: ImportInput) -> anyhow::Result<ImportedCommun
     );
 
     let mut rule_files = Vec::new();
-    collect_rule_files(&input.source_dir, &mut rule_files)?;
+    collect_rule_files(&input.source_dir, &mut HashSet::new(), &mut rule_files)?;
     rule_files.sort();
 
     let mut rules = Vec::new();
@@ -83,8 +86,12 @@ pub fn import_ananicy_rules(input: ImportInput) -> anyhow::Result<ImportedCommun
 
     for path in rule_files {
         let source_path = relative_source_path(&input.source_dir, &path);
-        let content = fs::read_to_string(&path)
-            .with_context(|| format!("failed to read Ananicy rule file {}", path.display()))?;
+        // Links are followed, as a distribution installs rules as links into its store; what is read
+        // must still be a regular file of bounded size, and opening it never waits.
+        let content =
+            crate::bounded_file::read_bounded_following_links(&path, MAX_RULE_SOURCE_BYTES)
+                .and_then(|bytes| Ok(String::from_utf8(bytes)?))
+                .with_context(|| format!("failed to read Ananicy rule file {}", path.display()))?;
         let objects = extract_json_objects(&content)
             .with_context(|| format!("failed to parse JSON objects in {}", path.display()))?;
 
@@ -152,7 +159,17 @@ pub fn import_ananicy_rules(input: ImportInput) -> anyhow::Result<ImportedCommun
     })
 }
 
-fn collect_rule_files(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+/// Each directory is walked once by its real path, so a link back to a parent cannot recurse.
+fn collect_rule_files(
+    dir: &Path,
+    walked: &mut HashSet<PathBuf>,
+    out: &mut Vec<PathBuf>,
+) -> anyhow::Result<()> {
+    let real = fs::canonicalize(dir)
+        .with_context(|| format!("failed to resolve directory {}", dir.display()))?;
+    if !walked.insert(real) {
+        return Ok(());
+    }
     for entry in
         fs::read_dir(dir).with_context(|| format!("failed to read directory {}", dir.display()))?
     {
@@ -161,7 +178,7 @@ fn collect_rule_files(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> 
         let path = entry.path();
 
         if path.is_dir() {
-            collect_rule_files(&path, out)?;
+            collect_rule_files(&path, walked, out)?;
         } else if path.extension().and_then(|ext| ext.to_str()) == Some("rules") {
             out.push(path);
         }
