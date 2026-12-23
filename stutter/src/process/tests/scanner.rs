@@ -351,3 +351,67 @@ fn has_warning(
         .iter()
         .any(|warning| warning.pid == pid && warning.tid == tid && warning.kind == kind)
 }
+
+#[test]
+fn a_scanned_game_process_tree_keeps_runtime_and_launcher_apart_from_the_game() {
+    let proc_root =
+        std::env::temp_dir().join(format!("stutter-tree-classes-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&proc_root);
+    let game_exe = "/home/u/.steam/steamapps/common/Game/game.exe";
+    let tree = [
+        (100, 1, "steam", "steam"),
+        (101, 100, "pressure-vessel", "pressure-vessel-wrap"),
+        (102, 101, "bwrap", "bwrap"),
+        (103, 102, "lutris", "lutris"),
+        (104, 103, "game.exe", game_exe),
+    ];
+    for (pid, ppid, comm, cmdline) in tree {
+        write_fake_process(&proc_root, pid, comm, cmdline).unwrap();
+        let dir = proc_root.join(pid.to_string());
+        fs::write(
+            dir.join("status"),
+            format!("Name:\t{comm}\nPid:\t{pid}\nPPid:\t{ppid}\nThreads:\t1\n"),
+        )
+        .unwrap();
+        // Everything Steam starts shares the game's cgroup.
+        fs::write(dir.join("cgroup"), "0::/user.slice/app-steam-game.scope\n").unwrap();
+    }
+    std::os::unix::fs::symlink(game_exe, proc_root.join("104").join("exe")).unwrap();
+
+    let snapshot = target_snapshot(TargetSnapshotInput {
+        proc_root: &proc_root,
+        manual_pids: &[],
+        tree_pids: &[100],
+        cgroup_path: None,
+        exclude_tree_pids: &[],
+        filters: None,
+        keep_missing_pid: false,
+        cache: None,
+        previous_tasks: None,
+        max_scan_duration: None,
+        max_threads_per_process: None,
+        community_rules: None,
+    });
+    let classes: Vec<TaskClass> = snapshot.tasks.values().map(|task| task.class).collect();
+
+    assert_eq!(classes.len(), 5, "{classes:?}");
+    assert_eq!(
+        classes[..4],
+        [
+            TaskClass::Service,
+            TaskClass::SteamRuntime,
+            TaskClass::SteamRuntime,
+            TaskClass::Launcher,
+        ]
+    );
+    assert!(
+        !matches!(
+            classes[4],
+            TaskClass::Service | TaskClass::SteamRuntime | TaskClass::Launcher
+        ),
+        "{classes:?}"
+    );
+    assert_eq!(classes[4], TaskClass::Game, "{classes:?}");
+
+    fs::remove_dir_all(proc_root).ok();
+}

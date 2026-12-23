@@ -541,6 +541,30 @@ mod tests {
     }
 
     #[test]
+    fn each_recorded_interval_is_replayed_once_and_none_is_synthesized() {
+        let root = replay_fixture_root("interval-count");
+        let mut artifacts = session_io::load_run_artifacts(
+            &root.join("game_scheduler_pressure"),
+            ArtifactSelection::autotune_replay(),
+        )
+        .unwrap();
+        let record = artifacts.intervals[0].clone();
+        for count in [0, 1, 7] {
+            artifacts.intervals = vec![record.clone(); count];
+            let replayed: Vec<usize> = events_from_artifacts(&artifacts)
+                .iter()
+                .filter_map(|event| match event {
+                    MonitorEvent::Interval { records, .. } => Some(records.len()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(replayed, vec![1; count]);
+        }
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn replay_gpu_bound_observes_and_suggests_investigation_only() {
         let root = replay_fixture_root("gpu-bound");
         let run_dir = root.join("gpu_bound");
