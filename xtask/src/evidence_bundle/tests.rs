@@ -1,3 +1,5 @@
+use std::fs;
+
 use super::*;
 
 pub(crate) struct Dir(pub(crate) std::path::PathBuf);
@@ -118,6 +120,26 @@ fn verifier_rejects_tampering_missing_files_and_stale_manifests() {
     verify_bundle(&bundle).unwrap();
     fs::remove_file(bundle.join("validation.json")).unwrap();
     assert!(verify_bundle(&bundle).is_err(), "required file");
+}
+
+#[test]
+fn verifier_reads_nothing_through_a_link_or_past_the_size_limit() {
+    let (raw, out) = (raw("live_recovery", "ok"), Dir::new("out"));
+    let bundle = export(&raw, &out).unwrap();
+    let artifact = bundle.join("artifacts/one/before.json");
+    let elsewhere = out.join("elsewhere.json");
+    fs::rename(&artifact, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &artifact).unwrap();
+    assert!(verify_bundle(&bundle).is_err(), "linked artifact");
+
+    fs::remove_file(&artifact).unwrap();
+    fs::rename(&elsewhere, &artifact).unwrap();
+    verify_bundle(&bundle).unwrap();
+    fs::File::create(bundle.join("MANIFEST.sha256"))
+        .unwrap()
+        .set_len(MAX_FILE_BYTES + 1)
+        .unwrap();
+    assert!(verify_bundle(&bundle).is_err(), "oversized manifest");
 }
 
 #[test]

@@ -35,7 +35,7 @@ fn staging_dir(out: &Path) -> anyhow::Result<std::path::PathBuf> {
 }
 
 /// Read a regular file of at most `max` bytes, deciding by the opened descriptor and never allocating past the bound.
-fn read_bounded(path: &Path, max: u64) -> anyhow::Result<Vec<u8>> {
+pub(super) fn read_bounded(path: &Path, max: u64) -> anyhow::Result<Vec<u8>> {
     use std::{io::Read, os::unix::fs::OpenOptionsExt};
     let file = fs::OpenOptions::new()
         .read(true)

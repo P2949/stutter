@@ -11,7 +11,8 @@ use serde_json::Value;
 use super::{
     BUNDLE_SCHEMA_VERSION, ENVIRONMENT_FIELDS, EvidenceKind, KNOWN_SUITES, MAX_FILE_BYTES,
     REQUIRED_ENVIRONMENT_FIELDS, STATUSES, TOP_LEVEL_DIRS, TOP_LEVEL_FILES, ensure_relative,
-    fail_if_any, field, is_hex, privacy, read_json, sha256::sha256_hex, string_field,
+    export::read_bounded, fail_if_any, field, is_hex, privacy, read_json, sha256::sha256_hex,
+    string_field,
 };
 
 /// Names that must never appear in publishable evidence, whatever their content.
@@ -227,6 +228,11 @@ fn collect_strings(value: &Value, out: &mut Vec<String>) {
 }
 
 /// Verifies `bundle`, returning every check. Errors only on I/O of the root itself.
+/// Every read of a bundle is of a regular file, not through a link, and bounded as it is read.
+fn read_text(path: &Path) -> anyhow::Result<String> {
+    Ok(String::from_utf8(read_bounded(path, MAX_FILE_BYTES)?)?)
+}
+
 pub(super) fn run_checks(bundle: &Path) -> anyhow::Result<Vec<(String, bool, String)>> {
     ensure!(bundle.is_dir(), "{} is not a directory", bundle.display());
     let mut checks: Vec<(String, bool, String)> = Vec::new();
@@ -260,9 +266,8 @@ pub(super) fn run_checks(bundle: &Path) -> anyhow::Result<Vec<(String, bool, Str
                 );
                 ensure!(!forbidden_name(file), "forbidden artifact {file}");
                 ensure_relative(file)?;
-                let size = fs::metadata(bundle.join(file))?.len();
-                ensure!(size <= MAX_FILE_BYTES, "oversized artifact {file}");
-                let bytes = fs::read(bundle.join(file))?;
+                let bytes = read_bounded(&bundle.join(file), MAX_FILE_BYTES)
+                    .with_context(|| format!("unreadable or oversized artifact {file}"))?;
                 ensure!(
                     !bytes.contains(&0) && std::str::from_utf8(&bytes).is_ok(),
                     "non-text (raw) artifact {file}"
@@ -274,7 +279,7 @@ pub(super) fn run_checks(bundle: &Path) -> anyhow::Result<Vec<(String, bool, Str
     record(
         "manifest",
         (|| {
-            let manifest = fs::read_to_string(bundle.join("MANIFEST.sha256"))?;
+            let manifest = read_text(&bundle.join("MANIFEST.sha256"))?;
             let mut listed = BTreeMap::new();
             let mut previous = String::new();
             for line in manifest.lines() {
@@ -299,7 +304,7 @@ pub(super) fn run_checks(bundle: &Path) -> anyhow::Result<Vec<(String, bool, Str
             );
             for (path, hash) in &listed {
                 ensure!(
-                    sha256_hex(&fs::read(bundle.join(path))?) == *hash,
+                    sha256_hex(&read_bounded(&bundle.join(path), MAX_FILE_BYTES)?) == *hash,
                     "digest mismatch for {path}"
                 );
             }
@@ -311,7 +316,7 @@ pub(super) fn run_checks(bundle: &Path) -> anyhow::Result<Vec<(String, bool, Str
         (|| {
             let mut count = 0;
             for file in &files {
-                let text = fs::read_to_string(bundle.join(file))
+                let text = read_text(&bundle.join(file))
                     .with_context(|| format!("cannot read {file} to check it"))?;
                 if file.ends_with(".json") {
                     // Recording streams (`interval.json`, frame correlation, ...) are one JSON
@@ -404,7 +409,7 @@ pub(super) fn run_checks(bundle: &Path) -> anyhow::Result<Vec<(String, bool, Str
             };
             let mut scanned = 0;
             for file in &files {
-                let text = fs::read_to_string(bundle.join(file))
+                let text = read_text(&bundle.join(file))
                     .with_context(|| format!("cannot read {file} to check it"))?;
                 let findings = privacy::scan(&text, &hashes);
                 ensure!(

@@ -182,7 +182,9 @@ fn walk(
             }
             *budget -= meta.len();
             *bytes += meta.len();
-            let content = std::fs::read(&path).map_err(|_| "ProtectedStateUnreadable")?;
+            // Not through a link or a pipe swapped in since the check above, and never past that size.
+            let content = crate::bounded_file::read_bounded(&path, meta.len())
+                .map_err(|_| "ProtectedStateUnreadable")?;
             // The file changed size while it was read: not a stable state to fingerprint.
             if content.len() as u64 != meta.len() {
                 return Err("ProtectedStateUnreadable");

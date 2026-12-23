@@ -6,10 +6,7 @@
 //!   receipt.json  environment.json  validation.json  MANIFEST.sha256  README.md
 //!   logs/         artifacts/
 //! ```
-use std::{
-    fs,
-    path::{Component, Path},
-};
+use std::path::{Component, Path};
 
 use anyhow::{Context, bail, ensure};
 use serde_json::{Value, json};
@@ -163,8 +160,9 @@ pub(crate) fn ensure_relative(path: &str) -> anyhow::Result<()> {
 }
 
 pub(crate) fn read_json(path: &Path) -> anyhow::Result<Value> {
-    serde_json::from_slice(&fs::read(path).with_context(|| format!("read {}", path.display()))?)
-        .with_context(|| format!("invalid JSON in {}", path.display()))
+    let bytes = export::read_bounded(path, MAX_FILE_BYTES)
+        .with_context(|| format!("read {}", path.display()))?;
+    serde_json::from_slice(&bytes).with_context(|| format!("invalid JSON in {}", path.display()))
 }
 
 pub(crate) fn field<'a>(value: &'a Value, name: &str) -> anyhow::Result<&'a Value> {
