@@ -385,10 +385,15 @@ pub(crate) fn validate_artifact_name(name: &str) -> anyhow::Result<()> {
 }
 
 pub(crate) fn artifact_content_type(name: &str) -> &'static str {
-    if name.ends_with(".json") {
-        "application/json"
-    } else if name.ends_with("_events.json") || name.ends_with("_samples.json") {
+    // Event and sample streams carry a `.json` name but hold one record per line.
+    let stream = crate::artifacts::artifact_kinds().any(|kind| {
+        crate::artifacts::artifact_is_ndjson_stream(kind)
+            && crate::artifacts::artifact_file_name(kind) == name
+    });
+    if stream {
         "application/x-ndjson"
+    } else if name.ends_with(".json") {
+        "application/json"
     } else {
         "application/octet-stream"
     }
@@ -528,7 +533,13 @@ pub(crate) fn validate_remote_request_limits(
 }
 
 pub(crate) fn validate_id(id: &str) -> anyhow::Result<()> {
-    if id.is_empty() || id.contains('/') || id.contains('\\') || id.contains("..") {
+    if id.is_empty()
+        || id == "."
+        || id.contains('/')
+        || id.contains('\\')
+        || id.contains("..")
+        || id.chars().any(char::is_control)
+    {
         anyhow::bail!("invalid id");
     }
     Ok(())

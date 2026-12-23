@@ -235,3 +235,21 @@ fn supported_remote_modes_derive_from_limits() {
         ]
     );
 }
+
+#[test]
+fn autotune_observe_over_tcp_refuses_a_read_token() {
+    let mut state = test_agent_state("127.0.0.1:9899".parse().unwrap(), Some("apply-secret"));
+    state.unix_socket = None;
+    state.auth.read_token = Some("read-secret".to_owned());
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        axum::http::header::AUTHORIZATION,
+        axum::http::HeaderValue::from_static("Bearer read-secret"),
+    );
+
+    let rejection =
+        policy_for_remote_autotune_start(&headers, &state, &autotune_request("observe"))
+            .unwrap_err();
+
+    assert_eq!(rejection.status, StatusCode::FORBIDDEN);
+}

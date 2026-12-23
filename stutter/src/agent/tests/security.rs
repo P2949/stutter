@@ -216,6 +216,15 @@ fn validate_id_rejects_path_traversal() {
     assert!(validate_id("../evil").is_err());
     assert!(validate_id("foo/bar").is_err());
     assert!(validate_id("run-123").is_ok());
+    // `.` is the runs folder itself, and no run is named with control characters.
+    assert!(validate_id(".").is_err());
+    assert!(validate_id("run\n123").is_err());
+    assert!(validate_id("run\0").is_err());
+    assert_eq!(
+        artifact_content_type("spike_events.json"),
+        "application/x-ndjson"
+    );
+    assert_eq!(artifact_content_type("session.json"), "application/json");
 }
 
 #[test]
