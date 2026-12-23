@@ -199,3 +199,20 @@ fn attempts_must_share_a_thermal_context_to_be_one_comparison() {
     partial.get_mut(&2).unwrap().thermal = None;
     assert_eq!(context_state(&partial), ContextState::Unproven);
 }
+
+/// An unknown runtime is not the same runtime, even beside another unknown one.
+#[test]
+fn an_attempt_whose_runtime_is_unknown_never_shares_a_context() {
+    let (intent, schedule) = study(4);
+    let mut known = valid_native_evidence(&intent, &schedule[0]);
+    known.native_completion.as_mut().unwrap().loaded_runtime = Some(matched_runtime());
+    let mut unknown = known.clone();
+    unknown.slot_index = 1;
+    unknown.native_completion.as_mut().unwrap().loaded_runtime = None;
+    let mixed = BTreeMap::from([(0, known), (1, unknown.clone())]);
+    assert!(!one_runtime_per_build(&mixed, None));
+    assert!(!one_runtime_per_build(
+        &BTreeMap::from([(1, unknown)]),
+        None
+    ));
+}
