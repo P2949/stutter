@@ -386,16 +386,14 @@ fn restoring_the_monitor_after_a_health_stop_keeps_the_stop_and_credits_nothing(
     super::super::baseline_campaign::HEALTH_STOP.with(|stop| stop.set(true));
     let mut stopped = false;
     for _ in 0..5 {
-        stopped |= matches!(
-            run.driver.tick(&mut || Ok(())).unwrap(),
-            Step::Stopped(_) | Step::Halted(_)
-        );
+        let step = run.driver.tick(&mut || Ok(())).unwrap();
+        stopped |= matches!(step, Step::Stopped(FailureClass::Health));
     }
     super::super::baseline_campaign::HEALTH_STOP.with(|stop| stop.set(false));
-    assert!(stopped);
+    assert!(stopped, "the stop must be named a health stop");
     for _ in 0..5 {
         let _ = run.driver.tick(&mut || Ok(())).unwrap();
     }
     assert!(!switch.lock().unwrap().wanted_off());
-    assert_ne!(monitoring_study(&run).0, Some(StudyResult::Qualified));
+    assert_eq!(monitoring_study(&run).0, Some(StudyResult::Failed));
 }
