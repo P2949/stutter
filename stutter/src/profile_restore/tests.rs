@@ -400,3 +400,26 @@ fn an_affinity_whose_owner_cannot_be_established_is_never_written() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The whole record is read and its version checked before anything is written back, and an unreadable existing record
+/// stops an apply at the save that precedes its first change.
+#[test]
+fn a_record_that_cannot_be_read_whole_restores_nothing_and_blocks_a_new_apply() {
+    let dir = temp_dir("unreadable-record");
+    let path = dir.join("restore.json");
+    let newer = format!(
+        r#"{{"schema_version":{},"affinity_records":[]}}"#,
+        PROFILE_RESTORE_SCHEMA_VERSION + 1
+    );
+    // A valid first record followed by a broken one is not half a restore.
+    let broken = format!(
+        r#"{{"schema_version":{PROFILE_RESTORE_SCHEMA_VERSION},"nice_records":[{{"tid":1,"original_nice":0}},{{"tid":"#
+    );
+    for text in [newer, broken] {
+        fs::write(&path, &text).unwrap();
+        assert!(super::restore_saved(&path).is_err(), "{text}");
+        assert!(super::save::save_merged_restore_state(&path, &[], &[], &[], false).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
