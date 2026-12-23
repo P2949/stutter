@@ -185,13 +185,24 @@ pub(super) fn write_fence(pid: u32, seconds: u64) -> anyhow::Result<String> {
         writer.wait()?.success(),
         "the validation fence could not be written (another session may have created one first)"
     );
-    let chmod = sudo(&["chmod", "0644"], &path)?;
-    anyhow::ensure!(
-        chmod.status.success(),
-        "the validation fence could not be made readable"
-    );
+    claim_written(&mut owned, &body, || {
+        Ok(sudo(&["chmod", "0644"], &path)?.status.success())
+    })
+}
+
+/// Records a written fence as this run's before anything else can fail: a fence nobody owns would
+/// be left in place while the release reported nothing to lift.
+pub(super) fn claim_written(
+    owned: &mut Option<String>,
+    body: &str,
+    make_readable: impl FnOnce() -> anyhow::Result<bool>,
+) -> anyhow::Result<String> {
     let digest = stutter_core::hash::sha256_hex(body.as_bytes());
     *owned = Some(digest.clone());
+    anyhow::ensure!(
+        make_readable()?,
+        "the validation fence could not be made readable"
+    );
     Ok(digest)
 }
 

@@ -512,3 +512,14 @@ fn a_fixture_recorded_before_its_exec_takes_the_workloads_comm_once_ready() {
     // A process that is not the recorded one is refused.
     assert!(refresh_fixture_comm(&root, 81).is_err());
 }
+
+#[test]
+fn a_fence_written_but_not_made_readable_is_still_this_runs_to_lift() {
+    use crate::production_smoke::fence::{claim_written, may_release};
+
+    let mut owned = None;
+    assert!(claim_written(&mut owned, "body", || Ok(false)).is_err());
+    let digest = stutter_core::hash::sha256_hex(b"body");
+    assert_eq!(owned.as_deref(), Some(digest.as_str()));
+    assert_eq!(may_release(Some(&digest), owned.as_deref(), true), Ok(true));
+}
