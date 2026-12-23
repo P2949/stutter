@@ -379,3 +379,61 @@ mod settle_tests;
 
 #[path = "session_provider_durable_recovery_tests.rs"]
 mod durable_recovery_tests;
+
+/// A helper that died by itself leaves what it forked unknown; stopping again is not proof.
+#[test]
+fn a_dead_helper_keeps_the_teardown_unproven_however_often_it_is_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = CommandSession::new(
+        vec![OwnedProcess {
+            argv: vec![test_program(dir.path())],
+            wait_for: None,
+        }],
+        crate::syscall::geteuid(),
+    )
+    .unwrap();
+    session.start().unwrap();
+    let began = std::time::Instant::now();
+    while session.all_running() {
+        assert!(began.elapsed() < std::time::Duration::from_secs(5));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(session.stop(), Err("LongSessionTeardownUnproven"));
+    assert_eq!(session.stop(), Err("LongSessionTeardownUnproven"));
+}
+
+/// No process or group survives a reboot, so a record naming only a group is not acted on.
+#[test]
+fn a_group_recorded_in_another_boot_is_left_untouched_and_does_not_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let group = dir.path().join("recorded-group");
+    std::fs::create_dir(&group).unwrap();
+    std::fs::write(group.join("marker"), b"preserve").unwrap();
+    let record = dir.path().join("s.cleanup.json");
+    let uid = crate::syscall::geteuid();
+    let processes = vec![OwnedProcess {
+        argv: vec![test_program(dir.path())],
+        wait_for: None,
+    }];
+    let definition = process_definition_sha256(&processes, uid).unwrap();
+    write_record(
+        &record,
+        vec![],
+        vec![],
+        uid,
+        "another-boot".into(),
+        definition,
+    );
+    let mut left: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+    left["cgroup"] = serde_json::json!({ "path": group, "device": 1, "inode": 2 });
+    std::fs::write(&record, serde_json::to_vec(&left).unwrap()).unwrap();
+
+    let session = CommandSession::new(processes, uid)
+        .unwrap()
+        .with_record(record.clone());
+
+    assert!(session.is_ok());
+    assert!(!record.exists(), "nothing of another boot is still owed");
+    assert_eq!(std::fs::read(group.join("marker")).unwrap(), b"preserve");
+}
