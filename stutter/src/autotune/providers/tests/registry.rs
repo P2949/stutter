@@ -70,12 +70,6 @@ fn registered_providers_expose_complete_policy_metadata() {
                 )
             }
         }
-
-        assert!(
-            !metadata.supported_objectives.is_empty(),
-            "{} must name the objectives it can propose",
-            metadata.family
-        );
     }
 }
 

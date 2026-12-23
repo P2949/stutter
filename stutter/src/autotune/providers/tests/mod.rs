@@ -3,6 +3,7 @@ use crate::{
     actions::ActionId,
     autotune::{
         controller::ControllerRuntimeState,
+        objective::ObjectiveKind,
         observation::{ActiveTaskSnapshot, AutotuneObservation, ProtectedTask},
         providers::{
             cgroup::CgroupProvider, ioprio::IoPrioProvider, nice::NiceProvider,
