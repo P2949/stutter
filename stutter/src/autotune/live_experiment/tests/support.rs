@@ -329,7 +329,6 @@ pub(super) fn input(journal_path: PathBuf) -> LiveExperimentManagerInput<'static
         manual_restore_command: "stutter daemon emergency-restore",
         audit_path: Some(journal_path.with_file_name("audit.jsonl")),
         controller_journal_path: Some(journal_path),
-        exit_rollback_registry: None,
         privileged_action_service: None,
     }
 }
@@ -350,7 +349,6 @@ pub(super) fn medium_input<'a>(
         manual_restore_command: "stutter daemon emergency-restore",
         audit_path: Some(journal_path.with_file_name("audit.jsonl")),
         controller_journal_path: Some(journal_path),
-        exit_rollback_registry: None,
         privileged_action_service: service,
     }
 }

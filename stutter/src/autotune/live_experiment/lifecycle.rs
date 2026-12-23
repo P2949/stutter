@@ -364,17 +364,6 @@ impl LiveExperimentManager {
         let applied_rollback =
             executor.apply_candidate(input, candidate, experiment_id, observation)?;
 
-        #[cfg(test)]
-        if input.mode == crate::daemon_policy::DaemonMode::ApplyLowRisk
-            && let Some(registry) = input.exit_rollback_registry
-        {
-            crate::autotune::shutdown::register_cpu_affinity_rollback(
-                registry,
-                action_id.to_owned(),
-                applied_rollback.clone(),
-            );
-        }
-
         if deferred_privileged_journal {
             write_controller_journal_applied_with_metadata(
                 &journal_path,

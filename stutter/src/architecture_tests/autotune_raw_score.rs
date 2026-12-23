@@ -288,12 +288,3 @@ fn tune_candidate_summary_uses_raw_score_total_name() {
     assert!(source.contains(r#"#[serde(alias = "diagnostic_score_total")]"#));
     assert!(!source.contains("pub diagnostic_score_total: u64"));
 }
-
-#[test]
-fn decision_jsonl_entry_uses_raw_score_total_name() {
-    let source = include_str!("../autotune/decision_log.rs");
-
-    assert!(source.contains("pub diagnostic_raw_score_total: u64"));
-    assert!(source.contains(r#"#[serde(alias = "diagnostic_score_total")]"#));
-    assert!(!source.contains("pub diagnostic_score_total: u64"));
-}

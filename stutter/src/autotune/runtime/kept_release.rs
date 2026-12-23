@@ -26,8 +26,6 @@ impl AutotuneRuntime {
             manual_restore_command: DAEMON_EMERGENCY_RESTORE_COMMAND,
             controller_journal_path: self.config.controller_journal_path.clone(),
             audit_path: None,
-            #[cfg(test)]
-            exit_rollback_registry: None,
             privileged_action_service,
         }
     }

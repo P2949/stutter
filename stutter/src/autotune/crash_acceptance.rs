@@ -555,8 +555,6 @@ fn hold_manager(
         manual_restore_command: "stutter daemon emergency-restore",
         controller_journal_path: Some(out.join("controller.json")),
         audit_path: Some(out.join("actions.jsonl")),
-        #[cfg(test)]
-        exit_rollback_registry: None,
         privileged_action_service: service.as_ref().map(|s| s as &dyn PrivilegedActionService),
     };
     let candidate = desired.candidate(tree_pid)?;

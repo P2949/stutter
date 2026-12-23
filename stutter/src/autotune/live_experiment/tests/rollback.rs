@@ -4,9 +4,8 @@ use super::{
 };
 
 #[test]
-fn start_candidate_applies_action_writes_journal_registers_rollback_and_clears_window() {
+fn start_candidate_applies_action_writes_journal_and_clears_window() {
     let journal_path = temp_journal_path("start");
-    let registry = crate::autotune::shutdown::ActiveAutotuneActionRegistry::new();
     let daemon_policy = DaemonPolicy::apply_low_risk(ActionSource::Test);
     let input = LiveExperimentManagerInput {
         mode: DaemonMode::ApplyLowRisk,
@@ -19,7 +18,6 @@ fn start_candidate_applies_action_writes_journal_registers_rollback_and_clears_w
         manual_restore_command: "stutter daemon emergency-restore",
         audit_path: Some(journal_path.with_file_name("audit.jsonl")),
         controller_journal_path: Some(journal_path),
-        exit_rollback_registry: Some(&registry),
         privileged_action_service: None,
     };
     let mut manager = LiveExperimentManager::new();
@@ -58,7 +56,6 @@ fn start_candidate_applies_action_writes_journal_registers_rollback_and_clears_w
         Some("measurement_window_collecting"),
         "started experiments advance to the measurement phase"
     );
-    assert_eq!(registry.len(), 1);
     assert_eq!(controller_state.phase, ControllerPhase::Measuring);
     assert!(controller_state.active_experiment.is_some());
     assert_eq!(

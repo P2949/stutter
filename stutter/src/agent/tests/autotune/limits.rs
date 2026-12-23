@@ -121,3 +121,31 @@ async fn autotune_start_refuses_caller_selected_files() {
         assert!(state.active_autotune.lock().await.is_none());
     }
 }
+
+/// AR-02: the agent reads and writes files as itself, so a remote caller never names one.
+#[tokio::test]
+async fn autotune_start_refuses_every_caller_named_file_and_leaves_it_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let named = dir.path().join("sentinel");
+    std::fs::write(&named, "untouched").unwrap();
+    let path = || Some(named.to_str().unwrap().to_owned());
+    for field in 0..4 {
+        let state = Arc::new(test_agent_state("127.0.0.1:0".parse().unwrap(), None));
+        let mut request = autotune_request("observe");
+        match field {
+            0 => request.config = path(),
+            1 => request.profiles = path(),
+            2 => request.decision_log = path(),
+            _ => request.mangohud_log = path(),
+        }
+
+        let response =
+            autotune_start_handler(State(state.clone()), HeaderMap::new(), Json(request))
+                .await
+                .into_response();
+
+        assert!(response.status().is_client_error(), "field {field}");
+        assert!(state.active_autotune.lock().await.is_none());
+        assert_eq!(std::fs::read_to_string(&named).unwrap(), "untouched");
+    }
+}

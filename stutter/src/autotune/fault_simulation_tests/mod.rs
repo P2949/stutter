@@ -208,7 +208,6 @@ impl Sim {
             manual_restore_command: "stutter daemon emergency-restore",
             audit_path: Some(self.dir.join("audit.jsonl")),
             controller_journal_path: Some(self.journal_path()),
-            exit_rollback_registry: None,
             privileged_action_service: None,
         }
     }

@@ -71,8 +71,6 @@ pub(crate) mod replay;
 pub(crate) mod research;
 #[cfg(test)]
 pub(crate) mod resolution;
-#[cfg(test)]
-pub(crate) mod shutdown;
 pub(crate) mod situation;
 pub(crate) mod situation_model;
 pub(crate) mod status;
@@ -89,7 +87,6 @@ pub(crate) mod candidate_memory;
 pub(crate) mod controller;
 pub(crate) mod decision;
 #[cfg(test)]
-pub(crate) mod decision_log;
 #[cfg(test)]
 mod fault_simulation_tests;
 pub(crate) mod objective;
