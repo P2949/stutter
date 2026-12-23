@@ -2,6 +2,7 @@ mod defaults;
 mod lint;
 #[path = "match.rs"]
 mod r#match;
+pub(crate) use r#match::family_matches;
 mod model;
 mod parse;
 

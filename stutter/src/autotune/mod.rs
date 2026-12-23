@@ -30,8 +30,6 @@ pub(crate) mod active_config;
 pub(crate) mod activity;
 pub(crate) mod apply;
 pub(crate) mod apply_low_risk;
-#[cfg(test)]
-pub(crate) mod baseline;
 pub(crate) mod commands;
 pub(crate) mod comparison;
 pub(crate) mod conflicts;
@@ -59,8 +57,6 @@ pub(crate) mod autonomous_support;
 pub(crate) mod kept;
 pub(crate) mod kept_ledger;
 pub(crate) mod live_experiment;
-#[cfg(test)]
-pub(crate) mod measurement;
 pub(crate) mod operation;
 
 pub(crate) mod planning;
@@ -69,8 +65,6 @@ pub(crate) mod protection;
 pub(crate) mod providers;
 pub(crate) mod replay;
 pub(crate) mod research;
-#[cfg(test)]
-pub(crate) mod resolution;
 pub(crate) mod situation;
 pub(crate) mod situation_model;
 pub(crate) mod status;

@@ -19,24 +19,14 @@ pub(crate) fn policy_family_enabled(policy: &DaemonPolicy, action_kind: &str) ->
         || policy
             .enabled_action_families
             .iter()
-            .any(|family| policy_family_matches(action_kind, family))
+            .any(|family| crate::autotune::workload_policy::family_matches(action_kind, family))
 }
 
 pub(crate) fn policy_family_denied(policy: &DaemonPolicy, action_kind: &str) -> bool {
     policy
         .denied_action_families
         .iter()
-        .any(|family| policy_family_matches(action_kind, family))
-}
-
-pub(crate) fn policy_family_matches(action_kind: &str, family: &str) -> bool {
-    action_kind == family
-        || action_kind.strip_prefix(family).is_some_and(|suffix| {
-            matches!(
-                suffix.as_bytes().first(),
-                Some(b':') | Some(b'-') | Some(b'_')
-            )
-        })
+        .any(|family| crate::autotune::workload_policy::family_matches(action_kind, family))
 }
 
 pub(crate) fn mode_requires_autonomous_workload_family(mode: DaemonMode) -> bool {

@@ -461,15 +461,7 @@ fn family_enabled(policy: &DaemonPolicy, family: &str) -> bool {
     enabled && !denied
 }
 
-fn family_matches(family: &str, configured: &str) -> bool {
-    family == configured
-        || family.strip_prefix(configured).is_some_and(|suffix| {
-            matches!(
-                suffix.as_bytes().first(),
-                Some(b':') | Some(b'-') | Some(b'_')
-            )
-        })
-}
+use crate::autotune::workload_policy::family_matches;
 
 #[cfg(test)]
 mod tests;

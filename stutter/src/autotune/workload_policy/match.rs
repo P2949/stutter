@@ -19,7 +19,7 @@ impl WorkloadPolicyRule {
     }
 }
 
-pub(super) fn family_matches(action_kind: &str, family: &str) -> bool {
+pub(crate) fn family_matches(action_kind: &str, family: &str) -> bool {
     action_kind == family
         || action_kind.strip_prefix(family).is_some_and(|suffix| {
             matches!(
