@@ -1,7 +1,11 @@
 use super::*;
 
+/// Raised when a key of the `report --check --json` document is renamed, removed or changes meaning.
+pub const REGRESSION_CHECK_SCHEMA_VERSION: u32 = 1;
+
 #[derive(Clone, Debug, Serialize)]
 pub struct RegressionCheckSummary {
+    pub schema_version: u32,
     pub passed: bool,
     pub baseline_path: PathBuf,
     pub current_path: PathBuf,
@@ -229,6 +233,7 @@ pub fn check_regression(
     violations.sort_by_key(|violation| std::cmp::Reverse(violation.delta_ns));
     let passed = violations.is_empty();
     let output = RegressionCheckSummary {
+        schema_version: REGRESSION_CHECK_SCHEMA_VERSION,
         passed,
         baseline_path: path_baseline.to_path_buf(),
         current_path: path_current.to_path_buf(),

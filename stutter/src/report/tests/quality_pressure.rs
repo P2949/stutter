@@ -539,7 +539,7 @@ fn render_report_includes_pressure_timeline_when_pressure_present() {
 }
 
 #[test]
-fn analysis_json_contains_pressure_timeline() {
+fn analysis_json_contains_pressure_timeline_and_only_documented_keys() {
     let session = minimal_session_for_report_test();
     let validation = crate::session_io::RunValidationReport::default();
     let analysis = ReportAnalysisJson {
@@ -575,6 +575,13 @@ fn analysis_json_contains_pressure_timeline() {
     };
 
     let value = serde_json::to_value(&analysis).unwrap();
+    let documented = include_str!("../../../../docs/ARTIFACT_SCHEMA.md");
+    for key in value.as_object().unwrap().keys() {
+        assert!(
+            documented.contains(&format!("\n- `{key}`")),
+            "report key {key} is not documented"
+        );
+    }
 
     assert!(value.get("pressure_timeline").is_some());
     assert_eq!(value["pressure_timeline"]["sample_count"].as_u64(), Some(1));

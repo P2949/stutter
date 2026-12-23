@@ -12,6 +12,7 @@ use crate::daemon::{
 
 pub fn status_from_daemon_state(path: PathBuf, state: &DaemonState) -> AutotuneStatus {
     AutotuneStatus {
+        schema_version: super::model::AUTOTUNE_STATUS_SCHEMA_VERSION,
         phase: format_daemon_phase(state.phase),
         mode: format_daemon_mode(state.mode),
         target: state

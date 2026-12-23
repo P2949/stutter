@@ -30,6 +30,7 @@ fn status_from_history_lists_multiple_kept_actions() {
 fn empty_history_reports_an_unknown_status() {
     let status = status_from_history_events(PathBuf::from("/tmp/history.jsonl"), &[]);
 
+    assert_eq!(serde_json::to_value(&status).unwrap()["schema_version"], 1);
     assert_eq!(status.phase, "Unknown");
     assert_eq!(status.mode, "Unknown");
     assert_eq!(status.target, None);

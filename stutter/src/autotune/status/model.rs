@@ -10,8 +10,13 @@ pub struct AutotuneStatusCommandInput {
     pub history_path: Option<PathBuf>,
 }
 
+/// Raised when a key of the `autotune status --json` document is renamed, removed or changes meaning.
+pub const AUTOTUNE_STATUS_SCHEMA_VERSION: u32 = 1;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct AutotuneStatus {
+    #[serde(default)]
+    pub schema_version: u32,
     pub phase: String,
     pub mode: String,
     pub target: Option<StatusTarget>,

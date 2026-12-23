@@ -15,6 +15,7 @@ pub fn status_from_history_events(
 ) -> AutotuneStatus {
     let Some(last) = events.last() else {
         return AutotuneStatus {
+            schema_version: super::model::AUTOTUNE_STATUS_SCHEMA_VERSION,
             // No history here says nothing about a service writing somewhere else.
             phase: "Unknown".to_owned(),
             mode: "Unknown".to_owned(),
@@ -37,6 +38,7 @@ pub fn status_from_history_events(
     };
 
     AutotuneStatus {
+        schema_version: super::model::AUTOTUNE_STATUS_SCHEMA_VERSION,
         phase: format_phase(last.phase),
         mode: format_mode(last.mode),
         target: last.target.as_ref().map(status_target_from_identity),

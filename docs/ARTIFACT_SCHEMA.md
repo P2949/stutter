@@ -898,6 +898,10 @@ interface. It includes:
 - `gpu_engine_activity`
 - `display_path_diagnosis`
 
+The other machine-readable documents carry their own `schema_version`, each 1 and raised under the
+same rule: `stutter check --json` (the regression check) and `stutter autotune status
+--json`.
+
 External automation should prefer this over parsing raw report text. Text
 reports and HTML reports are user-facing and less stable. Raw artifacts are
 lower-level debugging and forensics inputs.
