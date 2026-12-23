@@ -336,9 +336,13 @@ impl TuningAction for CpuAffinityProfileAction {
             )
             .into());
         };
-        crate::profile_restore::restore_saved(path)
-            .map(|_| ())
-            .or_else(|_| crate::affinity::restore_saved(path).map(|_| ()))?;
+        // The two formats reject each other, so choose by format once: a failed
+        // restore then reports its own reason, not the other loader's.
+        if crate::affinity::load_restore_state(path).is_ok() {
+            crate::affinity::restore_saved(path)?;
+        } else {
+            crate::profile_restore::restore_saved(path)?;
+        }
         Ok(())
     }
 }
@@ -441,5 +445,25 @@ mod tests {
 
         assert!(descriptor.persistent_effect);
         assert_eq!(descriptor.action_kind, "cpu_affinity_profile");
+    }
+
+    #[test]
+    fn a_failed_profile_restore_reports_its_own_reason() {
+        let dir = temp_dir("rollback-reason");
+        let path = dir.join("restore.json");
+        fs::write(&path, r#"{"schema_version":9,"affinity_records":[]}"#).unwrap();
+        let token = RollbackToken::CpuAffinityRestoreFile {
+            path: path.clone(),
+            affected_tasks: 1,
+        };
+
+        let error = format!("{:#}", action().rollback(&token).unwrap_err());
+
+        assert!(
+            error.contains("unsupported profile restore schema 9"),
+            "{error}"
+        );
+        assert!(path.exists(), "a failed restore keeps its file");
+        fs::remove_dir_all(dir).unwrap();
     }
 }
