@@ -17,8 +17,18 @@ use super::{
 /// migrated out of the main runtime crate. Rich CLI HTML/report assembly still
 /// derives additional main-crate models until those ownership boundaries are
 /// migrated deliberately; see `docs/REPORT_CRATE_MIGRATION.md`.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+/// Raised when a key of a persisted [`ReportModel`] is renamed, removed or changes meaning.
+pub const REPORT_MODEL_SCHEMA_VERSION: u32 = 1;
+
+fn first_schema_version() -> u32 {
+    1
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReportModel {
+    /// A file written before the field existed is version 1.
+    #[serde(default = "first_schema_version")]
+    pub schema_version: u32,
     pub run_id: Option<RunId>,
     pub source_path: Option<LogicalPath>,
     pub generated_at_unix_nanos: Option<UnixNanoseconds>,
@@ -35,9 +45,16 @@ pub struct ReportModel {
     pub correlations: Option<TextReportCorrelationSections>,
 }
 
+impl Default for ReportModel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ReportModel {
     pub fn new() -> Self {
         Self {
+            schema_version: REPORT_MODEL_SCHEMA_VERSION,
             run_id: None,
             source_path: None,
             generated_at_unix_nanos: None,

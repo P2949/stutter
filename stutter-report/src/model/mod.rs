@@ -35,7 +35,7 @@ pub use pressure::{
 };
 pub use quality::{DataQualityLevel, DataQualitySummary};
 pub use regression::RegressionMetric;
-pub use root::ReportModel;
+pub use root::{REPORT_MODEL_SCHEMA_VERSION, ReportModel};
 pub use spike_point::SpikePoint;
 pub use wake_graph::WakeGraphEdge;
 

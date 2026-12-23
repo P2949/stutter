@@ -6,7 +6,10 @@ use std::{
 
 use serde::de::DeserializeOwned;
 
-use crate::{error::ReportError, model::ReportModel};
+use crate::{
+    error::ReportError,
+    model::{REPORT_MODEL_SCHEMA_VERSION, ReportModel},
+};
 
 /// Request describing where a report model should be loaded from.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -46,6 +49,12 @@ pub(crate) fn load_json_file<T: DeserializeOwned>(path: &Path) -> Result<T, Repo
 /// Load a report model from the requested path.
 pub fn load_report_model(request: &ReportLoadRequest) -> Result<ReportModel, ReportError> {
     let model: ReportModel = load_json_file(request.path())?;
+    if model.schema_version > REPORT_MODEL_SCHEMA_VERSION {
+        return Err(ReportError::invalid_model(format!(
+            "report model schema {} is newer than this binary reads ({REPORT_MODEL_SCHEMA_VERSION})",
+            model.schema_version
+        )));
+    }
     model
         .validate_identity_strings()
         .map_err(|err| ReportError::invalid_model(err.to_string()))?;
@@ -78,6 +87,23 @@ mod tests {
         let request = ReportLoadRequest::from_path(&path);
         let loaded = load_report_model(&request).unwrap();
         assert_eq!(loaded.run_id, model.run_id);
+    }
+
+    #[test]
+    fn an_unversioned_model_is_version_one_and_a_newer_one_is_refused() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("report.json");
+        let mut model = serde_json::to_value(ReportModel::new()).unwrap();
+        let request = ReportLoadRequest::from_path(&path);
+
+        model.as_object_mut().unwrap().remove("schema_version");
+        fs::write(&path, model.to_string()).unwrap();
+        assert_eq!(load_report_model(&request).unwrap().schema_version, 1);
+
+        model["schema_version"] = 2.into();
+        fs::write(&path, model.to_string()).unwrap();
+        let error = load_report_model(&request).unwrap_err();
+        assert!(error.to_string().contains("newer"), "{error}");
     }
 
     #[test]
