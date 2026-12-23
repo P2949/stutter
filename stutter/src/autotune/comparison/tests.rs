@@ -655,3 +655,26 @@ fn identical_windows_are_inconclusive_even_with_a_zero_improvement_threshold() {
         "no change is never an improvement: {result:?}"
     );
 }
+
+/// D-04: a change equal to a threshold counts, in both directions, and a hundredth is not an effect.
+#[test]
+fn a_change_equal_to_a_threshold_counts_and_one_percent_does_not() {
+    let baseline = window(1_000, 10, 12.0);
+    assert!(matches!(
+        high_quality_result(&baseline, &window(875, 10, 12.0)),
+        ExperimentResult::Improved { .. }
+    ));
+    assert!(matches!(
+        high_quality_result(&baseline, &window(1_075, 10, 12.0)),
+        ExperimentResult::Regressed { .. }
+    ));
+    for total in [876, 990, 1_000, 1_074] {
+        assert!(
+            matches!(
+                high_quality_result(&baseline, &window(total, 10, 12.0)),
+                ExperimentResult::Inconclusive { .. }
+            ),
+            "{total}"
+        );
+    }
+}

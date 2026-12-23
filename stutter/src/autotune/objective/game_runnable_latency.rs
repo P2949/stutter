@@ -364,3 +364,37 @@ mod decision_tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod boundary_tests {
+    use super::*;
+
+    /// D-04: the same inclusive boundary as the score and relative-change rules.
+    #[test]
+    fn a_p99_change_equal_to_a_threshold_counts_and_one_percent_does_not() {
+        let thresholds = RunnableThresholds {
+            min_improvement_percent: 10.0,
+            max_regression_percent: 10.0,
+            min_samples: 1,
+        };
+        let at = |p99_ns| RunnableSummary {
+            p99_ns,
+            p99_floor_ns: p99_ns,
+            samples: 1_000,
+            over_5ms: 0,
+        };
+        let decide = |candidate| decide_runnable(at(100_000), at(candidate), thresholds);
+
+        assert!(matches!(decide(90_000), ExperimentResult::Improved { .. }));
+        assert!(matches!(
+            decide(110_000),
+            ExperimentResult::Regressed { .. }
+        ));
+        for candidate in [90_001, 99_000, 101_000, 109_999] {
+            assert!(
+                matches!(decide(candidate), ExperimentResult::Inconclusive { .. }),
+                "{candidate}"
+            );
+        }
+    }
+}
