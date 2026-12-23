@@ -493,3 +493,40 @@ fn qualified_focus_identity_cannot_turn_into_a_reused_pid_observation() {
     refreshed.root_starttimes.insert(1234, 11);
     assert!(build(&refreshed).workload_identity.is_some());
 }
+
+/// A window still holds the samples of a target that has since exited; they are not evidence that
+/// it is alive.
+#[test]
+fn samples_left_in_the_window_do_not_make_an_exited_target_present() {
+    let (_root, proc_root, sys_root) = temp_proc_sys_roots("observation-builder-exited-target");
+    let mut window = RollingWindow::new(Duration::from_secs(30));
+    window.push_interval(IntervalRecord {
+        elapsed_ms: 1_000,
+        task: 4_242,
+        samples: 120,
+        ..IntervalRecord::default()
+    });
+    let build = |active_target_count| {
+        let active_tasks = BTreeMap::new();
+        AutotuneObservationBuilder::build(AutotuneObservationBuilderInput {
+            window: &window,
+            online_data_quality_policy: &OnlineDataQualityPolicy::default(),
+            focus: None,
+            root_pid: Some(1234),
+            active_target_count,
+            active_tasks: &active_tasks,
+            recent_diagnoses: Vec::new(),
+            proc_root: &proc_root,
+            sys_root: &sys_root,
+            activity_level: ActivityLevel::Active,
+            offenders: Vec::new(),
+            extra_config_tids: Vec::new(),
+        })
+        .observation
+    };
+
+    let exited = build(0);
+    assert!(exited.scored_samples > 0, "the samples are still there");
+    assert!(!exited.target_present);
+    assert!(build(1).target_present);
+}

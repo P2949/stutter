@@ -182,7 +182,7 @@ impl AutotuneObservationBuilder {
         let mut observation = AutotuneObservation {
             now_unix_nanos: system_context.sampled_at_unix_nanos,
             elapsed_ms: input.window.latest_elapsed_ms().unwrap_or(0),
-            target_present: input.active_target_count > 0 || window_score.scored_samples > 0,
+            target_present: input.active_target_count > 0,
             target_root_pid,
             active_target_count: input.active_target_count,
             scored_task_count: window_score.scored_task_count,
