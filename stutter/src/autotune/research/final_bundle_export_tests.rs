@@ -406,3 +406,29 @@ fn a_file_that_cannot_be_scanned_or_is_not_defined_refuses_the_whole_copy() {
         "{refused}"
     );
 }
+
+/// Publishing writes one redacted copy beside the private bundle and changes nothing of the bundle itself.
+#[test]
+fn the_private_bundle_is_left_as_it_was_beside_its_redacted_copy() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let raw = root.path().join("bundle-x");
+    std::fs::create_dir(&raw).unwrap();
+    std::fs::write(raw.join("report.json"), b"/home/playerone/raw").unwrap();
+    let dir = File::open(root.path()).unwrap();
+
+    write(&dir, "bundle-x", &full_bundle(), &local()).unwrap();
+
+    assert_eq!(
+        std::fs::read(raw.join("report.json")).unwrap(),
+        b"/home/playerone/raw"
+    );
+    assert_eq!(std::fs::read_dir(&raw).unwrap().count(), 1);
+    let mut names: Vec<_> = std::fs::read_dir(root.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["bundle-x", "export-x"]);
+}

@@ -116,3 +116,10 @@ mod tests {
         }
     }
 }
+
+/// The hand-written Python sanitizer was deleted; the xtask and campaign exporters are the only ones.
+#[test]
+fn the_obsolete_python_sanitizer_stays_deleted() {
+    let root = crate::architecture_tests::workspace_root();
+    assert!(!root.join("scripts/sanitize-run-artifact.py").exists());
+}
