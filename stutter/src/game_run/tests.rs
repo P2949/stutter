@@ -170,3 +170,22 @@ fn a_running_launchs_capture_survives_pruning_however_old_and_a_dead_one_does_no
     );
     fs::remove_dir_all(&root).unwrap();
 }
+
+/// A wrapper that was killed never pruned: the next start does, even when its own command fails.
+#[test]
+fn the_next_start_prunes_what_a_killed_run_left_behind() {
+    let root = root("prune-restart");
+    fs::create_dir_all(&root).unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    for index in 0..KEEP_CAPTURES + 3 {
+        fs::create_dir(root.join(format!("{index:032x}"))).unwrap();
+    }
+    let failing = GameRunPlan {
+        argv: vec!["/nonexistent/binary".into()],
+        ..plan(&root, "", false)
+    };
+    assert!(run(&failing, false).is_err());
+    // What was kept plus the failed start's own empty capture.
+    assert_eq!(fs::read_dir(&root).unwrap().count(), KEEP_CAPTURES + 1);
+    fs::remove_dir_all(&root).unwrap();
+}

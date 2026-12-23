@@ -85,6 +85,21 @@ int main(int argc, char **argv) {
     CHECK(setenv("STUTTER_FRAME_SOCKET", argv[2], 1) == 0);
     PFN_vkQueuePresentKHR present = layered_present();
 
+    int full = !strcmp(argv[1], "backlog");
+    if (full) {
+        /* Connections nobody accepts, until the listener takes no more. */
+        CHECK(listen(listener, 0) == 0);
+        int refused = 0;
+        for (int i = 0; i < 64 && !refused; i++) {
+            int queued = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
+            CHECK(queued >= 0);
+            refused = connect(queued, (struct sockaddr *)&addr, sizeof addr) != 0;
+        }
+        CHECK(refused);
+        CHECK(present((VkQueue)NULL, NULL) == VK_SUCCESS);
+        CHECK(presents == 1 && failed == 1 && sock == -1);
+        return 0;
+    }
     int stalled = !strcmp(argv[1], "stalled");
     unsigned long wanted = stalled ? 200000 : 3;
     for (unsigned long i = 0; i < wanted; i++) CHECK(present((VkQueue)NULL, NULL) == VK_SUCCESS);

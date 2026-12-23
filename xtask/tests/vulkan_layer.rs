@@ -48,5 +48,17 @@ fn the_layer_looks_up_with_the_instance_emits_numbered_frames_and_never_stalls()
     }
 
     run(&harness, "stalled", &dir.join("stalled"));
+    run(&harness, "backlog", &dir.join("backlog"));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A layer with no `disable_environment` cannot be registered as implicit, so no application gets it without asking.
+#[test]
+fn the_manifest_cannot_be_loaded_implicitly() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../packaging/vulkan-layer/VK_LAYER_STUTTER_present.json");
+    let manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert!(manifest["layer"].get("disable_environment").is_none());
+    assert!(manifest["layer"].get("enable_environment").is_none());
 }

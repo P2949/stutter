@@ -543,3 +543,31 @@ fn a_new_epoch_keeps_what_its_own_poll_lost_and_drops_what_the_old_epoch_lost() 
     assert_eq!(dropped(&source), 0);
     fs::remove_dir_all(&base).unwrap();
 }
+
+#[test]
+fn a_capture_root_others_can_write_or_reach_through_a_link_is_a_typed_refusal() {
+    use super::launch_discovery::DiscoveryError;
+    let base = scratch("unsafe-root");
+    let proc_root = base.join("proc");
+    let shared = base.join("shared");
+    fs::create_dir_all(&shared).unwrap();
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).unwrap();
+    let private = base.join("private");
+    fs::create_dir_all(&private).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+    let linked = base.join("linked");
+    std::os::unix::fs::symlink(&private, &linked).unwrap();
+    for root in [&shared, &linked] {
+        assert_eq!(
+            discover(root, uid(), "boot", &proc_root).unwrap_err(),
+            DiscoveryError::UnsafeRoot,
+            "{}",
+            root.display()
+        );
+    }
+    assert!(
+        discover(&private, uid(), "boot", &proc_root)
+            .unwrap()
+            .is_empty()
+    );
+}
