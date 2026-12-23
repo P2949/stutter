@@ -571,3 +571,16 @@ fn a_declared_capture_qualifies_only_with_its_layer_and_never_without_one() {
     // The record is still internally consistent (a layer ran under a capture); it is just not qualified.
     assert!(!completion.runtime_qualified() && completion.runtime_receipt_consistent());
 }
+
+/// L-01: something other than a result folder is refused by name and left where it is, as evidence.
+#[test]
+fn a_stray_file_among_the_results_is_refused_and_not_removed() {
+    let root = prepare_root();
+    let stray = root.path().join("stray.txt");
+    std::fs::write(&stray, "x").unwrap();
+
+    let error = snapshot_benchmark_results(root.path(), crate::syscall::geteuid()).unwrap_err();
+
+    assert!(error.to_string().contains("stray.txt"), "{error}");
+    assert_eq!(std::fs::read_to_string(&stray).unwrap(), "x");
+}
