@@ -422,4 +422,43 @@ mod tests {
                 .contains(&CandidateDenyReason::ObjectiveNotAllowedForWorkload)
         );
     }
+
+    #[test]
+    fn any_provider_refusal_is_one_typed_denial_whatever_it_says() {
+        let policy = policy(DaemonMode::Suggest);
+        let mut observation = observation_for_situation(
+            SituationKind::GameCpuSchedulerPressure,
+            FocusGroupKind::Game,
+        );
+        let candidate = cpu_affinity_candidate("refused");
+        enable_capability_for_candidate(&mut observation, &candidate);
+        for reason in ["target_snapshot_missing: none", "something else entirely"] {
+            let mut proposal = proposal_for_candidate(candidate.clone(), 1.0);
+            proposal.deny_reasons = vec![reason.to_owned()];
+            let mut dry_runner = CountingDryRunner::default();
+            let evaluations = super::super::super::evaluate_proposals_with_runner(
+                PlannerInput {
+                    observation: &observation,
+                    daemon_policy: &policy,
+                    capabilities: &observation.capabilities,
+                    system_health: &observation.system_health,
+                    controller_state: &ControllerRuntimeState::default(),
+                    active_profile_state: None,
+                    workload_policy: &WorkloadPolicyMatrix::default_rules(),
+                    profiles: &[],
+                },
+                vec![proposal],
+                &mut dry_runner,
+            );
+            let evaluation = &evaluations[0];
+            assert!(!evaluation.eligible, "{reason}");
+            assert_eq!(dry_runner.calls, 0);
+            let typed = evaluation
+                .deny_reasons
+                .iter()
+                .filter(|denied| **denied == CandidateDenyReason::TargetSnapshotMissing)
+                .count();
+            assert_eq!(typed, 1, "{reason}: {:?}", evaluation.deny_reasons);
+        }
+    }
 }

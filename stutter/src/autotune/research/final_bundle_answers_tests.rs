@@ -249,3 +249,29 @@ fn each_campaign_gate_alone_withdraws_the_best_configuration_claim() {
     let blocked = response(None, "blocked");
     assert!(!blocked.contains("best source-qualified"), "{blocked}");
 }
+
+#[test]
+fn a_child_that_joins_no_planned_study_supports_no_claim() {
+    let planned = "aaaaaaaaaaaaaaaa1111";
+    let section_for = |name: &str| {
+        section(&json!({
+            "verdict": { "final_gate_qualified": true, "loaded_runtime_qualified": true,
+                "raw_files_verified": true, "restoration_verified": true },
+            "child_studies": [ { "study_sha256": planned, "profile": "cpu", "stage": {"stage": "holdout"},
+                "result": "qualified", "reason": "" } ],
+            "child_reports": { "missing": [], "children": [ { "study": name, "reconstruction": true,
+                "raw_files_verified": true, "replication": "reproduced",
+                "report": { "arms": [ { "source": "ge", "pairs": 8, "numeric_verdict": "improved" } ] } } ] }
+        }))
+    };
+    let joined = section_for("aaaaaaaaaaaaaaaa");
+    assert!(
+        joined.contains("best source-qualified configuration: ge"),
+        "{joined}"
+    );
+    // Another study's digest, a prefix too short to name one, and no name at all.
+    for name in ["bbbbbbbbbbbbbbbb", "aaaa", ""] {
+        let text = section_for(name);
+        assert!(!text.contains("best source-qualified"), "{name:?}: {text}");
+    }
+}

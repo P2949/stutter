@@ -138,6 +138,15 @@ fn the_producer_is_authenticated_to_the_attempts_own_process_and_whole_populatio
     assert!(authenticate(&capture, uid(), "boot", (501, 9), started).is_err());
     assert!(authenticate(&capture, uid(), "boot", (500, 10), started).is_err());
     assert!(authenticate(&capture, uid(), "other", (500, 9), started).is_err());
+    // Nor is another user, nor a launch record that names another attempt's capture.
+    assert!(authenticate(&capture, uid() + 1, "boot", (500, 9), started).is_err());
+    let own = std::mem::replace(&mut capture.capture_id, "another-attempt".into());
+    let refused = authenticate(&capture, uid(), "boot", (500, 9), started).unwrap_err();
+    assert!(
+        refused.to_string().contains("bound to another"),
+        "{refused}"
+    );
+    capture.capture_id = own;
     // A log last written before the attempt started is not its log.
     assert!(authenticate(&capture, uid(), "boot", (500, 9), i64::MAX).is_err());
 }

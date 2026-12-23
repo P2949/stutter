@@ -66,13 +66,6 @@ pub(crate) fn evaluate_proposal_static(
         ));
     }
 
-    if proposal.deny_reasons.iter().any(|reason| {
-        reason.contains("target_selection_fallback_root")
-            || reason.contains("target_snapshot_missing")
-    }) {
-        deny_reasons.push(CandidateDenyReason::TargetSnapshotMissing);
-    }
-
     if !policy_family_enabled(input.daemon_policy, &descriptor.action_kind) {
         deny_reasons.push(CandidateDenyReason::DisabledFamily);
         deny_messages.push(format!(
