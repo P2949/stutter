@@ -46,6 +46,65 @@ pub enum RestoreRecordStatus {
     IdentityMismatch,
 }
 
+/// Threads of the recorded processes that no record covers yet carry an applied mask: created while the change was in
+/// force, they inherited it. They are reported, never written: there is no record that they are Stutter's to change.
+pub(crate) fn inherited_threads(
+    proc_root: &Path,
+    records: &[AffinityRecord],
+    live_mask: impl Fn(Tid) -> Option<CpuMask>,
+) -> Vec<Tid> {
+    let processes: std::collections::BTreeSet<_> = records
+        .iter()
+        .filter_map(|record| Some((record.process_pid?, record.process_starttime_ticks?)))
+        .collect();
+    let mut left = Vec::new();
+    for (pid, started) in processes {
+        let process = proc_root.join(pid.to_string());
+        // A reused pid is another process: its threads inherited nothing from this change.
+        if stat_starttime_at(&process.join("stat")).ok().flatten() != Some(started) {
+            continue;
+        }
+        let own = || {
+            records
+                .iter()
+                .filter(|record| record.process_pid == Some(pid))
+        };
+        let Ok(tasks) = std::fs::read_dir(process.join("task")) else {
+            continue;
+        };
+        for task in tasks.flatten() {
+            let Some(tid) = task.file_name().to_str().and_then(|name| name.parse().ok()) else {
+                continue;
+            };
+            let tid = Tid::new(tid);
+            if records.iter().any(|record| record.tid == tid) {
+                continue;
+            }
+            // A mask that some recorded thread had before the change is no sign of the change.
+            if live_mask(tid).is_some_and(|mask| {
+                own().any(|record| record.applied_mask == mask)
+                    && !own().any(|record| record.original_mask == mask)
+            }) {
+                left.push(tid);
+            }
+        }
+    }
+    left.sort_unstable();
+    left
+}
+
+/// Says which threads a restore leaves narrowed.
+pub(crate) fn warn_inherited_threads(records: &[AffinityRecord]) {
+    let left = inherited_threads(Path::new("/proc"), records, |tid| {
+        super::syscall::read_allowed_mask(tid).ok()
+    });
+    if !left.is_empty() {
+        log::warn!(
+            "restore_inherited_affinity_left tids={left:?}; created while the change was in force and not restored"
+        );
+    }
+}
+
 pub fn restore_all(records: &[AffinityRecord]) -> (RestoreSummary, Vec<anyhow::Error>) {
     restore_all_at(Path::new("/proc"), records)
 }
@@ -56,6 +115,10 @@ fn restore_all_at(
 ) -> (RestoreSummary, Vec<anyhow::Error>) {
     let mut summary = RestoreSummary::default();
     let mut errors = Vec::new();
+    if proc_root == Path::new("/proc") {
+        // Before any mask is written, while the applied ones still identify what was inherited.
+        warn_inherited_threads(records);
+    }
 
     for record in records {
         match restore_record_status_at(proc_root, record) {

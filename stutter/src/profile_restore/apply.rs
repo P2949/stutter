@@ -85,6 +85,11 @@ where
     let mut summary = ProfileRestoreSummary::default();
     let mut errors = Vec::new();
 
+    // Before any mask is written, while the applied ones still identify what was inherited.
+    if proc_root == Path::new("/proc") {
+        crate::affinity::warn_inherited_threads(&state.affinity_records);
+    }
+
     for record in &state.affinity_records {
         match restore_record_status(
             proc_root,

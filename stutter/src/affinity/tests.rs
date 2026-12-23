@@ -311,3 +311,46 @@ fn a_cpu_beyond_the_kernel_set_size_is_refused_not_dropped() {
     // A stored restore record naming such a CPU fails to load rather than shrinking.
     assert!(serde_json::from_str::<CpuMask>("\"0,2048\"").is_err());
 }
+
+#[test]
+fn threads_created_while_a_mask_was_applied_are_found_and_others_are_not() {
+    use super::restore_record::inherited_threads;
+
+    let root = tempfile::tempdir().unwrap();
+    let process = root.path().join("100");
+    for tid in [100, 101, 102, 103] {
+        fs::create_dir_all(process.join(format!("task/{tid}"))).unwrap();
+    }
+    fs::write(
+        process.join("stat"),
+        "100 (game) S 1 0 0 0 0 0 0 0 0 0 0 0 0 0 20 0 1 0 7 0 0",
+    )
+    .unwrap();
+    let mask = |range: &str| CpuMask::parse(range).unwrap();
+    let record = AffinityRecord {
+        tid: Tid::new(100),
+        process_pid: Some(Pid::new(100)),
+        process_starttime_ticks: Some(7),
+        task_starttime_ticks: Some(7),
+        original_mask: mask("0-7"),
+        applied_mask: mask("2-3"),
+    };
+    // 101 inherited the applied mask, 102 has the original, 103 pinned itself elsewhere.
+    let live = |tid: Tid| {
+        Some(mask(match tid.as_u32() {
+            101 => "2-3",
+            103 => "4",
+            _ => "0-7",
+        }))
+    };
+    assert_eq!(
+        inherited_threads(root.path(), std::slice::from_ref(&record), live),
+        vec![Tid::new(101)]
+    );
+    // Another process under the same pid inherited nothing.
+    let reused = AffinityRecord {
+        process_starttime_ticks: Some(8),
+        ..record
+    };
+    assert!(inherited_threads(root.path(), &[reused], live).is_empty());
+}
