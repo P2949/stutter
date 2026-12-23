@@ -346,6 +346,23 @@ mod tests {
     }
 
     #[test]
+    fn a_family_list_in_the_config_replaces_the_presets_list() {
+        let user_config = UserConfigFile {
+            daemon_preset: Some("debug-aggressive".to_owned()),
+            daemon_enabled_action_families: Some(vec!["nice".to_owned()]),
+            ..Default::default()
+        };
+
+        let output =
+            build_config_explain_output_from_user_config(Some(&user_config), None).unwrap();
+
+        assert_eq!(
+            output.policy.enabled_action_families,
+            std::collections::BTreeSet::from(["nice".to_owned()])
+        );
+    }
+
+    #[test]
     fn daemon_config_explain_rejects_unguarded_experimental_policy_overrides() {
         let user_config = UserConfigFile {
             daemon_preset: Some("gaming-low-risk".to_owned()),

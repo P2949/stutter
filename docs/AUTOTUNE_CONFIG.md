@@ -188,6 +188,9 @@ If scoring is inconclusive, the controller must revert unless an explicit future
 
 The denylist wins over the allowlist.
 
+A list written in the config file replaces the preset's list; the two are not merged. Name every
+family that should stay enabled, or denied, when overriding a preset.
+
 Current action family names are:
 
 ```text

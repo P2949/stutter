@@ -7,8 +7,6 @@ This document tracks ownership while configuration logic moves from the main
 
 | Area | Current owner | Migration target | Notes |
 | --- | --- | --- | --- |
-| Shared path container | `stutter-config/src/model.rs` | `stutter-config` | Currently only stores `StutterPaths`; safe shared model already exists. |
-| Layer model and resolver | `stutter-config/src/layer.rs`, `stutter-config/src/resolve.rs` | `stutter-config` | Keep as crate-owned shared merge primitives. |
 | Monitor config aggregate | `stutter/src/config/model.rs` | Split | Pure data structs should move first; runtime defaults that reference probes, foreground providers, or OS behavior stay in main crate until isolated. |
 | Config enums and constants | `stutter-config/src/types.rs` | `stutter-config` | `FocusSource`, `ForegroundSource`, `WaylandPresentationSource`, `CsvStreamTarget`, and `TARGET_PIDS_MAX` are owned by `stutter-config`; CLI derives are behind the optional `cli` feature and re-exported by `stutter/src/config/types.rs`. |
 | Static validation | `stutter-config/src/validation.rs` | `stutter-config` | Pure range checks for nonzero intervals, `target.max_tasks`, alert/MangoHud bounds, and empty output strings live in `validate_static_config`. |
