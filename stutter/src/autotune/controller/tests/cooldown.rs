@@ -120,3 +120,31 @@ fn a_candidate_that_keeps_failing_waits_twice_as_long_each_time() {
     assert_eq!(waits[7], base * 32);
     assert_eq!(state.unsuccessful_trial_cooldown(&policy, "b"), base);
 }
+
+#[test]
+fn a_candidate_that_has_used_up_its_trials_is_not_started_again() {
+    let policy = ControllerPolicy::for_mode(AutotuneMode::ApplyLowRisk);
+    let observation = high_quality_observation(100);
+    let candidate = candidate_with_safety_class(SafetyClass::ReversibleLowRisk);
+    let name = candidate.candidate_name().to_owned();
+    let mut state = ControllerRuntimeState::default();
+    let decide = |state: &ControllerRuntimeState| {
+        decide_autotune_transition(&policy, state, &observation, Some(candidate.clone()))
+    };
+    for _ in 1..MAX_UNSUCCESSFUL_TRIALS {
+        state.unsuccessful_trial_cooldown(&policy, &name);
+    }
+    assert!(
+        matches!(decide(&state), AutotuneDecision::StartExperiment { .. }),
+        "one trial is left"
+    );
+
+    state.unsuccessful_trial_cooldown(&policy, &name);
+
+    match decide(&state) {
+        AutotuneDecision::Noop { reason } => {
+            assert!(reason.contains("not tried again"), "{reason}");
+        }
+        other => panic!("expected Noop, got {other:?}"),
+    }
+}

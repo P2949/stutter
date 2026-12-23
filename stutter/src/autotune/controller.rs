@@ -223,6 +223,10 @@ impl ControllerRuntimeState {
     }
 }
 
+/// Measured trials without a keep after which a candidate is left alone for the rest of the session: trying until one
+/// window happens to look favourable is not evidence.
+pub const MAX_UNSUCCESSFUL_TRIALS: u32 = 6;
+
 fn experiment_quality(
     quality: &OnlineDataQuality,
 ) -> crate::autotune::comparison::ExperimentDataQuality {
@@ -422,6 +426,19 @@ pub fn decide_autotune_transition(
                 "same action '{}' is still cooling down; minimum_time_between_same_action is {}s",
                 candidate.action_id().as_str(),
                 policy.minimum_time_between_same_action.as_secs()
+            ),
+        };
+    }
+
+    if state
+        .unsuccessful_trials
+        .get(candidate.candidate_name())
+        .is_some_and(|trials| *trials >= MAX_UNSUCCESSFUL_TRIALS)
+    {
+        return AutotuneDecision::Noop {
+            reason: format!(
+                "candidate '{}' was not kept in {MAX_UNSUCCESSFUL_TRIALS} measured trials and is not tried again this session",
+                candidate.candidate_name()
             ),
         };
     }
