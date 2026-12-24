@@ -80,8 +80,14 @@ fn set_voltage(device: &Path, voltage: &str) {
     );
 }
 
+/// The running kernel: the guard's gate reads it live, so a receipt that is to match must name it.
+fn kernel() -> String {
+    let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+    release.trim().to_owned()
+}
+
 fn identity(device: &Path) -> ConfigIdentity {
-    capture_identity(device, "6.18.57", BTreeMap::new()).unwrap()
+    capture_identity(device, &kernel(), BTreeMap::new()).unwrap()
 }
 
 /// The workload the fixture's receipt covers: runs of 90 s.
@@ -243,14 +249,14 @@ fn identity_reads_stable_settings_and_ignores_dynamic_readings() {
 fn an_unreadable_required_setting_is_an_error_not_a_zero() {
     let fx = fixture();
     std::fs::remove_file(fx.device.join("hwmon/hwmon5/power1_cap")).unwrap();
-    assert!(capture_identity(&fx.device, "6.18.57", BTreeMap::new()).is_err());
+    assert!(capture_identity(&fx.device, &kernel(), BTreeMap::new()).is_err());
     let fx = fixture();
     put(
         &fx.device.join("pp_od_clk_voltage"),
         "OD_SCLK_OFFSET:\n0Mhz\n",
     );
     assert_eq!(
-        capture_identity(&fx.device, "6.18.57", BTreeMap::new()),
+        capture_identity(&fx.device, &kernel(), BTreeMap::new()),
         Err(IdentityError::Malformed("OD_VDDGFX_OFFSET"))
     );
     assert!(capture_identity(&fx.device, "", BTreeMap::new()).is_err());
@@ -258,7 +264,7 @@ fn an_unreadable_required_setting_is_an_error_not_a_zero() {
     let fx = fixture();
     std::fs::remove_file(fx.device.join("gpu_od/fan_ctrl/fan_curve")).unwrap();
     assert_eq!(
-        capture_identity(&fx.device, "6.18.57", BTreeMap::new()),
+        capture_identity(&fx.device, &kernel(), BTreeMap::new()),
         Err(IdentityError::Missing("fan_curve"))
     );
 }
@@ -292,7 +298,7 @@ fn a_changed_offset_cap_profile_driver_or_kernel_is_drift() {
     );
     let mut software = BTreeMap::new();
     software.insert("graphics".to_owned(), "mesa-26.3.0".to_owned());
-    let new_driver = capture_identity(&fx.device, "6.18.57", software);
+    let new_driver = capture_identity(&fx.device, &kernel(), software);
     assert_eq!(
         config_only(Some(&bytes), &new_driver, &fx),
         Status::ConfigDrift
