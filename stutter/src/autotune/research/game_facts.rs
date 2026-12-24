@@ -113,6 +113,17 @@ fn nul_fields(bytes: &[u8]) -> Vec<&[u8]> {
         .collect()
 }
 
+/// Whether GameMode lists `pid` among the games it serves. The daemon is only asked when it is already running: the
+/// question itself could otherwise start it.
+fn registered_with_gamemode(
+    pid: u32,
+    daemon_running: bool,
+    games: impl FnOnce() -> crate::integrations::exact::Exact<Vec<u32>>,
+) -> bool {
+    daemon_running
+        && matches!(games(), crate::integrations::exact::Exact::Present(games) if games.contains(&pid))
+}
+
 impl GameFacts for ProcfsGameFacts {
     fn sight(&mut self) -> anyhow::Result<Sighting> {
         let expected_paths = self.wine_paths()?;
@@ -224,7 +235,17 @@ impl GameFacts for ProcfsGameFacts {
             bytes.len() as u64 <= MAPS_LIMIT,
             "the process memory map is larger than the capture limit"
         );
-        super::instrumentation_layers::mapped_layers(&bytes)
+        let mut layers = super::instrumentation_layers::mapped_layers(&bytes)?;
+        // A process can be registered with GameMode from outside, with no library of its own mapped.
+        let running = crate::integrations::probe(&self.proc_root, std::path::Path::new("/sys"))
+            .daemon(crate::integrations::KnownOwner::GameMode)
+            == crate::integrations::Daemon::Running;
+        if registered_with_gamemode(pid, running, || {
+            crate::integrations::exact::read_gamemode().1
+        }) {
+            layers.insert(super::instrumentation_layers::InstrumentationLayer::GameMode);
+        }
+        Ok(layers)
     }
 
     fn settings_sha256(&mut self) -> anyhow::Result<String> {
@@ -477,5 +498,26 @@ mod real_topology_tests {
         // The same process under another app id is an error, never absence.
         fs::write(proc.path().join("900/environ"), b"SteamAppId=1\0").unwrap();
         assert!(facts.sight().is_err());
+    }
+}
+
+#[cfg(test)]
+mod gamemode_registration_tests {
+    use super::registered_with_gamemode;
+    use crate::integrations::exact::Exact;
+
+    #[test]
+    fn a_registered_process_counts_and_an_idle_daemon_is_never_asked() {
+        assert!(registered_with_gamemode(7, true, || Exact::Present(vec![
+            3, 7
+        ])));
+        for games in [
+            Exact::Present(vec![3]),
+            Exact::Absent,
+            Exact::Unreachable("no bus".into()),
+        ] {
+            assert!(!registered_with_gamemode(7, true, || games.clone()));
+        }
+        assert!(!registered_with_gamemode(7, false, || panic!("asked")));
     }
 }
