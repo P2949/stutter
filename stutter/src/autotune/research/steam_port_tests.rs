@@ -579,6 +579,11 @@ mod transient {
             .downcast_ref::<crate::autotune::research::driver_failure::LaunchFailure>()
             .expect("a typed launch failure");
         assert_eq!(failure.code, "SafeWindowClosed");
+        // The class that stops the whole study rather than one attempt (driver_failure_tests).
+        assert_eq!(
+            failure.class,
+            crate::autotune::research::driver_failure::FailureClass::Environment
+        );
         assert_eq!(sends.load(Ordering::SeqCst), 0);
         assert!(!port.unsettled && port.dispatch.is_none());
     }
