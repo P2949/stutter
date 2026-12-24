@@ -12,11 +12,10 @@ use super::{
     driver::build_schedule,
     loaded_runtime::RuntimeBinding,
 };
-use crate::autotune::experiment_design::{ExperimentDesign, StoppingRule};
-
-const FAMILY_ALPHA: f64 = 0.05;
-const MIN_EFFECT_PERCENT: f64 = 2.0;
-const EQUIVALENCE_MARGIN_PERCENT: f64 = 1.0;
+use crate::autotune::{
+    experiment_design::{ExperimentDesign, StoppingRule},
+    research::procedure::{EQUIVALENCE_MARGIN_PERCENT, FAMILY_ALPHA, MIN_EFFECT_PERCENT},
+};
 
 /// Raw native result for one sealed attempt; its serialized SHA-256 is the journal evidence digest.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -22,14 +22,10 @@ use super::{
     },
     DriverStudyAttempts,
 };
-
-/// The stretch without load before it starts.
-const BASELINE_SECONDS: u64 = 60;
-/// The longest the load runs; the intent's own owned-pressure ceiling bounds it further.
-const LOADED_SECONDS: u64 = 240;
-/// How long before a load or a long route ends the campaign asks for kept actions to be released, so that the restore
-/// falls inside them.
-const SETTLE_LEAD_SECONDS: u64 = 45;
+use crate::autotune::research::procedure::{
+    PRESSURE_BASELINE_SECONDS as BASELINE_SECONDS, PRESSURE_LOADED_SECONDS as LOADED_SECONDS,
+    PRESSURE_SETTLE_LEAD_SECONDS as SETTLE_LEAD_SECONDS,
+};
 
 #[path = "driver_attempts_diagnosis.rs"]
 mod diagnosis;

@@ -8,6 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::autotune::research::procedure::{EFFECT_FLOOR_BP, EFFECT_OVER_CV, MAX_CV_BP};
+
 /// Fewer pilot runs per arm cannot estimate a spread.
 pub const MIN_PILOT_RUNS: usize = 3;
 
@@ -32,12 +34,6 @@ pub fn complete_rotations(mut runs: impl Iterator<Item = usize>) -> bool {
 pub fn pilot_attempts(arms: u32) -> u32 {
     arms.saturating_mul(u32::try_from(pilot_runs_per_arm(arms as usize)).unwrap_or(u32::MAX))
 }
-/// A confirmation must resolve at least this many times the pilot's coefficient of variation.
-const EFFECT_OVER_CV: u32 = 2;
-/// But never claim sensitivity finer than this (1.00 %), whatever the pilot says.
-const EFFECT_FLOOR_BP: u32 = 100;
-/// A pilot noisier than this (10.00 %) cannot support a confirmation at the planned size.
-const MAX_CV_BP: u32 = 1_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

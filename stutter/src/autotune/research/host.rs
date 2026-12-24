@@ -264,10 +264,8 @@ pub fn collect_campaign_facts(
     let (steamapps, proton_manifest) = configured_paths(&runtime.daemon_config.autotune)?;
     let source_sha256 =
         source_identity().map_err(|_| HostFactsError::new("BlockedSourceIdentity"))?;
-    let policy_sha256 = stutter_core::hash::sha256_hex(
-        &serde_json::to_vec(&runtime.daemon_policy)
-            .map_err(|_| HostFactsError::new("BlockedPolicyIdentity"))?,
-    );
+    let policy_sha256 = super::procedure::policy_identity(&runtime.daemon_policy)
+        .map_err(|_| HostFactsError::new("BlockedPolicyIdentity"))?;
     let boot_id = crate::telemetry::identity::read_boot_id()
         .map_err(|_| HostFactsError::new("BlockedHostIdentity"))?;
     if boot_id.is_empty() {

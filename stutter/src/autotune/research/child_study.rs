@@ -122,13 +122,13 @@ impl ChildStudy {
 }
 
 /// AB/BA confirmation needs at least four independent pairs, so eight attempts.
-const PILOT_RUNS_PER_ARM: u32 = 3;
-const CONFIRM_ATTEMPTS: u32 = 8;
-const HOLDOUT_ATTEMPTS: u32 = 8;
-const FEATURE_ATTEMPTS: u32 = 8;
-const ACTION_ATTEMPTS: u32 = 8;
+pub(super) const PILOT_RUNS_PER_ARM: u32 = 3;
+pub(super) const CONFIRM_ATTEMPTS: u32 = 8;
+pub(super) const HOLDOUT_ATTEMPTS: u32 = 8;
+pub(super) const FEATURE_ATTEMPTS: u32 = 8;
+pub(super) const ACTION_ATTEMPTS: u32 = 8;
 /// One block: the untreated attempt and the loaded one.
-const PRESSURE_ATTEMPTS: u32 = 2;
+pub(super) const PRESSURE_ATTEMPTS: u32 = 2;
 /// The least owned pressure an intent must authorize per study for a control to be planned.
 pub(crate) const MIN_PRESSURE_SECONDS: u32 = 60;
 

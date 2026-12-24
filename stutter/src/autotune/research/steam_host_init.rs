@@ -4,17 +4,15 @@
 //! it is simply allowed to end. A result or its absence is not evidence here, and the placeholder
 //! evidence carries no native completion.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::{AttemptEvidenceV1, GameState, Progress, SteamAttemptHost, SteamPort};
+pub(super) use crate::autotune::research::procedure::PREFIX_INIT_SETTLE as INIT_SETTLE;
 
 /// The game's settings file, relative to the arm's compat directory (created once the game reaches
 /// its menu; the screens' profile edits it).
 pub(super) const SETTINGS_RELATIVE: &str =
     "pfx/drive_c/users/steamuser/AppData/Local/CD Projekt Red/Cyberpunk 2077/UserSettings.json";
-/// The prefix must have held its registry and the settings file this long before the game is stopped,
-/// so the files are complete.
-pub(super) const INIT_SETTLE: Duration = Duration::from_secs(15);
 
 impl<P: SteamPort> SteamAttemptHost<P> {
     /// Whether the current arm's prefix has the registry and the settings file.
