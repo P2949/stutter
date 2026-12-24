@@ -33,7 +33,7 @@ fn completion(dir: &std::path::Path, uid: u32, fps: f64) -> CyberpunkBenchmarkCo
     std::fs::create_dir(&run).unwrap();
     std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o700)).unwrap();
     let summary = format!(
-        r#"{{"RootType":"worldBenchmarkSummary","Data":{{"averageFps":{fps},"frameNumber":20,"gameVersion":"2.5","presetName":"P","gpuName":"G","upscalingType":2,"rayTracingEnabled":true,"frameGenerationType":0}}}}"#
+        r#"{{"RootType":"worldBenchmarkSummary","Data":{{"averageFps":{fps},"frameNumber":20,"gameVersion":"2.5","presetName":"P","gpuName":"G","upscalingType":2,"rayTracingEnabled":true,"frameGenerationType":0,"renderWidth":1920,"renderHeight":1080,"DRSEnabled":false}}}}"#
     );
     let mut csv = String::from("Frame index, Frame time (ms)\n");
     for index in 0..20 {

@@ -74,7 +74,9 @@ impl NativeContext {
     }
 
     /// Every graphics field the comparison depends on was reported. A context with a hole proves
-    /// nothing: two reports that are both silent about ray tracing are not "the same".
+    /// nothing: two reports that are both silent about ray tracing are not "the same". The rendered size and dynamic
+    /// scaling count too: a result sealed before they were read still replays (`matches_replay`), but compares as
+    /// unproven.
     pub fn is_complete(&self) -> bool {
         self.game_version.is_some()
             && self.preset_name.is_some()
@@ -82,6 +84,9 @@ impl NativeContext {
             && self.upscaling_type.is_some()
             && self.ray_tracing_enabled.is_some()
             && self.frame_generation_type.is_some()
+            && self.render_width.is_some()
+            && self.render_height.is_some()
+            && self.dynamic_resolution.is_some()
     }
 }
 
@@ -436,7 +441,7 @@ mod tests {
 
     #[test]
     fn a_context_with_any_unreported_field_is_incomplete() {
-        let full = br#"{"Data":{"averageFps":71.0,"frameNumber":4,"gameVersion":"2.5","presetName":"P","gpuName":"G","upscalingType":2,"rayTracingEnabled":true,"frameGenerationType":0}}"#;
+        let full = br#"{"Data":{"averageFps":71.0,"frameNumber":4,"gameVersion":"2.5","presetName":"P","gpuName":"G","upscalingType":2,"rayTracingEnabled":true,"frameGenerationType":0,"renderWidth":1920,"renderHeight":1080,"DRSEnabled":false}}"#;
         let ms = 1000.0 / 71.0;
         assert!(verify_frames(full, &csv(4, ms)).unwrap().is_complete());
         for missing in [
@@ -446,6 +451,9 @@ mod tests {
             "upscalingType",
             "rayTracingEnabled",
             "frameGenerationType",
+            "renderWidth",
+            "renderHeight",
+            "DRSEnabled",
         ] {
             let mut value: serde_json::Value = serde_json::from_slice(full).unwrap();
             value["Data"].as_object_mut().unwrap().remove(missing);
@@ -649,46 +657,8 @@ mod scene_tests {
 }
 
 #[cfg(test)]
-mod replay_tests {
-    use super::*;
-
-    fn context(stats: Option<super::super::frame_stats::FrameStats>) -> NativeContext {
-        NativeContext {
-            game_version: Some("2.3".into()),
-            preset_name: Some("RT".into()),
-            gpu_name: Some("gpu".into()),
-            upscaling_type: Some(0),
-            ray_tracing_enabled: Some(false),
-            frame_generation_type: Some(0),
-            render_width: None,
-            render_height: None,
-            dynamic_resolution: None,
-            frame_count: 2000,
-            frame_stats: stats,
-        }
-    }
-
-    #[test]
-    fn a_context_sealed_before_tail_statistics_still_replays_and_a_sealed_one_must_match() {
-        let stats = super::super::frame_stats::FrameStats::of(&vec![10.0; 2000]);
-        assert!(stats.is_some());
-        let replayed = context(stats);
-        assert!(
-            context(None).matches_replay(&replayed),
-            "old results replay"
-        );
-        assert!(replayed.matches_replay(&replayed));
-        let mut forged = replayed.clone();
-        forged.frame_stats.as_mut().unwrap().p99_frame_ms = 1.0;
-        assert!(
-            !forged.matches_replay(&replayed),
-            "a recorded tail must match the files"
-        );
-        let mut other = context(None);
-        other.frame_count = 1999;
-        assert!(!other.matches_replay(&replayed), "other fields still bind");
-    }
-}
+#[path = "native_context_replay_tests.rs"]
+mod replay_tests;
 
 #[cfg(test)]
 #[path = "native_context_resolution_tests.rs"]
