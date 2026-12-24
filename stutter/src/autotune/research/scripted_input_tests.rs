@@ -170,6 +170,7 @@ fn the_route_driver_feeds_the_scripted_input_its_time_and_everything_is_released
     let wire = Wire::default();
     let clock = Arc::new(AtomicU64::new(1_000));
     let shared = clock.clone();
+    let millis = clock.clone();
     let route = [("travel", 600), ("combat", 600)]
         .into_iter()
         .map(|(phase, seconds)| RouteStep {
@@ -181,7 +182,8 @@ fn the_route_driver_feeds_the_scripted_input_its_time_and_everything_is_released
         ScriptedInput::new(wire.clone(), script()),
         route,
         Box::new(move || shared.load(Ordering::SeqCst)),
-    );
+    )
+    .with_millis(Box::new(move || millis.load(Ordering::SeqCst) * 1_000));
     let unit = LongWorkUnit {
         id: "u".into(),
         duration_seconds: 1200,

@@ -371,11 +371,13 @@ impl RouteInput for StuckKey {
 fn a_session_whose_inputs_cannot_be_shown_released_never_completes_clean() {
     let clock = Arc::new(AtomicU64::new(0));
     let shared = clock.clone();
+    let millis = clock.clone();
     let mut driver = RouteDriver::new(
         StuckKey,
         route(),
         Box::new(move || shared.load(Ordering::SeqCst)),
-    );
+    )
+    .with_millis(Box::new(move || millis.load(Ordering::SeqCst) * 1_000));
     driver.start(&unit()).unwrap();
     driver.observe_process(Some(process()));
     driver.poll();
@@ -505,14 +507,15 @@ fn the_helper_that_plays_a_session_is_part_of_the_definition_a_unit_must_carry()
 }
 
 /// Plays the whole route with the millisecond clock advancing `step_ms` on every read, the second
-/// clock following it. Returns the record and what the input was told.
-fn play_in_steps(step_ms: u64) -> (LongSessionRecord, Vec<String>) {
+/// clock following it, having started `offset_ms` into its second. Returns the record and what the input
+/// was told.
+fn play_from(step_ms: u64, offset_ms: u64) -> (LongSessionRecord, Vec<String>) {
     let (mut driver, sent, clock) = driver(true);
     driver.start(&unit()).unwrap();
     driver.observe_process(Some(process()));
     let mut ms = 0_u64;
     loop {
-        clock.store(10_000 + ms / 1_000, Ordering::SeqCst);
+        clock.store(10_000 + (offset_ms + ms) / 1_000, Ordering::SeqCst);
         driver.observe_attempt_elapsed_ms(Some(7_000 + ms));
         match driver.poll() {
             LongProgress::Running => {}
@@ -528,6 +531,10 @@ fn play_in_steps(step_ms: u64) -> (LongSessionRecord, Vec<String>) {
             "the route never completed at {step_ms} ms steps"
         );
     }
+}
+
+fn play_in_steps(step_ms: u64) -> (LongSessionRecord, Vec<String>) {
+    play_from(step_ms, 0)
 }
 
 #[test]
@@ -571,5 +578,30 @@ fn a_route_stopped_short_of_its_full_duration_never_completes() {
         clock.store(10_000 + ms / 1_000, Ordering::SeqCst);
         driver.observe_attempt_elapsed_ms(Some(7_000 + ms));
         assert_eq!(driver.poll(), LongProgress::Running, "at {ms} ms");
+    }
+}
+
+/// The route's clock counts whole seconds and the scene check counts milliseconds. A route that starts
+/// late in a second must not be closed up to a second short of the length the check demands.
+#[test]
+fn a_route_started_late_in_a_second_is_not_closed_short() {
+    for (step_ms, offset_ms) in [(500, 900), (100, 999), (1_500, 700)] {
+        let (record, events) = play_from(step_ms, offset_ms);
+        let measured = record.measurement_ended_ms - record.measurement_started_ms;
+        assert!(
+            measured >= 1_200_000,
+            "{step_ms} ms steps from +{offset_ms} ms measured only {measured} ms"
+        );
+        assert_eq!(record.ended_unix - record.started_unix, 1_200);
+        let mut last = 0_u64;
+        for event in &events {
+            if event.starts_with("begin:") {
+                last = 0;
+            } else if let Some(ms) = event.strip_prefix("tick:") {
+                let ms: u64 = ms.parse().unwrap();
+                assert!(ms >= last, "{step_ms} ms steps: {ms} after {last}");
+                last = ms;
+            }
+        }
     }
 }

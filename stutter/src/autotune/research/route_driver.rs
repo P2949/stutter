@@ -355,6 +355,7 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
 
     fn poll(&mut self) -> LongProgress {
         let now = (self.clock)();
+        let total_ms = self.total_seconds() * 1_000;
         let observed = self.observed;
         let Some(state) = self.state.as_mut() else {
             return LongProgress::Failed("LongSessionNotStarted");
@@ -395,15 +396,28 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
         loop {
             let step = &self.route[state.cursor];
             let end = state.phase_started + u64::from(step.seconds);
-            if now < end {
+            // The whole-second clock may have started late in its second, and the scene check counts
+            // milliseconds: the last phase stays open until the route has also run its length in them.
+            let measured_from = state
+                .phases
+                .first()
+                .map_or(state.phase_begun_ms, |phase| phase.observed_ms[0]);
+            let elapsed_ms = self
+                .attempt_elapsed_ms
+                .unwrap_or_else(|| (self.millis)().saturating_sub(state.origin_ms));
+            let short = state.cursor + 1 == self.route.len()
+                && elapsed_ms.saturating_sub(measured_from) < total_ms;
+            if now < end || short {
                 // Held within the current whole second: never behind the session clock, and never past
                 // it, so the closing tick below cannot step back.
                 let whole_ms = (now - state.phase_started) * 1000;
+                // Past the phase's end only the closing tick's own time may be sent.
+                let latest_ms = whole_ms + if now < end { 999 } else { 0 };
                 let started = state.started.unwrap_or(state.phase_started);
                 let since_phase_ms = (self.millis)()
                     .saturating_sub(state.origin_ms)
                     .saturating_sub((state.phase_started - started) * 1000)
-                    .clamp(whole_ms, whole_ms + 999);
+                    .clamp(whole_ms, latest_ms);
                 if let Err(code) = self.input.tick(since_phase_ms) {
                     return self.fail(code);
                 }
