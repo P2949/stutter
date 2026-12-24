@@ -99,15 +99,29 @@ impl VerifiedSessionEnvironment {
     /// Unlike `inspect` it needs no running, logged-in Steam client: the runtime directory is the invoking user's own, verified
     /// directly, and the manager behind it is still authenticated by its own process identity afterwards. It is never used to launch.
     pub fn inspect_present(intent: &ResearchIntentV1) -> anyhow::Result<Self> {
-        use std::os::unix::fs::MetadataExt as _;
         let uid = crate::syscall::geteuid();
+        let boot_id = crate::telemetry::identity::read_boot_id()?;
+        let session_id = super::host::active_wayland_session(uid)?;
+        Self::present_in(
+            intent,
+            (uid, &boot_id, &session_id),
+            PathBuf::from(format!("/run/user/{uid}")),
+        )
+    }
+
+    /// `inspect_present` over what was observed of the host. Of the intent it reads only whose it is and which boot
+    /// and session: the frozen Steam client and tools have no say.
+    fn present_in(
+        intent: &ResearchIntentV1,
+        (uid, boot_id, session_id): (u32, &str, &str),
+        runtime: PathBuf,
+    ) -> anyhow::Result<Self> {
+        use std::os::unix::fs::MetadataExt as _;
         anyhow::ensure!(uid != 0 && uid == intent.uid, "wrong session owner");
         anyhow::ensure!(
-            crate::telemetry::identity::read_boot_id()? == intent.boot_id
-                && super::host::active_wayland_session(uid)? == intent.session_id,
+            boot_id == intent.boot_id && session_id == intent.session_id,
             "graphical session changed"
         );
-        let runtime = PathBuf::from(format!("/run/user/{uid}"));
         let dir = std::fs::File::from(crate::syscall::open_dir_no_symlinks(&runtime)?);
         let meta = dir.metadata()?;
         anyhow::ensure!(
@@ -487,5 +501,34 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// Steam restarting, updating or being signed out, or a tool no longer matching, must not leave a started
+    /// attempt unobservable.
+    #[test]
+    fn a_present_session_is_observed_whatever_steam_and_the_tools_have_become() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut intent = super::super::tests::intent();
+        let uid = crate::syscall::geteuid();
+        intent.uid = uid;
+        intent.steam_client.process = None;
+        intent.tools.clear();
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = std::fs::canonicalize(dir.path()).unwrap();
+        let mode = |mode| {
+            std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        mode(0o700);
+        let observe = |boot: &str, session: &str| {
+            VerifiedSessionEnvironment::present_in(&intent, (uid, boot, session), runtime.clone())
+        };
+        let (boot, session) = (intent.boot_id.clone(), intent.session_id.clone());
+        assert!(observe(&boot, &session).is_ok());
+        // Launch authentication would refuse this intent outright; it is another boot or session that stops this.
+        assert!(intent.validate().is_err());
+        assert!(observe("another-boot", &session).is_err());
+        assert!(observe(&boot, "another-session").is_err());
+        mode(0o755);
+        assert!(observe(&boot, &session).is_err());
     }
 }
