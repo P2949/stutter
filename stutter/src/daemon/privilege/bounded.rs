@@ -115,6 +115,11 @@ fn service_backend_mode(backend: Option<&str>) -> anyhow::Result<crate::daemon_p
 
 /// The service never accepts a caller-selected mutation ceiling. Its operation envelope is
 /// derived from the product registry; live workload/health gates remain in the controller.
+///
+/// Controller claims are not witnesses of the worker's own. The worker checks identity (root and target start ticks),
+/// the registered operation, objective and scope, the configured cgroup destination and the plan's age. It does not
+/// observe the workload, so the plan's evidence lines, readiness and the health verdicts behind a request are the
+/// controller's word alone.
 pub(super) fn validate_request(request: &PrivilegedWorkerRequest) -> anyhow::Result<()> {
     let plan = match request {
         PrivilegedWorkerRequest::ApplyPrepared { plan, .. }

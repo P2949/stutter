@@ -108,6 +108,53 @@ mod tests {
         );
     }
 
+    /// X-01: a validation override waives product maturity only. The host capability and the daemon policy still decide.
+    #[test]
+    fn a_validation_override_still_needs_the_host_capability_and_the_policy() {
+        // uclamp is a capability-gated operation; affinity needs none.
+        let candidate = uclamp_candidate("game-main");
+        let state = ControllerRuntimeState {
+            validation_override: Some(crate::autotune::autonomous_support::ValidationOverride {
+                operation: candidate.operation_kind(),
+                objective: candidate.objective(),
+                campaign_id: "test-campaign".to_owned(),
+            }),
+            ..ControllerRuntimeState::default()
+        };
+        let evaluate = |mode, capable: bool| {
+            let mut observation = observation_for_situation(
+                SituationKind::GameCpuSchedulerPressure,
+                FocusGroupKind::Game,
+            );
+            crate::autotune::objective::runnable_signal::complete_runnable_population_for_tests(
+                &mut observation.objective_signals,
+            );
+            if capable {
+                enable_capability_for_candidate(&mut observation, &candidate);
+            }
+            evaluate_candidate_with_runner(
+                &policy(mode),
+                &observation,
+                &observation.capabilities,
+                &state,
+                candidate.clone(),
+                1.0,
+                &mut CountingDryRunner::default(),
+            )
+        };
+        let lacks = |evaluation: &crate::autotune::planner::CandidateEvaluation| {
+            evaluation
+                .deny_reasons
+                .contains(&CandidateDenyReason::CapabilityMissing)
+        };
+        assert!(lacks(&evaluate(DaemonMode::ApplyLowRisk, false)));
+        assert!(!lacks(&evaluate(DaemonMode::ApplyLowRisk, true)));
+        assert!(
+            !evaluate(DaemonMode::Observe, true).eligible,
+            "observe policy"
+        );
+    }
+
     #[test]
     fn an_experiment_waits_for_a_baseline_the_objective_can_decide_on() {
         let candidate = cpu_affinity_candidate_for(
