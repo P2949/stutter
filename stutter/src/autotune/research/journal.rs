@@ -422,11 +422,11 @@ impl ResearchJournal {
             record_sha256: stutter_core::hash::sha256_hex(&serde_json::to_vec(record)?),
             record: record.clone(),
         };
-        self.create_synced(tmp, &serde_json::to_vec(&seal)?)?;
-        // Atomic no-replace rename ensures an existing result is never overwritten.
-        crate::syscall::rename_noreplace_at(self.dir.as_fd(), tmp, name)
+        let bytes = serde_json::to_vec(&seal)?;
+        anyhow::ensure!(bytes.len() <= MAX_RECORD as usize, "record too large");
+        // The shared publication never overwrites an existing result.
+        super::atomic_recovery::publish_new(&self.dir, tmp, name, &bytes)
             .map_err(|error| anyhow::anyhow!("cannot publish attempt seal: {error}"))?;
-        self.dir.sync_all()?;
         Ok(())
     }
 

@@ -4,7 +4,7 @@
 use std::{
     collections::BTreeMap,
     fs::File,
-    io::{Read, Write},
+    io::Read,
     os::{
         fd::{AsFd, AsRawFd},
         unix::fs::MetadataExt,
@@ -13,6 +13,7 @@ use std::{
 
 use super::{
     AttemptSlot, ResearchIntentV1, ResearchJournal,
+    atomic_recovery::{PublishOps, SystemPublishOps},
     driver::build_schedule,
     report::{AttemptEvidenceV1, ResearchReportV1, build_report},
 };
@@ -96,41 +97,6 @@ pub(crate) fn replace_private(dir: &File, name: &str, bytes: &[u8]) -> anyhow::R
     publish(dir, name, bytes, MAX_FILE, true)
 }
 
-trait PublishOps {
-    fn create(&self, dir: &File, tmp: &str) -> std::io::Result<File>;
-    fn write_and_sync(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()>;
-    fn rename(&self, dir: &File, tmp: &str, name: &str, replace: bool) -> std::io::Result<()>;
-    fn sync_dir(&self, dir: &File) -> std::io::Result<()>;
-}
-
-struct SystemPublishOps;
-
-impl PublishOps for SystemPublishOps {
-    fn create(&self, dir: &File, tmp: &str) -> std::io::Result<File> {
-        crate::syscall::create_new_at(dir.as_fd(), tmp)
-    }
-
-    fn write_and_sync(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        file.write_all(bytes)?;
-        file.sync_all()
-    }
-
-    fn rename(&self, dir: &File, tmp: &str, name: &str, replace: bool) -> std::io::Result<()> {
-        if replace {
-            std::fs::rename(
-                format!("/proc/self/fd/{}/{tmp}", dir.as_raw_fd()),
-                format!("/proc/self/fd/{}/{name}", dir.as_raw_fd()),
-            )
-        } else {
-            crate::syscall::rename_noreplace_at(dir.as_fd(), tmp, name)
-        }
-    }
-
-    fn sync_dir(&self, dir: &File) -> std::io::Result<()> {
-        dir.sync_all()
-    }
-}
-
 fn publish(dir: &File, name: &str, bytes: &[u8], max: u64, replace: bool) -> anyhow::Result<()> {
     publish_with(dir, name, bytes, max, replace, &SystemPublishOps)
 }
@@ -155,12 +121,7 @@ fn publish_with(
     } else {
         super::atomic_recovery::remove_uncommitted_temp(dir, &tmp, name, uid, max)?;
     }
-    let mut file = ops.create(dir, &tmp)?;
-    ops.write_and_sync(&mut file, bytes)?;
-    drop(file);
-    ops.rename(dir, &tmp, name, replace)
-        .map_err(anyhow::Error::from)?;
-    ops.sync_dir(dir)?;
+    super::atomic_recovery::publish_steps(dir, &tmp, name, bytes, replace, ops)?;
     Ok(())
 }
 
@@ -345,7 +306,7 @@ pub fn ensure_evidence_budget(
 
 #[cfg(test)]
 mod budget_tests {
-    use std::os::unix::fs::PermissionsExt;
+    use std::{io::Write as _, os::unix::fs::PermissionsExt};
 
     use super::*;
 

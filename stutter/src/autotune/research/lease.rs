@@ -5,7 +5,7 @@
 use std::{
     collections::BTreeSet,
     fs::File,
-    io::{Read, Write},
+    io::Read,
     os::{
         fd::{AsFd, AsRawFd, OwnedFd},
         unix::fs::MetadataExt,
@@ -245,11 +245,7 @@ fn read_file(dir: &File, uid: u32, name: &str) -> anyhow::Result<Vec<u8>> {
 fn write_new(dir: &File, name: &str, bytes: &[u8]) -> anyhow::Result<()> {
     anyhow::ensure!(bytes.len() as u64 <= MAX_FILE, "campaign record too large");
     let tmp = format!("{name}.tmp");
-    let mut file = crate::syscall::create_new_at(dir.as_fd(), &tmp)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    crate::syscall::rename_noreplace_at(dir.as_fd(), &tmp, name)?;
-    dir.sync_all()?;
+    super::atomic_recovery::publish_new(dir, &tmp, name, bytes)?;
     Ok(())
 }
 

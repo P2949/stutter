@@ -5,7 +5,11 @@
 
 use std::{
     fs::File,
-    os::{fd::AsFd, unix::fs::MetadataExt},
+    io::Write,
+    os::{
+        fd::{AsFd, AsRawFd},
+        unix::fs::MetadataExt,
+    },
 };
 
 pub(crate) fn remove_uncommitted_temp(
@@ -66,4 +70,61 @@ fn remove_open_temp(
     crate::syscall::remove_file_at(dir.as_fd(), temporary)?;
     dir.sync_all()?;
     Ok(true)
+}
+
+/// The steps of one publication, so that each can be failed in a test.
+pub(crate) trait PublishOps {
+    fn create(&self, dir: &File, tmp: &str) -> std::io::Result<File>;
+    fn write_and_sync(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()>;
+    fn rename(&self, dir: &File, tmp: &str, name: &str, replace: bool) -> std::io::Result<()>;
+    fn sync_dir(&self, dir: &File) -> std::io::Result<()>;
+}
+
+pub(crate) struct SystemPublishOps;
+
+impl PublishOps for SystemPublishOps {
+    fn create(&self, dir: &File, tmp: &str) -> std::io::Result<File> {
+        crate::syscall::create_new_at(dir.as_fd(), tmp)
+    }
+
+    fn write_and_sync(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()
+    }
+
+    fn rename(&self, dir: &File, tmp: &str, name: &str, replace: bool) -> std::io::Result<()> {
+        if replace {
+            std::fs::rename(
+                format!("/proc/self/fd/{}/{tmp}", dir.as_raw_fd()),
+                format!("/proc/self/fd/{}/{name}", dir.as_raw_fd()),
+            )
+        } else {
+            crate::syscall::rename_noreplace_at(dir.as_fd(), tmp, name)
+        }
+    }
+
+    fn sync_dir(&self, dir: &File) -> std::io::Result<()> {
+        dir.sync_all()
+    }
+}
+/// The one publication sequence: the whole record is written and made durable under `tmp`, then given its name, and
+/// the name is made durable. A crash leaves either no record or the whole one, and at most the temporary.
+pub(crate) fn publish_steps(
+    dir: &File,
+    tmp: &str,
+    name: &str,
+    bytes: &[u8],
+    replace: bool,
+    ops: &impl PublishOps,
+) -> std::io::Result<()> {
+    let mut file = ops.create(dir, tmp)?;
+    ops.write_and_sync(&mut file, bytes)?;
+    drop(file);
+    ops.rename(dir, tmp, name, replace)?;
+    ops.sync_dir(dir)
+}
+
+/// Publish a record that must not exist yet; an existing one is never overwritten.
+pub(crate) fn publish_new(dir: &File, tmp: &str, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    publish_steps(dir, tmp, name, bytes, false, &SystemPublishOps)
 }

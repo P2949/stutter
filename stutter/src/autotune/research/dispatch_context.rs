@@ -406,11 +406,7 @@ pub fn record_dispatcher_start_with_env_digest(
     };
     let name = format!("dispatcher-{}.json", ticket.verb.as_steam_argument());
     let tmp = format!("{name}.tmp");
-    let mut file = crate::syscall::create_new_at(dir.as_fd(), &tmp)?;
-    file.write_all(&serde_json::to_vec(&record)?)?;
-    file.sync_all()?;
-    crate::syscall::rename_noreplace_at(dir.as_fd(), &tmp, &name)?;
-    dir.sync_all()?;
+    super::atomic_recovery::publish_new(dir, &tmp, &name, &serde_json::to_vec(&record)?)?;
     Ok(record)
 }
 
