@@ -359,6 +359,32 @@ mod tool_identity_tests {
         let valid = inspect_tool_directory(spec(&tool)).unwrap();
         assert!(valid.tool.is_some());
 
+        // The frozen identity follows what would run: the script, the version and the app manifest.
+        let identity = |spec: ToolSpec<'_>| {
+            inspect_tool_directory(spec)
+                .unwrap()
+                .tool
+                .unwrap()
+                .identity_sha256
+        };
+        let frozen = identity(spec(&tool));
+        assert_eq!(identity(spec(&tool)), frozen);
+        let updated = ToolSpec {
+            app_manifest_sha256: Some("a"),
+            ..spec(&tool)
+        };
+        assert_ne!(identity(updated), frozen);
+        for (file, bytes) in [
+            ("proton", "#!/bin/sh\nexit 1\n"),
+            ("version", "124 GE-Proton-11-12\n"),
+        ] {
+            let original = std::fs::read(tool.join(file)).unwrap();
+            std::fs::write(tool.join(file), bytes).unwrap();
+            assert_ne!(identity(spec(&tool)), frozen, "{file}");
+            std::fs::write(tool.join(file), original).unwrap();
+        }
+        assert_eq!(identity(spec(&tool)), frozen);
+
         std::fs::write(tool.join("user_settings.py"), "import os\n").unwrap();
         assert!(inspect_tool_directory(spec(&tool)).is_err());
     }
