@@ -72,6 +72,7 @@ fn only_a_known_unprivileged_treatment_is_parsed_and_arms_differ_only_by_it() {
         &manifest,
         Arm::Baseline,
         &candidate,
+        Path::new("/w"),
     );
     let treat = execution_argv(
         Path::new("/s"),
@@ -79,15 +80,14 @@ fn only_a_known_unprivileged_treatment_is_parsed_and_arms_differ_only_by_it() {
         &manifest,
         Arm::Treatment,
         &candidate,
+        Path::new("/w"),
     );
-    assert!(base.ends_with(&["--".to_owned(), "game".into(), "--x".into()]));
-    assert!(treat.ends_with(&[
-        "taskset".to_owned(),
-        "-c".into(),
-        "0".into(),
-        "game".into(),
-        "--x".into()
-    ]));
+    // Both arms start through the same witness; only the treatment has a prefix in front of it.
+    for argv in [&base, &treat] {
+        assert!(argv.ends_with(&["/w".to_owned(), "game".into(), "--x".into()]));
+    }
+    assert!(treat.windows(4).any(|w| w == ["taskset", "-c", "0", "sh"]));
+    assert!(!base.contains(&"taskset".to_owned()));
     assert!(base.contains(&"--mangohud".to_owned()) && treat.contains(&"--mangohud".to_owned()));
 }
 
@@ -129,7 +129,7 @@ fn tiny_manifest(hash: String, candidate: &str, command: Vec<String>) -> Manifes
             metric: metric("frame_mean_ms"),
             max_regression_percent: 5.0,
         }],
-        abort_rules: vec!["amdgpu reset".into()],
+        abort_rules: vec![ABORT_ON_GPU_FAULT.into()],
     }
 }
 
@@ -298,6 +298,7 @@ fn a_gamemode_comparison_is_the_whole_profile_on_against_off_and_nothing_else_di
         &manifest,
         Arm::Baseline,
         &Candidate::GameMode,
+        Path::new("/w"),
     );
     let treat = execution_argv(
         Path::new("/s"),
@@ -305,19 +306,17 @@ fn a_gamemode_comparison_is_the_whole_profile_on_against_off_and_nothing_else_di
         &manifest,
         Arm::Treatment,
         &Candidate::GameMode,
+        Path::new("/w"),
     );
     assert!(
         !base.contains(&"gamemoderun".to_owned()),
         "the baseline has no GameMode at all"
     );
-    assert!(treat.ends_with(&[
-        "--".to_owned(),
-        "gamemoderun".into(),
-        "game".into(),
-        "--x".into()
-    ]));
+    assert!(treat.windows(3).any(|w| w == ["--", "gamemoderun", "sh"]));
     // Everything before the treatment prefix is identical in both arms.
-    assert_eq!(base[..base.len() - 2], treat[..treat.len() - 3]);
+    let tail = base.len() - 6;
+    assert_eq!(base[..tail], treat[..tail]);
+    assert_eq!(base[tail..], treat[tail + 1..]);
 }
 
 /// A run that crashed or was killed is not a measurement even when it left frames behind; a clean pair still counts
@@ -339,6 +338,7 @@ fn a_crashed_or_killed_run_with_frames_is_damaged_not_a_measurement() {
         .into(),
         gpu_faults: Vec::new(),
         gpu_health_observed: true,
+        allowed_cpus: None,
     };
     let clean = |pair: u32| {
         [
@@ -496,5 +496,98 @@ fn the_frozen_cooldown_separates_every_pair_of_slots() {
     .unwrap();
     // Eight slots (four pairs) have seven gaps, each the frozen length.
     assert_eq!(*waits.borrow(), vec![std::time::Duration::from_secs(7); 7]);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// XT-13: a pinned treatment counts only when the workload really started on the CPUs asked for. A wrapper that drops
+/// the pin, and a sealed slot that never recorded a mask, leave the pair damaged.
+#[test]
+fn a_treatment_that_did_not_get_its_cpus_is_not_a_measurement_of_it() {
+    use super::run::{Execution, assemble};
+    let dir = scratch("wrong-affinity");
+    let stutter = dir.join("drops-the-pin");
+    fs::write(
+        &stutter,
+        "#!/bin/sh\nroot=$3\nshift 5\nif [ \"$1\" = taskset ]; then shift 3; fi\nd=\"$root/$(date +%s%N)\"\nmkdir -p \"$d\"\nchmod 700 \"$d\"\nSTUTTER_CAPTURE_DIR=\"$d\" exec \"$@\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&stutter, fs::Permissions::from_mode(0o755)).unwrap();
+    let hash = sha256_hex(&fs::read(&stutter).unwrap());
+    let manifest = tiny_manifest(
+        hash,
+        "taskset:0",
+        vec!["sh".into(), "-c".into(), WORKLOAD.into()],
+    );
+    let manifest_path = manifest_file(&dir, &manifest);
+    let out = dir.join("out");
+    let report = run(&manifest_path, &out, &stutter, false).unwrap();
+    // On a host with one CPU the mask is "0" either way and there is nothing to tell apart.
+    let inherited = fs::read_to_string(out.join("slot-000.affinity")).unwrap();
+    if inherited.split_whitespace().nth(1) != Some("0") {
+        assert!(!report.verdict.engineering_pass, "{:?}", report.verdict);
+        assert_ne!(report.verdict.outcome, Outcome::PerformancePass);
+    }
+
+    let mut runs: Vec<Execution> = (0..8)
+        .map(|slot| {
+            let text = fs::read_to_string(out.join(format!("slot-{slot:03}.json"))).unwrap();
+            serde_json::from_str(&text).unwrap()
+        })
+        .collect();
+    for run in &mut runs {
+        run.allowed_cpus = Some("0".into());
+    }
+    assert!(assemble(&manifest, &runs, false).engineering_pass);
+    for wrong in [None, Some("0-1".to_owned()), Some("1".to_owned())] {
+        let mut runs = runs.clone();
+        for run in runs.iter_mut().filter(|run| run.arm == "treatment") {
+            run.allowed_cpus.clone_from(&wrong);
+        }
+        assert!(
+            !assemble(&manifest, &runs, false).engineering_pass,
+            "{wrong:?}"
+        );
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// XT-13: only rules the engine acts on can be declared, and declaring that an unreadable kernel log blocks the cohort
+/// makes it do so without any flag.
+#[test]
+fn a_declared_abort_rule_is_one_the_engine_enforces() {
+    use super::run::run_with_gpu_log;
+    let mut manifest = tiny_manifest("a".repeat(64), "gamemode", vec!["game".into()]);
+    for rules in [
+        vec![],
+        vec![ABORT_ON_UNREADABLE_LOG.to_owned()],
+        vec![
+            ABORT_ON_GPU_FAULT.to_owned(),
+            "stop if the fans are loud".to_owned(),
+        ],
+    ] {
+        manifest.abort_rules = rules;
+        assert!(manifest.validate().is_err(), "{:?}", manifest.abort_rules);
+    }
+    let dir = scratch("declared-rule");
+    let stutter = fake_stutter(&dir);
+    let mut manifest = tiny_manifest(
+        sha256_hex(&fs::read(&stutter).unwrap()),
+        "taskset:0",
+        vec!["sh".into(), "-c".into(), WORKLOAD.into()],
+    );
+    manifest.abort_rules.push(ABORT_ON_UNREADABLE_LOG.into());
+    let manifest_path = manifest_file(&dir, &manifest);
+    let out = dir.join("out");
+    let result = run_with_gpu_log(
+        &manifest_path,
+        &out,
+        &stutter,
+        false,
+        &|| Ok(()),
+        &|_| None,
+        &|_| {},
+    );
+    assert!(result.is_err());
+    assert!(!out.join("slot-000.json").exists());
     fs::remove_dir_all(&dir).unwrap();
 }

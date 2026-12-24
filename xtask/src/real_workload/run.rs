@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     frames::{FrameMetrics, metric_value, metrics},
     health::gpu_faults_since,
-    manifest::{Arm, Manifest},
+    manifest::{ABORT_ON_UNREADABLE_LOG, Arm, Manifest},
     outcome::{PairResult, RunFacts, Verdict, classify},
 };
 use crate::{
@@ -56,6 +56,10 @@ pub struct Execution {
     pub metrics: std::collections::BTreeMap<String, f64>,
     pub gpu_faults: Vec<String>,
     pub gpu_health_observed: bool,
+    /// `Cpus_allowed_list` as the workload started. A pinned treatment that does not show the CPUs asked for is not
+    /// a measurement of that treatment.
+    #[serde(default)]
+    pub allowed_cpus: Option<String>,
 }
 
 fn arm_name(arm: Arm) -> &'static str {
@@ -65,11 +69,40 @@ fn arm_name(arm: Arm) -> &'static str {
     }
 }
 
+fn cpu_set(list: &str) -> Option<std::collections::BTreeSet<u32>> {
+    let mut cpus = std::collections::BTreeSet::new();
+    for part in list.split(',') {
+        let (low, high) = part.split_once('-').unwrap_or((part, part));
+        let (low, high): (u32, u32) = (low.parse().ok()?, high.parse().ok()?);
+        if low > high || high >= 4096 {
+            return None;
+        }
+        cpus.extend(low..=high);
+    }
+    Some(cpus)
+}
+
+/// Whether a treatment execution shows the treatment it claims. GameMode leaves no mask to read back.
+fn treatment_applied(candidate: Option<&Candidate>, treatment: &Execution) -> bool {
+    match candidate {
+        Some(Candidate::Taskset(list)) => treatment
+            .allowed_cpus
+            .as_deref()
+            .and_then(cpu_set)
+            .is_some_and(|got| cpu_set(list) == Some(got)),
+        Some(Candidate::GameMode) => true,
+        None => false,
+    }
+}
+
 fn now_unix() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())
 }
+
+/// Run in front of the workload, in both arms: records the CPUs the kernel actually allows the process it becomes.
+const AFFINITY_WITNESS: &str = r#"grep ^Cpus_allowed_list: /proc/$$/status > "$0"; exec "$@""#;
 
 /// The argv of one execution: the wrapper, then the optional treatment prefix, then the workload.
 pub fn execution_argv(
@@ -78,6 +111,7 @@ pub fn execution_argv(
     manifest: &Manifest,
     arm: Arm,
     candidate: &Candidate,
+    witness: &Path,
 ) -> Vec<String> {
     let mut argv = vec![
         stutter_bin.display().to_string(),
@@ -95,6 +129,12 @@ pub fn execution_argv(
             Candidate::GameMode => argv.push("gamemoderun".into()),
         }
     }
+    argv.extend([
+        "sh".into(),
+        "-c".into(),
+        AFFINITY_WITNESS.into(),
+        witness.display().to_string(),
+    ]);
     argv.extend(manifest.command.iter().cloned());
     argv
 }
@@ -127,7 +167,19 @@ fn execute_one(
     std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), 0o700)
         .recursive(true)
         .create(&capture_root)?;
-    let argv = execution_argv(stutter_bin, &capture_root, manifest, arm, candidate);
+    let witness = std::path::absolute(out.join(format!("slot-{slot:03}.affinity")))?;
+    match fs::remove_file(&witness) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
+    let argv = execution_argv(
+        stutter_bin,
+        &capture_root,
+        manifest,
+        arm,
+        candidate,
+        &witness,
+    );
     let mut command = Command::new(&argv[0]);
     command.args(&argv[1..]).current_dir(out);
     let measured = Duration::from_secs(manifest.warmup_seconds + manifest.measure_seconds);
@@ -179,6 +231,9 @@ fn execute_one(
             metrics: values,
             gpu_health_observed: faults.is_some(),
             gpu_faults: faults.unwrap_or_default(),
+            allowed_cpus: fs::read_to_string(&witness)
+                .ok()
+                .and_then(|text| text.split_whitespace().nth(1).map(str::to_owned)),
         },
         parsed,
     ))
@@ -242,6 +297,7 @@ pub fn run_with_gpu_log(
     let manifest: Manifest = serde_json::from_slice(&fs::read(manifest_path)?)
         .with_context(|| format!("{} is not a manifest", manifest_path.display()))?;
     manifest.validate()?;
+    let require_gpu_health = require_gpu_health || blocks_unreadable_log(&manifest);
     let digest = manifest.frozen_digest()?;
     let binary_hash = sha256_hex(&fs::read(stutter_bin).context("read the stutter binary")?);
     ensure!(
@@ -352,6 +408,13 @@ fn publish(path: &Path, text: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn blocks_unreadable_log(manifest: &Manifest) -> bool {
+    manifest
+        .abort_rules
+        .iter()
+        .any(|rule| rule == ABORT_ON_UNREADABLE_LOG)
+}
+
 /// Pairs the executions and classifies them by the frozen manifest.
 pub fn assemble(
     manifest: &Manifest,
@@ -363,6 +426,7 @@ pub fn assemble(
         .flat_map(|e| e.gpu_faults.first())
         .next()
         .cloned();
+    let require_gpu_health = require_gpu_health || blocks_unreadable_log(manifest);
     let unobserved = require_gpu_health && executions.iter().any(|e| !e.gpu_health_observed);
     let names: Vec<&str> = manifest
         .guardrails
@@ -371,6 +435,7 @@ pub fn assemble(
         .collect();
     let mut pairs = Vec::new();
     let mut damaged = false;
+    let candidate = parse_candidate(&manifest.candidate);
     for pair in 0..manifest.max_pairs {
         let of = |arm: &str| executions.iter().find(|e| e.pair == pair && e.arm == arm);
         let (Some(base), Some(treat)) = (of("baseline"), of("treatment")) else {
@@ -395,7 +460,11 @@ pub fn assemble(
         let completed = |e: &Execution| matches!(e.exit.as_str(), "exited:0" | "ended_by_deadline");
         match row {
             Some(row)
-                if completed(base) && completed(treat) && base.frames > 0 && treat.frames > 0 =>
+                if completed(base)
+                    && completed(treat)
+                    && base.frames > 0
+                    && treat.frames > 0
+                    && treatment_applied(candidate.as_ref(), treat) =>
             {
                 pairs.push(row);
             }

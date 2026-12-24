@@ -83,6 +83,12 @@ pub struct Manifest {
     pub abort_rules: Vec<String>,
 }
 
+/// The abort rules the engine enforces. A manifest declares them in these words; a rule nothing would act on cannot
+/// be declared.
+pub const ABORT_ON_GPU_FAULT: &str =
+    "any amdgpu reset, ring timeout or hang in the kernel log aborts the study";
+pub const ABORT_ON_UNREADABLE_LOG: &str = "an unreadable kernel log blocks the cohort";
+
 /// The fewest pairs from which an effect and its uncertainty may be judged.
 pub const MIN_PAIRS: u32 = 4;
 pub const MAX_PAIRS_LIMIT: u32 = 32;
@@ -143,6 +149,16 @@ impl Manifest {
         ensure!(
             !self.abort_rules.is_empty(),
             "abort rules must be declared before the run"
+        );
+        ensure!(
+            self.abort_rules
+                .iter()
+                .any(|rule| rule == ABORT_ON_GPU_FAULT)
+                && self
+                    .abort_rules
+                    .iter()
+                    .all(|rule| rule == ABORT_ON_GPU_FAULT || rule == ABORT_ON_UNREADABLE_LOG),
+            "abort_rules must hold {ABORT_ON_GPU_FAULT:?}, and may add {ABORT_ON_UNREADABLE_LOG:?}; no other rule is enforced"
         );
         Ok(())
     }

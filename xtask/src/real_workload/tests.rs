@@ -39,7 +39,7 @@ fn manifest() -> Manifest {
             metric: metric("frame_p99_ms", Direction::LowerIsBetter),
             max_regression_percent: 5.0,
         }],
-        abort_rules: vec!["amdgpu reset or hang".into()],
+        abort_rules: vec![ABORT_ON_GPU_FAULT.into()],
     }
 }
 
