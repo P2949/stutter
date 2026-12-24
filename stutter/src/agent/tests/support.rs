@@ -53,6 +53,7 @@ pub(super) fn test_agent_state_custom(
         active_autotune: Mutex::new(None),
         daemon_state: Mutex::new(DaemonState::default()),
         runs_dir: std::env::temp_dir(),
+        runs_pin: Default::default(),
         auth: AgentAuth {
             bearer_token,
             ..AgentAuth::default()
@@ -76,6 +77,7 @@ pub(super) fn test_agent_state(bind: SocketAddr, token: Option<&str>) -> AgentSt
         active_autotune: Mutex::new(None),
         daemon_state: Mutex::new(DaemonState::default()),
         runs_dir: PathBuf::from("."),
+        runs_pin: Default::default(),
         auth: AgentAuth {
             bearer_token: token.map(str::to_owned),
             ..AgentAuth::default()

@@ -65,6 +65,7 @@ pub async fn run_agent(config: AgentConfig) -> anyhow::Result<()> {
         active_autotune: Mutex::new(None),
         daemon_state: Mutex::new(initial_daemon_state),
         runs_dir: config.runs_dir,
+        runs_pin: Default::default(),
         bind: listen_bind,
         unix_socket: listen_unix_socket.clone(),
         auth,

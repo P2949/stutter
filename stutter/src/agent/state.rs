@@ -12,6 +12,8 @@ pub struct AgentState {
     pub active_autotune: Mutex<Option<AutotuneControllerHandle>>,
     pub daemon_state: Mutex<DaemonState>,
     pub runs_dir: PathBuf,
+    /// The runs root as first opened for reading.
+    pub runs_pin: RunsPin,
     pub auth: AgentAuth,
     pub bind: SocketAddr,
     pub unix_socket: Option<PathBuf>,

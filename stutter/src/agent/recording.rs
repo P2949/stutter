@@ -338,7 +338,7 @@ pub(crate) async fn get_session_handler(
     let Some(name) = name.to_str() else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    match read_run_artifact(&state.runs_dir, &id, name).await {
+    match read_run_artifact(&state.runs_pin, &state.runs_dir, &id, name).await {
         Ok(json) => (
             [(axum::http::header::CONTENT_TYPE, "application/json")],
             json,
@@ -363,7 +363,7 @@ pub(crate) async fn get_artifact_handler(
         return (StatusCode::BAD_REQUEST, e.to_string()).into_response();
     }
 
-    match read_run_artifact(&state.runs_dir, &id, &name).await {
+    match read_run_artifact(&state.runs_pin, &state.runs_dir, &id, &name).await {
         Ok(data) => (
             [(
                 axum::http::header::CONTENT_TYPE,

@@ -123,6 +123,7 @@ pub(crate) mod routes;
 pub(crate) mod server;
 pub(crate) mod state;
 
+pub use artifacts::RunsPin;
 pub(crate) use artifacts::{AGENT_ARTIFACT_ALLOWLIST, read_run_artifact};
 pub(crate) use audit::{audit_agent_event, audit_agent_event_with_safety};
 pub use auth::AgentAuth;

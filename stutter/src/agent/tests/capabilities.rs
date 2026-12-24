@@ -17,6 +17,7 @@ fn capabilities_report_limits_and_artifacts() {
         active_autotune: Mutex::new(None),
         daemon_state: Mutex::new(DaemonState::default()),
         runs_dir: PathBuf::from("."),
+        runs_pin: Default::default(),
         auth: AgentAuth::default(),
         bind: "127.0.0.1:9899".parse().unwrap(),
         unix_socket: None,
@@ -48,6 +49,7 @@ fn capabilities_report_remote_access_status() {
         active_autotune: Mutex::new(None),
         daemon_state: Mutex::new(DaemonState::default()),
         runs_dir: PathBuf::from("."),
+        runs_pin: Default::default(),
         auth: AgentAuth {
             apply_token: Some("apply-secret".to_owned()),
             ..AgentAuth::default()
@@ -96,6 +98,7 @@ fn agent_health_monitor_uses_configured_thresholds() {
         active_autotune: Mutex::new(None),
         daemon_state: Mutex::new(DaemonState::default()),
         runs_dir: PathBuf::from("."),
+        runs_pin: Default::default(),
         auth: AgentAuth::default(),
         bind: "127.0.0.1:9899".parse().unwrap(),
         unix_socket: None,

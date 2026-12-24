@@ -16,6 +16,7 @@ fn test_agent_state(token: Option<&str>, bind_loopback: bool) -> AgentState {
         active_autotune: Mutex::new(None),
         daemon_state: Mutex::new(DaemonState::default()),
         runs_dir: PathBuf::from("/tmp"),
+        runs_pin: Default::default(),
         auth: AgentAuth {
             bearer_token: token.map(str::to_owned),
             ..AgentAuth::default()

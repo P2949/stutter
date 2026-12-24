@@ -108,43 +108,92 @@ impl axum::response::IntoResponse for ArtifactBody {
     }
 }
 
+/// The runs root, held open from the first read so that putting another directory at its path cannot redirect later
+/// reads. It is opened again only once the held directory has been removed.
+#[derive(Clone, Default)]
+pub struct RunsPin(std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<std::fs::File>>>>);
+
+impl RunsPin {
+    fn root(&self, runs_dir: &std::path::Path) -> std::io::Result<std::sync::Arc<std::fs::File>> {
+        use std::os::unix::fs::MetadataExt as _;
+        let mut held = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(root) = held.as_ref()
+            && root.metadata()?.nlink() > 0
+        {
+            return Ok(root.clone());
+        }
+        // The configured root may itself be reached through a link; nothing beneath it may.
+        let canonical = std::fs::canonicalize(runs_dir)?;
+        let root = std::sync::Arc::new(std::fs::File::from(crate::syscall::open_dir_no_symlinks(
+            &canonical,
+        )?));
+        *held = Some(root.clone());
+        Ok(root)
+    }
+}
+
+/// Whether an opened run directory or artifact can be believed: this account or root owns it and not every account
+/// can write it.
+fn trusted(owner: u32, mode: u32, euid: u32) -> bool {
+    (owner == euid || owner == 0) && mode & 0o002 == 0
+}
+
 pub(crate) async fn read_run_artifact(
+    pin: &RunsPin,
     runs_dir: &std::path::Path,
     id: &str,
     name: &str,
 ) -> Result<ArtifactBody, axum::http::StatusCode> {
+    let pin = pin.clone();
     let name = name.to_owned();
     let runs_dir = runs_dir.to_owned();
     let id = id.to_owned();
     let (read, permit) = bounded_blocking_held(&ARTIFACT_READS, move || {
-        read_confined(&runs_dir, &id, &name, MAX_ARTIFACT_BYTES)
+        read_confined(&pin, &runs_dir, &id, &name, MAX_ARTIFACT_BYTES)
     })
     .await?;
     Ok(ArtifactBody::new(read?, permit))
 }
 
+/// `id` and `name` are single path components: the handlers validate both before calling.
 fn read_confined(
+    pin: &RunsPin,
     runs_dir: &std::path::Path,
     id: &str,
     name: &str,
     max: u64,
 ) -> Result<Vec<u8>, axum::http::StatusCode> {
-    use std::{io::Read, os::fd::AsFd};
+    use std::{
+        io::Read,
+        os::{fd::AsFd, unix::fs::MetadataExt as _},
+    };
 
     use axum::http::StatusCode;
     let refused = |error: std::io::Error| match error.kind() {
         std::io::ErrorKind::NotFound => StatusCode::NOT_FOUND,
         _ => StatusCode::FORBIDDEN,
     };
-    // The configured root may itself be reached through a link; nothing beneath it may.
-    let root = std::fs::canonicalize(runs_dir).map_err(refused)?;
-    let dir = crate::syscall::open_dir_no_symlinks(&root.join(id)).map_err(refused)?;
-    let file = crate::syscall::openat_nofollow(dir.as_fd(), name).map_err(refused)?;
-    let meta = file.metadata().map_err(refused)?;
-    if !meta.is_file() {
+    let euid = crate::syscall::geteuid();
+    let root = pin.root(runs_dir).map_err(refused)?;
+    let dir = crate::syscall::openat_nofollow(root.as_fd(), id).map_err(refused)?;
+    let meta = dir.metadata().map_err(refused)?;
+    if !meta.is_dir() || !trusted(meta.uid(), meta.mode(), euid) {
         return Err(StatusCode::FORBIDDEN);
     }
+    let file = crate::syscall::openat_nofollow(dir.as_fd(), name).map_err(refused)?;
+    let meta = file.metadata().map_err(refused)?;
+    // A second name for the file means something outside the run can rewrite or has planted it.
+    if !meta.is_file() || meta.nlink() != 1 || !trusted(meta.uid(), meta.mode(), euid) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if meta.len() > max {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
     let mut data = Vec::new();
+    // The limit holds on the read too: the file may grow after it was measured.
     file.take(max + 1).read_to_end(&mut data).map_err(refused)?;
     if data.len() as u64 > max {
         return Err(StatusCode::PAYLOAD_TOO_LARGE);
@@ -156,7 +205,7 @@ fn read_confined(
 mod tests {
     use axum::http::StatusCode;
 
-    use super::read_confined;
+    use super::{RunsPin, read_confined, read_run_artifact, trusted};
 
     #[test]
     fn links_and_oversize_files_are_refused() {
@@ -175,7 +224,7 @@ mod tests {
         let runs = root.join("runs");
 
         assert_eq!(
-            read_confined(&runs, "run", "metadata.json", 5).unwrap(),
+            read_confined(&RunsPin::default(), &runs, "run", "metadata.json", 5).unwrap(),
             b"12345"
         );
         for (id, name, max, status) in [
@@ -185,12 +234,96 @@ mod tests {
             ("run", "absent.json", 64, StatusCode::NOT_FOUND),
         ] {
             assert_eq!(
-                read_confined(&runs, id, name, max),
+                read_confined(&RunsPin::default(), &runs, id, name, max),
                 Err(status),
                 "{id}/{name}"
             );
         }
         std::fs::remove_dir_all(root).ok();
+    }
+
+    /// A run directory holding `metadata.json`, under a root of its own.
+    fn one_run(content: &[u8]) -> (tempfile::TempDir, std::path::PathBuf) {
+        let root = tempfile::tempdir().unwrap();
+        let runs = root.path().join("runs");
+        std::fs::create_dir_all(runs.join("run")).unwrap();
+        std::fs::write(runs.join("run/metadata.json"), content).unwrap();
+        (root, runs)
+    }
+
+    fn read(pin: &RunsPin, runs: &std::path::Path) -> Result<Vec<u8>, StatusCode> {
+        read_confined(pin, runs, "run", "metadata.json", 64)
+    }
+
+    #[test]
+    fn a_file_or_run_that_others_can_write_or_that_has_a_second_name_is_refused() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |path: &std::path::Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let (root, runs) = one_run(b"12345");
+        let file = runs.join("run/metadata.json");
+        let pin = RunsPin::default();
+        mode(&file, 0o646);
+        assert_eq!(read(&pin, &runs), Err(StatusCode::FORBIDDEN), "file");
+        mode(&file, 0o644);
+        mode(&runs.join("run"), 0o757);
+        assert_eq!(read(&pin, &runs), Err(StatusCode::FORBIDDEN), "run");
+        mode(&runs.join("run"), 0o755);
+        assert_eq!(read(&pin, &runs).unwrap(), b"12345");
+        std::fs::hard_link(&file, root.path().join("second-name")).unwrap();
+        assert_eq!(read(&pin, &runs), Err(StatusCode::FORBIDDEN), "link");
+    }
+
+    #[test]
+    fn only_this_account_or_root_is_believed_as_owner() {
+        assert!(trusted(1000, 0o100_644, 1000));
+        assert!(trusted(0, 0o100_644, 1000));
+        assert!(!trusted(1001, 0o100_644, 1000));
+        assert!(!trusted(1000, 0o100_666, 1000));
+    }
+
+    #[test]
+    fn a_sparse_file_past_the_limit_is_refused_by_its_size() {
+        let (_root, runs) = one_run(b"");
+        let file = std::fs::File::options()
+            .write(true)
+            .open(runs.join("run/metadata.json"))
+            .unwrap();
+        file.set_len(1 << 40).unwrap();
+        assert_eq!(
+            read(&RunsPin::default(), &runs),
+            Err(StatusCode::PAYLOAD_TOO_LARGE)
+        );
+    }
+
+    #[test]
+    fn a_directory_put_in_place_of_the_runs_root_is_not_read() {
+        let (root, runs) = one_run(b"first");
+        let pin = RunsPin::default();
+        assert_eq!(read(&pin, &runs).unwrap(), b"first");
+        let aside = root.path().join("aside");
+        std::fs::rename(&runs, &aside).unwrap();
+        std::fs::create_dir_all(runs.join("run")).unwrap();
+        std::fs::write(runs.join("run/metadata.json"), b"other").unwrap();
+        assert_eq!(read(&pin, &runs).unwrap(), b"first");
+        // Once the pinned directory is gone the path is the only root left.
+        std::fs::remove_dir_all(&aside).unwrap();
+        assert_eq!(read(&pin, &runs).unwrap(), b"other");
+    }
+
+    #[tokio::test]
+    async fn many_readers_wait_until_an_earlier_body_is_dropped() {
+        let (_root, runs) = one_run(b"12345");
+        let pin = RunsPin::default();
+        let one = || read_run_artifact(&pin, &runs, "run", "metadata.json");
+        let first = one().await.unwrap();
+        let _second = one().await.unwrap();
+        let soon = std::time::Duration::from_millis(100);
+        assert!(tokio::time::timeout(soon, one()).await.is_err());
+        drop(first);
+        let later = std::time::Duration::from_secs(5);
+        assert!(tokio::time::timeout(later, one()).await.unwrap().is_ok());
     }
 }
 
