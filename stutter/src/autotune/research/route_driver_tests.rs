@@ -605,3 +605,36 @@ fn a_route_started_late_in_a_second_is_not_closed_short() {
         }
     }
 }
+
+#[test]
+fn a_gap_of_more_than_two_seconds_fails_even_when_whole_seconds_hide_it() {
+    let millis = Arc::new(AtomicU64::new(0));
+    for (gap_ms, held) in [(2_000, true), (2_001, false), (2_900, false)] {
+        let seconds = millis.clone();
+        let stepped = millis.clone();
+        // A poll landing late in one second and the next early in the second after next is two seconds by the
+        // whole-second clock, however long it really was.
+        millis.store(0, Ordering::SeqCst);
+        let mut driver = RouteDriver::new(
+            Recording {
+                sent: Arc::default(),
+                available: true,
+                refuse_phase: None,
+                owes: false,
+            },
+            route(),
+            Box::new(move || 10_000 + seconds.load(Ordering::SeqCst).min(2_000) / 1_000),
+        )
+        .with_millis(Box::new(move || stepped.load(Ordering::SeqCst)));
+        driver.start(&unit()).unwrap();
+        driver.observe_process(Some(process()));
+        assert_eq!(driver.poll(), LongProgress::Running);
+        millis.store(gap_ms, Ordering::SeqCst);
+        let expected = if held {
+            LongProgress::Running
+        } else {
+            LongProgress::Failed("LongSessionInputGap")
+        };
+        assert_eq!(driver.poll(), expected, "{gap_ms} ms");
+    }
+}

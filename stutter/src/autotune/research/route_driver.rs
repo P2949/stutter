@@ -142,6 +142,7 @@ struct Running {
     max_gap: u64,
     /// Fallback route-local origin and current phase's launch-attempt elapsed time.
     origin_ms: u64,
+    last_poll_ms: u64,
     phase_begun_ms: u64,
     phases: Vec<Phase>,
     /// The acknowledged count at each phase's close, when the input keeps one.
@@ -346,6 +347,7 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
             last_poll: 0,
             max_gap: 0,
             origin_ms: 0,
+            last_poll_ms: 0,
             phase_begun_ms: 0,
             phases: Vec::new(),
             phase_acknowledged: Vec::new(),
@@ -355,6 +357,8 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
 
     fn poll(&mut self) -> LongProgress {
         let now = (self.clock)();
+        // One millisecond reading stands for the whole poll.
+        let now_ms = (self.millis)();
         let total_ms = self.total_seconds() * 1_000;
         let observed = self.observed;
         let Some(state) = self.state.as_mut() else {
@@ -374,7 +378,8 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
                 if let Err(code) = self.input.bind(process) {
                     return self.fail(code);
                 }
-                state.origin_ms = (self.millis)();
+                state.origin_ms = now_ms;
+                state.last_poll_ms = now_ms;
                 state.phase_begun_ms = self.attempt_elapsed_ms.unwrap_or(0);
                 if let Err(code) = self.input.begin_phase(&first) {
                     return self.fail(code);
@@ -387,11 +392,15 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
         if now < state.last_poll {
             return self.fail("LongSessionClockWentBack");
         }
-        if now.saturating_sub(state.last_poll) > MAX_POLL_GAP_SECONDS {
+        // Whole seconds alone would let a gap of almost a second more through.
+        if now.saturating_sub(state.last_poll) > MAX_POLL_GAP_SECONDS
+            || now_ms.saturating_sub(state.last_poll_ms) > MAX_POLL_GAP_SECONDS * 1_000
+        {
             return self.fail("LongSessionInputGap");
         }
         state.max_gap = state.max_gap.max(now.saturating_sub(state.last_poll));
         state.last_poll = now;
+        state.last_poll_ms = now_ms;
         // Close every phase whose time has come (a late poll closes several, at their true boundaries).
         loop {
             let step = &self.route[state.cursor];
@@ -404,7 +413,7 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
                 .map_or(state.phase_begun_ms, |phase| phase.observed_ms[0]);
             let elapsed_ms = self
                 .attempt_elapsed_ms
-                .unwrap_or_else(|| (self.millis)().saturating_sub(state.origin_ms));
+                .unwrap_or_else(|| now_ms.saturating_sub(state.origin_ms));
             let short = state.cursor + 1 == self.route.len()
                 && elapsed_ms.saturating_sub(measured_from) < total_ms;
             if now < end || short {
@@ -414,7 +423,7 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
                 // Past the phase's end only the closing tick's own time may be sent.
                 let latest_ms = whole_ms + if now < end { 999 } else { 0 };
                 let started = state.started.unwrap_or(state.phase_started);
-                let since_phase_ms = (self.millis)()
+                let since_phase_ms = now_ms
                     .saturating_sub(state.origin_ms)
                     .saturating_sub((state.phase_started - started) * 1000)
                     .clamp(whole_ms, latest_ms);
@@ -437,7 +446,7 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
                 observed_ms: [
                     state.phase_begun_ms,
                     self.attempt_elapsed_ms
-                        .unwrap_or_else(|| (self.millis)().saturating_sub(state.origin_ms)),
+                        .unwrap_or_else(|| now_ms.saturating_sub(state.origin_ms)),
                 ],
             });
             match self.input.receipt() {
@@ -454,14 +463,14 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
             let next = self.route[state.cursor].phase.clone();
             state.phase_begun_ms = self
                 .attempt_elapsed_ms
-                .unwrap_or_else(|| (self.millis)().saturating_sub(state.origin_ms));
+                .unwrap_or_else(|| now_ms.saturating_sub(state.origin_ms));
             if let Err(code) = self.input.begin_phase(&next) {
                 return self.fail(code);
             }
         }
         let settlement_started_ms = self
             .attempt_elapsed_ms
-            .unwrap_or_else(|| (self.millis)().saturating_sub(state.origin_ms));
+            .unwrap_or_else(|| now_ms.saturating_sub(state.origin_ms));
         self.input.stop();
         if !self.input.released() {
             return self.fail("LongInputReleaseUnverified");
