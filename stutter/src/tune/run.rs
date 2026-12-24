@@ -197,7 +197,8 @@ pub(super) async fn collect_tune_results(
                 interval_count: interval_records.len(),
                 samples: sample_count,
                 scored_samples: scored_sample_count,
-                diagnostic_raw_score_total: score.total,
+                // Frames are ranked by rate from the counts below.
+                diagnostic_raw_score_total: score.scheduler_total(),
                 over_1ms: score.over_1ms,
                 over_2ms: score.over_2ms,
                 over_5ms: score.over_5ms,

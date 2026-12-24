@@ -72,13 +72,20 @@ pub fn score_from_interval_records_for_situation(
         score.max_latency_ns = score.max_latency_ns.max(record.max_ns);
     }
 
-    score.total = score
-        .over_5ms
-        .saturating_mul(100)
-        .saturating_add(score.over_2ms.saturating_mul(20))
-        .saturating_add(score.over_1ms);
+    score.total = score.scheduler_total();
 
     score
+}
+
+impl StutterScore {
+    /// The weighted scheduler-latency counts alone. `total` adds raw slow-frame counts, which grow with the number of
+    /// frames a run rendered, so runs are compared by this and by slow-frame rates.
+    pub fn scheduler_total(&self) -> u64 {
+        self.over_5ms
+            .saturating_mul(100)
+            .saturating_add(self.over_2ms.saturating_mul(20))
+            .saturating_add(self.over_1ms)
+    }
 }
 
 pub fn score_from_interval_records(records: &[IntervalRecord]) -> StutterScore {
@@ -429,6 +436,8 @@ mod tests {
         let score = score_from_interval_records_and_frames(&[], &frames);
 
         assert_eq!(score.total, 121);
+        // The same frames add nothing to what runs of different frame counts are compared by.
+        assert_eq!(score.scheduler_total(), 0);
         assert_eq!(score.frame_max_ms, 55.0);
         assert_eq!(score.frame_p99_ms, 55.0);
     }

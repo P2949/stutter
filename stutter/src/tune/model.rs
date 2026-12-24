@@ -102,6 +102,7 @@ pub struct TuneCandidateSummary {
     pub interval_count: usize,
     pub samples: u64,
     pub scored_samples: u64,
+    /// Weighted scheduler-latency counts; slow frames are compared by rate from the frame counts.
     #[serde(alias = "diagnostic_score_total")]
     pub diagnostic_raw_score_total: u64,
     pub over_1ms: u64,
