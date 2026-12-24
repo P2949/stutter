@@ -432,3 +432,34 @@ fn the_private_bundle_is_left_as_it_was_beside_its_redacted_copy() {
     names.sort();
     assert_eq!(names, ["bundle-x", "export-x"]);
 }
+
+#[test]
+fn an_identity_that_cannot_be_looked_for_refuses_publication() {
+    let passwd = "a:x:1001:100::/h:/bin/sh\nab:x:1002:100::/h:/bin/sh\n:x:1003:100::/h:/bin/sh\n";
+    let from = |uid, host: &str| Local::from_sources(passwd, uid, host);
+    for (uid, host, why) in [
+        (4242, "gamingbox\n", "unknown account"),
+        (1001, "gamingbox\n", "one-letter account"),
+        (1003, "gamingbox\n", "empty account"),
+        (1002, "\n", "empty host"),
+        (1002, "g\n", "one-letter host"),
+    ] {
+        assert!(from(uid, host).is_err(), "{why}");
+    }
+    let short = from(1002, "hb\n").unwrap();
+    assert_eq!((short.user.as_str(), short.host.as_str()), ("ab", "hb"));
+    assert!(findings("run by ab", &short).contains("account name"));
+    assert!(findings("about", &short).is_empty());
+}
+
+#[test]
+fn a_name_joined_by_a_dash_or_an_underscore_is_still_that_name() {
+    for text in ["x-playerone", "playerone_2", "home_playerone-old"] {
+        assert!(findings(text, &local()).contains("account name"), "{text}");
+        assert!(!redact_text(text, &local()).contains("playerone"), "{text}");
+    }
+    for text in ["gamingbox-lan", "my_gamingbox"] {
+        assert!(findings(text, &local()).contains("host name"), "{text}");
+        assert!(!redact_text(text, &local()).contains("gamingbox"), "{text}");
+    }
+}

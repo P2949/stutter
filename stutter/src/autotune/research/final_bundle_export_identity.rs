@@ -11,14 +11,16 @@ impl Local {
     /// The account (from the password database, not the environment) and host this process runs
     /// as. Publication is refused when either is unknown: it could not be looked for.
     pub(in super::super::super) fn here() -> anyhow::Result<Self> {
-        let uid = crate::syscall::geteuid();
         let passwd = std::fs::read_to_string("/etc/passwd")?;
-        let user = account_name(&passwd, uid)
+        let hostname = std::fs::read_to_string("/proc/sys/kernel/hostname")?;
+        Self::from_sources(&passwd, crate::syscall::geteuid(), &hostname)
+    }
+
+    pub(super) fn from_sources(passwd: &str, uid: u32, hostname: &str) -> anyhow::Result<Self> {
+        let user = account_name(passwd, uid)
             .ok_or_else(|| anyhow::anyhow!("no account name for uid {uid} to redact"))?
             .to_owned();
-        let host = std::fs::read_to_string("/proc/sys/kernel/hostname")?
-            .trim()
-            .to_owned();
+        let host = hostname.trim().to_owned();
         anyhow::ensure!(
             user.len() >= MIN_NAME && host.len() >= MIN_NAME,
             "the account or host name is too short to redact"
