@@ -6,7 +6,7 @@
 
 use std::{
     collections::BTreeMap,
-    io::{Read, Write},
+    io::Read,
     os::{
         fd::{AsFd, OwnedFd},
         unix::fs::MetadataExt,
@@ -81,10 +81,7 @@ pub fn arm_attempt(
         bytes.len() as u64 <= MAX_CONTEXT_BYTES,
         "dispatch context too large"
     );
-    let mut file = crate::syscall::create_new_at(dir.as_fd(), CONTEXT_NAME)?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    dir.sync_all()?;
+    super::atomic_recovery::publish_exclusive(dir, ".context.tmp", CONTEXT_NAME, &bytes)?;
     Ok(context)
 }
 
@@ -147,10 +144,12 @@ fn mark_launch_requested_at(dir: &std::fs::File, requested_boot_ticks: u64) -> a
         boot_id: crate::telemetry::identity::read_boot_id()?,
         requested_boot_ticks,
     };
-    let mut file = crate::syscall::create_new_at(dir.as_fd(), LAUNCH_REQUESTED_NAME)?;
-    file.write_all(&serde_json::to_vec(&request)?)?;
-    file.sync_all()?;
-    dir.sync_all()?;
+    super::atomic_recovery::publish_exclusive(
+        dir,
+        ".requested.tmp",
+        LAUNCH_REQUESTED_NAME,
+        &serde_json::to_vec(&request)?,
+    )?;
     Ok(())
 }
 

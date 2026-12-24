@@ -3,7 +3,7 @@
 
 use std::{
     fs::File,
-    io::{Read, Write},
+    io::Read,
     os::{
         fd::{AsFd, AsRawFd, OwnedFd},
         unix::fs::{FileTypeExt, MetadataExt},
@@ -291,10 +291,8 @@ pub fn issue_launch_ticket(
         bytes.len() as u64 <= MAX_TICKET_BYTES,
         "launch ticket exceeds size limit"
     );
-    let mut file = crate::syscall::create_new_at(dir.as_fd(), &name)?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    dir.sync_all()?;
+    let tmp = format!(".{name}.tmp");
+    super::atomic_recovery::publish_exclusive(&dir, &tmp, &name, &bytes)?;
     Ok(ticket)
 }
 
@@ -353,10 +351,12 @@ pub fn consume_launch_ticket(
     );
 
     let marker = format!("used-{ticket_id}");
-    let mut used = crate::syscall::create_new_at(dir.as_fd(), &marker)?;
-    used.write_all(stutter_core::hash::sha256_hex(&bytes).as_bytes())?;
-    used.sync_all()?;
-    dir.sync_all()?;
+    super::atomic_recovery::publish_exclusive(
+        &dir,
+        &format!(".claim-{ticket_id}.tmp"),
+        &marker,
+        stutter_core::hash::sha256_hex(&bytes).as_bytes(),
+    )?;
     Ok(ticket)
 }
 
@@ -571,11 +571,17 @@ pub(super) fn retire_tickets<T>(
         );
     }
     for id in tickets.into_iter().filter(|id| !claims.contains(id)) {
-        // The dispatcher uses the same O_EXCL marker. A concurrent claim therefore either
-        // loses to revocation or makes this operation fail without sealing the attempt.
-        let mut marker = crate::syscall::create_new_at(dir.as_fd(), &format!("used-{id}"))?;
-        marker.write_all(REVOKED_MARKER)?;
-        marker.sync_all()?;
+        // The dispatcher publishes the same marker name without replacing. A concurrent claim therefore either
+        // loses to revocation or makes this operation fail without sealing the attempt. Only retirement writes
+        // this temporary, so one left here was never published.
+        let tmp = format!(".revoke-{id}.tmp");
+        super::atomic_recovery::remove_uncommitted_replace_temp(&dir, &tmp, uid, 64)?;
+        super::atomic_recovery::publish_exclusive(
+            &dir,
+            &tmp,
+            &format!("used-{id}"),
+            REVOKED_MARKER,
+        )?;
     }
     dir.sync_all()?;
     Ok(guards)

@@ -361,3 +361,39 @@ fn every_torn_state_of_publishing_and_claiming_a_ticket_fails_closed() {
         }
     }
 }
+
+/// A writer that stopped before the rename leaves only its temporary: it is no ticket and no claim, a lost claim
+/// leaves none behind, and retirement removes its own.
+#[test]
+fn an_unpublished_temporary_is_neither_a_ticket_nor_a_claim() {
+    let (dir, intent, slot) = fixture();
+    let ticket = issue_launch_ticket(fd(&dir), &intent, &slot, SteamVerb::Run, 11, 60).unwrap();
+    let id = ticket.ticket_id.clone();
+    let ids = [id.clone()];
+    let expected = binding(&intent, &slot, SteamVerb::Run).unwrap();
+    let attempt = std::fs::File::from(fd(&dir));
+    let torn = |name: String| {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(dir.path().join(name))
+            .unwrap();
+        std::io::Write::write_all(&mut file, b"rev").unwrap();
+    };
+
+    torn(format!(".claim-{id}.tmp"));
+    assert!(!has_live_claim(&attempt, intent.uid).unwrap());
+    // The claim of a crashed dispatcher stays refused, and retirement still seals the ticket.
+    assert!(consume_launch_ticket(fd(&dir), &id, &expected, 12).is_err());
+    torn(format!(".revoke-{id}.tmp"));
+    retire_unclaimed_tickets(fd(&dir), intent.uid, &ids).unwrap();
+    let marker = dir.path().join(format!("used-{id}"));
+    assert_eq!(std::fs::read(&marker).unwrap(), REVOKED_MARKER);
+    assert!(!dir.path().join(format!(".revoke-{id}.tmp")).exists());
+
+    std::fs::remove_file(dir.path().join(format!(".claim-{id}.tmp"))).unwrap();
+    assert!(consume_launch_ticket(fd(&dir), &id, &expected, 12).is_err());
+    assert!(!dir.path().join(format!(".claim-{id}.tmp")).exists());
+}

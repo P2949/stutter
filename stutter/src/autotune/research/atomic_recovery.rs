@@ -128,3 +128,25 @@ pub(crate) fn publish_steps(
 pub(crate) fn publish_new(dir: &File, tmp: &str, name: &str, bytes: &[u8]) -> std::io::Result<()> {
     publish_steps(dir, tmp, name, bytes, false, &SystemPublishOps)
 }
+
+/// Publish a record that one contender wins: it appears whole under its name or not at all, a name already taken is
+/// `AlreadyExists`, and the loser removes only the temporary it created itself. A crash leaves at most `tmp`, which
+/// no reader takes for the record.
+pub(crate) fn publish_exclusive(
+    dir: &File,
+    tmp: &str,
+    name: &str,
+    bytes: &[u8],
+) -> std::io::Result<()> {
+    let ops = SystemPublishOps;
+    let mut file = ops.create(dir, tmp)?;
+    let published = ops
+        .write_and_sync(&mut file, bytes)
+        .and_then(|()| ops.rename(dir, tmp, name, false));
+    if let Err(error) = published {
+        // The publication error is the one to report; a temporary that stays only refuses the next try.
+        let _ = crate::syscall::remove_file_at(dir.as_fd(), tmp);
+        return Err(error);
+    }
+    ops.sync_dir(dir)
+}
