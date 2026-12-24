@@ -1140,6 +1140,38 @@ Beside the studies of a campaign, private to its owner; none is part of the reda
 - `fault-probe-*.json`, `fault-obligation-outcomes.json`, `fault-matrix-indexed.json`, `deploy-receipt-indexed.json` and
   `evidence-index.json`: the fault matrix and the campaign's own copy of the receipts its verdict was judged from.
 
+### Records beside a study or campaign
+
+Written by the campaign and read back by its verification. The names are the contract; a record that is not listed here is
+a schema change that has not been documented.
+
+- Time and budget: `attempt-times.json` (each attempt's UTC and monotonic time, whatever its outcome), `budget.json` (what a
+  child study used, so that the campaign's limits are cumulative).
+- Identity: `campaign-binary.json` (the binary that started the campaign), `launch-requested` (that Stutter itself asked
+  Steam for this attempt), `research.sock` (the campaign's control socket, not a record).
+- Resident observation: `resident-windows.json` (raw windows, chunked), `resident-observation.json`,
+  `resident-guard-events.json` (the raw events behind each guard fact), `observation-switch.json` (monitor off and on for
+  the overhead study).
+- Action studies: `action-latency.json` (paired runnable-latency populations), `controller-journal.json` and
+  `controller-journal-evicted.json` (the controller's own transaction records), `mutation-ledger.json`,
+  `action-receipts.json`, `action-abstention.json`, `planner-observation.json`, `unsealed-action-provenance.json`.
+- Pressure control: `pressure-control.json`, `pressure-control-evidence.json`, and the read-only owner review
+  `platform-machine-check-baseline.json`.
+- Feature, initialization and settings studies: `feature-observation.json`, `feature-proof.json`,
+  `init-observation.json`, `applied-settings.json`.
+- Diagnosis: `diagnosis-io.bin` (the case's own bounded load file).
+- Fault probes and obligations: `fault-probe-wrong-target.json`, `fault-probe-other-intact.json`,
+  `fault-probe-ticket-replay.json`, `fault-probe-worker-denial.json`, `fault-probe-launch-cancellation.json`,
+  `fault-probe-owned-idle-cancellation.json`, `fault-probe-focus-interruption.json`,
+  `fault-probe-unresolved-ownership.json`, `fault-obligations.json`.
+- GPU safety: `gpu-qualification.json`, `gpu-stability-blocked.json` and `gpu-stability-acks`. Stutter only reads the
+  acknowledgements; they are the owner's.
+- Historical settlement: `historical-settlement-v3.json`.
+
+The launch tickets, their claims, the dispatch context, `launch-requested`, the journal's start marker and the settings
+snapshot are written under a private temporary name (`.…tmp`) and renamed without replacing, so each is whole or absent.
+A temporary left by a crash is never read as the record.
+
 ## What a runnable latency covers
 
 A latency sample is the time from a task's wakeup (`sched_wakeup` or `sched_wakeup_new`) to its

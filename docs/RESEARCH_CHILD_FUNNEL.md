@@ -3,6 +3,11 @@
 Status at this revision: the funnel is **connected to the resident controller, default off**, and
 unit/controller-tested with fake hosts. The composed funnel has not been qualified on a live game.
 
+The sections below the first two are dated records, one per round of work. A test, type or file name in them is as it was
+then. Where a later section or `docs/ARTIFACT_SCHEMA.md` differs, the later one holds; the record names a campaign writes
+are listed in `docs/ARTIFACT_SCHEMA.md` and checked by `architecture_tests/research_records.rs`. No crosswalk row, the
+planned `Observed` rows included, stands for a physical test.
+
 ## Built and connected (all under `stutter/src/autotune/`)
 
 | Piece | Role |

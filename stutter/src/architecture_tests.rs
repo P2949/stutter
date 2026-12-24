@@ -37,6 +37,7 @@ mod public_api;
 mod raw_ids;
 mod release_packaging;
 mod report_migration_docs;
+mod research_records;
 mod rolling_window_privacy;
 mod root_hygiene;
 mod scanners;
