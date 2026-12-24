@@ -138,7 +138,6 @@ struct Running {
     process: Option<SessionProcess>,
     cursor: usize,
     phase_started: u64,
-    last_poll: u64,
     max_gap: u64,
     /// Fallback route-local origin and current phase's launch-attempt elapsed time.
     origin_ms: u64,
@@ -344,7 +343,6 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
             process: None,
             cursor: 0,
             phase_started: 0,
-            last_poll: 0,
             max_gap: 0,
             origin_ms: 0,
             last_poll_ms: 0,
@@ -372,7 +370,6 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
                 state.process = Some(process);
                 state.started = Some(now);
                 state.phase_started = now;
-                state.last_poll = now;
                 let first = self.route[0].phase.clone();
                 // The input proves where it sends before anything is sent.
                 if let Err(code) = self.input.bind(process) {
@@ -389,24 +386,25 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
             (Some(was), Some(is)) if was == is => {}
             _ => return self.fail("LongSessionProcessLost"),
         }
-        if now < state.last_poll {
+        // One millisecond reading times the whole poll; the seconds clock only stamps the record.
+        let Some(gap_ms) = now_ms.checked_sub(state.last_poll_ms) else {
             return self.fail("LongSessionClockWentBack");
-        }
-        // Whole seconds alone would let a gap of almost a second more through.
-        if now.saturating_sub(state.last_poll) > MAX_POLL_GAP_SECONDS
-            || now_ms.saturating_sub(state.last_poll_ms) > MAX_POLL_GAP_SECONDS * 1_000
-        {
+        };
+        if gap_ms > MAX_POLL_GAP_SECONDS * 1_000 {
             return self.fail("LongSessionInputGap");
         }
-        state.max_gap = state.max_gap.max(now.saturating_sub(state.last_poll));
-        state.last_poll = now;
+        state.max_gap = state.max_gap.max(gap_ms.div_ceil(1_000));
         state.last_poll_ms = now_ms;
         // Close every phase whose time has come (a late poll closes several, at their true boundaries).
         loop {
             let step = &self.route[state.cursor];
             let end = state.phase_started + u64::from(step.seconds);
-            // The whole-second clock may have started late in its second, and the scene check counts
-            // milliseconds: the last phase stays open until the route has also run its length in them.
+            let started = state.started.unwrap_or(state.phase_started);
+            let into_phase_ms = now_ms
+                .saturating_sub(state.origin_ms)
+                .saturating_sub((state.phase_started - started) * 1_000);
+            // The scene check measures from the phase observations: the last phase stays open until the route has
+            // also run its length in those.
             let measured_from = state
                 .phases
                 .first()
@@ -416,24 +414,14 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
                 .unwrap_or_else(|| now_ms.saturating_sub(state.origin_ms));
             let short = state.cursor + 1 == self.route.len()
                 && elapsed_ms.saturating_sub(measured_from) < total_ms;
-            if now < end || short {
-                // Held within the current whole second: never behind the session clock, and never past
-                // it, so the closing tick below cannot step back.
-                let whole_ms = (now - state.phase_started) * 1000;
-                // Past the phase's end only the closing tick's own time may be sent.
-                let latest_ms = whole_ms + if now < end { 999 } else { 0 };
-                let started = state.started.unwrap_or(state.phase_started);
-                let since_phase_ms = now_ms
-                    .saturating_sub(state.origin_ms)
-                    .saturating_sub((state.phase_started - started) * 1000)
-                    .clamp(whole_ms, latest_ms);
-                if let Err(code) = self.input.tick(since_phase_ms) {
+            if into_phase_ms < u64::from(step.seconds) * 1_000 || short {
+                if let Err(code) = self.input.tick(into_phase_ms) {
                     return self.fail(code);
                 }
                 return LongProgress::Running;
             }
             // Deliver every step still due in the phase before it closes; one too late to deliver fails the session.
-            if let Err(code) = self.input.tick((now - state.phase_started) * 1000) {
+            if let Err(code) = self.input.tick(into_phase_ms) {
                 return self.fail(code);
             }
             if !self.input.phase_delivered() {

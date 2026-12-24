@@ -638,3 +638,29 @@ fn a_gap_of_more_than_two_seconds_fails_even_when_whole_seconds_hide_it() {
         assert_eq!(driver.poll(), expected, "{gap_ms} ms");
     }
 }
+
+/// Half-second and second-and-a-half polls are timed as they are: the route's ticks and its gap bound follow the
+/// millisecond reading, whatever the seconds clock shows.
+#[test]
+fn the_route_is_timed_and_its_gaps_bounded_in_milliseconds() {
+    let (driver, sent, _) = driver(true);
+    let millis = Arc::new(AtomicU64::new(700));
+    let shared = millis.clone();
+    let mut driver = driver.with_millis(Box::new(move || shared.load(Ordering::SeqCst)));
+    driver.start(&unit()).unwrap();
+    driver.observe_process(Some(process()));
+    assert_eq!(driver.poll(), LongProgress::Running);
+    for at in [1_200, 2_700] {
+        millis.store(at, Ordering::SeqCst);
+        assert_eq!(driver.poll(), LongProgress::Running);
+    }
+    let events = sent.lock().unwrap().events.clone();
+    assert_eq!(
+        events[events.len() - 2..],
+        ["tick:500".to_owned(), "tick:2000".to_owned()],
+        "{events:?}"
+    );
+    // One millisecond over the bound, while the seconds clock has not moved at all.
+    millis.store(2_700 + MAX_POLL_GAP_SECONDS * 1_000 + 1, Ordering::SeqCst);
+    assert_eq!(driver.poll(), LongProgress::Failed("LongSessionInputGap"));
+}
