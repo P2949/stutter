@@ -25,7 +25,9 @@ use crate::autotune::research::{
     long_receipt::SessionProcess,
     scripted_input::{
         Key, KeyStep, PhaseScript, ScriptedInput,
-        isolated_seat::{IsolatedSink, LiveSession, attest_confirmed, isolated_focus::Probe},
+        isolated_seat::{
+            IsolatedSeat, IsolatedSink, LiveSession, attest_confirmed, isolated_focus::Probe,
+        },
         script_sha256_of,
         seat_socket_sink::SeatSocketSink,
     },
@@ -290,7 +292,7 @@ pub fn load(path: &Path, uid: u32) -> Result<Loaded, &'static str> {
             session,
             focus_probe,
             helper_environment: proc_environment,
-            game_pid: None,
+            attested: None,
             inner: None,
         },
         route,
@@ -361,8 +363,8 @@ pub struct SessionInput {
     session: Option<Box<dyn super::session_provider::SessionProvider>>,
     /// Reads the helper's environment: the kernel's, unless a test supplies its own.
     helper_environment: fn(u32) -> Option<Vec<u8>>,
-    /// The attested game process, once bound.
-    game_pid: Option<u32>,
+    /// The attested game process and the seat it was attested on, once bound.
+    attested: Option<(SessionProcess, IsolatedSeat)>,
     inner: Option<ScriptedInput<IsolatedSink<SeatSocketSink>>>,
 }
 
@@ -436,13 +438,18 @@ impl SessionInput {
         }
     }
 
-    /// The game, and only the game, has focus in the isolated session. Without a probe that can show it, there is no
-    /// proof, and no proof means no input.
+    /// Before every delivery: the game is still the attested process on the attested seat, as logind records it now,
+    /// and it, and only it, has focus. Without a probe that can show focus there is no proof, and no proof means no
+    /// input.
     fn check_focus(&self) -> Result<(), &'static str> {
-        let (Some(probe), Some(pid)) = (&self.focus_probe, self.game_pid) else {
+        let (Some(probe), Some((process, seat))) = (&self.focus_probe, &self.attested) else {
             return Err("LongInputNoFocusProof");
         };
-        probe.game_is_focused(pid)
+        let environ = game_environment(*process)?;
+        if attest_confirmed(&environ, &self.live, &self.logind_dir, self.uid)? != *seat {
+            return Err("GameSeatChanged");
+        }
+        probe.game_is_focused(process.pid.as_u32())
     }
 }
 
@@ -509,7 +516,7 @@ impl RouteInput for SessionInput {
             return Err("SinkHelperNotInTheGameSession");
         }
         let sink = IsolatedSink::new(sink, &seat)?;
-        self.game_pid = Some(process.pid.as_u32());
+        self.attested = Some((process, seat));
         self.inner = Some(ScriptedInput::new(sink, self.script.clone()));
         Ok(())
     }

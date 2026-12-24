@@ -574,6 +574,9 @@ fn focus_lost_between_phase_boundaries_releases_held_keys_and_fails_the_session(
     let _ = child.wait();
 }
 
+#[path = "long_session_seat_tests.rs"]
+mod seat_tests;
+
 /// A session file that names no probe can be read for authorization, but sends nothing.
 #[test]
 fn without_a_focus_probe_the_session_fails_before_a_key() {
