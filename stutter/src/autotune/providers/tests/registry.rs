@@ -120,3 +120,31 @@ fn the_apply_low_risk_registry_does_not_carry_the_manual_only_providers_suggest_
         assert!(suggest.contains(&family), "{family}");
     }
 }
+
+/// PL-12: the families medium-risk apply adds for system knobs are not manual-only providers: each has an operation
+/// that may be applied, so asking them on the apply path is not wasted on records nothing can act on.
+#[test]
+fn every_system_family_under_medium_risk_apply_has_an_operation_that_is_not_manual_only() {
+    use crate::autotune::operation::MutationOperationKind as Op;
+    let mut config = crate::autotune::runtime::daemon_config_for_runtime_mode(
+        DaemonMode::ApplyMediumRisk,
+        ActionSource::AutotuneRuntime,
+        Some(1234),
+        None,
+    );
+    config.autotune.allow_medium_risk_apply = true;
+    let medium = build_daemon_policy(DaemonPolicyBuildInput {
+        config: &config,
+        remote_context: None,
+    });
+    let families = CandidateProviderRegistry::default_for_policy(&medium).families();
+    for (family, operation) in [
+        ("irq_affinity", Op::IrqKnownDevice),
+        ("cpu_power", Op::CpuPowerEpp),
+        ("gpu_power", Op::GpuPowerProfile),
+        ("vm_knob", Op::VmSwappiness),
+    ] {
+        assert!(families.contains(&family), "{family}");
+        assert!(!operation.is_manual_only(), "{operation:?}");
+    }
+}
