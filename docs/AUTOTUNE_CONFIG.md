@@ -243,7 +243,7 @@ autonomous_families = []
 
 `allowed_families` controls which action families may be proposed for that situation.
 
-`allowed_objectives` controls which planner objectives are allowed. An empty list means all objectives are allowed for that rule.
+`allowed_objectives` controls which planner objectives are allowed. An empty list means all objectives are allowed for that rule; a rule with action families and an empty list is reported by the `empty_objectives_allow_all` lint warning.
 
 `autonomous_families` controls which allowed families may be selected in autonomous apply modes. An empty list is valid and means the rule allows suggestions but no autonomous apply for that situation.
 

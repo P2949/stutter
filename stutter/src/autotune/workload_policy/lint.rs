@@ -123,6 +123,18 @@ fn lint_rule(
         }
     }
 
+    if rule.allowed_objectives.is_empty() && !rule.allowed_families.is_empty() {
+        lints.push(WorkloadPolicyLint::warning(
+            WorkloadPolicyLintKind::EmptyObjectivesAllowAll,
+            format!(
+                "{:?} names no allowed objective, so every objective is allowed; name them if that is not meant",
+                rule.situation
+            ),
+            Some(rule.situation),
+            None,
+        ));
+    }
+
     for objective in &rule.allowed_objectives {
         if !rule
             .allowed_families

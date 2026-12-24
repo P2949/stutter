@@ -280,6 +280,28 @@ fn no_shipped_default_rule_with_families_leaves_its_objectives_empty() {
     }
 }
 
+/// PL-04: an empty objective list stays the documented wildcard, and a user rule that relies on it is told so.
+#[test]
+fn a_rule_that_names_no_objective_is_warned_about_and_a_named_one_is_not() {
+    let policy =
+        crate::daemon_policy::DaemonPolicy::suggest(crate::daemon_policy::ActionSource::Test);
+    let warned = |objectives: &[ObjectiveKind]| {
+        let matrix = WorkloadPolicyMatrix {
+            rules: vec![WorkloadPolicyRule {
+                situation: SituationKind::BrowserFocused,
+                allowed_families: ["nice".to_owned()].into_iter().collect(),
+                allowed_objectives: objectives.iter().copied().collect(),
+                autonomous_families: BTreeSet::new(),
+            }],
+        };
+        lint_workload_policy(&matrix, &policy)
+            .iter()
+            .any(|lint| lint.kind == WorkloadPolicyLintKind::EmptyObjectivesAllowAll)
+    };
+    assert!(warned(&[]));
+    assert!(!warned(&[ObjectiveKind::BrowserInteractivity]));
+}
+
 #[test]
 fn a_family_matches_its_own_kind_and_separated_variants_but_never_a_longer_word() {
     use super::r#match::family_matches;
