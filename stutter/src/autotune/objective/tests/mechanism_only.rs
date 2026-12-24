@@ -53,3 +53,42 @@ fn a_latency_keep_without_a_direct_frame_outcome_in_both_windows_claims_the_mech
         );
     }
 }
+
+#[test]
+fn a_latency_keep_needs_the_cpus_own_thermal_evidence_in_both_windows() {
+    use ObjectiveSignalQuality::{Derived, Direct, Missing};
+    // Derived is what a GPU temperature alone gives: it does not observe the CPU the action runs on.
+    for (baseline_thermal, candidate_thermal, kept) in [
+        (Direct, Direct, true),
+        (Derived, Direct, false),
+        (Direct, Derived, false),
+        (Derived, Derived, false),
+        (Missing, Direct, false),
+        (Direct, Missing, false),
+    ] {
+        let baseline = score(1_000, 12.0, 1);
+        let candidate = baseline.clone();
+        let mut baseline_signals = runnable::runnable(&baseline, 4_000_000);
+        let mut candidate_signals = runnable::runnable(&candidate, 2_000_000);
+        baseline_signals.signal_quality.thermal = baseline_thermal;
+        candidate_signals.signal_quality.thermal = candidate_thermal;
+        let decision = explain_for_objective(ObjectiveComparisonInput {
+            objective: ObjectiveKind::GameRunnableLatency,
+            baseline: &baseline,
+            candidate: &candidate,
+            baseline_signals: &baseline_signals,
+            candidate_signals: &candidate_signals,
+            data_quality: ExperimentDataQuality::High,
+            target_disappeared: false,
+        });
+        assert_eq!(
+            matches!(
+                decision.experiment_result(),
+                ExperimentResult::Improved { .. }
+            ),
+            kept,
+            "{baseline_thermal:?} {candidate_thermal:?}: {}",
+            decision.summary()
+        );
+    }
+}

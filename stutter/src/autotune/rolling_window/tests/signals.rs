@@ -275,3 +275,30 @@ fn a_gpu_is_power_limited_only_when_busy_and_at_a_low_clock_in_megahertz() {
     // An unread clock proves nothing either way.
     assert_eq!(limited(Some(100), None), Some(false));
 }
+
+#[test]
+fn a_gpu_temperature_alone_is_not_the_cpus_thermal_evidence() {
+    let mut window = RollingWindow::new(Duration::from_secs(30));
+    window.push_interval(interval(1_000, 10));
+    window.push_gpu_sample(gpu_sample(1_100, 40_000));
+    let gpu_only = window.objective_signals();
+    assert_eq!(gpu_only.thermal_degraded, Some(false));
+    assert_eq!(
+        gpu_only.signal_quality.thermal,
+        ObjectiveSignalQuality::Derived
+    );
+    // One reading of the throttle counter measures nothing; two are the CPU's own evidence.
+    window.push_cpu_throttle(1_200, 7);
+    assert_eq!(
+        window.objective_signals().signal_quality.thermal,
+        ObjectiveSignalQuality::Derived
+    );
+    window.push_cpu_throttle(1_300, 9);
+    let with_cpu = window.objective_signals();
+    assert_eq!(with_cpu.thermal_degraded, Some(true));
+    assert_eq!(with_cpu.thermal_throttle_count, Some(2));
+    assert_eq!(
+        with_cpu.signal_quality.thermal,
+        ObjectiveSignalQuality::Direct
+    );
+}
