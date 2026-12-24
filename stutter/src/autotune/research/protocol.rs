@@ -304,5 +304,20 @@ mod tests {
             MAX_RESPONSE_BYTES
         );
         assert!(reply(MAX_RESPONSE_BYTES).is_err());
+
+        // A report that takes longer than a status may is read; a status that slow is given up on.
+        let late = |request: ResearchRequest| {
+            let (mut client, server) = UnixStream::pair().unwrap();
+            let writer = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(5_500));
+                let _ = client.write_all(b"late\n");
+            });
+            let read = read_frame(&server, 1024, reply_deadline(&request, usual));
+            drop(server);
+            writer.join().unwrap();
+            read
+        };
+        assert_eq!(late(ResearchRequest::Report {}).unwrap(), b"late\n");
+        assert!(late(ResearchRequest::Status {}).is_err());
     }
 }

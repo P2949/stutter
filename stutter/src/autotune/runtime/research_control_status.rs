@@ -143,12 +143,26 @@ impl ResearchCoordinator {
     }
 }
 
-/// A reply no client would read whole is refused here by name; the named bundle on disk still holds the evidence.
+/// A reply no client would read whole is refused here by name, with the sealed file of the campaign directory that
+/// holds the evidence: the written bundle, or the stored report.
 pub(super) fn bounded(reply: String) -> String {
-    if reply.len() > crate::autotune::research::MAX_RESPONSE_BYTES {
-        return response("blocked", "ResponseTooLarge");
+    if reply.len() <= crate::autotune::research::MAX_RESPONSE_BYTES {
+        return reply;
     }
-    reply
+    let body: serde_json::Value = serde_json::from_str(&reply).unwrap_or_default();
+    let sealed = body["bundle"]["name"]
+        .as_str()
+        .or_else(|| (!body["report"].is_null()).then_some("report.json"));
+    match sealed {
+        Some(name) => {
+            serde_json::json!({
+                "status": "blocked", "code": "ResponseTooLarge", "sealed_file": name
+            })
+            .to_string()
+                + "\n"
+        }
+        None => response("blocked", "ResponseTooLarge"),
+    }
 }
 
 #[cfg(test)]
@@ -162,5 +176,19 @@ mod bounded_tests {
         assert_eq!(bounded(report.clone()), report);
         let reply = bounded("x".repeat(MAX_RESPONSE_BYTES + 1));
         assert!(reply.contains("ResponseTooLarge"), "{reply}");
+        assert!(!reply.contains("sealed_file"), "{reply}");
+        let large = "x".repeat(MAX_RESPONSE_BYTES);
+        for (body, name) in [
+            (
+                serde_json::json!({"report": large, "bundle": {"written": true, "name": "bundle-1"}}),
+                "bundle-1",
+            ),
+            (serde_json::json!({"report": large}), "report.json"),
+        ] {
+            let reply: serde_json::Value =
+                serde_json::from_str(&bounded(body.to_string())).unwrap();
+            assert_eq!(reply["code"], "ResponseTooLarge");
+            assert_eq!(reply["sealed_file"], name);
+        }
     }
 }
