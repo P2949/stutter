@@ -135,6 +135,8 @@ fn a_confirmation_that_drifted_from_its_pilot_is_outside_the_frozen_band() {
     assert_eq!(pilot.tolerance_mc, 4_000);
     assert!(pilot.admits(at(61_000)) && pilot.admits(at(64_000)));
     assert!(!pilot.admits(at(64_001)) && !pilot.admits(at(57_999)));
+    // The named drift: piloted at 60 C, confirmation started at 70 C.
+    assert!(!pilot.admits(at(70_000)));
     assert!(!pilot.admits(None));
     assert_eq!(band([at(60_000), None]), None);
 }
