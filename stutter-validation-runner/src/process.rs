@@ -593,3 +593,7 @@ impl ActionExecutor for SystemExecutor {
         Ok(json!({"pid": pid, "cpu": cpu, "seconds": seconds}))
     }
 }
+
+#[cfg(test)]
+#[path = "process/cancel_tests.rs"]
+mod cancel_tests;
