@@ -103,7 +103,7 @@ exact-RC live acceptance -> release-package -> release-verify --require-acceptan
   -> install smoke -> tag -> release-publish
 ```
 
-`cargo run -p xtask -- release-publish DIR --acceptance-bundle BUNDLE... --notes NOTES.md`
+`cargo run -p xtask -- release-publish DIR --expect-commit REV --expect-sums-sha256 DIGEST --acceptance-bundle BUNDLE... --notes NOTES.md`
 re-runs the independent verification with the external bundles, requires the local and origin
 tag to resolve to the manifest's commit, and only then creates the GitHub Release (as a draft,
 attached to the existing tag) with the six assets. It is idempotent: an identical release is a

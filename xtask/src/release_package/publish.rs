@@ -18,6 +18,12 @@ use crate::{
 
 #[derive(clap::Args, Clone, Debug, Eq, PartialEq)]
 pub struct PublishArgs {
+    /// The commit the release must be for, known from outside the release directory.
+    #[arg(long)]
+    pub expect_commit: String,
+    /// SHA-256 of the release's `SHA256SUMS`, obtained from outside the release directory.
+    #[arg(long)]
+    pub expect_sums_sha256: String,
     /// Release directory produced by `release-package`.
     pub dir: PathBuf,
     /// Exported live-acceptance bundle for exactly this release's commit (repeatable, required).
@@ -70,8 +76,8 @@ pub fn publish_with(
     ensure!(args.notes.is_file(), "release notes file not found");
     verify(&VerifyArgs {
         dir: dir.to_path_buf(),
-        expect_commit: None,
-        expect_sums_sha256: None,
+        expect_commit: Some(args.expect_commit.clone()),
+        expect_sums_sha256: Some(args.expect_sums_sha256.clone()),
         require_acceptance: true,
         acceptance_bundle: args.acceptance_bundle.clone(),
     })

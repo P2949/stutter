@@ -9,7 +9,7 @@ use stutter::api::capabilities::{Capability, CapabilityTier, capability_registry
 use super::{
     MANIFEST_NAME, RELEASE_SCHEMA_VERSION, SBOM_NAME, SUMS_NAME, SUPPORT_NAME, VerifyArgs,
     acceptance::check_acceptance, check_expected_sums, file_sha256, layout_entries,
-    parse_binary_version, run, sbom::cyclonedx_from_lock,
+    parse_binary_version, run, sbom::cyclonedx_from_source,
 };
 use crate::evidence_bundle::{is_hex, sha256::sha256_hex};
 
@@ -41,9 +41,9 @@ pub(super) fn support_text(version: &str, commit: &str, capabilities: &[Capabili
     text
 }
 
-struct Scratch(std::path::PathBuf);
+pub(super) struct Scratch(pub(super) std::path::PathBuf);
 impl Scratch {
-    fn new() -> anyhow::Result<Self> {
+    pub(super) fn new() -> anyhow::Result<Self> {
         let path = std::env::temp_dir().join(format!(
             "stutter-release-verify-{}-{}",
             std::process::id(),
@@ -264,12 +264,11 @@ pub fn verify_release(args: &VerifyArgs) -> anyhow::Result<()> {
         "support statement differs from the capability registry"
     );
 
-    // 5. SBOM covers the lockfile.
+    // 5. The SBOM is the one the source archive yields.
     let sbom: Value = serde_json::from_slice(&fs::read(dir.join(SBOM_NAME))?)?;
-    let lock = fs::read_to_string(source_root.join("Cargo.lock"))?;
     ensure!(
-        sbom == serde_json::from_str::<Value>(&cyclonedx_from_lock(&lock, version)?)?,
-        "SBOM does not describe exactly the Cargo.lock packages"
+        sbom == serde_json::from_str::<Value>(&cyclonedx_from_source(&source_root, version)?)?,
+        "SBOM does not describe exactly the source archive's dependencies"
     );
 
     // 6. Optional: external verified acceptance bundles for exactly this commit. The

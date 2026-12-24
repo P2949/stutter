@@ -238,10 +238,9 @@ pub fn package_release(root: &Path, args: &PackageArgs) -> anyhow::Result<()> {
     let source_tar = gzip_deterministic(&source_tar)?;
     fs::remove_dir_all(&stage)?;
 
-    let lock = fs::read_to_string(root.join("Cargo.lock"))?;
     fs::write(
         out.join(SBOM_NAME),
-        sbom::cyclonedx_from_lock(&lock, &version)?,
+        sbom::cyclonedx_from_source(root, &version)?,
     )?;
     let capabilities = stutter::api::capabilities::capability_registry();
     let supported = capabilities

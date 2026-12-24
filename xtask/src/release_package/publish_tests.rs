@@ -39,6 +39,8 @@ fn package(name: &str) -> (Dir, PublishArgs) {
         dir: root.clone(),
         acceptance_bundle: vec![root.join("bundle")],
         publish: false,
+        expect_commit: "c".repeat(40),
+        expect_sums_sha256: "d".repeat(64),
         notes: root.join("notes.md"),
     };
     (Dir(root), args)
@@ -284,5 +286,26 @@ fn a_tampered_package_file_is_refused() {
     let github = Github::new();
     let error = publish(&github, &dir, &args).unwrap_err().to_string();
     assert!(error.contains("SHA256SUMS"), "{error}");
+    assert_eq!(github.mutations(), 0);
+}
+
+#[test]
+fn publication_is_verified_against_the_commit_and_sums_given_from_outside() {
+    let (dir, args) = package("pins");
+    let github = Github::new();
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let record = seen.clone();
+    let verify = move |verified: &VerifyArgs| -> anyhow::Result<()> {
+        *record.borrow_mut() = Some((
+            verified.expect_commit.clone(),
+            verified.expect_sums_sha256.clone(),
+        ));
+        anyhow::bail!("stop after verification")
+    };
+    assert!(publish_with(&github, &verify, Path::new("."), &dir.0, &args).is_err());
+    assert_eq!(
+        *seen.borrow(),
+        Some((Some("c".repeat(40)), Some("d".repeat(64))))
+    );
     assert_eq!(github.mutations(), 0);
 }

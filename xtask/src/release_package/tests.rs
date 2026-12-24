@@ -27,10 +27,28 @@ fn repo(name: &str) -> (Repo, PathBuf, PathBuf) {
     ] {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
-    fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
+    fs::create_dir_all(root.join("stutter")).unwrap();
+    fs::create_dir_all(root.join("stutter-ebpf")).unwrap();
+    for (path, text) in [
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"stutter\", \"stutter-ebpf\"]\n",
+        ),
+        (
+            "rust-toolchain.toml",
+            "[toolchain]\nchannel = \"nightly\"\n",
+        ),
+        ("stutter/Cargo.toml", "[package]\nname = \"stutter\"\n"),
+        (
+            "stutter-ebpf/Cargo.toml",
+            "[package]\nname = \"stutter-ebpf\"\n",
+        ),
+    ] {
+        fs::write(root.join(path), text).unwrap();
+    }
     fs::write(
         root.join("Cargo.lock"),
-        "[[package]]\nname = \"stutter\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\nchecksum = \"abc\"\n",
+        "[[package]]\nname = \"stutter\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\nchecksum = \"abc\"\n\n[[package]]\nname = \"stutter-ebpf\"\nversion = \"0.1.0\"\n",
     )
     .unwrap();
     fs::write(
