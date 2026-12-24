@@ -480,3 +480,20 @@ fn untrusted_recovery_sidecars_cannot_authorize_a_restore() {
     assert_eq!(recover_guarded(&file, &|| false), Err(Refusal::UnsafeFile));
     assert_eq!(std::fs::read(&f.path).unwrap(), edited);
 }
+
+#[test]
+fn a_snapshot_cut_short_before_it_was_named_stops_nothing() {
+    let f = fixture();
+    let file = open(&f);
+    let temporary = f
+        .path
+        .with_file_name(".UserSettings.json.stutter-original.tmp");
+    std::fs::write(&temporary, b"{\"cut").unwrap();
+    std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(!pending_edit(&f.path));
+    assert_eq!(recover(&file), Ok(Recovery::Nothing));
+    let applied = apply(&file, &ray_tracing_off(), false).unwrap();
+    assert!(!temporary.exists());
+    restore(&file, &applied).unwrap();
+    assert_eq!(std::fs::read(&f.path).unwrap(), SETTINGS.as_bytes());
+}

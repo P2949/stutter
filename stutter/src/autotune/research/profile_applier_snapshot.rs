@@ -2,7 +2,6 @@
 //! this application may leave, which together make a crash recoverable.
 
 use std::{
-    io::Write,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
@@ -24,31 +23,33 @@ impl StudySettingsFile {
 
     /// Durably record the original bytes (private, new, fsynced with its directory).
     pub(super) fn write_snapshot(&self, original: &[u8]) -> Result<(), Refusal> {
-        let path = self.snapshot_path();
-        let mut created = false;
-        let result = (|| {
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&path)?;
-            created = true;
-            file.write_all(original)?;
-            file.sync_all()?;
-            std::fs::File::open(path.parent().unwrap_or(Path::new(".")))?.sync_all()
-        })();
-        match result {
+        match self.publish_beside(&self.snapshot_path(), original) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 Err(Refusal::RecoveryPending)
             }
-            Err(_) => {
-                if created {
-                    let _ = std::fs::remove_file(&path);
-                }
-                Err(Refusal::Io)
-            }
+            Err(_) => Err(Refusal::Io),
         }
+    }
+
+    /// A record beside the settings appears whole or not at all, so a crash while writing it never leaves a cut
+    /// snapshot or marker that recovery could neither use nor remove.
+    fn publish_beside(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
+        let directory = std::fs::File::open(path.parent().ok_or_else(invalid)?)?;
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(invalid)?;
+        let temporary = format!(".{name}.tmp");
+        super::super::atomic_recovery::remove_uncommitted_replace_temp(
+            &directory,
+            &temporary,
+            self.owner_uid,
+            MAX_SETTINGS_BYTES,
+        )
+        .map_err(std::io::Error::other)?;
+        super::super::atomic_recovery::publish_exclusive(&directory, &temporary, name, bytes)
     }
 
     /// The durable hash of the bytes this application writes, recorded before the edit: after a crash
@@ -69,17 +70,8 @@ impl StudySettingsFile {
             .iter()
             .map(|bytes| stutter_core::hash::sha256_hex(bytes))
             .collect();
-        let result = (|| {
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&path)?;
-            file.write_all(hashes.as_bytes())?;
-            file.sync_all()?;
-            std::fs::File::open(path.parent().unwrap_or(Path::new(".")))?.sync_all()
-        })();
-        result.map_err(|_| Refusal::Io)
+        self.publish_beside(&path, hashes.as_bytes())
+            .map_err(|_| Refusal::Io)
     }
 
     pub(super) fn read_marker(&self) -> Option<Vec<String>> {

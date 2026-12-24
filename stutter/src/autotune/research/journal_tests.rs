@@ -379,3 +379,17 @@ fn a_journal_slot_that_is_not_a_regular_file_is_an_error_not_a_zero() {
         "{error:#}"
     );
 }
+
+#[test]
+fn a_start_marker_cut_short_before_it_was_named_is_no_attempt() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = private_dir();
+    let temporary = dir.path().join("0000.started.tmp");
+    fs::write(&temporary, b"{\"slot").unwrap();
+    fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(open(dir.path()).is_err());
+    let (mut journal, adopted) = recovery_open(dir.path()).unwrap();
+    assert_eq!(adopted, None);
+    assert!(!temporary.exists());
+    assert_eq!(journal.start().unwrap().index, 0);
+}

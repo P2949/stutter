@@ -5,7 +5,7 @@
 use std::{
     collections::BTreeSet,
     fs::File,
-    io::{Read, Write},
+    io::Read,
     os::{
         fd::{AsFd, AsRawFd, OwnedFd},
         unix::fs::MetadataExt,
@@ -200,6 +200,16 @@ impl ResearchJournal {
             for attempt in 0..=super::driver_failure::MAX_INTERRUPTIONS as u8 {
                 let started = journal.entry_exists(&Self::marker(index, attempt))?;
                 let kept = journal.entry_exists(&Self::try_name(index, attempt))?;
+                if !started {
+                    // Nothing launches before the marker has its name, so this temporary stands for no attempt.
+                    super::atomic_recovery::remove_uncommitted_temp(
+                        &journal.dir,
+                        &format!("{}.tmp", Self::marker(index, attempt)),
+                        &Self::marker(index, attempt),
+                        owner_uid,
+                        MAX_RECORD,
+                    )?;
+                }
                 if started && !sealed && !kept {
                     anyhow::ensure!(unsealed.is_none(), "more than one unsealed attempt");
                     unsealed = Some((index, attempt));
@@ -370,8 +380,14 @@ impl ResearchJournal {
             slot: slot.clone(),
             schedule_sha256: self.schedule_sha256.clone(),
         })?;
-        self.create_synced(&Self::marker(index, attempt), &bytes)?;
-        self.dir.sync_all()?;
+        anyhow::ensure!(bytes.len() <= MAX_RECORD as usize, "record too large");
+        let marker = Self::marker(index, attempt);
+        super::atomic_recovery::publish_exclusive(
+            &self.dir,
+            &format!("{marker}.tmp"),
+            &marker,
+            &bytes,
+        )?;
         self.active = Some((index, attempt));
         Ok(slot)
     }
@@ -427,14 +443,6 @@ impl ResearchJournal {
         // The shared publication never overwrites an existing result.
         super::atomic_recovery::publish_new(&self.dir, tmp, name, &bytes)
             .map_err(|error| anyhow::anyhow!("cannot publish attempt seal: {error}"))?;
-        Ok(())
-    }
-
-    fn create_synced(&self, name: &str, bytes: &[u8]) -> anyhow::Result<()> {
-        anyhow::ensure!(bytes.len() <= MAX_RECORD as usize, "record too large");
-        let mut file = crate::syscall::create_new_at(self.dir.as_fd(), name)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
         Ok(())
     }
 
