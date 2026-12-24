@@ -664,3 +664,21 @@ fn the_route_is_timed_and_its_gaps_bounded_in_milliseconds() {
     millis.store(2_700 + MAX_POLL_GAP_SECONDS * 1_000 + 1, Ordering::SeqCst);
     assert_eq!(driver.poll(), LongProgress::Failed("LongSessionInputGap"));
 }
+
+/// A clock that advances on every read shows what one poll uses: exactly one millisecond reading.
+#[test]
+fn a_poll_takes_one_millisecond_reading() {
+    let (driver, _, _) = driver(true);
+    let reads = Arc::new(AtomicU64::new(0));
+    let shared = reads.clone();
+    let mut driver = driver.with_millis(Box::new(move || {
+        shared.fetch_add(1, Ordering::SeqCst) * 400
+    }));
+    driver.start(&unit()).unwrap();
+    driver.observe_process(Some(process()));
+    let before = reads.load(Ordering::SeqCst);
+    for poll in 1..=4 {
+        assert_eq!(driver.poll(), LongProgress::Running);
+        assert_eq!(reads.load(Ordering::SeqCst) - before, poll);
+    }
+}
