@@ -29,7 +29,8 @@ const MAX_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RootPrint {
-    /// A stable label for the root (`saves`, or a digest-labeled cloud account), never a private path.
+    /// A stable label for the root (`saves`, or a numbered cloud account), never a private path or anything
+    /// derived from the account number.
     pub label: String,
     pub present: bool,
     pub entries: u64,
@@ -134,9 +135,11 @@ fn roots(primary_steamapps: &Path) -> Result<Vec<(String, PathBuf)>, &'static st
         ids.push(id);
     }
     ids.sort();
-    for id in ids {
+    // The label is only the account's place in sorted order. A digest of a 32-bit account number can be
+    // reversed by trying them all, so no record kept with a campaign may carry one.
+    for (index, id) in ids.into_iter().enumerate() {
         roots.push((
-            format!("cloud-{}", stutter_core::hash::sha256_hex(id.as_bytes())),
+            format!("cloud-{index}"),
             userdata.join(&id).join(APP_ID.to_string()).join("remote"),
         ));
     }

@@ -60,15 +60,7 @@ fn an_untouched_tree_has_the_same_fingerprint_and_covers_the_saves_and_each_clou
     let first = capture(&steam.steamapps).unwrap();
     assert_eq!(compare(&first, &capture(&steam.steamapps).unwrap()), Ok(()));
     let labels: Vec<_> = first.roots.iter().map(|r| r.label.as_str()).collect();
-    assert_eq!(
-        labels,
-        [
-            "saves",
-            "settings",
-            &format!("cloud-{}", stutter_core::hash::sha256_hex(b"42")),
-            "prefix"
-        ]
-    );
+    assert_eq!(labels, ["saves", "settings", "cloud-0", "prefix"]);
     assert!(
         first
             .roots
@@ -81,6 +73,28 @@ fn an_untouched_tree_has_the_same_fingerprint_and_covers_the_saves_and_each_clou
         !text.contains("Cyberpunk 2077") && !text.contains("Steam"),
         "{text}"
     );
+}
+
+#[test]
+fn cloud_accounts_are_numbered_and_nothing_derived_from_the_account_number_is_recorded() {
+    let steam = steam();
+    let userdata = steam.steamapps.parent().unwrap().join("userdata");
+    let one = capture(&steam.steamapps).unwrap();
+    std::fs::create_dir_all(userdata.join("7/1091500/remote")).unwrap();
+    let two = capture(&steam.steamapps).unwrap();
+    let labels: Vec<_> = two.roots.iter().map(|r| r.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        ["saves", "settings", "cloud-0", "cloud-1", "prefix"]
+    );
+    let text = serde_json::to_string(&two).unwrap();
+    for id in ["42", "7"] {
+        let digest = stutter_core::hash::sha256_hex(id.as_bytes());
+        assert!(!text.contains(&digest), "{text}");
+    }
+    // An account that appears or disappears is still a change.
+    assert_eq!(compare(&one, &two), Err("ProtectedStateChanged"));
+    assert_eq!(compare(&two, &one), Err("ProtectedStateChanged"));
 }
 
 #[test]
