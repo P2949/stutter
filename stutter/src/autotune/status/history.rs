@@ -205,20 +205,19 @@ fn kept_actions_from_events(events: &[AutotuneHistoryEvent]) -> Vec<StatusKeptAc
     kept.into_values().collect()
 }
 
-fn rollback_available_from_events(events: &[AutotuneHistoryEvent]) -> bool {
+/// As the active profile and candidate read the history: a revert or restore ends what was in place, and a
+/// suggestion never put anything there to roll back. An observation inside an experiment is its measuring window.
+/// Status and the TUI panel both answer from this.
+pub(crate) fn rollback_available_from_events(events: &[AutotuneHistoryEvent]) -> bool {
     for event in events.iter().rev() {
         let decision = normalized_decision(&event.decision.decision);
-
         if event.rollback_performed || decision == "candidate_reverted" || decision == "restored" {
             return false;
         }
-
         if event.action_id.is_some()
-            && matches!(
-                decision.as_str(),
-                "candidate_applied" | "candidate_kept" | "cooldown_entered"
-            )
             && event.decision.rollback_policy.contains("rollback")
+            && decision != "suggested"
+            && (decision != "observed" || event.experiment_id.is_some())
         {
             return true;
         }

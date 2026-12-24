@@ -9,7 +9,7 @@ use crate::autotune::{
     },
     history::{AutotuneHistoryEvent, default_autotune_history_path, read_autotune_history_events},
     planner::PlannerSummary,
-    status::normalized_decision,
+    status::{normalized_decision, rollback_available_from_events},
 };
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -260,26 +260,6 @@ fn latest_candidate_score(events: &[AutotuneHistoryEvent]) -> Option<u64> {
     })
 }
 
-/// As `current_profile_from_events` reads the history: a revert or restore ends what was in place,
-/// and a suggestion never put anything there to roll back.
-fn rollback_available_from_events(events: &[AutotuneHistoryEvent]) -> bool {
-    for event in events.iter().rev() {
-        let decision = normalized_decision(&event.decision.decision);
-        if event.rollback_performed || decision == "candidate_reverted" || decision == "restored" {
-            return false;
-        }
-        if event.action_id.is_some()
-            && event.decision.rollback_policy.contains("rollback")
-            && decision != "suggested"
-            && (decision != "observed" || event.experiment_id.is_some())
-        {
-            return true;
-        }
-    }
-
-    false
-}
-
 fn journal_record_has_active_rollback(record: Option<&ControllerJournalRecord>) -> bool {
     record.is_some_and(|record| {
         record.is_active_experiment_state() && record.rollback_token().is_some()
@@ -485,6 +465,61 @@ mod tests {
         assert_eq!(snapshot.current_profile, None);
         assert!(!snapshot.rollback_available);
 
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// Status and the panel read one history: they must agree on whether anything is left to roll back, and the
+    /// panel's current profile is the one status calls the active candidate or profile whenever status names one.
+    #[test]
+    fn status_and_the_panel_agree_on_what_is_applied_at_every_step_of_a_history() {
+        let dir = temp_dir("agreement");
+        let journal_path = dir.join("controller_journal.json");
+        let step = |decision: &str, rolled_back: bool| {
+            let mut event = measuring_event();
+            event.decision.decision = decision.to_owned();
+            event.rollback_performed = rolled_back;
+            event
+        };
+        let mut suggested = step("suggested", false);
+        suggested.experiment_id = None;
+        for (name, events, applied) in [
+            ("suggestion", vec![suggested], false),
+            ("measuring", vec![measuring_event()], true),
+            ("applied", vec![step("candidate_applied", false)], true),
+            (
+                "kept",
+                vec![
+                    step("candidate_applied", false),
+                    step("candidate_kept", false),
+                ],
+                true,
+            ),
+            (
+                "reverted",
+                vec![step("candidate_applied", false), step("Revert", true)],
+                false,
+            ),
+            (
+                "restored",
+                vec![step("candidate_kept", false), step("restored", false)],
+                false,
+            ),
+        ] {
+            let history_path = dir.join(format!("{name}.jsonl"));
+            for event in &events {
+                append_autotune_history_event(&history_path, event).unwrap();
+            }
+            let panel =
+                load_autotune_tui_panel_snapshot(&history_path, &journal_path, 140_000_000_000);
+            let status =
+                crate::autotune::status::status_from_history_events(history_path.clone(), &events);
+            assert_eq!(panel.rollback_available, applied, "{name}");
+            assert_eq!(status.rollback_available, applied, "{name}");
+            let named = status.active_candidate.or(status.active_profile);
+            if named.is_some() || !applied {
+                assert_eq!(panel.current_profile, named, "{name}");
+            }
+        }
         fs::remove_dir_all(dir).ok();
     }
 
