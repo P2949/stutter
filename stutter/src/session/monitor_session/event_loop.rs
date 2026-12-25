@@ -501,11 +501,12 @@ impl MonitorSession {
                         let source = drm_fence_provider_name(event.provider).to_owned();
                         let gpu_role = drm_gpu_role_name(event.gpu_role).to_owned();
                         let driver = display_driver_from_source(&source);
-                        let card = match gpu_role.as_str() {
-                            "render" => self.config.drm_fence.render_card.clone(),
-                            "display" => self.config.drm_fence.display_card.clone(),
-                            _ => None,
-                        };
+                        let card = crate::session::display_timing::drm_fence_card(
+                            &gpu_role,
+                            self.config.drm_fence.render_card.as_deref(),
+                            self.config.drm_fence.display_card.as_deref(),
+                            self.runtime.drm_cards,
+                        );
                         pending_monitor_events.push(
                             crate::session_events::MonitorEvent::DrmFenceEvent {
                                 event: Box::new(crate::recorder::DrmFenceEventRecord {

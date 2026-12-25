@@ -44,7 +44,11 @@ pub(in crate::autotune::research) fn fake() -> Fake {
     write(&sys.join("class/drm/card1-DP-1/status"), "connected\n");
     Fake {
         _root: root,
-        roots: Roots { proc, sys },
+        roots: Roots {
+            graphics: base.join("graphics"),
+            proc,
+            sys,
+        },
     }
 }
 
@@ -67,6 +71,9 @@ fn the_kernel_cpu_topology_and_gpu_are_read_and_a_connector_is_not_a_gpu() {
             device: "0x744c".into(),
             driver: "amdgpu".into(),
             vbios: None,
+            board: None,
+            firmware: Default::default(),
+            userspace: None,
         }]
     );
 }
@@ -232,4 +239,74 @@ fn a_display_controller_with_no_drm_card_is_not_an_empty_gpu_inventory() {
         "0x030000\n",
     );
     assert_eq!(capture(&f.roots).unwrap_err(), "HostHardwareUnreadable");
+}
+
+#[test]
+fn the_board_firmware_and_mesa_build_are_recorded_and_a_change_in_them_is_a_change_of_gpu() {
+    let f = fake();
+    let base = f.roots.sys.parent().unwrap().to_owned();
+    let older = capture(&f.roots).unwrap();
+    let card = f.roots.sys.join("class/drm/card1/device");
+    for (name, value) in [
+        ("subsystem_vendor", "0x1025"),
+        ("subsystem_device", "0x187a"),
+        ("revision", "0xc0"),
+        ("fw_version/smc_fw_version", "0x00685000"),
+    ] {
+        write(&card.join(name), value);
+    }
+    let link = |package: &str| {
+        let library = base
+            .join("store")
+            .join(package)
+            .join("lib/libvulkan_radeon.so");
+        write(&library, "driver");
+        let installed = f.roots.graphics.join("lib/libvulkan_radeon.so");
+        std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&installed);
+        std::os::unix::fs::symlink(library, installed).unwrap();
+    };
+    link("abc123-mesa-26.3.2");
+
+    let now = capture(&f.roots).unwrap();
+    assert_eq!(now.gpus[0].board.as_deref(), Some("0x1025:0x187a:0xc0"));
+    assert_eq!(now.gpus[0].userspace.as_deref(), Some("mesa-26.3.2"));
+    assert_eq!(now.gpus[0].firmware["smc_fw_version"], "0x00685000");
+    // A record made before these were read still compares.
+    assert_eq!(compare(&older, &now), Ok(()));
+    assert_eq!(compare(&now, &capture(&f.roots).unwrap()), Ok(()));
+
+    link("def456-mesa-26.3.3");
+    assert_eq!(
+        compare(&now, &capture(&f.roots).unwrap()),
+        Err("HostGpuChanged")
+    );
+    link("abc123-mesa-26.3.2");
+    write(&card.join("fw_version/smc_fw_version"), "0x00685100");
+    assert_eq!(
+        compare(&now, &capture(&f.roots).unwrap()),
+        Err("HostGpuChanged")
+    );
+}
+
+#[test]
+fn drift_after_a_campaign_ended_is_reported_beside_its_status_and_not_as_it() {
+    let f = fake();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let study = std::fs::File::open(dir.path()).unwrap();
+    let uid = crate::syscall::geteuid();
+    let campaign = "a".repeat(64);
+    record_baseline(&f.roots, &study, uid, &campaign).unwrap();
+    assert_eq!(drift_since_end(&f.roots, &study, uid, &campaign), None);
+    record_final(&f.roots, &study, uid, &campaign).unwrap();
+    assert_eq!(drift_since_end(&f.roots, &study, uid, &campaign), None);
+
+    write(&f.roots.proc.join("sys/kernel/osrelease"), "6.19.0\n");
+
+    assert_eq!(status(&f.roots, &study, uid, &campaign), Ok(()));
+    assert_eq!(
+        drift_since_end(&f.roots, &study, uid, &campaign),
+        Some("HostKernelChanged")
+    );
 }

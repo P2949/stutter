@@ -84,3 +84,33 @@ mod tests {
         assert_eq!(super::kms_flip_card(1).as_deref(), Some("card1"));
     }
 }
+
+/// The configured card of a fence event's role. The event carries no device, so with a second card the event may be
+/// that one's and no card is named (PLAN K-10).
+pub(crate) fn drm_fence_card(
+    role: &str,
+    render: Option<&str>,
+    display: Option<&str>,
+    cards: usize,
+) -> Option<String> {
+    let configured = match role {
+        "render" => render,
+        "display" => display,
+        _ => None,
+    };
+    configured.filter(|_| cards <= 1).map(str::to_owned)
+}
+
+#[cfg(test)]
+mod fence_card_tests {
+    use super::*;
+
+    #[test]
+    fn a_fence_is_given_a_configured_card_only_where_there_is_no_other() {
+        let card = |role, cards| drm_fence_card(role, Some("card0"), Some("card1"), cards);
+        assert_eq!(card("render", 1).as_deref(), Some("card0"));
+        assert_eq!(card("display", 1).as_deref(), Some("card1"));
+        assert_eq!(card("render", 2), None);
+        assert_eq!(card("unknown", 1), None);
+    }
+}

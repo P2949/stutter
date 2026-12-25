@@ -379,6 +379,15 @@ impl ResearchCoordinator {
                     // campaign intent; the redacted capability projection validates it again.
                     "native_setting_values": intent.as_ref().map(|intent| &intent.native_values),
                     "intent_sha256": report.intent_sha256,
+                    // How the host differs now from the one the campaign ended on; the verdict is about the latter.
+                    "hardware_since_end": self.study_dir.as_deref()
+                        .and_then(|study| std::fs::File::open(study).ok())
+                        .and_then(|study| crate::autotune::research::host_hardware::drift_since_end(
+                            &crate::autotune::research::host_hardware::Roots::system(),
+                            &study,
+                            uid,
+                            &report.intent_sha256,
+                        )),
                     // Which dossiers the resident runtime recorded as observed, from its own sealed record.
                     "crosswalk_observations": crate::autotune::research::crosswalk_evidence::observed_in(
                         &dir,

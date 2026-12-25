@@ -8,6 +8,8 @@ pub struct MonitorRuntime {
     pub telemetry: crate::session::live_telemetry::LiveTelemetry,
     /// Rows the live frame tail could not turn into frames.
     pub frame_rows_lost: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// DRM cards on this host, counted once.
+    pub drm_cards: usize,
 }
 
 impl MonitorRuntime {
@@ -39,6 +41,7 @@ impl MonitorRuntime {
             event_runtime_config,
             telemetry: crate::session::live_telemetry::LiveTelemetry::default(),
             frame_rows_lost: Default::default(),
+            drm_cards: crate::hwmon::drm_card_count(std::path::Path::new("/sys/class/drm")),
         }
     }
 }

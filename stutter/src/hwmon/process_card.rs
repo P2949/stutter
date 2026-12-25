@@ -75,6 +75,23 @@ fn card_of_device(drm_class: &Path, device: &str) -> Option<String> {
     })
 }
 
+/// How many `cardN` devices the DRM class holds; connectors are not cards.
+pub(crate) fn drm_card_count(drm_class: &Path) -> usize {
+    fs::read_dir(drm_class).map_or(0, |entries| {
+        entries
+            .flatten()
+            .filter(|entry| {
+                let name = entry.file_name();
+                name.to_str()
+                    .and_then(|name| name.strip_prefix("card"))
+                    .is_some_and(|number| {
+                        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+                    })
+            })
+            .count()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,5 +134,6 @@ mod tests {
         descriptor(root, 11, 3, first, 1);
         assert_eq!(used(&[10]), None);
         assert_eq!(used(&[999]), None);
+        assert_eq!(drm_card_count(&root.join("drm")), 2);
     }
 }

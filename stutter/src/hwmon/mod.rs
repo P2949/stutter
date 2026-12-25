@@ -17,4 +17,4 @@ pub use discover::probe_hwmon_with_options;
 pub use model::HwmonReader;
 #[cfg(test)]
 use model::NvidiaState;
-pub(crate) use process_card::card_used_by;
+pub(crate) use process_card::{card_used_by, drm_card_count};

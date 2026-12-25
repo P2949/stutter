@@ -6,6 +6,7 @@
 //! and records no serial numbers, paths or addresses.
 
 use std::{
+    collections::BTreeMap,
     fs::File,
     path::{Path, PathBuf},
 };
@@ -22,6 +23,15 @@ pub struct Gpu {
     /// The card's firmware image, where the driver reports one (absent from older records).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vbios: Option<String>,
+    /// Subsystem vendor, subsystem device and revision, which tell boards with one chip apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board: Option<String>,
+    /// Firmware versions the driver reports, by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub firmware: BTreeMap<String, String>,
+    /// The package of the userspace driver (Mesa, or the NVIDIA module version).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub userspace: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +56,8 @@ fn text(path: &Path) -> Option<String> {
 pub struct Roots {
     pub proc: PathBuf,
     pub sys: PathBuf,
+    /// Where the graphics drivers are installed (`/run/opengl-driver`).
+    pub graphics: PathBuf,
 }
 
 impl Roots {
@@ -53,6 +65,7 @@ impl Roots {
         Self {
             proc: "/proc".into(),
             sys: "/sys".into(),
+            graphics: "/run/opengl-driver".into(),
         }
     }
 }
@@ -84,10 +97,59 @@ fn siblings(sys: &Path) -> Vec<String> {
     found.into_iter().map(|(_, list)| list).collect()
 }
 
+fn board(device: &Path) -> Option<String> {
+    let part = |name: &str| text(&device.join(name));
+    Some(format!(
+        "{}:{}:{}",
+        part("subsystem_vendor")?,
+        part("subsystem_device")?,
+        part("revision")?
+    ))
+}
+
+fn firmware(device: &Path) -> BTreeMap<String, String> {
+    std::fs::read_dir(device.join("fw_version"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| Some((entry.file_name().into_string().ok()?, text(&entry.path())?)))
+        .collect()
+}
+
+/// For the open drivers, the store package the Vulkan driver library resolves to, without its hash; no path is kept.
+fn userspace(sys: &Path, graphics: &Path, driver: &str) -> Option<String> {
+    let library = match driver {
+        "amdgpu" => "libvulkan_radeon.so",
+        "i915" | "xe" => "libvulkan_intel.so",
+        "nouveau" => "libvulkan_nouveau.so",
+        "nvidia" => return text(&sys.join("module/nvidia/version")),
+        _ => return None,
+    };
+    let resolved = std::fs::canonicalize(graphics.join("lib").join(library)).ok()?;
+    let mut parts = resolved.iter().filter_map(|part| part.to_str());
+    parts.find(|part| *part == "store")?;
+    let (_, package) = parts.next()?.split_once('-')?;
+    Some(package.to_owned())
+}
+
+/// Whether two records of a card disagree. A part that either record lacks is not compared: older records have none.
+fn gpu_differs(before: &Gpu, after: &Gpu) -> bool {
+    let both = |a: &Option<String>, b: &Option<String>| a.is_some() && b.is_some() && a != b;
+    before.vendor != after.vendor
+        || before.device != after.device
+        || before.driver != after.driver
+        || before.vbios != after.vbios
+        || both(&before.board, &after.board)
+        || both(&before.userspace, &after.userspace)
+        || !before.firmware.is_empty()
+            && !after.firmware.is_empty()
+            && before.firmware != after.firmware
+}
+
 /// Every DRM card (not its connectors): vendor and device id, and the bound kernel driver's name.
 /// A card whose identity cannot be read is recorded as `unknown`, never left out; a host without
 /// the DRM class has no cards.
-fn gpus(sys: &Path) -> Result<Vec<Gpu>, &'static str> {
+fn gpus(sys: &Path, graphics: &Path) -> Result<Vec<Gpu>, &'static str> {
     let entries = match std::fs::read_dir(sys.join("class/drm")) {
         Ok(entries) => entries.collect::<Result<Vec<_>, _>>(),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -113,8 +175,11 @@ fn gpus(sys: &Path) -> Result<Vec<Gpu>, &'static str> {
                 Gpu {
                     vendor: text(&device.join("vendor")).unwrap_or_else(unknown),
                     device: text(&device.join("device")).unwrap_or_else(unknown),
-                    driver,
+                    driver: driver.clone(),
                     vbios: text(&device.join("vbios_version")),
+                    board: board(&device),
+                    firmware: firmware(&device),
+                    userspace: userspace(sys, graphics, &driver),
                 },
             ))
         })
@@ -145,7 +210,7 @@ pub fn capture(roots: &Roots) -> Result<Hardware, &'static str> {
         online_cpus,
         smt_active: text(&roots.sys.join("devices/system/cpu/smt/active")).map(|v| v == "1"),
         thread_siblings,
-        gpus: gpus(&roots.sys)?,
+        gpus: gpus(&roots.sys, &roots.graphics)?,
     })
 }
 
@@ -164,7 +229,8 @@ pub fn compare(before: &Hardware, after: &Hardware) -> Result<(), &'static str> 
     {
         return Err("HostCpuTopologyChanged");
     }
-    if before.gpus != after.gpus {
+    let mut pairs = before.gpus.iter().zip(&after.gpus);
+    if before.gpus.len() != after.gpus.len() || pairs.any(|(a, b)| gpu_differs(a, b)) {
         return Err("HostGpuChanged");
     }
     Ok(())
@@ -236,6 +302,19 @@ pub fn status(
         }
         Err(_) => Err("HostHardwareNotRecorded"),
     }
+}
+
+/// How the host now differs from the one a finished campaign ended on. Said beside the campaign's own status, never
+/// in place of it; `None` while it has not ended, or when nothing differs.
+pub fn drift_since_end(
+    roots: &Roots,
+    study_dir: &File,
+    uid: u32,
+    campaign: &str,
+) -> Option<&'static str> {
+    let file = super::report_store::baseline_name("host-hardware-final", campaign).ok()?;
+    let end: Hardware = serde_json::from_slice(&read_private(study_dir, &file, uid).ok()?).ok()?;
+    capture(roots).and_then(|now| compare(&end, &now)).err()
 }
 
 #[cfg(test)]
