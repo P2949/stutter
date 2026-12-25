@@ -120,6 +120,13 @@ pub(crate) fn data_quality_summary(
     if drop_counters.total() > 0 {
         level = downgrade_quality(level, DataQualityLevel::Medium);
 
+        if drop_counters.frame_rows_lost > 0 {
+            reasons.push(format!(
+                "frame log rows were rejected or not read: {} frames may be missing",
+                drop_counters.frame_rows_lost
+            ));
+        }
+
         if drop_counters.wakeup_data_insert_failed > 0 {
             reasons.push(format!(
                 "wakeup timestamp inserts failed: {} runnable-latency samples may be missing",

@@ -61,7 +61,7 @@ impl MonitorSession {
             let _ = crate::tui::restore_terminal(term);
         }
 
-        let drop_counters = self.handles.ebpf.loaded.snapshot_drop_counters();
+        let drop_counters = self.drop_counters();
         log_drop_counters(&drop_counters);
 
         if let Some(dropped) = crate::recorder_mut!(self.handles)

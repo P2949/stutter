@@ -1,7 +1,10 @@
 //! The live log tail a monitor session uses: bounded lines, frames held back rather than dropped when the session is
 //! busy, rejected rows counted, and no mixing of a replaced or truncated log with the one it started on.
 
-use std::os::unix::fs::MetadataExt;
+use std::{
+    os::unix::fs::MetadataExt,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
 
@@ -18,6 +21,7 @@ pub async fn tail_frames(
     start_offset: u64,
     tx: tokio::sync::mpsc::Sender<FrameEvent>,
     idle_sleep: Duration,
+    lost: &AtomicU64,
 ) -> anyhow::Result<()> {
     let opened = open_log(&path).with_context(|| {
         format!(
@@ -72,6 +76,7 @@ pub async fn tail_frames(
                 continue;
             }
             if raw.len() > MAX_LINE_BYTES {
+                lost.fetch_add(1, Ordering::Relaxed);
                 oversize += 1;
                 continue;
             }
@@ -82,12 +87,16 @@ pub async fn tail_frames(
                         return Ok(());
                     }
                 }
-                LineOutcome::Rejected | LineOutcome::NoTimestamp => rejected += 1,
+                LineOutcome::Rejected | LineOutcome::NoTimestamp => {
+                    rejected += 1;
+                    lost.fetch_add(1, Ordering::Relaxed);
+                }
                 LineOutcome::NotData => {}
             }
         }
         if pending.len() > MAX_LINE_BYTES {
             oversize += u64::from(!discarding);
+            lost.fetch_add(u64::from(!discarding), Ordering::Relaxed);
             discarding = true;
             pending.clear();
         }
@@ -98,5 +107,37 @@ pub async fn tail_frames(
                 path.display()
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn rows_the_tail_cannot_read_are_counted_as_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("log.csv");
+        std::fs::write(&path, "fps,frametime,elapsed\n").unwrap();
+        let start = std::fs::metadata(&path).unwrap().len();
+        let long = "9".repeat(MAX_LINE_BYTES + 1);
+        std::fs::write(
+            &path,
+            format!("fps,frametime,elapsed\n50,20.0,1000000\n50,broken,2000000\n{long}\n50,20.0,3000000\n"),
+        )
+        .unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let lost = std::sync::Arc::new(AtomicU64::new(0));
+        let tail = tokio::spawn({
+            let lost = lost.clone();
+            async move { tail_frames(path, start, tx, Duration::from_millis(1), &lost).await }
+        });
+
+        for _ in 0..2 {
+            assert_eq!(rx.recv().await.unwrap().frametime_ms, 20.0);
+        }
+        assert_eq!(lost.load(Ordering::Relaxed), 2);
+        drop(rx);
+        tail.await.unwrap().unwrap();
     }
 }

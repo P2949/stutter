@@ -118,11 +118,14 @@ impl MonitorSession {
             });
 
             if self.config.mangohud.log_live {
+                let lost = std::sync::Arc::clone(&self.runtime.frame_rows_lost);
                 tokio::spawn(async move {
                     if let Err(err) =
-                        mangohud::tail_frames(path, offset, frame_tx, tail_idle_sleep).await
+                        mangohud::tail_frames(path, offset, frame_tx, tail_idle_sleep, &lost).await
                     {
                         log::warn!("mangohud_tail_failed err={err:#}");
+                        // Whatever the log held after this is missing.
+                        lost.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     }
                 });
             }

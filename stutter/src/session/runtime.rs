@@ -6,6 +6,8 @@ pub struct MonitorRuntime {
     pub bus: crate::session::event_bus::MonitorEventBus,
     pub event_runtime_config: crate::events::EventRuntimeConfig,
     pub telemetry: crate::session::live_telemetry::LiveTelemetry,
+    /// Rows the live frame tail could not turn into frames.
+    pub frame_rows_lost: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl MonitorRuntime {
@@ -36,6 +38,7 @@ impl MonitorRuntime {
             bus,
             event_runtime_config,
             telemetry: crate::session::live_telemetry::LiveTelemetry::default(),
+            frame_rows_lost: Default::default(),
         }
     }
 }

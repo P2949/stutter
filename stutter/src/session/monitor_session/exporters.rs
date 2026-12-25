@@ -8,6 +8,16 @@ impl MonitorSession {
         self.runtime.bus.emit(event)
     }
 
+    /// The kernel's loss counters together with the frame rows the tail lost.
+    pub(crate) fn drop_counters(&self) -> crate::ebpf_loader::DropCountersSnapshot {
+        let mut counters = self.handles.ebpf.loaded.snapshot_drop_counters();
+        counters.frame_rows_lost = self
+            .runtime
+            .frame_rows_lost
+            .load(std::sync::atomic::Ordering::Relaxed);
+        counters
+    }
+
     pub(crate) async fn dispatch_monitor_event(
         &mut self,
         event: MonitorEvent,
@@ -105,7 +115,7 @@ impl MonitorSession {
                 }
             }
 
-            let drop_counters_snapshot = self.handles.ebpf.loaded.snapshot_drop_counters();
+            let drop_counters_snapshot = self.drop_counters();
             let psi_snapshot = self.runtime.probes.psi_reader.read_with_delta().ok();
             let mut records = collect_interval_summaries_labeled(
                 self.interval_label,
@@ -205,9 +215,9 @@ impl MonitorSession {
             }
         }
 
+        let drop_counters_snapshot = self.drop_counters();
         if let Some(term) = self.runtime.ui.terminal.as_mut() {
             let elapsed_ms = self.started.elapsed().as_millis() as u64;
-            let drop_counters_snapshot = self.handles.ebpf.loaded.snapshot_drop_counters();
 
             let snapshot = TuiRenderSnapshot {
                 elapsed_ms,

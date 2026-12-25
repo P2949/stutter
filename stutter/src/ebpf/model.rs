@@ -192,6 +192,10 @@ pub struct DropCountersSnapshot {
     /// The same for presented frames the consumer's queue had no room for.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub consumer_lost_frames: u64,
+    /// Not a kernel counter: rows of the frame log that were rejected, too long or never read, so their frames are
+    /// missing from the evidence (PLAN T-03).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub frame_rows_lost: u64,
 }
 
 fn is_zero(count: &u64) -> bool {
@@ -218,6 +222,7 @@ impl DropCountersSnapshot {
             .saturating_add(self.drm_fence_ambiguous_waiter)
             .saturating_add(self.consumer_lost_intervals)
             .saturating_add(self.consumer_lost_frames)
+            .saturating_add(self.frame_rows_lost)
     }
 
     pub fn total_excluding_block_io(&self) -> u64 {
@@ -236,6 +241,7 @@ impl DropCountersSnapshot {
             .saturating_add(self.drm_fence_ambiguous_waiter)
             .saturating_add(self.consumer_lost_intervals)
             .saturating_add(self.consumer_lost_frames)
+            .saturating_add(self.frame_rows_lost)
     }
 }
 
@@ -313,6 +319,7 @@ impl DropCountersSnapshot {
                 previous.consumer_lost_intervals,
             ),
             consumer_lost_frames: step(self.consumer_lost_frames, previous.consumer_lost_frames),
+            frame_rows_lost: step(self.frame_rows_lost, previous.frame_rows_lost),
         }
     }
 }
@@ -447,4 +454,20 @@ pub(crate) struct MemlockPolicyReport {
 
 fn is_zero_generation(generation: &u64) -> bool {
     *generation == 0
+}
+
+#[cfg(test)]
+mod frame_loss_tests {
+    use super::*;
+
+    #[test]
+    fn lost_frame_rows_are_part_of_the_loss_total_and_of_its_change() {
+        let at = |frame_rows_lost| DropCountersSnapshot {
+            frame_rows_lost,
+            ..Default::default()
+        };
+        assert_eq!(at(3).total(), 3);
+        assert_eq!(at(3).total_excluding_block_io(), 3);
+        assert_eq!(at(5).delta_since(&at(3)).frame_rows_lost, 2);
+    }
 }

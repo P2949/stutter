@@ -83,6 +83,7 @@ fn recording_serializes_sorted_tasks_schema_histogram_spikes_and_drop_counters()
         drm_fence_ambiguous_waiter: 0,
         consumer_lost_intervals: 0,
         consumer_lost_frames: 0,
+        frame_rows_lost: 0,
     };
 
     let task_tracker = tasks::TaskTracker {
