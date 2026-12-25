@@ -602,3 +602,17 @@ fn a_summary_or_baseline_from_a_newer_stutter_is_not_compared() {
     }
     fs::remove_dir_all(tune).ok();
 }
+
+#[test]
+fn one_baseline_run_listed_four_times_is_not_four_runs() {
+    let baseline = write_repeated_baselines("listed-again", &[2]).remove(0);
+    let tune = temp_dir("listed-again-tune");
+    write_tune(&tune, RankingConfidence::High, 100);
+
+    let same = vec![baseline.clone(); 4];
+    let refused = build_baseline_tune_recommendation_for_baselines(&same, &tune);
+
+    assert!(refused.unwrap_err().to_string().contains("more than once"));
+    fs::remove_dir_all(baseline).ok();
+    fs::remove_dir_all(tune).ok();
+}

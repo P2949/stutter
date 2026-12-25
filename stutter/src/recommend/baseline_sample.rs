@@ -87,3 +87,18 @@ pub(super) fn read_tune_summary(tune_dir: &Path) -> anyhow::Result<TuneSummary> 
     );
     Ok(summary)
 }
+
+/// The same run listed again is not another measurement, and would narrow the baseline's spread (PLAN CX-02).
+pub(super) fn ensure_distinct_runs(runs: &[PathBuf]) -> anyhow::Result<()> {
+    let mut seen = std::collections::BTreeSet::new();
+    for run in runs {
+        let resolved =
+            fs::canonicalize(run).with_context(|| format!("failed to find {}", run.display()))?;
+        anyhow::ensure!(
+            seen.insert(resolved),
+            "baseline run {} is given more than once",
+            run.display()
+        );
+    }
+    Ok(())
+}

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 
 use super::{
-    baseline_sample::{BaselineSample, per_epoch, read_tune_summary},
+    baseline_sample::{BaselineSample, ensure_distinct_runs, per_epoch, read_tune_summary},
     frame_rate::rate_per_thousand,
     model::{
         BaselineTuneConfidenceMetadata, BaselineTuneRecommendation,
@@ -359,6 +359,7 @@ fn load_baseline_samples(
     summary: &TuneSummary,
     warnings: &mut Vec<String>,
 ) -> anyhow::Result<Vec<BaselineSample>> {
+    ensure_distinct_runs(baseline_runs)?;
     let mut samples = Vec::with_capacity(baseline_runs.len());
     for run_dir in baseline_runs {
         let baseline = session_io::load_run_artifacts(run_dir, ArtifactSelection::tune())
