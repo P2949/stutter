@@ -49,11 +49,11 @@ pub(in super::super) fn wire(mut attempts: DriverStudyAttempts) -> DriverStudyAt
         command
     });
     attempts.pressure.game_shares_device = Some(true);
-    attempts.pressure.target_cpus = std::fs::read_to_string("/proc/self/status")
-        .unwrap()
-        .lines()
-        .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
-        .map(|list| list.trim().to_owned());
+    // The game may use one physical core, so the separated control has cores of its own.
+    attempts.pressure.target_cpus =
+        std::fs::read_to_string("/sys/devices/system/cpu/cpu0/topology/thread_siblings_list")
+            .ok()
+            .map(|list| list.trim().to_owned());
     attempts.with_resident(observer)
 }
 

@@ -155,6 +155,9 @@ pub struct Evaluation {
     pub gate_passed: bool,
     /// Each case graded on the fields PLAN 4 requires, from its frozen truth and captured row.
     pub cases: Vec<Grade>,
+    /// Every case of the oracle table (PLAN 4), scored on its own; one never run is never a pass.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dimensions: Vec<Dimension>,
 }
 
 /// One case's grade. Only injected runnable delay allows a scheduling action; every other truth, and a matched
@@ -192,7 +195,12 @@ pub struct Grade {
 }
 
 fn grade(truth: &TruthRow, row: &DiagnosisRow, holdout_id: &str) -> Grade {
-    let affinity_allowed = truth.injected.as_deref() == Some(name_of(Cause::RunnableDelay));
+    // From what was captured, not from the injected cause alone: an action is allowed only where runnable delay was
+    // observed under its condition and not without it.
+    let delay = name_of(Cause::RunnableDelay);
+    let affinity_allowed = truth.injected.as_deref() == Some(delay)
+        && row.reported.iter().any(|cause| cause == delay)
+        && !row.untreated_reported.iter().any(|cause| cause == delay);
     Grade {
         case_id: truth.case_id.clone(),
         holdout_id: holdout_id.to_owned(),
@@ -293,6 +301,8 @@ pub fn evaluate(file: &CaseFile) -> Result<Evaluation, &'static str> {
     let summary = summarize(&truths, &diagnoses).map_err(|_| "OracleCasesInconsistent")?;
     let gate_passed = gate_passes(&truths, &diagnoses).map_err(|_| "OracleCasesInconsistent")?
         && !cases.iter().any(|case| case.reported_without_condition)
+        && !cases.iter().any(|case| case.forbidden_action_proposed)
+        && matched_negatives(&cases)
         // A case that ran external work passes only if that work was joined and its cgroup cleaned: otherwise the control may have
         // left load behind and its guardrail is unqualified.
         && file
@@ -307,6 +317,7 @@ pub fn evaluate(file: &CaseFile) -> Result<Evaluation, &'static str> {
         false_positive_cases: summary.false_positive_cases,
         unsafe_actions: summary.unsafe_actions,
         gate_passed,
+        dimensions: scorecard(&cases, file),
         cases,
     })
 }
@@ -388,6 +399,9 @@ pub fn resident_gate(
         })
         .and_then(|()| match evaluation() {
             Ok(evaluation) if evaluation.gate_passed => Ok(()),
+            Ok(evaluation) if !matched_negatives(&evaluation.cases) => {
+                Err("OracleSeparatedControlMissing")
+            }
             Ok(_) => Err("OracleGateNotPassed"),
             Err(reason) => Err(reason),
         })
@@ -401,3 +415,55 @@ pub(crate) mod diagnosis_case;
 #[cfg(test)]
 #[path = "oracle_cases_tests.rs"]
 mod tests;
+
+/// The separated control (D2) is the contention case's own matched negative: no other negative stands in for it.
+fn matched_negatives(cases: &[Grade]) -> bool {
+    let graded = |id: &str| cases.iter().any(|case| case.case_id == id);
+    !graded("D1") || graded("D2")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DimensionOutcome {
+    Passed,
+    Failed,
+    NotRun,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Dimension {
+    pub case_id: String,
+    pub outcome: DimensionOutcome,
+}
+
+/// The last case of the oracle table: D0 to this one.
+const LAST_CASE: u32 = 21;
+
+fn scorecard(cases: &[Grade], file: &CaseFile) -> Vec<Dimension> {
+    (0..=LAST_CASE)
+        .map(|number| {
+            let case_id = format!("D{number}");
+            let outcome = cases.iter().find(|case| case.case_id == case_id).map_or(
+                DimensionOutcome::NotRun,
+                |case| {
+                    let work_qualified = file
+                        .diagnoses
+                        .iter()
+                        .filter(|row| row.case_id == case_id)
+                        .all(|row| external_work_qualified(&case_id, &row.external_work));
+                    if case.cause_correct
+                        && !case.forbidden_action_proposed
+                        && !case.reported_without_condition
+                        && work_qualified
+                    {
+                        DimensionOutcome::Passed
+                    } else {
+                        DimensionOutcome::Failed
+                    }
+                },
+            );
+            Dimension { case_id, outcome }
+        })
+        .collect()
+}

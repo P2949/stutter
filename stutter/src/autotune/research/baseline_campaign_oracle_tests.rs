@@ -200,11 +200,8 @@ fn readings_that_show_the_conditions_score_the_cases_and_the_same_run_without_th
     assert!(row(CleanIdle).abstained);
     assert_eq!(row(Contention).reported, ["runnable_delay"]);
     assert!(!row(GpuSaturated).reported.is_empty() && !row(GpuSaturated).abstained);
-    // What the host cannot show stays unscored for its own reason (no separate cores here); the writer on the game's device is scored.
-    assert_eq!(
-        shown[&Separated].refused.as_deref(),
-        Some("BlockedNoSeparateCores")
-    );
+    // The separated control runs on cores the game may not use and abstains; the writer on the game's device is scored.
+    assert!(row(Separated).abstained);
     assert_eq!(row(BlockIo).reported, ["io_pressure"]);
     // Each scored case carries what its two attempts measured, and the independent replay accepts the whole campaign.
     assert!(shown[&Contention].measured.is_some());
@@ -338,9 +335,6 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
     for study in &dispositions {
         let expected = match study.stage {
             Stage::Action(_) => (StudyResult::Unqualified, "ActionNotIndicated"),
-            Stage::Diagnosis(DiagnosisCase::Separated) => {
-                (StudyResult::Unqualified, "DiagnosisConditionUnproven")
-            }
             _ => (StudyResult::Qualified, ""),
         };
         assert_eq!(

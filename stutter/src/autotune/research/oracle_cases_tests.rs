@@ -388,3 +388,69 @@ fn a_grade_carries_the_recorded_basis_gate_target_action_and_external_work_not_a
     assert!(bare.target_identity.is_empty() && bare.action_account.is_empty());
     assert!(bare.external_work_guardrail.is_empty());
 }
+
+/// An action is allowed by what was observed, the contention case needs its own separated control, and each case of the
+/// table is scored on its own (PLAN 4).
+#[test]
+fn actions_follow_the_evidence_and_every_case_is_scored_on_its_own() {
+    // The injected runnable delay was not observed, yet an action was proposed: forbidden.
+    let mut unseen = file();
+    unseen.diagnoses[0] = row("cpu", 200, &[], false, true);
+    let evaluation = evaluate(&unseen).unwrap();
+    assert!(evaluation.cases[0].forbidden_action_proposed);
+    assert_eq!(evaluation.cases[0].allowed_actions, "none");
+    assert!(!evaluation.gate_passed);
+    // Observed without its condition as well: the observation allows nothing.
+    let mut always = file();
+    always.diagnoses[0].untreated_reported = vec!["runnable_delay".into()];
+    assert!(evaluate(&always).unwrap().cases[0].forbidden_action_proposed);
+
+    let named = |ids: &[(&str, Option<&str>)]| {
+        let truths: Vec<TruthRow> = ids.iter().map(|(id, cause)| truth(id, *cause)).collect();
+        let diagnoses = ids
+            .iter()
+            .map(|(id, cause)| {
+                let reported: Vec<&str> = cause.iter().copied().collect();
+                let mut row = row(id, 200, &reported, cause.is_none(), false);
+                if *id == "D1" {
+                    row.external_work =
+                        "workers=1 all_joined=true cleaned=true parent_cgroup=/x".into();
+                }
+                row
+            })
+            .collect();
+        evaluate(&CaseFile {
+            schema: 1,
+            committed_unix: 100,
+            truths_sha256: truths_digest(&truths),
+            truths,
+            diagnoses,
+        })
+        .unwrap()
+    };
+    let mut ids = vec![
+        ("D0", None),
+        ("D1", Some("runnable_delay")),
+        ("P6-IO-b", Some("io_pressure")),
+        ("D5", Some("gpu_bound")),
+    ];
+    assert!(!named(&ids).gate_passed, "D0 does not stand in for D2");
+    ids.push(("D2", None));
+    let evaluation = named(&ids);
+    assert!(evaluation.gate_passed);
+    assert_eq!(evaluation.dimensions.len(), 22);
+    let outcome = |id: &str| {
+        evaluation
+            .dimensions
+            .iter()
+            .find(|dimension| dimension.case_id == id)
+            .unwrap()
+            .outcome
+    };
+    for id in ["D0", "D1", "D2", "D5"] {
+        assert_eq!(outcome(id), DimensionOutcome::Passed, "{id}");
+    }
+    for id in ["D3", "D4", "D21"] {
+        assert_eq!(outcome(id), DimensionOutcome::NotRun, "{id}");
+    }
+}

@@ -36,6 +36,9 @@ pub(super) struct DiagnosisRun {
     shared_device: Option<bool>,
     blocked: Option<String>,
     topology: Option<CaseTopology>,
+    /// Stands in for the game's process tree, where there is no game process.
+    #[cfg(test)]
+    scripted_tree: Option<(Vec<u32>, String)>,
     origin: Option<std::time::Instant>,
     /// The finished setup of a study.
     finished: Option<(String, CaseSetup)>,
@@ -103,12 +106,13 @@ impl DiagnosisRun {
             return;
         }
         let Some(game) = self.game_pid else { return };
-        let Some((cpus, tree_generation)) =
-            crate::autotune::research::diagnosis_affinity::tree_affinity_generation(
-                std::path::Path::new("/proc"),
-                game,
-            )
-        else {
+        let observed = crate::autotune::research::diagnosis_affinity::tree_affinity_generation(
+            std::path::Path::new("/proc"),
+            game,
+        );
+        #[cfg(test)]
+        let observed = self.scripted_tree.clone().or(observed);
+        let Some((cpus, tree_generation)) = observed else {
             self.d2_observations_complete = false;
             return;
         };
@@ -259,6 +263,9 @@ impl DriverStudyAttempts {
             .clone()
             .map(|cpus| {
                 let generation = stutter_core::hash::sha256_hex(cpus.as_bytes());
+                self.pressure.diagnosis.scripted_tree = crate::topology::parse_cpu_list(&cpus)
+                    .ok()
+                    .map(|list| (list, generation.clone()));
                 (cpus, generation)
             })
             .or(observed);
