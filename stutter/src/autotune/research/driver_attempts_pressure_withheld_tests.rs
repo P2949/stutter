@@ -60,3 +60,21 @@ fn an_interrupted_diagnosis_load_does_not_start_again_in_the_same_attempt() {
         assert!(loading(&mut rig, 1_100));
     }
 }
+
+/// The resident window ends when its attempt stops running, so a later attempt's arrival or the study's freeze cannot
+/// stretch it past what the loads and the exposure samples covered.
+#[test]
+fn a_resident_window_ends_with_its_attempt() {
+    use crate::autotune::research::{driver::Step, resident_observer::ResidentObserver};
+    let observer = Arc::new(Mutex::new(ResidentObserver::default()));
+    let mut rig = rig();
+    rig.attempts = rig.attempts.with_resident(observer.clone());
+    rig.attempts.follow_resident(&Step::Running(1), 1_000);
+    rig.attempts.follow_resident(&Step::Waiting, 1_030);
+    assert!(observer.lock().unwrap().finished().is_empty(), "still open");
+    rig.attempts
+        .follow_resident(&Step::SettlementPending, 1_060);
+    let observer = observer.lock().unwrap();
+    assert_eq!(observer.finished().len(), 1);
+    assert_eq!(observer.finished()[0].ended_unix, 1_060);
+}

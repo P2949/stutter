@@ -255,7 +255,8 @@ fn the_latency_record_is_derived_from_the_runtimes_own_events_and_decides_throug
                 continue;
             };
             // The normal controller applies the action once in every attempt the gate allows, and restores it.
-            if acted.insert(process.pid) {
+            let first = acted.insert(process.pid);
+            if first {
                 steps = 0;
                 act_once(&gate, process);
             }
@@ -271,7 +272,8 @@ fn the_latency_record_is_derived_from_the_runtimes_own_events_and_decides_throug
                 histogram.record(tail);
             }
             let mut guard = resident.lock().unwrap();
-            for _ in 0..4 {
+            // The whole session arrives while its attempt runs: a process that has exited sends nothing more.
+            for _ in 0..if first { 60 } else { 0 } {
                 elapsed += 1_000;
                 // Both clocks advance together from the synthetic monitor origin at 5,000 s.
                 steps += 1;
@@ -297,7 +299,7 @@ fn the_latency_record_is_derived_from_the_runtimes_own_events_and_decides_throug
                     }],
                     0,
                 );
-                for frame in 0..100 {
+                for frame in 0..5 {
                     guard.observe_frame_at(
                         &FrameEvent {
                             elapsed_ms: source_ms,

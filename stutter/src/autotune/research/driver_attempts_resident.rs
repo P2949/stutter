@@ -376,6 +376,24 @@ impl DriverStudyAttempts {
         }
     }
 
+    /// A window ends with its attempt, not when the next one's game appears or the study is frozen.
+    pub(super) fn follow_resident(
+        &mut self,
+        step: &crate::autotune::research::driver::Step,
+        now: u64,
+    ) {
+        use crate::autotune::research::driver::Step;
+        if matches!(step, Step::Running(_) | Step::Waiting) {
+            return self.arm_resident(now);
+        }
+        if let Some((resident, latest)) = self.resident.as_mut() {
+            *latest = now;
+            if let Ok(mut observer) = resident.lock() {
+                observer.end_attempt(now);
+            }
+        }
+    }
+
     /// Keep every attempt's observed window beside the study as raw, immutable counters (write-once; a conflicting
     /// file means the windows cannot be recorded and the study simply has none).
     pub(super) fn record_resident(

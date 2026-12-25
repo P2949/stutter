@@ -645,7 +645,7 @@ impl StudyAttempts for DriverStudyAttempts {
         self.arm_gate_for(study);
         self.observe_feature(study, now);
         self.arm_telemetry();
-        self.arm_resident(now);
+        self.follow_resident(&step, now);
         let halted = matches!(step, Step::Halted(_));
         let terminal_failure = match step {
             Step::Stopped(class) => Some(class),
