@@ -46,3 +46,41 @@ fn repeated_runs_tell_a_regression_from_overlapping_noise() {
     assert!(refused(&base, &base[..3]).contains("at least 4 runs"));
     assert!(refused(&base, &base).contains("named twice"));
 }
+
+/// A task the baseline never had has no delta, so its own latency is held against the threshold (PLAN R2-08).
+#[test]
+fn a_task_new_in_the_current_runs_is_judged_by_the_threshold_itself() {
+    let root = tempfile::tempdir().unwrap();
+    let ms = 1_000_000;
+    let base = runs(root.path(), "base", &[2 * ms; 4]);
+    let current = runs(root.path(), "new", &[2 * ms; 4]);
+    for dir in &current {
+        let path = dir.join("session.json");
+        let mut session: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let mut task = session["tasks"][0].clone();
+        task["comm"] = "newcomer".into();
+        task["tid"] = 999_999.into();
+        task["latency"]["p99_ns"] = (8 * ms).into();
+        session["tasks"].as_array_mut().unwrap().push(task);
+        fs::write(&path, serde_json::to_vec(&session).unwrap()).unwrap();
+    }
+
+    let repeated = |p99_ms| {
+        compare_repeated(
+            &base,
+            &current,
+            Some(p99_ms),
+            None,
+            ComparisonScope::default(),
+        )
+        .unwrap()
+    };
+    let over = repeated(7.0);
+    assert_eq!(over.violations.len(), 1);
+    assert_eq!(over.violations[0].comm, "newcomer");
+    assert!(repeated(9.0).passed);
+    let single = |p99_ms| crate::report::check_percentile_regression(&base[0], &current[0], p99_ms);
+    assert!(single(7.0).is_err());
+    single(9.0).unwrap();
+}
