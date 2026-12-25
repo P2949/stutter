@@ -316,16 +316,17 @@ fn a_declared_capture_settles_only_with_a_bound_running_authenticated_producer()
     std::fs::set_permissions(archive.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let study_dir = std::fs::File::open(archive.path()).unwrap();
     use crate::autotune::research::raw_archive::{archive_capture, capture_matches};
-    assert!(!capture_matches(&study_dir, &record));
+    assert!(!capture_matches(&study_dir, uid(), &record));
     let mut room = crate::autotune::research::raw_archive::Room {
         used: 0,
         limit: u64::MAX,
     };
     archive_capture(&study_dir, &record, &mut 0, &mut room).unwrap();
-    assert!(capture_matches(&study_dir, &record));
+    assert!(capture_matches(&study_dir, uid(), &record));
+    resident_frames_are_compared(archive.path(), &study_dir, &record);
     let mut recounted = record.clone();
     recounted.frames = 3;
-    assert!(!capture_matches(&study_dir, &recounted));
+    assert!(!capture_matches(&study_dir, uid(), &recounted));
     let kept = archive
         .path()
         .join("raw/capture")
@@ -333,7 +334,7 @@ fn a_declared_capture_settles_only_with_a_bound_running_authenticated_producer()
         .join(&record.frame_log);
     std::fs::write(&kept, LOG.replace("59.9", "99.9")).unwrap();
     assert!(
-        !capture_matches(&study_dir, &record),
+        !capture_matches(&study_dir, uid(), &record),
         "same size, other content"
     );
 }
@@ -436,5 +437,56 @@ fn a_frame_log_past_the_read_limit_is_refused() {
             .to_string()
             .contains("larger than the read-back limit"),
         "{error}"
+    );
+}
+
+/// Every frame the runtime placed from the captured process is one of the log's own (PLAN T-06); the log above holds
+/// one of 16.69 ms and one of 16.64 ms.
+fn resident_frames_are_compared(
+    archive: &Path,
+    study_dir: &std::fs::File,
+    record: &ManagedCaptureRecordV1,
+) {
+    use crate::autotune::research::{
+        raw_archive::capture_matches,
+        resident_observer::{archive::rewrite_for_test, guard_events},
+    };
+    let frame = |frametime_ms: f64, placed: bool| {
+        let mut event = serde_json::json!({
+            "kind": "frame", "at": 1,
+            "event": {"elapsed_ms": 1, "frametime_ms": frametime_ms},
+        });
+        if placed {
+            event["origin"] = serde_json::json!({
+                "boot_id": "b", "clock": "monotonic", "epoch": 1, "generation": 1,
+                "uncertainty_ns": 0, "acquired": true, "lost_before": 0,
+            });
+        }
+        event
+    };
+    let matches = |pid: u32, events: Vec<serde_json::Value>| {
+        rewrite_for_test(
+            archive,
+            guard_events::FILE,
+            &[serde_json::json!({"pid": pid, "start_ticks": record.start_ticks, "events": events})],
+        );
+        capture_matches(study_dir, uid(), record)
+    };
+    let pid = record.pid;
+    assert!(matches(
+        pid,
+        vec![frame(16.64, true), frame(16.69, true), frame(99.0, false)]
+    ));
+    assert!(
+        !matches(pid, vec![frame(16.70, true)]),
+        "a frame the log never had"
+    );
+    assert!(
+        !matches(pid, vec![frame(16.69, true), frame(16.69, true)]),
+        "more of one frame than the log holds"
+    );
+    assert!(
+        matches(pid + 1, vec![frame(99.0, true)]),
+        "another process's frames"
     );
 }

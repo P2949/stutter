@@ -26,19 +26,36 @@ impl FramePopulation {
 
 /// Counts the frame population of a finished log's bytes.
 pub fn frame_population(bytes: &[u8]) -> anyhow::Result<FramePopulation> {
+    let mut population = FramePopulation::default();
+    rows(bytes, |outcome| match outcome {
+        LineOutcome::Frame(_) => population.frames += 1,
+        LineOutcome::NotData => {}
+        LineOutcome::Rejected => population.rejected += 1,
+        LineOutcome::NoTimestamp => population.untimed += 1,
+    })?;
+    Ok(population)
+}
+
+/// The frame time of every frame of a finished log, in the log's order.
+pub fn frame_times(bytes: &[u8]) -> anyhow::Result<Vec<f64>> {
+    let mut times = Vec::new();
+    rows(bytes, |outcome| {
+        if let LineOutcome::Frame(frame) = outcome {
+            times.push(frame.frametime_ms);
+        }
+    })?;
+    Ok(times)
+}
+
+/// Every data line of the log, as the live parser reads it.
+fn rows(bytes: &[u8], mut each: impl FnMut(LineOutcome)) -> anyhow::Result<()> {
     let layout = detect_layout_from_reader(std::io::Cursor::new(bytes))?
         .context("the MangoHud log has no recognised frame header")?;
     let start = usize::try_from(layout.data_start_offset)?;
     let text = std::str::from_utf8(bytes.get(start..).unwrap_or_default())?;
     let mut parser = MangoHudLiveParser::new(layout.schema);
-    let mut population = FramePopulation::default();
     for line in text.lines() {
-        match parser.parse_line_checked(line) {
-            LineOutcome::Frame(_) => population.frames += 1,
-            LineOutcome::NotData => {}
-            LineOutcome::Rejected => population.rejected += 1,
-            LineOutcome::NoTimestamp => population.untimed += 1,
-        }
+        each(parser.parse_line_checked(line));
     }
-    Ok(population)
+    Ok(())
 }

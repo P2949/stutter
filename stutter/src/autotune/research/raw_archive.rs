@@ -276,11 +276,12 @@ pub fn captures_verified(study_dir: &File, evidence_dir: &File, uid: u32) -> boo
         .values()
         .filter_map(|item| item.native_completion.as_deref())
         .filter_map(|native| native.managed_capture.as_ref())
-        .all(|record| capture_matches(study_dir, record))
+        .all(|record| capture_matches(study_dir, uid, record))
 }
 
-/// Whether the archived copy of one capture is the authenticated log with its sealed frame count.
-pub(super) fn capture_matches(study_dir: &File, record: &ManagedCaptureRecordV1) -> bool {
+/// Whether the archived copy of one capture is the authenticated log with its sealed frame count, and holds every
+/// frame the resident observer saw from that process.
+pub(super) fn capture_matches(study_dir: &File, uid: u32, record: &ManagedCaptureRecordV1) -> bool {
     let verify = || -> anyhow::Result<bool> {
         let folder = open_chain(study_dir, &capture_components(&record.capture_id)?, false)?;
         let bytes = read_bounded(&folder, &record.frame_log, MAX_CAPTURE_BYTES)?;
@@ -288,7 +289,8 @@ pub(super) fn capture_matches(study_dir: &File, record: &ManagedCaptureRecordV1)
         Ok(
             stutter_core::hash::sha256_hex(&bytes) == record.frame_log_sha256
                 && population.complete()
-                && population.frames == record.frames,
+                && population.frames == record.frames
+                && super::capture_subset::resident_frames_within(study_dir, uid, record, &bytes)?,
         )
     };
     verify().unwrap_or(false)

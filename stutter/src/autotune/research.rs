@@ -206,6 +206,7 @@ mod platform_evidence;
 mod platform_pressure;
 pub(crate) mod procedure;
 pub use platform_pressure::cpu_pressure_refusal_on_host;
+mod capture_subset;
 pub(crate) mod prefix_freeze;
 #[cfg_attr(
     not(test),
