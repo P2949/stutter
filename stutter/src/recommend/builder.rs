@@ -6,7 +6,7 @@ use std::{
 use anyhow::Context;
 
 use super::{
-    baseline_sample::BaselineSample,
+    baseline_sample::{BaselineSample, per_epoch},
     frame_rate::rate_per_thousand,
     model::{
         BaselineTuneConfidenceMetadata, BaselineTuneRecommendation,
@@ -86,7 +86,7 @@ pub fn build_baseline_tune_recommendation_for_baselines_with_options(
             }),
     );
 
-    let baseline_samples = load_baseline_samples(baseline_runs, &mut warnings)?;
+    let baseline_samples = load_baseline_samples(baseline_runs, &summary, &mut warnings)?;
     push_scenario_identity_warnings(&baseline_samples, &summary, &mut warnings, &options);
     let valid_baselines = baseline_samples
         .iter()
@@ -371,6 +371,7 @@ pub fn build_baseline_tune_recommendation_for_baselines_with_options(
 
 fn load_baseline_samples(
     baseline_runs: &[PathBuf],
+    summary: &TuneSummary,
     warnings: &mut Vec<String>,
 ) -> anyhow::Result<Vec<BaselineSample>> {
     let mut samples = Vec::with_capacity(baseline_runs.len());
@@ -408,9 +409,11 @@ fn load_baseline_samples(
             &baseline.intervals,
             &baseline.frame_events,
         );
+        let run_ms = baseline.session.core.duration_ms;
+        let (score, timed) = per_epoch(score, summary, run_ms, run_dir, warnings);
         let (_, scored_samples) = tune::tune_scored_record_counts(&baseline.intervals);
         let intervals_empty = baseline.intervals.is_empty();
-        let valid = !intervals_empty && scored_samples >= BASELINE_MIN_SCORED_SAMPLES;
+        let valid = timed && !intervals_empty && scored_samples >= BASELINE_MIN_SCORED_SAMPLES;
         if intervals_empty {
             warnings.push(format!(
                 "baseline {} intervals are missing",

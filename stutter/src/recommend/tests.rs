@@ -540,3 +540,37 @@ mod tail_tests {
         }
     }
 }
+
+fn lasting(baselines: &[PathBuf], duration_ms: u64) {
+    for dir in baselines {
+        let path = dir.join("session.json");
+        let mut session: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        session["duration_ms"] = duration_ms.into();
+        fs::write(path, serde_json::to_vec(&session).unwrap()).unwrap();
+    }
+}
+
+/// A baseline ten times as long as a tuning epoch has ten times the slow samples at the same rate, and its frame
+/// counts are no part of the score a candidate's is held against (PLAN CX-02).
+#[test]
+fn a_longer_baseline_is_compared_by_rate_not_by_raw_counts() {
+    for (name, over_5ms, verdict) in [
+        ("same-rate", 20, TuneRecommendationVerdict::Recommended),
+        ("lower-rate", 2, TuneRecommendationVerdict::NoRecommendation),
+    ] {
+        let baselines = write_repeated_baselines_with_frames(name, &[over_5ms; 4]);
+        lasting(&baselines, 10_000);
+        let tune = temp_dir(&format!("{name}-tune"));
+        write_tune(&tune, RankingConfidence::High, 100);
+
+        let rec = build_baseline_tune_recommendation_for_baselines(&baselines, &tune).unwrap();
+
+        assert_eq!(rec.baseline_over_5ms, (over_5ms + 5) / 10, "{name}");
+        assert_eq!(rec.verdict, verdict, "{name}: {:?}", rec.warnings);
+        for baseline in baselines {
+            fs::remove_dir_all(baseline).ok();
+        }
+        fs::remove_dir_all(tune).ok();
+    }
+}
