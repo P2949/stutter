@@ -1,6 +1,17 @@
-use std::path::PathBuf;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
-use crate::{scorer::StutterScore, tune::TuneSummary};
+use anyhow::Context;
+
+use crate::{
+    recorder::{SESSION_SCHEMA_VERSION, SessionMetadataCore},
+    scorer::StutterScore,
+    tune::TuneSummary,
+};
+
+const TUNE_SUMMARY_SCHEMA_VERSION: u32 = 1;
 
 /// One recorded baseline run as the recommendation compares it.
 pub(super) struct BaselineSample {
@@ -22,7 +33,7 @@ pub(super) struct BaselineSample {
 pub(super) fn per_epoch(
     mut score: StutterScore,
     summary: &TuneSummary,
-    run_ms: u64,
+    run: &SessionMetadataCore,
     run_dir: &std::path::Path,
     warnings: &mut Vec<String>,
 ) -> (StutterScore, bool) {
@@ -33,6 +44,14 @@ pub(super) fn per_epoch(
         .map_or(0, |candidate| {
             candidate.measure_seconds.saturating_mul(1000)
         });
+    let run_ms = run.duration_ms;
+    let newer = run.schema_version.is_newer_than(SESSION_SCHEMA_VERSION);
+    if newer {
+        warnings.push(format!(
+            "baseline {} was written by a newer stutter; it is not compared",
+            run_dir.display()
+        ));
+    }
     let timed = epoch_ms > 0 && run_ms > 0;
     if timed {
         let scale = |count: u64| {
@@ -49,5 +68,22 @@ pub(super) fn per_epoch(
         ));
     }
     score.total = score.scheduler_total();
-    (score, timed)
+    (score, timed && !newer)
+}
+
+/// The tuning summary of `tune_dir`. One written by a newer stutter is refused rather than read by this one's rules.
+pub(super) fn read_tune_summary(tune_dir: &Path) -> anyhow::Result<TuneSummary> {
+    let path = tune_dir.join("tuning_summary.json");
+    if !path.exists() {
+        anyhow::bail!("missing tuning summary: expected {}", path.display());
+    }
+    let bytes = fs::read(&path).with_context(|| format!("failed to read {}", path.display()))?;
+    let summary: TuneSummary = serde_json::from_slice(&bytes)
+        .with_context(|| format!("failed to parse {}", path.display()))?;
+    anyhow::ensure!(
+        summary.schema_version <= TUNE_SUMMARY_SCHEMA_VERSION,
+        "tuning summary {} was written by a newer stutter",
+        path.display()
+    );
+    Ok(summary)
 }

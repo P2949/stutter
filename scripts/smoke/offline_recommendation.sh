@@ -17,10 +17,10 @@ cat >"$baseline/session.json" <<JSON
   "schema_version": ${schema_version},
   "run_name": "baseline",
   "started_at": {"unix_seconds": 0, "unix_nanos": 0, "system_time_debug": "test"},
-  "ended_at": {"unix_seconds": 1, "unix_nanos": 0, "system_time_debug": "test"},
+  "ended_at": {"unix_seconds": 30, "unix_nanos": 0, "system_time_debug": "test"},
   "monotonic_start_ns": null,
   "monotonic_end_ns": null,
-  "duration_ms": 1000,
+  "duration_ms": 30000,
   "stop_reason": "test",
   "config": {
     "manual_pids": [1234],

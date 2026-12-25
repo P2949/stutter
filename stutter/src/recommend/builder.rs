@@ -1,12 +1,9 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
 use super::{
-    baseline_sample::{BaselineSample, per_epoch},
+    baseline_sample::{BaselineSample, per_epoch, read_tune_summary},
     frame_rate::rate_per_thousand,
     model::{
         BaselineTuneConfidenceMetadata, BaselineTuneRecommendation,
@@ -55,19 +52,7 @@ pub fn build_baseline_tune_recommendation_for_baselines_with_options(
         anyhow::bail!("at least one --baseline run is required");
     }
 
-    let summary_path = tune_dir.join("tuning_summary.json");
-    if !summary_path.exists() {
-        anyhow::bail!(
-            "missing tuning summary: expected {}",
-            summary_path.display()
-        );
-    }
-    let summary: TuneSummary = serde_json::from_slice(
-        &fs::read(&summary_path)
-            .with_context(|| format!("failed to read {}", summary_path.display()))?,
-    )
-    .with_context(|| format!("failed to parse {}", summary_path.display()))?;
-
+    let summary = read_tune_summary(tune_dir)?;
     let mut warnings = Vec::new();
     warnings.extend(summary.ranking_notes.iter().cloned());
     warnings.extend(
@@ -409,8 +394,7 @@ fn load_baseline_samples(
             &baseline.intervals,
             &baseline.frame_events,
         );
-        let run_ms = baseline.session.core.duration_ms;
-        let (score, timed) = per_epoch(score, summary, run_ms, run_dir, warnings);
+        let (score, timed) = per_epoch(score, summary, &baseline.session.core, run_dir, warnings);
         let (_, scored_samples) = tune::tune_scored_record_counts(&baseline.intervals);
         let intervals_empty = baseline.intervals.is_empty();
         let valid = timed && !intervals_empty && scored_samples >= BASELINE_MIN_SCORED_SAMPLES;

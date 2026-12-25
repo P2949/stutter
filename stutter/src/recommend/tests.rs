@@ -574,3 +574,31 @@ fn a_longer_baseline_is_compared_by_rate_not_by_raw_counts() {
         fs::remove_dir_all(tune).ok();
     }
 }
+
+#[test]
+fn a_summary_or_baseline_from_a_newer_stutter_is_not_compared() {
+    let set = |path: PathBuf, value: u32| {
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        json["schema_version"] = value.into();
+        fs::write(path, serde_json::to_vec(&json).unwrap()).unwrap();
+    };
+    let baselines = write_repeated_baselines("newer-baseline", &[2; 4]);
+    let tune = temp_dir("newer-tune");
+    write_tune(&tune, RankingConfidence::High, 100);
+    for dir in &baselines {
+        set(dir.join("session.json"), 999);
+    }
+
+    let rec = build_baseline_tune_recommendation_for_baselines(&baselines, &tune).unwrap();
+    assert_eq!(rec.baseline_valid_runs, 0);
+    assert_ne!(rec.verdict, TuneRecommendationVerdict::Recommended);
+
+    set(tune.join("tuning_summary.json"), 2);
+    let refused = build_baseline_tune_recommendation_for_baselines(&baselines, &tune);
+    assert!(refused.unwrap_err().to_string().contains("newer stutter"));
+    for baseline in baselines {
+        fs::remove_dir_all(baseline).ok();
+    }
+    fs::remove_dir_all(tune).ok();
+}
