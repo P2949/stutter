@@ -26,3 +26,37 @@ fn a_withheld_platform_never_starts_the_load_and_stops_a_running_one() {
     running.seen.lock().unwrap().withheld = false;
     assert!(!loaded(&mut running, 1_062) || loaded(&mut running, 1_130));
 }
+
+/// A health stop or a withheld platform ends a diagnosis case's load for that attempt: the next tick must not take the
+/// same attempt for a new one and load it again with a fresh time budget (PLAN Q-08).
+#[test]
+fn an_interrupted_diagnosis_load_does_not_start_again_in_the_same_attempt() {
+    use crate::autotune::research::oracle_cases::diagnosis_case::DiagnosisCase;
+    let study = plan(&parent())
+        .unwrap()
+        .into_iter()
+        .find(|study| study.stage == Stage::Diagnosis(DiagnosisCase::Contention))
+        .unwrap();
+    for interrupt in [
+        |seen: &mut Seen, on: bool| seen.health_blocked = on,
+        |seen: &mut Seen, on: bool| seen.withheld = on,
+        |seen: &mut Seen, on: bool| {
+            seen.treatment = Some(if on { Treatment::Off } else { Treatment::On })
+        },
+    ] {
+        let mut rig = rig();
+        let loading = |rig: &mut Rig, now: u64| {
+            rig.attempts.tick_pressure(&study, now, true);
+            rig.attempts.pressure.diagnosis_loading()
+        };
+        rig.seen.lock().unwrap().treatment = Some(Treatment::On);
+        assert!(loading(&mut rig, 1_000));
+        interrupt(&mut rig.seen.lock().unwrap(), true);
+        assert!(!loading(&mut rig, 1_001));
+        interrupt(&mut rig.seen.lock().unwrap(), false);
+        assert!(!loading(&mut rig, 1_002), "the same attempt loaded twice");
+        // Another attempt is its own.
+        rig.seen.lock().unwrap().index = Some(3);
+        assert!(loading(&mut rig, 1_100));
+    }
+}

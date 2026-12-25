@@ -23,6 +23,8 @@ const COMPILE_DIR: &str = "diagnosis-compile";
 pub(super) struct DiagnosisRun {
     /// The study and attempt the running setup belongs to.
     owner: Option<(String, u32)>,
+    /// The study and attempt whose setup has ended, however it ended: it is not set up again.
+    ended: Option<(String, u32)>,
     load: Option<OwnedLoad>,
     game_cpus: String,
     game_pid: Option<u32>,
@@ -62,6 +64,7 @@ impl DiagnosisRun {
         let Some((study, attempt)) = self.owner.take() else {
             return;
         };
+        self.ended = Some((study.clone(), attempt));
         let monotonic = self.milliseconds();
         let load = self.load.take().map(|mut load| {
             load.sample(now, monotonic);
@@ -226,6 +229,9 @@ impl DriverStudyAttempts {
             return;
         }
         let owner = (study.study_sha256.clone(), attempt);
+        if self.pressure.diagnosis.ended.as_ref() == Some(&owner) {
+            return;
+        }
         if self.pressure.diagnosis.owner.as_ref() != Some(&owner) {
             self.pressure.diagnosis.finish(now);
             self.start_case(study, case, game.pid.as_u32(), now);
