@@ -18,6 +18,7 @@ mod decode_coverage;
 mod dependencies;
 mod direct_prints;
 mod documentation;
+mod ebpf_insert_accounting;
 mod ebpf_layout;
 mod ebpf_switch_accounting;
 mod ebpf_wakeup_accounting;
