@@ -57,6 +57,18 @@ fn environment(environ: &[u8]) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// The server number a `DISPLAY` names: `:1`, `:1.0`, `unix:1` and `host:1` are all `1`. The host is ignored, which can
+/// only refuse more.
+pub(crate) fn x_server(display: &str) -> &str {
+    let number = display.rsplit(':').next().unwrap_or_default();
+    number.split('.').next().unwrap_or_default()
+}
+
+/// The socket a `WAYLAND_DISPLAY` names, whether given as a name or as a path to it.
+fn wayland_socket(display: &str) -> &str {
+    display.rsplit('/').next().unwrap_or_default()
+}
+
 /// Whether the game process (its `/proc/<pid>/environ`) runs on a seat of its own, apart from `live`.
 pub fn attest(game_environ: &[u8], live: &LiveSession) -> Result<IsolatedSeat, &'static str> {
     let env = environment(game_environ);
@@ -75,7 +87,9 @@ pub fn attest(game_environ: &[u8], live: &LiveSession) -> Result<IsolatedSeat, &
     if env.contains_key("HYPRLAND_INSTANCE_SIGNATURE") {
         return Err("GameOnTheLiveCompositor");
     }
-    if *wayland == live.wayland_display || *x == live.x_display {
+    if wayland_socket(wayland) == wayland_socket(&live.wayland_display)
+        || x_server(x) == x_server(&live.x_display)
+    {
         return Err("GameSharesTheLiveDisplay");
     }
     if env

@@ -111,10 +111,12 @@ impl FocusProbeFile {
                 || self.hyprctl.is_some()
                 || self.hyprland_instance.is_some()
                 || self.runtime_dir.is_some();
-            // `:1` and `:1.0` are one display.
-            let server = |name: &str| name.split('.').next().unwrap_or_default().to_owned();
+            // Spellings of one server (`:1`, `:1.0`, `unix:1`) are one display.
+            use crate::autotune::research::scripted_input::isolated_seat::x_server;
             return match (self.xprop, self.x_display) {
-                (Some(xprop), Some(display)) if !others && server(&display) != server(live_x) => {
+                (Some(xprop), Some(display))
+                    if !others && x_server(&display) != x_server(live_x) =>
+                {
                     Some(Probe::X11 {
                         xprop,
                         display,

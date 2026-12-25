@@ -42,7 +42,7 @@ fn a_device_with_no_seat_or_on_another_seat_is_never_written_to() {
     assert_eq!(udev_seat("E:ID_INPUT=1\nE:ID_SEAT=seat7\n"), "seat7");
     // The seat is the attested session's own (seat7): a device must be on exactly that one.
     let refused = |record: &str| {
-        DeviceInjector::new(Vec::<u8>::new(), &seat_for_test(), record, "input23").err()
+        DeviceInjector::new(Vec::<u8>::new(), &seat_for_test(), reads(record), "input23").err()
     };
     let path = "E:DEVPATH=/devices/virtual/input/input23\n";
     assert_eq!(
@@ -58,10 +58,12 @@ fn a_device_with_no_seat_or_on_another_seat_is_never_written_to() {
         Some("DeviceNotOnTheIsolatedSeat")
     );
     let own = "E:DEVPATH=/devices/virtual/input/input23\nE:ID_SEAT=seat7\n";
-    assert!(DeviceInjector::new(Vec::<u8>::new(), &seat_for_test(), own, "input23").is_ok());
+    assert!(DeviceInjector::new(Vec::<u8>::new(), &seat_for_test(), reads(own), "input23").is_ok());
     // The event node of the same device carries the same path prefix and is accepted too.
     let event = "E:DEVPATH=/devices/virtual/input/input23/event5\nE:ID_SEAT=seat7\n";
-    assert!(DeviceInjector::new(Vec::<u8>::new(), &seat_for_test(), event, "input23").is_ok());
+    assert!(
+        DeviceInjector::new(Vec::<u8>::new(), &seat_for_test(), reads(event), "input23").is_ok()
+    );
     // Another device's record, even with the right seat, is not the created device's: a different input number, a path that
     // only contains the text, no path at all, or a sysname that is not the kernel's form.
     for (record, sysname) in [
@@ -79,7 +81,7 @@ fn a_device_with_no_seat_or_on_another_seat_is_never_written_to() {
         (own, ""),
     ] {
         assert_eq!(
-            DeviceInjector::new(Vec::<u8>::new(), &seat_for_test(), record, sysname).err(),
+            DeviceInjector::new(Vec::<u8>::new(), &seat_for_test(), reads(record), sysname).err(),
             Some("RecordNotTheCreatedDevices"),
             "{record:?} {sysname:?}"
         );
@@ -134,7 +136,7 @@ fn a_device_on_the_isolated_seat_receives_whole_events_through_the_helper() {
     let injector = DeviceInjector::new(
         Shared(written.clone()),
         &seat(),
-        "E:DEVPATH=/devices/virtual/input/input23\nE:ID_SEAT=seat7\n",
+        reads("E:DEVPATH=/devices/virtual/input/input23\nE:ID_SEAT=seat7\n"),
         "input23",
     )
     .unwrap();
@@ -184,4 +186,35 @@ fn the_created_devices_name_comes_from_the_kernel_and_is_unavailable_on_anything
 /// A game that keeps the focus.
 fn focused() -> crate::autotune::research::scripted_input::seat_helper::FocusGuard {
     Box::new(|| true)
+}
+
+/// A udev reading that always gives `record`.
+fn reads(record: &str) -> impl FnMut() -> Option<String> + use<> {
+    let record = record.to_owned();
+    move || Some(record.clone())
+}
+
+/// A device that was right when it was checked and has since moved to the live seat, or gone, gets nothing.
+#[test]
+fn a_device_that_moved_or_vanished_after_it_was_checked_gets_no_event() {
+    use crate::autotune::research::scripted_input::seat_helper::Injector;
+    let own = "E:DEVPATH=/devices/virtual/input/input23\nE:ID_SEAT=seat7\n";
+    for stale in [
+        Some("E:DEVPATH=/devices/virtual/input/input23\nE:ID_SEAT=seat0\n"),
+        Some("E:DEVPATH=/devices/virtual/input/input23\n"),
+        Some("E:DEVPATH=/devices/virtual/input/input24\nE:ID_SEAT=seat7\n"),
+        None,
+    ] {
+        let mut readings = [Some(own), Some(own), stale].into_iter();
+        let mut injector = DeviceInjector::new(
+            Vec::<u8>::new(),
+            &seat_for_test(),
+            move || readings.next().flatten().map(str::to_owned),
+            "input23",
+        )
+        .unwrap();
+        assert_eq!(injector.inject(Key::W, true), Ok(()));
+        assert!(injector.inject(Key::W, false).is_err(), "{stale:?}");
+        assert_eq!(injector.writer.len(), 2 * EVENT_BYTES, "{stale:?}");
+    }
 }

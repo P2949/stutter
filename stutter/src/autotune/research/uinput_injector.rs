@@ -85,37 +85,59 @@ fn udev_devpath_names(record: &str, sysname: &str) -> bool {
 }
 
 /// Writes key events to a device proven attached to the isolated seat.
-pub struct DeviceInjector<W: Write> {
+pub struct DeviceInjector<W: Write, R: FnMut() -> Option<String>> {
     writer: W,
+    /// Reads the device's udev record as it is now.
+    record: R,
+    seat: String,
+    sysname: String,
 }
 
-impl<W: Write> DeviceInjector<W> {
-    /// `record` is the device\'s own udev record. The seat it must be on is the attested seat's own (the game session's
+/// Whether `record` is the record of the device `sysname` and puts it on `seat`.
+fn on_seat(record: &str, seat: &str, sysname: &str) -> Result<(), &'static str> {
+    // The record must be the created device's own: its kernel path names the `inputN` the kernel gave the device
+    // (`UI_GET_SYSNAME`), so another device's record, with a seat that happens to be right, is refused.
+    if !is_input_name(sysname) || !udev_devpath_names(record, sysname) {
+        return Err("RecordNotTheCreatedDevices");
+    }
+    if udev_seat(record) != seat {
+        return Err("DeviceNotOnTheIsolatedSeat");
+    }
+    Ok(())
+}
+
+impl<W: Write, R: FnMut() -> Option<String>> DeviceInjector<W, R> {
+    /// `record` reads the device\'s own udev record. The seat it must be on is the attested seat's own (the game session's
     /// logind seat), never a name the caller supplies, and that seat is never `seat0` (the live session's).
     pub fn new(
         writer: W,
         seat: &IsolatedSeat,
-        record: &str,
+        mut record: R,
         sysname: &str,
     ) -> Result<Self, &'static str> {
         let name = seat.seat();
         if name.is_empty() || name == "seat0" {
             return Err("IsolatedSeatNameIsTheLiveSeat");
         }
-        // The record must be the created device's own: its kernel path names the `inputN` the kernel gave the device
-        // (`UI_GET_SYSNAME`), so another device's record, with a seat that happens to be right, is refused.
-        if !is_input_name(sysname) || !udev_devpath_names(record, sysname) {
-            return Err("RecordNotTheCreatedDevices");
-        }
-        if udev_seat(record) != name {
-            return Err("DeviceNotOnTheIsolatedSeat");
-        }
-        Ok(Self { writer })
+        on_seat(
+            &record().ok_or("RecordNotTheCreatedDevices")?,
+            name,
+            sysname,
+        )?;
+        Ok(Self {
+            writer,
+            seat: name.to_owned(),
+            sysname: sysname.to_owned(),
+            record,
+        })
     }
 }
 
-impl<W: Write> Injector for DeviceInjector<W> {
+impl<W: Write, R: FnMut() -> Option<String>> Injector for DeviceInjector<W, R> {
     fn inject(&mut self, key: Key, down: bool) -> Result<(), &'static str> {
+        // A device can be retagged or replaced after it was checked, and then its events reach another seat.
+        let current = (self.record)().ok_or("RecordNotTheCreatedDevices")?;
+        on_seat(&current, &self.seat, &self.sysname)?;
         self.writer
             .write_all(&encode_key(key, down))
             .and_then(|()| self.writer.flush())

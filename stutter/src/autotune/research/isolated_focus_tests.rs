@@ -123,7 +123,8 @@ fn a_hyprland_session_is_asked_through_its_own_instance_and_only_the_games_pid_p
     let active = script(
         "hyprctl",
         &format!(
-            "[ \"$HYPRLAND_INSTANCE_SIGNATURE\" = sig-77 ] && [ \"$XDG_RUNTIME_DIR\" = '{}' ] && [ \"$*\" = '-j activewindow' ] \
+            "[ \"$*\" = '-j version' ] && {{ echo '{{\"tag\":\"v0.57.2\"}}'; exit; }}\n\
+             [ \"$HYPRLAND_INSTANCE_SIGNATURE\" = sig-77 ] && [ \"$XDG_RUNTIME_DIR\" = '{}' ] && [ \"$*\" = '-j activewindow' ] \
              && echo '{{\"address\":\"0x1\",\"class\":\"game\",\"pid\":100,\"title\":\"t\"}}'",
             dir.path().join("run").display()
         ),
@@ -187,5 +188,33 @@ fn an_x11_clients_own_claim_of_the_games_pid_is_not_focus() {
         let none = answering(active, "_NET_WM_PID(CARDINAL) = 100");
         assert_eq!(none.0, Err("IsolatedFocusUnreadable"), "{active}");
         assert_eq!(none.1.len(), 1, "invalid id is never sent back to xprop");
+    }
+}
+
+/// Only a compositor version whose process ids were read from its source is believed.
+#[test]
+fn a_compositor_of_an_unread_version_proves_no_focus() {
+    assert!(sway_version_verified(r#"{"major":1,"minor":12}"#));
+    assert!(sway_version_verified(r#"{"major":2,"minor":0}"#));
+    for old in [r#"{"major":1,"minor":11}"#, r#"{"major":1}"#, "1.12", ""] {
+        assert!(!sway_version_verified(old), "{old}");
+    }
+    assert!(hyprland_version_verified(r#"{"tag":"v0.57.2"}"#));
+    for old in [r#"{"tag":"v0.56.0"}"#, r#"{"tag":"0.57.2"}"#, "{}", ""] {
+        assert!(!hyprland_version_verified(old), "{old}");
+    }
+}
+
+/// Sway and Hyprland state 0 or -1 for a window whose process id they could not learn: neither is the game.
+#[test]
+fn a_compositor_that_could_not_learn_the_windows_process_id_proves_no_focus() {
+    for pid in [0, -1] {
+        let tree = serde_json::json!({ "id": 1, "type": "root", "nodes": [
+            { "id": 3, "type": "workspace", "name": "1", "nodes": [
+                { "id": 9, "type": "con", "pid": pid, "app_id": "game", "focused": true, "nodes": [], "floating_nodes": [] }
+            ], "floating_nodes": [] }
+        ], "floating_nodes": [] })
+        .to_string();
+        assert!(game_is_focused(&tree, 100).is_err(), "{pid}");
     }
 }

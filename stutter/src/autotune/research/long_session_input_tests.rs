@@ -36,7 +36,7 @@ impl Rig {
         std::fs::write(
             &swaymsg,
             format!(
-                "#!/bin/sh\nread -r tree < '{}'\necho \"$tree\"\n",
+                "#!/bin/sh\n[ \"$*\" = '-t get_version' ] && {{ echo '{{\"major\":1,\"minor\":12}}'; exit; }}\nread -r tree < '{}'\necho \"$tree\"\n",
                 rig.dir.path().join("tree.json").display()
             ),
         )

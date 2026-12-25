@@ -163,3 +163,20 @@ fn logind_must_confirm_the_seat_and_user_of_the_games_session() {
         Some("GameSessionNotKnownToLogind")
     );
 }
+
+/// Another spelling of a live display is still the live display.
+#[test]
+fn a_respelled_live_display_is_not_a_display_of_its_own() {
+    for (name, value) in [
+        ("DISPLAY", ":0.0"),
+        ("DISPLAY", "unix:0"),
+        ("DISPLAY", "localhost:0.1"),
+        ("WAYLAND_DISPLAY", "/run/user/1000/wayland-1"),
+    ] {
+        assert_eq!(
+            attest(&game(&[(name, value)]), &live()).err(),
+            Some("GameSharesTheLiveDisplay"),
+            "{name}={value}"
+        );
+    }
+}

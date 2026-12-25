@@ -5,7 +5,9 @@
 //! right and whose kernel-recorded peer is the expected user, names the display the helper's device is bound to
 //! (`BoundSink`, so `IsolatedSink` refuses it unless that is the attested seat), writes whole events with a bounded
 //! timeout, and reports a failed write rather than dropping it (the route then fails instead of passing as clean). Each
-//! acknowledgement names the transition it is for. A delivery that cannot be proven ends the connection: nothing more is
+//! acknowledgement names the transition it is for. It proves the peer speaks the protocol and read that transition, not
+//! that anything was injected: any process can compute it. That the peer injects rests on it being the very helper
+//! program `require_helper` checks. A delivery that cannot be proven ends the connection: nothing more is
 //! sent over a stream whose two sides may disagree, and the helper releases what it holds when the stream ends.
 
 use std::{
@@ -25,8 +27,7 @@ use super::{EVENT_BYTES, EventSink, isolated_seat::BoundSink};
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The first byte of what the helper sends back for each key transition it injected. A write is delivered only when every
-/// transition in it was acknowledged: a helper that read the bytes and injected nothing, or went away, is a failed
-/// delivery.
+/// transition in it was acknowledged: a helper that stayed silent or went away is a failed delivery.
 const ACK: u8 = 0x06;
 
 /// An acknowledgement: `ACK`, the number of the transition on this connection (counting from one), then a digest of that

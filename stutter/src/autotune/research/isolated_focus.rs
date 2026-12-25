@@ -21,6 +21,40 @@ use crate::foreground::{
 const QUERY_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_TREE_BYTES: u64 = 4 * 1024 * 1024;
 
+// The process id each compositor states was read from its source. Sway 1.12 (wlroots 0.20) and Hyprland 0.57 take a
+// Wayland client's id from the socket's credentials and an Xwayland window's from the X server (XRes
+// `LOCAL_CLIENT_PID`), never from the client's `_NET_WM_PID`; an id neither could learn is 0 or -1 and is refused.
+// An older compositor was not read and is not believed.
+const SWAY_VERIFIED: (u64, u64) = (1, 12);
+const HYPRLAND_VERIFIED: (u64, u64) = (0, 57);
+
+/// Whether a `swaymsg -t get_version` answer names a version whose process ids are verified.
+fn sway_version_verified(json: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(json).is_ok_and(|version| {
+        version["major"]
+            .as_u64()
+            .zip(version["minor"].as_u64())
+            .is_some_and(|version| version >= SWAY_VERIFIED)
+    })
+}
+
+/// Whether a `hyprctl -j version` answer (its `tag`, `v0.57.2`) names a version whose process ids are verified.
+fn hyprland_version_verified(json: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(json).is_ok_and(|version| {
+        version["tag"]
+            .as_str()
+            .and_then(|tag| tag.strip_prefix('v'))
+            .and_then(|tag| {
+                let mut parts = tag.split(['.', '-']);
+                Some((
+                    parts.next()?.parse::<u64>().ok()?,
+                    parts.next()?.parse::<u64>().ok()?,
+                ))
+            })
+            .is_some_and(|version| version >= HYPRLAND_VERIFIED)
+    })
+}
+
 /// Whether `tree_json` (a `swaymsg -t get_tree` answer) shows the focused window to be process `game_pid`.
 pub fn game_is_focused(tree_json: &str, game_pid: u32) -> Result<(), &'static str> {
     pins_to(
@@ -90,6 +124,14 @@ impl Probe {
     pub fn game_is_focused(&self, game_pid: u32) -> Result<(), &'static str> {
         match self {
             Self::Sway { swaymsg, socket } => {
+                let version = run(
+                    swaymsg,
+                    &["-t", "get_version"],
+                    &[("SWAYSOCK", socket.as_os_str())],
+                )?;
+                if !sway_version_verified(&version) {
+                    return Err("IsolatedCompositorPidUnverified");
+                }
                 game_is_focused(&query_tree(swaymsg, socket)?, game_pid)
             }
             Self::Hyprland {
@@ -97,17 +139,17 @@ impl Probe {
                 instance_signature,
                 runtime_dir,
             } => {
-                let json = run(
-                    hyprctl,
-                    &["-j", "activewindow"],
-                    &[
-                        (
-                            "HYPRLAND_INSTANCE_SIGNATURE",
-                            OsStr::new(instance_signature),
-                        ),
-                        ("XDG_RUNTIME_DIR", runtime_dir.as_os_str()),
-                    ],
-                )?;
+                let env = [
+                    (
+                        "HYPRLAND_INSTANCE_SIGNATURE",
+                        OsStr::new(instance_signature),
+                    ),
+                    ("XDG_RUNTIME_DIR", runtime_dir.as_os_str()),
+                ];
+                if !hyprland_version_verified(&run(hyprctl, &["-j", "version"], &env)?) {
+                    return Err("IsolatedCompositorPidUnverified");
+                }
+                let json = run(hyprctl, &["-j", "activewindow"], &env)?;
                 pins_to(
                     &hyprland_snapshot_from_activewindow_json(0, &json),
                     game_pid,
