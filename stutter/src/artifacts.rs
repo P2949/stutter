@@ -34,6 +34,8 @@ pub enum ArtifactKind {
     DisplayTopology,
     DmaBufEvents,
     GpuEngineSamples,
+    /// What had been lost by each interval, including intervals with no target records.
+    LossSeries,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -113,6 +115,14 @@ impl AsRef<Path> for ArtifactPath {
 }
 
 pub const ARTIFACT_SPECS: &[ArtifactSpec] = &[
+    ArtifactSpec {
+        kind: ArtifactKind::LossSeries,
+        file_name: "loss_series.json",
+        encoding: ArtifactEncoding::Ndjson,
+        required: false,
+        legacy_aliases: &[],
+        counter_field: None,
+    },
     ArtifactSpec {
         kind: ArtifactKind::WorkloadProgress,
         file_name: "workload_progress.json",
@@ -473,6 +483,7 @@ impl ArtifactSelection {
         let mut kinds = BTreeSet::from([
             ArtifactKind::WorkloadProgress,
             ArtifactKind::Interval,
+            ArtifactKind::LossSeries,
             ArtifactKind::IrqEvents,
             ArtifactKind::MigrationEvents,
             ArtifactKind::CpuFreqSamples,

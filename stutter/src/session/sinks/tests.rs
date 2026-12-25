@@ -3,6 +3,7 @@ use tokio::sync::mpsc;
 use super::*;
 use crate::{
     alert::AlertPayload,
+    artifacts::{ArtifactKind, ArtifactSelection},
     recorder::{LiveRecorder, SpikeEvent},
     session_events::MonitorEvent,
 };
@@ -116,4 +117,38 @@ fn alert_sink_counts_full_channel_drops() {
     sink.on_event(&event, &mut ctx).unwrap();
 
     assert_eq!(recorder.counters.alert_events_dropped_count, 1);
+}
+
+#[test]
+fn recorder_sink_writes_the_loss_of_an_interval_that_has_no_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut recorder = LiveRecorder::default();
+    recorder
+        .streams
+        .create_stream(dir.path(), ArtifactKind::LossSeries)
+        .unwrap();
+    let drop_counters = crate::ebpf_loader::DropCountersSnapshot {
+        ringbuf_reserve_failed: 4,
+        ..Default::default()
+    };
+    let event = MonitorEvent::Interval {
+        elapsed_ms: 2000,
+        records: Vec::new(),
+        drop_counters,
+    };
+    let mut ctx = MonitorSinkContext {
+        recorder: &mut recorder,
+        alert_sender: None,
+        output: MonitorOutputConfig::default(),
+    };
+
+    RecorderSink::new().on_event(&event, &mut ctx).unwrap();
+    recorder.streams.finish_all().unwrap();
+
+    let written = std::fs::read_to_string(dir.path().join("loss_series.json")).unwrap();
+    let sample: crate::recorder::LossSample = serde_json::from_str(written.trim()).unwrap();
+    assert_eq!(sample.elapsed_ms, 2000);
+    assert_eq!(sample.drop_counters.ringbuf_reserve_failed, 4);
+    assert!(ArtifactSelection::recording(false, false).contains(ArtifactKind::LossSeries));
+    assert!(ArtifactSelection::autotune_replay().contains(ArtifactKind::LossSeries));
 }

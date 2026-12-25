@@ -42,8 +42,9 @@ pub type RuntimeSliceRecord = crate::metrics::RuntimeSliceRecord;
 // Re-export from event_types.rs - these were pub in the original recorder.rs
 pub use event_types::{
     BlockIoRecord, CpuFreqRecord, DmaBufEventRecord, DrmFenceEventRecord, FocusEvent, FrameEvent,
-    GpuEngineSample, GpuSample, IrqEventRecord, KmsFlipEventRecord, MigrationEventRecord,
-    SpikeDiagnosticContext, SpikeEvent, TreeEvent, WaylandPresentationEventRecord,
+    GpuEngineSample, GpuSample, IrqEventRecord, KmsFlipEventRecord, LossSample,
+    MigrationEventRecord, SpikeDiagnosticContext, SpikeEvent, TreeEvent,
+    WaylandPresentationEventRecord,
 };
 // Re-export from live.rs - these were pub in the original recorder.rs
 pub use live::{ExporterState, LiveBuffers, LiveRecorder, RecordingCounters};

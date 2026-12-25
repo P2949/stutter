@@ -42,6 +42,7 @@ pub struct RunArtifacts {
     pub display_topology: Option<DisplayTopologySnapshot>,
     pub dmabuf_events: Vec<DmaBufEventRecord>,
     pub gpu_engine_samples: Vec<GpuEngineSample>,
+    pub loss_series: Vec<crate::recorder::LossSample>,
 
     pub validation: RunValidationReport,
 }

@@ -200,6 +200,7 @@ fn count_artifact_kind(kind: ArtifactKind, path: &Path) -> Result<usize> {
         }
         ArtifactKind::DmaBufEvents => count_ndjson_file::<DmaBufEventRecord>(path),
         ArtifactKind::GpuEngineSamples => count_ndjson_file::<GpuEngineSample>(path),
+        ArtifactKind::LossSeries => count_ndjson_file::<crate::recorder::LossSample>(path),
         ArtifactKind::Session | ArtifactKind::Metadata | ArtifactKind::DisplayTopology => {
             anyhow::bail!("artifact {:?} is not an NDJSON stream", kind)
         }

@@ -1,3 +1,5 @@
+mod intervals;
+
 use std::{fs, path::PathBuf};
 
 use anyhow::Context;
@@ -364,13 +366,7 @@ fn events_from_artifacts(artifacts: &session_io::RunArtifacts) -> Vec<MonitorEve
         removed_targets: removed_targets_from_session_tasks(&artifacts.session.tasks),
     });
 
-    for record in &artifacts.intervals {
-        events.push(MonitorEvent::Interval {
-            elapsed_ms: record.elapsed_ms,
-            records: vec![record.clone()],
-            drop_counters: artifacts.session.core.drop_counters.clone(),
-        });
-    }
+    events.extend(intervals::interval_events(artifacts));
 
     for event in &artifacts.spikes {
         events.push(MonitorEvent::Spike {

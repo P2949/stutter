@@ -41,7 +41,22 @@ impl MonitorEventSink for RecorderSink {
                     .push(ArtifactKind::WorkloadProgress, record.as_ref())
                     .map_err(|err| SinkError::new(self.name(), event.kind(), err))?;
             }
-            MonitorEvent::Interval { records, .. } => {
+            MonitorEvent::Interval {
+                elapsed_ms,
+                records,
+                drop_counters,
+            } => {
+                let sample = recorder::LossSample {
+                    elapsed_ms: *elapsed_ms,
+                    drop_counters: drop_counters.clone(),
+                };
+                push_artifact_event(
+                    ctx.recorder,
+                    ArtifactKind::LossSeries,
+                    &sample,
+                    "loss_series",
+                    |_| {},
+                );
                 ctx.recorder.counters.interval_record_count += records.len() as u64;
 
                 if ctx.recorder.streams.contains(ArtifactKind::Interval) {

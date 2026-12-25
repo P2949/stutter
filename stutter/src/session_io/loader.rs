@@ -202,6 +202,12 @@ pub fn load_run_artifacts(path: &Path, selection: ArtifactSelection) -> Result<R
         Vec::new()
     };
 
+    let loss_series = if selection.contains(ArtifactKind::LossSeries) {
+        loader.load_optional_ndjson(ArtifactKind::LossSeries)?
+    } else {
+        Vec::new()
+    };
+
     let mut artifacts = RunArtifacts {
         run_dir,
         session,
@@ -226,6 +232,7 @@ pub fn load_run_artifacts(path: &Path, selection: ArtifactSelection) -> Result<R
         display_topology,
         dmabuf_events,
         gpu_engine_samples,
+        loss_series,
         validation,
     };
 

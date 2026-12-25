@@ -558,3 +558,11 @@ mod tests {
         assert_eq!(record.correlation_basis.as_ref(), "request-pointer");
     }
 }
+
+/// The loss counters as they stood at one interval. Written for every interval, with or without task records, so a
+/// reader can tell when evidence was lost and not only that some was (PLAN T-03).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LossSample {
+    pub elapsed_ms: u64,
+    pub drop_counters: crate::ebpf_loader::DropCountersSnapshot,
+}
