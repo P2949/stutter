@@ -163,4 +163,6 @@ mod orchestration;
 
 mod anchor;
 
+mod anchored_evidence;
+
 mod oracle_bridge;
