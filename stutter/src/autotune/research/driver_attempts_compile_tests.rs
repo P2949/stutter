@@ -99,3 +99,40 @@ fn an_action_study_with_a_named_compiler_measures_outside_work_on_both_sides() {
         assert_eq!(row["load_seconds"], 100);
     }
 }
+
+/// Outside work that a health stop ended is not compiled a second time for the same try: that would be a second row for
+/// one attempt and a fresh time budget (PLAN Q-08).
+#[test]
+fn interrupted_outside_work_does_not_start_again_for_the_same_try() {
+    use crate::autotune::research::oracle_cases::diagnosis_case::compile_load::CompileCase;
+    let mut rig = rig();
+    let compiler = rig.root.path().join("cc");
+    std::fs::write(&compiler, "stand-in").unwrap();
+    rig.attempts.parent.compile_case = Some(CompileCase {
+        compiler,
+        compiler_sha256: stutter_core::hash::sha256_hex(b"stand-in"),
+    });
+    let study = plan(&parent())
+        .unwrap()
+        .into_iter()
+        .find(|study| matches!(study.stage, Stage::Action(_)))
+        .expect("an action study");
+    let dir = rig
+        .root
+        .path()
+        .join("studies")
+        .join(&study.study_sha256[..16]);
+    std::fs::create_dir_all(&dir).unwrap();
+    let work = dir.join("outside-compile");
+    rig.seen.lock().unwrap().treatment = Some(Treatment::On);
+    rig.attempts.tick_pressure(&study, 1_000, true);
+    assert!(work.exists(), "compiling");
+    rig.seen.lock().unwrap().health_blocked = true;
+    rig.attempts.tick_pressure(&study, 1_010, true);
+    rig.seen.lock().unwrap().health_blocked = false;
+    rig.attempts.tick_pressure(&study, 1_020, true);
+    assert!(!work.exists(), "the same try compiled twice");
+    rig.seen.lock().unwrap().index = Some(3);
+    rig.attempts.tick_pressure(&study, 1_100, true);
+    assert!(work.exists(), "another attempt is its own");
+}

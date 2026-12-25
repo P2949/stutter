@@ -247,6 +247,16 @@ impl DriverStudyAttempts {
         let Some((slot, try_number, treatment)) = current else {
             return;
         };
+        // A try whose work already ended keeps that one row: it is not compiled again with a fresh time budget.
+        let outside = &self.pressure.outside;
+        if outside.study == study.study_sha256
+            && outside
+                .rows
+                .iter()
+                .any(|row| row.slot == slot && row.try_number == try_number)
+        {
+            return;
+        }
         let (Some(compile), Some(dir)) = (self.parent.compile_case.clone(), self.work_path(study))
         else {
             return;
