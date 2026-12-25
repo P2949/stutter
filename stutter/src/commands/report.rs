@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use crate::{
     commands::input::{
         CheckCommandInput, ProveFixCommandInput, RecommendCommandInput, ReportCommandInput,
@@ -84,6 +86,21 @@ pub fn run_prove_fix_command(input: ProveFixCommandInput) -> anyhow::Result<()> 
 }
 
 pub fn run_check_command(input: CheckCommandInput) -> anyhow::Result<()> {
+    let scope = report::ComparisonScope {
+        filter_class: input.filter_class,
+        allow_removed_tasks: input.allow_removed_tasks,
+    };
+    if !input.repeat_baseline.is_empty() || !input.repeat_current.is_empty() {
+        let side = |first: PathBuf, more: Vec<PathBuf>| [vec![first], more].concat();
+        return report::check_repeated_regression(
+            &side(input.baseline, input.repeat_baseline),
+            &side(input.current, input.repeat_current),
+            input.max_regression_p99_ms,
+            input.max_max_regression_ms,
+            input.json,
+            scope,
+        );
+    }
     report::check_regression(
         &input.baseline,
         &input.current,
@@ -91,9 +108,6 @@ pub fn run_check_command(input: CheckCommandInput) -> anyhow::Result<()> {
         input.max_max_regression_ms,
         input.json,
         input.top,
-        report::ComparisonScope {
-            filter_class: input.filter_class,
-            allow_removed_tasks: input.allow_removed_tasks,
-        },
+        scope,
     )
 }

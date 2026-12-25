@@ -4,6 +4,7 @@ pub(crate) mod render;
 
 use std::path::Path;
 
+pub(crate) use analysis::aggregate_tasks;
 pub use analysis::{build_run_diff_summary, run_diff_summary_from_sessions};
 pub use model::{RunDiffSummary, TaskDeltaSummary};
 

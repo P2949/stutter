@@ -496,3 +496,4 @@ mod schema_roundtrip;
 mod replay_fixtures;
 
 mod regression_detection;
+mod regression_repeated;

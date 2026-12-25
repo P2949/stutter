@@ -318,6 +318,14 @@ pub(super) struct CheckArgs {
     /// Pass although some scored baseline tasks were not measured in the current run.
     #[arg(long)]
     pub(super) allow_removed_tasks: bool,
+
+    /// More baseline (and --repeat-current) runs. With four or more a side, a task regressed only if its median passed the threshold and
+    /// every current run is worse than every baseline run; an overlap is inconclusive and fails too.
+    #[arg(long = "repeat-baseline", value_name = "PATH")]
+    pub(super) repeat_baseline: Vec<PathBuf>,
+
+    #[arg(long = "repeat-current", value_name = "PATH")]
+    pub(super) repeat_current: Vec<PathBuf>,
 }
 
 #[derive(Args, Debug, Clone)]

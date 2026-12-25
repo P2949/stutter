@@ -43,7 +43,10 @@ fn ensure_distinct(baseline: &Path, current: &Path) -> anyhow::Result<()> {
 }
 
 /// A run that lost events, or measured another workload, says nothing about a regression.
-fn ensure_comparable_sessions(baseline: &SessionFile, current: &SessionFile) -> anyhow::Result<()> {
+pub(super) fn ensure_comparable_sessions(
+    baseline: &SessionFile,
+    current: &SessionFile,
+) -> anyhow::Result<()> {
     for (name, session) in [("baseline", baseline), ("current", current)] {
         anyhow::ensure!(
             session.core.intervals_dropped == 0 && session.core.drop_counters.total() == 0,
@@ -112,7 +115,7 @@ fn ensure_comparable_sessions(baseline: &SessionFile, current: &SessionFile) -> 
     Ok(())
 }
 
-fn ensure_quality(name: &str, path: &Path, session: &SessionFile) -> anyhow::Result<()> {
+pub(super) fn ensure_quality(name: &str, path: &Path, session: &SessionFile) -> anyhow::Result<()> {
     let validation = session_io::validate_run_dir_shallow(path)?;
     let quality = data_quality_summary(session, &validation);
     anyhow::ensure!(

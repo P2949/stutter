@@ -85,7 +85,7 @@ pub fn run_diff_summary_from_sessions(
     }
 }
 
-fn aggregate_tasks(
+pub(crate) fn aggregate_tasks(
     session: &SessionFile,
     filter_class: Option<TaskClass>,
 ) -> BTreeMap<TaskIdentitySummary, AggregatedTaskSummary> {

@@ -370,3 +370,31 @@ fn candidate_rejections(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tie_tests {
+    use super::*;
+
+    /// Equal scores are ordered by the cause's own priority, whatever order the candidates were built in (PLAN R2-07).
+    #[test]
+    fn equal_scores_are_ordered_by_cause_priority_not_by_insertion() {
+        let causes = [
+            StutterCause::CpuPressureCandidate,
+            StutterCause::GameThreadSchedulerDelay,
+        ];
+        let sorted = |order: [usize; 2]| {
+            let mut candidates = order.map(|at| DiagnosisCandidate {
+                cause: causes[at],
+                score: 0.5,
+                confidence: Confidence::Medium,
+                evidence: Vec::new(),
+            });
+            sort_candidates(&mut candidates);
+            candidates.map(|candidate| candidate.cause)
+        };
+        let mut expected = causes;
+        expected.sort_by_key(|cause| cause.priority());
+        assert_eq!(sorted([0, 1]), expected);
+        assert_eq!(sorted([1, 0]), expected);
+    }
+}

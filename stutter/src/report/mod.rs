@@ -58,6 +58,7 @@ pub(crate) mod html;
 pub(crate) mod load;
 mod model;
 pub(crate) mod regression;
+mod regression_repeated;
 pub(crate) mod render;
 pub(crate) mod text;
 
@@ -108,6 +109,9 @@ pub use regression::check_percentile_regression;
 pub use regression::{
     ComparisonScope, RegressionCheckSummary, RegressionViolation, check_regression,
 };
+pub use regression_repeated::check_repeated_regression;
+#[cfg(test)]
+pub use regression_repeated::compare_repeated;
 #[cfg(test)]
 pub(crate) use render::html::render_html_report;
 pub(crate) use render::text::render_check_summary;
