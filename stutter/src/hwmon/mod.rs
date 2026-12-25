@@ -1,6 +1,7 @@
 mod classify;
 mod discover;
 mod model;
+mod process_card;
 mod read;
 
 #[cfg(test)]
@@ -16,3 +17,4 @@ pub use discover::probe_hwmon_with_options;
 pub use model::HwmonReader;
 #[cfg(test)]
 use model::NvidiaState;
+pub(crate) use process_card::card_used_by;

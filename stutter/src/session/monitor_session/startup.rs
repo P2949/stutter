@@ -21,7 +21,13 @@ impl MonitorSession {
             .map(|c| (c.cpu, c.physical_package_id.clone().unwrap_or_default()))
             .collect();
 
-        let hwmon_runtime = HwmonRuntime::begin(&config, shared_hwmon);
+        let targets = [config.target.target_pids.as_slice(), &target_plan.tree_pids].concat();
+        let game_card = hwmon::card_used_by(
+            std::path::Path::new("/proc"),
+            std::path::Path::new("/sys/class/drm"),
+            &targets,
+        );
+        let hwmon_runtime = HwmonRuntime::begin(&config, shared_hwmon, game_card);
         let (started, source_clock) = crate::metrics::source_clock::MonitorClockAnchor::start();
         let workload_progress_reader = config
             .recording
