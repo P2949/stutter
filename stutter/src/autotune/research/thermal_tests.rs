@@ -234,6 +234,7 @@ fn a_band_binds_the_pilots_sensors_and_rejects_a_different_sensor() {
             gpu_mc: Some(45_500),
             cpu_sensor: Some(cpu_id),
             gpu_sensor: Some(gpu_id),
+            cpu_policy: None,
         };
         Some(ThermalContext {
             start,
@@ -341,4 +342,74 @@ fn a_pilot_under_mixed_critical_limits_freezes_no_band() {
     );
     let legacy = band([plain(), plain()]).unwrap();
     assert_eq!((legacy.cpu_limit_mc, legacy.gpu_limit_mc), (None, None));
+}
+
+/// A CPU frequency policy that differs between attempts splits the study (PLAN 5.17); current frequencies are
+/// not policy, and a reading taken without a policy is not the same as an unchanged one.
+#[test]
+fn a_changed_frequency_policy_is_a_drifted_study_and_an_unread_one_is_unproven() {
+    let sys = tempfile::tempdir().unwrap();
+    let hwmon = sys.path().join("class/hwmon");
+    std::fs::create_dir_all(&hwmon).unwrap();
+    assert_eq!(read(&hwmon).cpu_policy, None);
+    let cpu = sys.path().join("devices/system/cpu");
+    let policy = cpu.join("cpufreq/policy0");
+    std::fs::create_dir_all(&policy).unwrap();
+    std::fs::create_dir_all(cpu.join("intel_pstate")).unwrap();
+    std::fs::write(policy.join("scaling_governor"), "powersave\n").unwrap();
+    std::fs::write(
+        policy.join("energy_performance_preference"),
+        "balance_performance\n",
+    )
+    .unwrap();
+    std::fs::write(cpu.join("intel_pstate/no_turbo"), "0\n").unwrap();
+    let before = read(&hwmon).cpu_policy;
+    assert!(before.is_some());
+    std::fs::write(policy.join("scaling_cur_freq"), "4400000\n").unwrap();
+    assert_eq!(read(&hwmon).cpu_policy, before);
+    for (file, value) in [
+        (
+            policy.join("energy_performance_preference"),
+            "performance\n",
+        ),
+        (cpu.join("intel_pstate/no_turbo"), "1\n"),
+    ] {
+        let was = read(&hwmon).cpu_policy;
+        std::fs::write(file, value).unwrap();
+        assert_ne!(read(&hwmon).cpu_policy, was);
+    }
+
+    let under = |start: Option<u64>, end: Option<u64>| {
+        let at = |cpu_policy| ThermalReading {
+            cpu_mc: Some(50_000),
+            gpu_mc: Some(45_000),
+            cpu_policy,
+            ..Default::default()
+        };
+        Some(ThermalContext {
+            start: at(start),
+            end: at(end),
+            limit: ThermalReading::default(),
+        })
+    };
+    let one = under(Some(1), Some(1));
+    assert_eq!(state(&[one, one]), ThermalState::Consistent);
+    assert_eq!(
+        state(&[one, under(Some(2), Some(2))]),
+        ThermalState::Drifted
+    );
+    // Switched at launch in every attempt alike is one condition; an attempt that ended elsewhere is not.
+    let switched = under(Some(1), Some(2));
+    assert_eq!(state(&[switched, switched]), ThermalState::Consistent);
+    assert_eq!(state(&[switched, one]), ThermalState::Drifted);
+    assert_eq!(state(&[one, under(None, None)]), ThermalState::Unproven);
+    // Results recorded before the field keep their meaning.
+    let older = under(None, None);
+    assert_eq!(state(&[older, older]), ThermalState::Consistent);
+    // A confirmation must launch under the policy its pilot froze.
+    let frozen = band([one, one]).unwrap();
+    assert!(frozen.admits(one));
+    assert!(!frozen.admits(under(Some(2), Some(2))));
+    assert!(!frozen.admits(older));
+    assert_eq!(band([one, under(Some(2), Some(2))]), None);
 }

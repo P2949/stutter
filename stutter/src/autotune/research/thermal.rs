@@ -28,6 +28,10 @@ pub struct ThermalReading {
     pub cpu_sensor: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu_sensor: Option<u64>,
+    /// A digest of the CPU frequency policy in force: driver, governor, energy preference, frequency limits and boost.
+    /// Absent from older records and where the host has no cpufreq.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_policy: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,12 +56,74 @@ fn temperature(dir: &Path, file: &str) -> Option<i32> {
 
 /// Read the CPU package (`coretemp`/`k10temp`) and GPU (`amdgpu`) temperatures under a hwmon root.
 pub fn read(hwmon_root: &Path) -> ThermalReading {
-    read_file(hwmon_root, "temp1_input")
+    let mut reading = read_file(hwmon_root, "temp1_input");
+    // The hwmon root is `<sys>/class/hwmon`; the policy files are under the same `<sys>`.
+    reading.cpu_policy = hwmon_root
+        .parent()
+        .and_then(Path::parent)
+        .and_then(|sys| cpu_policy(&sys.join("devices/system/cpu")));
+    reading
 }
 
 /// The same sensors' own critical temperatures.
 pub fn read_limits(hwmon_root: &Path) -> ThermalReading {
     read_file(hwmon_root, "temp1_crit")
+}
+
+/// FNV-1a over the parts, with a zero byte between them.
+fn digest<'a>(parts: impl IntoIterator<Item = &'a str>) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let bytes = parts
+        .into_iter()
+        .enumerate()
+        .flat_map(|(index, part)| (index > 0).then_some(0).into_iter().chain(part.bytes()));
+    for byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+/// The frequency policy of every CPU under `cpu_root`, or `None` where there is no policy or a file that is present
+/// cannot be read. Current frequencies are not part of it: they move with load.
+fn cpu_policy(cpu_root: &Path) -> Option<u64> {
+    let text = |path: &Path| match std::fs::read_to_string(path) {
+        Ok(text) => Some(text.trim().to_owned()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(String::new()),
+        Err(_) => None,
+    };
+    let mut policies = std::fs::read_dir(cpu_root.join("cpufreq"))
+        .ok()?
+        .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    policies.retain(|name| name.starts_with("policy"));
+    if policies.is_empty() {
+        return None;
+    }
+    policies.sort_unstable();
+    let mut parts = Vec::new();
+    for policy in &policies {
+        parts.push(policy.clone());
+        for file in [
+            "scaling_driver",
+            "scaling_governor",
+            "energy_performance_preference",
+            "scaling_min_freq",
+            "scaling_max_freq",
+        ] {
+            parts.push(text(&cpu_root.join("cpufreq").join(policy).join(file))?);
+        }
+    }
+    for file in [
+        "cpufreq/boost",
+        "intel_pstate/no_turbo",
+        "intel_pstate/min_perf_pct",
+        "intel_pstate/max_perf_pct",
+    ] {
+        parts.push(text(&cpu_root.join(file))?);
+    }
+    Some(digest(parts.iter().map(String::as_str)))
 }
 
 /// A digest of the driver, the physical device and the channel a reading came from.
@@ -66,20 +132,12 @@ fn sensor_identity(dir: &Path, name: &str, file: &str) -> Option<u64> {
     let device = std::fs::canonicalize(dir.join("device")).ok()?;
     let channel = file.split('_').next().unwrap_or(file);
     let label = std::fs::read_to_string(dir.join(format!("{channel}_label"))).unwrap_or_default();
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in name
-        .bytes()
-        .chain([0])
-        .chain(device.to_string_lossy().bytes())
-        .chain([0])
-        .chain(channel.bytes())
-        .chain([0])
-        .chain(label.trim().bytes())
-    {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    Some(hash)
+    Some(digest([
+        name,
+        &device.to_string_lossy(),
+        channel,
+        label.trim(),
+    ]))
 }
 
 /// One class's reading: with more than one matching device the sensor is ambiguous, so the reading is unknown rather
@@ -180,8 +238,25 @@ pub fn state(contexts: &[Option<ThermalContext>]) -> ThermalState {
                 .is_some_and(|t| t >= ceiling(c.limit.gpu_mc, GPU_CEILING_MC))
     });
     let (cpu, gpu) = (spread(|r| r.cpu_mc), spread(|r| r.gpu_mc));
+    // Every attempt launched under one CPU frequency policy and ended under one. The two may differ: a tool that
+    // switches policy while a game runs does so in every attempt alike.
+    let policies = |end: bool| {
+        all.iter()
+            .map(move |c| if end { c.end } else { c.start }.cpu_policy)
+    };
+    let differs = |end: bool| {
+        let mut known = policies(end).flatten();
+        known
+            .next()
+            .is_some_and(|first| known.any(|other| other != first))
+    };
+    let policy_changed = differs(false) || differs(true);
+    let policy_partly_unknown = [false, true]
+        .into_iter()
+        .any(|end| policies(end).any(|p| p.is_some()) && policies(end).any(|p| p.is_none()));
     let drifted = ended_limited
         || sensors_changed
+        || policy_changed
         || [cpu, gpu]
             .into_iter()
             .flatten()
@@ -190,6 +265,7 @@ pub fn state(contexts: &[Option<ThermalContext>]) -> ThermalState {
         ThermalState::Drifted
     } else if cpu.is_none()
         || gpu.is_none()
+        || policy_partly_unknown
         || all
             .iter()
             .any(|c| c.end.cpu_mc.is_none() || c.end.gpu_mc.is_none())
@@ -220,6 +296,9 @@ pub struct ThermalBand {
     pub cpu_sensor: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu_sensor: Option<u64>,
+    /// The CPU frequency policy the pilot's attempts launched under. Absent from a band frozen before it was bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_policy: Option<u64>,
     /// The sensors' own critical temperatures the pilot ran under: a confirmation under a different limit is not the same
     /// experiment (A45-10). Absent from a band frozen before they were bound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -252,11 +331,15 @@ pub fn band(contexts: impl IntoIterator<Item = Option<ThermalContext>>) -> Optio
             tolerance_mc: MAX_START_SPREAD_MC,
             cpu_sensor: start.cpu_sensor,
             gpu_sensor: start.gpu_sensor,
+            cpu_policy: start.cpu_policy,
             cpu_limit_mc: limit.cpu_mc,
             gpu_limit_mc: limit.gpu_mc,
         });
         // Pilot attempts read from different sensors, or under different critical limits, are not one comparison: there is
         // no band, never one that quietly forgets which sensor or limit it was (A47-03, A48-04).
+        if !first && band.cpu_policy != start.cpu_policy {
+            return None;
+        }
         if !first && (band.cpu_sensor != start.cpu_sensor || band.gpu_sensor != start.gpu_sensor) {
             return None;
         }
@@ -336,6 +419,9 @@ impl ThermalBand {
                     .is_none_or(|limit| context.limit.gpu_mc == Some(limit));
             sensors
                 && limits
+                && self
+                    .cpu_policy
+                    .is_none_or(|policy| context.start.cpu_policy == Some(policy))
                 && inside(context.start.cpu_mc, self.cpu_low_mc, self.cpu_high_mc)
                 && inside(context.start.gpu_mc, self.gpu_low_mc, self.gpu_high_mc)
         })

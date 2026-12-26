@@ -375,6 +375,7 @@ mod tests {
             tolerance_mc: 4_000,
             cpu_sensor: None,
             gpu_sensor: None,
+            cpu_policy: None,
             cpu_limit_mc: None,
             gpu_limit_mc: None,
         }
@@ -395,6 +396,7 @@ mod tests {
             tolerance_mc: 10_000,
             cpu_sensor: None,
             gpu_sensor: None,
+            cpu_policy: None,
             ..band()
         });
         assert!(
@@ -418,6 +420,7 @@ mod tests {
             tolerance_mc: 10_000,
             cpu_sensor: None,
             gpu_sensor: None,
+            cpu_policy: None,
             ..band()
         };
         assert!(!rule_with(absurd).is_consistent());
@@ -461,6 +464,7 @@ mod tests {
             tolerance_mc: super::super::thermal::MAX_START_SPREAD_MC,
             cpu_sensor: None,
             gpu_sensor: None,
+            cpu_policy: None,
             ..band()
         };
         let mut rule = rule_with(legacy);
