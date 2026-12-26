@@ -239,10 +239,7 @@ fn open_study_campaign(
     let root = File::from(crate::syscall::open_dir_no_symlinks(study_dir)?);
     let meta = root.metadata()?;
     anyhow::ensure!(
-        meta.is_dir()
-            && meta.uid() == uid
-            && meta.mode() & 0o077 == 0
-            && meta.ino() == expected.inode,
+        expected.is_root_after_reboot(&meta, uid),
         "the study root is not the one the campaign named"
     );
     let digest = intent.digest()?;

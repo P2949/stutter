@@ -234,3 +234,24 @@ fn a_study_root_renumbered_by_a_later_boot_is_still_the_campaigns_root() {
         "{error:#}"
     );
 }
+
+#[test]
+fn a_later_boot_knows_the_study_root_by_inode_owner_and_mode_but_not_device_number() {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    let root = tempfile::tempdir().unwrap();
+    private(root.path());
+    let meta = std::fs::metadata(root.path()).unwrap();
+    let identity = crate::autotune::research::StudyRootIdentity {
+        device: meta.dev() + 1,
+        inode: meta.ino(),
+    };
+    assert!(identity.is_root_after_reboot(&meta, meta.uid()));
+    assert!(!identity.is_root_after_reboot(&meta, meta.uid() + 1));
+    let other = crate::autotune::research::StudyRootIdentity {
+        inode: meta.ino() + 1,
+        ..identity
+    };
+    assert!(!other.is_root_after_reboot(&meta, meta.uid()));
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o750)).unwrap();
+    assert!(!identity.is_root_after_reboot(&std::fs::metadata(root.path()).unwrap(), meta.uid()));
+}

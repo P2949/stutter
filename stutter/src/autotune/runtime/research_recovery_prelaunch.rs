@@ -62,6 +62,7 @@ pub(super) fn open_campaign(
     lease: &CampaignLease,
     study_path: Option<&Path>,
 ) -> anyhow::Result<Option<(File, ResearchIntentV1)>> {
+    // Recovery also runs in a later boot than the campaign's; the intent inside the root must still be the lease's.
     let Some(expected) = lease.study_root() else {
         anyhow::ensure!(study_path.is_none(), "UnsafeToResume: study root changed");
         return Ok(None);
@@ -72,11 +73,7 @@ pub(super) fn open_campaign(
     let root = File::from(crate::syscall::open_dir_no_symlinks(path)?);
     let metadata = root.metadata()?;
     anyhow::ensure!(
-        metadata.is_dir()
-            && metadata.uid() == uid
-            && metadata.mode() & 0o077 == 0
-            && metadata.dev() == expected.device
-            && metadata.ino() == expected.inode,
+        expected.is_root_after_reboot(&metadata, uid),
         "UnsafeToResume: study root identity changed"
     );
     let campaign = File::from(crate::syscall::openat_dir_nofollow(

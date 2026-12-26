@@ -370,6 +370,15 @@ pub struct StudyRootIdentity {
     pub inode: u64,
 }
 
+impl StudyRootIdentity {
+    /// Whether `meta` is this root as a later boot may see it: private, `uid`'s, the recorded inode. Not `device`, which
+    /// btrfs renumbers at each mount; the contents are proven separately.
+    pub(crate) fn is_root_after_reboot(&self, meta: &std::fs::Metadata, uid: u32) -> bool {
+        use std::os::unix::fs::MetadataExt as _;
+        meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0 && meta.ino() == self.inode
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProtonSource {
