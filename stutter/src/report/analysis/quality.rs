@@ -178,7 +178,7 @@ pub(crate) fn data_quality_summary(
 
         if drop_counters.block_fallback_key_collisions > 0 {
             reasons.push(format!(
-                "block I/O fallback key collisions detected: {} ambiguous fallback samples were dropped; block I/O latency coverage may be incomplete",
+                "block I/O fallback key collisions detected: {} ambiguous requests were not measured; block I/O latency coverage may be incomplete",
                 drop_counters.block_fallback_key_collisions
             ));
         }

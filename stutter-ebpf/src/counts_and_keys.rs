@@ -110,12 +110,72 @@ pub(crate) fn block_request_key(sector: u64, dev: u32, nr_sector: u32, rwbs: u64
 /// Recorded for a request a thread outside the target queued. No thread has this id in user space.
 pub(crate) const FOREIGN_QUEUER: u32 = 0;
 
+/// Recorded when a second request is queued at the same place of a disk before the first is
+/// issued: which thread queued which is not known.
+pub(crate) const AMBIGUOUS_QUEUER: u32 = u32::MAX;
+
+/// Where a queued request starts. Two disks number their sectors independently, so the sector
+/// alone does not name a request.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct QueuedKey {
+    pub sector: u64,
+    pub disk: u32,
+    /// Always zero: the kernel hashes every byte of a map key.
+    pub pad: u32,
+}
+
+/// The key of the request on `dev`. `block_getrq` names a partition, the request tracepoints name
+/// its whole disk, which is `disk` for a partition and nothing for a device that is its own disk.
+#[inline(always)]
+pub(crate) fn queued_key(sector: u64, dev: u32, disk: Option<u32>) -> QueuedKey {
+    QueuedKey {
+        sector,
+        disk: match disk {
+            Some(disk) => disk,
+            None => dev,
+        },
+        pad: 0,
+    }
+}
+
+/// The map of queued submitters, as far as recording one needs it.
+pub(crate) trait QueuedRequests {
+    /// Adds an entry only where there is none.
+    fn insert_new(&mut self, key: &QueuedKey, queuer: u32) -> bool;
+    fn holds(&self, key: &QueuedKey) -> bool;
+    fn replace(&mut self, key: &QueuedKey, queuer: u32) -> bool;
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Queued {
+    Recorded,
+    /// The entry now names no thread, so neither request is measured.
+    Ambiguous,
+    Failed,
+}
+
+#[inline(always)]
+pub(crate) fn record_queued<M: QueuedRequests>(
+    requests: &mut M,
+    key: &QueuedKey,
+    queuer: u32,
+) -> Queued {
+    if requests.insert_new(key, queuer) {
+        Queued::Recorded
+    } else if requests.holds(key) && requests.replace(key, AMBIGUOUS_QUEUER) {
+        Queued::Ambiguous
+    } else {
+        Queued::Failed
+    }
+}
+
 /// The thread a request issue is measured for: the one that submitted it, if that is a target
 /// thread. A request with no record of its submitter is not measured.
 #[inline(always)]
 pub(crate) fn measured_thread(queuer: Option<u32>) -> Option<u32> {
     match queuer {
-        Some(FOREIGN_QUEUER) | None => None,
+        Some(FOREIGN_QUEUER | AMBIGUOUS_QUEUER) | None => None,
         Some(tid) => Some(tid),
     }
 }

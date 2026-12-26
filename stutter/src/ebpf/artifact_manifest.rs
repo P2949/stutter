@@ -15,6 +15,7 @@ pub(crate) const EBPF_EVENT_ABI_VERSION: u32 = 1;
 
 pub(crate) const EBPF_MAP_NAMES: &[&str] = &[
     "BLOCK_QUEUED",
+    "BLOCK_DISK",
     "BLOCK_START",
     "CPU_RUNNABLE_DEPTH",
     "DROP_COUNTERS",

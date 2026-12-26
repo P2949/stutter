@@ -5,7 +5,15 @@
 
 use super::*;
 
+/// A format for `tracepoint`, and a readable `block_getrq` beside the issue format.
 fn write_block_format(events_root: &Path, tracepoint: &str, contents: &str) {
+    if tracepoint == "block_rq_issue" {
+        write_block_format(
+            events_root,
+            "block_getrq",
+            &block_rq_format(None, None, None),
+        );
+    }
     let dir = events_root.join("block").join(tracepoint);
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("format"), contents).unwrap();
@@ -334,4 +342,21 @@ fn ebpf_block_io_complete_uses_loader_injected_nr_sector_offset() {
             || source.contains("ctx.read_at::<u32>(nr_sector_offset as usize)"),
         "block_rq_complete should read nr_sector through the complete tracepoint offset"
     );
+}
+
+#[test]
+fn block_io_is_unavailable_without_a_readable_submitter_record() {
+    let temp = tempfile::tempdir().unwrap();
+    let events_root = temp.path();
+    let format = block_rq_format(Some((40, 8)), Some((48, 4)), Some((56, 8)));
+    write_block_format(events_root, "block_rq_issue", &format);
+    write_block_format(events_root, "block_rq_complete", &format);
+    let getrq = events_root.join("block/block_getrq/format");
+
+    let moved = block_rq_format(None, None, None).replace("offset:16", "offset:24");
+    write_block_format(events_root, "block_getrq", &moved);
+    assert!(!validate_block_io_tracepoint_offsets(events_root).block_rq);
+
+    fs::remove_file(getrq).unwrap();
+    assert!(!validate_block_io_tracepoint_offsets(events_root).block_rq);
 }

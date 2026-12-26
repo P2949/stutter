@@ -3,10 +3,7 @@
 //! Keeps request correlation and event emission out of the eBPF crate entrypoint file.
 
 use aya_ebpf::{
-    helpers::{bpf_get_current_pid_tgid, bpf_ktime_get_ns},
-    macros::map,
-    maps::LruHashMap,
-    programs::TracePointContext,
+    helpers::bpf_ktime_get_ns, macros::map, maps::LruHashMap, programs::TracePointContext,
 };
 use stutter_common::{
     BlockIoEvent, DROP_BLOCK_FALLBACK_KEY_COLLISION, DROP_BLOCK_START_INSERT_FAILED,
@@ -48,7 +45,7 @@ pub(crate) fn try_block_rq_issue(ctx: TracePointContext) -> u32 {
     }
     // Only a request a target thread submitted is tracked, whoever issues it, so that unrelated
     // system I/O cannot evict target entries from the start LRU map.
-    let Some(tid) = measured_thread(take_queuer(sector)) else {
+    let Some(tid) = measured_thread(take_queuer(dev, sector)) else {
         return 0;
     };
     let key = issued_request_key(&ctx, sector, dev);

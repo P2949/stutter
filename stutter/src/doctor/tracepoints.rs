@@ -76,6 +76,12 @@ const STUTTER_TRACEPOINT_FORMATS: &[TracepointDumpSpec] = &[
         expected_fields: IRQ_HANDLER_FIELDS,
     },
     TracepointDumpSpec {
+        tracepoint: "block/block_getrq",
+        relative_path: "block/block_getrq/format",
+        validation_name: None,
+        expected_fields: &[],
+    },
+    TracepointDumpSpec {
         tracepoint: "block/block_rq_issue",
         relative_path: "block/block_rq_issue/format",
         validation_name: None,

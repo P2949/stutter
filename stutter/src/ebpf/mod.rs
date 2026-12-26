@@ -4,6 +4,7 @@
 
 pub(crate) mod artifact_manifest;
 pub(crate) mod attach;
+pub(crate) mod block_disks;
 pub(crate) mod errors;
 pub(crate) mod ffi;
 pub(crate) mod load;

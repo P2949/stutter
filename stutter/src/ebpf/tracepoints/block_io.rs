@@ -27,6 +27,11 @@ pub(crate) fn validate_block_io_tracepoint_offsets(events_root: &Path) -> BlockI
     let issue_path = events_root.join("block/block_rq_issue/format");
     let complete_path = events_root.join("block/block_rq_complete/format");
 
+    // Without a readable submitter no request is measured, so block I/O is unavailable as a whole.
+    if !block_getrq_is_readable(events_root) {
+        return BlockIoTracepointOffsets::default();
+    }
+
     let issue = match parse_tracepoint_format_at(&issue_path) {
         Ok(format) => format,
         Err(err) => {
@@ -111,6 +116,32 @@ pub(crate) fn validate_block_io_tracepoint_offsets(events_root: &Path) -> BlockI
         block_rq_complete_nr_sector_offset,
         block_rq_complete_rwbs_offset,
     }
+}
+
+/// The program attached to `block_getrq` reads the device and the sector at the offsets the
+/// request tracepoints have them.
+fn block_getrq_is_readable(events_root: &Path) -> bool {
+    let path = events_root.join("block/block_getrq/format");
+    let readable = parse_tracepoint_format_at(&path).is_ok_and(|format| {
+        BLOCK_RQ_REQUIRED_METADATA_FIELDS
+            .iter()
+            .filter(|(field_name, ..)| matches!(*field_name, "dev" | "sector"))
+            .all(|(field_name, expected_offset, min_size)| {
+                tracepoint_field_has_offset_and_size(
+                    &format,
+                    field_name,
+                    *expected_offset as u32,
+                    *min_size,
+                )
+            })
+    });
+    if !readable {
+        log::warn!(
+            "block_io_tracepoint_format_unusable tracepoint=block_getrq path={} fallback=disabled",
+            path.display()
+        );
+    }
+    readable
 }
 
 fn validated_request_pointer_offset(format: &TracepointFormat) -> Option<u32> {

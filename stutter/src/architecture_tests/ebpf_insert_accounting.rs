@@ -57,6 +57,16 @@ fn every_map_insert_in_the_kernel_programs_accounts_for_its_failure() {
             "{failure} is not counted"
         );
     }
+    let queue = fs::read_to_string(sources.join("block_queue.rs")).unwrap();
+    for (outcome, counter) in [
+        ("Queued::Ambiguous => ", "DROP_BLOCK_FALLBACK_KEY_COLLISION"),
+        ("Queued::Failed => ", "DROP_BLOCK_START_INSERT_FAILED"),
+    ] {
+        assert!(
+            queue.contains(&format!("{outcome}increment_drop_counter({counter})")),
+            "{outcome}is not counted"
+        );
+    }
 }
 
 #[test]

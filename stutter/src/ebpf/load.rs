@@ -10,6 +10,7 @@ use crate::{
             AttachOps, AyaAttachOps, FaultPerfProbe, attach_drm_fence_tracepoints,
             attach_kms_tracepoints,
         },
+        block_disks::fill_partition_disks,
         load_plan::{apply_loader_plan, build_loader_plan},
         map_init::{AyaMapInitOps, InitializedEbpfMaps, initialize_ebpf_maps},
         maps::map_sizing_for_config_after_memlock,
@@ -332,6 +333,11 @@ pub fn load_and_attach(
             warning.key,
             warning.message
         );
+    }
+
+    // Filled before `block_getrq` is attached, so no record is keyed without its disk.
+    if activation_plan.has_probe(ProbeKey::BlockIo) {
+        fill_partition_disks(&mut ebpf, Path::new("/sys/class/block"))?;
     }
 
     {

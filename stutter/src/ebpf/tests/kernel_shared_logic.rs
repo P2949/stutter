@@ -6,10 +6,75 @@ use std::sync::atomic::{AtomicU32, Ordering};
 mod counts_and_keys;
 
 use counts_and_keys::{
-    FOREIGN_QUEUER, KmsFlipKey, WaitDone, WaitStart, add_to_count, block_request_key,
-    clamped_count, fill_display_identity, measured_thread, terminated_rwbs, wait_done,
-    wait_started,
+    FOREIGN_QUEUER, KmsFlipKey, Queued, QueuedKey, QueuedRequests, WaitDone, WaitStart,
+    add_to_count, block_request_key, clamped_count, fill_display_identity, measured_thread,
+    queued_key, record_queued, terminated_rwbs, wait_done, wait_started,
 };
+
+/// The queued-submitter map as the kernel holds it.
+#[derive(Default)]
+struct QueuedModel(std::collections::HashMap<QueuedKey, u32>);
+
+impl QueuedRequests for QueuedModel {
+    fn insert_new(&mut self, key: &QueuedKey, queuer: u32) -> bool {
+        let vacant = !self.0.contains_key(key);
+        if vacant {
+            self.0.insert(*key, queuer);
+        }
+        vacant
+    }
+
+    fn holds(&self, key: &QueuedKey) -> bool {
+        self.0.contains_key(key)
+    }
+
+    fn replace(&mut self, key: &QueuedKey, queuer: u32) -> bool {
+        self.0.insert(*key, queuer);
+        true
+    }
+}
+
+impl QueuedModel {
+    fn take(&mut self, dev: u32, sector: u64) -> Option<u32> {
+        self.0.remove(&queued_key(sector, dev, None))
+    }
+}
+
+#[test]
+fn equal_sectors_of_two_disks_keep_their_own_submitters() {
+    let (first_disk, second_disk) = (8 << 20, (8 << 20) | 16);
+    let (first_partition, second_partition) = (first_disk | 1, second_disk | 1);
+    let mut queued = QueuedModel::default();
+    // A target thread on one disk, a foreign one on the other, at the same sector.
+    for (partition, disk, queuer) in [
+        (first_partition, first_disk, 41),
+        (second_partition, second_disk, FOREIGN_QUEUER),
+    ] {
+        let key = queued_key(2_048, partition, Some(disk));
+        assert_eq!(record_queued(&mut queued, &key, queuer), Queued::Recorded);
+    }
+
+    // Issued in the other order, under the whole disks the request tracepoints name.
+    assert_eq!(measured_thread(queued.take(second_disk, 2_048)), None);
+    assert_eq!(measured_thread(queued.take(first_disk, 2_048)), Some(41));
+}
+
+#[test]
+fn a_place_queued_twice_before_issue_measures_neither_request() {
+    let disk = 8 << 20;
+    for (first, second) in [(41, FOREIGN_QUEUER), (FOREIGN_QUEUER, 41), (41, 42)] {
+        let mut queued = QueuedModel::default();
+        let key = queued_key(64, disk, None);
+        assert_eq!(record_queued(&mut queued, &key, first), Queued::Recorded);
+        assert_eq!(record_queued(&mut queued, &key, second), Queued::Ambiguous);
+
+        assert_eq!(measured_thread(queued.take(disk, 64)), None);
+        assert_eq!(measured_thread(queued.take(disk, 64)), None);
+        // The place is usable again afterwards.
+        assert_eq!(record_queued(&mut queued, &key, 43), Queued::Recorded);
+        assert_eq!(measured_thread(queued.take(disk, 64)), Some(43));
+    }
+}
 
 #[test]
 fn concurrent_increments_and_decrements_lose_nothing() {
@@ -168,7 +233,7 @@ fn a_request_is_measured_for_the_thread_that_submitted_it_whoever_issues_it() {
         ),
     ] {
         let readers = first_reader..first_reader + 4;
-        let mut queued = std::collections::HashMap::new();
+        let mut queued = QueuedModel::default();
         let (mut measured, mut issued_by_submitter, mut issued_by_worker) = (0, 0, 0);
         for (tid, kind, sector) in block_rows(capture) {
             match kind {
@@ -178,10 +243,11 @@ fn a_request_is_measured_for_the_thread_that_submitted_it_whoever_issues_it() {
                     } else {
                         FOREIGN_QUEUER
                     };
-                    queued.insert(sector, queuer);
+                    let key = queued_key(sector, 8 << 20, None);
+                    assert_eq!(record_queued(&mut queued, &key, queuer), Queued::Recorded);
                 }
                 "rq_issue" => {
-                    if let Some(owner) = measured_thread(queued.remove(&sector)) {
+                    if let Some(owner) = measured_thread(queued.take(8 << 20, sector)) {
                         assert!(readers.contains(&owner), "{owner} is not a reader");
                         measured += 1;
                         issued_by_submitter += usize::from(owner == tid);
