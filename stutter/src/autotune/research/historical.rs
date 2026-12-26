@@ -225,7 +225,9 @@ fn attempt_population(attempt: &File, uid: u32) -> anyhow::Result<Vec<(String, S
     Ok(out)
 }
 
-/// The study's campaign directory for this intent, with the study root re-identified exactly as the lease names it.
+/// The study's campaign directory for this intent. This is always read in a later boot than the campaign's, and a
+/// device number is handed out at mount time (btrfs renumbers across boots), so the root is re-identified by its inode,
+/// owner and mode; what is inside it is then proven against the sealed chain.
 fn open_study_campaign(
     study_dir: &Path,
     intent: &ResearchIntentV1,
@@ -240,7 +242,6 @@ fn open_study_campaign(
         meta.is_dir()
             && meta.uid() == uid
             && meta.mode() & 0o077 == 0
-            && meta.dev() == expected.device
             && meta.ino() == expected.inode,
         "the study root is not the one the campaign named"
     );

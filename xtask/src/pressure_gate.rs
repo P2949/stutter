@@ -117,6 +117,11 @@ mod tests {
     fn every_cpu_load_producer_asks_before_it_starts_and_no_other_file_owns_a_busy_loop() {
         let producers = [
             (
+                "production_smoke.rs",
+                "fn run_inner(",
+                "require_cpu_pressure_allowed(",
+            ),
+            (
                 "live_acceptance/mod.rs",
                 "pub fn burst(",
                 "pressure_gate::admit(",

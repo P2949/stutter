@@ -124,14 +124,17 @@ pub fn retire_settled(campaign_dir: &Path, uid: u32) -> anyhow::Result<String> {
 /// reads `launching`; the receipt, kept beside the study's own records, says why that is no longer an obligation.
 /// The receipt's own bytes and the identity of the study root it was sealed under: a copy of the same receipt under another study
 /// root is not the same evidence.
+/// The study root is bound as the campaign recorded it, not as it is numbered in this boot.
 fn historical_binding(
     receipt: &super::historical::HistoricalSettlementV1,
-    study_dir: &Path,
+    chain: &super::historical::LegacyChain,
 ) -> anyhow::Result<String> {
-    use std::os::unix::fs::MetadataExt as _;
-    let study = std::fs::metadata(study_dir)?;
+    let study = chain
+        .intent
+        .study_root
+        .ok_or_else(|| anyhow::anyhow!("the historical campaign names no study root"))?;
     let mut bound = serde_json::to_vec(receipt)?;
-    bound.extend_from_slice(format!("\n{}:{}", study.dev(), study.ino()).as_bytes());
+    bound.extend_from_slice(format!("\n{}:{}", study.device, study.inode).as_bytes());
     Ok(stutter_core::hash::sha256_hex(&bound))
 }
 
@@ -159,9 +162,9 @@ pub fn verify_historical_bindings(
         let archive = File::from(crate::syscall::open_dir_no_symlinks(
             &parent.join(&record.destination),
         )?);
-        let (_, receipt) = super::historical::verify_receipt(&archive, study_dir, uid)?;
+        let (chain, receipt) = super::historical::verify_receipt(&archive, study_dir, uid)?;
         anyhow::ensure!(
-            historical_binding(&receipt, study_dir)? == *bound,
+            historical_binding(&receipt, &chain)? == *bound,
             "the historical retirement is not bound to the receipt beside this study"
         );
     }
@@ -188,7 +191,7 @@ pub fn retire_historical(
         let (chain, receipt) = super::historical::verify_receipt(&lease, study_dir, uid)?;
         let meta = std::fs::symlink_metadata(path)?;
         anyhow::ensure!(meta.uid() == uid, "foreign campaign directory");
-        let binding = historical_binding(&receipt, study_dir)?;
+        let binding = historical_binding(&receipt, &chain)?;
         Ok(Proved {
             kind: txn::Kind::HistoricalReceipt,
             intent_sha256: receipt.intent_sha256,
@@ -268,7 +271,10 @@ fn retire_with(
     anyhow::ensure!(
         reopened.intent_sha256 == before.intent_sha256
             && reopened.events == before.events
-            && record.is_dir(&std::fs::symlink_metadata(&kept_path)?),
+            && record.is_dir(
+                &std::fs::symlink_metadata(&kept_path)?,
+                &parent_dir.metadata()?
+            ),
         "the retired campaign is not the one that was settled"
     );
     ensure_empty_release(campaign_dir, uid)?;
@@ -296,7 +302,6 @@ fn begin_or_retry(
                 old.state == txn::State::Abandoned
                     && old.kind == record.kind
                     && old.events == record.events
-                    && old.dir_device == record.dir_device
                     && old.dir_inode == record.dir_inode
                     && old.destination == record.destination
                     && old.binding_sha256 == record.binding_sha256
@@ -360,8 +365,9 @@ pub fn finish_interrupted(campaign_dir: &Path, uid: u32) -> anyhow::Result<bool>
             continue;
         }
         let active = std::fs::symlink_metadata(campaign_dir);
+        let beside = parent_dir.metadata()?;
         match std::fs::symlink_metadata(parent.join(&record.destination)) {
-            Ok(meta) if record.is_dir(&meta) => {
+            Ok(meta) if record.is_dir(&meta, &beside) => {
                 verify_archive(&parent.join(&record.destination), uid, &record)?;
                 match active {
                     Ok(meta) if meta.is_dir() => ensure_empty_release(campaign_dir, uid)?,
@@ -379,7 +385,7 @@ pub fn finish_interrupted(campaign_dir: &Path, uid: u32) -> anyhow::Result<bool>
             }
             // Nothing moved: the recorded campaign must still stand exactly where it was.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => match active {
-                Ok(meta) if record.is_dir(&meta) => {
+                Ok(meta) if record.is_dir(&meta, &beside) => {
                     record.mark(&parent_dir, name, txn::State::Abandoned)?;
                 }
                 _ => anyhow::bail!(

@@ -164,6 +164,16 @@ fn fixture(boot: &str, record_boot: &str) -> Fixture {
 
 /// `earlier` first runs and seals one try of the schedule's first slot, with all its own records, before the interrupted one.
 pub(crate) fn fixture_with(boot: &str, record_boot: &str, earlier: bool) -> Fixture {
+    fixture_numbered(boot, record_boot, earlier, 0)
+}
+
+/// `renumbered` is added to the study root's device number in the intent, as after a boot that numbered it differently.
+pub(crate) fn fixture_numbered(
+    boot: &str,
+    record_boot: &str,
+    earlier: bool,
+    renumbered: u64,
+) -> Fixture {
     let (lease_tmp, study_tmp) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     private(lease_tmp.path());
     private(study_tmp.path());
@@ -175,7 +185,7 @@ pub(crate) fn fixture_with(boot: &str, record_boot: &str, earlier: bool) -> Fixt
     intent.boot_id = boot.into();
     intent.max_attempts = 4;
     intent.study_root = Some(crate::autotune::research::StudyRootIdentity {
-        device: meta.dev(),
+        device: meta.dev() + renumbered,
         inode: meta.ino(),
     });
     intent.tools.push(ResearchTool {

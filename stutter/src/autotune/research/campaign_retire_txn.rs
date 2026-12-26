@@ -92,9 +92,10 @@ impl Txn {
         )
     }
 
-    /// Whether `meta` is the directory this record was written for.
-    pub(super) fn is_dir(&self, meta: &std::fs::Metadata) -> bool {
-        meta.is_dir() && meta.dev() == self.dir_device && meta.ino() == self.dir_inode
+    /// Whether `meta` is the directory this record was written for: the recorded inode, on the filesystem of the
+    /// `parent` it lives in. `dir_device` is not compared: a later boot may number the same filesystem differently.
+    pub(super) fn is_dir(&self, meta: &std::fs::Metadata, parent: &std::fs::Metadata) -> bool {
+        meta.is_dir() && meta.dev() == parent.dev() && meta.ino() == self.dir_inode
     }
 }
 

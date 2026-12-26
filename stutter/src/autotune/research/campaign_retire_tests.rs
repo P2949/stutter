@@ -177,13 +177,17 @@ fn a_retirement_records_its_intention_first_and_its_completion_last() {
     assert_eq!(record.intent_sha256, digest);
     assert_eq!(record.destination, retired_name(NAME, &digest));
     // It names the very directory that left, and that directory is what the archive now is.
-    assert!(record.is_dir(&std::fs::metadata(kept(parent.path(), &digest)).unwrap()));
+    let beside = std::fs::metadata(parent.path()).unwrap();
+    assert!(record.is_dir(
+        &std::fs::metadata(kept(parent.path(), &digest)).unwrap(),
+        &beside
+    ));
     assert_eq!(
         (record.dir_device, record.dir_inode),
         (original.dev(), original.ino())
     );
     // The active location is a different, empty directory.
-    assert!(!record.is_dir(&std::fs::metadata(&dir).unwrap()));
+    assert!(!record.is_dir(&std::fs::metadata(&dir).unwrap(), &beside));
 }
 
 #[test]
@@ -343,4 +347,23 @@ fn an_archive_that_cannot_be_looked_up_is_an_error_and_never_read_as_absent() {
     assert!(!is_retired(&dir, &digest).unwrap());
     // `/proc/version` is a file, so nothing can be looked up beneath it: not "not found", but unknown.
     assert!(is_retired(Path::new("/proc/version/x/research-campaign"), &digest).is_err());
+}
+
+#[test]
+fn a_retirement_interrupted_by_a_reboot_is_finished_though_the_device_was_renumbered() {
+    for (field, finishes) in [("dir_device", true), ("dir_inode", false)] {
+        let (parent, dir, uid, _) = campaign(Some(ResearchPhase::Completed));
+        retire_settled(&dir, uid).unwrap();
+        as_prepared(parent.path(), uid);
+        let record = std::fs::read_dir(parent.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.to_string_lossy().contains(".retiring-"))
+            .unwrap();
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+        value[field] = (value[field].as_u64().unwrap() + 1).into();
+        std::fs::write(&record, serde_json::to_vec(&value).unwrap()).unwrap();
+        assert_eq!(finish_interrupted(&dir, uid).is_ok(), finishes, "{field}");
+    }
 }

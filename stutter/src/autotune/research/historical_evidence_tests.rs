@@ -207,3 +207,30 @@ fn a_weaker_historical_retirement_record_is_refused_until_requalified_never_read
         );
     }
 }
+
+#[test]
+fn a_study_root_renumbered_by_a_later_boot_is_still_the_campaigns_root() {
+    use crate::autotune::research::lease_inspect::campaign_retire::{
+        retire_historical, verify_historical_bindings,
+    };
+    // btrfs hands out device numbers at mount time, so the recorded one need not be the one seen now.
+    let fx = fixture_numbered(OLD_BOOT, OLD_BOOT, false, 1);
+    settle_with(&fx, Now::quiet()).unwrap();
+    retire_historical(&fx.lease_path, &fx.study, fx.uid).unwrap();
+    verify_historical_bindings(&fx.lease_path, &fx.study, fx.uid).unwrap();
+    // A copy of the study elsewhere is another directory, whatever its contents.
+    let copy = tempfile::tempdir().unwrap();
+    private(copy.path());
+    let campaign = copy.path().join(fx.campaign.file_name().unwrap());
+    let copied = std::process::Command::new("cp")
+        .arg("-a")
+        .args([&fx.campaign, &campaign])
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    let error = verify_historical_bindings(&fx.lease_path, copy.path(), fx.uid).unwrap_err();
+    assert!(
+        error.to_string().contains("not the one the campaign named"),
+        "{error:#}"
+    );
+}

@@ -188,6 +188,8 @@ fn run_inner(root: &Path, args: &SmokeArgs) -> anyhow::Result<()> {
     fs::create_dir_all(&args.out)?;
     // Before anything is measured or mutated: no competing workload, or no test.
     isolation::ensure_quiet("before anything is measured or mutated")?;
+    // The fixtures create CPU load. A refusal is said here, with its reason, rather than by a fixture that dies unheard.
+    crate::pressure_gate::require_cpu_pressure_allowed("the production smoke's workload fixtures")?;
     let user = match &args.user {
         Some(user) => user.clone(),
         None => run_text("id", &["-un"])?.trim().to_owned(),
