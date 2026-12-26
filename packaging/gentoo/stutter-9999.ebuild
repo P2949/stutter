@@ -23,7 +23,7 @@ EGIT_REPO_URI="https://github.com/P2949/stutter.git"
 EGIT_BRANCH="main"
 
 # The exact reviewed source; the branch is only where it is found.
-EGIT_COMMIT="97c00f9870790b33486c66ccccce5081016e16b7"
+EGIT_COMMIT="e45d47714729d6b8bbff089872cf041834546de1"
 
 if [[ ${PV} == 9999 ]]; then
 	inherit git-r3

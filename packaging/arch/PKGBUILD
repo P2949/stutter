@@ -16,7 +16,7 @@ optdepends=('systemd: service units')
 provides=('stutter')
 conflicts=('stutter')
 # The exact reviewed source; update it together with pkgver.
-_commit=1bcc02507eaed80dce20b0ecced4cd3b0680d01f
+_commit=e45d47714729d6b8bbff089872cf041834546de1
 source=("git+https://github.com/P2949/stutter.git#commit=$_commit")
 # makepkg cannot checksum a git checkout; the commit above identifies the content.
 sha256sums=('SKIP')
