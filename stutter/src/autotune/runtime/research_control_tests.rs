@@ -270,6 +270,16 @@ fn admission_and_recovery_bind_the_observed_study_root() {
     assert!(CampaignLease::create(opened(), intent.clone(), facts.clone(), 100, 123, 456).is_err());
     intent.study_root = Some(root);
     let lease = CampaignLease::create(opened(), intent, facts.clone(), 100, 123, 456).unwrap();
+    // The reboot record and the controller lock the same directory: a live lease keeps the record out.
+    let held = crate::autotune::research::reboot_resume::checkpoint_observing(
+        &std::fs::File::from(opened()),
+        crate::syscall::geteuid(),
+        &|| panic!("the host is not read while a controller holds the campaign"),
+        "",
+        101,
+    )
+    .expect_err("a held campaign records nothing");
+    assert!(held.to_string().contains("in use"), "{held}");
     drop(lease);
     facts.study_root = Some(crate::autotune::research::StudyRootIdentity {
         device: 10,
