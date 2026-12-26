@@ -64,3 +64,19 @@ fn post_consumption_read_failures_use_correct_drop_counter() {
         "Expected at least 4 read failure checks in try_sched_switch post consumption"
     );
 }
+
+#[test]
+fn a_wakeup_of_the_task_leaving_the_cpu_is_discarded_on_every_switch() {
+    let scheduler = fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("stutter-ebpf/src/scheduler.rs"),
+    )
+    .unwrap();
+    let body = &scheduler[scheduler.find("pub(crate) fn try_sched_switch").unwrap()..];
+
+    // A switch to the idle task returns early, and still takes the previous task off its CPU.
+    let discard = body.find("discard_wakeup_of_leaving_task(&ctx);").unwrap();
+    assert!(discard < body.find("if next_pid <= 0 {").unwrap());
+}

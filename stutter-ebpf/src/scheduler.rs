@@ -32,6 +32,32 @@ use crate::{
     },
 };
 
+/// A task being switched out was running, so a wakeup still pending for it never waited on a run queue: the kernel
+/// traces `sched_wakeup` for a task that is woken while on its CPU. Left pending, it would be reported at the task's
+/// next switch-in as latency since then. A wakeup of a task that has left the CPU is traced after this switch.
+#[inline(always)]
+fn discard_wakeup_of_leaving_task(ctx: &TracePointContext) {
+    let mut prev_pid: i32 = 0;
+    if !read_i32(ctx, SCHED_SWITCH_PREV_PID_OFFSET, &mut prev_pid) || prev_pid <= 0 {
+        return;
+    }
+    let pid = prev_pid as u32;
+
+    let mut stale = WakeupData::default();
+    match wakeup_data::consume_pending_wakeup(pid, &mut stale) {
+        WAKEUP_CONSUME_OK => {}
+        WAKEUP_CONSUME_CURSOR_INSERT_FAILED => {
+            increment_drop_counter(DROP_WAKEUP_DATA_INSERT_FAILED);
+            if !wakeup_data::drop_pending_wakeup_after_cursor_failure(pid, &stale) {
+                return;
+            }
+        }
+        _ => return,
+    }
+    decrement_target_pending(stale.target_cpu);
+    remove_runnable_task_if_present(pid);
+}
+
 #[inline(always)]
 pub(crate) fn try_sched_wakeup(ctx: TracePointContext) -> u32 {
     let mut pid: i32 = 0;
@@ -108,6 +134,9 @@ pub(crate) fn try_sched_wakeup(ctx: TracePointContext) -> u32 {
 
 #[inline(always)]
 pub(crate) fn try_sched_switch(ctx: TracePointContext) -> u32 {
+    // Before anything about the next task: a switch to idle also takes the previous one off its CPU.
+    discard_wakeup_of_leaving_task(&ctx);
+
     let mut next_pid: i32 = 0;
     if !read_i32(&ctx, SCHED_SWITCH_NEXT_PID_OFFSET, &mut next_pid) {
         return 1;
