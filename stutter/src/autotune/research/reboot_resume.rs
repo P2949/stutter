@@ -3,6 +3,10 @@
 //! pins what was settled and sealed before the reboot, and the check after it proves that the boot changed, the
 //! build and system did not, and every sealed record is still the same. Whatever comes next needs its own
 //! authorization and must not run a sealed attempt again.
+//!
+//! The campaign lease and the study are separate directories. The record is written into the study, and only once
+//! the lease the controller locks is closed; nothing is ever written into the lease. The resident reads the records
+//! at admission ([`admission`]).
 
 use std::{
     collections::BTreeMap,
@@ -17,10 +21,14 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::report_store::{load_and_verify, read_private_bounded, write_new_bounded};
+use super::{
+    AttemptOutcome, ResearchIntentV1, ResearchJournal,
+    driver::build_schedule,
+    report_store::{load_and_verify, read_private_bounded, write_new_bounded},
+};
 
 pub const RECORD_DIR: &str = "reboot";
-const SCHEMA: u32 = 1;
+const SCHEMA: u32 = 2;
 const MAX_FILES: usize = 20_000;
 const MAX_DEPTH: usize = 8;
 const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
@@ -55,6 +63,18 @@ pub struct Checkpoint {
     pub continuation: String,
     /// Every file of the campaign, by path, with its digest.
     pub files: BTreeMap<String, String>,
+    pub consumed: Consumed,
+}
+
+/// What the sealed journals show was spent of the old authorization. None of it carries over to a later one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Consumed {
+    pub studies: u32,
+    pub attempts_completed: u32,
+    pub attempts_failed: u32,
+    /// Interrupted tries, kept beside their slots.
+    pub tries_interrupted: u32,
 }
 
 /// The boot a checkpoint was first verified in. A later boot than that is a transition nobody recorded.
@@ -71,6 +91,7 @@ pub struct Verified {
     pub sequence: u32,
     pub intent_sha256: String,
     pub sealed_files: usize,
+    pub consumed: Consumed,
     /// Files that appeared since the checkpoint. They are reported, not trusted.
     pub added: Vec<String>,
 }
@@ -148,12 +169,46 @@ fn inventory(
     Ok(())
 }
 
+/// Adds what one study's journal holds, which its report has just been checked against.
+fn tally(study: &File, uid: u32, consumed: &mut Consumed) -> anyhow::Result<()> {
+    let intent: ResearchIntentV1 = serde_json::from_slice(&read_private_bounded(
+        study,
+        "intent.json",
+        uid,
+        MAX_RECORD_BYTES,
+    )?)?;
+    let journal = ResearchJournal::open(
+        crate::syscall::openat_dir_nofollow(study.as_fd(), "journal")?,
+        uid,
+        build_schedule(&intent)?,
+    )?;
+    let records = journal.verify()?;
+    let count = |n: usize| u32::try_from(n);
+    let completed = records
+        .iter()
+        .filter(|r| matches!(r.outcome, AttemptOutcome::Completed { .. }))
+        .count();
+    consumed.studies += 1;
+    consumed.attempts_completed += count(completed)?;
+    consumed.attempts_failed += count(records.len() - completed)?;
+    consumed.tries_interrupted += count(journal.sealed_tries()?.len() - records.len())?;
+    Ok(())
+}
+
 /// Every study that started is sealed: its report is the one its journal and evidence give.
-fn require_sealed(campaign: &File, uid: u32) -> anyhow::Result<()> {
+fn require_sealed(campaign: &File, uid: u32) -> anyhow::Result<Consumed> {
     let present = names(campaign)?;
+    anyhow::ensure!(
+        present
+            .iter()
+            .any(|name| name == "journal" || name == "studies"),
+        "this is not a study directory: it has neither a journal nor studies"
+    );
+    let mut consumed = Consumed::default();
     if present.iter().any(|name| name == "journal") {
         load_and_verify(campaign, uid)
             .map_err(|error| error.context("an attempt is not sealed"))?;
+        tally(campaign, uid, &mut consumed)?;
     }
     if present.iter().any(|name| name == "studies") {
         let studies = File::from(crate::syscall::openat_dir_nofollow(
@@ -164,9 +219,67 @@ fn require_sealed(campaign: &File, uid: u32) -> anyhow::Result<()> {
             let study = File::from(crate::syscall::openat_dir_nofollow(studies.as_fd(), &name)?);
             load_and_verify(&study, uid)
                 .map_err(|error| error.context(format!("study {name} is not sealed")))?;
+            tally(&study, uid, &mut consumed)?;
         }
     }
-    Ok(())
+    Ok(consumed)
+}
+
+/// The controller's lease, held locked and holding no campaign, for as long as the study is read and written.
+fn closed_lease(lease: &File, uid: u32) -> anyhow::Result<File> {
+    let held = lock(lease, uid).map_err(|error| error.context("the campaign lease"))?;
+    anyhow::ensure!(
+        !names(&held)?.iter().any(|name| name == "intent.json"),
+        "the campaign lease is still open: let the campaign finish and retire it first"
+    );
+    Ok(held)
+}
+
+/// Why the resident refuses an intent because of the reboot records below its studies directory.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Gate {
+    Clear,
+    /// A recorded handoff was never verified after its reboot, or its records cannot be read.
+    Unverified,
+    /// The intent's own study was closed for a reboot: it never runs again.
+    Recorded,
+}
+
+/// Looks at every study's records; `digest` is the digest of the intent asking to be admitted.
+pub fn admission(studies: &File, uid: u32, digest: &str) -> Gate {
+    let pending = |name: &str| -> anyhow::Result<Option<bool>> {
+        if !std::fs::symlink_metadata(path_of(studies).join(name))?.is_dir() {
+            return Ok(None);
+        }
+        let study = File::from(crate::syscall::openat_dir_nofollow(studies.as_fd(), name)?);
+        let records = match crate::syscall::openat_dir_nofollow(study.as_fd(), RECORD_DIR) {
+            Ok(dir) => File::from(dir),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let chain = chain(&records, uid)?;
+        let Some((latest, latest_sha256)) = chain.last() else {
+            return Ok(None);
+        };
+        Ok(Some(!arrival(&records, uid, latest.sequence)?.is_some_and(
+            |arrived| {
+                arrived.checkpoint_sha256 == *latest_sha256 && arrived.boot_id != latest.boot_id
+            },
+        )))
+    };
+    let Ok(children) = names(studies) else {
+        return Gate::Unverified;
+    };
+    let mut gate = Gate::Clear;
+    for name in children {
+        match pending(&name) {
+            Ok(None) => {}
+            Ok(Some(false)) if Some(name.as_str()) == digest.get(..16) => gate = Gate::Recorded,
+            Ok(Some(false)) => {}
+            Ok(Some(true)) | Err(_) => return Gate::Unverified,
+        }
+    }
+    gate
 }
 
 fn require_settled(observed: &Observed) -> anyhow::Result<()> {
@@ -251,13 +364,22 @@ pub fn checkpoint(
     continuation: &str,
     now: u64,
 ) -> anyhow::Result<Checkpoint> {
-    checkpoint_observing(campaign, uid, &|| Ok(observed.clone()), continuation, now)
+    let lease = tests::empty_lease();
+    checkpoint_observing(
+        campaign,
+        &lease.1,
+        uid,
+        &|| Ok(observed.clone()),
+        continuation,
+        now,
+    )
 }
 
 /// The same, but the host is read only after the campaign lock is held, so what is recorded is what the locked campaign
 /// saw at that moment and not a reading taken before a controller could start (Audit 49 P-05).
 pub fn checkpoint_observing(
     campaign: &File,
+    lease: &File,
     uid: u32,
     observe: &dyn Fn() -> anyhow::Result<Observed>,
     continuation: &str,
@@ -267,10 +389,11 @@ pub fn checkpoint_observing(
         continuation.len() <= MAX_CONTINUATION,
         "the continuation note is too long"
     );
+    let _lease = closed_lease(lease, uid)?;
     let campaign = lock(campaign, uid)?;
     let observed = &observe()?;
     require_settled(observed)?;
-    require_sealed(&campaign, uid)?;
+    let consumed = require_sealed(&campaign, uid)?;
     let mut files = BTreeMap::new();
     inventory(&campaign, "", 0, &mut files)?;
     match crate::syscall::mkdir_private_at(campaign.as_fd(), RECORD_DIR) {
@@ -309,6 +432,7 @@ pub fn checkpoint_observing(
         system_generation: observed.system_generation.clone(),
         continuation: continuation.to_owned(),
         files,
+        consumed,
     };
     let bytes = serde_json::to_vec(&record)?;
     write_new_bounded(&records, &record_name(sequence), &bytes, MAX_RECORD_BYTES)?;
@@ -318,15 +442,18 @@ pub fn checkpoint_observing(
 /// After the reboot: the latest record still describes this campaign, this build and a later, quiet boot.
 #[cfg(test)]
 pub fn verify(campaign: &File, uid: u32, observed: &Observed) -> anyhow::Result<Verified> {
-    verify_observing(campaign, uid, &|| Ok(observed.clone()))
+    let lease = tests::empty_lease();
+    verify_observing(campaign, &lease.1, uid, &|| Ok(observed.clone()))
 }
 
 /// The same, reading the host only after the campaign lock is held.
 pub fn verify_observing(
     campaign: &File,
+    lease: &File,
     uid: u32,
     observe: &dyn Fn() -> anyhow::Result<Observed>,
 ) -> anyhow::Result<Verified> {
+    let _lease = closed_lease(lease, uid)?;
     let campaign = lock(campaign, uid)?;
     let observed = &observe()?;
     require_settled(observed)?;
@@ -357,6 +484,10 @@ pub fn verify_observing(
     let mut files = BTreeMap::new();
     inventory(&campaign, "", 0, &mut files)?;
     unchanged(record, &files)?;
+    anyhow::ensure!(
+        require_sealed(&campaign, uid)? == record.consumed,
+        "the sealed journals no longer show what the record says was consumed"
+    );
     let arrived = Arrival {
         schema: SCHEMA,
         checkpoint_sha256: digest.clone(),
@@ -379,6 +510,7 @@ pub fn verify_observing(
         sequence: record.sequence,
         intent_sha256: record.intent_sha256.clone(),
         sealed_files: record.files.len(),
+        consumed: record.consumed.clone(),
         added: files.into_keys().collect(),
     })
 }

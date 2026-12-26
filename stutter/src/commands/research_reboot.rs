@@ -11,11 +11,13 @@ use crate::{
 pub enum RebootCommand {
     Record {
         campaign: PathBuf,
+        lease: PathBuf,
         continuation: String,
         worker_socket: Option<PathBuf>,
     },
     Verify {
         campaign: PathBuf,
+        lease: PathBuf,
         worker_socket: Option<PathBuf>,
     },
 }
@@ -46,6 +48,7 @@ pub fn run(command: &RebootCommand, uid: u32) -> anyhow::Result<()> {
     let text = match command {
         RebootCommand::Record {
             campaign,
+            lease,
             continuation,
             worker_socket,
         } => {
@@ -55,6 +58,7 @@ pub fn run(command: &RebootCommand, uid: u32) -> anyhow::Result<()> {
                 .as_secs();
             let record = reboot_resume::checkpoint_observing(
                 &dir,
+                &std::fs::File::open(lease)?,
                 uid,
                 &|| observe(uid, worker_socket.as_deref()),
                 continuation,
@@ -64,17 +68,22 @@ pub fn run(command: &RebootCommand, uid: u32) -> anyhow::Result<()> {
                 "recorded": record.sequence,
                 "boot_id": record.boot_id,
                 "sealed_files": record.files.len(),
+                "consumed": record.consumed,
                 "next": "reboot yourself when you choose, then run research reboot-verify",
             }))?
         }
         RebootCommand::Verify {
             campaign,
+            lease,
             worker_socket,
         } => {
             let dir = std::fs::File::open(campaign)?;
-            serde_json::to_string_pretty(&reboot_resume::verify_observing(&dir, uid, &|| {
-                observe(uid, worker_socket.as_deref())
-            })?)?
+            serde_json::to_string_pretty(&reboot_resume::verify_observing(
+                &dir,
+                &std::fs::File::open(lease)?,
+                uid,
+                &|| observe(uid, worker_socket.as_deref()),
+            )?)?
         }
     };
     println!("{text}");

@@ -1034,3 +1034,17 @@ is rebuilt from the planned case studies against the one truth commitment; the c
 Action studies run one unpinned compile of the campaign's own in every attempt when the intent names a compiler, and
 report units per second untreated and treated. No existing policy says what slowdown of outside work is acceptable, so
 the threshold is `Unavailable` and no pass is claimed.
+
+## The reboot handoff (PLAN P-05, Audit 50 A50-05)
+
+`research reboot-record --campaign <study> --lease <research campaign directory>` records a settled, sealed study
+before a reboot you have decided on. `research reboot-verify` with the same two directories checks it afterwards.
+Neither reboots. Both refuse while the lease holds a campaign, and write only into the study's `reboot/` directory.
+
+- A new authorization is a new campaign with its own budgets. The record states what the old one consumed; none of
+  it carries over, and nothing continues the old campaign.
+- Admission refuses with `BlockedRebootTransitionUnverified` while any study below the studies directory has a
+  record that was not verified after its reboot, or records it cannot read. Run `reboot-verify` after the reboot. A
+  record you no longer intend to act on still needs the reboot and the check, or the owner removing that study's
+  `reboot/` directory.
+- An intent whose study was recorded for a reboot is never admitted again (`IntentSealedBeforeReboot`).

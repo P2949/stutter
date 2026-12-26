@@ -48,6 +48,20 @@ impl ResearchCoordinator {
         self.host_sources.1 = path;
     }
 
+    /// The refusal the reboot records below the studies directory call for, if any (PLAN P-05).
+    pub(super) fn reboot_refusal(&self, digest: &str) -> Option<(&'static str, &'static str)> {
+        use crate::autotune::research::reboot_resume::{Gate, admission};
+        let path = self.study_dir.as_deref()?;
+        let gate = crate::syscall::open_dir_no_symlinks(path)
+            .map(|dir| admission(&File::from(dir), crate::syscall::geteuid(), digest))
+            .unwrap_or(Gate::Unverified);
+        match gate {
+            Gate::Clear => None,
+            Gate::Unverified => Some(("blocked", "BlockedRebootTransitionUnverified")),
+            Gate::Recorded => Some(("denied", "IntentSealedBeforeReboot")),
+        }
+    }
+
     pub(super) fn study_root_matches(&self, facts: &CampaignFacts) -> bool {
         let Some(expected) = facts.study_root else {
             // Historical prelaunch records can be read, but current host facts always include it.

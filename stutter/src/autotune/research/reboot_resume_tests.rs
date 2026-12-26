@@ -6,6 +6,14 @@ fn private(path: &std::path::Path, mode: u32) {
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
 }
 
+/// A closed lease: the controller's campaign directory with no campaign in it.
+pub(super) fn empty_lease() -> (tempfile::TempDir, File) {
+    let root = tempfile::tempdir().unwrap();
+    private(root.path(), 0o700);
+    let dir = File::open(root.path()).unwrap();
+    (root, dir)
+}
+
 /// A campaign that was authorized and has no attempt yet, plus one file standing for its sealed records.
 fn campaign() -> (tempfile::TempDir, File) {
     let root = tempfile::tempdir().unwrap();
@@ -14,6 +22,8 @@ fn campaign() -> (tempfile::TempDir, File) {
         fs::write(root.path().join(name), body).unwrap();
         private(&root.path().join(name), 0o600);
     }
+    fs::create_dir(root.path().join("studies")).unwrap();
+    private(&root.path().join("studies"), 0o700);
     let dir = File::open(root.path()).unwrap();
     (root, dir)
 }
@@ -111,7 +121,7 @@ fn nothing_is_recorded_while_work_is_outstanding() {
     fs::create_dir_all(&study).unwrap();
     private(&study, 0o700);
     assert!(checkpoint(&dir, uid(), &boot("a"), "", 10).is_err());
-    fs::remove_dir_all(root.path().join("studies")).unwrap();
+    fs::remove_dir_all(&study).unwrap();
 
     let owner = File::open(root.path()).unwrap();
     assert!(crate::syscall::flock_exclusive_nonblocking(
@@ -178,18 +188,19 @@ fn the_host_is_observed_only_while_the_campaign_lock_is_held() {
         );
         Ok(boot("a"))
     };
-    checkpoint_observing(&dir, uid(), &observe, "", 10).unwrap();
+    let (_lease_root, lease) = empty_lease();
+    checkpoint_observing(&dir, &lease, uid(), &observe, "", 10).unwrap();
     assert_eq!(seen.get(), 1);
     let observe_b = || {
         seen.set(seen.get() + 1);
         assert!(lock(&dir, uid()).is_err());
         Ok(boot("b"))
     };
-    verify_observing(&dir, uid(), &observe_b).unwrap();
+    verify_observing(&dir, &lease, uid(), &observe_b).unwrap();
     assert_eq!(seen.get(), 2);
     // An unreadable host refuses and records nothing.
     let failing = || Err(anyhow::anyhow!("host unreadable"));
-    assert!(checkpoint_observing(&dir, uid(), &failing, "", 11).is_err());
+    assert!(checkpoint_observing(&dir, &lease, uid(), &failing, "", 11).is_err());
     assert!(
         lock(&dir, uid()).is_ok(),
         "the lock is released after a refusal"

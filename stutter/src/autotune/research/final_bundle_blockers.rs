@@ -2,7 +2,7 @@
 //! exact condition that would unblock it (PLAN 10). A reason not listed is stated as such, never given a guess.
 
 /// `(this build's code, the plan's name, what must be true before trying again)`.
-const CODES: [(&str, Option<&str>, &str); 76] = [
+const CODES: [(&str, Option<&str>, &str); 77] = [
     (
         "ActionNotIndicated",
         None,
@@ -214,6 +214,11 @@ const CODES: [(&str, Option<&str>, &str); 76] = [
         "BlockedResearchStorage",
         None,
         "a private study directory on a filesystem with room",
+    ),
+    (
+        "BlockedRebootTransitionUnverified",
+        None,
+        "the recorded handoff verified after its reboot with research reboot-verify",
     ),
     (
         "BlockedRetirementUnverified",

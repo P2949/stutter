@@ -90,8 +90,12 @@ enum ResearchCommand {
     },
     /// Before a reboot you have decided on: record the settled, sealed state of a campaign. Never reboots.
     RebootRecord {
+        /// The campaign's study directory, below the configured studies directory.
         #[arg(long)]
         campaign: PathBuf,
+        /// The resident's configured research campaign directory, which holds its lease. It must be closed.
+        #[arg(long)]
+        lease: PathBuf,
         /// What you intend to do afterwards. A note only.
         #[arg(long, default_value = "")]
         continuation: String,
@@ -103,6 +107,9 @@ enum ResearchCommand {
     RebootVerify {
         #[arg(long)]
         campaign: PathBuf,
+        /// The resident's configured research campaign directory, which holds its lease. It must be closed.
+        #[arg(long)]
+        lease: PathBuf,
         #[arg(long)]
         worker_socket: Option<PathBuf>,
     },
@@ -243,18 +250,22 @@ impl From<ResearchArgs> for ResearchClientInput {
             },
             ResearchCommand::RebootRecord {
                 campaign,
+                lease,
                 continuation,
                 worker_socket,
             } => ResearchClientAction::Reboot(RebootCommand::Record {
                 campaign,
+                lease,
                 continuation,
                 worker_socket,
             }),
             ResearchCommand::RebootVerify {
                 campaign,
+                lease,
                 worker_socket,
             } => ResearchClientAction::Reboot(RebootCommand::Verify {
                 campaign,
+                lease,
                 worker_socket,
             }),
             ResearchCommand::FreezeColdArms { intent, study_root } => {

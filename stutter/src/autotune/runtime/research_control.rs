@@ -433,6 +433,9 @@ impl ResearchCoordinator {
             Ok(value) => value,
             Err(_) => return response("denied", "InvalidIntent"),
         };
+        if let Some((state, code)) = self.reboot_refusal(&digest) {
+            return response(state, code);
+        }
         let opened = match crate::syscall::open_dir_no_symlinks(dir) {
             Ok(value) => value,
             Err(_) => return response("blocked", "BlockedResearchStorage"),
