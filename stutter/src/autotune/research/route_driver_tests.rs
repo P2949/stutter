@@ -283,6 +283,7 @@ fn an_input_the_backend_refuses_and_an_abort_both_stop_sending_inputs() {
     let sent = Arc::new(Mutex::new(Sent::default()));
     let clock = Arc::new(AtomicU64::new(0));
     let shared = clock.clone();
+    let millis = clock.clone();
     let mut refusing = RouteDriver::new(
         Recording {
             sent: sent.clone(),
@@ -292,7 +293,9 @@ fn an_input_the_backend_refuses_and_an_abort_both_stop_sending_inputs() {
         },
         route(),
         Box::new(move || shared.load(Ordering::SeqCst)),
-    );
+    )
+    // Both clocks are stepped by hand: a stall of the test process is not a gap in the session.
+    .with_millis(Box::new(move || millis.load(Ordering::SeqCst) * 1_000));
     refusing.start(&unit()).unwrap();
     refusing.observe_process(Some(process()));
     refusing.poll();

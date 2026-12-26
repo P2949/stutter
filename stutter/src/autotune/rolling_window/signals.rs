@@ -101,8 +101,11 @@ pub(crate) fn compute_objective_signals(
         .cpu_freq_events()
         .iter()
         .find(|event| event.freq_khz == 0);
-    let cpu_power_limited =
-        (!window.cpu_freq_events().is_empty()).then_some(cpu_power_limited_event.is_some());
+    // The kernel's counter answers by itself; without it only frequency events can, and a host may emit none.
+    let cpu_power_limited = match window.cpu_power_limit_events() {
+        Some(events) => Some(events > 0 || cpu_power_limited_event.is_some()),
+        None => (!window.cpu_freq_events().is_empty()).then_some(cpu_power_limited_event.is_some()),
+    };
 
     let latest_gpu = window.gpu_samples().back();
     let gpu_power_limited_event = window.gpu_samples().iter().find(|sample| {

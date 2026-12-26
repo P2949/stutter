@@ -71,6 +71,9 @@ pub enum GuardEvent {
         at: u64,
         source_ms: u64,
         total: u64,
+        /// The power-limit counter read with it, where the kernel exposes one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        power_limit_total: Option<u64>,
     },
     /// A block I/O the monitor attributed to the target, for the I/O case.
     BlockIo {
@@ -298,8 +301,16 @@ pub(crate) fn guards_over_with_gate_boundaries(
             GuardEvent::Gpu { sample, .. } => window.push_gpu_sample(sample.clone()),
             GuardEvent::CpuFreq { event, .. } => window.push_cpu_freq_event(event.clone()),
             GuardEvent::CpuThrottle {
-                source_ms, total, ..
-            } => window.push_cpu_throttle(*source_ms, *total),
+                source_ms,
+                total,
+                power_limit_total,
+                ..
+            } => {
+                window.push_cpu_throttle(*source_ms, *total);
+                if let Some(limits) = power_limit_total {
+                    window.push_cpu_power_limit(*source_ms, *limits);
+                }
+            }
             GuardEvent::Interval { .. }
             | GuardEvent::BlockIo { .. }
             | GuardEvent::Diagnosis { .. }

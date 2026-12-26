@@ -121,7 +121,43 @@ fn facts_replayed_from_the_archive_carry_the_foreground_count() {
         at,
         source_ms: at * 1_000,
         total: 4,
+        power_limit_total: None,
     }));
+    // A host whose frequency events never fire has no power-limit fact without the kernel's counter. With it, a steady
+    // counter says not limited, a rising one says limited.
+    let without_frequency = |step: u64| -> Vec<GuardEvent> {
+        events
+            .iter()
+            .filter(|event| !matches!(event, GuardEvent::CpuFreq { .. }))
+            .cloned()
+            .map(|mut event| {
+                if let GuardEvent::CpuThrottle {
+                    at,
+                    power_limit_total,
+                    ..
+                } = &mut event
+                {
+                    *power_limit_total = Some(9 + (*at - 100) * step);
+                }
+                event
+            })
+            .collect()
+    };
+    let limited = |events: &[GuardEvent]| {
+        guards_over(events, 1, 100, 110).map(|facts| facts.cpu_power_limited)
+    };
+    assert_eq!(limited(&without_frequency(0)), Some(false));
+    assert_eq!(limited(&without_frequency(1)), Some(true));
+    let mut uncounted = without_frequency(0);
+    for event in &mut uncounted {
+        if let GuardEvent::CpuThrottle {
+            power_limit_total, ..
+        } = event
+        {
+            *power_limit_total = None;
+        }
+    }
+    assert_eq!(limited(&uncounted), None);
     let facts = guards_over(&events, 1, 100, 110).expect("every guard signal was observed");
     // The intervals stamped within a second of either edge may belong to the other side: 102 to 109 are counted, eight of
     // seven.

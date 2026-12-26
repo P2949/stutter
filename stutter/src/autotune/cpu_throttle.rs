@@ -1,5 +1,6 @@
 //! The CPU's own thermal-throttle counters. They are the thermal evidence for a CPU action: a GPU temperature says
-//! nothing about the cores the action moved work between.
+//! nothing about the cores the action moved work between. Its power-limit counters sit in the same directory, and only
+//! exist on a kernel booted with `int_pln_enable`.
 
 use std::{fs, path::Path};
 
@@ -8,6 +9,20 @@ pub(crate) const CPU_ROOT: &str = "/sys/devices/system/cpu";
 /// The cumulative throttle events of every CPU under `root`, or `None` where the host exposes no counter or one that
 /// is present cannot be read.
 pub(crate) fn read_total(root: &Path) -> Option<u64> {
+    sum_of(root, ["core_throttle_count", "package_throttle_count"])
+}
+
+/// The cumulative power-limit notifications of every CPU under `root`, or `None` as for [`read_total`]. The kernel
+/// counts an interrupt that reports the limit in force: a rise proves limiting, while a limit that began earlier and
+/// was not notified again does not raise it.
+pub(crate) fn read_power_limit_total(root: &Path) -> Option<u64> {
+    sum_of(
+        root,
+        ["core_power_limit_count", "package_power_limit_count"],
+    )
+}
+
+fn sum_of(root: &Path, counters: [&str; 2]) -> Option<u64> {
     let mut total = None::<u64>;
     for entry in fs::read_dir(root).ok()? {
         let entry = entry.ok()?;
@@ -18,7 +33,7 @@ pub(crate) fn read_total(root: &Path) -> Option<u64> {
         if index.is_empty() || !index.bytes().all(|byte| byte.is_ascii_digit()) {
             continue;
         }
-        for counter in ["core_throttle_count", "package_throttle_count"] {
+        for counter in counters {
             match fs::read_to_string(entry.path().join("thermal_throttle").join(counter)) {
                 Ok(text) => {
                     let value = text.trim().parse::<u64>().ok()?;
@@ -48,6 +63,15 @@ mod tests {
             fs::write(directory.join("package_throttle_count"), package).unwrap();
         }
         fs::create_dir_all(root.path().join("cpufreq")).unwrap();
+        assert_eq!(read_total(root.path()), Some(13));
+        assert_eq!(read_power_limit_total(root.path()), None);
+        fs::write(
+            root.path()
+                .join("cpu0/thermal_throttle/package_power_limit_count"),
+            "7",
+        )
+        .unwrap();
+        assert_eq!(read_power_limit_total(root.path()), Some(7));
         assert_eq!(read_total(root.path()), Some(13));
         fs::write(
             root.path()

@@ -29,6 +29,8 @@ pub struct RollingWindow {
     interval_losses: VecDeque<(u64, u64)>,
     /// The CPU's cumulative throttle counter as `(elapsed_ms, total)`.
     cpu_throttle: VecDeque<(u64, u64)>,
+    /// The CPU's cumulative power-limit counter as `(elapsed_ms, total)`, where the kernel exposes one.
+    cpu_power_limit: VecDeque<(u64, u64)>,
     frames: VecDeque<FrameEvent>,
     diagnoses: VecDeque<LiveDiagnosisEntry>,
     irq_events: VecDeque<IrqEventRecord>,
@@ -51,6 +53,7 @@ impl RollingWindow {
             intervals: VecDeque::new(),
             interval_losses: VecDeque::new(),
             cpu_throttle: VecDeque::new(),
+            cpu_power_limit: VecDeque::new(),
             frames: VecDeque::new(),
             diagnoses: VecDeque::new(),
             irq_events: VecDeque::new(),
@@ -126,15 +129,25 @@ impl RollingWindow {
         );
     }
 
-    /// Throttle events inside the window: two readings of a counter that never stepped back, or nothing.
+    pub(crate) fn push_cpu_power_limit(&mut self, elapsed_ms: u64, total: u64) {
+        push_sorted_by_elapsed(&mut self.cpu_power_limit, (elapsed_ms, total), |reading| {
+            reading.0
+        });
+        self.prune_to(
+            self.latest_elapsed_ms()
+                .unwrap_or(elapsed_ms)
+                .max(elapsed_ms),
+        );
+    }
+
+    /// Throttle events inside the window.
     pub(crate) fn cpu_throttle_events(&self) -> Option<u64> {
-        let (first, last) = (self.cpu_throttle.front()?, self.cpu_throttle.back()?);
-        let ordered = self
-            .cpu_throttle
-            .iter()
-            .zip(self.cpu_throttle.iter().skip(1))
-            .all(|(a, b)| a.1 <= b.1);
-        (self.cpu_throttle.len() >= 2 && ordered).then(|| last.1 - first.1)
+        counter_rise(&self.cpu_throttle)
+    }
+
+    /// Power-limit notifications inside the window.
+    pub(crate) fn cpu_power_limit_events(&self) -> Option<u64> {
+        counter_rise(&self.cpu_power_limit)
     }
 
     pub(crate) fn interval_losses(&self) -> &VecDeque<(u64, u64)> {
@@ -176,6 +189,7 @@ impl RollingWindow {
             && self.workload_progress.is_empty()
             && self.interval_losses.is_empty()
             && self.cpu_throttle.is_empty()
+            && self.cpu_power_limit.is_empty()
     }
 
     /// Drops the frames and the stream attestation, for a source that ended or began a new epoch.
@@ -196,6 +210,7 @@ impl RollingWindow {
         self.foreground_events.clear();
         self.workload_progress.clear();
         self.cpu_throttle.clear();
+        self.cpu_power_limit.clear();
         self.high_water_ms = 0;
         self.dropped_invalid_frames = 0;
         // Trust belongs to the data it described: a cleared window attests nothing.
@@ -217,6 +232,7 @@ impl RollingWindow {
                 .map(|record| record.elapsed_ms),
             self.interval_losses.back().map(|loss| loss.0),
             self.cpu_throttle.back().map(|reading| reading.0),
+            self.cpu_power_limit.back().map(|reading| reading.0),
         ]
         .into_iter()
         .flatten()
@@ -317,6 +333,7 @@ impl RollingWindow {
         drain_front_before_elapsed(&mut self.intervals, start_ms, |record| record.elapsed_ms);
         drain_front_before_elapsed(&mut self.interval_losses, start_ms, |loss| loss.0);
         drain_front_before_elapsed(&mut self.cpu_throttle, start_ms, |reading| reading.0);
+        drain_front_before_elapsed(&mut self.cpu_power_limit, start_ms, |reading| reading.0);
         drain_front_before_elapsed(&mut self.frames, start_ms, |frame| frame.elapsed_ms);
         drain_front_before_elapsed(&mut self.diagnoses, start_ms, |diagnosis| {
             diagnosis.elapsed_ms
@@ -464,3 +481,13 @@ impl Default for RollingWindow {
 
 #[cfg(test)]
 mod tests;
+
+/// How far a cumulative counter rose: two readings of one that never stepped back, or nothing.
+fn counter_rise(readings: &VecDeque<(u64, u64)>) -> Option<u64> {
+    let (first, last) = (readings.front()?, readings.back()?);
+    let ordered = readings
+        .iter()
+        .zip(readings.iter().skip(1))
+        .all(|(a, b)| a.1 <= b.1);
+    (readings.len() >= 2 && ordered).then(|| last.1 - first.1)
+}

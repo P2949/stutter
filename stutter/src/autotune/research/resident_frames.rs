@@ -4,15 +4,24 @@ use super::{ChildTarget, GuardEvent, OriginOf, ResidentObserver};
 use crate::recorder::FrameEvent;
 
 impl ResidentObserver {
-    /// The CPU's cumulative throttle counter, as the runtime read it beside an interval.
-    pub fn observe_cpu_throttle(&mut self, source_ms: u64, total: u64) {
+    /// The CPU's cumulative throttle and power-limit counters, as the runtime read them beside an interval.
+    pub fn observe_cpu_throttle(
+        &mut self,
+        source_ms: u64,
+        total: u64,
+        power_limit_total: Option<u64>,
+    ) {
         let at = self.now();
         if let Some(running) = self.running.as_mut() {
             running.window.push_cpu_throttle(source_ms, total);
+            if let Some(limits) = power_limit_total {
+                running.window.push_cpu_power_limit(source_ms, limits);
+            }
             running.keep(GuardEvent::CpuThrottle {
                 at,
                 source_ms,
                 total,
+                power_limit_total,
             });
         }
     }

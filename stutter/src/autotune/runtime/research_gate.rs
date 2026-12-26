@@ -107,11 +107,17 @@ impl AutotuneRuntime {
         let Some(total) = crate::autotune::cpu_throttle::read_total(root) else {
             return;
         };
+        let power_limit_total = crate::autotune::cpu_throttle::read_power_limit_total(root);
         self.controller.window.push_cpu_throttle(elapsed_ms, total);
+        if let Some(limits) = power_limit_total {
+            self.controller
+                .window
+                .push_cpu_power_limit(elapsed_ms, limits);
+        }
         if let Some(resident) = self.research_resident.as_ref()
             && let Ok(mut observer) = resident.lock()
         {
-            observer.observe_cpu_throttle(elapsed_ms, total);
+            observer.observe_cpu_throttle(elapsed_ms, total, power_limit_total);
         }
     }
 

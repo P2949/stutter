@@ -321,7 +321,7 @@ fn the_latency_record_is_derived_from_the_runtimes_own_events_and_decides_throug
                     at,
                     Some(origin.clone()),
                 );
-                guard.observe_cpu_throttle(source_ms, 0);
+                guard.observe_cpu_throttle(source_ms, 0, None);
                 if with_cpu_freq {
                     guard.observe_cpu_freq_at(
                         &CpuFreqRecord {
