@@ -28,21 +28,28 @@ script that lacks the privilege to try exits 77, which is not a pass.
 
 `ebpf_vm.nix` boots a throwaway VM, runs both live smoke scripts as root and records with every optional probe
 requested, so the kernel verifier sees the programs without root on the host. It needs KVM, uses no Python, and tests
-the release binary already built in `target/release`:
+the release binary already built in `target/release`.
+
+The run keeps the host CPUs busy for about a minute, so it is a CPU-load experiment on the host: do not start it on a
+host with unexplained machine-check events. It refuses to evaluate without `--arg allowCpuLoad true`:
 
 ```sh
 cargo build --release -p stutter
-nix build --impure -L -f scripts/smoke/ebpf_vm.nix -o /tmp/ebpf-vm
+nix build --impure -L -f scripts/smoke/ebpf_vm.nix --arg allowCpuLoad true -o /tmp/ebpf-vm
 ```
 
-The result directory holds the guest kernel version, the binary's digest, the script logs and the recorded session.
+The result directory holds the guest kernel version, the binary's digest, the script logs, the recorded session and
+`probes.tsv`. `check_vm_probes.sh` fails the run on any warning it does not name and on a scheduler probe that
+emitted nothing. The other probes are only shown to load and attach: `probes.tsv` says which emitted nothing.
+
 The guest runs the flake's default kernel; to verify against the host's own, pass it as the `kernel` argument:
 
 ```sh
 nix build --impure -L --expr 'import ./scripts/smoke/ebpf_vm.nix {
+  allowCpuLoad = true;
   kernel = (builtins.getFlake "git+file:///etc/nixos").nixosConfigurations.desktop.config.boot.kernelPackages.kernel;
 }' -o /tmp/ebpf-vm
 ```
 
-Probes whose tracepoints the VM's virtual hardware does not have are reported as unavailable, not
-tested. A VM result is not physical qualification.
+A guest kernel without one of the tracepoints fails the run rather than skipping the probe. A VM result
+is not physical qualification.

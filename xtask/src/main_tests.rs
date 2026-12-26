@@ -343,3 +343,6 @@ fn release_outputs_are_managed_unless_the_caller_names_one() {
         Some("dist/y".into())
     );
 }
+
+#[path = "vm_probe_check_tests.rs"]
+mod vm_probe_check;

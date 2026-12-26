@@ -4,7 +4,11 @@
 {
   # The kernel to verify against, such as the host's own. The default is the flake's.
   kernel ? null,
+  # The run keeps the host CPUs busy for about a minute. Only pass `true` on a host whose
+  # machine-check history permits CPU load.
+  allowCpuLoad ? false,
 }:
+assert allowCpuLoad || throw "ebpf_vm.nix loads host CPUs: see scripts/smoke/README.md before passing --arg allowCpuLoad true";
 let
   repo = builtins.getFlake "git+file://${toString ../..}";
   pkgs = repo.inputs.nixpkgs.legacyPackages.x86_64-linux;
@@ -64,11 +68,10 @@ vmTools.runInLinuxVM (
       (cd /tmp && RUST_LOG=info timeout -s INT 60 $repo/target/debug/stutter record --tree-pid $churn --duration 20 --out-dir /tmp/all $flags) > $out/all.log 2>&1 \
         || { cat $out/all.log; kill $churn; exit 1; }
       kill $churn
-      grep -E 'WARN|ERROR' $out/all.log || true
-      # The kernel has these tracepoints, so discovery must use them and the verifier must accept the programs.
-      if grep -E 'DRM fence tracepoints missing|failed to load|optional_probe_attach_failed' $out/all.log; then exit 1; fi
       cp /tmp/all/session.json $out/session.json
-      jq -e '[.. | .stat_wait_count? // empty | select(. > 0)] | length > 0' $out/session.json >/dev/null \
-        || { echo "sched_stat_wait recorded nothing"; exit 1; }
+      # The guest has these tracepoints, so every requested probe must load and attach without a warning.
+      ${pkgs.bash}/bin/bash $repo/scripts/smoke/check_vm_probes.sh $out/all.log $out/session.json > $out/probes.tsv \
+        || { cat $out/all.log $out/probes.tsv; exit 1; }
+      cat $out/probes.tsv
     ''
 )
