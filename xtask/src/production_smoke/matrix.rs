@@ -18,8 +18,8 @@ use serde_json::Value;
 
 use super::{
     Check, Cursor, Outcome, allowed_lists, fold_outcome, is_active, is_inactive, ledger,
-    ledger_for, new_records, new_tasks, placement_changed, placement_restored, run_text,
-    spawn_fixture, wait_for,
+    ledger_binds, ledger_text, moved_tasks, new_records, new_tasks, placement_changed,
+    placement_restored, run_text, spawn_fixture, wait_for,
 };
 
 /// An idle always-on controller may use at most this share of one core, averaged over the window.
@@ -380,10 +380,14 @@ fn still_applied(user: &str, history: &Path, applied: &mut Applied) -> bool {
     );
     // A resolution consumed earlier (by the wait for the application, or by a previous call) is never forgotten.
     applied.resolved |= outcome.resolution.is_some();
-    !applied.resolved
-        && ledger_for(user, applied.pid, Some(applied.ticks))
-            .is_ok_and(|outstanding| outstanding > 0)
-        && placement_changed(&applied.original, &allowed_lists(applied.pid))
+    if applied.resolved {
+        return false;
+    }
+    let moved = moved_tasks(&applied.original, &allowed_lists(applied.pid));
+    !moved.is_empty()
+        && ledger_text(user)
+            .and_then(|ledger| ledger_binds(&ledger, applied.pid, &moved))
+            .unwrap_or(false)
 }
 
 /// The records written no later than `cutoff`. Only a record the controller could have made before the kill signal was

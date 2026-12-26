@@ -582,34 +582,6 @@ fn a_placement_is_changed_only_when_an_original_task_carries_another_list() {
 }
 
 #[test]
-fn only_a_token_naming_the_fixture_process_makes_its_transaction_outstanding() {
-    let ledger = r#"[
-        {"restored":false,"token":{"records":[{"tid":11,"identity":{"tid":11,"process_pid":10}}]}},
-        {"restored":true,"token":{"records":[{"tid":21,"identity":{"tid":21,"process_pid":20}}]}},
-        {"restored":false,"plan":{"tree_pid":30}}
-    ]"#;
-    assert_eq!(ledger_outstanding_for(ledger, 10, None).unwrap(), 1);
-    assert_eq!(ledger_outstanding_for(ledger, 30, None).unwrap(), 1);
-    // restored, a thread id only, and an unrelated process all prove nothing
-    assert_eq!(ledger_outstanding_for(ledger, 20, None).unwrap(), 0);
-    assert_eq!(ledger_outstanding_for(ledger, 11, None).unwrap(), 0);
-    assert_eq!(ledger_outstanding_for(ledger, 99, None).unwrap(), 0);
-    assert!(ledger_outstanding_for("not json", 10, None).is_err());
-}
-
-#[test]
-fn a_recycled_pid_with_another_start_time_is_not_the_fixtures_token() {
-    let ledger = r#"[
-        {"restored":false,"identity":{"process_pid":10,"process_starttime_ticks":500}},
-        {"restored":false,"identity":{"process_pid":10}}
-    ]"#;
-    // the entry with a different start time is an earlier process that held the pid
-    assert_eq!(ledger_outstanding_for(ledger, 10, Some(900)).unwrap(), 1);
-    assert_eq!(ledger_outstanding_for(ledger, 10, Some(500)).unwrap(), 2);
-    assert_eq!(ledger_outstanding_for(ledger, 10, None).unwrap(), 2);
-}
-
-#[test]
 fn only_what_was_recorded_before_the_kill_can_show_the_transaction_was_already_over() {
     let reverted = |at: u64| {
         serde_json::json!({
@@ -649,30 +621,6 @@ fn tasks_started_since_the_mutation_are_listed_not_judged() {
     let new = new_tasks(&original, &after);
     assert_eq!(new, vec![task(2, 99, "0-3"), task(5, 50, "4")]);
     assert!(new_tasks(&original, &original).is_empty());
-}
-
-#[test]
-fn the_start_time_the_worker_really_records_binds_a_token_to_its_process() {
-    // as written in the live ledger: the process-level field is empty, the leader thread's start time is set
-    let ledger = r#"[
-        {"restored":false,"token":{"records":[{"tid":10,"identity":{"tid":10,"process_pid":10,"starttime_ticks":500,"process_starttime_ticks":null}}]}},
-        {"restored":false,"token":{"records":[{"tid":11,"identity":{"tid":11,"process_pid":10,"starttime_ticks":777,"process_starttime_ticks":null}}]}}
-    ]"#;
-    // another process that held pid 10 (leader entry, other start time) is not this fixture token; a non-leader entry has no
-    // process start of its own to compare, so it still counts: the guard rejects what it can prove, never more
-    assert_eq!(ledger_outstanding_for(ledger, 10, Some(900)).unwrap(), 1);
-    // the same process: both entries count
-    assert_eq!(ledger_outstanding_for(ledger, 10, Some(500)).unwrap(), 2);
-    assert_eq!(ledger_outstanding_for(ledger, 10, None).unwrap(), 2);
-}
-
-#[test]
-fn a_token_with_one_record_of_another_process_generation_proves_nothing() {
-    let ledger = r#"[{"restored":false,"token":{"records":[
-        {"identity":{"tid":10,"process_pid":10,"starttime_ticks":900}},
-        {"identity":{"tid":10,"process_pid":10,"starttime_ticks":500}}
-    ]}}]"#;
-    assert_eq!(ledger_outstanding_for(ledger, 10, Some(900)).unwrap(), 0);
 }
 
 #[test]

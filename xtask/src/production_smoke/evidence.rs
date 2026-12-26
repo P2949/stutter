@@ -269,6 +269,15 @@ pub(super) fn placement_changed(original: &[TaskPlacement], after: &[TaskPlaceme
         .any(|(then, now)| then.allowed != now.allowed)
 }
 
+/// The threads, by id and start time, whose CPU list differs from the original.
+pub(super) fn moved_tasks(original: &[TaskPlacement], after: &[TaskPlacement]) -> Vec<(u32, u64)> {
+    surviving(original, after)
+        .iter()
+        .filter(|(then, now)| then.allowed != now.allowed)
+        .map(|(_, now)| (now.tid, now.started))
+        .collect()
+}
+
 /// The fixture's placement from `/proc`; an incomplete read is recorded and reads as empty.
 pub(super) fn allowed_lists(pid: u32) -> Vec<TaskPlacement> {
     allowed_lists_at(Path::new("/proc"), pid).unwrap_or_else(|| {

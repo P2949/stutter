@@ -16,8 +16,8 @@ use std::{
 use anyhow::{Context, bail, ensure};
 use clap::Args;
 use evidence::{
-    Cursor, Outcome, allowed_lists, fold_outcome, new_records, new_tasks, placement_changed,
-    placement_restored,
+    Cursor, Outcome, allowed_lists, fold_outcome, moved_tasks, new_records, new_tasks,
+    placement_changed, placement_restored,
 };
 use serde_json::{Value, json};
 use session::{Expected, Fixture, SESSION_SECONDS, Session, spawn_fixture};
@@ -85,58 +85,28 @@ fn ledger(user: &str) -> anyhow::Result<(usize, usize)> {
 /// Whether `value` names process `pid` anywhere in its token: a restore record's `identity.process_pid` or an affinity
 /// plan's `tree_pid`. A thread id or an unrelated number never matches. A token in which any record shows the pid with
 /// another start time is about an earlier process, or is ambiguous, and proves nothing about this one.
-fn names_process(value: &Value, pid: u32, start: Option<u64>) -> bool {
-    named_anywhere(value, pid) && !start.is_some_and(|start| contradicted(value, pid, start))
-}
-
-fn named_anywhere(value: &Value, pid: u32) -> bool {
-    match value {
-        Value::Object(map) => map.iter().any(|(key, inner)| {
-            (matches!(key.as_str(), "process_pid" | "tree_pid") && *inner == pid)
-                || named_anywhere(inner, pid)
-        }),
-        Value::Array(items) => items.iter().any(|inner| named_anywhere(inner, pid)),
-        _ => false,
-    }
-}
-
-fn contradicted(value: &Value, pid: u32, start: u64) -> bool {
-    match value {
-        Value::Object(map) => {
-            let named = map.get("process_pid") == Some(&Value::from(pid))
-                || map.get("tree_pid") == Some(&Value::from(pid));
-            // The worker leaves `process_starttime_ticks` empty, so the start time it does record, that of the thread
-            // identified by the pid itself (the process's own), is read as well.
-            let recorded = map
-                .get("process_starttime_ticks")
-                .and_then(Value::as_u64)
-                .or_else(|| {
-                    (map.get("tid") == Some(&Value::from(pid)))
-                        .then(|| map.get("starttime_ticks").and_then(Value::as_u64))
-                        .flatten()
-                });
-            (named && recorded.is_some_and(|have| have != start))
-                || map.values().any(|inner| contradicted(inner, pid, start))
-        }
-        Value::Array(items) => items.iter().any(|inner| contradicted(inner, pid, start)),
-        _ => false,
-    }
-}
-
-/// How many unrestored ledger tokens belong to the fixture process `pid`. An outstanding token of an earlier run or of
-/// another process does not make this fixture's transaction outstanding.
-fn ledger_outstanding_for(ledger: &str, pid: u32, start: Option<u64>) -> anyhow::Result<usize> {
+/// Whether an unrestored token holds a record of one of the threads the kernel shows moved, by thread and start time.
+/// A token for the same process id or placing tasks the same way proves nothing about these threads.
+fn ledger_binds(ledger: &str, pid: u32, moved: &[(u32, u64)]) -> anyhow::Result<bool> {
     let entries: Vec<Value> =
         serde_json::from_str(ledger).context("the token ledger is not JSON")?;
     Ok(entries
         .iter()
-        .filter(|entry| entry["restored"] != true && names_process(entry, pid, start))
-        .count())
+        .filter(|entry| entry["restored"] != true)
+        .filter_map(|entry| entry["token"]["records"].as_array())
+        .flatten()
+        .any(|record| {
+            let identity = &record["identity"];
+            identity["process_pid"] == pid
+                && moved.iter().any(|(tid, started)| {
+                    identity["tid"] == *tid && identity["starttime_ticks"] == *started
+                })
+        }))
 }
 
-fn ledger_for(user: &str, pid: u32, start: Option<u64>) -> anyhow::Result<usize> {
+fn ledger_text(user: &str) -> anyhow::Result<String> {
     let path = format!("/var/lib/stutter/worker-{user}/issued-tokens.json");
-    ledger_outstanding_for(&run_text("sudo", &["-n", "cat", &path])?, pid, start)
+    run_text("sudo", &["-n", "cat", &path])
 }
 
 fn wait_for(what: &str, seconds: u64, mut condition: impl FnMut() -> bool) -> anyhow::Result<()> {
@@ -547,4 +517,7 @@ mod matrix;
 mod session;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+#[path = "production_smoke/token_binding_tests.rs"]
+mod token_binding_tests;
 mod units;
