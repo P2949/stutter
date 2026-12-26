@@ -109,7 +109,7 @@ fn summarize(
             .to_owned();
         let build = builds.entry(name).or_default();
         build.sealed += 1;
-        // The slot's evidence belongs to the try that completed it, never to the failed tries before.
+        // A slot sealed as failed has no evidence of its own. Its interrupted tries are not journal records here.
         if !matches!(record.outcome, AttemptOutcome::Completed { .. }) {
             build.failed += 1;
             continue;

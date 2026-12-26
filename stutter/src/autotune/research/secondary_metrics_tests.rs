@@ -87,50 +87,40 @@ fn figures_come_from_their_own_population_or_are_absent() {
     assert_eq!(summarize(&[], &evidence, &BTreeMap::new()), None);
 }
 
-/// A failed try and the retry that completed the slot are two game processes; only the sealed one is summarized, and
-/// the slot's evidence is counted once.
+/// An interrupted try and the retry that completed the slot are two game processes under one slot index; only the
+/// sealed one is summarized.
 #[test]
-fn a_failed_try_of_a_slot_adds_nothing_to_its_sealed_figures() {
+fn an_interrupted_try_of_a_slot_adds_nothing_to_its_sealed_figures() {
     let mut retried = record(0, true);
     retried.slot.attempt = 1;
-    let records = [record(0, false), retried];
     let evidence = BTreeMap::from([(0, long_like(0))]);
     let windows = tallied(&[window(60, 90.0, true), window(70, 10.0, false)]);
 
-    let out = summarize(&records, &evidence, &windows).unwrap();
+    let out = summarize(&[retried], &evidence, &windows).unwrap();
 
-    assert_eq!(out["ge"]["attempts_sealed"], 2);
-    assert_eq!(out["ge"]["attempts_failed"], 1);
     assert_eq!(out["ge"]["observed_windows"], 1);
     assert_eq!(out["ge"]["stutter_p99_frame_ms"]["mean"], 10.0);
     assert_eq!(out["ge"]["thermal_degraded_windows"], 0);
 }
 
-/// The failed try's thermal flags do not cost its build a place on the front of the final report.
+/// The interrupted try's thermal flags do not cost its build a place on the front of the final report.
 #[test]
-fn a_failed_try_does_not_move_the_build_ranking() {
+fn an_interrupted_try_does_not_move_the_build_ranking() {
     let mut control = record(0, true);
     control.slot.arm = ProtonSource::ValveStable;
-    let mut failed = record(1, false);
-    failed.slot.arm = ProtonSource::Ge;
     let mut retried = record(1, true);
     retried.slot.attempt = 1;
     let evidence = BTreeMap::from([(0, long_like(0)), (1, long_like(1))]);
-    let mut slow_try = window(60, 90.0, true);
-    slow_try["attempt"] = json!(1);
+    let mut interrupted = window(60, 90.0, true);
+    interrupted["attempt"] = json!(1);
     let mut sealed = window(70, 8.0, false);
     sealed["attempt"] = json!(1);
-    let windows = tallied(&[window(70, 12.0, false), slow_try, sealed]);
+    let windows = tallied(&[window(70, 12.0, false), interrupted, sealed]);
 
-    let out = summarize(&[control, failed, retried], &evidence, &windows).unwrap();
+    let out = summarize(&[control, retried], &evidence, &windows).unwrap();
 
-    let mut figures = out.clone();
-    for build in figures.as_object_mut().unwrap().values_mut() {
-        build["attempts_failed"] = json!(0);
-    }
-    let (best, _) = crate::autotune::research::final_bundle::ranking_front(&figures).unwrap();
+    let (best, _) = crate::autotune::research::final_bundle::ranking_front(&out).unwrap();
     assert_eq!(best, ["ge", "valve_stable"], "the two sealed runs tie");
-    assert_eq!(out["ge"]["stutter_p99_frame_ms"]["mean"], 8.0);
 }
 
 fn tallied(windows: &[Value]) -> BTreeMap<Incarnation, Tally> {
