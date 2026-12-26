@@ -224,7 +224,7 @@ fn the_latency_record_is_derived_from_the_runtimes_own_events_and_decides_throug
         process_tree::TaskClass,
         recorder::{CpuFreqRecord, FrameEvent, GpuSample},
     };
-    let run = |with_cpu_freq: bool| {
+    let run = |notice_proxy: bool| {
         let (root, runner, study, gate, _parent) = build(&unit().definition_sha256);
         // The fixture sessions sit at synthetic unix times: the observers stamp their epochs from a clock that walks them.
         crate::autotune::research::resident_observer::TEST_CLOCK
@@ -321,18 +321,20 @@ fn the_latency_record_is_derived_from_the_runtimes_own_events_and_decides_throug
                     at,
                     Some(origin.clone()),
                 );
-                guard.observe_cpu_throttle(source_ms, 0, None);
-                if with_cpu_freq {
-                    guard.observe_cpu_freq_at(
-                        &CpuFreqRecord {
-                            elapsed_ms: source_ms,
-                            cpu: 0,
-                            freq_khz: 4_000_000,
-                            timestamp_ns: 1_000_000_000 + source_ms * 1_000_000,
-                        },
-                        at,
-                    );
-                }
+                guard.observe_cpu_throttle(
+                    source_ms,
+                    crate::autotune::cpu_throttle::CpuCounters::steady(),
+                    notice_proxy,
+                );
+                guard.observe_cpu_freq_at(
+                    &CpuFreqRecord {
+                        elapsed_ms: source_ms,
+                        cpu: 0,
+                        freq_khz: 4_000_000,
+                        timestamp_ns: 1_000_000_000 + source_ms * 1_000_000,
+                    },
+                    at,
+                );
             }
         }
         let outcome = outcome.expect("the study ended");
@@ -366,7 +368,8 @@ fn the_latency_record_is_derived_from_the_runtimes_own_events_and_decides_throug
     )
     .unwrap();
     assert_eq!((result.pairs, result.decision), (4, Decision::Keep));
-    // Without the CPU frequency events the power guard was never observed: no guard facts, no record.
+    // Without the proxy election nothing shows the CPU was not power-limited, whatever frequencies were seen: no guard
+    // facts, no record (A50-03).
     let (_root, _study, path, _outcome) = run(false);
     assert!(!path.join(action_latency::FILE).exists());
 }

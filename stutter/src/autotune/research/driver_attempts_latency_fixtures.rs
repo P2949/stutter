@@ -142,7 +142,11 @@ pub(super) fn fixture_window(
             },
             at,
         );
-        observer.observe_cpu_throttle(elapsed, 0, None);
+        observer.observe_cpu_throttle(
+            elapsed,
+            crate::autotune::cpu_throttle::CpuCounters::steady(),
+            true,
+        );
         at += 20;
     }
     observer.end_attempt(ended - 10);

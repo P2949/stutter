@@ -11,6 +11,7 @@ use serde_json::Value;
 use super::GuardFacts;
 use crate::{
     autotune::{
+        cpu_throttle::Counter,
         research::{
             action_epochs::{pair_ranges, treated_interval},
             child_verify::AttemptProcess,
@@ -66,14 +67,17 @@ pub enum GuardEvent {
         at: u64,
         event: CpuFreqRecord,
     },
-    /// The CPU's cumulative throttle counter, read at the monitor elapsed time `source_ms`.
+    /// The CPU's cumulative counters, read at the monitor elapsed time `source_ms`. A missing family was not read.
     CpuThrottle {
         at: u64,
         source_ms: u64,
-        total: u64,
-        /// The power-limit counter read with it, where the kernel exposes one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        power_limit_total: Option<u64>,
+        thermal: Option<Counter>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        power_limit: Option<Counter>,
+        /// The owner's proxy election in force when this was recorded, so a replay cannot adopt it later.
+        #[serde(default)]
+        no_notice_accepted: bool,
     },
     /// A block I/O the monitor attributed to the target, for the I/O case.
     BlockIo {
@@ -302,14 +306,14 @@ pub(crate) fn guards_over_with_gate_boundaries(
             GuardEvent::CpuFreq { event, .. } => window.push_cpu_freq_event(event.clone()),
             GuardEvent::CpuThrottle {
                 source_ms,
-                total,
-                power_limit_total,
+                thermal,
+                power_limit,
+                no_notice_accepted,
                 ..
             } => {
-                window.push_cpu_throttle(*source_ms, *total);
-                if let Some(limits) = power_limit_total {
-                    window.push_cpu_power_limit(*source_ms, *limits);
-                }
+                window.accept_no_power_limit_notice(*no_notice_accepted);
+                window.push_cpu_throttle(*source_ms, *thermal);
+                window.push_cpu_power_limit(*source_ms, *power_limit);
             }
             GuardEvent::Interval { .. }
             | GuardEvent::BlockIo { .. }

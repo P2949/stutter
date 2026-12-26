@@ -101,10 +101,14 @@ pub(crate) fn compute_objective_signals(
         .cpu_freq_events()
         .iter()
         .find(|event| event.freq_khz == 0);
-    // The kernel's counter answers by itself; without it only frequency events can, and a host may emit none.
+    // A notification or a stopped CPU shows limiting. Their absence proves nothing: an ordinary frequency is compatible
+    // with several power states, and a limit already in force raises no further notification (A50-03). Only the owner's
+    // named proxy reads an unchanged, completely read counter as "not limited".
     let cpu_power_limited = match window.cpu_power_limit_events() {
-        Some(events) => Some(events > 0 || cpu_power_limited_event.is_some()),
-        None => (!window.cpu_freq_events().is_empty()).then_some(cpu_power_limited_event.is_some()),
+        Some(events) if events > 0 => Some(true),
+        _ if cpu_power_limited_event.is_some() => Some(true),
+        Some(_) if window.no_notice_accepted() => Some(false),
+        _ => None,
     };
 
     let latest_gpu = window.gpu_samples().back();
@@ -112,8 +116,16 @@ pub(crate) fn compute_objective_signals(
         sample.gpu_busy_percent.unwrap_or(0) >= GPU_POWER_LIMIT_BUSY_PERCENT
             && sample.gpu_clock_mhz.unwrap_or(u32::MAX) <= GPU_POWER_LIMIT_LOW_CLOCK_MHZ
     });
-    let gpu_power_limited =
-        (!window.gpu_samples().is_empty()).then_some(gpu_power_limited_event.is_some());
+    // "Not limited" needs both values in every sample: a temperature alone cannot show a busy GPU at a low clock.
+    let gpu_power_complete = !window.gpu_samples().is_empty()
+        && window
+            .gpu_samples()
+            .iter()
+            .all(|sample| sample.gpu_busy_percent.is_some() && sample.gpu_clock_mhz.is_some());
+    let gpu_power_limited = match gpu_power_limited_event {
+        Some(_) => Some(true),
+        None => gpu_power_complete.then_some(false),
+    };
     let gpu_power_limit_reason = gpu_power_limited_event
         .and_then(|sample| sample.power_limit_reason.clone())
         .or_else(|| {

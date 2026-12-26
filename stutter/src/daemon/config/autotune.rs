@@ -85,6 +85,11 @@ pub struct DaemonAutotuneConfig {
     /// instead of the flat schedule. Off unless explicitly enabled, and it needs live launch too.
     #[serde(default)]
     pub research_child_funnel: bool,
+    /// Accept "no new power-limit notification during the window" as "not power-limited". It is a proxy: a limit that
+    /// began before the window and was not notified again is missed. Off unless the owner elects it; without it a
+    /// window can show limiting but never its absence.
+    #[serde(default)]
+    pub research_accept_no_power_limit_notice: bool,
     #[serde(default)]
     pub external_mutation_policy: ExternalMutationPolicy,
     #[serde(default)]
@@ -123,6 +128,7 @@ impl Default for DaemonAutotuneConfig {
             research_proton_manifest: None,
             research_live_launch: false,
             research_child_funnel: false,
+            research_accept_no_power_limit_notice: false,
             external_mutation_policy: ExternalMutationPolicy::default(),
             high_risk_dry_run: false,
             workload_policy: DaemonWorkloadPolicyConfig::default(),

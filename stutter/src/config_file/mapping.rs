@@ -328,4 +328,7 @@ fn apply_research_overrides(
     if let Some(funnel) = file.research_child_funnel {
         target.research_child_funnel = funnel;
     }
+    if let Some(accept) = file.research_accept_no_power_limit_notice {
+        target.research_accept_no_power_limit_notice = accept;
+    }
 }

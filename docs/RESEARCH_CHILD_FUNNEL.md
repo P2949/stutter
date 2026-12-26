@@ -34,8 +34,18 @@ An authorized long work unit, its execution and evidence lifecycle, runnable-del
 complete independent action/restoration verification still need integration. A real route and
 physical action remain unqualified; no second applier or forced candidate is authorized.
 
+## CPU power-limit evidence (Audit 50, A50-03)
+
+Nothing this project reads proves a CPU was *not* power-limited. A rise of the kernel's `*_power_limit_count` counters
+(present with `int_pln_enable`) or a stopped CPU shows limiting; an unchanged counter means only that no new
+notification arrived, and an ordinary frequency is compatible with several power states. So a latency record needs the
+owner to elect the proxy "no new notification" with `research_accept_no_power_limit_notice = true` in the daemon's
+`[autotune]` table. It is off by default. The election is recorded beside each reading, so a replay cannot adopt it
+later. A failed read, a changed set of counter files or a decreasing sum voids the window.
+
 ## Still requires a live run or a human decision
 
+* Whether to elect the power-limit proxy above.
 * Real restore proof of an applied action (worker readback plus token count).
 * Observed list indices for the CPU/GPU graphics profiles (`BlockedProfileMapping`).
 * Real-container Proton paths (`RuntimeBinding::Matched` has never been produced live).

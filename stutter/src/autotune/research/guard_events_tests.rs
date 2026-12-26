@@ -102,6 +102,8 @@ fn facts_replayed_from_the_archive_carry_the_foreground_count() {
             elapsed_ms: 101_000,
             render_node: Some("renderD128".into()),
             temp_millidegrees: Some(50_000),
+            gpu_busy_percent: Some(60),
+            gpu_clock_mhz: Some(2_000),
             ..Default::default()
         },
     });
@@ -120,44 +122,63 @@ fn facts_replayed_from_the_archive_carry_the_foreground_count() {
     events.extend((100..=110).map(|at| GuardEvent::CpuThrottle {
         at,
         source_ms: at * 1_000,
-        total: 4,
-        power_limit_total: None,
+        thermal: crate::autotune::cpu_throttle::Counter::of(4),
+        power_limit: crate::autotune::cpu_throttle::Counter::of(9),
+        no_notice_accepted: true,
     }));
-    // A host whose frequency events never fire has no power-limit fact without the kernel's counter. With it, a steady
-    // counter says not limited, a rising one says limited.
-    let without_frequency = |step: u64| -> Vec<GuardEvent> {
-        events
-            .iter()
-            .filter(|event| !matches!(event, GuardEvent::CpuFreq { .. }))
-            .cloned()
-            .map(|mut event| {
-                if let GuardEvent::CpuThrottle {
-                    at,
-                    power_limit_total,
-                    ..
-                } = &mut event
-                {
-                    *power_limit_total = Some(9 + (*at - 100) * step);
+    // A50-03: nothing here proves the CPU was not limited. Only the recorded proxy election reads an unchanged, completely
+    // read counter as "not limited"; a rise says limited either way; a failed or changed reading says nothing.
+    type Edit = fn(u64, &mut Option<crate::autotune::cpu_throttle::Counter>, &mut bool);
+    let limited = |edit: Edit| {
+        let mut edited = events.clone();
+        for event in &mut edited {
+            if let GuardEvent::CpuThrottle {
+                at,
+                power_limit,
+                no_notice_accepted,
+                ..
+            } = event
+            {
+                edit(*at, power_limit, no_notice_accepted);
+            }
+        }
+        guards_over(&edited, 1, 100, 110).map(|facts| facts.cpu_power_limited)
+    };
+    let cases: [(Edit, Option<bool>); 6] = [
+        (|_, _, _| {}, Some(false)),
+        (|_, _, accepted| *accepted = false, None),
+        (
+            |at, counter, accepted| {
+                *counter = crate::autotune::cpu_throttle::Counter::of(at);
+                *accepted = false;
+            },
+            Some(true),
+        ),
+        (
+            |at, counter, _| *counter = counter.filter(|_| at != 105),
+            None,
+        ),
+        (
+            |at, counter, _| {
+                if at == 105 {
+                    counter.as_mut().unwrap().coverage = 2;
                 }
-                event
-            })
-            .collect()
-    };
-    let limited = |events: &[GuardEvent]| {
-        guards_over(events, 1, 100, 110).map(|facts| facts.cpu_power_limited)
-    };
-    assert_eq!(limited(&without_frequency(0)), Some(false));
-    assert_eq!(limited(&without_frequency(1)), Some(true));
-    let mut uncounted = without_frequency(0);
-    for event in &mut uncounted {
-        if let GuardEvent::CpuThrottle {
-            power_limit_total, ..
-        } = event
-        {
-            *power_limit_total = None;
+            },
+            None,
+        ),
+        (|_, counter, _| *counter = None, None),
+    ];
+    for (case, (edit, expected)) in cases.into_iter().enumerate() {
+        assert_eq!(limited(edit), expected, "case {case}");
+    }
+    // A GPU sample without busy and clock values cannot show the GPU was not held back.
+    let mut temperature_only = events.clone();
+    for event in &mut temperature_only {
+        if let GuardEvent::Gpu { sample, .. } = event {
+            sample.gpu_clock_mhz = None;
         }
     }
-    assert_eq!(limited(&uncounted), None);
+    assert!(guards_over(&temperature_only, 1, 100, 110).is_none());
     let facts = guards_over(&events, 1, 100, 110).expect("every guard signal was observed");
     // The intervals stamped within a second of either edge may belong to the other side: 102 to 109 are counted, eight of
     // seven.
@@ -190,30 +211,29 @@ fn facts_replayed_from_the_archive_carry_the_foreground_count() {
         },
     });
     assert!(guards_over(&reordered_cpu, 1, 100, 110).is_none());
-    // A CPU-frequency event is placed by the kernel's own stamp, not by when userspace handled it: handled late (elapsed far
-    // outside the stretch) it still counts; an event with no kernel stamp has no source time and the signal is lost; a stamp
-    // that steps back is a different clock generation.
-    let mut handled_late = events.clone();
-    for event in &mut handled_late {
-        if let GuardEvent::CpuFreq { event, .. } = event {
-            event.elapsed_ms = 160_000;
+    // A CPU-frequency event is placed by the kernel's own stamp, not by when userspace handled it. Only a stopped CPU's
+    // event decides anything, so it is the one shown: handled late (elapsed far outside the stretch) it still counts;
+    // unstamped or stamped outside, it is not in the stretch and, without the proxy, nothing is left to say.
+    let stopped = |elapsed_ms: u64, timestamp_ns: u64| {
+        let mut edited = events.clone();
+        for event in &mut edited {
+            match event {
+                GuardEvent::CpuFreq { event, .. } => {
+                    event.freq_khz = 0;
+                    event.elapsed_ms = elapsed_ms;
+                    event.timestamp_ns = timestamp_ns;
+                }
+                GuardEvent::CpuThrottle {
+                    no_notice_accepted, ..
+                } => *no_notice_accepted = false,
+                _ => {}
+            }
         }
-    }
-    assert_eq!(guards_over(&handled_late, 1, 100, 110), Some(facts));
-    let mut unstamped = events.clone();
-    for event in &mut unstamped {
-        if let GuardEvent::CpuFreq { event, .. } = event {
-            event.timestamp_ns = 0;
-        }
-    }
-    assert!(guards_over(&unstamped, 1, 100, 110).is_none());
-    let mut outside = events.clone();
-    for event in &mut outside {
-        if let GuardEvent::CpuFreq { event, .. } = event {
-            event.timestamp_ns = 500_000_000_000;
-        }
-    }
-    assert!(guards_over(&outside, 1, 100, 110).is_none());
+        guards_over(&edited, 1, 100, 110).map(|facts| facts.cpu_power_limited)
+    };
+    assert_eq!(stopped(160_000, 101_000_000_000), Some(true));
+    assert_eq!(stopped(101_000, 0), None);
+    assert_eq!(stopped(101_000, 500_000_000_000), None);
     let mut stamp_back = events.clone();
     stamp_back.push(GuardEvent::CpuFreq {
         at: 102,

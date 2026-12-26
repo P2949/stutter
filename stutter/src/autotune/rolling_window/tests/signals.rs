@@ -272,8 +272,9 @@ fn a_gpu_is_power_limited_only_when_busy_and_at_a_low_clock_in_megahertz() {
     // Either edge missed: a low clock while idle, or just past the clock bound.
     assert_eq!(limited(Some(94), Some(250)), Some(false));
     assert_eq!(limited(Some(100), Some(301)), Some(false));
-    // An unread clock proves nothing either way.
-    assert_eq!(limited(Some(100), None), Some(false));
+    // An unread value proves nothing either way (A50-03).
+    assert_eq!(limited(Some(100), None), None);
+    assert_eq!(limited(None, Some(250)), None);
 }
 
 #[test]
@@ -288,12 +289,12 @@ fn a_gpu_temperature_alone_is_not_the_cpus_thermal_evidence() {
         ObjectiveSignalQuality::Derived
     );
     // One reading of the throttle counter measures nothing; two are the CPU's own evidence.
-    window.push_cpu_throttle(1_200, 7);
+    window.push_cpu_throttle(1_200, crate::autotune::cpu_throttle::Counter::of(7));
     assert_eq!(
         window.objective_signals().signal_quality.thermal,
         ObjectiveSignalQuality::Derived
     );
-    window.push_cpu_throttle(1_300, 9);
+    window.push_cpu_throttle(1_300, crate::autotune::cpu_throttle::Counter::of(9));
     let with_cpu = window.objective_signals();
     assert_eq!(with_cpu.thermal_degraded, Some(true));
     assert_eq!(with_cpu.thermal_throttle_count, Some(2));

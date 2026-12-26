@@ -12,7 +12,9 @@ pub use model::RollingWindowScore;
 use utils::*;
 
 use crate::{
-    autotune::{objective::ObjectiveSignals, quality::OnlineDataQualityPolicy},
+    autotune::{
+        cpu_throttle::Counter, objective::ObjectiveSignals, quality::OnlineDataQualityPolicy,
+    },
     diagnosis::LiveDiagnosisEntry,
     recorder::{
         BlockIoRecord, CpuFreqRecord, ForegroundEvent, FrameEvent, GpuSample, IntervalRecord,
@@ -27,10 +29,13 @@ pub struct RollingWindow {
     /// Each interval's loss as `(elapsed_ms, lost)`, kept apart from the task records: an interval with no target
     /// record still lost what it lost.
     interval_losses: VecDeque<(u64, u64)>,
-    /// The CPU's cumulative throttle counter as `(elapsed_ms, total)`.
-    cpu_throttle: VecDeque<(u64, u64)>,
-    /// The CPU's cumulative power-limit counter as `(elapsed_ms, total)`, where the kernel exposes one.
-    cpu_power_limit: VecDeque<(u64, u64)>,
+    /// The CPU's cumulative throttle counter as `(elapsed_ms, reading)`; a failed read is kept as `None`, so it cannot
+    /// be skipped over.
+    cpu_throttle: VecDeque<(u64, Option<Counter>)>,
+    /// The CPU's cumulative power-limit counter, likewise, where the kernel exposes one.
+    cpu_power_limit: VecDeque<(u64, Option<Counter>)>,
+    /// The owner's election that no new power-limit notification counts as "not limited".
+    accept_no_power_limit_notice: bool,
     frames: VecDeque<FrameEvent>,
     diagnoses: VecDeque<LiveDiagnosisEntry>,
     irq_events: VecDeque<IrqEventRecord>,
@@ -54,6 +59,7 @@ impl RollingWindow {
             interval_losses: VecDeque::new(),
             cpu_throttle: VecDeque::new(),
             cpu_power_limit: VecDeque::new(),
+            accept_no_power_limit_notice: false,
             frames: VecDeque::new(),
             diagnoses: VecDeque::new(),
             irq_events: VecDeque::new(),
@@ -118,8 +124,8 @@ impl RollingWindow {
         );
     }
 
-    pub(crate) fn push_cpu_throttle(&mut self, elapsed_ms: u64, total: u64) {
-        push_sorted_by_elapsed(&mut self.cpu_throttle, (elapsed_ms, total), |reading| {
+    pub(crate) fn push_cpu_throttle(&mut self, elapsed_ms: u64, reading: Option<Counter>) {
+        push_sorted_by_elapsed(&mut self.cpu_throttle, (elapsed_ms, reading), |reading| {
             reading.0
         });
         self.prune_to(
@@ -129,10 +135,12 @@ impl RollingWindow {
         );
     }
 
-    pub(crate) fn push_cpu_power_limit(&mut self, elapsed_ms: u64, total: u64) {
-        push_sorted_by_elapsed(&mut self.cpu_power_limit, (elapsed_ms, total), |reading| {
-            reading.0
-        });
+    pub(crate) fn push_cpu_power_limit(&mut self, elapsed_ms: u64, reading: Option<Counter>) {
+        push_sorted_by_elapsed(
+            &mut self.cpu_power_limit,
+            (elapsed_ms, reading),
+            |reading| reading.0,
+        );
         self.prune_to(
             self.latest_elapsed_ms()
                 .unwrap_or(elapsed_ms)
@@ -143,6 +151,14 @@ impl RollingWindow {
     /// Throttle events inside the window.
     pub(crate) fn cpu_throttle_events(&self) -> Option<u64> {
         counter_rise(&self.cpu_throttle)
+    }
+
+    pub(crate) fn accept_no_power_limit_notice(&mut self, accept: bool) {
+        self.accept_no_power_limit_notice = accept;
+    }
+
+    pub(crate) fn no_notice_accepted(&self) -> bool {
+        self.accept_no_power_limit_notice
     }
 
     /// Power-limit notifications inside the window.
@@ -482,12 +498,12 @@ impl Default for RollingWindow {
 #[cfg(test)]
 mod tests;
 
-/// How far a cumulative counter rose: two readings of one that never stepped back, or nothing.
-fn counter_rise(readings: &VecDeque<(u64, u64)>) -> Option<u64> {
-    let (first, last) = (readings.front()?, readings.back()?);
-    let ordered = readings
-        .iter()
-        .zip(readings.iter().skip(1))
-        .all(|(a, b)| a.1 <= b.1);
-    (readings.len() >= 2 && ordered).then(|| last.1 - first.1)
+/// How far a cumulative counter rose: two or more readings, every one of them made, over the same files and never
+/// stepping back, or nothing.
+fn counter_rise(readings: &VecDeque<(u64, Option<Counter>)>) -> Option<u64> {
+    let (first, last) = (readings.front()?.1?, readings.back()?.1?);
+    let ordered = readings.iter().zip(readings.iter().skip(1)).all(|(a, b)| {
+        matches!((a.1, b.1), (Some(a), Some(b)) if a.coverage == b.coverage && a.total <= b.total)
+    });
+    (readings.len() >= 2 && ordered).then(|| last.total - first.total)
 }

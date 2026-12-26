@@ -1,27 +1,33 @@
 //! Frame events held for an attempt: origin-less ones from the monitor, and placed ones from the managed source.
 
 use super::{ChildTarget, GuardEvent, OriginOf, ResidentObserver};
-use crate::recorder::FrameEvent;
+use crate::{autotune::cpu_throttle::CpuCounters, recorder::FrameEvent};
 
 impl ResidentObserver {
-    /// The CPU's cumulative throttle and power-limit counters, as the runtime read them beside an interval.
+    /// The CPU's cumulative counters, as the runtime read them beside an interval, and the proxy election in force.
     pub fn observe_cpu_throttle(
         &mut self,
         source_ms: u64,
-        total: u64,
-        power_limit_total: Option<u64>,
+        counters: CpuCounters,
+        no_notice_accepted: bool,
     ) {
         let at = self.now();
         if let Some(running) = self.running.as_mut() {
-            running.window.push_cpu_throttle(source_ms, total);
-            if let Some(limits) = power_limit_total {
-                running.window.push_cpu_power_limit(source_ms, limits);
-            }
+            running
+                .window
+                .accept_no_power_limit_notice(no_notice_accepted);
+            running
+                .window
+                .push_cpu_throttle(source_ms, counters.thermal);
+            running
+                .window
+                .push_cpu_power_limit(source_ms, counters.power_limit);
             running.keep(GuardEvent::CpuThrottle {
                 at,
                 source_ms,
-                total,
-                power_limit_total,
+                thermal: counters.thermal,
+                power_limit: counters.power_limit,
+                no_notice_accepted,
             });
         }
     }

@@ -104,20 +104,21 @@ impl AutotuneRuntime {
     /// Read the CPU's throttle counters for the controller's window and the observer's.
     pub(super) fn observe_cpu_throttle(&mut self, elapsed_ms: u64) {
         let root = std::path::Path::new(crate::autotune::cpu_throttle::CPU_ROOT);
-        let Some(total) = crate::autotune::cpu_throttle::read_total(root) else {
-            return;
-        };
-        let power_limit_total = crate::autotune::cpu_throttle::read_power_limit_total(root);
-        self.controller.window.push_cpu_throttle(elapsed_ms, total);
-        if let Some(limits) = power_limit_total {
-            self.controller
-                .window
-                .push_cpu_power_limit(elapsed_ms, limits);
-        }
+        // A failed read is pushed too: a window must not reach across it.
+        let counters = crate::autotune::cpu_throttle::read(root);
+        let accept = self
+            .config
+            .daemon_config
+            .autotune
+            .research_accept_no_power_limit_notice;
+        let window = &mut self.controller.window;
+        window.accept_no_power_limit_notice(accept);
+        window.push_cpu_throttle(elapsed_ms, counters.thermal);
+        window.push_cpu_power_limit(elapsed_ms, counters.power_limit);
         if let Some(resident) = self.research_resident.as_ref()
             && let Ok(mut observer) = resident.lock()
         {
-            observer.observe_cpu_throttle(elapsed_ms, total, power_limit_total);
+            observer.observe_cpu_throttle(elapsed_ms, counters, accept);
         }
     }
 

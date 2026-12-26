@@ -3,20 +3,20 @@ use super::*;
 #[test]
 fn clear_forgets_the_throttle_readings_so_one_fresh_sample_has_no_delta() {
     let mut window = RollingWindow::new(Duration::from_secs(10));
-    window.push_cpu_throttle(1_000, 5);
-    window.push_cpu_throttle(2_000, 9);
+    window.push_cpu_throttle(1_000, crate::autotune::cpu_throttle::Counter::of(5));
+    window.push_cpu_throttle(2_000, crate::autotune::cpu_throttle::Counter::of(9));
     assert_eq!(window.cpu_throttle_events(), Some(4));
     window.clear();
     assert_eq!(window.cpu_throttle_events(), None);
-    window.push_cpu_throttle(3_000, 12);
+    window.push_cpu_throttle(3_000, crate::autotune::cpu_throttle::Counter::of(12));
     assert_eq!(window.cpu_throttle_events(), None);
 }
 
 #[test]
 fn a_late_old_throttle_or_loss_row_does_not_survive_behind_a_newer_one() {
     let mut window = RollingWindow::new(Duration::from_secs(10));
-    window.push_cpu_throttle(20_000, 50);
-    window.push_cpu_throttle(1_000, 1);
+    window.push_cpu_throttle(20_000, crate::autotune::cpu_throttle::Counter::of(50));
+    window.push_cpu_throttle(1_000, crate::autotune::cpu_throttle::Counter::of(1));
     window.push_interval_loss(20_000, 3);
     window.push_interval_loss(1_000, 7);
     assert_eq!(window.cpu_throttle.len(), 1);
