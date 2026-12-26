@@ -126,7 +126,12 @@ mod tests {
     }
 
     impl UserManagerPort for Fake {
-        fn send_start(&mut self, _: &UserLaunchRequest) -> Result<(), SendError> {
+        fn send_start(
+            &mut self,
+            _: &UserLaunchRequest,
+            permit: &mut crate::autotune::research::launch_txn::LaunchPermit,
+        ) -> Result<(), SendError> {
+            permit().map_err(|_| SendError::Rejected)?;
             // The Sent record must already be durable at the moment the request leaves.
             let record = read_launch_record(&self.dir, crate::syscall::geteuid());
             *self.sent_when.borrow_mut() = record.ok().map(|record| record.sent);

@@ -1,6 +1,21 @@
 //! Passive campaign session identity and observation; this grants no execution authority.
 use super::ResearchCoordinator;
-use crate::autotune::research::desktop_idle::DesktopIdleObservation;
+use crate::autotune::research::{desktop_idle::DesktopIdleObservation, driver::IdleRecheck};
+
+/// The latest idle reading, and the way to ask again.
+pub(in crate::autotune::runtime) struct DesktopIdleState {
+    pub observation: (std::time::Instant, DesktopIdleObservation),
+    pub recheck: Option<IdleRecheck>,
+}
+
+impl Default for DesktopIdleState {
+    fn default() -> Self {
+        Self {
+            observation: (std::time::Instant::now(), DesktopIdleObservation::Unknown),
+            recheck: None,
+        }
+    }
+}
 
 impl ResearchCoordinator {
     pub(in crate::autotune::runtime) fn desktop_idle_target(
@@ -18,7 +33,11 @@ impl ResearchCoordinator {
     pub(in crate::autotune::runtime) fn set_desktop_idle(
         &mut self,
         observation: (std::time::Instant, DesktopIdleObservation),
+        recheck: IdleRecheck,
     ) {
-        self.desktop_idle = observation;
+        self.desktop_idle = DesktopIdleState {
+            observation,
+            recheck: Some(recheck),
+        };
     }
 }

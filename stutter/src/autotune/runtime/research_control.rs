@@ -137,10 +137,7 @@ pub(super) struct ResearchCoordinator {
     retire_tokens: Option<Box<dyn Fn() -> anyhow::Result<usize> + Send>>,
     driver: Option<drive::DriverState>,
     #[cfg(feature = "wayland-probe")]
-    desktop_idle: (
-        std::time::Instant,
-        super::super::research::desktop_idle::DesktopIdleObservation,
-    ),
+    desktop_idle: idle::DesktopIdleState,
 }
 
 impl ResearchCoordinator {
@@ -210,10 +207,7 @@ impl ResearchCoordinator {
             retire_tokens: None,
             driver: None,
             #[cfg(feature = "wayland-probe")]
-            desktop_idle: (
-                std::time::Instant::now(),
-                super::super::research::desktop_idle::DesktopIdleObservation::Unknown,
-            ),
+            desktop_idle: Default::default(),
         }
     }
 

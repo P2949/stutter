@@ -63,6 +63,26 @@ impl DesktopIdleMonitor {
         }
     }
 
+    /// Reads the latest observation when asked, without waiting for the next tick: the campaign's own idle conditions,
+    /// still fresh and still idle.
+    pub(crate) fn recheck(&self) -> super::driver::IdleRecheck {
+        let latest = self.latest.clone();
+        std::sync::Arc::new(move || {
+            latest
+                .lock()
+                .ok()
+                .and_then(|last| *last)
+                .is_some_and(|(at, seen)| {
+                    at.elapsed() <= std::time::Duration::from_secs(3)
+                        && seen
+                            == DesktopIdleObservation::Monitoring {
+                                inhibitor_idle: true,
+                                input_idle: true,
+                            }
+                })
+        })
+    }
+
     pub(crate) fn observation(&self) -> (std::time::Instant, DesktopIdleObservation) {
         self.latest
             .lock()
@@ -141,6 +161,26 @@ mod tests {
             sample,
         ));
         assert_eq!(monitor.observation().1, DesktopIdleObservation::Unknown);
+    }
+
+    #[test]
+    fn the_recheck_sees_input_that_resumed_after_the_captured_reading() {
+        let monitor = DesktopIdleMonitor::new();
+        let recheck = monitor.recheck();
+        assert!(!recheck(), "no observation is not idle");
+        let at = |input_idle| {
+            Some((
+                std::time::Instant::now(),
+                DesktopIdleObservation::Monitoring {
+                    inhibitor_idle: true,
+                    input_idle,
+                },
+            ))
+        };
+        *monitor.latest.lock().unwrap() = at(true);
+        assert!(recheck());
+        *monitor.latest.lock().unwrap() = at(false);
+        assert!(!recheck());
     }
 
     #[tokio::test]

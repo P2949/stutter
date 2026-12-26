@@ -478,7 +478,12 @@ mod tests {
     }
 
     impl UserManagerPort for Port {
-        fn send_start(&mut self, _: &UserLaunchRequest) -> Result<(), SendError> {
+        fn send_start(
+            &mut self,
+            _: &UserLaunchRequest,
+            permit: &mut crate::autotune::research::launch_txn::LaunchPermit,
+        ) -> Result<(), SendError> {
+            permit().map_err(|_| SendError::Rejected)?;
             self.sends += 1;
             self.send.take().map_or(Ok(()), Err)
         }

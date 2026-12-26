@@ -130,7 +130,7 @@ fn unix_time_ns_now() -> Option<u64> {
 mod abort;
 #[path = "driver_host.rs"]
 mod host;
-pub use host::AttemptHost;
+pub use host::{AttemptHost, IdleRecheck};
 
 /// Deterministic schedule: a pure function of the intent, so a verifier can regenerate it.
 pub fn build_schedule(intent: &ResearchIntentV1) -> anyhow::Result<Vec<AttemptSlot>> {

@@ -16,7 +16,7 @@ use std::{
 use super::{
     AttemptSlot, SteamClientIdentity, SteamProcessIdentity,
     dispatch_context::{DispatchContextV1, inspect_dispatcher_start},
-    driver::LaunchUnresolved,
+    driver::{IdleRecheck, LaunchUnresolved},
     driver_failure::{FailureClass as Class, LaunchFailure},
     gpu_health::{GpuGuard, GpuResetProbe},
     launch_ticket::SteamVerb,
@@ -160,6 +160,7 @@ pub trait ResultProbe {
 pub struct ProductionSteamPort<R: ResultProbe> {
     idle_at: Option<Instant>,
     input_idle_at: Option<Instant>,
+    idle_recheck: Option<IdleRecheck>,
     pub proc_root: PathBuf,
     pub study_compat_data: PathBuf,
     pub study_root: PathBuf,
@@ -206,6 +207,7 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
         Self {
             idle_at: None,
             input_idle_at: None,
+            idle_recheck: None,
             proc_root: PathBuf::from("/proc"),
             wall_clock: std::time::SystemTime::now,
             study_compat_data,
@@ -350,9 +352,11 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
         // idle age and the authorization window are judged once more inside the transaction, with nothing slow between
         // that reading and the send (A48-04).
         let (idle_at, intent, clock) = (self.idle_at, context.intent.clone(), self.wall_clock);
+        let still_idle = self.idle_recheck.clone();
         let mut last_check = move || {
             LaunchFailure::require(
-                idle_at.is_some_and(|at| at.elapsed() <= IDLE_FRESHNESS),
+                idle_at.is_some_and(|at| at.elapsed() <= IDLE_FRESHNESS)
+                    && still_idle.as_ref().is_none_or(|still| still()),
                 Class::Environment,
                 "DesktopIdleExpired",
             )?;
@@ -467,6 +471,10 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
 }
 
 impl<R: ResultProbe> SteamPort for ProductionSteamPort<R> {
+    fn observe_idle_recheck(&mut self, recheck: Option<IdleRecheck>) {
+        self.idle_recheck = recheck;
+    }
+
     fn observe_desktop_idle(&mut self, idle_at: Option<Instant>) {
         self.idle_at = idle_at;
     }

@@ -9,7 +9,7 @@ use super::{
     AttemptSlot,
     action_gate::{SharedActionGate, holds_stop},
     dispatch_context::{ArmSpec, DispatchContextV1},
-    driver::{AttemptHost, Progress},
+    driver::{AttemptHost, IdleRecheck, Progress},
     features,
     report::AttemptEvidenceV1,
 };
@@ -47,6 +47,7 @@ pub type DispatchRecheck = Box<dyn Fn() -> Option<&'static str> + Send>;
 pub trait SteamPort {
     /// Hand the port a read to repeat after its slow health verification (default: none).
     fn set_dispatch_recheck(&mut self, _recheck: Option<DispatchRecheck>) {}
+    fn observe_idle_recheck(&mut self, _recheck: Option<IdleRecheck>) {}
     fn observe_desktop_idle(&mut self, idle_at: Option<std::time::Instant>);
     fn observe_user_input_idle(&mut self, input_idle_at: Option<std::time::Instant>);
     /// Objectively free of unrelated user or game work; never forced.
@@ -310,6 +311,10 @@ impl<P: SteamPort> SteamAttemptHost<P> {
 }
 
 impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
+    fn observe_idle_recheck(&mut self, recheck: Option<IdleRecheck>) {
+        self.port.observe_idle_recheck(recheck);
+    }
+
     fn observe_desktop_idle(&mut self, idle_at: Option<std::time::Instant>) {
         self.port.observe_desktop_idle(idle_at);
     }

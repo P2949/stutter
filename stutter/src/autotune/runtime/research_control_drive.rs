@@ -164,18 +164,22 @@ impl ResearchCoordinator {
         // Admission needs the desktop idle by both signals. Once an attempt runs, the game raises its
         // own idle inhibitor, so only genuine user input may interrupt it.
         #[cfg(feature = "wayland-probe")]
-        let (idle_at, input_idle_at) = match self.desktop_idle.1 {
+        let (idle_at, input_idle_at) = match self.desktop_idle.observation.1 {
             crate::autotune::research::desktop_idle::DesktopIdleObservation::Monitoring {
                 inhibitor_idle,
                 input_idle,
             } => (
-                (inhibitor_idle && input_idle).then_some(self.desktop_idle.0),
-                input_idle.then_some(self.desktop_idle.0),
+                (inhibitor_idle && input_idle).then_some(self.desktop_idle.observation.0),
+                input_idle.then_some(self.desktop_idle.observation.0),
             ),
             _ => (None, None),
         };
         #[cfg(not(feature = "wayland-probe"))]
         let (idle_at, input_idle_at) = (None, None);
+        #[cfg(feature = "wayland-probe")]
+        let idle_recheck = self.desktop_idle.recheck.clone();
+        #[cfg(not(feature = "wayland-probe"))]
+        let idle_recheck = None;
         let Some(state) = self.driver.as_mut() else {
             return;
         };
@@ -194,10 +198,12 @@ impl ResearchCoordinator {
         // The child-study funnel, when this campaign runs in that mode, is ticked instead of the
         // flat driver and reports the same `Step`s, so every lease transition below is shared.
         let ticked = if let Some(funnel) = state.funnel.as_mut() {
+            funnel.host_mut().observe_idle_recheck(idle_recheck.clone());
             funnel.host_mut().observe_desktop_idle(idle_at);
             funnel.host_mut().observe_user_input_idle(input_idle_at);
             funnel.tick_at(now, &mut fence)
         } else {
+            state.host.observe_idle_recheck(idle_recheck);
             state.host.observe_desktop_idle(idle_at);
             state.host.observe_user_input_idle(input_idle_at);
             state

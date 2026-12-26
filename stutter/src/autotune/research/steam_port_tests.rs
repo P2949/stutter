@@ -402,7 +402,12 @@ mod transient {
             (self.on_prepare)();
             Ok(())
         }
-        fn send_start(&mut self, _: &UserLaunchRequest) -> Result<(), SendError> {
+        fn send_start(
+            &mut self,
+            _: &UserLaunchRequest,
+            permit: &mut crate::autotune::research::launch_txn::LaunchPermit,
+        ) -> Result<(), SendError> {
+            permit().map_err(|_| SendError::Rejected)?;
             self.sends.fetch_add(1, Ordering::SeqCst);
             self.send.take().unwrap_or(Err(SendError::AckLost))
         }
@@ -553,6 +558,16 @@ mod transient {
             // 2.9 s old when the earlier checks passed; the authentication then takes 200 ms.
             port.idle_at = Instant::now().checked_sub(Duration::from_millis(2_900));
             || std::thread::sleep(Duration::from_millis(200))
+        });
+    }
+
+    /// A50-01: input resumed after the reading was captured, while that reading is still young.
+    #[test]
+    fn input_that_resumes_during_the_slow_steps_sends_nothing() {
+        static RESUMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        refused_at_the_last_check(|port| {
+            port.observe_idle_recheck(Some(Arc::new(|| !RESUMED.load(Ordering::SeqCst))));
+            || RESUMED.store(true, Ordering::SeqCst)
         });
     }
 

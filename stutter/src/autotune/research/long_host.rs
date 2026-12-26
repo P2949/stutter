@@ -205,6 +205,9 @@ impl<H: AttemptHost, D: LongSessionDriver> LongAttemptHost<H, D> {
 }
 
 impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D> {
+    fn observe_idle_recheck(&mut self, recheck: Option<super::driver::IdleRecheck>) {
+        self.inner.observe_idle_recheck(recheck);
+    }
     fn observe_desktop_idle(&mut self, idle_at: Option<std::time::Instant>) {
         self.inner.observe_desktop_idle(idle_at);
     }

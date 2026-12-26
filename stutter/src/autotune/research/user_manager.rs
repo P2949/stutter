@@ -429,11 +429,16 @@ impl VerifiedUserManager {
         member: &str,
         signature: &str,
         body: &[u8],
+        permit: Option<&mut super::launch_txn::LaunchPermit>,
     ) -> Result<Vec<Value>, BusFault> {
         self.revalidate().map_err(|error| {
             log::warn!("user-manager revalidation failed: {error:#}");
             BusFault::NotSent
         })?;
+        // Revalidation can block: the caller's own deadline and idle reading are judged only after it.
+        if let Some(permit) = permit {
+            permit().map_err(|_| BusFault::NotSent)?;
+        }
         let sender = self.identity.unique_name.clone();
         match self.client.call_with_sender(
             SYSTEMD_DESTINATION,

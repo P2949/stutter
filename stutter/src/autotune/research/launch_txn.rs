@@ -23,8 +23,17 @@ pub enum SendError {
     AckLost,
 }
 
+/// The caller's last time-sensitive check. A refusal means the request was not written.
+pub type LaunchPermit<'a> = dyn FnMut() -> anyhow::Result<()> + 'a;
+
 pub trait UserManagerPort {
-    fn send_start(&mut self, request: &UserLaunchRequest) -> Result<(), SendError>;
+    /// Call `permit` after the last thing that can block, the transport's own verification included, and immediately
+    /// before the request is written; a refusal is `SendError::Rejected` (A50-01).
+    fn send_start(
+        &mut self,
+        request: &UserLaunchRequest,
+        permit: &mut LaunchPermit,
+    ) -> Result<(), SendError>;
     /// Everything slow that must happen before the request leaves (for example authenticating a stale manager
     /// connection), done by the transaction before its last time-sensitive check. A refusal here sent nothing.
     fn prepare_send(&mut self) -> Result<(), SendError> {
@@ -63,9 +72,9 @@ pub enum LaunchOutcome {
 /// they never prove nothing will start, so they cannot yield `NeverStarted` on their own.
 pub const ABSENT_CONFIRMATIONS: u32 = 3;
 
-/// `gate` is the last time-sensitive check (idle age, authorization window, ...): it runs after every slow step of this
-/// transaction (both durable writes and the manager authentication) and immediately before the request is sent. A gate
-/// that refuses proves nothing was sent, so the outcome is `NeverStarted` and no request is ever resent (A48-04).
+/// `gate` is the last time-sensitive check (idle age, authorization window, ...). The port runs it after every slow
+/// step (both durable writes, the manager authentication and the transport's revalidation), immediately before
+/// writing. A gate that refuses proves nothing was sent, so the outcome is `NeverStarted` and no request is ever resent (A48-04).
 pub fn run(
     port: &mut dyn UserManagerPort,
     request: &UserLaunchRequest,
@@ -78,11 +87,12 @@ pub fn run(
     if port.prepare_send().is_err() {
         return Ok(LaunchOutcome::NeverStarted);
     }
-    if let Err(error) = gate() {
-        log::warn!("launch refused at the last check before sending: {error:#}");
-        return Ok(LaunchOutcome::NeverStarted);
-    }
-    match port.send_start(request) {
+    let mut permit = || {
+        gate().inspect_err(|error| {
+            log::warn!("launch refused at the last check before sending: {error:#}");
+        })
+    };
+    match port.send_start(request, &mut permit) {
         // Once the request may have been sent, a failed observation is ambiguity, never a plain
         // error the caller could mistake for a refusal.
         Ok(()) => Ok(reconcile(port, &request.unit_name, false).unwrap_or(
@@ -140,7 +150,12 @@ mod tests {
     }
 
     impl UserManagerPort for Fake {
-        fn send_start(&mut self, _: &UserLaunchRequest) -> Result<(), SendError> {
+        fn send_start(
+            &mut self,
+            _: &UserLaunchRequest,
+            permit: &mut crate::autotune::research::launch_txn::LaunchPermit,
+        ) -> Result<(), SendError> {
+            permit().map_err(|_| SendError::Rejected)?;
             self.sends += 1;
             self.send.take().unwrap_or(Err(SendError::AckLost))
         }

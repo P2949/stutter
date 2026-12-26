@@ -9,7 +9,12 @@ use super::{
     Progress,
 };
 
+/// Whether the desktop is still idle now: a launch gate asks it again, after the slow checks, because input can resume
+/// while the captured reading is still young (A50-01).
+pub type IdleRecheck = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+
 pub trait AttemptHost {
+    fn observe_idle_recheck(&mut self, _recheck: Option<IdleRecheck>) {}
     /// Latest independently observed idle timestamp, or None when occupied or unknown.
     fn observe_desktop_idle(&mut self, _idle_at: Option<std::time::Instant>) {}
     /// When no user input has occurred recently (idle inhibitors aside); only this may interrupt a running attempt.

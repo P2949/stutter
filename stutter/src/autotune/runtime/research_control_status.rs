@@ -52,13 +52,14 @@ impl ResearchCoordinator {
                 return response("blocked", code);
             }
             #[cfg(feature = "wayland-probe")]
-            let desktop_idle =
-                serde_json::to_value(if self.desktop_idle.0.elapsed() <= Duration::from_secs(3) {
-                    self.desktop_idle.1
+            let desktop_idle = serde_json::to_value(
+                if self.desktop_idle.observation.0.elapsed() <= Duration::from_secs(3) {
+                    self.desktop_idle.observation.1
                 } else {
                     crate::autotune::research::desktop_idle::DesktopIdleObservation::Unknown
-                })
-                .unwrap_or(serde_json::Value::Null);
+                },
+            )
+            .unwrap_or(serde_json::Value::Null);
             #[cfg(not(feature = "wayland-probe"))]
             let desktop_idle = serde_json::json!("unavailable");
             // A driver exists only when the production host was built, which required a logged-in

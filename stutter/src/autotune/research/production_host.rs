@@ -257,7 +257,11 @@ mod tests {
 
     struct Manager;
     impl UserManagerPort for Manager {
-        fn send_start(&mut self, _: &UserLaunchRequest) -> Result<(), SendError> {
+        fn send_start(
+            &mut self,
+            _: &UserLaunchRequest,
+            _permit: &mut crate::autotune::research::launch_txn::LaunchPermit,
+        ) -> Result<(), SendError> {
             panic!("construction must never send a launch request")
         }
         fn unit_state(&mut self, _: &str) -> anyhow::Result<UnitState> {

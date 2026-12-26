@@ -178,7 +178,8 @@ pub async fn run_autotune_controller_session(
         #[cfg(feature = "wayland-probe")]
         if let Some(coordinator) = research_coordinator.as_mut() {
             research_idle.set_target(coordinator.desktop_idle_target());
-            coordinator.set_desktop_idle(research_idle.observation());
+            coordinator
+                .set_desktop_idle(research_idle.observation(), research_idle.recheck());
         }
         let event = tokio::select! {
             _ = research_deadline_tick.tick(), if _research_server.is_some() && research_coordinator.is_some() => {
