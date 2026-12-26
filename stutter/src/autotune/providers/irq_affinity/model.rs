@@ -1,4 +1,7 @@
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 use crate::{
     actions::irq_affinity::{IrqAffinityAction, IrqAffinityEvidence, normalize_affinity},
@@ -45,18 +48,31 @@ pub struct CpuPlacementMap {
 
 pub struct IrqAffinityProvider {
     owners: IrqOwnerCache,
+    /// The kernel's per-IRQ directory, `/proc/irq`.
+    irq_root: PathBuf,
 }
 
 impl IrqAffinityProvider {
-    pub fn new(owners: IrqOwnerCache) -> Self {
-        Self { owners }
+    pub fn new(owners: IrqOwnerCache, irq_root: PathBuf) -> Self {
+        Self { owners, irq_root }
     }
 }
 
 impl Default for IrqAffinityProvider {
     fn default() -> Self {
-        Self::new(IrqOwnerCache::default())
+        Self::new(IrqOwnerCache::default(), PathBuf::from("/proc/irq"))
     }
+}
+
+/// Whether `name` is an NVMe I/O queue's interrupt (`nvme0q3`). The kernel manages the affinity of those and refuses a
+/// write to it; only the admin queue (`q0`) can be moved.
+fn is_managed_queue(name: &str) -> bool {
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    name.split_whitespace().any(|word| {
+        word.strip_prefix("nvme")
+            .and_then(|rest| rest.split_once('q'))
+            .is_some_and(|(controller, queue)| digits(controller) && digits(queue) && queue != "0")
+    })
 }
 
 impl CandidateProvider for IrqAffinityProvider {
@@ -71,7 +87,7 @@ impl CandidateProvider for IrqAffinityProvider {
             return Vec::new();
         }
 
-        let Some(evidence_model) = observed_irq(input) else {
+        let Some(evidence_model) = observed_irq(input, &self.irq_root) else {
             return Vec::new();
         };
 
@@ -132,7 +148,10 @@ impl CandidateProvider for IrqAffinityProvider {
     }
 }
 
-fn observed_irq(input: &CandidateProviderInput<'_>) -> Option<IrqCandidateEvidence> {
+fn observed_irq(
+    input: &CandidateProviderInput<'_>,
+    irq_root: &Path,
+) -> Option<IrqCandidateEvidence> {
     let signals = &input.observation.objective_signals;
     if !signals.has_irq_signal() {
         return None;
@@ -155,6 +174,9 @@ fn observed_irq(input: &CandidateProviderInput<'_>) -> Option<IrqCandidateEviden
         .irq_lines
         .iter()
         .find(|line| numeric_irq(line) == Some(irq))?;
+    if is_managed_queue(&irq_line.name) {
+        return None;
+    }
 
     let placement = cpu_placement_map(input, irq_line, signals.irq_hot_cpu);
     let (suggested_cpu, placement_rationale) = select_irq_cpu(
@@ -165,6 +187,12 @@ fn observed_irq(input: &CandidateProviderInput<'_>) -> Option<IrqCandidateEviden
     )?;
     let suggested_mask = single_cpu_mask(suggested_cpu)?;
     if normalize_affinity(&suggested_mask) == normalize_affinity(&current_mask) {
+        return None;
+    }
+    // The interrupt already runs only there, whatever wider mask it is allowed: moving it would change nothing.
+    if std::fs::read_to_string(irq_root.join(irq.to_string()).join("effective_affinity")).is_ok_and(
+        |effective| normalize_affinity(effective.trim()) == normalize_affinity(&suggested_mask),
+    ) {
         return None;
     }
 

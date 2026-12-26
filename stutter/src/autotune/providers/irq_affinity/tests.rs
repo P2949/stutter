@@ -29,7 +29,7 @@ use crate::{
 
 #[test]
 fn irq_provider_selects_hot_irq_from_structured_telemetry() {
-    let provider = IrqAffinityProvider::default();
+    let provider = provider_without_procfs();
     let mut observation = observation();
     observation.objective_signals.irq_overlap_count = Some(2);
     observation.objective_signals.irq_worst_overlap_ns = Some(4_000_000);
@@ -76,7 +76,7 @@ fn irq_provider_selects_hot_irq_from_structured_telemetry() {
 
 #[test]
 fn irq_provider_emits_no_proposal_when_structured_irq_evidence_is_missing() {
-    let provider = IrqAffinityProvider::default();
+    let provider = provider_without_procfs();
     let observation = observation();
     let system_context = system_context();
 
@@ -95,7 +95,7 @@ fn irq_provider_emits_no_proposal_when_structured_irq_evidence_is_missing() {
 
 #[test]
 fn irq_provider_emits_no_proposal_when_suggested_cpu_mask_is_unrepresentable() {
-    let provider = IrqAffinityProvider::default();
+    let provider = provider_without_procfs();
     let mut observation = observation();
     observation.objective_signals.irq_overlap_count = Some(1);
     observation.objective_signals.irq_worst_overlap_ns = Some(4_000_000);
@@ -134,7 +134,7 @@ fn irq_provider_emits_no_proposal_when_suggested_cpu_mask_is_unrepresentable() {
 
 #[test]
 fn irq_provider_avoids_audio_compositor_and_reserved_cpus() {
-    let provider = IrqAffinityProvider::default();
+    let provider = provider_without_procfs();
     let mut observation = observation_with_irq_pressure();
     observation.active_tasks = vec![
         task(10, TaskClass::AudioRealtime),
@@ -180,7 +180,7 @@ fn irq_provider_avoids_audio_compositor_and_reserved_cpus() {
 
 #[test]
 fn irq_provider_prefers_housekeeping_over_focused_workload_cpu() {
-    let provider = IrqAffinityProvider::default();
+    let provider = provider_without_procfs();
     let mut observation = observation_with_irq_pressure();
     observation.active_tasks = vec![task(10, TaskClass::GameRenderThread)];
     observation.active_config_snapshot = Some(ActiveConfigSnapshot {
@@ -217,7 +217,7 @@ fn irq_provider_prefers_housekeeping_over_focused_workload_cpu() {
 
 #[test]
 fn irq_provider_rejects_when_only_candidate_cpu_is_protected() {
-    let provider = IrqAffinityProvider::default();
+    let provider = provider_without_procfs();
     let mut observation = observation_with_irq_pressure();
     observation.objective_signals.irq_hot_cpu = Some(1);
     observation.active_tasks = vec![task(10, TaskClass::AudioRealtime)];
@@ -260,7 +260,7 @@ fn irq_provider_does_not_propose_the_mask_already_in_place() {
     let mut system_context = system_context_with_irq_line(vec![20, 1]);
     system_context.inventory.irq_default_smp_affinity = Some("2".to_owned());
 
-    let proposals = IrqAffinityProvider::default().propose(&CandidateProviderInput {
+    let proposals = provider_without_procfs().propose(&CandidateProviderInput {
         observation: &observation,
         daemon_policy: &policy(),
         capabilities: &observation.capabilities,
@@ -375,7 +375,7 @@ fn overlap_in_evidence(total_ns: Option<u64>) -> String {
     observation.objective_signals.irq_hot_total_ns = total_ns;
     let mut system_context = system_context_with_irq_line(vec![10_000, 2, 20_000, 30_000]);
     system_context.inventory.irq_default_smp_affinity = Some("f".to_owned());
-    let proposals = IrqAffinityProvider::default().propose(&CandidateProviderInput {
+    let proposals = provider_without_procfs().propose(&CandidateProviderInput {
         observation: &observation,
         daemon_policy: &policy(),
         capabilities: &observation.capabilities,
@@ -411,7 +411,10 @@ fn add_pci_device(root: &std::path::Path, slot: &str, class: &str) {
 }
 
 fn proposed_risk(pci_root: &std::path::Path) -> IrqAffinityRisk {
-    let provider = IrqAffinityProvider::new(IrqOwnerCache::new(pci_root.into(), Duration::ZERO));
+    let provider = IrqAffinityProvider::new(
+        IrqOwnerCache::new(pci_root.into(), Duration::ZERO),
+        "/nonexistent".into(),
+    );
     let observation = observation_with_irq_pressure();
     let mut system_context = system_context_with_irq_line(vec![10_000, 2, 20_000, 30_000]);
     system_context.inventory.irq_default_smp_affinity = Some("f".to_owned());
@@ -465,7 +468,7 @@ fn the_device_scan_is_kept_until_it_expires() {
 
 #[test]
 fn an_offline_cpu_in_the_default_mask_is_never_the_target() {
-    let provider = IrqAffinityProvider::default();
+    let provider = provider_without_procfs();
     let observation = observation_with_irq_pressure();
     // CPU 1 is offline: /proc/interrupts has columns for CPUs 0, 2 and 3 only.
     let mut system_context = system_context_with_irq_line(vec![30_000, 20_000, 2]);
@@ -485,4 +488,53 @@ fn an_offline_cpu_in_the_default_mask_is_never_the_target() {
     };
     // The quietest column is the third one, which is CPU 3; read as a CPU number it would be CPU 2.
     assert_eq!(plan.action.smp_affinity, "8");
+}
+
+/// A provider that reads no interrupt's state from the machine the tests run on.
+fn provider_without_procfs() -> IrqAffinityProvider {
+    IrqAffinityProvider::new(IrqOwnerCache::default(), "/nonexistent".into())
+}
+
+/// What the provider proposes for the hot IRQ 146, named `name`, whose effective affinity reads `effective`.
+fn proposals_for(name: &str, effective: Option<&str>) -> usize {
+    let irq_root = tempfile::tempdir().unwrap();
+    if let Some(effective) = effective {
+        let irq = irq_root.path().join("146");
+        std::fs::create_dir(&irq).unwrap();
+        std::fs::write(irq.join("effective_affinity"), effective).unwrap();
+    }
+    let provider = IrqAffinityProvider::new(IrqOwnerCache::default(), irq_root.path().into());
+    let observation = observation_with_irq_pressure();
+    let mut system_context = system_context_with_irq_line(vec![10_000, 2, 20_000, 30_000]);
+    system_context.inventory.irq_lines[0].name = name.to_owned();
+    system_context.inventory.irq_default_smp_affinity = Some("f".to_owned());
+    provider
+        .propose(&CandidateProviderInput {
+            observation: &observation,
+            daemon_policy: &policy(),
+            capabilities: &observation.capabilities,
+            system_health: &observation.system_health,
+            system_context: &system_context,
+            controller_state: &ControllerRuntimeState::default(),
+            profiles: &[],
+        })
+        .len()
+}
+
+#[test]
+fn a_queue_interrupt_the_kernel_manages_is_never_proposed() {
+    for name in ["nvme0q1", "PCI-MSIX-0000:01:00.0 3-edge nvme12q3"] {
+        assert_eq!(proposals_for(name, None), 0, "{name}");
+    }
+    // The admin queue is not managed, and neither is a device merely named alike.
+    for name in ["nvme0q0", "nvmeq1", "amdgpu"] {
+        assert_eq!(proposals_for(name, None), 1, "{name}");
+    }
+}
+
+#[test]
+fn an_interrupt_already_effective_on_the_target_is_not_proposed() {
+    // CPU 1 is the quietest column, so mask 2 is the target.
+    assert_eq!(proposals_for("amdgpu", Some("00000002\n")), 0);
+    assert_eq!(proposals_for("amdgpu", Some("00000001\n")), 1);
 }
