@@ -26,15 +26,23 @@ script that lacks the privilege to try exits 77, which is not a pass.
 
 ## Live tests in a VM
 
-`ebpf_vm.nix` boots a NixOS VM, runs both live smoke scripts as root and records with every optional
-probe requested, so the kernel verifier sees the programs without root on the host. It needs KVM and
-tests the release binary already built in `target/release`:
+`ebpf_vm.nix` boots a throwaway VM, runs both live smoke scripts as root and records with every optional probe
+requested, so the kernel verifier sees the programs without root on the host. It needs KVM, uses no Python, and tests
+the release binary already built in `target/release`:
 
 ```sh
 cargo build --release -p stutter
-nix build --impure -f scripts/smoke/ebpf_vm.nix driver -o /tmp/ebpf-vm
-STUTTER_REPO="$PWD" /tmp/ebpf-vm/bin/nixos-test-driver
+nix build --impure -L -f scripts/smoke/ebpf_vm.nix -o /tmp/ebpf-vm
+```
+
+The result directory holds the guest kernel version, the binary's digest, the script logs and the recorded session.
+The guest runs the flake's default kernel; to verify against the host's own, pass it as the `kernel` argument:
+
+```sh
+nix build --impure -L --expr 'import ./scripts/smoke/ebpf_vm.nix {
+  kernel = (builtins.getFlake "git+file:///etc/nixos").nixosConfigurations.desktop.config.boot.kernelPackages.kernel;
+}' -o /tmp/ebpf-vm
 ```
 
 Probes whose tracepoints the VM's virtual hardware does not have are reported as unavailable, not
-tested.
+tested. A VM result is not physical qualification.
