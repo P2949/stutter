@@ -156,7 +156,7 @@ pub fn workload(
     // A real event-loop-style root, used by service discovery. Its own wakeups are visible to
     // the production process scanner; no confidence or class is injected into the controller.
     if interactive_root {
-        while Instant::now() < deadline {
+        while Instant::now() < deadline && !admission.stopped() {
             std::thread::sleep(Duration::from_millis(1));
         }
     }

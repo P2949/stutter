@@ -504,15 +504,13 @@ pub fn burst(burst_ms: u64, period_ms: u64, seconds: u64) -> anyhow::Result<()> 
         "invalid burst parameters"
     );
     let admission = crate::pressure_gate::admit("the scheduler-contention burst")?;
-    let deadline = Instant::now() + Duration::from_secs(seconds);
-    while Instant::now() < deadline && !admission.stopped() {
-        let burst_end = Instant::now() + Duration::from_millis(burst_ms);
-        while Instant::now() < burst_end {
-            std::hint::black_box(0_u64);
-        }
-        std::thread::sleep(Duration::from_millis(period_ms - burst_ms));
-    }
-    Ok(())
+    compile::duty_cycle(
+        &mut compile::RealPace::new(),
+        &|| admission.stopped(),
+        Duration::from_millis(burst_ms),
+        Duration::from_millis(period_ms),
+        Duration::from_secs(seconds),
+    )
 }
 
 /// Workloads are arbitrary code: before exec they lose every capability (including any ambient
