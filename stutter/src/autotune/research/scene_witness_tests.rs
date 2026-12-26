@@ -306,3 +306,22 @@ fn a_measurement_that_ends_before_it_starts_is_inconsistent_not_short() {
         Err("LongSceneMeasurementBoundaryInconsistent")
     );
 }
+
+#[test]
+fn a_replayed_transcript_or_a_second_load_is_refused() {
+    let replay = receipt();
+    // The same transcript offered for a later launch of the game: the PID was reused, the start time was not.
+    let later = SessionProcess {
+        start_ticks: 78,
+        ..process()
+    };
+    assert_eq!(
+        verify(&replay, &contract(), later, 30_000, SESSION_MS),
+        Err("LongSceneWrongTarget")
+    );
+    // A transcript replayed into itself loads the scene twice.
+    let mut doubled = receipt();
+    let load = doubled.observations[0].clone();
+    doubled.observations.insert(1, load);
+    assert_eq!(refused(&doubled), "LongSceneLoadedTwice");
+}

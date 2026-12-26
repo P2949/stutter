@@ -1062,3 +1062,20 @@ unchanged. After a renumber:
   configured study directory is the genuine one, set `research_study_root_filesystem` to that value, and retire again;
 - recovering a lease this way is refused (`UnsafeToResume`). After checking the study, move the campaign directory
   aside by hand.
+
+## Why CP-LONG stays blocked (Audit 50 A50-08)
+
+The long study needs something independent of the input to say which scene the game is in and how far the route has
+gone. The contract, the receipt and its replay exist and are tested offline; no provider for the real game does, so a
+production build reports `BlockedNoComparableLongWorkUnit`. A first native observation is unaffected. No candidate
+could be built and shown safe without the running game and an owner decision:
+
+| Candidate | Why it is not installed |
+| --- | --- |
+| Reading the game's memory, or a mod that reports position | PLAN rules out game hacking; a mod also changes the cohort being measured. |
+| Recognising the scene from captured frames | Needs screen capture consent, reference frames from this game build and a measured error rate. Its cost lands on the measured GPU. |
+| Saves, logs or files the game writes | None found that shows route progress; a save's hash shows the input, not what was loaded. |
+| Key delivery or a repeated native benchmark | Neither observes the scene. |
+
+What would reopen it: the owner electing a capture-based witness, with recorded frames of the frozen route to measure
+its errors on, or a game-supported signal of position.
