@@ -283,6 +283,8 @@ pub fn collect_campaign_facts(
         .ok_or_else(|| HostFactsError::new("BlockedResearchConfiguration"))?;
     let study_root = super::prefix::verify_study_root(study_root, &libraries, uid)
         .map_err(|_| HostFactsError::new("BlockedStudyStorage"))?;
+    let study_filesystem = study_filesystem(runtime, &study_root)
+        .map_err(|_| HostFactsError::new("BlockedStudyStorage"))?;
     let (_, game) = crate::autotune::research::discover_cyberpunk_installation(&libraries, uid)
         .map_err(|_| HostFactsError::new("BlockedGameInstallation"))?;
     if game.manifest_update_status
@@ -342,6 +344,7 @@ pub fn collect_campaign_facts(
             device: study_root.dev(),
             inode: study_root.ino(),
         }),
+        study_filesystem,
         steam_client,
         source_sha256,
         policy_sha256,
@@ -357,3 +360,20 @@ pub fn collect_campaign_facts(
 #[cfg(test)]
 #[path = "host_tests.rs"]
 mod tests;
+
+/// The filesystem of the configured study root, which must still be the directory `checked` describes. `None` where
+/// the filesystem reports no identity.
+fn study_filesystem(
+    runtime: &AutotuneRuntimeConfig,
+    checked: &std::fs::Metadata,
+) -> anyhow::Result<Option<u64>> {
+    use std::os::{fd::AsFd, unix::fs::MetadataExt as _};
+    let path = runtime.daemon_config.autotune.research_study_dir.as_deref();
+    let path = path.ok_or_else(|| anyhow::anyhow!("no study directory"))?;
+    let root = std::fs::File::from(crate::syscall::open_dir_no_symlinks(path)?);
+    anyhow::ensure!(
+        root.metadata()?.ino() == checked.ino(),
+        "the study root changed"
+    );
+    Ok(Some(crate::syscall::filesystem_id(root.as_fd())?).filter(|id| *id != 0))
+}

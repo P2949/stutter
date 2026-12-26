@@ -60,7 +60,7 @@ design and are checked by the verifier.
 | `stutter/src/perf_counters/syscall.rs` | 4 |
 | `stutter/src/scenario/tests.rs` | 1 |
 | `stutter/src/session_io/load_json_tests.rs` | 1 |
-| `stutter/src/syscall.rs` | 48 |
+| `stutter/src/syscall.rs` | 50 |
 | `stutter/src/syscall/ambient/syscall.rs` | 2 |
 | `stutter/src/syscall/peer/syscall.rs` | 2 |
 | `stutter/src/syscall/syscalls.rs` | 2 |

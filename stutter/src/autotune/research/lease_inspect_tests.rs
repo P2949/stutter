@@ -9,6 +9,7 @@ fn setup() -> (tempfile::TempDir, ResearchIntentV1, CampaignFacts) {
     let mut intent = crate::autotune::research::tests::intent();
     intent.uid = crate::syscall::geteuid();
     let facts = CampaignFacts {
+        study_filesystem: None,
         uid: intent.uid,
         boot_id: intent.boot_id.clone(),
         session_id: intent.session_id.clone(),

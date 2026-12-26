@@ -140,6 +140,7 @@ fn facts_of(intent: &ResearchIntentV1) -> CampaignFacts {
     // The lease canonicalises the tool inventory before it hashes the facts; so does the old build.
     tools.sort_by_key(|tool| tool.source);
     CampaignFacts {
+        study_filesystem: None,
         uid: intent.uid,
         boot_id: intent.boot_id.clone(),
         session_id: intent.session_id.clone(),

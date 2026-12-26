@@ -121,7 +121,7 @@ fn an_interrupted_historical_retirement_finishes_only_for_the_chain_generation_i
     };
     let fx = historical();
     settle_with(&fx, Now::quiet()).unwrap();
-    retire_historical(&fx.lease_path, &fx.study, fx.uid).unwrap();
+    retire_historical(&fx.lease_path, &fx.study, fx.uid, None).unwrap();
     let parent = fx.lease_path.parent().unwrap().to_owned();
     let record = std::fs::read_dir(&parent)
         .unwrap()
@@ -149,7 +149,7 @@ fn a_historical_retirement_stays_bound_to_the_receipt_beside_its_study() {
     };
     let fx = historical();
     settle_with(&fx, Now::quiet()).unwrap();
-    retire_historical(&fx.lease_path, &fx.study, fx.uid).unwrap();
+    retire_historical(&fx.lease_path, &fx.study, fx.uid, None).unwrap();
     assert!(verify_historical_bindings(&fx.lease_path, &fx.study, fx.uid).is_ok());
     // Another study root's receipt is not this retirement's evidence.
     let other = tempfile::tempdir().unwrap();
@@ -177,7 +177,7 @@ fn a_weaker_historical_retirement_record_is_refused_until_requalified_never_read
     for strip in ["binding_sha256", "archive_head_sha256", "schema_version"] {
         let fx = historical();
         settle_with(&fx, Now::quiet()).unwrap();
-        retire_historical(&fx.lease_path, &fx.study, fx.uid).unwrap();
+        retire_historical(&fx.lease_path, &fx.study, fx.uid, None).unwrap();
         let parent = fx.lease_path.parent().unwrap().to_owned();
         let record = std::fs::read_dir(&parent)
             .unwrap()
@@ -216,7 +216,19 @@ fn a_study_root_renumbered_by_a_later_boot_is_still_the_campaigns_root() {
     // btrfs hands out device numbers at mount time, so the recorded one need not be the one seen now.
     let fx = fixture_numbered(OLD_BOOT, OLD_BOOT, false, 1);
     settle_with(&fx, Now::quiet()).unwrap();
-    retire_historical(&fx.lease_path, &fx.study, fx.uid).unwrap();
+    // The campaign recorded no filesystem and the device number differs: a copy could not be told from it.
+    let refused = retire_historical(&fx.lease_path, &fx.study, fx.uid, None).unwrap_err();
+    let filesystem = crate::syscall::filesystem_id(std::os::fd::AsFd::as_fd(
+        &std::fs::File::open(&fx.study).unwrap(),
+    ))
+    .unwrap();
+    assert!(
+        format!("{refused:#}").contains(&format!("\"{filesystem:x}\"")),
+        "{refused:#}"
+    );
+    assert!(retire_historical(&fx.lease_path, &fx.study, fx.uid, Some(filesystem ^ 1)).is_err());
+    // The owner names the filesystem of the genuine study root.
+    retire_historical(&fx.lease_path, &fx.study, fx.uid, Some(filesystem)).unwrap();
     verify_historical_bindings(&fx.lease_path, &fx.study, fx.uid).unwrap();
     // A copy of the study elsewhere is another directory, whatever its contents.
     let copy = tempfile::tempdir().unwrap();

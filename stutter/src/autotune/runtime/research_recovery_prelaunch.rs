@@ -71,10 +71,9 @@ pub(super) fn open_campaign(
         study_path.ok_or_else(|| anyhow::anyhow!("UnsafeToResume: study root unavailable"))?;
     let uid = crate::syscall::geteuid();
     let root = File::from(crate::syscall::open_dir_no_symlinks(path)?);
-    let metadata = root.metadata()?;
     anyhow::ensure!(
-        expected.is_root_after_reboot(&metadata, uid),
-        "UnsafeToResume: study root identity changed"
+        expected.is_certainly_root(&root, uid, lease.study_filesystem())?,
+        "UnsafeToResume: study root changed, or cannot be told from a copy of it"
     );
     let campaign = File::from(crate::syscall::openat_dir_nofollow(
         root.as_fd(),

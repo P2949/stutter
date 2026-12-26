@@ -102,6 +102,7 @@ pub struct AutotuneConfigFile {
     pub research_live_launch: Option<bool>,
     pub research_child_funnel: Option<bool>,
     pub research_accept_no_power_limit_notice: Option<bool>,
+    pub research_study_root_filesystem: Option<String>,
     pub unsafe_in_process_privileged_worker: Option<bool>,
     pub manage_privileged_worker: Option<bool>,
     pub worker_only_mutation: Option<bool>,

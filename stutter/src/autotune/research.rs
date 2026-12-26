@@ -362,22 +362,8 @@ pub enum ResearchGame {
     Cyberpunk2077,
 }
 
-/// Identity of the independently checked private study root, without exposing its path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StudyRootIdentity {
-    pub device: u64,
-    pub inode: u64,
-}
-
-impl StudyRootIdentity {
-    /// Whether `meta` is this root as a later boot may see it: private, `uid`'s, the recorded inode. Not `device`, which
-    /// btrfs renumbers at each mount; the contents are proven separately.
-    pub(crate) fn is_root_after_reboot(&self, meta: &std::fs::Metadata, uid: u32) -> bool {
-        use std::os::unix::fs::MetadataExt as _;
-        meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0 && meta.ino() == self.inode
-    }
-}
+mod study_root;
+pub use study_root::StudyRootIdentity;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

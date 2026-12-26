@@ -52,7 +52,12 @@ impl ResearchCoordinator {
         };
         // A campaign settled from an earlier boot retires on its sealed receipt; every other one on its own terminal lease.
         let retired = match (self.historical.is_some(), self.study_dir.clone()) {
-            (true, Some(study)) => campaign_retire::retire_historical(&dir, &study, uid),
+            (true, Some(study)) => campaign_retire::retire_historical(
+                &dir,
+                &study,
+                uid,
+                self.confirmed_study_filesystem,
+            ),
             (true, None) => return response("blocked", "BlockedResearchStorage"),
             (false, _) => campaign_retire::retire_settled(&dir, uid),
         };

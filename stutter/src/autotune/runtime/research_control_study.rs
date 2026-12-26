@@ -48,6 +48,14 @@ impl ResearchCoordinator {
         self.host_sources.1 = path;
     }
 
+    pub(in crate::autotune::runtime) fn confirm_study_filesystem(&mut self, hex: Option<&str>) {
+        self.confirmed_study_filesystem = hex.and_then(|hex| {
+            u64::from_str_radix(hex, 16)
+                .inspect_err(|error| log::warn!("research_study_root_filesystem ignored: {error}"))
+                .ok()
+        });
+    }
+
     /// The refusal the reboot records below the studies directory call for, if any (PLAN P-05).
     pub(super) fn reboot_refusal(&self, digest: &str) -> Option<(&'static str, &'static str)> {
         use crate::autotune::research::reboot_resume::{Gate, admission};

@@ -57,6 +57,14 @@ pub async fn run_autotune_controller_session(
                 .research_study_dir
                 .clone(),
         );
+        coordinator.confirm_study_filesystem(
+            runtime
+                .config()
+                .daemon_config
+                .autotune
+                .research_study_root_filesystem
+                .as_deref(),
+        );
         coordinator.set_steamapps_dir(
             runtime
                 .config()

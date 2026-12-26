@@ -101,6 +101,7 @@ struct PendingTerminalSettlement {
 pub(super) struct ResearchCoordinator {
     campaign_dir: Option<PathBuf>,
     study_dir: Option<PathBuf>,
+    confirmed_study_filesystem: Option<u64>,
     host_sources: (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>),
     storage_blocker: Option<&'static str>,
     facts: Option<CampaignFacts>,
@@ -180,6 +181,7 @@ impl ResearchCoordinator {
         Self {
             campaign_dir,
             study_dir: None,
+            confirmed_study_filesystem: None,
             host_sources: (None, None, None),
             storage_blocker,
             facts,

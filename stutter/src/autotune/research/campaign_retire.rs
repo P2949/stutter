@@ -180,15 +180,41 @@ pub fn has_historical_records(campaign_dir: &Path, uid: u32) -> anyhow::Result<b
         .any(|record| record.kind == txn::Kind::HistoricalReceipt))
 }
 
+/// A campaign left by an earlier boot records no filesystem, so only an unchanged device number, or the owner, tells
+/// its study root from a copy of it.
+fn require_certain_root(
+    chain: &super::historical::LegacyChain,
+    study_dir: &Path,
+    uid: u32,
+    confirmed_filesystem: Option<u64>,
+) -> anyhow::Result<()> {
+    let expected = chain
+        .intent
+        .study_root
+        .ok_or_else(|| anyhow::anyhow!("the historical campaign names no study root"))?;
+    let root = File::from(crate::syscall::open_dir_no_symlinks(study_dir)?);
+    anyhow::ensure!(
+        expected.is_certainly_root(&root, uid, confirmed_filesystem)?,
+        "the study root cannot be told from a copy of it. After checking that {} is the genuine one, set \
+         research_study_root_filesystem = \"{:x}\" and retire again",
+        study_dir.display(),
+        crate::syscall::filesystem_id(std::os::fd::AsFd::as_fd(&root))?
+    );
+    Ok(())
+}
+
+/// `confirmed_filesystem` is the owner's statement of which filesystem holds the genuine study root.
 pub fn retire_historical(
     campaign_dir: &Path,
     study_dir: &Path,
     uid: u32,
+    confirmed_filesystem: Option<u64>,
 ) -> anyhow::Result<String> {
     use std::os::unix::fs::MetadataExt as _;
     retire_with(campaign_dir, uid, &|path| {
         let lease = File::from(crate::syscall::open_dir_no_symlinks(path)?);
         let (chain, receipt) = super::historical::verify_receipt(&lease, study_dir, uid)?;
+        require_certain_root(&chain, study_dir, uid, confirmed_filesystem)?;
         let meta = std::fs::symlink_metadata(path)?;
         anyhow::ensure!(meta.uid() == uid, "foreign campaign directory");
         let binding = historical_binding(&receipt, &chain)?;

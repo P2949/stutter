@@ -59,6 +59,7 @@ pub(super) fn simulated_lease_facts(
     let dir = tempfile::tempdir().unwrap();
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let facts = CampaignFacts {
+        study_filesystem: None,
         uid: intent.uid,
         boot_id: intent.boot_id.clone(),
         session_id: intent.session_id.clone(),

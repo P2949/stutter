@@ -47,6 +47,9 @@ pub struct CampaignFacts {
     pub session_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub study_root: Option<super::StudyRootIdentity>,
+    /// The filesystem the study root was on; absent from records made before it was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub study_filesystem: Option<u64>,
     pub steam_client: SteamClientIdentity,
     pub source_sha256: String,
     pub policy_sha256: String,
@@ -114,6 +117,15 @@ impl CampaignFacts {
     fn canonical(&self) -> Self {
         let mut facts = self.clone();
         facts.tools.sort_by_key(|tool| tool.source);
+        facts
+    }
+
+    /// These facts as a record made before the filesystem was read would hold them.
+    fn canonical_as_recorded(&self, recorded: &Self) -> Self {
+        let mut facts = self.canonical();
+        if recorded.study_filesystem.is_none() {
+            facts.study_filesystem = None;
+        }
         facts
     }
 }
@@ -184,6 +196,7 @@ pub struct CampaignLease {
     intent_sha256: String,
     ever_launched: bool,
     study_root: Option<super::StudyRootIdentity>,
+    study_filesystem: Option<u64>,
     #[cfg(test)]
     fail_transition_to: Option<ResearchPhase>,
 }
@@ -302,6 +315,7 @@ impl CampaignLease {
             intent_sha256,
             ever_launched: false,
             study_root: header.intent.study_root,
+            study_filesystem: header.facts.study_filesystem,
             #[cfg(test)]
             fail_transition_to: None,
         })
@@ -347,7 +361,7 @@ impl CampaignLease {
                     == super::fault_matrix::ObligationPlanV1::for_intent(&header.intent)?
                 && header.facts_sha256
                     == stutter_core::hash::sha256_hex(&serde_json::to_vec(&header.facts)?)
-                && header.facts == facts.canonical(),
+                && header.facts == facts.canonical_as_recorded(&header.facts),
             "campaign header mismatch"
         );
         facts.validate(&header.intent)?;
@@ -446,6 +460,7 @@ impl CampaignLease {
             intent_sha256: header.intent_sha256,
             ever_launched,
             study_root: header.intent.study_root,
+            study_filesystem: header.facts.study_filesystem,
             #[cfg(test)]
             fail_transition_to: None,
         })
@@ -510,6 +525,11 @@ impl CampaignLease {
 
     pub fn has_started_launch(&self) -> bool {
         self.ever_launched
+    }
+
+    /// What the record says the study root's filesystem was.
+    pub(crate) fn study_filesystem(&self) -> Option<u64> {
+        self.study_filesystem
     }
 
     pub(crate) fn study_root(&self) -> Option<super::StudyRootIdentity> {

@@ -90,6 +90,10 @@ pub struct DaemonAutotuneConfig {
     /// window can show limiting but never its absence.
     #[serde(default)]
     pub research_accept_no_power_limit_notice: bool,
+    /// The owner's statement, as hex, of which filesystem holds the genuine study root. Only needed to retire a
+    /// campaign that recorded none, after a reboot renumbered the device.
+    #[serde(default)]
+    pub research_study_root_filesystem: Option<String>,
     #[serde(default)]
     pub external_mutation_policy: ExternalMutationPolicy,
     #[serde(default)]
@@ -129,6 +133,7 @@ impl Default for DaemonAutotuneConfig {
             research_live_launch: false,
             research_child_funnel: false,
             research_accept_no_power_limit_notice: false,
+            research_study_root_filesystem: None,
             external_mutation_policy: ExternalMutationPolicy::default(),
             high_risk_dry_run: false,
             workload_policy: DaemonWorkloadPolicyConfig::default(),

@@ -1048,3 +1048,17 @@ Neither reboots. Both refuse while the lease holds a campaign, and write only in
   record you no longer intend to act on still needs the reboot and the check, or the owner removing that study's
   `reboot/` directory.
 - An intent whose study was recorded for a reboot is never admitted again (`IntentSealedBeforeReboot`).
+
+## Which directory the study root is (Audit 50 A50-06)
+
+Btrfs renumbers devices at each mount and repeats inode numbers in every subvolume and snapshot. A lease therefore
+records the study root's filesystem identity (`statfs`), and recovery after a reboot requires that and the inode.
+
+A record made before this has no filesystem identity. Checking a retirement already made accepts the inode, since it
+grants nothing and the contents are bound by digest. Acting on such a record requires the device number to be
+unchanged. After a renumber:
+
+- retiring an earlier boot's campaign is refused with the filesystem identity the resident sees. Check that the
+  configured study directory is the genuine one, set `research_study_root_filesystem` to that value, and retire again;
+- recovering a lease this way is refused (`UnsafeToResume`). After checking the study, move the campaign directory
+  aside by hand.

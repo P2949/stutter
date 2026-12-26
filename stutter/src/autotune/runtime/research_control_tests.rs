@@ -186,6 +186,7 @@ fn fixture() -> (crate::autotune::research::ResearchIntentV1, CampaignFacts) {
         treatment: None,
     };
     let facts = CampaignFacts {
+        study_filesystem: None,
         uid: intent.uid,
         boot_id: intent.boot_id.clone(),
         session_id: intent.session_id.clone(),

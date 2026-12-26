@@ -331,4 +331,7 @@ fn apply_research_overrides(
     if let Some(accept) = file.research_accept_no_power_limit_notice {
         target.research_accept_no_power_limit_notice = accept;
     }
+    if let Some(filesystem) = &file.research_study_root_filesystem {
+        target.research_study_root_filesystem = Some(filesystem.clone());
+    }
 }

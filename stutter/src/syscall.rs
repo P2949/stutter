@@ -424,6 +424,19 @@ pub fn pidfd_send_signal(fd: std::os::fd::BorrowedFd<'_>, signal: i32) -> io::Re
     }
 }
 
+/// The identity of the filesystem an open descriptor is on, which survives a remount. On btrfs it also tells one
+/// subvolume or snapshot from another, whose inode numbers repeat. Zero where the filesystem reports none.
+pub fn filesystem_id(fd: std::os::fd::BorrowedFd<'_>) -> io::Result<u64> {
+    use std::os::fd::AsRawFd;
+    let mut stats = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
+    // SAFETY: fd is a live borrowed descriptor and `stats` is a writable `statvfs`.
+    if unsafe { libc::fstatvfs(fd.as_raw_fd(), stats.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: fstatvfs succeeded, so it filled the structure.
+    Ok(unsafe { stats.assume_init() }.f_fsid)
+}
+
 /// Take a non-blocking exclusive `flock` on an open descriptor.
 pub fn flock_exclusive_nonblocking(fd: std::os::fd::BorrowedFd<'_>) -> bool {
     use std::os::fd::AsRawFd;
