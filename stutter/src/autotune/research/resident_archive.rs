@@ -175,6 +175,7 @@ pub fn write(dir: &File, uid: u32, files: &[(String, Vec<u8>)]) -> anyhow::Resul
 /// The most raw bytes one archive may declare in total, whatever way it is read: the manifest's own sizes are summed
 /// with checked arithmetic before any chunk is opened.
 pub const MAX_ARCHIVE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+#[cfg(test)]
 /// The most raw bytes `read` will materialize as one decoded value. A decoded JSON value is many times its text, so a
 /// larger archive is walked one chunk at a time with `for_each_chunk` instead of being held whole.
 pub const MAX_MATERIALIZED_BYTES: u64 = 128 * 1024 * 1024;
@@ -244,6 +245,7 @@ pub fn for_each_chunk(
     Ok(bytes)
 }
 
+#[cfg(test)]
 /// The rows of the archive named `manifest`, and the manifest's own bytes (its digest covers every chunk's digest). An
 /// absent manifest is the usual not-found error. The whole archive is held, so its declared size is bounded first.
 pub fn read(dir: &File, manifest: &str, uid: u32) -> anyhow::Result<(Vec<Value>, Vec<u8>)> {

@@ -295,3 +295,25 @@ fn a_missing_studies_directory_is_absence_but_an_unopenable_one_is_an_error() {
     std::fs::write(&studies, b"x").unwrap();
     assert!(raw(&campaign.file, campaign.uid).is_err());
 }
+
+/// What the writer accepts the producer reads: a child whose windows together pass what may be held decoded at once
+/// still observes, and every window of it still counts.
+#[test]
+fn an_archive_too_large_to_hold_whole_is_still_read_to_its_last_window() {
+    use crate::autotune::research::resident_observer::archive::MAX_MATERIALIZED_BYTES;
+    let pad = "x".repeat(27 * 1024 * 1024);
+    let large = |freq: u64| {
+        let mut row = window(50, 50, freq);
+        row["pad"] = Value::from(pad.as_str());
+        row
+    };
+    assert!(5 * pad.len() as u64 > MAX_MATERIALIZED_BYTES);
+    let c = campaign();
+    let mut rows: Vec<Value> = (0..4).map(|_| large(50)).collect();
+    rows.push(large(0));
+    child(&c, "0123456789abcdef", rows);
+
+    produce(&c.file, c.uid, CAMPAIGN).unwrap();
+
+    assert_eq!(observed(&c), Some(vec!["5.13".into(), "5.22".into()]));
+}

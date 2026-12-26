@@ -188,8 +188,15 @@ pub(super) fn of(dir: &File, uid: u32) -> Option<Value> {
             Ok(())
         },
     ) {
-        // Absent or damaged: no window is claimed, never a partial fold.
-        log::debug!("secondary_metrics_windows_unreadable err={error:#}");
+        // A study that kept no window has figures without them. One whose windows are there but damaged has none at
+        // all, so that damage never reads as "nothing was observed".
+        if !error
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
+        {
+            log::warn!("secondary_metrics_windows_damaged err={error:#}");
+            return None;
+        }
         windows.clear();
     }
     summarize(&records, &evidence, &windows)

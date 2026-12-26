@@ -13,13 +13,16 @@
 //! A dossier with a single attempt short of the sample floor, or no window at all, is not produced: absence stays
 //! `NotObservedInThisCampaign`. Nothing here upgrades a dossier from a plan or a fixture.
 
-use std::{fs::File, os::fd::AsFd};
+use std::{collections::BTreeSet, fs::File, os::fd::AsFd};
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::{
-    crosswalk::OBSERVATIONS_FILE, crosswalk_evidence::file_name, report_store::write_new,
-    resident_observation::MIN_SAMPLES, resident_observer::WINDOWS_FILE,
+    crosswalk::OBSERVATIONS_FILE,
+    crosswalk_evidence::file_name,
+    report_store::write_new,
+    resident_observation::MIN_SAMPLES,
+    resident_observer::{WINDOWS_FILE, archive},
 };
 
 /// What an inventory reading does not show, by provider: the closure note of a dossier that stands on one. A direct
@@ -102,16 +105,11 @@ pub(super) fn produces(id: &str) -> bool {
 
 /// The raw windows of every child of a campaign, each child's file digest and the span they cover.
 struct Raw {
-    windows: Vec<Value>,
+    /// The counters some window saw fewer than the floor of.
+    short: BTreeSet<&'static str>,
     sources: Vec<(String, String)>,
     start: u64,
     end: u64,
-}
-
-fn every_attempt(windows: &[Value], counter: &str) -> bool {
-    windows
-        .iter()
-        .all(|w| w[counter].as_u64().unwrap_or(0) >= MIN_SAMPLES)
 }
 
 /// `None` when the campaign kept no window with an observation interval.
@@ -135,7 +133,9 @@ fn raw(campaign: &File, uid: u32) -> anyhow::Result<Option<Raw>> {
     })
     .collect::<anyhow::Result<_>>()?;
     names.sort();
-    let mut windows: Vec<Value> = Vec::new();
+    // Only what a claim stands on is kept of each window, so an archive of any size the writer accepts can be read.
+    let mut short = BTreeSet::new();
+    let (mut start, mut end) = (None::<u64>, None::<u64>);
     // The raw window files the observations stand on, by child and digest: the evidence names each, so it can be
     // reopened and checked against exactly what was read.
     let mut sources = Vec::new();
@@ -162,26 +162,33 @@ fn raw(campaign: &File, uid: u32) -> anyhow::Result<Option<Raw>> {
         };
         // A child with no window file kept none (it never observed a game). One whose file is there but cannot be read
         // whole is a gap in the coverage, never a silent skip.
-        let (rows, bytes) = match super::resident_observer::archive::read(&child, WINDOWS_FILE, uid)
-        {
-            Ok(archive) => archive,
+        let bytes = match archive::for_each_chunk(
+            &child,
+            WINDOWS_FILE,
+            uid,
+            archive::MAX_ARCHIVE_BYTES,
+            |_, window| {
+                for (_, _, counter) in PRODUCED {
+                    if window[counter].as_u64().unwrap_or(0) < MIN_SAMPLES {
+                        short.insert(counter);
+                    }
+                }
+                if let Some(at) = window["started_unix"].as_u64() {
+                    start = Some(start.map_or(at, |first| first.min(at)));
+                }
+                end = end.max(window["ended_unix"].as_u64());
+                Ok(())
+            },
+        ) {
+            Ok(manifest) => manifest,
             Err(error) if is_absent(&error) => continue,
             Err(_) => anyhow::bail!("CrosswalkChildWindowsUnreadable"),
         };
         sources.push((name, stutter_core::hash::sha256_hex(&bytes)));
-        windows.extend(rows);
     }
-    let start = windows
-        .iter()
-        .filter_map(|w| w["started_unix"].as_u64())
-        .min();
-    let end = windows
-        .iter()
-        .filter_map(|w| w["ended_unix"].as_u64())
-        .max();
     Ok(match (start, end) {
         (Some(start), Some(end)) if start < end => Some(Raw {
-            windows,
+            short,
             sources,
             start,
             end,
@@ -213,7 +220,7 @@ pub(super) fn replays(campaign: &File, uid: u32, mut claim: Claim<'_>) -> bool {
     claim.sources.sort();
     claim.provider == *provider
         && claim.source_quality == source_quality(provider)
-        && every_attempt(&raw.windows, counter)
+        && !raw.short.contains(counter)
         && (claim.start, claim.end) == (raw.start, raw.end)
         && claim.sources == raw.sources
 }
@@ -221,7 +228,7 @@ pub(super) fn replays(campaign: &File, uid: u32, mut claim: Claim<'_>) -> bool {
 /// Write the campaign's observations record and its evidence artifacts from the children's raw windows.
 pub fn produce(campaign: &File, uid: u32, campaign_sha256: &str) -> anyhow::Result<()> {
     let Some(Raw {
-        windows,
+        short,
         sources,
         start,
         end,
@@ -231,7 +238,7 @@ pub fn produce(campaign: &File, uid: u32, campaign_sha256: &str) -> anyhow::Resu
     };
     let mut rows = Vec::new();
     for (id, provider, counter) in PRODUCED {
-        if !every_attempt(&windows, counter) {
+        if short.contains(counter) {
             continue;
         }
         let artifact = serde_json::to_vec(&json!({
