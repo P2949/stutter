@@ -18,7 +18,6 @@ use crate::{
         long_receipt::{LongSessionRecord, SessionProcess},
         pressure_control,
         resident_observer::ResidentObserver,
-        worker_provenance,
     },
     metrics::{IntervalRecord, LatencyHistogram},
     process_tree::TaskClass,
@@ -235,18 +234,10 @@ fn sealed_study(rig: &Rig) -> (std::fs::File, BTreeMap<u32, AttemptEvidenceV1>) 
         (PID, TICKS),
         (1_069, 1_070, 1_280),
     );
-    for (name, bytes) in [
-        (
-            "action-receipts.json",
-            serde_json::to_vec(&receipts).unwrap(),
-        ),
-        (
-            worker_provenance::FILE,
-            serde_json::to_vec(export.records()).unwrap(),
-        ),
-    ] {
-        crate::autotune::research::report_store::write_new(&handle, name, &bytes).unwrap();
-    }
+    let bytes = serde_json::to_vec(&receipts).unwrap();
+    crate::autotune::research::report_store::write_new(&handle, "action-receipts.json", &bytes)
+        .unwrap();
+    crate::autotune::research::evidence_producers::write_worker_export(&dir, export.records());
     let session = LongSessionRecord {
         unit_id: "unit".into(),
         definition_sha256: "a".repeat(64),

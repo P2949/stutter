@@ -264,7 +264,8 @@ impl DriverStudyAttempts {
     }
 
     /// Note where the worker's export stands before an action study's first attempt, so its copy can be shown to hold
-    /// everything written since. An export that cannot be read now leaves no cursor and the study claims none.
+    /// everything written since. An export that cannot be read now leaves no cursor, and the study's action then does
+    /// not qualify.
     pub(super) fn mark_export_start(
         &self,
         study: &ChildStudy,

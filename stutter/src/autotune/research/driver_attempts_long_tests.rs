@@ -492,9 +492,10 @@ fn try_run_acting(
                 (pid.as_u32(), process.start_ticks),
                 (ACTED_AT.get(), ACTED_AT.get() + 1, ACTED_AT.get() + 1),
             );
-            let file = study_dir.join(crate::autotune::research::worker_provenance::FILE);
-            std::fs::write(&file, serde_json::to_vec(worker.records()).unwrap()).unwrap();
-            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+            crate::autotune::research::evidence_producers::write_worker_export(
+                &study_dir,
+                worker.records(),
+            );
         }
     }
     panic!("the study never ended")

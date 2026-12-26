@@ -268,6 +268,32 @@ impl WorkerExport {
     }
 }
 
+/// Put a worker's export beside a study as the resident copies one: the records from the chain's start, and the cursors
+/// the copy begins and ends at.
+pub fn write_worker_export(study: &std::path::Path, records: &[Value]) {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::evidence_archive::cursor::{END_FILE, ExportCursor, START_FILE};
+    let end = records
+        .last()
+        .map_or_else(ExportCursor::genesis, |last| ExportCursor {
+            seq: last["seq"].as_u64().unwrap_or(0),
+            hash: last["hash"].as_str().unwrap_or_default().to_owned(),
+        });
+    for (name, bytes) in [
+        (super::worker_provenance::FILE, serde_json::to_vec(records)),
+        (START_FILE, serde_json::to_vec(&ExportCursor::genesis())),
+        (END_FILE, serde_json::to_vec(&end)),
+    ] {
+        let file = study.join(name);
+        let private = std::fs::Permissions::from_mode(0o600);
+        let _ = std::fs::set_permissions(&file, private.clone());
+        let written = bytes.map(|bytes| std::fs::write(&file, bytes));
+        assert!(written.is_ok_and(|written| written.is_ok()), "{name}");
+        let _ = std::fs::set_permissions(&file, private);
+    }
+}
+
 /// One transaction's final record in the controller's own journal format (applied, verified, rolled back), as the
 /// resident runtime archives it beside the study.
 pub fn controller_journal_record(

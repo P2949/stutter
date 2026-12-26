@@ -286,7 +286,7 @@ pub(super) fn action_replay(
         super::controller_provenance::verify(&journal, action, &receipts, &processes).ok()?;
         // And the privileged worker's own audit must show the apply and the restoration the receipts claim.
         let worker = read_provenance(dir, super::worker_provenance::FILE, uid)?;
-        // A study that recorded where the export stood when it began must hold everything written from there.
+        // The study must hold everything written from where the export stood when it began.
         super::evidence_archive::cursor::replayed(
             read_provenance(dir, super::evidence_archive::cursor::START_FILE, uid).as_deref(),
             read_provenance(dir, super::evidence_archive::cursor::END_FILE, uid).as_deref(),

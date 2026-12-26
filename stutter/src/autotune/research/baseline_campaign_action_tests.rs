@@ -155,15 +155,10 @@ impl Acting {
                 (process.pid.as_u32(), process.start_ticks),
                 (now, now + 1, now + 1),
             );
-            let file = self
-                .running_study()
-                .join(crate::autotune::research::worker_provenance::FILE);
-            std::fs::write(
-                &file,
-                serde_json::to_vec(self.worker_export.records()).unwrap(),
-            )
-            .unwrap();
-            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+            crate::autotune::research::evidence_producers::write_worker_export(
+                &self.running_study(),
+                self.worker_export.records(),
+            );
         }
     }
 

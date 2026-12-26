@@ -144,16 +144,16 @@ fn the_replayed_action_evidence_needs_a_valid_receipt_on_every_treated_attempt_o
         }
         export.records().to_vec()
     };
+    let put_worker = |records: &[serde_json::Value]| {
+        crate::autotune::research::evidence_producers::write_worker_export(&path, records);
+    };
     let write = |items: Vec<serde_json::Value>| {
         put("action-receipts.json", &items);
         put(
             crate::autotune::research::controller_provenance::FILE,
             &journal_of(&items),
         );
-        put(
-            crate::autotune::research::worker_provenance::FILE,
-            &worker_of(&items, None, false),
-        );
+        put_worker(&worker_of(&items, None, false));
     };
     let replay = || {
         action_replay(
@@ -303,10 +303,10 @@ fn the_replayed_action_evidence_needs_a_valid_receipt_on_every_treated_attempt_o
     write(whole.clone());
     assert!(replay());
     let audit = worker_of(&whole, Some(0), false);
-    put(crate::autotune::research::worker_provenance::FILE, &audit);
+    put_worker(&audit);
     assert!(!replay(), "a transaction the worker never restored");
     let audit = worker_of(&whole, None, true);
-    put(crate::autotune::research::worker_provenance::FILE, &audit);
+    put_worker(&audit);
     assert!(
         !replay(),
         "an apply the worker made that no receipt accounts for"

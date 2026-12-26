@@ -86,17 +86,15 @@ pub fn check(
     Ok(())
 }
 
-/// What the replay holds a study's copy to: with a start cursor beside the study, the copy must chain from it and finish
-/// at the end cursor written with it. A study with no start cursor claims nothing about what lies outside its copy.
+/// What the replay holds an action study's copy to: it must chain from the start cursor beside the study and finish at
+/// the end cursor written with it. Without both, records could be missing from either end unseen.
 pub fn replayed(start: Option<&[u8]>, end: Option<&[u8]>, copy: &[u8]) -> Result<(), &'static str> {
-    let Some(start) = start else {
-        return Ok(());
-    };
+    let start = start.ok_or("WorkerExportCursorMissing")?;
     let parse = |bytes: &[u8]| {
         serde_json::from_slice::<ExportCursor>(bytes).map_err(|_| "WorkerExportCursorUnreadable")
     };
     let start = parse(start)?;
-    let end = parse(end.ok_or("WorkerExportCursorUnreadable")?)?;
+    let end = parse(end.ok_or("WorkerExportCursorMissing")?)?;
     let records: Vec<Value> =
         serde_json::from_slice(copy).map_err(|_| "WorkerTransactionsUnreadable")?;
     check(&records, &start, Some(&end))

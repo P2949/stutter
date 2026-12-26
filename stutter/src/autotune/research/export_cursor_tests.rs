@@ -62,7 +62,7 @@ fn a_studys_copy_is_everything_from_its_start_cursor_to_its_end() {
 }
 
 #[test]
-fn a_replay_holds_the_copy_to_both_cursors_once_a_start_was_recorded() {
+fn a_replay_holds_the_copy_to_both_cursors() {
     let bytes = |value: &ExportCursor| serde_json::to_vec(value).unwrap();
     let start = bytes(&ExportCursor::genesis());
     let end = bytes(&ExportCursor {
@@ -71,14 +71,20 @@ fn a_replay_holds_the_copy_to_both_cursors_once_a_start_was_recorded() {
     });
     let copy = serde_json::to_vec(&[record(1, GENESIS), record(2, "h1")]).unwrap();
     let cut = serde_json::to_vec(&[record(1, GENESIS)]).unwrap();
-    assert_eq!(replayed(None, None, &cut), Ok(()));
+    // With either cursor missing nothing shows the copy is whole.
+    for (start, end) in [(None, None), (None, Some(&end)), (Some(&start), None)] {
+        assert_eq!(
+            replayed(start.map(Vec::as_slice), end.map(Vec::as_slice), &copy),
+            Err("WorkerExportCursorMissing")
+        );
+    }
     assert_eq!(replayed(Some(&start), Some(&end), &copy), Ok(()));
     assert_eq!(
         replayed(Some(&start), Some(&end), &cut),
         Err("WorkerTransactionsDoNotEndAtTheCursor")
     );
     assert_eq!(
-        replayed(Some(&start), None, &copy),
+        replayed(Some(&start), Some(b"{}"), &copy),
         Err("WorkerExportCursorUnreadable")
     );
 }
