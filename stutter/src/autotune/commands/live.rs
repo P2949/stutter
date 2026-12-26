@@ -1,10 +1,11 @@
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use crate::{
     autotune::{
         planning::{dry_run, plan_io, profile_candidates, suggestion},
         profiles, runtime,
     },
+    config::model::MonitorConfig,
     daemon::policy::{ActionSource, DaemonMode},
 };
 
@@ -233,18 +234,7 @@ pub async fn autotune_command_with(
         );
     }
 
-    let monitor_config = match validation.as_ref() {
-        Some(run) => crate::cli::autotune_monitor_config(&AutotuneCommandInput {
-            duration_seconds: Some(run.session_seconds),
-            ..input.clone()
-        })?,
-        None => crate::cli::autotune_monitor_config(&AutotuneCommandInput {
-            // In an apply mode `--duration-seconds` is the candidate window, not the length of the
-            // session: the session runs until its workload exits or it is stopped.
-            duration_seconds: input.duration_seconds.filter(|_| !mode.supports_apply()),
-            ..input.clone()
-        })?,
-    };
+    let session_seconds = validation.as_ref().map(|run| run.session_seconds);
 
     let profile_list = loaded_profiles
         .as_ref()
@@ -278,6 +268,12 @@ pub async fn autotune_command_with(
     }
 
     runtime::validate_runtime_config(&runtime_config)?;
+    let research = runtime_config
+        .daemon_config
+        .autotune
+        .research_socket_dir
+        .is_some();
+    let monitor_config = session_monitor_config(&input, mode, session_seconds, research)?;
     if matches!(mode, DaemonMode::ApplyLowRisk | DaemonMode::ApplyMediumRisk) {
         // Restore what a crashed controller left applied before planning anything new.
         crate::autotune::startup_recovery::recover_before_start(
@@ -304,6 +300,32 @@ pub async fn autotune_command_with(
     }
 
     Ok(())
+}
+
+/// The session's monitor configuration. The resident research observer records a window only with
+/// GPU and CPU-frequency samples behind it, so research turns both on whatever the preset says.
+fn session_monitor_config(
+    input: &AutotuneCommandInput,
+    mode: DaemonMode,
+    validation_session_seconds: Option<u64>,
+    research: bool,
+) -> anyhow::Result<Arc<MonitorConfig>> {
+    // In an apply mode `--duration-seconds` is the candidate window, not the length of the
+    // session: the session runs until its workload exits or it is stopped.
+    let duration_seconds = match validation_session_seconds {
+        Some(seconds) => Some(seconds),
+        None => input.duration_seconds.filter(|_| !mode.supports_apply()),
+    };
+    let mut config = crate::cli::autotune_monitor_config(&AutotuneCommandInput {
+        duration_seconds,
+        ..input.clone()
+    })?;
+    if research {
+        let probes = &mut Arc::make_mut(&mut config).probes;
+        probes.hwmon = true;
+        probes.cpu_freq = true;
+    }
+    Ok(config)
 }
 
 #[cfg(test)]
@@ -570,5 +592,23 @@ mod tests {
         input.focus_source = crate::config::FocusSource::Heuristic;
         input.mode = DaemonMode::ApplyLowRisk;
         assert!(validate_live_target_selection(&input, true).is_err());
+    }
+
+    #[test]
+    fn research_samples_the_gpu_and_cpu_frequency_under_the_lightweight_preset() {
+        let input = AutotuneCommandInput {
+            preset: "lightweight".to_owned(),
+            auto_focus: true,
+            focus_source: crate::config::FocusSource::Heuristic,
+            ..base_autotune_input(DaemonMode::ApplyMediumRisk)
+        };
+        for (research, sampled) in [(false, false), (true, true)] {
+            let config =
+                session_monitor_config(&input, DaemonMode::ApplyMediumRisk, None, research)
+                    .unwrap();
+
+            assert_eq!(config.probes.hwmon, sampled, "research={research}");
+            assert_eq!(config.probes.cpu_freq, sampled, "research={research}");
+        }
     }
 }
