@@ -22,6 +22,9 @@ HOMEPAGE="https://github.com/P2949/stutter"
 EGIT_REPO_URI="https://github.com/P2949/stutter.git"
 EGIT_BRANCH="main"
 
+# The exact reviewed source; the branch is only where it is found.
+EGIT_COMMIT="97c00f9870790b33486c66ccccce5081016e16b7"
+
 if [[ ${PV} == 9999 ]]; then
 	inherit git-r3
 fi
@@ -56,6 +59,18 @@ src_unpack() {
 src_install() {
 	dobin "$(cargo_target_dir)"/stutter
 	dodoc docs/INSTALL.md docs/PACKAGING.md docs/DAEMON_CONTRACT.md
+
+	# The object the binary embeds, shipped beside it as in the release tarball.
+	local objects=( "$(cargo_target_dir)"/build/stutter-*/out/stutter )
+	[[ ${#objects[@]} -eq 1 && -f ${objects[0]} ]] || die "expected exactly one built eBPF object"
+	insinto /usr/lib/stutter
+	newins "${objects[0]}" stutter.bpf.o
+
+	# Templates with placeholders, rendered by `stutter service install`; never enabled as they are.
+	insinto /usr/share/stutter/systemd
+	doins packaging/systemd/stutter-autotune-bounded@.service packaging/systemd/stutter-privileged-worker@.service
+	insinto /usr/share/stutter/openrc
+	doins packaging/openrc/*
 
 	if use systemd; then
 		systemd_dounit packaging/systemd/stutter-agent.service

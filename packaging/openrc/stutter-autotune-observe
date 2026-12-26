@@ -47,6 +47,12 @@ start_pre() {
 				;;
 		esac
 	done
+	case "${stutter_extra_args:-}" in
+		*[!A-Za-z0-9._+/=:,\ -]*)
+			eerror "unsupported characters in stutter_extra_args"
+			return 64
+			;;
+	esac
 	checkpath --directory --mode 0755 "${stutter_home}"
 	checkpath --directory --mode 0755 /run
 }

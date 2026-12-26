@@ -49,6 +49,14 @@ package() {
 	install -Dm0644 packaging/systemd/stutter-agent.service "$pkgdir/usr/lib/systemd/system/stutter-agent.service"
 	install -Dm0644 packaging/systemd/stutter-autotune-observe.service "$pkgdir/usr/lib/systemd/system/stutter-autotune-observe.service"
 	install -Dm0644 packaging/systemd/stutter-autotune-low-risk.service "$pkgdir/usr/lib/systemd/system/stutter-autotune-low-risk.service"
+	# Templates with placeholders, rendered by `stutter service install`; never enabled as they are.
+	local template
+	for template in packaging/systemd/stutter-autotune-bounded@.service packaging/systemd/stutter-privileged-worker@.service; do
+		install -Dm0644 "$template" "$pkgdir/usr/share/stutter/systemd/${template##*/}"
+	done
+	for template in packaging/openrc/*; do
+		install -Dm0644 "$template" "$pkgdir/usr/share/stutter/openrc/${template##*/}"
+	done
 	install -Dm0644 docs/INSTALL.md "$pkgdir/usr/share/doc/stutter/INSTALL.md"
 	install -Dm0644 docs/PACKAGING.md "$pkgdir/usr/share/doc/stutter/PACKAGING.md"
 	install -dm0755 "$pkgdir/etc/stutter"

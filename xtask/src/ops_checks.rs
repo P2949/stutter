@@ -129,3 +129,72 @@ fn require_not_contains(haystack: &str, needle: &str) -> anyhow::Result<()> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod openrc_argument_tests {
+    use std::process::Command;
+
+    /// The exit status of an OpenRC script's `start_pre` with these settings, its helpers stubbed out.
+    fn start_pre(script: &str, settings: &[(&str, &str)]) -> Option<i32> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../packaging/openrc")
+            .join(script);
+        Command::new("sh")
+            .args([
+                "-c",
+                "eerror() { :; }; checkpath() { :; }; . \"$1\"; start_pre",
+                "sh",
+            ])
+            .arg(path)
+            .env_clear()
+            .envs(settings.iter().copied())
+            .status()
+            .ok()
+            .and_then(|status| status.code())
+    }
+
+    /// OpenRC evaluates the command line, so a setting that carries shell syntax must stop the service.
+    #[test]
+    fn a_setting_that_carries_shell_syntax_stops_every_service_before_it_starts() {
+        let low_risk = [
+            ("stutter_mode", "apply-low-risk"),
+            ("stutter_candidate_seconds", "60"),
+        ];
+        for (script, base) in [
+            ("stutter-agent", &[][..]),
+            ("stutter-autotune-observe", &[][..]),
+            ("stutter-autotune-low-risk", &low_risk[..]),
+        ] {
+            let with = |name, value| {
+                let mut settings = base.to_vec();
+                settings.push((name, value));
+                start_pre(script, &settings)
+            };
+            assert_eq!(
+                with("stutter_extra_args", "--interval-ms=500 --quiet"),
+                Some(0),
+                "{script}"
+            );
+            for bad in ["; reboot", "$(id)", "`id`", "a|b", "> /etc/passwd", "a\nb"] {
+                assert_eq!(
+                    with("stutter_extra_args", bad),
+                    Some(64),
+                    "{script} {bad:?}"
+                );
+            }
+        }
+        assert_eq!(
+            start_pre("stutter-agent", &[("stutter_bind", "[::1]:8080")]),
+            Some(0)
+        );
+        for name in ["stutter_bind", "stutter_socket"] {
+            for bad in ["x;id", "$(id)", "a b", "-x"] {
+                assert_eq!(
+                    start_pre("stutter-agent", &[(name, bad)]),
+                    Some(64),
+                    "{name} {bad:?}"
+                );
+            }
+        }
+    }
+}
