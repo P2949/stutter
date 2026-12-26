@@ -340,3 +340,28 @@ fn an_acknowledgement_names_the_exact_key_and_state_and_the_receipt_chains_them(
     let expected = chain(&chain("", 1, Key::W, true), 2, Key::W, false);
     assert_eq!(sink.transcript, expected);
 }
+
+/// A verified helper that has since been replaced gets no further event: the process at the verified id is no longer
+/// the one that was checked.
+#[test]
+fn a_helper_replaced_after_it_was_verified_gets_no_further_event() {
+    use crate::autotune::research::scripted_input::encode_key;
+    let dir = tempfile::tempdir().unwrap();
+    let uid = crate::syscall::geteuid();
+    let (path, listener) = socket(&dir, 0o600);
+    let mut sink = SeatSocketSink::connect(&path, uid, "wayland-77").unwrap();
+    let (mut helper, _) = listener.accept().unwrap();
+    // The test process stands as the helper: it listens on the socket.
+    sink.require_helper(&std::env::current_exe().unwrap(), uid)
+        .unwrap();
+    // Another process under the same id: its start time differs.
+    sink.helper.as_mut().unwrap().start_ticks += 1;
+    assert_eq!(
+        sink.write(&encode_key(Key::W, true)),
+        Err("LongInputHelperChanged")
+    );
+    assert_eq!(sink.receipt(), Err("SinkTransactionTerminated"));
+    let mut received = Vec::new();
+    helper.read_to_end(&mut received).unwrap();
+    assert!(received.is_empty(), "nothing was sent to the replacement");
+}
