@@ -361,6 +361,15 @@ pub(crate) fn validate_tracepoint_formats(
         );
     }
 
+    if cpu_frequency
+        && std::fs::read_to_string("/sys/devices/system/cpu/intel_pstate/status")
+            .is_ok_and(|status| pstate_leaves_cpu_frequency_silent(&status))
+    {
+        log::warn!(
+            "intel_pstate is active, so the kernel does not fire power:cpu_frequency; CPU frequency evidence stays empty and research windows, which need it, are not recorded"
+        );
+    }
+
     let irq_entry = events_root.join("irq/irq_handler_entry/format");
     let irq_exit = events_root.join("irq/irq_handler_exit/format");
 
@@ -467,4 +476,23 @@ pub(crate) fn validate_tracepoint_formats(
         sched_process_exit,
         sched_process_exec,
     })
+}
+
+/// `intel_pstate` in active mode chooses frequencies itself, without the cpufreq transitions that
+/// fire `power:cpu_frequency`. Passive and off modes go through them.
+fn pstate_leaves_cpu_frequency_silent(status: &str) -> bool {
+    status.trim() == "active"
+}
+
+#[cfg(test)]
+mod pstate_tests {
+    use super::pstate_leaves_cpu_frequency_silent;
+
+    #[test]
+    fn only_active_intel_pstate_leaves_the_frequency_tracepoint_silent() {
+        assert!(pstate_leaves_cpu_frequency_silent("active\n"));
+        for status in ["passive\n", "off\n", ""] {
+            assert!(!pstate_leaves_cpu_frequency_silent(status), "{status:?}");
+        }
+    }
 }
