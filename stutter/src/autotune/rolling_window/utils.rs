@@ -70,6 +70,5 @@ pub(crate) fn percentile_f64(mut values: Vec<f64>, percentile: f64) -> f64 {
 
     values.sort_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
 
-    let rank = ((values.len() as f64 * percentile).ceil() as usize).saturating_sub(1);
-    values[rank.min(values.len() - 1)]
+    values[crate::nearest_rank::index(values.len(), percentile)]
 }

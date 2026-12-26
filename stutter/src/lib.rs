@@ -61,6 +61,7 @@ pub(crate) mod irq_inspect;
 pub(crate) mod mangohud;
 pub(crate) mod metadata;
 pub(crate) mod metrics;
+mod nearest_rank;
 pub(crate) mod otel;
 pub(crate) mod perf_counters;
 pub(crate) mod probe_catalog;

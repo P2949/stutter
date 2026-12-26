@@ -207,8 +207,5 @@ fn percentile_from_sorted(samples: &[u64], percentile: f64) -> u64 {
         return 0;
     }
 
-    let rank = ((samples.len() as f64 * percentile).ceil() as usize).saturating_sub(1);
-    let idx = rank.min(samples.len() - 1);
-
-    samples[idx]
+    samples[crate::nearest_rank::index(samples.len(), percentile)]
 }

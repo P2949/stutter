@@ -80,9 +80,8 @@ pub(crate) fn percentile_f64(values: &mut [f64], percentile: f64) -> f64 {
 
     // total_cmp puts non-finite values at the ends.
     let finite: Vec<f64> = values.iter().copied().filter(|v| v.is_finite()).collect();
-    let rank = ((finite.len() as f64 * percentile).ceil() as usize).saturating_sub(1);
     finite
-        .get(rank.min(finite.len().saturating_sub(1)))
+        .get(crate::nearest_rank::index(finite.len(), percentile))
         .copied()
         .unwrap_or(0.0)
 }

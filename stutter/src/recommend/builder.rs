@@ -642,9 +642,7 @@ fn percentile_nearest_rank_f64(values: &mut [f64], percentile: f64) -> f64 {
 
     values.sort_by(f64::total_cmp);
     let percentile = percentile.clamp(0.0, 100.0);
-    let rank = ((percentile / 100.0) * values.len() as f64).ceil() as usize;
-    let idx = rank.saturating_sub(1).min(values.len() - 1);
-    values[idx]
+    values[crate::nearest_rank::index(values.len(), percentile / 100.0)]
 }
 
 fn baseline_metric_values(

@@ -143,10 +143,7 @@ pub fn frame_time_percentile_ms(
         return None;
     }
     times.sort_by(|a, b| a.total_cmp(b));
-    let index = ((times.len() as f64 * fraction).ceil() as usize)
-        .saturating_sub(1)
-        .min(times.len() - 1);
-    Some(times[index])
+    Some(times[crate::nearest_rank::index(times.len(), fraction)])
 }
 
 /// Reclassifies the generic-class tasks of explicitly named processes as the target, so a named

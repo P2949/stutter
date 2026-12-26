@@ -67,9 +67,7 @@ pub fn percentile_nearest_rank_u64(values: &mut [u64], percentile: f64) -> u64 {
 
     values.sort_unstable();
     let percentile = percentile.clamp(0.0, 100.0);
-    let rank = ((percentile / 100.0) * values.len() as f64).ceil() as usize;
-    let idx = rank.saturating_sub(1).min(values.len() - 1);
-    values[idx]
+    values[crate::nearest_rank::index(values.len(), percentile / 100.0)]
 }
 
 pub fn iqr_u64(values: Vec<u64>) -> u64 {

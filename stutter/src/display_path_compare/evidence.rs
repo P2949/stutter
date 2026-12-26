@@ -117,6 +117,7 @@ fn percentile(values: &mut [f64], percentile: f64) -> Option<f64> {
     }
     values.sort_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
     // Nearest rank, as the other tail summaries use.
-    let rank = ((values.len() as f64 * percentile).ceil() as usize).saturating_sub(1);
-    values.get(rank.min(values.len() - 1)).copied()
+    values
+        .get(crate::nearest_rank::index(values.len(), percentile))
+        .copied()
 }
