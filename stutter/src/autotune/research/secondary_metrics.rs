@@ -2,6 +2,10 @@
 //! sealed records show of mean and 1%-low FPS, the frame tail the game reported and the one Stutter measured, failed
 //! attempts, and thermal and power state. Descriptive only: nothing here changes a verdict. A figure with no
 //! population is absent, never zero.
+//!
+//! Frame, thermal and power figures are of sealed outcomes, not of all exposure: a try that did not complete is
+//! counted as failed and contributes nothing else, and only the windows of the process a completed attempt's evidence
+//! names are counted.
 
 use std::{
     collections::BTreeMap,
@@ -13,6 +17,7 @@ use serde_json::{Map, Value, json};
 
 use super::super::{
     AttemptOutcome, AttemptRecord, ResearchIntentV1, ResearchJournal,
+    child_verify_rules::processes_of,
     driver::build_schedule,
     report::AttemptEvidenceV1,
     report_store::{read_evidence, read_private},
@@ -42,7 +47,7 @@ fn mean(values: &[f64]) -> Value {
     json!({ "mean": values.iter().sum::<f64>() / values.len() as f64, "runs": values.len() })
 }
 
-/// What the resident windows of one attempt show, folded as each window is read so no archive is held whole.
+/// What the resident windows of one game process of a slot show, folded as each window is read so no archive is held whole.
 #[derive(Default)]
 struct Tally {
     observed: u64,
@@ -52,18 +57,30 @@ struct Tally {
     gpu_power_limited: u64,
 }
 
-fn add_window(tallies: &mut BTreeMap<u32, Tally>, window: &Value) {
+/// The slot and the game process, by PID and start time, a window was observed on. A retry of a slot is another
+/// process.
+type Incarnation = (u32, u32, u64);
+
+fn add_window(tallies: &mut BTreeMap<Incarnation, Tally>, window: &Value) {
     let Some(attempt) = window["attempt"]
         .as_u64()
         .and_then(|attempt| u32::try_from(attempt).ok())
     else {
         return;
     };
+    let (Some(pid), Some(start_ticks)) = (
+        window["pid"]
+            .as_u64()
+            .and_then(|pid| u32::try_from(pid).ok()),
+        window["start_ticks"].as_u64(),
+    ) else {
+        return;
+    };
     let guards = &window["guards"];
     if guards.is_null() {
         return;
     }
-    let tally = tallies.entry(attempt).or_default();
+    let tally = tallies.entry((attempt, pid, start_ticks)).or_default();
     tally.observed += 1;
     if let Some(tail) = guards["frame_p99_ms"].as_f64()
         && guards["frame_samples"].as_u64().is_some_and(|n| n > 0)
@@ -78,8 +95,12 @@ fn add_window(tallies: &mut BTreeMap<u32, Tally>, window: &Value) {
 fn summarize(
     records: &[AttemptRecord],
     evidence: &BTreeMap<u32, AttemptEvidenceV1>,
-    windows: &BTreeMap<u32, Tally>,
+    windows: &BTreeMap<Incarnation, Tally>,
 ) -> Option<Value> {
+    let sealed: BTreeMap<u32, Incarnation> = processes_of(evidence)
+        .into_iter()
+        .map(|p| (p.slot, (p.slot, p.pid.as_u32(), p.start_ticks)))
+        .collect();
     let mut builds: BTreeMap<String, Build> = BTreeMap::new();
     for record in records {
         let name = serde_json::to_value(record.slot.arm)
@@ -88,8 +109,10 @@ fn summarize(
             .to_owned();
         let build = builds.entry(name).or_default();
         build.sealed += 1;
+        // The slot's evidence belongs to the try that completed it, never to the failed tries before.
         if !matches!(record.outcome, AttemptOutcome::Completed { .. }) {
             build.failed += 1;
+            continue;
         }
         let index = record.slot.index;
         if let Some(item) = evidence.get(&index) {
@@ -106,7 +129,7 @@ fn summarize(
                 build.peak_gpu_mc = build.peak_gpu_mc.max(thermal.end.gpu_mc);
             }
         }
-        if let Some(tally) = windows.get(&index) {
+        if let Some(tally) = sealed.get(&index).and_then(|process| windows.get(process)) {
             build.observed_windows += tally.observed;
             build.stutter_p99_ms.extend(&tally.stutter_p99_ms);
             build.thermal_degraded += tally.thermal_degraded;

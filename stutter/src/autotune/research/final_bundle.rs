@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 
 #[path = "final_bundle_feature.rs"]
 mod feature;
+#[cfg(test)]
+pub(in crate::autotune::research) use feature::ranking_front;
 #[path = "final_bundle_redacted_summary.rs"]
 mod redacted_summary;
 #[path = "final_bundle_semantics.rs"]

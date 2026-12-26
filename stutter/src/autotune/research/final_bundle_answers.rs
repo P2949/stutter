@@ -15,6 +15,8 @@ use super::super::{
 mod blockers;
 #[path = "final_bundle_ranking.rs"]
 mod ranking;
+#[cfg(test)]
+pub(in crate::autotune::research) use ranking::front as ranking_front;
 
 fn text(value: &Value) -> String {
     match value {

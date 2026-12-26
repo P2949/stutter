@@ -134,6 +134,8 @@ pub(super) mod allowlist;
 /// The final report's seven questions, answered beside the summary.
 #[path = "final_bundle_answers.rs"]
 pub(super) mod answers;
+#[cfg(test)]
+pub(in crate::autotune::research) use answers::ranking_front;
 /// The private redacted copy written beside each bundle.
 #[path = "final_bundle_export.rs"]
 pub(super) mod export;
