@@ -116,5 +116,9 @@ mod tracepoint_format_fixture_tests;
 mod captured_kernel_fixture_tests;
 
 #[cfg(test)]
+#[path = "ebpf/tests/kernel_shared_logic.rs"]
+mod kernel_shared_logic_tests;
+
+#[cfg(test)]
 #[path = "ebpf/tests/loader/mod.rs"]
 mod tests;

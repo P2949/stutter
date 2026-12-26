@@ -1,6 +1,8 @@
 use stutter_common::DROP_CPU_ACCOUNTING_UNTRACKED;
 
+pub(crate) use crate::counts_and_keys::clamped_count;
 use crate::{
+    counts_and_keys::add_to_count,
     drop_counters::increment_drop_counter,
     maps::{CPU_RUNNABLE_DEPTH, RUNNABLE_TASK_CPU, TARGET_PENDING_WAKEUPS},
     target_filter::valid_cpu,
@@ -12,30 +14,6 @@ pub(crate) fn read_cpu_runnable_depth(cpu: u32) -> u32 {
         return 0;
     }
     clamped_count(CPU_RUNNABLE_DEPTH.get(cpu).copied().unwrap_or(0))
-}
-
-/// A decrement whose increment was never seen wraps below zero; that reads as none.
-#[inline(always)]
-pub(crate) fn clamped_count(raw: u32) -> u32 {
-    if (raw as i32) < 0 { 0 } else { raw }
-}
-
-/// Waker and switching CPUs update the same slot, so the change must be a single atomic add.
-#[inline(always)]
-fn add_to_count(slot: *mut u32, delta: u32) {
-    // `core` offers no atomic types on this target, so this is the BPF atomic add itself.
-    #[cfg(target_arch = "bpf")]
-    unsafe {
-        core::arch::asm!(
-            "lock *(u32 *)({slot} + 0) += {delta}",
-            slot = in(reg) slot,
-            delta = in(reg) u64::from(delta),
-            options(nostack),
-        );
-    }
-    #[cfg(not(target_arch = "bpf"))]
-    unsafe { core::sync::atomic::AtomicU32::from_ptr(slot) }
-        .fetch_add(delta, core::sync::atomic::Ordering::Relaxed);
 }
 
 #[inline(always)]

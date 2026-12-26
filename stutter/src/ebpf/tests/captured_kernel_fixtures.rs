@@ -15,6 +15,7 @@ use crate::{
             drm_fence::drm_fence_tracepoint_offsets, kms::kms_provider_tracepoint_offsets,
         },
     },
+    sched_state::classify_switch_prev_state,
 };
 
 fn captured() -> PathBuf {
@@ -125,4 +126,38 @@ fn vblank_identity_is_read_from_the_captured_crtc_and_sequence() {
         (offsets.vblank_sequence_offset, offsets.vblank_sequence_size),
         (12, 4)
     );
+}
+
+#[test]
+fn switch_states_decode_as_the_kernels_own_print_table_names_them() {
+    let format = fs::read_to_string(captured().join("sched/sched_switch/format")).unwrap();
+    let table: Vec<(i64, &str)> = format
+        .split("{ 0x")
+        .skip(1)
+        .map(|entry| {
+            let (bit, rest) = entry.split_once(", \"").unwrap();
+            let letter = rest.split_once('"').unwrap().0;
+            (i64::from_str_radix(bit, 16).unwrap(), letter)
+        })
+        .collect();
+
+    assert_eq!(table.len(), 8, "{table:?}");
+    for &(bit, letter) in &table {
+        let expected = match letter {
+            "S" => "interruptible_sleep",
+            "D" => "uninterruptible_sleep",
+            "T" => "stopped",
+            "t" => "traced",
+            "X" => "exit_dead",
+            "Z" => "exit_zombie",
+            "P" => "parked",
+            "I" => "idle",
+            other => panic!("the kernel reports a state the decoder has no name for: {other}"),
+        };
+        assert_eq!(classify_switch_prev_state(bit), expected, "{letter}");
+    }
+    // The kernel prints `+` for the first bit above those it names: the task was preempted.
+    let preempted = table.iter().map(|&(bit, _)| bit).max().unwrap() << 1;
+    assert_eq!(classify_switch_prev_state(preempted), "preempted");
+    assert_eq!(classify_switch_prev_state(0), "running");
 }

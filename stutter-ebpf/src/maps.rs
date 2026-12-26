@@ -43,22 +43,13 @@ pub static CPU_RUNNABLE_DEPTH: Array<u32> = Array::<u32>::with_max_entries(BPF_M
 pub static RUNNABLE_TASK_CPU: HashMap<u32, u32> =
     HashMap::<u32, u32>::with_max_entries(RUNNABLE_TASK_CPU_MAP_MAX_ENTRIES, 0);
 
+pub use crate::counts_and_keys::KmsFlipKey;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct FaultCounters {
     pub maj: u64,
     pub min: u64,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct KmsFlipKey {
-    pub has_crtc: u32,
-    pub provider: u32,
-    pub card_minor_known: u32,
-    pub card_minor: u32,
-    pub crtc_id: u32,
-    pub pipe: u32,
 }
 
 #[repr(C)]

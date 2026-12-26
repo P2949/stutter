@@ -11,6 +11,7 @@ use stutter_common::{
 };
 
 use crate::{
+    counts_and_keys::{WaitDone, WaitStart, wait_done, wait_started},
     drop_counters::increment_drop_counter,
     fence_offsets::*,
     maps::{
@@ -66,14 +67,15 @@ pub fn try_drm_fence_wait_start(ctx: TracePointContext) -> u32 {
     // A wait starts once per thread and fence. A second start for the same waiter replaces a live one: which of the two
     // the next done belongs to is not known, so the pairing is counted as ambiguous.
     let waiting = unsafe { FENCE_WAITERS.get(identity.key).copied() }.unwrap_or(0);
-    if unsafe { FENCE_WAIT_STARTS.get(waiter) }.is_some() {
-        increment_drop_counter(DROP_DRM_FENCE_AMBIGUOUS_WAITER);
-    } else if FENCE_WAITERS
-        .insert(identity.key, waiting.saturating_add(1), 0)
-        .is_err()
-    {
-        increment_drop_counter(DROP_DRM_FENCE_INSERT_FAILED);
-        return 0;
+    let already_waits = unsafe { FENCE_WAIT_STARTS.get(waiter) }.is_some();
+    match wait_started(already_waits, waiting) {
+        WaitStart::Ambiguous => increment_drop_counter(DROP_DRM_FENCE_AMBIGUOUS_WAITER),
+        WaitStart::Waiting(waiters) => {
+            if FENCE_WAITERS.insert(identity.key, waiters, 0).is_err() {
+                increment_drop_counter(DROP_DRM_FENCE_INSERT_FAILED);
+                return 0;
+            }
+        }
     }
     if FENCE_WAIT_STARTS.insert(waiter, start, 0).is_err() {
         increment_drop_counter(DROP_DRM_FENCE_INSERT_FAILED);
@@ -116,18 +118,18 @@ pub fn try_drm_fence_wait_done(ctx: TracePointContext) -> u32 {
     // The signal time is shared by every waiter of the fence: it is read for each, and released with the last one.
     let signal = unsafe { FENCE_SIGNAL_TIMES.get(identity.key).copied() };
     if start.is_some() {
-        match unsafe { FENCE_WAITERS.get(identity.key).copied() } {
-            Some(waiting) if waiting > 1 => {
-                if FENCE_WAITERS.insert(identity.key, waiting - 1, 0).is_err() {
+        match wait_done(unsafe { FENCE_WAITERS.get(identity.key).copied() }) {
+            WaitDone::Others(waiters) => {
+                if FENCE_WAITERS.insert(identity.key, waiters, 0).is_err() {
                     increment_drop_counter(DROP_DRM_FENCE_INSERT_FAILED);
                 }
             }
-            Some(_) => {
+            WaitDone::Last => {
                 let _ = FENCE_WAITERS.remove(identity.key);
                 let _ = FENCE_SIGNAL_TIMES.remove(identity.key);
             }
-            // A start with no waiter count: the count was evicted, so which waiters remain is not known.
-            None => increment_drop_counter(DROP_DRM_FENCE_AMBIGUOUS_WAITER),
+            // A start with no waiter count: the count was evicted.
+            WaitDone::CountLost => increment_drop_counter(DROP_DRM_FENCE_AMBIGUOUS_WAITER),
         }
     }
 

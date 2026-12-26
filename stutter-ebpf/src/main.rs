@@ -36,6 +36,7 @@ macro_rules! emit_ringbuf_event {
 }
 
 mod block_io;
+mod counts_and_keys;
 mod drop_counters;
 mod kms_emit;
 mod map_limits;

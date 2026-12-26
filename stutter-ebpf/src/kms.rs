@@ -5,6 +5,7 @@ use stutter_common::{
 };
 
 use crate::{
+    counts_and_keys::fill_display_identity,
     drop_counters::increment_drop_counter,
     kms_emit::emit_kms_flip_event,
     maps::{KMS_FLIP_STARTS, KmsFlipKey},
@@ -325,19 +326,11 @@ fn fill_kms_flip_key(
     let has_crtc = read_optional_u32(ctx, crtc_offset, &mut crtc_id);
     let has_pipe = read_optional_u32(ctx, pipe_offset, &mut pipe);
 
-    // Index 0 is the first CRTC; only a record with neither field identifies no display.
-    if !has_crtc && !has_pipe {
-        return false;
-    }
-
-    // Provider separates i915/amdgpu/generic DRM namespaces. card_minor_known
-    // separates known card0 from unknown-card events; request correlation is
-    // skipped when the tracepoint format lacks a same-provider device identity.
-    key.provider = provider;
-    key.card_minor_known = has_card_minor as u32;
-    key.card_minor = card_minor;
-    key.has_crtc = has_crtc as u32;
-    key.crtc_id = crtc_id;
-    key.pipe = pipe;
-    true
+    fill_display_identity(
+        key,
+        provider,
+        (has_card_minor, card_minor),
+        (has_crtc, crtc_id),
+        (has_pipe, pipe),
+    )
 }
