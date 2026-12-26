@@ -278,3 +278,76 @@ pub(super) fn reattest_after_restarts(units: &[(&str, &str)], expected_sha256: &
         })
         .collect()
 }
+
+/// The research tool Steam has registered for `home`, when it has one, must launch the build under test. A link left
+/// pointing at an earlier deployment's tool starts that older build for every dispatched game.
+pub(super) fn steam_registration_check(home: &Path, expected_sha256: &str) -> Check {
+    const NAME: &str = "steam_registered_dispatcher_runs_the_pinned_build";
+    let tool = home.join(".local/share/Steam/compatibilitytools.d/stutter-research-dispatcher");
+    match std::fs::symlink_metadata(&tool) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Check::new(
+                NAME,
+                true,
+                "no research dispatcher is registered with Steam",
+            );
+        }
+        Err(error) => return Check::new(NAME, false, format!("{}: {error}", tool.display())),
+        Ok(_) => {}
+    }
+    let launched = std::fs::read_to_string(tool.join("proton"))
+        .context("the registered tool's proton script cannot be read")
+        .and_then(|script| {
+            script
+                .lines()
+                .find_map(|line| line.strip_prefix("exec ")?.split_whitespace().next())
+                .map(PathBuf::from)
+                .context("the registered tool's proton script runs nothing")
+        })
+        .and_then(|binary| Ok((sha256_file(&binary)?, binary)));
+    match launched {
+        Ok((digest, binary)) => Check::new(
+            NAME,
+            digest == expected_sha256,
+            format!(
+                "Steam's tool runs {} with SHA-256 {digest} (expected {expected_sha256})",
+                binary.display()
+            ),
+        ),
+        Err(error) => Check::new(NAME, false, format!("{error:#}")),
+    }
+}
+
+#[cfg(test)]
+mod registration_tests {
+    use super::*;
+
+    #[test]
+    fn a_registered_tool_that_runs_another_build_fails_the_smoke() {
+        let root =
+            std::env::temp_dir().join(format!("stutter-registration-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let absent = steam_registration_check(&root, "aa");
+        assert!(absent.passed, "{}", absent.detail);
+
+        let binary = &root.join("stutter");
+        std::fs::write(binary.as_path(), b"build").unwrap();
+        let tool = root.join(".local/share/Steam/compatibilitytools.d/stutter-research-dispatcher");
+        std::fs::create_dir_all(&tool).unwrap();
+        // Registered, but with nothing that shows what it would start.
+        assert!(!steam_registration_check(&root, "aa").passed);
+        std::fs::write(
+            tool.join("proton"),
+            format!(
+                "#!/bin/sh\nexec {} research dispatch -- \"$0\"\n",
+                binary.display()
+            ),
+        )
+        .unwrap();
+        let pinned = sha256_file(binary.as_path()).unwrap();
+        assert!(steam_registration_check(&root, &pinned).passed);
+        assert!(!steam_registration_check(&root, &"0".repeat(64)).passed);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

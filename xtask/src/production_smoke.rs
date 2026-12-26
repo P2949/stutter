@@ -235,6 +235,16 @@ fn run_inner(root: &Path, args: &SmokeArgs) -> anyhow::Result<()> {
         0,
         false,
     ));
+    // What Steam would start for a dispatched game is the same build the units run.
+    let account = run_text("getent", &["passwd", &user])?;
+    let home = account
+        .split(':')
+        .nth(5)
+        .context("the account has no home directory")?;
+    checks.push(units::steam_registration_check(
+        Path::new(home),
+        &args.binary_sha256,
+    ));
     // The worker itself must say it enforces the deny-all fence just written. An older worker that
     // ignores the file answers with an error here, and nothing below mutates anything.
     checks.push(match session::acknowledge(&Expected::DenyAll, &denied) {
