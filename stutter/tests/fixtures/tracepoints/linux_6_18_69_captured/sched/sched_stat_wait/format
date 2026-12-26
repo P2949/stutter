@@ -1,0 +1,13 @@
+name: sched_stat_wait
+ID: 299
+format:
+	field:unsigned short common_type;	offset:0;	size:2;	signed:0;
+	field:unsigned char common_flags;	offset:2;	size:1;	signed:0;
+	field:unsigned char common_preempt_count;	offset:3;	size:1;	signed:0;
+	field:int common_pid;	offset:4;	size:4;	signed:1;
+
+	field:__data_loc char[] comm;	offset:8;	size:4;	signed:0;
+	field:pid_t pid;	offset:12;	size:4;	signed:1;
+	field:u64 delay;	offset:16;	size:8;	signed:0;
+
+print fmt: "comm=%s pid=%d delay=%Lu [ns]", __get_str(comm), REC->pid, (unsigned long long)REC->delay

@@ -112,5 +112,9 @@ fn matching_request_key_offset(
 mod tracepoint_format_fixture_tests;
 
 #[cfg(test)]
+#[path = "ebpf/tests/captured_kernel_fixtures.rs"]
+mod captured_kernel_fixture_tests;
+
+#[cfg(test)]
 #[path = "ebpf/tests/loader/mod.rs"]
 mod tests;

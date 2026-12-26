@@ -20,9 +20,14 @@ struct TracepointFixtureCase {
     expected_fields: &'static [TracepointFieldSpec],
 }
 
-const TRACEPOINT_FIXTURES: &[TracepointFixture] = &[TracepointFixture {
-    name: "linux_6_12_reference",
-}];
+const TRACEPOINT_FIXTURES: &[TracepointFixture] = &[
+    TracepointFixture {
+        name: "linux_6_12_reference",
+    },
+    TracepointFixture {
+        name: "linux_6_18_69_captured",
+    },
+];
 
 const TRACEPOINT_FIXTURE_CASES: &[TracepointFixtureCase] = &[
     TracepointFixtureCase {

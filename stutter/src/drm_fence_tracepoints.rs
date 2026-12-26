@@ -264,15 +264,17 @@ fn supported_profile(categories: &[DrmFenceTracepointCategory]) -> String {
             .any(|category| category.category == name && category.status == "available")
     };
 
+    // Newer kernels name the scheduler events `gpu_scheduler`, older ones `drm_sched`.
+    let scheduler = available("drm_sched") || available("gpu_scheduler");
     if available("dma_fence") {
         "generic dma_fence".to_owned()
     } else if available("amdgpu") && available("i915") {
         "amdgpu+i915 partial".to_owned()
-    } else if available("drm_sched") && available("amdgpu") {
+    } else if scheduler && available("amdgpu") {
         "amdgpu render partial".to_owned()
     } else if available("i915") {
         "i915 display partial".to_owned()
-    } else if available("drm_sched") {
+    } else if scheduler {
         "drm_sched partial".to_owned()
     } else {
         "unavailable".to_owned()
@@ -285,7 +287,9 @@ fn is_fence_related_tracepoint(category: &str, name: &str) -> bool {
         "dma_fence" | "dma_buf" | "sync_file" => {
             contains_any(&lower, &["fence", "wait", "signal", "sync", "dma_buf"])
         }
-        "drm_sched" => contains_any(&lower, &["job", "sched", "fence", "run", "done"]),
+        "drm_sched" | "gpu_scheduler" => {
+            contains_any(&lower, &["job", "sched", "fence", "run", "done"])
+        }
         "amdgpu" | "i915" => contains_any(
             &lower,
             &["fence", "wait", "signal", "sched", "job", "request"],
