@@ -1,0 +1,5 @@
+# A 64-sector read across an injected medium error: a 0-sector completion, then the whole request fails.
+              dd-229     [002] ...1.     0.855714: block_rq_insert: 8,0 RS 32768 () 4608 + 64 be,0,4 [dd]
+              dd-229     [002] .....     0.855729: block_rq_issue: 8,0 RS 32768 () 4608 + 64 be,0,4 [dd]
+          <idle>-0       [002] ..s1.     0.860735: block_rq_complete: 8,0 RS () 4608 + 0 be,0,4 [0]
+          <idle>-0       [002] ..s1.     0.860746: block_rq_complete: 8,0 RS () 4608 + 64 be,0,4 [-61]

@@ -333,7 +333,7 @@ fn program_available(
         "cpu_frequency" => tracepoints.cpu_frequency,
         "sched_stat_wait" => config.probes.stat_wait && tracepoints.sched_stat_wait,
         "irq_handler_entry" | "irq_handler_exit" => tracepoints.irq_handler,
-        "block_rq_issue" | "block_rq_complete" => tracepoints.block_rq,
+        "block_getrq" | "block_rq_issue" | "block_rq_complete" => tracepoints.block_rq,
         "i915_flip_request" | "i915_flip_done" => {
             tracepoints.kms.provider == crate::drm_tracepoints::KmsTracepointProvider::I915
                 && tracepoints.kms.selected_provider_has_required_fields()

@@ -103,6 +103,10 @@ pub(crate) fn build_loader_plan(
                 entries: map_sizing.block_start_entries,
             },
             MapMaxEntriesOverride {
+                map_name: "BLOCK_QUEUED",
+                entries: map_sizing.block_start_entries,
+            },
+            MapMaxEntriesOverride {
                 map_name: "KMS_FLIP_STARTS",
                 entries: map_sizing.kms_flip_start_entries,
             },

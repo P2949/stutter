@@ -30,6 +30,13 @@ fn stat_wait_reads_past_the_dynamic_task_name() {
 }
 
 #[test]
+fn a_submitter_record_puts_the_sector_where_the_request_tracepoints_do() {
+    let format = fs::read_to_string(captured().join("block/block_getrq/format")).unwrap();
+
+    assert!(format.contains("sector_t sector;\toffset:16;\tsize:8;"));
+}
+
+#[test]
 fn block_requests_have_no_pointer_so_device_and_sector_correlate_them() {
     let offsets = validate_block_io_tracepoint_offsets(&captured());
 

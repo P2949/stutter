@@ -97,3 +97,42 @@ pub(crate) fn wait_done(waiters: Option<u32>) -> WaitDone {
         None => WaitDone::CountLost,
     }
 }
+
+/// What correlates a request's insert, issue and completion on a kernel whose tracepoints carry
+/// no request pointer. A field the kernel does not expose is passed as zero.
+#[inline(always)]
+pub(crate) fn block_request_key(sector: u64, dev: u32, nr_sector: u32, rwbs: u64) -> u64 {
+    sector.wrapping_mul(11400714819323198485)
+        ^ u64::from(dev).wrapping_mul(14029467366897019727)
+        ^ u64::from(nr_sector).wrapping_mul(11500714819323198485)
+        ^ rwbs.wrapping_mul(11600714819323198485)
+}
+/// Recorded for a request a thread outside the target queued. No thread has this id in user space.
+pub(crate) const FOREIGN_QUEUER: u32 = 0;
+
+/// The thread a request issue is measured for: the one that submitted it, if that is a target
+/// thread. A request with no record of its submitter is not measured.
+#[inline(always)]
+pub(crate) fn measured_thread(queuer: Option<u32>) -> Option<u32> {
+    match queuer {
+        Some(FOREIGN_QUEUER) | None => None,
+        Some(tid) => Some(tid),
+    }
+}
+
+/// The flags string as far as its terminator. The kernel writes nothing after it, so those bytes
+/// of a tracepoint record are left over from earlier records and differ from issue to completion.
+#[inline(always)]
+pub(crate) fn terminated_rwbs(raw: [u8; 8]) -> [u8; 8] {
+    let mut flags = [0u8; 8];
+    let mut ended = false;
+    let mut index = 0;
+    while index < flags.len() {
+        ended |= raw[index] == 0;
+        if !ended {
+            flags[index] = raw[index];
+        }
+        index += 1;
+    }
+    flags
+}

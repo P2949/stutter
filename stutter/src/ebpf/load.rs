@@ -177,6 +177,20 @@ pub(crate) fn attach_optional_probe_tracepoints(
     }
 
     if activation_plan.has_probe(ProbeKey::BlockIo) {
+        // Without this no request has a known submitter, so none is measured.
+        if let Err(err) = ops.attach_tracepoint("block_getrq", "block", "block_getrq") {
+            activation_plan.push_tracepoint_attach_warning(
+                ProbeKey::BlockIo,
+                "block_getrq",
+                "block",
+                "block_getrq",
+                err.source(),
+            );
+            log::warn!(
+                "optional_probe_attach_failed key={:?} program=block_getrq tracepoint=block/block_getrq err={err:#}",
+                ProbeKey::BlockIo
+            );
+        }
         if let Err(err) = ops.attach_tracepoint("block_rq_issue", "block", "block_rq_issue") {
             activation_plan.push_tracepoint_attach_warning(
                 ProbeKey::BlockIo,

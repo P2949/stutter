@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 mod counts_and_keys;
 
 use counts_and_keys::{
-    KmsFlipKey, WaitDone, WaitStart, add_to_count, clamped_count, fill_display_identity, wait_done,
+    FOREIGN_QUEUER, KmsFlipKey, WaitDone, WaitStart, add_to_count, block_request_key,
+    clamped_count, fill_display_identity, measured_thread, terminated_rwbs, wait_done,
     wait_started,
 };
 
@@ -134,4 +135,105 @@ fn a_missing_start_a_dead_waiter_and_an_evicted_count_are_told_apart() {
 #[test]
 fn the_waiter_count_saturates_instead_of_wrapping() {
     assert_eq!(wait_started(false, u32::MAX), WaitStart::Waiting(u32::MAX));
+}
+
+/// Rows of a capture of four direct readers on a one-slot disk (6.18.69 guest): thread, event and
+/// start sector.
+fn block_rows(capture: &str) -> Vec<(u32, &str, u64)> {
+    capture
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| {
+            let (task, rest) = line.split_once('[').expect("cpu column");
+            let tid = task.trim().rsplit('-').next().unwrap().parse().unwrap();
+            let (_, event) = rest.split_once(": block_").expect("event");
+            let (kind, fields) = event.split_once(':').unwrap();
+            let (before_size, _) = fields.split_once(" + ").unwrap();
+            let sector = before_size.rsplit(' ').next().unwrap().parse().unwrap();
+            (tid, kind, sector)
+        })
+        .collect()
+}
+
+#[test]
+fn a_request_is_measured_for_the_thread_that_submitted_it_whoever_issues_it() {
+    for (capture, first_reader) in [
+        (
+            include_str!("../../../tests/fixtures/block_io/none_contended_6_18_69.trace"),
+            213,
+        ),
+        (
+            include_str!("../../../tests/fixtures/block_io/mq_deadline_contended_6_18_69.trace"),
+            221,
+        ),
+    ] {
+        let readers = first_reader..first_reader + 4;
+        let mut queued = std::collections::HashMap::new();
+        let (mut measured, mut issued_by_submitter, mut issued_by_worker) = (0, 0, 0);
+        for (tid, kind, sector) in block_rows(capture) {
+            match kind {
+                "getrq" => {
+                    let queuer = if readers.contains(&tid) {
+                        tid
+                    } else {
+                        FOREIGN_QUEUER
+                    };
+                    queued.insert(sector, queuer);
+                }
+                "rq_issue" => {
+                    if let Some(owner) = measured_thread(queued.remove(&sector)) {
+                        assert!(readers.contains(&owner), "{owner} is not a reader");
+                        measured += 1;
+                        issued_by_submitter += usize::from(owner == tid);
+                        issued_by_worker += usize::from(!readers.contains(&tid));
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        assert_eq!(measured, 32);
+        // Most requests are issued by another thread than the one that submitted them.
+        assert!(issued_by_worker > 16, "{issued_by_worker}");
+        assert!(issued_by_submitter < 16, "{issued_by_submitter}");
+    }
+}
+
+#[test]
+fn a_request_with_a_foreign_or_unknown_submitter_is_not_measured() {
+    assert_eq!(measured_thread(Some(FOREIGN_QUEUER)), None);
+    assert_eq!(measured_thread(None), None);
+    assert_eq!(measured_thread(Some(221)), Some(221));
+}
+
+#[test]
+fn a_partial_completion_does_not_end_a_request_under_another_size() {
+    let issued = block_request_key(4608, 0x800000, 64, 0);
+    for completed_sectors in [0, 52, 12] {
+        let sector = if completed_sectors == 12 { 4660 } else { 4608 };
+        assert_ne!(
+            block_request_key(sector, 0x800000, completed_sectors, 0),
+            issued
+        );
+    }
+}
+
+#[test]
+fn the_captured_medium_error_completes_the_issued_size_exactly_once() {
+    let capture = include_str!("../../../tests/fixtures/block_io/medium_error_6_18_69.trace");
+    let completions: Vec<&str> = capture
+        .lines()
+        .filter_map(|line| line.split_once("block_rq_complete: 8,0 RS () 4608 + "))
+        .map(|(_, rest)| rest.split_whitespace().next().unwrap())
+        .collect();
+
+    assert_eq!(completions, ["0", "64"]);
+}
+
+#[test]
+fn bytes_left_after_the_flags_terminator_do_not_change_a_request_key() {
+    assert_eq!(terminated_rwbs(*b"RS\0stale"), *b"RS\0\0\0\0\0\0");
+    assert_eq!(terminated_rwbs(*b"RS\0\0\0\0\0\0"), *b"RS\0\0\0\0\0\0");
+    assert_eq!(terminated_rwbs(*b"\0garbage"), [0; 8]);
+    assert_eq!(terminated_rwbs(*b"FWFSMAEX"), *b"FWFSMAEX");
 }

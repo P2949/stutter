@@ -36,6 +36,7 @@ macro_rules! emit_ringbuf_event {
 }
 
 mod block_io;
+mod block_queue;
 mod counts_and_keys;
 mod drop_counters;
 mod kms_emit;
@@ -179,6 +180,13 @@ pub fn irq_handler_exit(ctx: TracePointContext) -> u32 {
 // -----------------------------------------------------------------------------
 // Block I/O tracing
 // -----------------------------------------------------------------------------
+
+/// Tracepoint entry for block_getrq.
+/// Records which task submitted each block request.
+#[tracepoint]
+pub fn block_getrq(ctx: TracePointContext) -> u32 {
+    block_queue::try_block_getrq(ctx)
+}
 
 #[tracepoint]
 /// Tracepoint entry for block_rq_issue.

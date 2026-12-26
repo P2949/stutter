@@ -9,6 +9,7 @@ use anyhow::{Context, bail};
 const MANIFEST_SCHEMA_VERSION: u32 = 1;
 const EVENT_ABI_VERSION: u32 = 1;
 const MAP_NAMES: &[&str] = &[
+    "BLOCK_QUEUED",
     "BLOCK_START",
     "CPU_RUNNABLE_DEPTH",
     "DROP_COUNTERS",
@@ -33,6 +34,7 @@ const PROGRAM_NAMES: &[&str] = &[
     "amdgpu_flip_request",
     "amdgpu_vblank_event",
     "block_rq_complete",
+    "block_getrq",
     "block_rq_issue",
     "cpu_frequency",
     "drm_fence_signal",
