@@ -303,3 +303,33 @@ fn bytes_left_after_the_flags_terminator_do_not_change_a_request_key() {
     assert_eq!(terminated_rwbs(*b"\0garbage"), [0; 8]);
     assert_eq!(terminated_rwbs(*b"FWFSMAEX"), *b"FWFSMAEX");
 }
+
+#[test]
+fn a_refused_insert_at_an_empty_place_is_a_failure_and_measures_nothing() {
+    /// A map that takes nothing, as one does when the kernel refuses the insert.
+    struct Refusing;
+    impl QueuedRequests for Refusing {
+        fn insert_new(&mut self, _: &QueuedKey, _: u32) -> bool {
+            false
+        }
+        fn holds(&self, _: &QueuedKey) -> bool {
+            false
+        }
+        fn replace(&mut self, _: &QueuedKey, _: u32) -> bool {
+            false
+        }
+    }
+
+    let key = queued_key(64, 8 << 20, None);
+    assert_eq!(record_queued(&mut Refusing, &key, 41), Queued::Failed);
+}
+
+#[test]
+fn a_request_whose_start_moved_after_it_was_queued_is_not_measured() {
+    // A front merge lowers a request's start sector, so its issue finds no record where it now starts.
+    let disk = 8 << 20;
+    let mut queued = QueuedModel::default();
+    record_queued(&mut queued, &queued_key(72, disk, None), 41);
+
+    assert_eq!(measured_thread(queued.take(disk, 64)), None);
+}

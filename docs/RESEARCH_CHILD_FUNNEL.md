@@ -1079,3 +1079,11 @@ could be built and shown safe without the running game and an owner decision:
 
 What would reopen it: the owner electing a capture-based witness, with recorded frames of the frozen route to measure
 its errors on, or a game-supported signal of position.
+
+## What the observation and drift classifications do not show (Audit 50)
+
+- A resident window's membership list is checked for order, duplicates and its sample total. That each listed process
+  descends from the game, at each epoch, is not provable from the summary rows.
+- `ThermalState::Consistent` compares CPU frequency policy of launches with launches and of ends with ends, so a change
+  that happens alike in every attempt passes. Policy or out-of-memory data missing from every attempt does not count
+  against it; missing from only some does. Swapping is not judged.
