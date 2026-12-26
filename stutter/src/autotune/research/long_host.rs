@@ -182,7 +182,7 @@ impl<H: AttemptHost, D: LongSessionDriver> LongAttemptHost<H, D> {
                     };
                 }
                 Progress::Finished {
-                    evidence: AttemptEvidenceV1 {
+                    evidence: Box::new(AttemptEvidenceV1 {
                         thermal: None,
                         schema_version: 1,
                         slot_index: index,
@@ -190,7 +190,7 @@ impl<H: AttemptHost, D: LongSessionDriver> LongAttemptHost<H, D> {
                         average_fps: 1.0,
                         native_completion: None,
                         long_session: Some(record),
-                    },
+                    }),
                 }
             }
         }

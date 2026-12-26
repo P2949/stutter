@@ -329,26 +329,26 @@ impl AttemptHost for NativeHost {
             // The game created its prefix and was stopped: nothing was measured.
             self.initialized = self.warms_prefix;
             return Progress::Finished {
-                evidence: AttemptEvidenceV1 {
+                evidence: Box::new(AttemptEvidenceV1 {
                     thermal: crate::autotune::research::thermal::ThermalContext::steady_fixture(),
                     long_session: None,
                     schema_version: 1,
                     slot_index: slot.index,
                     average_fps: 1.0,
                     native_completion: None,
-                },
+                }),
             };
         }
         let native = self.write_result(&slot);
         Progress::Finished {
-            evidence: AttemptEvidenceV1 {
+            evidence: Box::new(AttemptEvidenceV1 {
                 thermal: crate::autotune::research::thermal::ThermalContext::steady_fixture(),
                 long_session: None,
                 schema_version: 1,
                 slot_index: slot.index,
                 average_fps: native.metrics.average_fps,
                 native_completion: Some(Box::new(native)),
-            },
+            }),
         }
     }
     fn abort(&mut self) -> anyhow::Result<()> {

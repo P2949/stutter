@@ -22,7 +22,7 @@ pub use super::driver_failure::FailureClass;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Progress {
     Running,
-    Finished { evidence: AttemptEvidenceV1 },
+    Finished { evidence: Box<AttemptEvidenceV1> },
     Failed { class: FailureClass, code: String },
 }
 

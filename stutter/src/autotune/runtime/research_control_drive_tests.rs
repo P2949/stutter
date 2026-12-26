@@ -80,14 +80,14 @@ impl AttemptHost for Fake {
             if script.auto_finish {
                 let slot_index = script.current;
                 return Progress::Finished {
-                    evidence: AttemptEvidenceV1 {
+                    evidence: Box::new(AttemptEvidenceV1 {
                         thermal: None,
                         long_session: None,
                         schema_version: 1,
                         slot_index,
                         average_fps: 60.0 + f64::from(slot_index % 3),
                         native_completion: None,
-                    },
+                    }),
                 };
             }
         }

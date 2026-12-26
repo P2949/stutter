@@ -578,7 +578,7 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
                     }
                 } else {
                     Progress::Finished {
-                        evidence: AttemptEvidenceV1 {
+                        evidence: Box::new(AttemptEvidenceV1 {
                             thermal: self.thermal_start.take().map(|(early, early_limit)| {
                                 // The dispatch check's own last sample, when there was one, is what the launch rested on.
                                 let (start, limit) = self
@@ -598,7 +598,7 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
                             slot_index: index,
                             average_fps: completion.metrics.average_fps,
                             native_completion: Some(completion),
-                        },
+                        }),
                     }
                 }
             }

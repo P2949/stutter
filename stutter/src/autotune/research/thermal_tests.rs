@@ -235,6 +235,7 @@ fn a_band_binds_the_pilots_sensors_and_rejects_a_different_sensor() {
             cpu_sensor: Some(cpu_id),
             gpu_sensor: Some(gpu_id),
             cpu_policy: None,
+            oom_kills: None,
         };
         Some(ThermalContext {
             start,
@@ -412,4 +413,35 @@ fn a_changed_frequency_policy_is_a_drifted_study_and_an_unread_one_is_unproven()
     assert!(!frozen.admits(under(Some(2), Some(2))));
     assert!(!frozen.admits(older));
     assert_eq!(band([one, under(Some(2), Some(2))]), None);
+}
+
+/// A process killed for memory while an attempt ran is not the same condition (PLAN 5.20).
+#[test]
+fn an_oom_kill_during_an_attempt_is_a_drifted_study() {
+    let root = tempfile::tempdir().unwrap();
+    let hwmon = root.path().join("sys/class/hwmon");
+    std::fs::create_dir_all(&hwmon).unwrap();
+    assert_eq!(read(&hwmon).oom_kills, None);
+    std::fs::create_dir_all(root.path().join("proc")).unwrap();
+    std::fs::write(root.path().join("proc/vmstat"), "pgfault 9\noom_kill 3\n").unwrap();
+    assert_eq!(read(&hwmon).oom_kills, Some(3));
+
+    let during = |start: Option<u64>, end: Option<u64>| {
+        let at = |oom_kills| ThermalReading {
+            cpu_mc: Some(50_000),
+            gpu_mc: Some(45_000),
+            oom_kills,
+            ..Default::default()
+        };
+        Some(ThermalContext {
+            start: at(start),
+            end: at(end),
+            limit: ThermalReading::default(),
+        })
+    };
+    // Kills that happened before or between attempts do not count against one.
+    let quiet = [during(Some(3), Some(3)), during(Some(5), Some(5))];
+    assert_eq!(state(&quiet), ThermalState::Consistent);
+    assert_eq!(state(&[during(Some(3), Some(4))]), ThermalState::Drifted);
+    assert_eq!(state(&[during(Some(3), None)]), ThermalState::Unproven);
 }

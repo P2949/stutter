@@ -36,6 +36,7 @@ const NO_LIMITS: ThermalReading = ThermalReading {
     cpu_sensor: None,
     gpu_sensor: None,
     cpu_policy: None,
+    oom_kills: None,
 };
 
 fn at(seconds: u64) -> Duration {

@@ -30,7 +30,7 @@ impl<P: SteamPort> SteamAttemptHost<P> {
         self.current_arm = None;
         self.warm_since = None;
         let outcome = Progress::Finished {
-            evidence: AttemptEvidenceV1 {
+            evidence: Box::new(AttemptEvidenceV1 {
                 thermal: None,
                 long_session: None,
                 schema_version: 1,
@@ -38,7 +38,7 @@ impl<P: SteamPort> SteamAttemptHost<P> {
                 // No measurement exists; the record only has to be a valid, positive placeholder.
                 average_fps: 1.0,
                 native_completion: None,
-            },
+            }),
         };
         self.after_settlement(outcome)
     }

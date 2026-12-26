@@ -32,6 +32,9 @@ pub struct ThermalReading {
     /// Absent from older records and where the host has no cpufreq.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu_policy: Option<u64>,
+    /// The system's cumulative OOM kills (`/proc/vmstat`). Absent from older records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oom_kills: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,12 +65,27 @@ pub fn read(hwmon_root: &Path) -> ThermalReading {
         .parent()
         .and_then(Path::parent)
         .and_then(|sys| cpu_policy(&sys.join("devices/system/cpu")));
+    reading.oom_kills = hwmon_root
+        .ancestors()
+        .nth(3)
+        .and_then(|root| oom_kills(&root.join("proc/vmstat")));
     reading
 }
 
 /// The same sensors' own critical temperatures.
 pub fn read_limits(hwmon_root: &Path) -> ThermalReading {
     read_file(hwmon_root, "temp1_crit")
+}
+
+/// The `oom_kill` counter of a `vmstat` file.
+fn oom_kills(vmstat: &Path) -> Option<u64> {
+    std::fs::read_to_string(vmstat)
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("oom_kill "))?
+        .trim()
+        .parse()
+        .ok()
 }
 
 /// FNV-1a over the parts, with a zero byte between them.
@@ -254,9 +272,21 @@ pub fn state(contexts: &[Option<ThermalContext>]) -> ThermalState {
     let policy_partly_unknown = [false, true]
         .into_iter()
         .any(|end| policies(end).any(|p| p.is_some()) && policies(end).any(|p| p.is_none()));
+    // A process killed for memory while an attempt ran makes that attempt another condition. Swapping is not judged.
+    let oom_killed = all
+        .iter()
+        .any(|c| matches!((c.start.oom_kills, c.end.oom_kills), (Some(a), Some(b)) if a != b));
+    let oom_partly_unknown = all
+        .iter()
+        .flat_map(|c| [c.start.oom_kills, c.end.oom_kills])
+        .fold((false, false), |(some, none), v| {
+            (some || v.is_some(), none || v.is_none())
+        })
+        == (true, true);
     let drifted = ended_limited
         || sensors_changed
         || policy_changed
+        || oom_killed
         || [cpu, gpu]
             .into_iter()
             .flatten()
@@ -266,6 +296,7 @@ pub fn state(contexts: &[Option<ThermalContext>]) -> ThermalState {
     } else if cpu.is_none()
         || gpu.is_none()
         || policy_partly_unknown
+        || oom_partly_unknown
         || all
             .iter()
             .any(|c| c.end.cpu_mc.is_none() || c.end.gpu_mc.is_none())

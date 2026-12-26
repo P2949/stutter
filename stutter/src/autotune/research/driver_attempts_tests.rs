@@ -147,14 +147,14 @@ impl AttemptHost for Host {
         self.polls
             .pop_front()
             .unwrap_or_else(|| Progress::Finished {
-                evidence: AttemptEvidenceV1 {
+                evidence: Box::new(AttemptEvidenceV1 {
                     thermal: crate::autotune::research::thermal::ThermalContext::steady_fixture(),
                     long_session: None,
                     schema_version: 1,
                     slot_index: self.current,
                     average_fps: 60.0 + f64::from(self.launches),
                     native_completion: None,
-                },
+                }),
             })
     }
     fn abort(&mut self) -> anyhow::Result<()> {

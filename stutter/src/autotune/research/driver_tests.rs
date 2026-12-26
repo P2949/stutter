@@ -70,7 +70,7 @@ impl AttemptHost for Fake {
     fn poll(&mut self) -> Progress {
         if self.auto_finish {
             return Progress::Finished {
-                evidence: ev(self.current),
+                evidence: Box::new(ev(self.current)),
             };
         }
         self.polls.pop_front().unwrap_or(Progress::Running)

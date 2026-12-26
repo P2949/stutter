@@ -95,8 +95,9 @@ fn rejected_evidence_is_sealed_then_latches_an_integrity_stop() {
     let mut host = fake();
     let now = intent.issued_unix_seconds + 1;
     assert_eq!(driver.tick(&mut host, now).unwrap(), Step::Running(0));
-    host.polls
-        .push_back(Progress::Finished { evidence: ev(999) });
+    host.polls.push_back(Progress::Finished {
+        evidence: Box::new(ev(999)),
+    });
     assert!(matches!(
         driver.tick(&mut host, now + 1).unwrap(),
         Step::Sealed(_)
@@ -114,8 +115,9 @@ fn rejected_evidence_is_not_hidden_by_cancellation() {
     let mut host = fake();
     let now = intent.issued_unix_seconds + 1;
     assert_eq!(driver.tick(&mut host, now).unwrap(), Step::Running(0));
-    host.polls
-        .push_back(Progress::Finished { evidence: ev(999) });
+    host.polls.push_back(Progress::Finished {
+        evidence: Box::new(ev(999)),
+    });
     driver.cancel();
     assert!(
         matches!(driver.tick(&mut host, now + 1).unwrap(), Step::Sealed(ref record) if matches!(record.outcome, AttemptOutcome::ClassifiedFailure { class: FailureClass::Integrity, .. }))
