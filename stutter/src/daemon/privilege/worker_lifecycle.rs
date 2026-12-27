@@ -1,7 +1,16 @@
 //! Managed worker process and socket lifecycle.
-use std::{io::Read, os::unix::fs::MetadataExt};
+use std::os::unix::fs::MetadataExt;
 
 use super::*;
+
+/// How long a probe of a socket already at the worker's path waits for a full backlog to drain before refusing.
+const EXISTING_SOCKET_PROBE: Duration = Duration::from_secs(2);
+
+fn io_kind(error: &anyhow::Error) -> Option<std::io::ErrorKind> {
+    error
+        .downcast_ref::<std::io::Error>()
+        .map(std::io::Error::kind)
+}
 
 #[derive(Debug)]
 pub struct PrivilegedWorkerHandle {
@@ -129,27 +138,22 @@ impl PrivilegedWorkerHandle {
                     .is_some_and(|err| err.kind() == std::io::ErrorKind::NotFound) => {}
             Err(error) => return Err(error),
         }
-        if let Ok(mut stream) = UnixStream::connect(&self.socket_path) {
+        let exchange = Instant::now() + timeout;
+        if let Ok(stream) = super::worker_protocol::connect(&self.socket_path, exchange) {
             require_socket_identity(&self.socket_path, self.socket_identity)?;
             let peer = super::peer::peer_credentials(&stream)?;
             require_worker_peer(peer.pid, self.child.id())?;
-            stream.set_read_timeout(Some(timeout))?;
-            serde_json::to_writer(&mut stream, &PrivilegedWorkerRequest::Shutdown)?;
-            stream.write_all(b"\n")?;
-            stream.flush()?;
-            let mut line = String::new();
-            BufReader::new(stream).take(8_193).read_line(&mut line)?;
-            if line.len() > 8_192 || !line.ends_with('\n') {
-                return Err(PrivilegedWorkerError::ShutdownResponseInvalid {
-                    path: self.socket_path.clone(),
-                }
-                .into());
-            }
-            let response: PrivilegedWorkerResponse = serde_json::from_str(&line).map_err(|_| {
-                PrivilegedWorkerError::ShutdownResponseInvalid {
-                    path: self.socket_path.clone(),
-                }
-            })?;
+            super::worker_protocol::write_frame(
+                &stream,
+                &PrivilegedWorkerRequest::Shutdown,
+                exchange,
+            )?;
+            let response: PrivilegedWorkerResponse =
+                super::worker_protocol::read_frame(&stream, exchange).map_err(|_| {
+                    PrivilegedWorkerError::ShutdownResponseInvalid {
+                        path: self.socket_path.clone(),
+                    }
+                })?;
             match response {
                 PrivilegedWorkerResponse::Shutdown { .. } => {}
                 response @ PrivilegedWorkerResponse::Error { .. } => {
@@ -225,7 +229,7 @@ fn spawn_ready_worker(
     let ready = (|| -> anyhow::Result<(u64, u64)> {
         wait_for_privileged_worker_socket_with_timing(socket_path, timeout, retry_interval)?;
         let identity = socket_identity(socket_path)?;
-        let stream = UnixStream::connect(socket_path)?;
+        let stream = super::worker_protocol::connect(socket_path, Instant::now() + timeout)?;
         let peer = super::peer::peer_credentials(&stream)?;
         require_worker_peer(peer.pid, child.id())?;
         require_socket_identity(socket_path, identity)?;
@@ -303,14 +307,16 @@ pub(crate) fn wait_for_privileged_worker_socket_with_timing(
     let mut last_error = None;
 
     while Instant::now() < deadline {
-        match UnixStream::connect(socket_path) {
+        match super::worker_protocol::connect(socket_path, deadline) {
             Ok(_) => return Ok(()),
             Err(err)
                 if matches!(
-                    err.kind(),
-                    std::io::ErrorKind::NotFound
-                        | std::io::ErrorKind::ConnectionRefused
-                        | std::io::ErrorKind::WouldBlock
+                    io_kind(&err),
+                    Some(
+                        std::io::ErrorKind::NotFound
+                            | std::io::ErrorKind::ConnectionRefused
+                            | std::io::ErrorKind::TimedOut
+                    )
                 ) =>
             {
                 last_error = Some(err);
@@ -371,15 +377,15 @@ pub(super) fn prepare_privileged_worker_socket_path(path: &Path) -> anyhow::Resu
         .into());
     }
 
-    match UnixStream::connect(path) {
+    match super::worker_protocol::connect(path, Instant::now() + EXISTING_SOCKET_PROBE) {
         Ok(_) => {
             return Err(PrivilegedWorkerError::SocketInUse {
                 path: path.to_owned(),
             }
             .into());
         }
-        Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if io_kind(&error) == Some(std::io::ErrorKind::ConnectionRefused) => {}
+        Err(error) if io_kind(&error) == Some(std::io::ErrorKind::NotFound) => return Ok(()),
         Err(error) => {
             return Err(error).with_context(|| {
                 format!(
@@ -405,4 +411,35 @@ pub(super) fn prepare_privileged_worker_socket_path(path: &Path) -> anyhow::Resu
             path.display()
         )
     })
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+    use crate::daemon::privilege::syscall::tests::full_listener;
+
+    #[test]
+    fn a_full_backlog_cannot_hold_the_readiness_wait_or_the_existing_socket_probe() {
+        let (_dir, path, _listener, _queued) = full_listener("worker.sock");
+        let started = Instant::now();
+        let wait = wait_for_privileged_worker_socket_with_timing(
+            &path,
+            Duration::from_millis(80),
+            Duration::from_millis(5),
+        );
+        assert!(
+            wait.unwrap_err()
+                .to_string()
+                .contains("privileged_worker_socket_not_ready")
+        );
+        let probe = prepare_privileged_worker_socket_path(&path);
+        assert!(
+            probe
+                .unwrap_err()
+                .to_string()
+                .contains("cannot verify existing")
+        );
+        assert!(path.exists(), "a socket somebody listens on is kept");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
 }

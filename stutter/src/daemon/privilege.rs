@@ -1,6 +1,6 @@
 use std::{
     fmt, fs,
-    io::{BufRead, BufReader, Write},
+    io::Write,
     os::unix::{
         fs::{FileTypeExt, PermissionsExt},
         net::{UnixListener, UnixStream},

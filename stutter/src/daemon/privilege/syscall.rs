@@ -6,8 +6,10 @@ use std::{
         unix::{ffi::OsStrExt, net::UnixStream},
     },
     path::Path,
-    time::Instant,
+    time::{Duration, Instant},
 };
+
+const BACKLOG_RETRY: Duration = Duration::from_millis(2);
 
 pub(super) fn connect(path: &Path, deadline: Instant) -> anyhow::Result<UnixStream> {
     let path_bytes = path.as_os_str().as_bytes();
@@ -41,72 +43,34 @@ pub(super) fn connect(path: &Path, deadline: Instant) -> anyhow::Result<UnixStre
     let fd = unsafe { OwnedFd::from_raw_fd(raw) };
     let address_len = (std::mem::offset_of!(libc::sockaddr_un, sun_path) + path_bytes.len() + 1)
         as libc::socklen_t;
-    // SAFETY: address and length describe the initialized NUL-terminated Unix path.
-    let result = unsafe {
-        libc::connect(
-            fd.as_raw_fd(),
-            (&address as *const libc::sockaddr_un).cast(),
-            address_len,
-        )
-    };
-    if result < 0 {
+    // A Unix stream connect has nothing "in progress": `EAGAIN` means the listener's backlog is full and the socket is
+    // still unconnected (polling it would report it writable), so the connect itself is asked again until the deadline.
+    loop {
+        // SAFETY: address and length describe the initialized NUL-terminated Unix path.
+        let result = unsafe {
+            libc::connect(
+                fd.as_raw_fd(),
+                (&address as *const libc::sockaddr_un).cast(),
+                address_len,
+            )
+        };
+        if result == 0 {
+            break;
+        }
         let error = io::Error::last_os_error();
         if !matches!(
-            error.raw_os_error(),
-            Some(libc::EINPROGRESS) | Some(libc::EALREADY) | Some(libc::EAGAIN)
+            error.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
         ) {
             return Err(error.into());
         }
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "worker connect deadline elapsed",
-                )
-                .into());
-            }
-            let timeout_ms = remaining
-                .as_millis()
-                .saturating_add(1)
-                .min(i32::MAX as u128) as i32;
-            let mut descriptor = libc::pollfd {
-                fd: fd.as_raw_fd(),
-                events: libc::POLLOUT,
-                revents: 0,
-            };
-            // SAFETY: descriptor points to one initialized pollfd for the call.
-            let ready = unsafe { libc::poll(&mut descriptor, 1, timeout_ms) };
-            if ready < 0 {
-                let error = io::Error::last_os_error();
-                if error.kind() == io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return Err(error.into());
-            }
-            if ready == 0 {
-                continue;
-            }
-            let mut socket_error: libc::c_int = 0;
-            let mut length = std::mem::size_of_val(&socket_error) as libc::socklen_t;
-            // SAFETY: output pointers are writable values with the supplied size.
-            let result = unsafe {
-                libc::getsockopt(
-                    fd.as_raw_fd(),
-                    libc::SOL_SOCKET,
-                    libc::SO_ERROR,
-                    (&mut socket_error as *mut libc::c_int).cast(),
-                    &mut length,
-                )
-            };
-            if result < 0 {
-                return Err(io::Error::last_os_error().into());
-            }
-            if socket_error != 0 {
-                return Err(io::Error::from_raw_os_error(socket_error).into());
-            }
-            break;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(
+                io::Error::new(io::ErrorKind::TimedOut, "worker connect deadline elapsed").into(),
+            );
         }
+        std::thread::sleep(remaining.min(BACKLOG_RETRY));
     }
     // SAFETY: fcntl uses a live descriptor and integer commands without pointers.
     let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) };
@@ -144,5 +108,41 @@ pub(super) fn has_trailing_byte(stream: &UnixStream) -> io::Result<bool> {
         Ok(false)
     } else {
         Err(error)
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use std::{os::unix::net::UnixListener, path::PathBuf};
+
+    use super::*;
+
+    /// A listener that accepts nothing and whose backlog one connection already fills.
+    pub(in crate::daemon::privilege) fn full_listener(
+        name: &str,
+    ) -> (tempfile::TempDir, PathBuf, UnixListener, UnixStream) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        let listener = UnixListener::bind(&path).unwrap();
+        // SAFETY: listen on a live listening descriptor only changes its backlog.
+        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+        let queued = UnixStream::connect(&path).unwrap();
+        (dir, path, listener, queued)
+    }
+
+    #[test]
+    fn a_full_backlog_times_out_at_the_deadline_and_never_yields_an_unconnected_stream() {
+        let (_dir, path, listener, _queued) = full_listener("full.sock");
+        let started = Instant::now();
+        let error = connect(&path, started + Duration::from_millis(60)).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<io::Error>().unwrap().kind(),
+            io::ErrorKind::TimedOut
+        );
+        assert!(started.elapsed() >= Duration::from_millis(60));
+        // Once there is room the same call connects, to this listener.
+        let _first = listener.accept().unwrap();
+        let stream = connect(&path, Instant::now() + Duration::from_secs(1)).unwrap();
+        assert!(stream.peer_addr().is_ok());
     }
 }

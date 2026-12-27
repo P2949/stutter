@@ -47,7 +47,7 @@ design and are checked by the verifier.
 | `stutter/src/community_rules/paths.rs` | 4 |
 | `stutter/src/community_rules/tests/commands.rs` | 4 |
 | `stutter/src/config_file/tests/parse.rs` | 3 |
-| `stutter/src/daemon/privilege/syscall.rs` | 11 |
+| `stutter/src/daemon/privilege/syscall.rs` | 10 |
 | `stutter/src/ebpf/ffi.rs` | 1 |
 | `stutter/src/events/decode.rs` | 3 |
 | `stutter/src/foreground/tests/command.rs` | 4 |
