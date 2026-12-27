@@ -126,12 +126,14 @@ mod tests {
             format!("fps,frametime,elapsed\n50,20.0,1000000\n50,broken,2000000\n{long}\n50,20.0,3000000\n"),
         )
         .unwrap();
-        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        // One slot, read late: parser rejects happen while the consumer is full, and a full channel loses nothing.
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
         let lost = std::sync::Arc::new(AtomicU64::new(0));
         let tail = tokio::spawn({
             let lost = lost.clone();
             async move { tail_frames(path, start, tx, Duration::from_millis(1), &lost).await }
         });
+        tokio::time::sleep(Duration::from_millis(20)).await;
 
         for _ in 0..2 {
             assert_eq!(rx.recv().await.unwrap().frametime_ms, 20.0);
