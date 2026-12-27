@@ -10,6 +10,24 @@ use super::super::action_child::ChildTarget;
 use super::{KernelState, ProcessKernelState};
 
 impl KernelState {
+    /// Whether the only thing between this state and the original is masks someone else set: every
+    /// differing thread holds neither its original mask nor the applied one. This says why a
+    /// restoration is unproven; it never proves one.
+    pub fn superseded_externally(&self, original: &KernelState, applied: &KernelState) -> bool {
+        let mut without = self.clone();
+        for (tid, now) in &mut without.tasks {
+            if let (Some(before), Some(set)) = (original.tasks.get(tid), applied.tasks.get(tid))
+                && now != set
+            {
+                now.clone_from(before);
+            }
+        }
+        if without.cpus_allowed != applied.cpus_allowed {
+            without.cpus_allowed.clone_from(&original.cpus_allowed);
+        }
+        !self.restored_to(original) && without.restored_to(original)
+    }
+
     /// This state is the original one: the same cgroup and leader placement, the same process
     /// (start time and owner, when the original recorded them), and every thread the original saw
     /// that still exists back on its own CPUs. A thread that has since exited is not a difference;

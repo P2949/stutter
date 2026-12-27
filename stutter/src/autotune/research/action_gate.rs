@@ -153,6 +153,7 @@ pub struct ActionGate {
     /// Something other than the permitted action on the frozen process was held while the gate was
     /// busy: the evidence cannot be attributed to the permitted action (sticky).
     foreign: bool,
+    superseded: bool,
     /// In a within-source study only attempts treated On may have an action applied; every other
     /// study leaves this true.
     attempt_on: bool,
@@ -207,6 +208,8 @@ pub struct GateEvidence {
     /// Every settled action was compared against the target's own kernel state (not just a zero
     /// worker-token count).
     pub kernel_state_proven: bool,
+    /// An unproven restoration whose every differing mask was set by someone else.
+    pub superseded_externally: bool,
 }
 
 impl ActionGate {
@@ -225,6 +228,7 @@ impl ActionGate {
             transaction: None,
             target: None,
             foreign: false,
+            superseded: false,
             attempt_on: true,
             carried: Vec::new(),
             permitted_at: None,
@@ -277,6 +281,7 @@ impl ActionGate {
             transaction: None,
             target: None,
             foreign: false,
+            superseded: false,
             attempt_on: true,
             carried: Vec::new(),
             permitted_at: None,
@@ -301,6 +306,7 @@ impl ActionGate {
         self.applied_to.clear();
         self.carried.clear();
         self.foreign = false;
+        self.superseded = false;
         self.requests = Default::default();
         self.attempt_on = true;
         self.scope = Some(scope);
@@ -586,9 +592,12 @@ impl ActionGate {
             (Some(_), Some(_)) if self.transaction.is_none() => return State::Restoring(action),
             (Some(probe), Some((target, original))) => {
                 let known_processes = original.processes.keys().copied().collect::<Vec<_>>();
-                match probe(u32::from(target.pid), &known_processes)
-                    .filter(|now| now.restored_to(original))
-                {
+                let now = probe(u32::from(target.pid), &known_processes);
+                self.superseded = now
+                    .as_ref()
+                    .zip(self.applied_state.as_ref())
+                    .is_some_and(|(now, applied)| now.superseded_externally(original, applied));
+                match now.filter(|now| now.restored_to(original)) {
                     Some(now) => Some((*target, original.clone(), now)),
                     None => return State::Restoring(action),
                 }
@@ -669,6 +678,7 @@ impl ActionGate {
                     == self.carried.len()
                         + self.scope.as_ref().map_or(0, |scope| scope.settled().len()),
             receipts: self.receipts.clone(),
+            superseded_externally: self.superseded,
         }
     }
 }

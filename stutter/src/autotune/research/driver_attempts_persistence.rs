@@ -211,6 +211,7 @@ impl DriverStudyAttempts {
                     "settled": evidence.settled.len(),
                     "receipts": evidence.receipts.len(),
                     "tokens": tokens,
+                    "superseded_externally": evidence.superseded_externally,
                 }),
             )
             .is_ok()

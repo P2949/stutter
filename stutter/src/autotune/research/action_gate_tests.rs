@@ -286,6 +286,10 @@ mod kernel_state {
             !evidence.clean && evidence.receipts.is_empty(),
             "{evidence:?}"
         );
+        assert!(
+            evidence.superseded_externally,
+            "the clamp is someone else's"
+        );
         // The clamp lifts and the original mask returns: only now is it a restoration.
         *shared.lock().unwrap() = Some(state("0-15", "0::/app.slice"));
         g.observe(view(false, 0, Some(0)));
@@ -310,6 +314,8 @@ mod kernel_state {
         *shared.lock().unwrap() = Some(with_threads("0-15", "2-3"));
         g.observe(view(false, 0, Some(0)));
         assert!(!g.evidence().clean && g.evidence().receipts.is_empty());
+        // The applied mask left on a thread is this action's own residue, not an outside change.
+        assert!(!g.evidence().superseded_externally);
         *shared.lock().unwrap() = Some(with_threads("0-15", "0-15"));
         g.observe(view(false, 0, Some(0)));
         assert!(g.evidence().clean && g.evidence().receipts.len() == 1);
