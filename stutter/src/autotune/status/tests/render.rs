@@ -22,7 +22,10 @@ fn status_from_history_matches_text_example() {
         status.kept_actions[0].action_id.as_str(),
         "cpu-affinity-profile:game-main-suggested"
     );
-    assert_eq!(status.last_decision, "candidate_kept, improvement=18.2%");
+    assert_eq!(
+        status.last_decision,
+        "candidate_kept, diagnostic_score_improvement=18.2%"
+    );
     assert!(status.rollback_available);
     assert!(status.last_rollback_path.is_some());
 
@@ -32,7 +35,7 @@ fn status_from_history_matches_text_example() {
     assert!(rendered.contains("target: KingdomCome.exe pid=1234"));
     assert!(rendered.contains("active_profile: game-main-suggested"));
     assert!(rendered.contains("kept_actions: game-main-suggested"));
-    assert!(rendered.contains("last_decision: candidate_kept, improvement=18.2%"));
+    assert!(rendered.contains("last_decision: candidate_kept, diagnostic_score_improvement=18.2%"));
     assert!(rendered.contains("rollback_available: yes"));
     assert!(rendered.contains("last_rollback_path: "));
 }

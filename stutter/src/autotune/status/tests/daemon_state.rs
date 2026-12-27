@@ -84,7 +84,14 @@ fn status_from_daemon_state_reports_snapshot_fields() {
 }
 
 #[test]
-fn status_from_daemon_state_lists_all_profile_memory_kept_actions() {
+fn status_from_daemon_state_lists_the_held_actions_and_not_released_history() {
+    let held = |candidate_name: &str, action_id: &str| crate::daemon::state::DaemonHeldAction {
+        candidate_name: candidate_name.to_owned(),
+        action_id: ActionId::new(action_id),
+        action_kind: "test".to_owned(),
+        safety_class: SafetyClass::ReversibleLowRisk,
+        kept_unix_nanos: 100,
+    };
     let profile =
         |candidate_name: &str, action_id: &str| crate::daemon::state::DaemonWorkloadProfile {
             workload_identity_hash: "workload-a".to_owned(),
@@ -109,9 +116,13 @@ fn status_from_daemon_state_lists_all_profile_memory_kept_actions() {
         profile_memory: crate::daemon::state::DaemonProfileMemory {
             profiles: vec![
                 profile("game-main", "cpu-affinity-profile:game-main"),
-                profile("io-priority", "ionice:io-priority"),
+                profile("released", "nice:released"),
             ],
         },
+        held_actions: vec![
+            held("game-main", "cpu-affinity-profile:game-main"),
+            held("io-priority", "ionice:io-priority"),
+        ],
         ..DaemonState::default()
     };
 

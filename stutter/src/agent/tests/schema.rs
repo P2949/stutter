@@ -221,6 +221,7 @@ fn daemon_state_schema() -> Value {
         "degraded": [],
         "faulted": "null",
         "health": system_health_schema(),
+        "held_actions": [],
         "last_decision": "null",
         "mode": "string",
         "phase": "string",

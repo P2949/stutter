@@ -282,12 +282,14 @@ fn stopping_the_controller_rolls_back_kept_actions_too() {
         )
         .unwrap();
     assert!(runtime.has_kept_actions());
+    assert_eq!(runtime.daemon_state_snapshot().held_actions.len(), 1);
 
     super::super::session::settle_before_worker_shutdown(
         &mut runtime,
         Ok("stop requested".to_owned()),
         |runtime| {
             assert!(!runtime.has_kept_actions());
+            assert!(runtime.daemon_state_snapshot().held_actions.is_empty());
             Ok(())
         },
     )

@@ -128,6 +128,9 @@ pub struct DaemonState {
     pub faulted: Option<DaemonFaultState>,
     #[serde(default)]
     pub profile_memory: DaemonProfileMemory,
+    /// The kept actions applied right now. Profile memory is what was ever kept and outlives a release.
+    #[serde(default)]
+    pub held_actions: Vec<DaemonHeldAction>,
 }
 
 impl Default for DaemonState {
@@ -145,6 +148,7 @@ impl Default for DaemonState {
             degraded: Vec::new(),
             faulted: None,
             profile_memory: DaemonProfileMemory::default(),
+            held_actions: Vec::new(),
         }
     }
 }
@@ -295,6 +299,15 @@ impl DaemonProfileMemory {
         }
         Ok(())
     }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DaemonHeldAction {
+    pub candidate_name: String,
+    pub action_id: ActionId,
+    pub action_kind: String,
+    pub safety_class: SafetyClass,
+    pub kept_unix_nanos: u128,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

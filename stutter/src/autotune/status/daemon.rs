@@ -86,15 +86,14 @@ fn active_candidate_from_daemon_state(state: &DaemonState) -> Option<String> {
 
 fn kept_actions_from_daemon_state(state: &DaemonState) -> Vec<StatusKeptAction> {
     state
-        .profile_memory
-        .sorted_profiles()
-        .into_iter()
-        .map(|profile| StatusKeptAction {
-            candidate_name: profile.candidate_name,
-            action_id: profile.action_id,
-            action_kind: profile.action_kind,
-            safety_class: format!("{:?}", profile.safety_class),
-            kept_unix_nanos: profile.kept_unix_nanos,
+        .held_actions
+        .iter()
+        .map(|held| StatusKeptAction {
+            candidate_name: held.candidate_name.clone(),
+            action_id: held.action_id.clone(),
+            action_kind: held.action_kind.clone(),
+            safety_class: format!("{:?}", held.safety_class),
+            kept_unix_nanos: held.kept_unix_nanos,
         })
         .collect()
 }

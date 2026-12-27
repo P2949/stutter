@@ -20,8 +20,8 @@ use crate::{
         policy::DaemonMode,
         state::{
             DAEMON_STATE_SCHEMA_VERSION, DaemonDecisionState, DaemonDegradedStatus,
-            DaemonFaultState, DaemonPhase, DaemonProfileMemory, DaemonProfilePartition,
-            DaemonState, DaemonTargetState, DaemonWorkloadProfile,
+            DaemonFaultState, DaemonHeldAction, DaemonPhase, DaemonProfileMemory,
+            DaemonProfilePartition, DaemonState, DaemonTargetState, DaemonWorkloadProfile,
         },
     },
 };
@@ -63,7 +63,27 @@ impl AutotuneRuntime {
             degraded: self.daemon_degraded_statuses(),
             faulted: self.daemon_fault_state(),
             profile_memory,
+            held_actions: self.daemon_held_actions_snapshot(),
         }
+    }
+
+    fn daemon_held_actions_snapshot(&self) -> Vec<DaemonHeldAction> {
+        self.controller
+            .active_profile_state
+            .kept_actions()
+            .map(|(_, kept)| {
+                let action_id = kept.candidate.action_id();
+                let (action_kind, safety_class) =
+                    daemon_profile_action_kind_and_safety_class(action_id.as_str());
+                DaemonHeldAction {
+                    candidate_name: kept.candidate.profile_name().to_owned(),
+                    action_id,
+                    action_kind,
+                    safety_class,
+                    kept_unix_nanos: kept.kept_unix_nanos,
+                }
+            })
+            .collect()
     }
 
     fn daemon_profile_memory_snapshot(&self) -> DaemonProfileMemory {

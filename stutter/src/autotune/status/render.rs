@@ -203,7 +203,8 @@ pub(crate) fn format_last_decision(event: &AutotuneHistoryEvent) -> String {
     if let Some(improvement) = improvement_percent(event)
         && decision == "candidate_kept"
     {
-        return format!("candidate_kept, improvement={:.1}%", improvement);
+        // The total is a diagnostic; the keep was decided by the candidate's objective.
+        return format!("candidate_kept, diagnostic_score_improvement={improvement:.1}%");
     }
 
     if event.rollback_performed {
