@@ -257,6 +257,8 @@ pub(super) fn observation(total: u64, now_unix_nanos: u128) -> AutotuneObservati
         target_present: true,
         target_root_pid: Some(99999),
         active_target_count: 1,
+        frame_p99_ms: 12.0,
+        frame_max_ms: 12.0,
         interval_count: 10,
         scored_samples: 100,
         scored_task_count: 1,

@@ -238,6 +238,14 @@ pub fn compare_scores_with_config(
         return ExperimentResult::Regressed { regression_percent };
     }
 
+    // A window without frames reports a p99 of zero, which would pass every frame veto: frames that were there for
+    // the baseline and are gone for the candidate leave nothing to judge it by.
+    if input.baseline.score.frame_p99_ms > 0.0 && input.candidate.score.frame_p99_ms <= 0.0 {
+        return ExperimentResult::Inconclusive {
+            reason: "the candidate window has no frames to compare with the baseline's".to_owned(),
+        };
+    }
+
     let improvement_percent =
         improvement_percent_f64(baseline.score_per_sample, candidate.score_per_sample);
 

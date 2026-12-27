@@ -404,6 +404,25 @@ fn compare_scores_improves_when_min_percent_threshold_is_met() {
 }
 
 #[test]
+fn a_candidate_that_lost_its_frames_is_not_an_improvement() {
+    let result = compare_scores_with_config(
+        ScoreComparisonInput {
+            baseline: &window(1_000, 10, 12.0),
+            candidate: &window(100, 0, 0.0),
+            data_quality: ExperimentDataQuality::High,
+            target_disappeared: false,
+        },
+        &DEFAULT_SCORE_COMPARISON_CONFIG,
+        None,
+    );
+
+    assert!(
+        matches!(&result, ExperimentResult::Inconclusive { reason } if reason.contains("no frames")),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn compare_scores_is_inconclusive_when_improvement_percent_is_too_small() {
     let baseline = window(1_000, 10, 12.0);
     let candidate = window(900, 10, 12.0);
