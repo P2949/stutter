@@ -30,9 +30,7 @@ pub(crate) fn prepare_affinity_profile(
         !super::profile_uses_priority_actions(profile),
         "prepared affinity transaction does not authorize priority mutation"
     );
-    let snapshot = process_tree::target_snapshot(
-        process_tree::TargetSnapshotInput::default().tree_pids(&[tree_pid]),
-    );
+    let snapshot = super::mutation_snapshot::for_mutation(tree_pid)?;
     let plan = planned_profile_apply(&snapshot.tasks, profile, None)?;
     ensure!(
         !plan.is_empty(),

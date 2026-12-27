@@ -495,6 +495,11 @@ impl<'a> TargetSnapshotInput<'a> {
         self
     }
 
+    pub fn max_scan_duration(mut self, limit: Duration) -> Self {
+        self.max_scan_duration = Some(limit);
+        self
+    }
+
     pub fn tree_pids(mut self, pids: &'a [u32]) -> Self {
         self.tree_pids = pids;
         self

@@ -101,9 +101,13 @@ fn apply_managed_profile_to_tree_with_cache(
     mut cache: Option<&mut ProfileApplyCache>,
     restore_path: Option<&std::path::Path>,
 ) -> anyhow::Result<ProfileApplyResult> {
-    let snapshot = process_tree::target_snapshot(
-        process_tree::TargetSnapshotInput::default().tree_pids(&[tree_pid]),
-    );
+    let snapshot = if dry_run {
+        process_tree::target_snapshot(
+            process_tree::TargetSnapshotInput::default().tree_pids(&[tree_pid]),
+        )
+    } else {
+        super::mutation_snapshot::for_mutation(tree_pid)?
+    };
 
     if let Err(err) = warn_profile_offline_cpus(profile) {
         log::warn!("profile_online_cpu_check_failed err={err:#}");
