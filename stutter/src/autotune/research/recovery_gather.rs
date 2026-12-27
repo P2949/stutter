@@ -46,9 +46,9 @@ pub fn gather(
     let ticket_claimed = has_live_claim(attempt_dir, uid)?;
     let launch_requested = record.sent || marker || ticket_claimed;
     let launch_request_settled = if marker && !record.sent {
-        // A request marker without a durable transaction record means a launch path that left no
-        // proof of what was sent (for example a direct child spawn): never assume it is settled.
-        None
+        // A launch writes `Prepared` before it can send: with nothing prepared or claimed, nothing was sent. A prepared
+        // or claimed request with no record of the send stays unresolved.
+        (!record.prepared && !ticket_claimed).then_some(true)
     } else {
         let unit = record.unit_name.as_deref().filter(|_| record.sent);
         let current = unit.and_then(|unit| (witnesses.unit_state)(unit).ok());
@@ -253,17 +253,36 @@ mod tests {
         );
     }
 
+    /// DX-10: a launch writes `Prepared` before it can send anything, so a marker with nothing prepared, sent or claimed
+    /// is a crash before the send; a prepared record or a claim beside it is not.
     #[test]
-    fn a_marker_without_a_transaction_record_is_never_settled() {
+    fn a_marker_with_nothing_prepared_sent_or_claimed_was_never_sent() {
         let (_tmp, dir) = fresh();
         crate::autotune::research::dispatch_context::mark_launch_requested(&dir).unwrap();
-        let o = run(&dir, UnitState::Finished, Some(true), Some(0), Some(true));
+        let o = run(&dir, UnitState::Absent, Some(true), Some(0), Some(true));
         assert!(o.launch_requested);
+        assert_eq!(o.launch_request_settled, Some(true));
+        assert_eq!(
+            decide(&facts_from(&o)),
+            RecoveryDecision::RetireAndSealFailed("InterruptedBeforeDispatch")
+        );
+        record_phase(&dir, LaunchPhase::Prepared, UNIT).unwrap();
+        let o = run(&dir, UnitState::Absent, Some(true), Some(0), Some(true));
         assert_eq!(o.launch_request_settled, None);
         assert!(matches!(
             decide(&facts_from(&o)),
             RecoveryDecision::UnsafeToResume(_)
         ));
+        let (_tmp, claimed) = fresh();
+        crate::autotune::research::dispatch_context::mark_launch_requested(&claimed).unwrap();
+        crate::autotune::research::report_store::write_new(
+            &claimed,
+            &format!("used-{}", "a".repeat(64)),
+            b"deadbeef",
+        )
+        .unwrap();
+        let o = run(&claimed, UnitState::Absent, Some(true), Some(0), Some(true));
+        assert_eq!(o.launch_request_settled, None);
     }
 
     #[test]

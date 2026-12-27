@@ -117,6 +117,8 @@ pub struct Driver {
     interrupt_asked_unix_ns: Option<u64>,
     /// An attempt whose stop is in progress (see `driver_abort`).
     pending_abort: Option<abort::PendingAbort>,
+    /// The attempt is one try (a dedicated slot): an interruption ends it instead of earning another.
+    never_retry: bool,
 }
 
 fn unix_time_ns_now() -> Option<u64> {
@@ -208,6 +210,7 @@ impl Driver {
             interrupt_asked: None,
             interrupt_asked_unix_ns: None,
             pending_abort: None,
+            never_retry: false,
         }
     }
 
@@ -218,6 +221,11 @@ impl Driver {
         self.active_seconds = spent.active_seconds;
         self.prior_active_seconds = spent.active_seconds;
         self.prior_evidence_bytes = spent.evidence_bytes;
+        self
+    }
+
+    pub(super) fn never_retry(mut self) -> Self {
+        self.never_retry = true;
         self
     }
 
@@ -348,6 +356,16 @@ impl Driver {
             Some(_) => None,
             None => Some(self.journal.verify()?.len()),
         })
+    }
+
+    /// Whether a tick could still arm an attempt: none in flight, not cancelled, budget and schedule left.
+    pub(super) fn would_launch(&self) -> anyhow::Result<bool> {
+        let Some(done) = self.upcoming_slot()? else {
+            return Ok(false);
+        };
+        Ok(!self.cancel
+            && self.active_seconds < u64::from(self.intent.max_active_seconds)
+            && done < self.schedule_len.min(self.max_attempts))
     }
 
     #[cfg(test)]

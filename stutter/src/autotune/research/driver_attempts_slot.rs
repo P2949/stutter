@@ -80,7 +80,7 @@ impl DriverStudyAttempts {
         let schedule = build_schedule(&intent)?;
         let len = schedule.len();
         let journal = ResearchJournal::open(journal.into(), intent.uid, schedule)?;
-        let mut driver = Driver::new(journal, intent, dispatch, evidence, len);
+        let mut driver = Driver::new(journal, intent, dispatch, evidence, len).never_retry();
         if let Some(factory) = &self.claim_verifier {
             driver.set_claim_verifier(factory());
         }

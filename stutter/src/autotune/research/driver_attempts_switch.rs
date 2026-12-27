@@ -109,12 +109,18 @@ impl DriverStudyAttempts {
             _ => None,
         };
         let expired = now >= driver.intent().deadline_unix_seconds;
+        let launching = driver.would_launch()?;
         let before = self.mark();
         // Between attempts nothing is launched until the session loop has brought the monitor to what the next one
-        // needs. A health stop or a passed deadline is ticked all the same: the driver acts on either before launching.
+        // needs. A tick that would not launch (a health stop, a passed deadline, a cancellation, a spent budget, a finished
+        // schedule) asks for the monitor back but does not wait for it.
         if upcoming.is_some() {
-            let off_side = observing && side == Some(super::super::Treatment::Off);
-            if !self.monitor_ready(off_side)? && !expired && !self.host.health_blocked() {
+            let off_side = launching && observing && side == Some(super::super::Treatment::Off);
+            if !self.monitor_ready(off_side)?
+                && launching
+                && !expired
+                && !self.host.health_blocked()
+            {
                 return Ok(Some(Step::Waiting));
             }
         }

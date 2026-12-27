@@ -156,3 +156,26 @@ fn a_health_halt_mid_slot_settles_it_through_its_own_driver_before_the_campaign_
     assert_eq!(record.outcome, "failed", "{record:?}");
     assert_eq!(replay(&campaign, parent.uid, &parent), None);
 }
+
+/// DX-01: a dedicated slot is one try. A desktop interruption before the game is attested ends it; a second try would
+/// run the case again and replay would reject the slot as retried.
+#[test]
+fn a_slot_interrupted_before_the_game_is_attested_is_never_retried() {
+    let mut host = running_host(None);
+    host.polls.push_front(Progress::Failed {
+        class: FailureClass::Interrupted,
+        code: "DesktopInterrupted".into(),
+    });
+    let (root, mut funnel, parent) = slot_funnel(host);
+    for _ in 0..600 {
+        if matches!(funnel.tick(&mut || Ok(())).unwrap(), Step::Done) {
+            break;
+        }
+    }
+    let campaign = File::open(root.path()).unwrap();
+    let record = read_record(&campaign, parent.uid, CANCELLATION)
+        .unwrap()
+        .expect("the slot was recorded");
+    assert_eq!(record.outcome, "failed", "{record:?}");
+    assert_eq!(replay(&campaign, parent.uid, &parent), None, "{record:?}");
+}

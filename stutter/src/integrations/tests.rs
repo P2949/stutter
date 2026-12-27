@@ -237,6 +237,27 @@ fn fifteen_byte_truncated_nix_wrapper_names_are_recognised_conservatively() {
     fs::remove_dir_all(&base).unwrap();
 }
 
+/// D-05: the dot of a wrapper's name takes one of the kernel's 15 bytes.
+#[test]
+fn a_wrapped_name_cut_inside_the_daemons_own_is_still_its_owner() {
+    for (comm, owner) in [
+        (".power-profiles", KnownOwner::PowerProfilesDaemon),
+        (".system76-sched", KnownOwner::System76Scheduler),
+        (".corectrl_helpe", KnownOwner::CoreCtrl),
+    ] {
+        let base = root("wrapped-cut");
+        let (proc_root, sys) = (base.join("proc"), base.join("sys"));
+        fs::create_dir_all(&proc_root).unwrap();
+        process(&proc_root, 20, comm);
+        assert_eq!(
+            probe(&proc_root, &sys).daemon(owner),
+            Daemon::Running,
+            "{comm}"
+        );
+        fs::remove_dir_all(&base).unwrap();
+    }
+}
+
 mod receipts {
     use super::super::receipt::*;
     use crate::autotune::operation::MutationOperationKind as Op;

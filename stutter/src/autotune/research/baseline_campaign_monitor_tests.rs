@@ -397,3 +397,47 @@ fn restoring_the_monitor_after_a_health_stop_keeps_the_stop_and_credits_nothing(
     assert!(!switch.lock().unwrap().wanted_off());
     assert_eq!(monitoring_study(&run).0, Some(StudyResult::Failed));
 }
+
+/// DX-03: the monitor is only waited for when something would be launched into it.
+#[test]
+fn a_study_with_nothing_left_to_launch_does_not_wait_for_the_monitor() {
+    let (mut run, switch) = campaign();
+    let (mut held, mut settled, mut ended_while_down) = (0, 0, 0);
+    for _ in 0..40_000 {
+        let step = run.driver.tick(&mut || Ok(())).unwrap();
+        let now_settled = run
+            .driver
+            .dispositions()
+            .iter()
+            .filter(|d| d.result.is_some())
+            .count();
+        if held > 0 && now_settled > settled {
+            ended_while_down += 1;
+            held = 0;
+        }
+        settled = now_settled;
+        match step {
+            Step::Done => break,
+            // The monitor goes down after every attempt and stays down for a while.
+            Step::Sealed(_) => held = 20,
+            _ => {}
+        }
+        let mut switch = switch.lock().unwrap();
+        if held > 0 {
+            held -= 1;
+            switch.stopped();
+            continue;
+        }
+        if switch.wanted_off() != switch.observed().off {
+            if switch.wanted_off() {
+                switch.stopped();
+            } else {
+                switch.restarted();
+            }
+        }
+        if !switch.observed().off {
+            switch.interval();
+        }
+    }
+    assert!(ended_while_down > 0, "{:?}", run.driver.dispositions());
+}

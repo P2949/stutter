@@ -123,7 +123,8 @@ impl Driver {
         Ok(match outcome {
             AttemptOutcome::ClassifiedFailure { code, .. }
                 if earlier >= super::super::driver_failure::MAX_INTERRUPTIONS
-                    || campaign >= super::super::driver_failure::MAX_CAMPAIGN_INTERRUPTIONS =>
+                    || campaign >= super::super::driver_failure::MAX_CAMPAIGN_INTERRUPTIONS
+                    || self.never_retry =>
             {
                 AttemptOutcome::ClassifiedFailure {
                     class: super::super::driver_failure::FailureClass::Environment,

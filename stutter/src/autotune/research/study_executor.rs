@@ -330,6 +330,17 @@ fn pilot_accounted(
 
 /// The study's result once its attempts have ended and the profile is restored. The caller must
 /// derive its inputs from verified evidence; the live and offline paths use this same decision.
+/// A study stopped from outside keeps what its attempts already recorded: the terminal class or the health halt is why
+/// it failed; `fallback` names only the stop itself.
+fn cut_short(outcome: &AttemptsOutcome, fallback: &'static str) -> StudyRun {
+    let reason = match outcome.terminal_failure {
+        Some(class) => class.terminal_code(),
+        None if outcome.health_halt => "GpuReset",
+        None => fallback,
+    };
+    run(StudyResult::Failed, outcome.attempts_used, reason, true)
+}
+
 pub(super) fn judge(study: &ChildStudy, outcome: &AttemptsOutcome) -> StudyRun {
     let used = outcome.attempts_used;
     if let Some(class) = outcome.terminal_failure {
@@ -583,12 +594,7 @@ impl<P: ProfileHook, A: StudyAttempts> StudyExecutor for HostStudyExecutor<P, A>
                     )));
                 }
                 return match recovered {
-                    Some(outcome) => Ok(Some(run(
-                        StudyResult::Failed,
-                        outcome.attempts_used,
-                        "ExecutorError",
-                        true,
-                    ))),
+                    Some(outcome) => Ok(Some(cut_short(&outcome, "ExecutorError"))),
                     None => Err(error),
                 };
             }
@@ -635,14 +641,7 @@ impl<P: ProfileHook, A: StudyAttempts> StudyExecutor for HostStudyExecutor<P, A>
         };
         self.restore_if_applied(applied)
             .map_err(|_| "RestoreUnproven")?;
-        Ok(outcome.map(|outcome| {
-            run(
-                StudyResult::Failed,
-                outcome.attempts_used,
-                "InterruptedStudy",
-                true,
-            )
-        }))
+        Ok(outcome.map(|outcome| cut_short(&outcome, "InterruptedStudy")))
     }
 }
 

@@ -10,7 +10,10 @@ use crate::autotune::research::{
     ResearchIntentV1, campaign_budget,
     fault_matrix::{
         ObligationV1,
-        records::{CANCEL_BOUND_SECONDS, LAUNCH_CANCELLATION_FILE, UNRESOLVED_OWNERSHIP_FILE},
+        records::{
+            CANCEL_BOUND_SECONDS, FOCUS_INTERRUPTION_FILE, LAUNCH_CANCELLATION_FILE,
+            UNRESOLVED_OWNERSHIP_FILE,
+        },
     },
     report_store::read_private,
 };
@@ -18,7 +21,7 @@ use crate::autotune::research::{
 /// The cancellation record an executed slot leaves beside its sealed report.
 pub(crate) const CANCELLATION_RECORD: &str = "dedicated-cancellation/v1";
 /// What a slot's launch tree may hold, and nothing else: its own files and the fault probes its driver writes itself.
-const LAUNCH_ENTRIES: [&str; 8] = [
+const LAUNCH_ENTRIES: [&str; 9] = [
     "intent.json",
     "journal",
     "dispatch",
@@ -27,6 +30,7 @@ const LAUNCH_ENTRIES: [&str; 8] = [
     "cancellation.json",
     LAUNCH_CANCELLATION_FILE,
     UNRESOLVED_OWNERSHIP_FILE,
+    FOCUS_INTERRUPTION_FILE,
 ];
 
 pub(crate) fn launch_dir_name(case_id: &str) -> String {

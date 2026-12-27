@@ -194,10 +194,15 @@ fn normalize_comm(comm: &str) -> &str {
 }
 
 fn comm_matches(comm: &str, pattern: &str) -> bool {
+    // A wrapper's leading dot takes one of the 15 bytes, so a full-length dotted name has lost the end of the daemon's.
+    let cut = comm.len() == COMM_BYTES && comm.starts_with('.');
     let comm = normalize_comm(comm);
     match pattern.strip_suffix('*') {
         Some(prefix) => comm.starts_with(prefix),
-        None => comm == &pattern[..pattern.len().min(COMM_BYTES)],
+        None => {
+            let pattern = &pattern[..pattern.len().min(COMM_BYTES)];
+            comm == pattern || (cut && comm.len() == COMM_BYTES - 1 && pattern.starts_with(comm))
+        }
     }
 }
 
