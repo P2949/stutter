@@ -54,6 +54,7 @@ impl SituationKind {
             Self::CompositorPressure
             | Self::CpuPressure
             | Self::IoPressure
+            | Self::MemoryPressure
             | Self::IrqPressure
             | Self::ThermalOrPowerLimit => WorkloadKind::Desktop,
             Self::Idle => WorkloadKind::Idle,
@@ -74,6 +75,7 @@ impl SituationKind {
             Self::IoPressure | Self::BrowserIoPressure | Self::CompileLinkerPressure => {
                 Some(PressureKind::Io)
             }
+            Self::MemoryPressure => Some(PressureKind::Memory),
             Self::IrqPressure => Some(PressureKind::Irq),
             Self::ThermalOrPowerLimit => Some(PressureKind::Thermal),
             Self::GameFocused

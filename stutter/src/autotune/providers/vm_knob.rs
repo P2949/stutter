@@ -65,7 +65,9 @@ impl CandidateProvider for VmKnobProvider {
     fn propose(&self, input: &CandidateProviderInput<'_>) -> Vec<CandidateProposal> {
         if !matches!(
             input.observation.primary_situation,
-            SituationKind::IoPressure | SituationKind::BrowserIoPressure
+            SituationKind::IoPressure
+                | SituationKind::BrowserIoPressure
+                | SituationKind::MemoryPressure
         ) {
             return Vec::new();
         }

@@ -110,6 +110,7 @@ fn candidate_situation_rank(profile_name: &str, situation: SituationKind) -> Opt
         SituationKind::GameGpuBound
         | SituationKind::ThermalOrPowerLimit
         | SituationKind::IoPressure
+        | SituationKind::MemoryPressure
         | SituationKind::IrqPressure
         | SituationKind::Idle
         | SituationKind::Unknown => None,

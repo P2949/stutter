@@ -155,6 +155,7 @@ fn default_rule_for_situation(situation: SituationKind) -> WorkloadPolicyRule {
             [IoLatency, StutterScore],
             [],
         ),
+        MemoryPressure => rule(situation, ["vm_knob"], [IoLatency, StutterScore], []),
         IrqPressure => rule(
             situation,
             ["irq_affinity"],
@@ -186,7 +187,7 @@ fn rule<const F: usize, const O: usize, const A: usize>(
     }
 }
 
-pub(super) fn all_situations() -> [SituationKind; 20] {
+pub(super) fn all_situations() -> [SituationKind; 21] {
     use SituationKind::*;
 
     [
@@ -198,6 +199,7 @@ pub(super) fn all_situations() -> [SituationKind; 20] {
         CompositorPressure,
         CpuPressure,
         IoPressure,
+        MemoryPressure,
         IrqPressure,
         ThermalOrPowerLimit,
         CompileLoad,
