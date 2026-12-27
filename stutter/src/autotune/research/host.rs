@@ -377,8 +377,9 @@ fn study_filesystem(
     let path = runtime.daemon_config.autotune.research_study_dir.as_deref();
     let path = path.ok_or_else(|| anyhow::anyhow!("no study directory"))?;
     let root = std::fs::File::from(crate::syscall::open_dir_no_symlinks(path)?);
+    let opened = root.metadata()?;
     anyhow::ensure!(
-        root.metadata()?.ino() == checked.ino(),
+        (opened.dev(), opened.ino()) == (checked.dev(), checked.ino()),
         "the study root changed"
     );
     Ok(Some(crate::syscall::filesystem_id(root.as_fd())?).filter(|id| *id != 0))

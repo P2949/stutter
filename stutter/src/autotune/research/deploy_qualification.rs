@@ -11,6 +11,9 @@ use serde_json::Value;
 use super::deploy_receipt::{DeployReceipt, UnitReceipt};
 
 const SMOKE_SUITE: &str = "live_packaged_service_smoke";
+/// The smoke case on Steam's registration, and how its detail begins when a tool is there.
+const STEAM_TOOL_CASE: &str = "steam_registered_dispatcher_runs_the_pinned_build";
+const STEAM_TOOL_RUNS: &str = "Steam's tool runs ";
 const MAX_SMOKE_RESULT_BYTES: u64 = 8 * 1024 * 1024;
 
 /// What a smoke run's own result says, with the digest of the file it was read from.
@@ -22,6 +25,10 @@ pub struct SmokeEvidence {
     pub status: String,
     pub binary_sha256: String,
     pub finished_unix: u64,
+    /// Whether the run saw a research dispatcher registered with Steam, running the pinned build. The smoke itself
+    /// passes on a host with none; a research deployment does not qualify on that.
+    #[serde(default)]
+    pub steam_tool_registered: bool,
 }
 
 /// `deploy-review-<unix>.json`, written by the owner into the study directory after reading the activation preview and
@@ -74,6 +81,7 @@ pub fn missing(
         {
             missing.push("ProductionSmokeNotPassed");
         }
+        Some(smoke) if !smoke.steam_tool_registered => missing.push("SteamToolNotRegistered"),
         Some(_) => {}
     }
     if receipt.toplevel.is_none() {
@@ -112,6 +120,13 @@ pub fn read_smoke(dir: &Path) -> anyhow::Result<SmokeEvidence> {
         status: text(&result["status"]),
         binary_sha256: text(&result["provenance"]["build_under_test_sha256"]),
         finished_unix: result["finished_unix_ms"].as_u64().unwrap_or(u64::MAX) / 1000,
+        steam_tool_registered: result["cases"].as_array().is_some_and(|cases| {
+            cases.iter().any(|case| {
+                case["name"] == STEAM_TOOL_CASE
+                    && case["status"] == "PASS"
+                    && text(&case["detail"]).starts_with(STEAM_TOOL_RUNS)
+            })
+        }),
     })
 }
 

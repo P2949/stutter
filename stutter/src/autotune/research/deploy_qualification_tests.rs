@@ -25,6 +25,7 @@ fn complete() -> (DeployReceipt, DeployReview) {
         status: "PASS".to_owned(),
         binary_sha256: own,
         finished_unix: 900,
+        steam_tool_registered: true,
     });
     receipt.toplevel = Some("/nix/store/new".to_owned());
     receipt.rollback_toplevel = Some("/nix/store/old".to_owned());
@@ -73,6 +74,10 @@ fn identity_alone_qualifies_nothing_and_each_missing_part_is_named() {
     ] {
         assert_eq!(broken, ["ProductionSmokeNotPassed"]);
     }
+    assert_eq!(
+        smoke(&|s| s.steam_tool_registered = false),
+        ["SteamToolNotRegistered"]
+    );
     let reviewed = |change: &dyn Fn(&mut DeployReview)| {
         let mut review = review.clone();
         change(&mut review);
@@ -151,4 +156,28 @@ fn a_smoke_result_is_read_with_the_digest_of_what_was_read() {
         ("PASS", "abc", 5)
     );
     assert_eq!(smoke.result_sha256.len(), 64);
+}
+
+#[test]
+fn a_smoke_that_passed_with_no_dispatcher_registered_is_read_as_unregistered() {
+    let read = |detail: &str, status: &str| {
+        let directory = tempfile::tempdir().unwrap();
+        let result = serde_json::json!({"status": "PASS", "cases": [{
+            "name": "steam_registered_dispatcher_runs_the_pinned_build", "status": status, "detail": detail,
+        }]});
+        std::fs::write(directory.path().join("result.json"), result.to_string()).unwrap();
+        read_smoke(directory.path()).unwrap().steam_tool_registered
+    };
+    assert!(read(
+        "Steam's tool runs /nix/store/x with SHA-256 aa",
+        "PASS"
+    ));
+    assert!(!read(
+        "no research dispatcher is registered with Steam",
+        "PASS"
+    ));
+    assert!(!read(
+        "Steam's tool runs /nix/store/x with SHA-256 aa",
+        "FAIL"
+    ));
 }

@@ -248,6 +248,7 @@ pub struct RunRecord {
     pub boot_id: String,
     pub started_unix: u64,
     pub ended_unix: u64,
+    /// The journal held no GPU fault over the qualification window. It says nothing of how the game exited.
     pub clean: bool,
     /// The raw evidence file (relative name) and its SHA-256.
     pub evidence_file: String,
@@ -276,6 +277,8 @@ pub struct Receipt {
     pub runs: Vec<RunRecord>,
     pub sustained_seconds: u64,
     pub journal: JournalCoverage,
+    /// Every capture replayed with one configuration read the same before and after it. The producer changes nothing,
+    /// so this is not a proof that any applied setting was put back.
     pub restore_proven: bool,
     /// What the producer claims; the verifier recomputes it and never trusts it.
     pub claimed_outcome: String,
