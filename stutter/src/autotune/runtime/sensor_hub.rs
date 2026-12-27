@@ -325,4 +325,58 @@ mod tests {
         assert!(oom.lost > 0);
         assert!(crate::autotune::sensors::memory_guard_event(&readings).is_some());
     }
+
+    struct Counted(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    impl crate::autotune::sensors::Sensor for Counted {
+        fn descriptor(&self) -> crate::autotune::sensors::SensorDescriptor {
+            crate::autotune::sensors::SensorDescriptor {
+                id: "counted",
+                cost: crate::autotune::sensors::SensorCost::Cheap,
+                scope: crate::autotune::sensors::SensorScope::System,
+                requires: "nothing",
+            }
+        }
+        fn probe(&self) -> crate::autotune::sensors::Availability {
+            crate::autotune::sensors::Availability::Available
+        }
+        fn start(&mut self) -> Result<(), String> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+        fn sample(&mut self, monotonic_ns: u64) -> SensorReading {
+            SensorReading {
+                sensor: "counted".into(),
+                monotonic_ns,
+                scope: crate::autotune::sensors::SensorScope::System,
+                quality: crate::autotune::objective::ObjectiveSignalQuality::Direct,
+                values: Default::default(),
+                lost: 0,
+                provenance: "fake".into(),
+            }
+        }
+        fn health(&self) -> crate::autotune::sensors::SensorHealth {
+            crate::autotune::sensors::SensorHealth::Healthy
+        }
+        fn stop(&mut self) {}
+    }
+
+    #[test]
+    fn only_a_changed_topology_signature_restarts_the_hubs_sensors() {
+        let root = tempfile::tempdir().unwrap();
+        let mut hub = SensorHub::with_cgroup_root(root.path(), root.path());
+        let starts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        hub.registry.register(Box::new(Counted(starts.clone())));
+        hub.registry.activate("counted", 0).unwrap();
+        let mut after = |signature| {
+            hub.note_topology(signature);
+            starts.load(std::sync::atomic::Ordering::SeqCst)
+        };
+        assert_eq!(after(Some("a")), 1, "the first signature is no change");
+        assert_eq!(after(Some("a")), 1);
+        assert_eq!(after(None), 1, "an unread signature is not a change");
+        assert_eq!(after(Some("b")), 2);
+        assert_eq!(after(Some("b")), 2);
+        assert_eq!(after(Some("a")), 3, "changing back is a change");
+    }
 }
