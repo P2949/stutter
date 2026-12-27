@@ -155,3 +155,29 @@ fn a_diagnosis_may_corroborate_but_is_not_required() {
     assert_eq!(corroborated.primary, direct);
     assert!(corroborated.confidence >= 0.90);
 }
+
+#[test]
+fn a_device_diagnosis_without_its_attribution_chain_establishes_nothing() {
+    use crate::{
+        diagnosis::{Confidence, LiveDiagnosisEntry, StutterCause},
+        process_tree::TaskClass,
+    };
+    let diagnosed = |attributed: Vec<StutterCause>| {
+        let mut observation = focused(FocusGroupKind::Game, ObjectiveSignals::default());
+        observation.recent_diagnoses = vec![LiveDiagnosisEntry {
+            elapsed_ms: 100,
+            cause: StutterCause::GpuBoundCandidate,
+            confidence: Confidence::High,
+            anchor_class: TaskClass::Unknown,
+            anchor_comm: "target".to_owned(),
+            evidence: Vec::new(),
+            attributed,
+        }];
+        classify_situation(&observation).primary
+    };
+    assert_ne!(diagnosed(Vec::new()), SituationKind::GameGpuBound);
+    assert_eq!(
+        diagnosed(vec![StutterCause::GpuBoundCandidate]),
+        SituationKind::GameGpuBound
+    );
+}

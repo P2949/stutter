@@ -22,9 +22,28 @@ struct Package {
 }
 
 impl Package {
+    /// A git dependency is not the registry crate of the same name and version, so its source is part of its identity.
     fn purl(&self) -> String {
-        format!("pkg:cargo/{}@{}", self.name, self.version)
+        let purl = format!("pkg:cargo/{}@{}", self.name, self.version);
+        match &self.source {
+            Some(source) if source.starts_with("git+") => {
+                format!("{purl}?vcs_url={}", percent_encoded(source))
+            }
+            _ => purl,
+        }
     }
+}
+
+fn percent_encoded(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                char::from(byte).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
 }
 
 pub(super) fn cyclonedx_from_source(root: &Path, version: &str) -> anyhow::Result<String> {
@@ -315,6 +334,20 @@ source = "registry+https://x"
             json!({"ref": "pkg:cargo/b@2.0.0", "dependsOn": ["pkg:cargo/deep@1.0.0"]})
         );
         assert_eq!(sbom["metadata"]["properties"][0]["value"], "nightly-x");
+    }
+
+    #[test]
+    fn a_git_dependency_is_not_identified_as_the_registry_crate_of_the_same_name() {
+        let lock = LOCK.replace(
+            "version = \"1.0.0\"\nsource = \"registry+https://x\"\n\n[[package]]\nname = \"fixtures\"",
+            "version = \"1.0.0\"\nsource = \"git+https://h/r?rev=1#abc\"\n\n[[package]]\nname = \"fixtures\"",
+        );
+        let root = tree(&lock);
+        let sbom: Value =
+            serde_json::from_str(&cyclonedx_from_source(&root.0, "0.1.0").unwrap()).unwrap();
+        let purl = "pkg:cargo/deep@1.0.0?vcs_url=git%2Bhttps%3A%2F%2Fh%2Fr%3Frev%3D1%23abc";
+        assert_eq!(sbom["components"][1]["purl"], purl);
+        assert_eq!(sbom["dependencies"][0]["dependsOn"], json!([purl]));
     }
 
     #[test]

@@ -63,3 +63,11 @@ fn concurrent_appenders_each_keep_every_record_and_a_torn_tail_is_repaired_once(
     assert_eq!(records.len(), 101, "the intact record and all 100 appends");
     assert!(records.iter().all(|r| r.get("torn").is_none()));
 }
+
+#[test]
+fn the_study_cpu_shares_no_core_with_housekeeping_or_the_interrupt() {
+    use super::facts::choose_study_cpu;
+    // CPU 0 pairs with 1 and the interrupt's CPU 2 with 3.
+    assert_eq!(choose_study_cpu(&[0, 1, 2, 3, 4], &[0, 1, 2, 3]), Some(4));
+    assert_eq!(choose_study_cpu(&[0, 1, 2, 3], &[0, 1, 2, 3]), None);
+}

@@ -103,3 +103,34 @@ fn a_family_whose_promotion_fails_returns_an_error_and_promotes_nothing_it_did_n
         0
     );
 }
+
+#[test]
+fn a_pass_is_recorded_only_once_its_fixtures_are_in_the_corpus() {
+    use super::{
+        driver::record_decision,
+        store::{Decision, Outcome},
+    };
+    let guard = crate::evidence_bundle::tests::Dir::new("promote-decision");
+    let study = study(&guard);
+    let original = study.fixtures().join("real_v2_x");
+    fs::create_dir_all(&original).expect("fixture dir");
+    let pass = Decision {
+        family: Family::Scheduler,
+        pairs: 1,
+        outcome: Outcome::Pass,
+        report_sha256: "b".repeat(64),
+        unix_ms: 0,
+    };
+    // Promotion fails for want of fixture.toml, so no pass is on record and the family is evaluated again.
+    assert!(record_decision(&study, "s", &[run()], &pass).is_err());
+    assert!(study.decisions().expect("decisions").is_empty());
+    fs::write(original.join("fixture.toml"), FIXTURE).expect("fixture.toml");
+    record_decision(&study, "s", &[run()], &pass).expect("retry");
+    assert_eq!(study.decisions().expect("decisions").len(), 1);
+    assert!(
+        study
+            .calibration()
+            .join("fixtures/real_v2_x/fixture.toml")
+            .is_file()
+    );
+}

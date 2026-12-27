@@ -39,10 +39,13 @@ pub fn parse_cpu_list(list: &str) -> Option<Vec<u32>> {
     (!cpus.is_empty()).then_some(cpus)
 }
 
-/// The first permitted CPU that is neither CPU 0 (where housekeeping gathers) nor the one that
-/// services the NIC interrupt, so the scheduler study and the IRQ study never share a CPU.
-pub fn choose_study_cpu(allowed: &[u32], irq_cpu: u32) -> Option<u32> {
-    allowed.iter().copied().find(|c| *c != 0 && *c != irq_cpu)
+/// The first permitted CPU outside `excluded`: CPU 0 (where housekeeping gathers), the one that services the NIC
+/// interrupt, and their SMT siblings, so the scheduler study and the IRQ study never share a core.
+pub fn choose_study_cpu(allowed: &[u32], excluded: &[u32]) -> Option<u32> {
+    allowed
+        .iter()
+        .copied()
+        .find(|c| *c != 0 && !excluded.contains(c))
 }
 
 /// CPUs for the traffic senders: permitted, not CPU 0, and sharing no core with the target's CPU
@@ -162,8 +165,11 @@ fn freeze_fixed_work(scratch: &Path) -> Result<u64, String> {
 pub fn freeze_study_cpu_only(frozen: &mut Frozen) -> Result<(), String> {
     if frozen.study_cpu.is_none() {
         let allowed = allowed_cpus().ok_or("the permitted CPU list is unreadable")?;
-        frozen.study_cpu =
-            Some(choose_study_cpu(&allowed, u32::MAX).ok_or("no permitted CPU other than 0")?);
+        let housekeeping = smt_siblings(0).map_err(|error| format!("{error:#}"))?;
+        frozen.study_cpu = Some(
+            choose_study_cpu(&allowed, &housekeeping)
+                .ok_or("no permitted CPU outside CPU 0's core")?,
+        );
     }
     Ok(())
 }
@@ -176,9 +182,13 @@ pub fn freeze_missing(frozen: &mut Frozen, scratch: &Path) -> Result<(), String>
     if frozen.study_cpu.is_none() {
         let irq_cpu = frozen.irq_cpu.ok_or("no IRQ CPU")?;
         let allowed = allowed_cpus().ok_or("the permitted CPU list is unreadable")?;
+        let mut excluded = Vec::new();
+        for cpu in [0, irq_cpu] {
+            excluded.extend(smt_siblings(cpu).map_err(|error| format!("{error:#}"))?);
+        }
         frozen.study_cpu = Some(
-            choose_study_cpu(&allowed, irq_cpu)
-                .ok_or_else(|| format!("no permitted CPU other than 0 and {irq_cpu}"))?,
+            choose_study_cpu(&allowed, &excluded)
+                .ok_or_else(|| format!("no permitted CPU outside the cores of 0 and {irq_cpu}"))?,
         );
     }
     if frozen.traffic_cpus.is_empty() {

@@ -319,6 +319,27 @@ fn group_of(run: &RunRecord) -> String {
     }
 }
 
+/// Records a family's verdict. A pass is written only once its fixtures are in the corpus: promotion can be repeated, so
+/// an interrupted one is evaluated and promoted again, while a recorded pass is never revisited.
+pub(super) fn record_decision(
+    study: &StudyDir,
+    study_id: &str,
+    runs: &[RunRecord],
+    decision: &Decision,
+) -> anyhow::Result<()> {
+    if decision.outcome == Outcome::Pass {
+        promote_family(
+            study,
+            study_id,
+            runs,
+            decision.family,
+            decision.pairs,
+            &decision.report_sha256,
+        )?;
+    }
+    study.append_decision(decision)
+}
+
 pub(super) fn promote_family(
     study: &StudyDir,
     study_id: &str,
@@ -582,23 +603,18 @@ fn continue_study(
                         .join(format!("{}-{pairs}.json", family.as_str())),
                     serde_json::to_vec_pretty(&evaluation.report)?,
                 )?;
-                study.append_decision(&Decision {
-                    family,
-                    pairs,
-                    outcome: evaluation.outcome,
-                    report_sha256: evaluation.report_sha256.clone(),
-                    unix_ms: unix_ms(),
-                })?;
-                if evaluation.outcome == Outcome::Pass {
-                    promote_family(
-                        &study,
-                        &header.study_id,
-                        &runs,
+                record_decision(
+                    &study,
+                    &header.study_id,
+                    &runs,
+                    &Decision {
                         family,
                         pairs,
-                        &evaluation.report_sha256,
-                    )?;
-                }
+                        outcome: evaluation.outcome,
+                        report_sha256: evaluation.report_sha256.clone(),
+                        unix_ms: unix_ms(),
+                    },
+                )?;
                 println!(
                     "impact {} at {pairs} pairs: {:?}",
                     family.as_str(),

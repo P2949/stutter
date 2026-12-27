@@ -89,13 +89,24 @@ impl LiveExperimentManager {
                     "{} expected={} actual={}",
                     verification.reason_code, verification.expected, verification.actual
                 );
-                write_controller_journal_phase_for_live_experiment(
+                let faulted_write = write_controller_journal_phase_for_live_experiment(
                     input,
                     &experiment,
                     observation,
                     ControllerJournalState::Faulted,
                     &verify_result,
-                )?;
+                );
+                #[cfg(test)]
+                let faulted_write = if self.fail_faulted_persistence_for_tests {
+                    Err(anyhow::anyhow!("injected Faulted persistence failure"))
+                } else {
+                    faulted_write
+                };
+                if let Err(error) = faulted_write {
+                    // As for the Reverted write below: the durable state is unknown, so the token is kept.
+                    self.current = Some(experiment);
+                    return Err(error);
+                }
 
                 controller_state.record_candidate_result(ControllerCandidateResultInput {
                     candidate: &experiment.candidate,

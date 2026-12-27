@@ -211,6 +211,7 @@ pub(super) fn handle_privileged_worker_connection(
                 PrivilegedWorkerError::SettleIssuedTokensUnsupported.into(),
             ),
         };
+        record_control_audit(&PrivilegeAuditSink::default(), &request, &response);
         write_frame(&stream, &response, Instant::now() + RESPONSE_TIMEOUT)?;
         return Ok(false);
     }
@@ -481,6 +482,45 @@ fn execute_privileged_worker_request_inner(
     response
 }
 
+/// Settling restores every outstanding token and the fence report answers for it, so both leave a boundary record,
+/// although neither passes the per-action allowlist.
+fn record_control_audit(
+    audit_sink: &PrivilegeAuditSink,
+    request: &PrivilegedWorkerRequest,
+    response: &PrivilegedWorkerResponse,
+) {
+    let (success, reason_code, detail, affected_tasks) = match response {
+        PrivilegedWorkerResponse::Error {
+            reason_code,
+            message,
+        } => (false, reason_code.as_str(), message.as_str(), 0),
+        PrivilegedWorkerResponse::Settled { outstanding } => (
+            true,
+            "control_request_completed",
+            "issued tokens restored",
+            *outstanding,
+        ),
+        _ => (true, "control_request_completed", "state reported", 0),
+    };
+    record_worker_boundary_audit(
+        audit_sink,
+        PrivilegeBoundaryAuditInput {
+            stage: "control_request",
+            request_kind: request.request_name(),
+            operation: request.operation(),
+            policy_intent: request.policy_intent(),
+            caller_role: PrivilegeProcessRole::ControlPlane,
+            transport: PrivilegeTransport::UnixSocket,
+            descriptor: None,
+            success,
+            reason_code,
+            detail,
+            affected_tasks,
+            mutation: None,
+        },
+    );
+}
+
 fn record_worker_boundary_audit(
     audit_sink: &PrivilegeAuditSink,
     input: PrivilegeBoundaryAuditInput<'_>,
@@ -496,6 +536,25 @@ fn record_worker_boundary_audit(
 #[cfg(test)]
 mod accept_tests {
     use super::*;
+
+    #[test]
+    fn settling_issued_tokens_leaves_a_boundary_record() {
+        let path = std::env::temp_dir().join(format!(
+            "stutter-control-audit-{}.ndjson",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        record_control_audit(
+            &PrivilegeAuditSink::to_path(&path),
+            &PrivilegedWorkerRequest::SettleIssuedTokens,
+            &PrivilegedWorkerResponse::Settled { outstanding: 2 },
+        );
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("stage=control_request"), "{text}");
+        assert!(text.contains("request=settle_issued_tokens"), "{text}");
+        assert!(text.contains("verdict=allow"), "{text}");
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn a_transient_accept_error_does_not_stop_the_worker() {

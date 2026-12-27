@@ -460,3 +460,43 @@ fn a_revert_the_session_could_not_measure_is_not_counted_against_the_candidate()
     assert!(counted(true));
     assert!(!counted(false));
 }
+
+#[test]
+fn a_faulted_journal_write_failure_retains_the_rollback_authority() {
+    let journal_path = temp_journal_path("faulted-write-failure");
+    let mut manager = LiveExperimentManager::new();
+    manager.set_current_for_tests(nice_live_experiment_with_baseline_config());
+    manager.fail_faulted_persistence_for_tests = true;
+    let mut controller_state = ControllerRuntimeState::default();
+    let mut active_profile_state = ActiveProfileState::default();
+    let mut executor = FakeLiveExecutor {
+        post_rollback_active_config: Some(active_nice_config(42, 5)),
+        ..FakeLiveExecutor::default()
+    };
+    let mut observation = observation(1_200, 400);
+    observation.active_config_snapshot = Some(active_nice_config(42, 5));
+
+    let error = manager
+        .apply_decision_side_effects_with_executor(
+            medium_input(journal_path, None),
+            LiveExperimentRuntimeState {
+                controller_state: &mut controller_state,
+                active_profile_state: &mut active_profile_state,
+            },
+            &observation,
+            &AutotuneDecision::Revert {
+                experiment_id: ExperimentId::new("experiment-nice"),
+                reason: "candidate regressed".to_owned(),
+            },
+            "candidate regressed",
+            &mut executor,
+        )
+        .unwrap_err();
+
+    assert!(
+        error
+            .to_string()
+            .contains("injected Faulted persistence failure")
+    );
+    assert!(manager.has_active_experiment());
+}

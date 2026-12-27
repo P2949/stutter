@@ -310,3 +310,20 @@ fn the_child_study_funnel_is_off_unless_the_config_turns_it_on() {
     apply_daemon_user_config_overrides(&mut daemon_config, Some(&on));
     assert!(daemon_config.autotune.research_child_funnel);
 }
+
+#[test]
+fn a_family_list_in_the_config_replaces_the_presets_list() {
+    let config = UserConfigFile {
+        daemon_preset: Some("gaming-low-risk".to_owned()),
+        daemon_enabled_action_families: Some(vec!["nice".to_owned()]),
+        ..Default::default()
+    };
+    let daemon_config =
+        daemon_config_from_user_config(Some(&config), None, ActionSource::Cli).unwrap();
+    let enabled: Vec<_> = daemon_config
+        .safety
+        .enabled_action_families
+        .iter()
+        .collect();
+    assert_eq!(enabled, ["nice"]);
+}

@@ -15,6 +15,7 @@ fn perf_script_rows_become_per_event_samples_periods_and_per_command_shares() {
     assert!(!imported.application_proof);
     assert_eq!(value(&imported, "cycles.samples"), Some(3.0));
     assert_eq!(value(&imported, "cycles.period"), Some(600_000.0));
+    assert_eq!(value(&imported, "rows.unparsed"), Some(1.0));
     let game = value(&imported, "game.share").unwrap();
     assert!((game - 66.666_666).abs() < 1e-3, "{game}");
     assert!(imported.scores.iter().all(|s| s.higher_is_better.is_none()));

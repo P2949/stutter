@@ -12,6 +12,9 @@ use anyhow::{Context, bail, ensure};
 use fancy_regex::{Captures, Regex};
 use serde_json::{Map, Value};
 
+mod leaks;
+use leaks::{find_obvious_leaks, identifier_key, redact_identifiers};
+
 /// Shorter names cannot be told from ordinary text, so none is redacted and none is accepted as an identity.
 const MIN_NAME: usize = 3;
 /// No recorded artifact is anywhere near this; a larger input is refused rather than read without bound.
@@ -222,7 +225,16 @@ impl Sanitizer {
                 let mut out = Map::new();
                 for (child_key, child) in map {
                     let sanitized = self.json(child, Some(&child_key));
-                    out.insert(child_key, sanitized);
+                    // A key can name a person or a path as well as a value can; two that redact alike are both kept.
+                    let base = self.string(&child_key, None).unwrap_or_default();
+                    let mut name = base.clone();
+                    for copy in 2.. {
+                        if !out.contains_key(&name) {
+                            break;
+                        }
+                        name = format!("{base}-{copy}");
+                    }
+                    out.insert(name, sanitized);
                 }
                 if key.is_none() && out.contains_key("run_name") {
                     out.insert(
@@ -236,6 +248,7 @@ impl Sanitizer {
                 Value::Array(items.into_iter().map(|item| self.json(item, key)).collect())
             }
             Value::String(text) => self.string(&text, key).map_or(Value::Null, Value::String),
+            Value::Number(_) if key.is_some_and(identifier_key) => Value::from(0),
             other => other,
         }
     }
@@ -248,6 +261,9 @@ impl Sanitizer {
             return GENERIC_TITLES
                 .contains(&trimmed.to_lowercase().as_str())
                 .then(|| trimmed.to_owned());
+        }
+        if identifier_key(&key) && !value.trim().is_empty() {
+            return Some("0".to_owned());
         }
         if HOST_KEYS.contains(&key.as_str()) && !value.trim().is_empty() {
             return Some("sanitized-host".to_owned());
@@ -280,9 +296,10 @@ impl Sanitizer {
                 .replace(&self.hostname.to_lowercase(), "sanitized-host")
                 .replace(&self.hostname.to_uppercase(), "SANITIZED-HOST");
         }
+        text = redact_identifiers(&text);
         for user in &self.users {
             let token = re(&format!(
-                "(?<![A-Za-z0-9]){}(?![A-Za-z0-9])",
+                "(?i)(?<![A-Za-z0-9]){}(?![A-Za-z0-9])",
                 fancy_regex::escape(user)
             ));
             text = token.replace_all(&text, "sanitized-user").into_owned();
@@ -341,103 +358,6 @@ impl Sanitizer {
                 .into_owned();
         }
         Some(text)
-    }
-}
-
-/// What a sanitized directory still shows of the local identity or of private paths. A scan that cannot run is a finding.
-pub(crate) fn find_obvious_leaks(root: &Path, sanitizer: &Sanitizer) -> Vec<String> {
-    let user_patterns: Vec<Regex> = sanitizer
-        .users
-        .iter()
-        .map(|user| {
-            re(&format!(
-                "(?<![A-Za-z0-9_.-]){}(?![A-Za-z0-9_.-])",
-                fancy_regex::escape(user)
-            ))
-        })
-        .collect();
-    let host_pattern = (sanitizer.hostname.len() >= 3)
-        .then(|| re(&format!("(?i){}", fancy_regex::escape(&sanitizer.hostname))));
-    let forbidden = [
-        (
-            "unredacted home path",
-            re(r#"/home/(?!sanitized-user(?:/|$))[^/\s:"']+"#),
-        ),
-        (
-            "unredacted macOS user path",
-            re(r#"/Users/(?!sanitized-user(?:/|$))[^/\s:"']+"#),
-        ),
-        (
-            "unredacted run user path",
-            re(r"/run/user/(?!UID(?:/|$))\d+"),
-        ),
-        (
-            "email address",
-            re(r"\b(?!user@example\.invalid\b)[A-Za-z0-9.*%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
-        ),
-    ];
-    let mut leaks = Vec::new();
-    let mut files = Vec::new();
-    collect_files(root, &mut files, &mut leaks);
-    files.sort();
-    for path in files {
-        let Ok(text) = fs::read_to_string(&path) else {
-            leaks.push(format!(
-                "{}: unreadable or non-UTF-8 file in sanitized artifact",
-                path.display()
-            ));
-            continue;
-        };
-        let matches = |pattern: &Regex| match pattern.is_match(&text) {
-            Ok(found) => (found, false),
-            Err(_) => (true, true),
-        };
-        for (label, pattern) in &forbidden {
-            let (found, errored) = matches(pattern);
-            if found {
-                let suffix = if errored {
-                    " (scan could not complete)"
-                } else {
-                    ""
-                };
-                leaks.push(format!("{}: {label}{suffix}", path.display()));
-            }
-        }
-        if user_patterns.iter().any(|pattern| matches(pattern).0) {
-            leaks.push(format!(
-                "{}: current username still present",
-                path.display()
-            ));
-        }
-        if host_pattern
-            .as_ref()
-            .is_some_and(|pattern| matches(pattern).0)
-        {
-            leaks.push(format!(
-                "{}: current hostname still present",
-                path.display()
-            ));
-        }
-    }
-    leaks
-}
-
-fn collect_files(dir: &Path, files: &mut Vec<PathBuf>, leaks: &mut Vec<String>) {
-    match fs::read_dir(dir) {
-        Ok(entries) => {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                match entry.file_type() {
-                    Ok(kind) if kind.is_dir() => collect_files(&path, files, leaks),
-                    Ok(kind) if kind.is_file() => files.push(path),
-                    _ => leaks.push(format!(
-                        "{}: not a regular file in sanitized artifact",
-                        path.display()
-                    )),
-                }
-            }
-        }
-        Err(error) => leaks.push(format!("{}: cannot be scanned: {error}", dir.display())),
     }
 }
 

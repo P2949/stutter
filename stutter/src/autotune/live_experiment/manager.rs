@@ -35,6 +35,8 @@ pub struct LiveExperimentManager {
     pub(super) observation_study: Option<super::observation_study::ObservationStudy>,
     #[cfg(test)]
     pub(crate) fail_reverted_persistence_for_tests: bool,
+    #[cfg(test)]
+    pub(crate) fail_faulted_persistence_for_tests: bool,
 }
 
 #[doc(hidden)]

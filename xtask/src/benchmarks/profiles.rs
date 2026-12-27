@@ -32,11 +32,12 @@ fn done(tool: &str, scores: Vec<Score>) -> anyhow::Result<ImportedScores> {
 
 /// `perf script` default rows: `comm pid [cpu] time: period event: addr symbol (dso)`. The score
 /// is, per event, the number of samples and their summed period, and per command the share of the
-/// samples. A row that does not parse is skipped, never counted.
+/// samples. A sample row that does not parse counts toward no score; how many did not is reported beside the others.
 pub fn import_perf_script(text: &str) -> anyhow::Result<ImportedScores> {
     let mut per_event: BTreeMap<String, (u64, f64)> = BTreeMap::new();
     let mut per_comm: BTreeMap<String, u64> = BTreeMap::new();
     let mut total = 0u64;
+    let mut unparsed = 0u64;
     for line in text.lines() {
         let tokens: Vec<&str> = line.split_whitespace().collect();
         // comm pid [cpu] time: period event: ...
@@ -55,9 +56,11 @@ pub fn import_perf_script(text: &str) -> anyhow::Result<ImportedScores> {
             finite(tokens[cpu_at + 2]),
             tokens[cpu_at + 3].strip_suffix(':'),
         ) else {
+            unparsed += 1;
             continue;
         };
         if period < 0.0 {
+            unparsed += 1;
             continue;
         }
         let comm = tokens[..cpu_at - 1].join(" ");
@@ -92,6 +95,15 @@ pub fn import_perf_script(text: &str) -> anyhow::Result<ImportedScores> {
             format!("{comm}.share"),
             *samples as f64 / total as f64 * 100.0,
             "% of samples",
+        ));
+    }
+    // Only beside real values: a report of nothing but unreadable rows is still refused.
+    if total > 0 && unparsed > 0 {
+        scores.push(diagnostic(
+            "perf-script",
+            "rows.unparsed".to_owned(),
+            unparsed as f64,
+            "rows",
         ));
     }
     done("perf-script", scores)

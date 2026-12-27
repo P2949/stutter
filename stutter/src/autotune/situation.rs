@@ -137,6 +137,13 @@ pub fn classify_situation(
             ),
             weight,
         );
+        // A device cause reported without its attribution chain is only a candidate: it stays on record as evidence
+        // and establishes nothing. Entries from before the field existed list none, so their device causes are too.
+        if diagnosis.cause.requires_explicit_attribution_chain()
+            && !diagnosis.attributed.contains(&diagnosis.cause)
+        {
+            continue;
+        }
         promote_kind(&mut classification, kind, weight);
     }
 
@@ -433,7 +440,7 @@ mod tests {
             focus_confidence: 0.92,
             focus_roots: vec![1234],
             recent_diagnoses: vec![LiveDiagnosisEntry {
-                attributed: Default::default(),
+                attributed: vec![cause],
                 elapsed_ms: 100,
                 cause,
                 confidence: Confidence::High,

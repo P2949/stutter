@@ -299,8 +299,8 @@ fn private_data_the_redaction_misses_fails_the_scan_and_publishes_nothing() {
     let root = scratch("scan");
     let (input, output) = (root.join("in"), root.join("out"));
     fs::create_dir_all(&input).unwrap();
-    // Values are redacted; a key is kept as it is, so only the scan can catch this.
-    fs::write(input.join("session.json"), r#"{"bob@corp.example":1}"#).unwrap();
+    // The redaction rewrites whole words, so only the scan can catch a name inside a longer one.
+    fs::write(input.join("session.json"), r#"{"comm":"xAlice"}"#).unwrap();
     let error = sanitize_directory(&input, &output, false, &sanitizer())
         .unwrap_err()
         .to_string();
@@ -310,5 +310,40 @@ fn private_data_the_redaction_misses_fails_the_scan_and_publishes_nothing() {
         .map(|entry| entry.unwrap().file_name())
         .collect();
     assert_eq!(left, ["in"]);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn account_identifiers_and_keys_are_redacted_as_well_as_values() {
+    let s = sanitizer();
+    let value = serde_json::json!({
+        "comm": "alice-pc",
+        "cmd": "run steamid=76561198000000001 account_id=42 Alice_saves",
+        "steam_id": 76561198000000001_u64,
+        "owner 76561198000000002": 1,
+        "owner 76561198000000003": 2,
+        "/home/alice/save": 3,
+    });
+    let out = s.json(value, None);
+    assert_eq!(out["comm"], "sanitized-user-pc");
+    assert_eq!(
+        out["cmd"],
+        "run steamid=0 account_id=0 sanitized-user_saves"
+    );
+    assert_eq!(out["steam_id"], 0);
+    assert_eq!(out["owner SANITIZED-STEAM64"], 1);
+    assert_eq!(out["owner SANITIZED-STEAM64-2"], 2);
+    assert_eq!(out["/home/sanitized-user/save"], 3);
+    let root = scratch("ids");
+    fs::write(
+        root.join("session.json"),
+        serde_json::to_string(&out).unwrap(),
+    )
+    .unwrap();
+    assert!(find_obvious_leaks(&root, &s).is_empty());
+    for leftover in ["76561198000000001", r#"{"account_id":42}"#, "xALICE"] {
+        fs::write(root.join("session.json"), leftover).unwrap();
+        assert!(!find_obvious_leaks(&root, &s).is_empty(), "{leftover}");
+    }
     let _ = fs::remove_dir_all(&root);
 }
