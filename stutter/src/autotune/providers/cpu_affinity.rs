@@ -52,12 +52,25 @@ impl CandidateProvider for CpuAffinityProvider {
                 Some(CandidateProposal {
                     candidate,
                     provider: self.family(),
-                    confidence: input.observation.focus_confidence,
+                    // No surer than the weaker of who is focused and what is wrong with it.
+                    confidence: weaker_confidence(
+                        input.observation.focus_confidence,
+                        input.observation.situation.confidence,
+                    ),
                     deny_reasons: Vec::new(),
                     rank_hint: u32::from(rank_hint),
                 })
             })
             .collect()
+    }
+}
+
+/// The lower of two confidences; one that is not finite makes the result zero rather than being ignored.
+fn weaker_confidence(focus: f32, situation: f32) -> f32 {
+    if focus.is_finite() && situation.is_finite() {
+        focus.min(situation)
+    } else {
+        0.0
     }
 }
 

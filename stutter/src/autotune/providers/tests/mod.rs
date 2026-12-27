@@ -207,6 +207,22 @@ fn scheduler_pressure_affinity_candidates_use_the_games_runnable_latency() {
             ObjectiveKind::GameRunnableLatency
         );
     }
+
+    // A certain focus does not lift an unsure situation over a provider threshold.
+    observation.situation.confidence = 0.3;
+    let unsure = crate::autotune::providers::cpu_affinity::CpuAffinityProvider.propose(
+        &CandidateProviderInput {
+            observation: &observation,
+            daemon_policy: &policy,
+            capabilities: &capabilities,
+            system_health: &health,
+            system_context: &context,
+            controller_state: &state,
+            profiles: &profiles,
+        },
+    );
+    assert!(!unsure.is_empty());
+    assert!(unsure.iter().all(|proposal| proposal.confidence <= 0.3));
 }
 
 #[test]
