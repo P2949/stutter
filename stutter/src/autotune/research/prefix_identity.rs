@@ -45,6 +45,33 @@ fn read_stamp(compat: &File) -> Option<String> {
     (!text.is_empty()).then(|| text.chars().take(256).collect())
 }
 
+/// Whether `compat_dir` and its `pfx` are reached through real directories only, as far as they exist. A link, a
+/// non-directory or an unreadable component would let Proton write somewhere the study does not own. A missing or
+/// half-initialized prefix is confined.
+pub fn confined(compat_dir: &Path) -> bool {
+    if !compat_dir.is_absolute() {
+        return false;
+    }
+    let Ok(mut directory) = File::open("/") else {
+        return false;
+    };
+    for component in compat_dir.components().chain(Path::new("pfx").components()) {
+        let name = match component {
+            std::path::Component::RootDir => continue,
+            std::path::Component::Normal(name) => name.to_str(),
+            _ => None,
+        };
+        let Some(name) = name else {
+            return false;
+        };
+        match crate::syscall::openat_dir_nofollow(directory.as_fd(), name) {
+            Ok(next) => directory = File::from(next),
+            Err(error) => return error.kind() == std::io::ErrorKind::NotFound,
+        }
+    }
+    true
+}
+
 /// Observe one arm's compat directory without creating or changing anything.
 pub fn observe(compat_dir: &Path) -> PrefixObservation {
     let indeterminate = || PrefixObservation {

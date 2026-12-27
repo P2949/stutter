@@ -213,6 +213,10 @@ fn absolute_normal(path: &Path) -> bool {
 /// Some Proton builds import `user_settings.py` from the arm's compat directory and run it. A study prefix never holds one,
 /// so any entry of that name (a link included) refuses the arm without being opened or executed.
 pub(super) fn ensure_no_prefix_settings_script(study_compat_data: &Path) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        super::prefix_identity::confined(study_compat_data),
+        "the study prefix is reached through a link or an unreadable directory"
+    );
     match std::fs::symlink_metadata(study_compat_data.join("user_settings.py")) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error.into()),

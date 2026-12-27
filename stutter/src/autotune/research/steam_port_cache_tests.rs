@@ -84,6 +84,20 @@ fn a_settings_script_in_the_study_prefix_refuses_the_arm_without_being_read() {
     let prefix = tempfile::tempdir().unwrap();
     ensure_no_prefix_settings_script(prefix.path()).unwrap();
     ensure_no_prefix_settings_script(&prefix.path().join("missing")).unwrap();
+    // The prefix, a parent of it or its `pfx` being a link is refused, even a broken one.
+    let elsewhere = prefix.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    let linked = prefix.path().join("linked");
+    std::os::unix::fs::symlink(&elsewhere, &linked).unwrap();
+    assert!(ensure_no_prefix_settings_script(&linked).is_err());
+    assert!(ensure_no_prefix_settings_script(&linked.join("arm")).is_err());
+    let half = prefix.path().join("half");
+    std::fs::create_dir(&half).unwrap();
+    std::os::unix::fs::symlink("/nonexistent", half.join("pfx")).unwrap();
+    assert!(ensure_no_prefix_settings_script(&half).is_err());
+    std::fs::remove_file(half.join("pfx")).unwrap();
+    std::fs::create_dir(half.join("pfx")).unwrap();
+    ensure_no_prefix_settings_script(&half).unwrap();
     std::os::unix::fs::symlink("/nonexistent", prefix.path().join("user_settings.py")).unwrap();
     assert!(ensure_no_prefix_settings_script(prefix.path()).is_err());
     std::fs::remove_file(prefix.path().join("user_settings.py")).unwrap();
