@@ -460,6 +460,16 @@ mod registration {
 
         // A listener is in use, a stale socket is replaced, other files and symlinks are refused.
         assert!(matches!(bind(&dir, "reg.sock", uid), Err(BindError::InUse)));
+        // A listener whose backlog is full is still live: its socket is not replaced.
+        let (_full_dir, full, _listener, _queued) =
+            crate::daemon::privilege::full_listener("f.sock");
+        let private = fs::Permissions::from_mode(0o700);
+        fs::set_permissions(full.parent().unwrap(), private).unwrap();
+        assert!(matches!(
+            bind(full.parent().unwrap(), "f.sock", uid),
+            Err(BindError::InUse)
+        ));
+        assert!(full.exists());
         drop(listener);
         assert!(bind(&dir, "reg.sock", uid).is_ok());
         fs::write(dir.join("plain"), "x").unwrap();

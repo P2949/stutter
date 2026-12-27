@@ -129,7 +129,9 @@ impl SeatSocketSink {
         if meta.uid() != expected_uid || meta.mode() & 0o022 != 0 {
             return Err("SinkSocketNotPrivate");
         }
-        let stream = UnixStream::connect(path).map_err(|_| "SinkSocketRefused")?;
+        let deadline = std::time::Instant::now() + WRITE_TIMEOUT;
+        let stream = crate::daemon::privilege::connect_before(path, deadline)
+            .map_err(|_| "SinkSocketRefused")?;
         // The kernel's record of who is at the other end must be the expected user, whatever the path says.
         let (_, peer_uid, _) =
             crate::syscall::unix_peer_credentials(&stream).map_err(|_| "SinkPeerUnknown")?;

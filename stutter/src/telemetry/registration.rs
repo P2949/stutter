@@ -179,6 +179,18 @@ pub enum BindError {
     Io(io::Error),
 }
 
+/// Whether something listens at `path`. A connect that times out found a listener with a full backlog: it is live, and
+/// its socket is not stale.
+fn has_listener(path: &Path) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    match crate::daemon::privilege::connect_before(path, deadline) {
+        Ok(_) => true,
+        Err(error) => error
+            .downcast_ref::<io::Error>()
+            .is_some_and(|error| error.kind() == io::ErrorKind::TimedOut),
+    }
+}
+
 /// Binds the registration socket `name` inside the confined runtime directory `dir`. A stale
 /// socket (nothing accepts on it) is replaced; any other kind of file, or a live listener, is
 /// refused. The socket is made owner-only.
@@ -190,7 +202,7 @@ pub fn bind(dir: &Path, name: &str, owner_uid: u32) -> Result<UnixListener, Bind
     let path = dir.join(name);
     match std::fs::symlink_metadata(&path) {
         Ok(meta) if meta.file_type().is_socket() => {
-            if UnixStream::connect(&path).is_ok() {
+            if has_listener(&path) {
                 return Err(BindError::InUse);
             }
             std::fs::remove_file(&path).map_err(BindError::Io)?;

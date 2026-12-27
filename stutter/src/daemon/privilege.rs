@@ -49,6 +49,9 @@ mod service_targets;
 mod service_tokens;
 mod socket;
 mod syscall;
+pub(crate) use syscall::connect as connect_before;
+#[cfg(test)]
+pub(crate) use syscall::tests::full_listener;
 mod validation_fence;
 mod worker;
 mod worker_lifecycle;

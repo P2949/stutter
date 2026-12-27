@@ -201,13 +201,17 @@ pub(super) fn kill(identity: Identity) {
     }
 }
 
+/// How long one readiness look waits for a socket whose backlog is full.
+const SOCKET_PROBE: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// Whether what is at `path` was made ready by the process group `group`.
 pub(super) fn ready(path: &Path, group: u32) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return false;
     };
     if meta.file_type().is_socket() {
-        return std::os::unix::net::UnixStream::connect(path)
+        let deadline = std::time::Instant::now() + SOCKET_PROBE;
+        return crate::daemon::privilege::connect_before(path, deadline)
             .ok()
             .and_then(|stream| crate::syscall::unix_peer_credentials(&stream).ok())
             .is_some_and(|(pid, ..)| {

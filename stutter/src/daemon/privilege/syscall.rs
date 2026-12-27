@@ -11,7 +11,8 @@ use std::{
 
 const BACKLOG_RETRY: Duration = Duration::from_millis(2);
 
-pub(super) fn connect(path: &Path, deadline: Instant) -> anyhow::Result<UnixStream> {
+/// Connects to a Unix stream socket, giving up at `deadline` even when the listener's backlog is full.
+pub(crate) fn connect(path: &Path, deadline: Instant) -> anyhow::Result<UnixStream> {
     let path_bytes = path.as_os_str().as_bytes();
     // SAFETY: zero is a valid initial sockaddr_un representation.
     let path_capacity = unsafe { std::mem::zeroed::<libc::sockaddr_un>() }
@@ -112,13 +113,13 @@ pub(super) fn has_trailing_byte(stream: &UnixStream) -> io::Result<bool> {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use std::{os::unix::net::UnixListener, path::PathBuf};
 
     use super::*;
 
     /// A listener that accepts nothing and whose backlog one connection already fills.
-    pub(in crate::daemon::privilege) fn full_listener(
+    pub(crate) fn full_listener(
         name: &str,
     ) -> (tempfile::TempDir, PathBuf, UnixListener, UnixStream) {
         let dir = tempfile::tempdir().unwrap();
