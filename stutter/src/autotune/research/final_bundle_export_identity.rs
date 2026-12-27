@@ -45,7 +45,13 @@ pub(super) fn account_name(passwd: &str, uid: u32) -> Option<&str> {
 pub(super) fn steam_account_dirs(text: &str) -> Vec<(usize, usize)> {
     let lower = text.to_ascii_lowercase();
     let mut found = Vec::new();
-    for (prefix, separators) in [("userdata/", ""), ("accountid", "=: \t\"'")] {
+    let keyed = "=: \t\"'";
+    for (prefix, separators) in [
+        ("userdata/", ""),
+        ("accountid", keyed),
+        ("account_id", keyed),
+        ("steamid=", keyed),
+    ] {
         for (at, _) in lower.match_indices(prefix) {
             let mut start = at + prefix.len();
             start += text[start..]

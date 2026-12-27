@@ -153,6 +153,35 @@ fn releasing_kept_actions_restores_each_and_retires_its_ledger_entry() {
 }
 
 #[test]
+fn a_release_whose_ledger_entry_cannot_be_retired_is_reported_as_failed() {
+    let journal_path = temp_journal_path("kept-retire-fails");
+    let mut profile = ActiveProfileState::default();
+    let kept = kept_state("fake-kept-retire");
+    profile
+        .record_kept_candidate(
+            kept,
+            crate::autotune::comparison::ExperimentResult::Improved {
+                improvement_percent: 50.0,
+            },
+        )
+        .unwrap();
+    // A directory where the ledger file belongs: it can be neither read nor rewritten.
+    std::fs::create_dir_all(kept_ledger_path(&journal_path)).unwrap();
+    let mut executor = FakeLiveExecutor::default();
+
+    let release = LiveExperimentManager::release_kept_actions_with_executor(
+        &input(journal_path.clone()),
+        &mut profile,
+        &observation(500, 400),
+        "test",
+        &mut executor,
+    );
+
+    assert_eq!(executor.rollback_calls, 1);
+    assert_eq!((release.restored, release.failed), (0, 1));
+}
+
+#[test]
 fn a_kept_action_that_cannot_be_restored_stays_kept_and_in_the_ledger() {
     let journal_path = temp_journal_path("kept-release-fails");
     let mut profile = ActiveProfileState::default();

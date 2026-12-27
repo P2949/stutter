@@ -40,12 +40,24 @@ pub(in crate::autotune::research) fn steam() -> Steam {
     .unwrap();
     std::fs::write(saves.join("ManualSave-1/sav.dat"), b"the player's save").unwrap();
     std::fs::write(cloud.join("cloud.sav"), b"cloud copy").unwrap();
+    std::fs::write(cloud.with_file_name("remotecache.vdf"), b"cloud record").unwrap();
     Steam {
         _root: root,
         steamapps,
         saves,
         cloud,
     }
+}
+
+#[test]
+fn the_clients_cloud_record_changing_or_disappearing_is_a_change() {
+    let steam = steam();
+    let record = steam.cloud.with_file_name("remotecache.vdf");
+    let rewritten = changed(&steam, |_| std::fs::write(&record, b"two").unwrap());
+    assert_eq!(rewritten, Err("ProtectedStateChanged"));
+    let removed = changed(&steam, |_| std::fs::remove_file(&record).unwrap());
+    assert_eq!(removed, Err("ProtectedStateChanged"));
+    assert_eq!(changed(&steam, |_| {}), Ok(()));
 }
 
 fn changed(steam: &Steam, edit: impl FnOnce(&Steam)) -> Result<(), &'static str> {
@@ -60,7 +72,10 @@ fn an_untouched_tree_has_the_same_fingerprint_and_covers_the_saves_and_each_clou
     let first = capture(&steam.steamapps).unwrap();
     assert_eq!(compare(&first, &capture(&steam.steamapps).unwrap()), Ok(()));
     let labels: Vec<_> = first.roots.iter().map(|r| r.label.as_str()).collect();
-    assert_eq!(labels, ["saves", "settings", "cloud-0", "prefix"]);
+    assert_eq!(
+        labels,
+        ["saves", "settings", "cloud-0", "cloud-cache-0", "prefix"]
+    );
     assert!(
         first
             .roots
@@ -85,7 +100,15 @@ fn cloud_accounts_are_numbered_and_nothing_derived_from_the_account_number_is_re
     let labels: Vec<_> = two.roots.iter().map(|r| r.label.as_str()).collect();
     assert_eq!(
         labels,
-        ["saves", "settings", "cloud-0", "cloud-1", "prefix"]
+        [
+            "saves",
+            "settings",
+            "cloud-0",
+            "cloud-cache-0",
+            "cloud-1",
+            "cloud-cache-1",
+            "prefix"
+        ]
     );
     let text = serde_json::to_string(&two).unwrap();
     for id in ["42", "7"] {

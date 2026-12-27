@@ -353,6 +353,11 @@ fn a_latency_verdict_is_recomputed_from_the_pairs_not_taken_from_its_label() {
     let mut inverted = latency_result(3, "keep", 50.0);
     inverted["measured"][0]["off"]["p95_ns"] = 9_000_000.into();
     assert!(!projection::action_latency(&inverted));
+
+    // So is one whose percentile exceeds its maximum.
+    let mut beyond = latency_result(3, "keep", 50.0);
+    beyond["measured"][0]["off"]["max_ns"] = 1_500_000.into();
+    assert!(!projection::action_latency(&beyond));
 }
 
 #[test]

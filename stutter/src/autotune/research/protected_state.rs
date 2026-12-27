@@ -142,8 +142,42 @@ fn roots(primary_steamapps: &Path) -> Result<Vec<(String, PathBuf)>, &'static st
             format!("cloud-{index}"),
             userdata.join(&id).join(APP_ID.to_string()).join("remote"),
         ));
+        // The client's own record of what the cloud holds for the game.
+        roots.push((
+            format!("{CLOUD_CACHE}{index}"),
+            userdata
+                .join(&id)
+                .join(APP_ID.to_string())
+                .join("remotecache.vdf"),
+        ));
     }
     Ok(roots)
+}
+
+const CLOUD_CACHE: &str = "cloud-cache-";
+
+fn file_print(
+    label: String,
+    path: &Path,
+    size: u64,
+    budget: &mut u64,
+) -> Result<RootPrint, &'static str> {
+    if size > MAX_FILE_BYTES || size > *budget {
+        return Err("ProtectedStateTooLarge");
+    }
+    *budget -= size;
+    let content =
+        crate::bounded_file::read_bounded(path, size).map_err(|_| "ProtectedStateUnreadable")?;
+    if content.len() as u64 != size {
+        return Err("ProtectedStateUnreadable");
+    }
+    Ok(RootPrint {
+        label,
+        present: true,
+        entries: 1,
+        bytes: size,
+        sha256: stutter_core::hash::sha256_hex(&content),
+    })
 }
 
 /// Walk a root, adding one line per entry to the digest. Links are recorded by their target text and
@@ -239,7 +273,10 @@ pub fn capture(steamapps: &Path) -> Result<Snapshot, &'static str> {
                     sha256: stutter_core::hash::sha256_hex(text.as_bytes()),
                 });
             }
-            // A root that is not a directory (a link or a file) is not what is expected there.
+            Ok(meta) if meta.is_file() && label.starts_with(CLOUD_CACHE) => {
+                prints.push(file_print(label, &root, meta.len(), &mut budget)?);
+            }
+            // Anything else that is not a directory (a link, say) is not what is expected there.
             Ok(_) => return Err("ProtectedStateUnreadable"),
         }
     }

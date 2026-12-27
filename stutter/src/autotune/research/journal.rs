@@ -588,6 +588,8 @@ impl ResearchJournal {
 /// results sealed as an interruption. An entry that cannot be read is an error, never a zero.
 pub(crate) fn interruptions_in(dir: &File) -> anyhow::Result<usize> {
     let path = format!("/proc/self/fd/{}", dir.as_raw_fd());
+    // The journal directory's owner is who may have written its entries.
+    let owner = dir.metadata()?.uid();
     let mut total = 0usize;
     for entry in std::fs::read_dir(path)? {
         let name = entry?
@@ -601,9 +603,13 @@ pub(crate) fn interruptions_in(dir: &File) -> anyhow::Result<usize> {
             && name[..4].bytes().all(|byte| byte.is_ascii_digit())
         {
             let file = crate::syscall::openat_nofollow(dir.as_fd(), &name)?;
+            let meta = file.metadata()?;
             anyhow::ensure!(
-                file.metadata()?.is_file(),
-                "journal entry {name} is not a regular file"
+                meta.is_file()
+                    && meta.nlink() == 1
+                    && meta.uid() == owner
+                    && meta.mode() & 0o077 == 0,
+                "journal entry {name} is not a regular file private to the journal's owner"
             );
             let mut bytes = Vec::new();
             Read::read_to_end(&mut Read::take(file, 1 << 20), &mut bytes)?;

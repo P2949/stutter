@@ -41,7 +41,9 @@ impl LiveExperimentManager {
             ControllerJournalState::Keeping,
             "kept_pending_manual_restore",
         )
-        .inspect_err(|_| Self::retire_kept_durably(input, &experiment.experiment_id))
+        .inspect_err(|_| {
+            Self::retire_kept_durably(input, &experiment.experiment_id);
+        })
     }
 
     fn record_kept_durably(
@@ -85,13 +87,15 @@ impl LiveExperimentManager {
     pub(super) fn retire_kept_durably(
         input: &LiveExperimentManagerInput<'_>,
         experiment_id: &crate::autotune::experiment::ExperimentId,
-    ) {
-        if let Err(error) = retire_kept(
+    ) -> bool {
+        retire_kept(
             &kept_ledger_path(&controller_journal_path(input)),
             experiment_id,
-        ) {
+        )
+        .inspect_err(|error| {
             log::warn!("kept_ledger_retire_failed experiment_id={experiment_id}: {error:#}");
-        }
+        })
+        .is_ok()
     }
 
     /// Roll back every kept action through the same executor an experiment uses. A failure keeps
@@ -135,8 +139,13 @@ impl LiveExperimentManager {
             };
             write_release_audit(input, &experiment, success, message);
             if success {
-                release.restored += 1;
-                Self::retire_kept_durably(input, &kept.experiment_id);
+                // Restored, but a ledger entry that stays would be replayed at the next start: that release is
+                // not settled, and the caller must hear it.
+                if Self::retire_kept_durably(input, &kept.experiment_id) {
+                    release.restored += 1;
+                } else {
+                    release.failed += 1;
+                }
                 close_journal_if_it_names(input, &experiment, observation);
                 profile.kept_actions.remove(group);
             } else {

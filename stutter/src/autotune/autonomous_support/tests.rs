@@ -396,3 +396,33 @@ fn the_registry_is_exactly_these_two_contracts() {
         ]
     );
 }
+
+#[test]
+fn the_support_registry_is_exactly_the_two_reviewed_tuples() {
+    let rows: Vec<String> = AUTONOMOUS_CONTRACTS
+        .iter()
+        .map(|c| {
+            format!(
+                "{:?}/{:?}/{:?}/{:?}/{:?} {}",
+                c.operation,
+                c.workload,
+                c.pressure,
+                c.objective,
+                c.effect_scope,
+                c.prerequisites.join(",")
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            "CpuAffinityProfile/Game/Scheduler/GameRunnableLatency/LocalProcessTree \
+             explicit_or_stable_game_target,baseline_runnable_population_of_at_least_1000_samples,\
+             prepared_rollback_token_durable_before_first_write",
+            "CgroupPlacement/Game/Scheduler/GameRunnableLatency/Cgroup \
+             administrator_configured_game_cgroup_target,explicit_or_stable_game_target,\
+             baseline_runnable_population_of_at_least_1000_samples,\
+             prepared_rollback_token_durable_before_first_write",
+        ]
+    );
+}

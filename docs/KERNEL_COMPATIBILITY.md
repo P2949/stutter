@@ -24,6 +24,9 @@ The runnable-latency path requires compatible formats for:
 * `sched/sched_wakeup`
 * `sched/sched_switch`
 
+The runnable-latency metric runs from a wakeup to the switch-in of the woken task, and nothing else. A task preempted
+while it is still runnable produces no sample, so the metric is not total run-queue wait.
+
 Optional probes use additional tracepoints and may be disabled or degraded when
 their formats are unavailable:
 

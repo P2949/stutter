@@ -381,6 +381,23 @@ fn a_journal_slot_that_is_not_a_regular_file_is_an_error_not_a_zero() {
 }
 
 #[test]
+fn a_sealed_result_others_can_read_or_link_is_not_counted() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = private_dir();
+    let entry = dir.path().join("0001.json");
+    fs::write(&entry, b"{}").unwrap();
+    let handle = fs::File::open(dir.path()).unwrap();
+    let refusal = |handle: &fs::File| format!("{:#}", interruptions_in(handle).unwrap_err());
+
+    fs::set_permissions(&entry, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(refusal(&handle).contains("private to the journal's owner"));
+
+    fs::set_permissions(&entry, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::hard_link(&entry, dir.path().join("elsewhere")).unwrap();
+    assert!(refusal(&handle).contains("private to the journal's owner"));
+}
+
+#[test]
 fn a_start_marker_cut_short_before_it_was_named_is_no_attempt() {
     use std::os::unix::fs::PermissionsExt;
     let dir = private_dir();

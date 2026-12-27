@@ -50,6 +50,5 @@ evidence-bundle/
 
 ## Export automation:
 
-The script `scripts/artifacts/export_evidence_bundle.sh` creates a sanitized
-export of `evidence-bundle/` in `/tmp` and runs a basic privacy scan. Reviewers
-can use this to prepare release artifacts.
+`cargo run -p xtask -- evidence-export --raw <dir> --out <dir>` writes a sanitized bundle and `evidence-verify <dir>`
+checks it; both refuse on a privacy finding.

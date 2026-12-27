@@ -342,6 +342,12 @@ fn account_numbers_and_bearer_values_are_replaced_and_counts_are_kept() {
     assert_eq!(value["tokens"], 0);
     assert!(!value.to_string().contains("12345678"));
     assert!(findings("accountid=12345678", &local()).contains("Steam account number"));
+    for argument in ["-steamid=123456789", "account_id=123456789"] {
+        assert!(
+            findings(argument, &local()).contains("Steam account number"),
+            "{argument}"
+        );
+    }
     assert!(!findings(&value.to_string(), &local()).contains("Steam account number"));
 }
 

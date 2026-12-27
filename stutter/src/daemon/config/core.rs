@@ -94,7 +94,7 @@ impl DaemonConfig {
         config
     }
 
-    pub fn apply_preset(&mut self, preset: DaemonPreset) {
+    fn apply_preset(&mut self, preset: DaemonPreset) {
         self.preset = preset;
         self.safety = DaemonSafetyConfig::default();
         self.health = DaemonHealthConfig::default();

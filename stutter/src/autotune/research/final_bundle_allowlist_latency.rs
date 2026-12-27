@@ -126,4 +126,7 @@ fn tail(value: &Value) -> bool {
             (Some(p95), Some(p99)) => p95 <= p99,
             _ => true,
         }
+        && ["p95_ns", "p99_ns"]
+            .iter()
+            .all(|key| value[*key].as_u64() <= value["max_ns"].as_u64())
 }

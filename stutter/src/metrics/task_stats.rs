@@ -218,7 +218,7 @@ impl TaskStats {
         if self.session_latency.samples_truncated > 0 && !self.histogram_truncation_warned {
             self.histogram_truncation_warned = true;
             log::warn!(
-                "latency_samples_truncated task={} comm={} stored_samples={} percentile_scope=histogram",
+                "latency_samples_truncated task={} comm={} stored_samples={} percentile_scope=histogram: report percentiles are now histogram bucket bounds; objective percentiles are unaffected",
                 self.task,
                 self.comm,
                 MAX_EXACT_SAMPLES

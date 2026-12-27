@@ -120,9 +120,14 @@ pub fn compare_lower_is_better_metric(
         )
     });
 
-    let statistically_significant = bootstrap_ci95
+    let interval_excludes_zero = bootstrap_ci95
         .as_ref()
         .is_some_and(|ci| ci.lower > 0.0 || ci.upper < 0.0);
+    // A percentile bootstrap of medians is over-confident on a handful of runs, so where every split of the runs can
+    // be counted the difference must also be rare among them.
+    let statistically_significant = interval_excludes_zero
+        && exact_permutation_p(&baseline_values, &tuned_values)
+            .is_none_or(|p| p <= 1.0 - DEFAULT_CONFIDENCE_LEVEL);
     let power_estimate = Some(estimate_runs_per_side_for_effect(
         &baseline_values,
         &tuned_values,
@@ -160,8 +165,12 @@ pub fn compare_lower_is_better_metric(
 
     if enough_samples && !statistically_significant {
         uncertainty_warnings.push(
-            "bootstrap 95% CI crosses zero; A/B improvement is not statistically significant"
-                .to_owned(),
+            if interval_excludes_zero {
+                "the difference is not rare among re-splits of the runs; A/B improvement is not statistically significant"
+            } else {
+                "bootstrap 95% CI crosses zero; A/B improvement is not statistically significant"
+            }
+            .to_owned(),
         );
     }
 
@@ -364,6 +373,49 @@ pub fn pooled_sample_stddev(left: &[f64], right: &[f64]) -> f64 {
     }
 }
 
+/// Above this many splits the runs are many enough for the bootstrap alone.
+const MAX_ENUMERATED_SPLITS: u128 = 200_000;
+
+/// The exact two-sided randomization test on the difference of means: the share of all ways to split the pooled runs
+/// into groups of these sizes that differ at least as much as the observed split. `None` when there are too many.
+fn exact_permutation_p(baseline: &[f64], tuned: &[f64]) -> Option<f64> {
+    let pooled: Vec<f64> = baseline.iter().chain(tuned).copied().collect();
+    let (size, chosen) = (pooled.len(), baseline.len());
+    if chosen == 0 || chosen == size {
+        return None;
+    }
+    let mut splits = 1_u128;
+    for i in 0..chosen {
+        splits = splits.checked_mul((size - i) as u128)? / (i as u128 + 1);
+        if splits > MAX_ENUMERATED_SPLITS {
+            return None;
+        }
+    }
+    let total: f64 = pooled.iter().sum();
+    let difference =
+        |sum: f64| (sum / chosen as f64 - (total - sum) / (size - chosen) as f64).abs();
+    let observed = difference(baseline.iter().sum());
+    // Sums taken in another order may differ in the last bits.
+    let floor = observed - observed.abs() * 1e-9 - f64::EPSILON;
+    let mut picked: Vec<usize> = (0..chosen).collect();
+    let (mut extreme, mut counted) = (0_u32, 0_u32);
+    loop {
+        counted += 1;
+        if difference(picked.iter().map(|&i| pooled[i]).sum()) >= floor {
+            extreme += 1;
+        }
+        // The next combination in lexicographic order.
+        let Some(at) = (0..chosen).rev().find(|&i| picked[i] != size - chosen + i) else {
+            break;
+        };
+        picked[at] += 1;
+        for i in at + 1..chosen {
+            picked[i] = picked[i - 1] + 1;
+        }
+    }
+    Some(f64::from(extreme) / f64::from(counted))
+}
+
 fn bootstrap_median_delta_ci(
     baseline_values: &[f64],
     tuned_values: &[f64],
@@ -464,6 +516,29 @@ mod tests {
         assert!(comparison.effect_size.is_some());
         assert!(comparison.statistically_significant);
         assert!(comparison.bootstrap_ci95.unwrap().lower > 0.0);
+    }
+
+    #[test]
+    fn the_exact_test_counts_every_split_of_the_runs() {
+        // Four against four, fully separated: only the observed split and its mirror differ this much.
+        let p = exact_permutation_p(&[11.0, 12.0, 13.0, 14.0], &[1.0, 2.0, 3.0, 4.0]).unwrap();
+        assert!((p - 2.0 / 70.0).abs() < 1e-12, "{p}");
+        // Interleaved runs: most splits differ as much.
+        let p = exact_permutation_p(&[1.0, 3.0, 5.0, 7.0], &[2.0, 4.0, 6.0, 8.0]).unwrap();
+        assert!(p > 0.5, "{p}");
+        assert_eq!(exact_permutation_p(&[1.0; 40], &[2.0; 40]), None);
+    }
+
+    #[test]
+    fn a_difference_one_outlier_makes_is_not_significant() {
+        // Three of the four tuned runs equal the baseline: many re-splits differ as much.
+        let comparison = compare_lower_is_better_metric(
+            "score",
+            "points",
+            &[10.0, 10.0, 10.0, 10.0],
+            &[10.0, 10.0, 10.0, 1.0],
+        );
+        assert!(!comparison.statistically_significant);
     }
 
     #[test]

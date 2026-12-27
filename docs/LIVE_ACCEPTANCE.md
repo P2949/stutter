@@ -239,8 +239,7 @@ provenance, relative references, absence of raw or private artifacts (binary fil
 symlinks, key/credential names) and runs the privacy scan again, including digests of
 the exporting machine's account and host names. Raw evidence that lacks capture
 identity or artifact schema is refused: rerun the suite from the exact committed source
-rather than reconstructing metadata. `scripts/artifacts/export_evidence_bundle.sh` is the
-legacy, fail-open exporter and is not canonical.
+rather than reconstructing metadata. It is the only evidence exporter.
 
 ## Evidence maturity coverage
 
