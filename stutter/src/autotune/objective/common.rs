@@ -276,6 +276,28 @@ pub(super) fn score_frame_p99_regressed(
 /// The smallest relative drop of a primary count, rate or duration that is read as more than noise.
 pub(super) const MINIMUM_PRIMARY_CHANGE_PERCENT: f64 = 12.5;
 
+/// The fewest baseline events a counted primary signal is judged on: one or two fewer of one or two is chance.
+pub(super) const MINIMUM_PRIMARY_COUNT: u64 = 3;
+
+/// [`improved_with_generic_guard`] for a count, which a relative change alone would call a whole improvement when a
+/// single event did not recur.
+pub(super) fn improved_count_with_generic_guard(
+    generic_score_result: ExperimentResult,
+    baseline: u64,
+    candidate: u64,
+) -> ExperimentResult {
+    let judged =
+        improved_with_generic_guard(generic_score_result, baseline as f64, candidate as f64);
+    if baseline < MINIMUM_PRIMARY_COUNT && matches!(judged, ExperimentResult::Improved { .. }) {
+        return ExperimentResult::Inconclusive {
+            reason: format!(
+                "primary count {baseline} is below the {MINIMUM_PRIMARY_COUNT} events needed to judge a change"
+            ),
+        };
+    }
+    judged
+}
+
 /// A primary improvement is its own relative change, `baseline` to `candidate` with lower better; the generic score
 /// can only veto it. A smaller change stays inconclusive.
 pub(super) fn improved_with_generic_guard(

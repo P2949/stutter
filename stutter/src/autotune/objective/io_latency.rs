@@ -1,6 +1,6 @@
 use super::{
     ObjectiveComparisonInput,
-    common::{improved_with_generic_guard, objective_regressed},
+    common::{improved_count_with_generic_guard, improved_with_generic_guard, objective_regressed},
 };
 use crate::autotune::comparison::ExperimentResult;
 
@@ -27,15 +27,17 @@ pub(super) fn compare(
         || (candidate_count == baseline_count && candidate_worst < baseline_worst)
     {
         // The count is the primary; the worst case decides only when the counts are equal.
-        let (baseline, candidate) = if candidate_count < baseline_count {
-            (baseline_count, candidate_count)
-        } else {
-            (baseline_worst, candidate_worst)
-        };
+        if candidate_count < baseline_count {
+            return improved_count_with_generic_guard(
+                generic_score_result,
+                baseline_count,
+                candidate_count,
+            );
+        }
         return improved_with_generic_guard(
             generic_score_result,
-            baseline as f64,
-            candidate as f64,
+            baseline_worst as f64,
+            candidate_worst as f64,
         );
     }
 

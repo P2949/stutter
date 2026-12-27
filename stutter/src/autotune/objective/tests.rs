@@ -668,3 +668,21 @@ fn frame_pacing_needs_a_sufficient_population_and_a_change_that_clears_the_thres
         ExperimentResult::Regressed { .. }
     ));
 }
+
+#[test]
+fn one_counted_event_that_did_not_recur_is_not_an_improvement() {
+    use super::common::improved_count_with_generic_guard;
+    let generic = || ExperimentResult::Inconclusive {
+        reason: "score unchanged".to_owned(),
+    };
+    for (baseline, candidate) in [(1, 0), (2, 1)] {
+        assert!(matches!(
+            improved_count_with_generic_guard(generic(), baseline, candidate),
+            ExperimentResult::Inconclusive { .. }
+        ));
+    }
+    assert!(matches!(
+        improved_count_with_generic_guard(generic(), 3, 1),
+        ExperimentResult::Improved { .. }
+    ));
+}

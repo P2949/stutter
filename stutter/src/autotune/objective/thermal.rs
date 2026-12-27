@@ -1,6 +1,6 @@
 use super::{
     ObjectiveComparisonInput,
-    common::{improved_with_generic_guard, objective_regressed},
+    common::{improved_count_with_generic_guard, improved_with_generic_guard, objective_regressed},
 };
 use crate::autotune::comparison::ExperimentResult;
 
@@ -19,12 +19,14 @@ pub(super) fn compare(
 
     if baseline_degraded && !candidate_degraded || candidate_throttles < baseline_throttles {
         // Leaving the degraded state is a whole improvement; otherwise the throttle count says how much.
-        let (baseline, candidate) = if baseline_degraded && !candidate_degraded {
-            (1.0, 0.0)
-        } else {
-            (baseline_throttles as f64, candidate_throttles as f64)
-        };
-        return improved_with_generic_guard(generic_score_result, baseline, candidate);
+        if baseline_degraded && !candidate_degraded {
+            return improved_with_generic_guard(generic_score_result, 1.0, 0.0);
+        }
+        return improved_count_with_generic_guard(
+            generic_score_result,
+            baseline_throttles,
+            candidate_throttles,
+        );
     }
 
     ExperimentResult::Inconclusive {
