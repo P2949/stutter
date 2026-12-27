@@ -352,6 +352,11 @@ fn prepare(root: &Path, explicit: Option<PathBuf>) -> anyhow::Result<Prepared> {
     if let Err(reason) = crate::owned_study::host::require_idle_host() {
         blocked(EXIT_BLOCKED_RESOURCE, &format!("{reason:#}"));
     }
+    if let Err(reason) =
+        crate::pressure_gate::gpu::require_gpu_load_allowed("the diagnosis study's captures")
+    {
+        blocked(EXIT_BLOCKED_RESOURCE, &format!("{reason:#}"));
+    }
     let (study, mut header, config) = open(root, explicit)?;
     let bytes = fs::read(study.0.join("config.toml"))?;
     ensure!(

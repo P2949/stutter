@@ -94,7 +94,7 @@ pub mod autotune {
             AttemptOutcome, AttemptRecord, AttemptSlot, AuthenticatedRequest, CampaignFacts,
             CampaignLease, CyberpunkInstallation, ProtonSource, ResearchAction, ResearchFactor,
             ResearchGame, ResearchIntentV1, ResearchJournal, ResearchPhase, ResearchRequest,
-            ResearchTool, SteamUpdateStatus, cpu_pressure_refusal_on_host,
+            ResearchTool, SteamUpdateStatus, cpu_pressure_refusal_on_host, gpu_state_blocked,
             inspect_cyberpunk_installation, receive_request,
         };
     }

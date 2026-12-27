@@ -271,9 +271,11 @@ impl CaptureHost for SystemCaptureHost {
             Target::VkmarkLight | Target::VkmarkLightUnpaced | Target::VkmarkGpuHeavy
         );
         if matches!(spec.target, Target::VkcubeLight | Target::VkcubeUnpaced) {
+            require_gpu("the vkcube workload")?;
             vkcube::preflight(&tools)?;
         }
         if vkmark_target || spec.interventions.contains(&InterventionKind::GpuStressor) {
+            require_gpu("the vkmark workload")?;
             vkmark::preflight(
                 &tools,
                 &[
@@ -681,4 +683,8 @@ fn summarize_recording(raw: &Path) -> Result<RecordSummary, String> {
 /// Parameters of the frozen scenario set that every host in one campaign shares.
 pub fn vkmark_of(set: &ScenarioSet) -> super::scenarios::model::VkmarkParams {
     set.vkmark.clone()
+}
+
+fn require_gpu(load: &str) -> Result<(), String> {
+    crate::pressure_gate::gpu::require_gpu_load_allowed(load).map_err(|error| format!("{error:#}"))
 }

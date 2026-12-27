@@ -6,6 +6,9 @@ use std::path::Path;
 
 use anyhow::bail;
 
+#[path = "gpu_gate.rs"]
+pub mod gpu;
+
 /// Fixed system locations, never `PATH`.
 const JOURNALCTL: [&str; 2] = [
     "/run/current-system/sw/bin/journalctl",
