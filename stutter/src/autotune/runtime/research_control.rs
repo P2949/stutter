@@ -435,33 +435,14 @@ impl ResearchCoordinator {
             Ok(value) => value,
             Err(_) => return response("denied", "InvalidIntent"),
         };
-        if let Some((state, code)) = self.reboot_refusal(&digest) {
-            return response(state, code);
-        }
         let opened = match crate::syscall::open_dir_no_symlinks(dir) {
             Ok(value) => value,
             Err(_) => return response("blocked", "BlockedResearchStorage"),
         };
-        let lease = match CampaignLease::create(
-            opened,
-            intent.clone(),
-            facts.clone(),
-            now,
-            peer_pid,
-            peer_start_ticks,
-        ) {
+        let peer = (peer_pid, peer_start_ticks);
+        let lease = match self.admit_lease(opened, (intent, facts), now, peer, &digest) {
             Ok(value) => value,
-            Err(error) => {
-                let detail = format!("{error:#}");
-                let code = if detail.contains("not empty") {
-                    "UnsafeToResume"
-                } else if detail.contains("locked") {
-                    "CampaignAlreadyOwned"
-                } else {
-                    "AdmissionRejected"
-                };
-                return response("blocked", code);
-            }
+            Err((state, code)) => return response(state, code),
         };
         self.submitted = true;
         self.active = Some(ActiveCampaign {

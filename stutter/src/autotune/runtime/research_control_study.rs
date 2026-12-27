@@ -2,7 +2,7 @@
 use std::{fs::File, os::unix::fs::MetadataExt, path::PathBuf};
 
 use super::ResearchCoordinator;
-use crate::autotune::research::CampaignFacts;
+use crate::autotune::research::{CampaignFacts, CampaignLease, ResearchIntentV1};
 
 impl ResearchCoordinator {
     pub(in crate::autotune::runtime) fn set_study_dir(&mut self, path: Option<PathBuf>) {
@@ -57,6 +57,39 @@ impl ResearchCoordinator {
     }
 
     /// The refusal the reboot records below the studies directory call for, if any (PLAN P-05).
+    /// Creates the lease, judging the reboot records while its lock is held.
+    pub(super) fn admit_lease(
+        &self,
+        dir: std::os::fd::OwnedFd,
+        (intent, facts): (&ResearchIntentV1, &CampaignFacts),
+        now: u64,
+        peer: (u32, u64),
+        digest: &str,
+    ) -> Result<CampaignLease, (&'static str, &'static str)> {
+        let mut refused = None;
+        let admit = || {
+            refused = self.reboot_refusal(digest);
+            anyhow::ensure!(refused.is_none(), "the reboot records refuse this intent");
+            Ok(())
+        };
+        let created =
+            CampaignLease::create_guarded(dir, intent.clone(), facts.clone(), now, peer, admit);
+        created.map_err(|error| {
+            if let Some(refusal) = refused {
+                return refusal;
+            }
+            let detail = format!("{error:#}");
+            let code = if detail.contains("not empty") {
+                "UnsafeToResume"
+            } else if detail.contains("locked") {
+                "CampaignAlreadyOwned"
+            } else {
+                "AdmissionRejected"
+            };
+            ("blocked", code)
+        })
+    }
+
     pub(super) fn reboot_refusal(&self, digest: &str) -> Option<(&'static str, &'static str)> {
         use crate::autotune::research::reboot_resume::{Gate, admission};
         let path = self.study_dir.as_deref()?;

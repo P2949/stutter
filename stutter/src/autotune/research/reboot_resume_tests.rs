@@ -196,7 +196,7 @@ fn the_host_is_observed_only_while_the_campaign_lock_is_held() {
         assert!(lock(&dir, uid()).is_err());
         Ok(boot("b"))
     };
-    verify_observing(&dir, &lease, uid(), &observe_b).unwrap();
+    verify_observing(&dir, &lease, uid(), &observe_b, false).unwrap();
     assert_eq!(seen.get(), 2);
     // An unreadable host refuses and records nothing.
     let failing = || Err(anyhow::anyhow!("host unreadable"));
@@ -205,4 +205,29 @@ fn the_host_is_observed_only_while_the_campaign_lock_is_held() {
         lock(&dir, uid()).is_ok(),
         "the lock is released after a refusal"
     );
+}
+
+/// A51-04: a changed build or system is not silently continued and does not block for ever. The owner closes the cohort,
+/// settlement is still proved, and the record and its evidence stay.
+#[test]
+fn a_changed_system_closes_the_cohort_only_when_the_owner_says_so() {
+    let (root, dir) = campaign();
+    checkpoint(&dir, uid(), &boot("a"), "new kernel", 10).unwrap();
+    let mut changed = boot("b");
+    changed.system_generation = "/nix/store/other".into();
+    changed.binary_sha256 = "c".repeat(64);
+    let (_lease_root, lease) = empty_lease();
+    let run = |observed: &Observed, close| {
+        verify_observing(&dir, &lease, uid(), &|| Ok(observed.clone()), close)
+    };
+    let refused = run(&changed, false).expect_err("not continued on its own");
+    assert!(refused.to_string().contains("--close-cohort"), "{refused}");
+    let mut unsettled = changed.clone();
+    unsettled.worker_tokens = 1;
+    assert!(run(&unsettled, true).is_err(), "settlement is still owed");
+    let closed = run(&changed, true).unwrap();
+    assert_eq!(closed.changed, ["binary", "system generation"]);
+    assert!(root.path().join("reboot/resume-0001.json").exists());
+    let arrived = fs::read_to_string(root.path().join("reboot/resume-0001.arrived.json")).unwrap();
+    assert!(arrived.contains("system generation"), "{arrived}");
 }

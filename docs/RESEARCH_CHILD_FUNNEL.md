@@ -1052,9 +1052,10 @@ the threshold is `Unavailable` and no pass is claimed.
 
 ## The reboot handoff (PLAN P-05, Audit 50 A50-05)
 
-`research reboot-record --campaign <study> --lease <research campaign directory>` records a settled, sealed study
-before a reboot you have decided on. `research reboot-verify` with the same two directories checks it afterwards.
-Neither reboots. Both refuse while the lease holds a campaign, and write only into the study's `reboot/` directory.
+`research reboot-record --campaign <study> --config <daemon configuration>` records a settled, sealed study
+before a reboot you have decided on. `research reboot-verify` with the same two arguments checks it afterwards. The
+configuration must be the administrator's own file; it fixes the lease and the studies directory, and the study must
+lie directly below the latter. Neither reboots. Both refuse while the lease holds a campaign, and write only into the study's `reboot/` directory.
 
 - A new authorization is a new campaign with its own budgets. The record states what the old one consumed; none of
   it carries over, and nothing continues the old campaign.
@@ -1062,6 +1063,11 @@ Neither reboots. Both refuse while the lease holds a campaign, and write only in
   record that was not verified after its reboot, or records it cannot read. Run `reboot-verify` after the reboot. A
   record you no longer intend to act on still needs the reboot and the check, or the owner removing that study's
   `reboot/` directory.
+- Admission judges these records while it holds the lease lock, so no handoff can be recorded in between.
+- A record counts only in the study of the campaign it names.
+- A changed build or system generation (a planned kernel or configuration change) does not continue the cohort, and
+  does not block for ever either: `reboot-verify --close-cohort` proves settlement, records what changed in the arrival
+  and keeps every record. The closed intent is still never admitted again.
 - An intent whose study was recorded for a reboot is never admitted again (`IntentSealedBeforeReboot`).
 
 ## Which directory the study root is (Audit 50 A50-06)

@@ -84,6 +84,9 @@ pub struct Arrival {
     pub schema: u32,
     pub checkpoint_sha256: String,
     pub boot_id: String,
+    /// What differs from the record, when the owner closed the cohort on it. Nothing sealed under it continues.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -92,6 +95,8 @@ pub struct Verified {
     pub intent_sha256: String,
     pub sealed_files: usize,
     pub consumed: Consumed,
+    /// The build or system generation that changed, ending the cohort.
+    pub changed: Vec<String>,
     /// Files that appeared since the checkpoint. They are reported, not trusted.
     pub added: Vec<String>,
 }
@@ -247,7 +252,7 @@ pub enum Gate {
 
 /// Looks at every study's records; `digest` is the digest of the intent asking to be admitted.
 pub fn admission(studies: &File, uid: u32, digest: &str) -> Gate {
-    let pending = |name: &str| -> anyhow::Result<Option<bool>> {
+    let pending = |name: &str| -> anyhow::Result<Option<(String, bool)>> {
         if !std::fs::symlink_metadata(path_of(studies).join(name))?.is_dir() {
             return Ok(None);
         }
@@ -261,11 +266,19 @@ pub fn admission(studies: &File, uid: u32, digest: &str) -> Gate {
         let Some((latest, latest_sha256)) = chain.last() else {
             return Ok(None);
         };
-        Ok(Some(!arrival(&records, uid, latest.sequence)?.is_some_and(
-            |arrived| {
-                arrived.checkpoint_sha256 == *latest_sha256 && arrived.boot_id != latest.boot_id
-            },
-        )))
+        // A record counts only in the study of the campaign it names: one copied or moved elsewhere vouches for nothing.
+        anyhow::ensure!(
+            latest.intent_sha256 == intent_digest(&study, uid)?
+                && latest.intent_sha256.get(..16) == Some(name),
+            "a reboot record is not in its campaign's study"
+        );
+        let arrived = arrival(&records, uid, latest.sequence)?.is_some_and(|arrived| {
+            arrived.schema == SCHEMA
+                && arrived.checkpoint_sha256 == *latest_sha256
+                && !arrived.boot_id.is_empty()
+                && arrived.boot_id != latest.boot_id
+        });
+        Ok(Some((latest.intent_sha256.clone(), arrived)))
     };
     let Ok(children) = names(studies) else {
         return Gate::Unverified;
@@ -274,9 +287,9 @@ pub fn admission(studies: &File, uid: u32, digest: &str) -> Gate {
     for name in children {
         match pending(&name) {
             Ok(None) => {}
-            Ok(Some(false)) if Some(name.as_str()) == digest.get(..16) => gate = Gate::Recorded,
-            Ok(Some(false)) => {}
-            Ok(Some(true)) | Err(_) => return Gate::Unverified,
+            Ok(Some((intent, true))) if intent == digest => gate = Gate::Recorded,
+            Ok(Some((_, true))) => {}
+            Ok(Some((_, false))) | Err(_) => return Gate::Unverified,
         }
     }
     gate
@@ -323,13 +336,12 @@ fn chain(records: &File, uid: u32) -> anyhow::Result<Vec<(Checkpoint, String)>> 
     // nobody verified would let the latest check vouch for a transition it never saw (P-05).
     for pair in chain.windows(2) {
         let (before, digest) = (&pair[0].0, &pair[0].1);
-        let expected = Arrival {
-            schema: SCHEMA,
-            checkpoint_sha256: digest.clone(),
-            boot_id: pair[1].0.boot_id.clone(),
-        };
         anyhow::ensure!(
-            arrival(records, uid, before.sequence)?.as_ref() == Some(&expected),
+            arrival(records, uid, before.sequence)?.is_some_and(|arrived| {
+                arrived.schema == SCHEMA
+                    && arrived.checkpoint_sha256 == *digest
+                    && arrived.boot_id == pair[1].0.boot_id
+            }),
             "the transition after reboot record {} was never verified in the boot that followed it",
             before.sequence
         );
@@ -443,7 +455,7 @@ pub fn checkpoint_observing(
 #[cfg(test)]
 pub fn verify(campaign: &File, uid: u32, observed: &Observed) -> anyhow::Result<Verified> {
     let lease = tests::empty_lease();
-    verify_observing(campaign, &lease.1, uid, &|| Ok(observed.clone()))
+    verify_observing(campaign, &lease.1, uid, &|| Ok(observed.clone()), false)
 }
 
 /// The same, reading the host only after the campaign lock is held.
@@ -452,6 +464,7 @@ pub fn verify_observing(
     lease: &File,
     uid: u32,
     observe: &dyn Fn() -> anyhow::Result<Observed>,
+    close_cohort: bool,
 ) -> anyhow::Result<Verified> {
     let _lease = closed_lease(lease, uid)?;
     let campaign = lock(campaign, uid)?;
@@ -469,13 +482,23 @@ pub fn verify_observing(
         record.boot_id != observed.boot_id,
         "the machine has not rebooted since the record"
     );
+    let changed: Vec<String> = [
+        ("binary", record.binary_sha256 != observed.binary_sha256),
+        (
+            "system generation",
+            record.system_generation != observed.system_generation,
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, differs)| *differs)
+    .map(|(what, _)| what.to_owned())
+    .collect();
+    // A changed build or system cannot continue the cohort. Settlement is still proved, and the owner closes the
+    // cohort explicitly rather than by removing the record.
     anyhow::ensure!(
-        record.binary_sha256 == observed.binary_sha256,
-        "this is not the build that wrote the record"
-    );
-    anyhow::ensure!(
-        record.system_generation == observed.system_generation,
-        "the system generation changed across the reboot"
+        changed.is_empty() || close_cohort,
+        "the {} changed across the reboot; verify with --close-cohort to record that nothing sealed here continues",
+        changed.join(" and ")
     );
     anyhow::ensure!(
         record.intent_sha256 == intent_digest(&campaign, uid)?,
@@ -492,6 +515,7 @@ pub fn verify_observing(
         schema: SCHEMA,
         checkpoint_sha256: digest.clone(),
         boot_id: observed.boot_id.clone(),
+        changed: changed.clone(),
     };
     match arrival(&records, uid, record.sequence)? {
         Some(earlier) => anyhow::ensure!(
@@ -511,6 +535,7 @@ pub fn verify_observing(
         intent_sha256: record.intent_sha256.clone(),
         sealed_files: record.files.len(),
         consumed: record.consumed.clone(),
+        changed,
         added: files.into_keys().collect(),
     })
 }

@@ -93,9 +93,9 @@ enum ResearchCommand {
         /// The campaign's study directory, below the configured studies directory.
         #[arg(long)]
         campaign: PathBuf,
-        /// The resident's configured research campaign directory, which holds its lease. It must be closed.
+        /// The daemon's configuration file: it fixes the lease and the studies directory.
         #[arg(long)]
-        lease: PathBuf,
+        config: PathBuf,
         /// What you intend to do afterwards. A note only.
         #[arg(long, default_value = "")]
         continuation: String,
@@ -107,9 +107,12 @@ enum ResearchCommand {
     RebootVerify {
         #[arg(long)]
         campaign: PathBuf,
-        /// The resident's configured research campaign directory, which holds its lease. It must be closed.
+        /// The daemon's configuration file, as for the record.
         #[arg(long)]
-        lease: PathBuf,
+        config: PathBuf,
+        /// Record that a changed build or system ends the cohort: nothing sealed continues.
+        #[arg(long)]
+        close_cohort: bool,
         #[arg(long)]
         worker_socket: Option<PathBuf>,
     },
@@ -253,22 +256,24 @@ impl From<ResearchArgs> for ResearchClientInput {
             },
             ResearchCommand::RebootRecord {
                 campaign,
-                lease,
+                config,
                 continuation,
                 worker_socket,
             } => ResearchClientAction::Reboot(RebootCommand::Record {
                 campaign,
-                lease,
+                config,
                 continuation,
                 worker_socket,
             }),
             ResearchCommand::RebootVerify {
                 campaign,
-                lease,
+                config,
+                close_cohort,
                 worker_socket,
             } => ResearchClientAction::Reboot(RebootCommand::Verify {
                 campaign,
-                lease,
+                config,
+                close_cohort,
                 worker_socket,
             }),
             ResearchCommand::FreezeColdArms { intent, study_root } => {

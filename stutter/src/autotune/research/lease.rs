@@ -272,6 +272,20 @@ impl CampaignLease {
         peer_pid: u32,
         peer_start_ticks: u64,
     ) -> anyhow::Result<Self> {
+        let peer = (peer_pid, peer_start_ticks);
+        Self::create_guarded(dir, intent, facts, now, peer, || Ok(()))
+    }
+
+    /// As `create`, with `admit` judged under the lease lock, which is then held through the intent's durable record:
+    /// what it read cannot change before the campaign exists (Audit 51 A51-04).
+    pub fn create_guarded(
+        dir: OwnedFd,
+        intent: ResearchIntentV1,
+        facts: CampaignFacts,
+        now: u64,
+        (peer_pid, peer_start_ticks): (u32, u64),
+        admit: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<Self> {
         facts.validate(&intent)?;
         anyhow::ensure!(
             now >= intent.issued_unix_seconds && now < intent.deadline_unix_seconds,
@@ -283,6 +297,7 @@ impl CampaignLease {
         );
         let dir = locked_dir(dir, facts.uid)?;
         anyhow::ensure!(entries(&dir)?.is_empty(), "campaign directory is not empty");
+        admit()?;
         let facts = facts.canonical();
         let deadline_unix_seconds = intent.deadline_unix_seconds;
         let event_limit = event_limit(&intent);
