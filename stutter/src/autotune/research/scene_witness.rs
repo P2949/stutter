@@ -16,6 +16,11 @@ const MAX_MARKERS: usize = 64;
 /// The shortest measured stretch, after the scene was confirmed, that stands for a long work unit: what came before the load
 /// is setup and navigation, budgeted apart, and never part of the twenty minutes.
 const MIN_MEASURED_MS: u64 = 20 * 60 * 1_000;
+/// The longest silence a contract may allow. A budget long enough to cover the measurement would let one report stand for it.
+const MAX_SILENCE_SECONDS: u32 = 60;
+/// The longest stretch without route progress a contract may allow: half the shortest measurement, so neither half of it
+/// can pass without any.
+const MAX_PROGRESS_GAP_SECONDS: u32 = (MIN_MEASURED_MS / 2_000) as u32;
 
 /// What the work unit freezes about the scene.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +37,8 @@ pub struct SceneContract {
     /// The longest the provider may stay without reporting anything once the scene has loaded, in seconds; a witness that
     /// falls silent for longer, or is silent at the end of the session, shows nothing about the time it did not see.
     pub max_silence_seconds: u32,
+    /// The longest the measurement may go without passing a route marker, in seconds, its start and end included.
+    pub max_progress_gap_seconds: u32,
 }
 
 impl SceneContract {
@@ -59,7 +66,8 @@ impl SceneContract {
             && distinct
             && provider
             && self.load_deadline_seconds > 0
-            && self.max_silence_seconds > 0
+            && (1..=MAX_SILENCE_SECONDS).contains(&self.max_silence_seconds)
+            && (1..=MAX_PROGRESS_GAP_SECONDS).contains(&self.max_progress_gap_seconds)
         {
             Ok(())
         } else {
@@ -216,6 +224,36 @@ pub(super) fn validate_prefix(
     Ok(loaded_at.map(|at| (at, markers)))
 }
 
+/// Each marker is its own instant inside the measurement, and no stretch of the measurement longer than the contract's
+/// gap passes without one: presence alone shows a scene, not that the route moved (Audit 51, A51-07).
+fn route_sustained(
+    receipt: &SceneReceipt,
+    contract: &SceneContract,
+    started_ms: u64,
+    ended_ms: u64,
+) -> Result<(), &'static str> {
+    let gap = u64::from(contract.max_progress_gap_seconds) * 1_000;
+    let mut previous = started_ms;
+    let mut passed = 0usize;
+    for observation in &receipt.observations {
+        if !matches!(observation.event, SceneEvent::Marker { .. }) {
+            continue;
+        }
+        if observation.at_ms < started_ms {
+            return Err("LongSceneRouteOutsideMeasurement");
+        }
+        if (passed > 0 && observation.at_ms == previous) || observation.at_ms - previous > gap {
+            return Err("LongSceneRouteNotSustained");
+        }
+        previous = observation.at_ms;
+        passed += 1;
+    }
+    if ended_ms - previous > gap {
+        return Err("LongSceneRouteNotSustained");
+    }
+    Ok(())
+}
+
 /// Whether a receipt shows the game in `process` loaded the contract's scene before measurement, passed its route in order
 /// and stayed there through the measurement window. Both boundaries use the attempt-relative monotonic origin.
 pub fn verify(
@@ -257,7 +295,12 @@ pub fn verify(
     if measured_ms < MIN_MEASURED_MS {
         return Err("LongSceneMeasurementShorterThanQualified");
     }
-    Ok(())
+    route_sustained(
+        receipt,
+        contract,
+        measurement_started_ms,
+        measurement_ended_ms,
+    )
 }
 
 #[cfg(test)]

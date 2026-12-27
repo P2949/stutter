@@ -1098,6 +1098,12 @@ could be built and shown safe without the running game and an owner decision:
 | Saves, logs or files the game writes | None found that shows route progress; a save's hash shows the input, not what was loaded. |
 | Key delivery or a repeated native benchmark | Neither observes the scene. |
 
+What the replay asks of any provider (Audit 51 A51-07): a silence budget of at most 60 s, every route marker at its own
+instant inside the measured stretch, and no more than the contract's progress gap (at most 600 s) without one, the start
+and end included. Presence reports alone never carry a session. Game-supported evidence means something the game or its
+tooling emits about where it is while it runs: a built-in benchmark loop that reports its own progress, or a position
+signal the game documents. Input the harness sent, and files the game read, are not observations of it.
+
 What would reopen it: the owner electing a capture-based witness, with recorded frames of the frozen route to measure
 its errors on, or a game-supported signal of position.
 

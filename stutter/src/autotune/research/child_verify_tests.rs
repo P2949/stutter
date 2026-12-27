@@ -174,6 +174,7 @@ fn obligation_reserved_budgets_replay_for_a_long_authorized_campaign() {
             route_markers: vec!["start".into()],
             load_deadline_seconds: 60,
             max_silence_seconds: 5,
+            max_progress_gap_seconds: 600,
         }),
     });
     for study in plan(&parent).unwrap() {

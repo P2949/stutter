@@ -209,7 +209,8 @@ mod v3_tests {
                 scene_sha256: "34".repeat(32),
                 route_markers: vec!["marker".into()],
                 load_deadline_seconds: 120,
-                max_silence_seconds: 600,
+                max_silence_seconds: 60,
+                max_progress_gap_seconds: 600,
             }),
         });
         intent.obligation_plan = Some(3);

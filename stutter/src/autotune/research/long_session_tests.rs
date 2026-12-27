@@ -115,6 +115,7 @@ fn the_scene_load_deadline_and_measured_route_both_fit_the_authorized_window() {
         route_markers: vec!["start".into()],
         load_deadline_seconds: 10 * 60,
         max_silence_seconds: 5,
+        max_progress_gap_seconds: 600,
     });
     assert_eq!(
         long_unit_blocker(&long, Some(&scene_bound), Some(32 * 60)),

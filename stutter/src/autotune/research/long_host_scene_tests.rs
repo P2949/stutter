@@ -9,7 +9,8 @@ fn contract() -> SceneContract {
         scene_sha256: "cd".repeat(32),
         route_markers: vec!["district".into(), "dock".into()],
         load_deadline_seconds: 120,
-        max_silence_seconds: 2_000,
+        max_silence_seconds: 60,
+        max_progress_gap_seconds: 600,
     }
 }
 
@@ -17,6 +18,7 @@ fn contract() -> SceneContract {
 struct Fixture {
     events: VecDeque<SceneEvent>,
     delay_first: bool,
+    reported_ms: Option<u64>,
 }
 
 impl SceneProvider for Fixture {
@@ -27,16 +29,25 @@ impl SceneProvider for Fixture {
         if std::mem::take(&mut self.delay_first) {
             return Vec::new();
         }
-        self.events
-            .pop_front()
-            .map(|event| SceneObservation {
-                at_ms: now_ms,
-                pid: process.pid,
-                start_ticks: process.start_ticks,
-                event,
-            })
-            .into_iter()
-            .collect()
+        let Some(event) = self.events.pop_front() else {
+            return Vec::new();
+        };
+        let see = |at_ms, event| SceneObservation {
+            at_ms,
+            pid: process.pid,
+            start_ticks: process.start_ticks,
+            event,
+        };
+        // The heartbeats a witness sends between the things it has to report.
+        let mut seen = Vec::new();
+        while let Some(at) = self.reported_ms.filter(|at| now_ms > at + 50_000) {
+            self.reported_ms = Some(at + 50_000);
+            let scene_sha256 = contract().scene_sha256;
+            seen.push(see(at + 50_000, SceneEvent::Present { scene_sha256 }));
+        }
+        self.reported_ms = Some(now_ms);
+        seen.push(see(now_ms, event));
+        seen
     }
 }
 
@@ -73,6 +84,7 @@ fn witnessed(
         .with_scene(Box::new(Fixture {
             events: events.into(),
             delay_first: false,
+            reported_ms: None,
         }));
     (host, now)
 }
@@ -106,9 +118,9 @@ fn a_witnessed_scene_goes_into_the_record_and_the_session_verifies() {
         ],
     );
     host.launch(&slot(), &scened_context()).unwrap();
-    for _ in 0..2 {
-        assert!(matches!(host.poll(), Progress::Running));
-    }
+    assert!(matches!(host.poll(), Progress::Running));
+    clock.store(500_000, std::sync::atomic::Ordering::SeqCst);
+    assert!(matches!(host.poll(), Progress::Running));
     clock.store(1_000_000, std::sync::atomic::Ordering::SeqCst);
     assert!(matches!(host.poll(), Progress::Running));
     clock.store(1_200_000, std::sync::atomic::Ordering::SeqCst);
@@ -122,7 +134,12 @@ fn a_witnessed_scene_goes_into_the_record_and_the_session_verifies() {
         .scene
         .as_ref()
         .unwrap();
-    assert_eq!(scene.observations.len(), 4);
+    let reported = scene
+        .observations
+        .iter()
+        .filter(|seen| !matches!(seen.event, SceneEvent::Present { .. }))
+        .count();
+    assert_eq!(reported, 3);
 }
 
 /// A clock that moves between two reads of one poll must not stamp an observation after the
@@ -155,9 +172,9 @@ fn one_poll_stamps_its_observations_with_one_time() {
         Some(moving.fetch_add(step, SeqCst))
     }));
     host.launch(&slot(), &scened_context()).unwrap();
-    for _ in 0..2 {
-        assert!(matches!(host.poll(), Progress::Running));
-    }
+    assert!(matches!(host.poll(), Progress::Running));
+    clock.store(500_000, std::sync::atomic::Ordering::SeqCst);
+    assert!(matches!(host.poll(), Progress::Running));
     clock.store(1_000_000, std::sync::atomic::Ordering::SeqCst);
     assert!(matches!(host.poll(), Progress::Running));
     clock.store(1_200_000, std::sync::atomic::Ordering::SeqCst);
@@ -173,6 +190,7 @@ fn a_scene_bound_route_starts_after_loading_is_confirmed() {
         .with_scene(Box::new(Fixture {
             events: vec![loaded()].into(),
             delay_first: true,
+            reported_ms: None,
         }))
         .with_monotonic_clock(Box::new(move || {
             clock_reads += 1;

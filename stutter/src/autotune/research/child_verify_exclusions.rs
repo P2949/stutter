@@ -236,6 +236,7 @@ mod tests {
                 route_markers: vec!["start".into()],
                 load_deadline_seconds: 60,
                 max_silence_seconds: 5,
+                max_progress_gap_seconds: 600,
             }),
         });
         let plan =

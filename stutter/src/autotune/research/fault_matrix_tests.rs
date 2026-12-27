@@ -26,7 +26,8 @@ fn the_campaign_freezes_dedicated_non_scientific_fault_slots_and_reserves_them()
             scene_sha256: "34".repeat(32),
             route_markers: vec!["marker".into()],
             load_deadline_seconds: 120,
-            max_silence_seconds: 600,
+            max_silence_seconds: 60,
+            max_progress_gap_seconds: 600,
         }),
     });
     intent.max_evidence_bytes = intent
