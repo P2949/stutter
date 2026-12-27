@@ -78,6 +78,9 @@ impl Shell for FakeShell {
     fn exists(&self, path: &str) -> bool {
         self.existing.iter().any(|p| p == path)
     }
+    fn writable(&self, path: &str) -> bool {
+        self.exists(path)
+    }
     fn read_bytes(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
         Ok(self.bytes.lock().unwrap().get(path).cloned())
     }
@@ -269,10 +272,19 @@ fn the_backend_is_detected_from_the_host_and_unknown_hosts_get_none() {
         "systemd-boot"
     );
     let grub = FakeShell {
-        existing: vec!["/boot/grub/grub.cfg".to_owned()],
+        existing: vec![
+            "/boot/grub/grub.cfg".to_owned(),
+            "/boot/grub/grubenv".to_owned(),
+        ],
         ..FakeShell::default()
     };
     assert_eq!(detect_adapter(Arc::new(grub)).unwrap().backend(), "grub");
+    // The sandboxed unit cannot write GRUB's state: no adapter, so nothing is selected or cleared.
+    let protected = FakeShell {
+        existing: vec!["/boot/grub/grub.cfg".to_owned()],
+        ..FakeShell::default()
+    };
+    assert!(detect_adapter(Arc::new(protected)).is_none());
     assert!(
         detect_adapter(Arc::new(FakeShell::default())).is_none(),
         "an unknown bootloader is never guessed"

@@ -26,6 +26,10 @@ pub trait Shell: Send + Sync {
     fn run(&self, program: &str, args: &[&str]) -> Result<String, String>;
     fn read_file(&self, path: &str) -> Result<String, String>;
     fn exists(&self, path: &str) -> bool;
+    /// Whether this process may write `path`. Opening it changes nothing.
+    fn writable(&self, path: &str) -> bool {
+        std::fs::OpenOptions::new().write(true).open(path).is_ok()
+    }
     fn read_bytes(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
         match std::fs::read(path) {
             Ok(bytes) => Ok(Some(bytes)),
@@ -152,10 +156,15 @@ pub fn detect_adapter(shell: Arc<dyn Shell>) -> Option<Box<dyn BootAdapter>> {
     if shell.exists("/sys/firmware/efi") && shell.run("bootctl", &["is-installed"]).is_ok() {
         return Some(Box::new(systemd_boot::SystemdBoot::new(shell)));
     }
-    ["/boot/grub/grub.cfg", "/boot/grub2/grub.cfg"]
-        .into_iter()
-        .find(|path| shell.exists(path))
-        .map(|path| Box::new(grub::Grub::new(shell, path)) as Box<dyn BootAdapter>)
+    // A GRUB whose one-shot state cannot be written (a unit that protects /boot) is not an adapter:
+    // neither a selection nor its clearing could be done.
+    [
+        ("/boot/grub/grub.cfg", "/boot/grub/grubenv"),
+        ("/boot/grub2/grub.cfg", "/boot/grub2/grubenv"),
+    ]
+    .into_iter()
+    .find(|(config, state)| shell.exists(config) && shell.writable(state))
+    .map(|(config, _)| Box::new(grub::Grub::new(shell, config)) as Box<dyn BootAdapter>)
 }
 
 /// What the server calls. A trait of its own so tests can inject a fake without a bootloader.
