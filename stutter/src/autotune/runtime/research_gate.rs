@@ -105,7 +105,7 @@ impl AutotuneRuntime {
     pub(super) fn observe_cpu_throttle(&mut self, elapsed_ms: u64) {
         let root = std::path::Path::new(crate::autotune::cpu_throttle::CPU_ROOT);
         // A failed read is pushed too: a window must not reach across it.
-        let counters = crate::autotune::cpu_throttle::read(root);
+        let counters = self.cpu_counters.read(root, elapsed_ms);
         let accept = self
             .config
             .daemon_config

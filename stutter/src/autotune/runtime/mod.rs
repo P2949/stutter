@@ -98,6 +98,7 @@ pub struct AutotuneRuntime {
     research_resident: Option<crate::autotune::research::resident_observer::SharedResident>,
     /// The running campaign's study-owned capture root, read for frames in place of `frame_capture_root` while it is set.
     research_capture_root: Option<std::path::PathBuf>,
+    cpu_counters: super::cpu_throttle::CounterTracker,
     controller: OnlineAutotuneController,
     latest_focus: Option<AutotuneObservationFocus>,
     target_state: RuntimeTargetState,

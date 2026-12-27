@@ -285,6 +285,8 @@ pub(crate) fn guards_over_with_gate_boundaries(
         origin::widest_bound_ns(events, false),
     );
     let mut window = RollingWindow::new(std::time::Duration::from_secs(24 * 3_600));
+    // The proxy holds for a window only where every reading in it was made under it.
+    let mut every_reading_accepts = true;
     for event in events.iter().filter(|event| match event {
         GuardEvent::Frame { event, .. } => {
             mapping.timestamp_inside_within(event.elapsed_ms, frame_bound, from, to)
@@ -311,7 +313,8 @@ pub(crate) fn guards_over_with_gate_boundaries(
                 no_notice_accepted,
                 ..
             } => {
-                window.accept_no_power_limit_notice(*no_notice_accepted);
+                every_reading_accepts &= *no_notice_accepted;
+                window.accept_no_power_limit_notice(every_reading_accepts);
                 window.push_cpu_throttle(*source_ms, *thermal);
                 window.push_cpu_power_limit(*source_ms, *power_limit);
             }

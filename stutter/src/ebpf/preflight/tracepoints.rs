@@ -366,7 +366,7 @@ pub(crate) fn validate_tracepoint_formats(
             .is_ok_and(|status| pstate_leaves_cpu_frequency_silent(&status))
     {
         log::warn!(
-            "intel_pstate is active, so the kernel does not fire power:cpu_frequency; CPU frequency evidence stays empty and research windows, which need it, are not recorded"
+            "intel_pstate is active, so the kernel does not fire power:cpu_frequency; the CPU frequency events stay empty; thermal and power-limit counters are read separately"
         );
     }
 

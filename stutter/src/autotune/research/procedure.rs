@@ -67,11 +67,17 @@ fn record() -> Value {
 }
 
 /// The policy digest an intent carries: the daemon policy together with the frozen procedure.
-pub(crate) fn policy_identity(policy: &impl Serialize) -> serde_json::Result<String> {
-    Ok(stutter_core::hash::sha256_hex(&serde_json::to_vec(&(
-        policy,
-        record(),
-    ))?))
+pub(crate) fn policy_identity(
+    policy: &impl Serialize,
+    accept_no_power_limit_notice: bool,
+) -> serde_json::Result<String> {
+    let mut frozen = serde_json::to_vec(&(policy, record()))?;
+    // The owner's election changes what a window may conclude, so it is part of the campaign. Unelected, the digest
+    // is what it was before the election existed.
+    if accept_no_power_limit_notice {
+        frozen.extend_from_slice(b"accept_no_power_limit_notice");
+    }
+    Ok(stutter_core::hash::sha256_hex(&frozen))
 }
 
 #[cfg(test)]
@@ -101,9 +107,11 @@ mod tests {
     #[test]
     fn the_policy_digest_covers_the_policy_and_the_procedure() {
         let policy = json!({ "a": 1 });
-        let digest = policy_identity(&policy).unwrap();
-        assert_eq!(digest, policy_identity(&policy).unwrap());
-        assert_ne!(digest, policy_identity(&json!({ "a": 2 })).unwrap());
+        let digest = policy_identity(&policy, false).unwrap();
+        assert_eq!(digest, policy_identity(&policy, false).unwrap());
+        assert_ne!(digest, policy_identity(&json!({ "a": 2 }), false).unwrap());
+        // Electing the proxy after a freeze is another campaign.
+        assert_ne!(digest, policy_identity(&policy, true).unwrap());
         assert_ne!(
             digest,
             stutter_core::hash::sha256_hex(&serde_json::to_vec(&policy).unwrap()),

@@ -144,8 +144,10 @@ fn facts_replayed_from_the_archive_carry_the_foreground_count() {
         }
         guards_over(&edited, 1, 100, 110).map(|facts| facts.cpu_power_limited)
     };
-    let cases: [(Edit, Option<bool>); 6] = [
+    let cases: [(Edit, Option<bool>); 7] = [
         (|_, _, _| {}, Some(false)),
+        // The last readings were made under the election, an earlier one was not.
+        (|at, _, accepted| *accepted = at != 103, None),
         (|_, _, accepted| *accepted = false, None),
         (
             |at, counter, accepted| {
