@@ -25,6 +25,13 @@ pub(super) fn note_incomplete(reason: String) {
     }
 }
 
+/// Whether nothing read so far was incomplete.
+pub(super) fn is_complete() -> bool {
+    INCOMPLETE
+        .lock()
+        .is_ok_and(|incomplete| incomplete.is_empty())
+}
+
 /// The check that every piece of evidence was read completely.
 pub(super) fn completeness() -> Check {
     let incomplete = INCOMPLETE.lock().map_or_else(

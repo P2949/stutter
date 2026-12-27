@@ -18,8 +18,10 @@ use serde_json::Value;
 
 use super::{
     Check, Cursor, Outcome, allowed_lists, fold_outcome, is_active, is_inactive, ledger,
-    ledger_binds, ledger_text, moved_tasks, new_records, new_tasks, placement_changed,
-    placement_restored, run_text, spawn_fixture, wait_for,
+    moved_tasks, new_records, new_tasks, placement_changed, placement_restored, root_text,
+    run_text, spawn_fixture,
+    transaction::{Judgement, Target, interrupt_if_shown, ledger_binds},
+    wait_for,
 };
 
 /// An idle always-on controller may use at most this share of one core, averaged over the window.
@@ -364,14 +366,48 @@ fn spawn_until_applied(
     })
 }
 
-/// Whether, at this very moment, the transaction is still outstanding: the root ledger holds a token, the kernel still shows
-/// an original task of the fixture on another CPU list, and the controller has recorded no keep or revert for it since it
-/// applied. A mutation that was observed earlier but has already reverted does not make a crash case a crash recovery.
-fn still_applied(user: &str, history: &Path, applied: &mut Applied) -> bool {
+/// Whether, at this very moment, the transaction is shown outstanding: the controller has recorded no keep or revert since
+/// it applied, and one unrestored root token of this boot records every task the kernel shows on another CPU list. A
+/// mutation that was observed earlier but has already reverted does not make a crash case a crash recovery.
+fn judge(user: &str, history: &Path, applied: &mut Applied) -> Judgement {
+    match resolved_now(history, applied) {
+        Some(true) => return Judgement::Resolved,
+        Some(false) => {}
+        None => return Judgement::NotShown("the controller's history cannot be read".into()),
+    }
+    let moved = moved_tasks(&applied.original, &allowed_lists(applied.pid));
+    let target = Target {
+        pid: applied.pid,
+        started: applied.ticks,
+        moved: &moved,
+    };
+    let state = format!("/var/lib/stutter/worker-{user}");
+    let bound = (|| {
+        ledger_binds(
+            &root_text(&format!("{state}/issued-tokens.json"))?,
+            std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?.trim(),
+            Path::new(&state),
+            &target,
+            &|path| root_text(&path.to_string_lossy()),
+        )
+    })();
+    match bound {
+        Ok(true) => Judgement::Outstanding,
+        Ok(false) => Judgement::NotShown(format!(
+            "no one outstanding token records the {} moved tasks",
+            moved.len()
+        )),
+        Err(error) => Judgement::NotShown(format!("the token evidence cannot be read: {error:#}")),
+    }
+}
+
+/// Whether the controller has recorded a keep or revert since it applied; `None` when the history cannot say.
+fn resolved_now(history: &Path, applied: &mut Applied) -> Option<bool> {
     let mut outcome = Outcome {
         applied: true,
         resolution: None,
     };
+    std::fs::File::open(history).ok()?;
     fold_outcome(
         &mut outcome,
         &new_records(history, &mut applied.offset),
@@ -380,14 +416,14 @@ fn still_applied(user: &str, history: &Path, applied: &mut Applied) -> bool {
     );
     // A resolution consumed earlier (by the wait for the application, or by a previous call) is never forgotten.
     applied.resolved |= outcome.resolution.is_some();
-    if applied.resolved {
-        return false;
-    }
-    let moved = moved_tasks(&applied.original, &allowed_lists(applied.pid));
-    !moved.is_empty()
-        && ledger_text(user)
-            .and_then(|ledger| ledger_binds(&ledger, applied.pid, &moved))
-            .unwrap_or(false)
+    // A damaged or rotated history may have held the resolution: only a complete one shows there was none.
+    (applied.resolved || super::evidence::is_complete()).then_some(applied.resolved)
+}
+
+/// The controller process behind the unit, by id and start time; `None` when it has none.
+fn controller_instance(unit: &str) -> Option<(u32, u64)> {
+    let pid = main_pid(unit).ok().filter(|pid| *pid != 0)?;
+    Some((pid, super::isolation::fixture_start_ticks(pid)))
 }
 
 /// The records written no later than `cutoff`. Only a record the controller could have made before the kill signal was
@@ -425,7 +461,7 @@ pub(super) fn exit_while_applied(
         let mut applied =
             spawn_until_applied(&case, "StutterAcceptanceGameExit", history, seconds)?;
         // Judged immediately before the interruption: only a transaction still outstanding makes this a recovery case.
-        let interrupted_outstanding = still_applied(user, history, &mut applied);
+        let interrupted_outstanding = judge(user, history, &mut applied) == Judgement::Outstanding;
         let (pid, mut offset, changed) = (applied.pid, applied.offset, applied.physically_changed);
         drop(applied.fixture);
         let settled = wait_for("the ledger to settle after the exit", 90, || {
@@ -500,17 +536,30 @@ pub(super) fn controller_killed_while_applied(
     let result = (|| -> anyhow::Result<KillOutcome> {
         let mut applied =
             spawn_until_applied(&case, "StutterAcceptanceGameKill", history, seconds)?;
-        let old_pid = main_pid(controller)?;
-        // Judged immediately before the kill: only a transaction still outstanding makes this a crash recovery.
-        let judged = still_applied(user, history, &mut applied);
-        run_text(
-            "sudo",
-            &["-n", "systemctl", "kill", "--signal=SIGKILL", controller],
-        )?;
+        let instance = controller_instance(controller)
+            .context("the controller has no main process to interrupt")?;
+        let old_pid = instance.0;
+        // Judged immediately before the kill. A refusal leaves the service running; dropping the fixture as this returns
+        // ends the transaction through the product's own exit handling.
+        let judged = judge(user, history, &mut applied);
+        if let Err(refusal) = interrupt_if_shown(
+            &judged,
+            || controller_instance(controller) == Some(instance),
+            || resolved_now(history, &mut applied),
+            || {
+                run_text(
+                    "sudo",
+                    &["-n", "systemctl", "kill", "--signal=SIGKILL", controller],
+                )
+                .map(drop)
+            },
+        )? {
+            anyhow::bail!("the controller was not killed: {refusal}");
+        }
         // A keep or revert written up to the moment the signal had been delivered may have ended the transaction before it
         // landed; one written after it is the restarted controller's recovery. Nothing is recorded that early, or the case
         // is not shown to have interrupted anything.
-        let interrupted = judged && !resolved_by(history, &mut applied, now_unix_nanos());
+        let interrupted = !resolved_by(history, &mut applied, now_unix_nanos());
         // A new process, not an `active` state observed before the old one was reaped.
         let restarted = wait_for("the controller to restart as a new process", 90, || {
             is_active(controller)

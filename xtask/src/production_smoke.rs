@@ -82,31 +82,9 @@ fn ledger(user: &str) -> anyhow::Result<(usize, usize)> {
     ledger_counts(&run_text("sudo", &["-n", "cat", &path])?)
 }
 
-/// Whether `value` names process `pid` anywhere in its token: a restore record's `identity.process_pid` or an affinity
-/// plan's `tree_pid`. A thread id or an unrelated number never matches. A token in which any record shows the pid with
-/// another start time is about an earlier process, or is ambiguous, and proves nothing about this one.
-/// Whether an unrestored token holds a record of one of the threads the kernel shows moved, by thread and start time.
-/// A token for the same process id or placing tasks the same way proves nothing about these threads.
-fn ledger_binds(ledger: &str, pid: u32, moved: &[(u32, u64)]) -> anyhow::Result<bool> {
-    let entries: Vec<Value> =
-        serde_json::from_str(ledger).context("the token ledger is not JSON")?;
-    Ok(entries
-        .iter()
-        .filter(|entry| entry["restored"] != true)
-        .filter_map(|entry| entry["token"]["records"].as_array())
-        .flatten()
-        .any(|record| {
-            let identity = &record["identity"];
-            identity["process_pid"] == pid
-                && moved.iter().any(|(tid, started)| {
-                    identity["tid"] == *tid && identity["starttime_ticks"] == *started
-                })
-        }))
-}
-
-fn ledger_text(user: &str) -> anyhow::Result<String> {
-    let path = format!("/var/lib/stutter/worker-{user}/issued-tokens.json");
-    run_text("sudo", &["-n", "cat", &path])
+/// Reads a file only root may read.
+fn root_text(path: &str) -> anyhow::Result<String> {
+    run_text("sudo", &["-n", "cat", path])
 }
 
 fn wait_for(what: &str, seconds: u64, mut condition: impl FnMut() -> bool) -> anyhow::Result<()> {
@@ -520,4 +498,5 @@ mod tests;
 #[cfg(test)]
 #[path = "production_smoke/token_binding_tests.rs"]
 mod token_binding_tests;
+mod transaction;
 mod units;
