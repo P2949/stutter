@@ -70,6 +70,7 @@ pub enum ResearchClientAction {
         systemctl: PathBuf,
         units: Vec<String>,
         expect_binary_sha256: String,
+        smoke_dir: Option<PathBuf>,
     },
     /// Steam-invoked compatibility-tool entry; replaces this process with the planned Proton.
     Dispatch {
@@ -133,8 +134,9 @@ fn health_check(
     use std::os::unix::fs::MetadataExt;
     crate::bounded_file::require_plain_absolute(study_root, "the study root")?;
     let meta = std::fs::symlink_metadata(study_root)?;
+    // Root may capture into another user's study: only a privileged reader can hash the root worker's image.
     anyhow::ensure!(
-        meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0,
+        meta.is_dir() && (meta.uid() == uid || uid == 0) && meta.mode() & 0o077 == 0,
         "the study directory must be a private directory owned by this user"
     );
     let probe = crate::autotune::research::gpu_health::JournalGpuResetProbe::trusted(
@@ -153,7 +155,7 @@ fn deploy_receipt(
     study_root: &std::path::Path,
     systemctl: &std::path::Path,
     units: &[String],
-    expected: &str,
+    (expected, smoke_dir): (&str, Option<&std::path::Path>),
     uid: u32,
 ) -> anyhow::Result<()> {
     use std::os::unix::fs::MetadataExt;
@@ -190,19 +192,21 @@ fn deploy_receipt(
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
-    let result = deploy::receipt(
+    let mut result = deploy::receipt(
         receipts,
         expected,
         now,
         stutter_core::boot::current_boot_id().ok(),
     );
+    crate::autotune::research::deploy_qualification::gather(&mut result, smoke_dir)?;
     let bytes = serde_json::to_vec_pretty(&result)?;
     let dir = std::fs::File::open(study_root)?;
-    crate::autotune::research::report_store::write_new(
-        &dir,
-        &format!("deploy-receipt-{now}.json"),
-        &bytes,
-    )?;
+    let name = format!("deploy-receipt-{now}.json");
+    crate::autotune::research::report_store::write_new(&dir, &name, &bytes)?;
+    if meta.uid() != uid {
+        use crate::autotune::research::deploy_qualification::hand_to_owner;
+        hand_to_owner(&dir, &name, meta.uid(), meta.gid())?;
+    }
     println!("{}", String::from_utf8_lossy(&bytes));
     Ok(())
 }
@@ -423,9 +427,16 @@ pub async fn run(input: ResearchClientInput) -> anyhow::Result<()> {
         systemctl,
         units,
         expect_binary_sha256,
+        smoke_dir,
     } = &input.action
     {
-        return deploy_receipt(study_root, systemctl, units, expect_binary_sha256, uid);
+        return deploy_receipt(
+            study_root,
+            systemctl,
+            units,
+            (expect_binary_sha256, smoke_dir.as_deref()),
+            uid,
+        );
     }
     if let ResearchClientAction::Inventory {
         steamapps,

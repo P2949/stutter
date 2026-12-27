@@ -63,7 +63,7 @@ fn run(studies: &[Disposition], restored: bool, health: bool) -> Vec<GateVerdict
         protected_state: Ok(()),
         hardware: Ok(()),
         control_socket: Some(SOCKET),
-        deployment_attested: false,
+        deployment: Default::default(),
         lease: None,
         host: None,
     })
@@ -88,7 +88,12 @@ fn there_is_one_verdict_per_gate_and_the_unattestable_ones_never_pass() {
     // deployment: they are named, not inferred from the studies.
     for name in ["G0", "G1", "G6", "G8"] {
         let verdict = of(&verdicts, name);
-        assert!(!verdict.accepted && verdict.blockers.len() == 1, "{name}");
+        assert!(!verdict.accepted, "{name}");
+        assert_eq!(
+            verdict.blockers.len(),
+            1 + usize::from(name == "G8"),
+            "{name}"
+        );
     }
     // The direct-frame probe is optional: its absence is accepted but named, never a silent pass.
     let g3 = of(&verdicts, "G3");
@@ -190,7 +195,7 @@ fn g3_needs_an_eligible_game_bound_receipt_for_every_completed_attempt() {
             protected_state: Ok(()),
             hardware: Ok(()),
             control_socket: Some(SOCKET),
-            deployment_attested: false,
+            deployment: Default::default(),
             lease: None,
             host: None,
         });
@@ -249,7 +254,9 @@ fn g8_is_accepted_only_on_an_attested_deployment_and_needs_no_game() {
             protected_state: Ok(()),
             hardware: Ok(()),
             control_socket: Some(SOCKET),
-            deployment_attested: attested,
+            deployment: crate::autotune::research::deploy_qualification::Deployment::complete(
+                attested,
+            ),
             lease: None,
             host: None,
         });
@@ -280,7 +287,7 @@ fn g1_stands_on_a_lease_that_holds_together_ended_and_belongs_to_this_campaign()
             protected_state: Ok(()),
             hardware: Ok(()),
             control_socket: Some(SOCKET),
-            deployment_attested: false,
+            deployment: Default::default(),
             lease,
             host: None,
         });
@@ -354,7 +361,7 @@ fn g0_stands_on_a_host_that_has_not_moved_from_what_the_campaign_froze() {
             protected_state: Ok(()),
             hardware: Ok(()),
             control_socket: Some(SOCKET),
-            deployment_attested: false,
+            deployment: Default::default(),
             lease: None,
             host,
         });
@@ -443,7 +450,7 @@ fn g9_needs_the_holdout_to_reproduce_its_confirmation_not_merely_to_be_a_sound_r
             protected_state: Ok(()),
             hardware: Ok(()),
             control_socket: Some(SOCKET),
-            deployment_attested: true,
+            deployment: crate::autotune::research::deploy_qualification::Deployment::complete(true),
             lease: None,
             host: None,
         });
@@ -474,7 +481,7 @@ fn g6_is_accepted_only_from_a_physical_matrix_receipt_and_otherwise_says_why() {
             protected_state: Ok(()),
             hardware: Ok(()),
             control_socket: Some(SOCKET),
-            deployment_attested: true,
+            deployment: crate::autotune::research::deploy_qualification::Deployment::complete(true),
             lease: None,
             host: None,
         });
@@ -512,7 +519,7 @@ fn g1_names_each_part_of_the_admission_it_cannot_show() {
             protected_state: Ok(()),
             hardware: Ok(()),
             control_socket: Some(SOCKET),
-            deployment_attested: true,
+            deployment: crate::autotune::research::deploy_qualification::Deployment::complete(true),
             lease: Some(LeaseFacts {
                 chain_valid: true,
                 transitions_valid: true,
@@ -563,7 +570,7 @@ fn g2_needs_the_players_original_data_to_be_intact() {
             protected_state,
             hardware: Ok(()),
             control_socket: Some(SOCKET),
-            deployment_attested: true,
+            deployment: crate::autotune::research::deploy_qualification::Deployment::complete(true),
             lease: None,
             host: None,
         });
@@ -600,7 +607,7 @@ fn g0_also_needs_the_same_kernel_cpu_topology_and_gpu_as_before_the_campaign() {
             protected_state: Ok(()),
             hardware,
             control_socket: Some(SOCKET),
-            deployment_attested: true,
+            deployment: crate::autotune::research::deploy_qualification::Deployment::complete(true),
             lease: None,
             host: Some(HostFacts {
                 same_boot: true,
@@ -647,7 +654,7 @@ fn g1_also_needs_a_private_control_socket_held_by_a_live_controller() {
             protected_state: Ok(()),
             hardware: Ok(()),
             control_socket,
-            deployment_attested: true,
+            deployment: crate::autotune::research::deploy_qualification::Deployment::complete(true),
             lease: Some(LeaseFacts {
                 chain_valid: true,
                 transitions_valid: true,

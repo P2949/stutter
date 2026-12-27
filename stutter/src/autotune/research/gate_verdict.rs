@@ -85,7 +85,7 @@ pub struct GateInputs<'a> {
     pub control_socket: Option<super::control_socket::ControlSocketFacts>,
     /// A deploy receipt names the very binary doing this verification, runs the expected pin and has
     /// every unit active (`deploy_receipt::deployment_attested`).
-    pub deployment_attested: bool,
+    pub deployment: super::deploy_qualification::Deployment,
     /// The lease inspection, `None` when the lease directory could not be inspected.
     pub lease: Option<LeaseFacts>,
     /// The host baseline comparison, `None` when the installation could not be read.
@@ -440,14 +440,7 @@ fn gates_inner(inputs: &GateInputs<'_>, preparing: bool) -> Vec<GateVerdict> {
             notes: g7_note,
             ..gate("G7", health(g7))
         },
-        gate(
-            "G8",
-            if inputs.deployment_attested {
-                Vec::new()
-            } else {
-                vec!["DeploymentNotAttested"]
-            },
-        ),
+        gate("G8", inputs.deployment.blockers()),
         gate("G9", health(g9)),
     ]
 }

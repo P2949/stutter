@@ -236,7 +236,7 @@ fn real_campaign_bundle() {
         protected_state: Ok(()),
         hardware: Ok(()),
         control_socket: None,
-        deployment_attested: false,
+        deployment: Default::default(),
         lease: None,
         host: None,
         restoration_verified: false,

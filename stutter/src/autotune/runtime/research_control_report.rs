@@ -340,22 +340,21 @@ impl ResearchCoordinator {
                                     uid,
                                 )
                             }),
-                        deployment_attested: self.judged_receipts(&report.intent_sha256, uid).is_ok_and(|judged| {
-                            crate::autotune::research::deploy_receipt::own_binary_sha256()
-                                .is_some_and(|own| {
-                                    crate::autotune::research::deploy_receipt::deployment_attested(
-                                        &judged.root,
-                                        &own,
-                                        judged.boot_id.as_deref(),
-                                        judged.now_unix,
-                                        intent.as_ref().map(|intent| {
-                                            crate::autotune::research::deploy_receipt::CampaignBinding::for_this_build(
-                                                &intent.source_sha256,
-                                            )
-                                        }),
+                        deployment: self.judged_receipts(&report.intent_sha256, uid).ok().and_then(|judged| {
+                            let own = crate::autotune::research::deploy_receipt::own_binary_sha256()?;
+                            Some(crate::autotune::research::deploy_receipt::deployment(
+                                &judged.root,
+                                &own,
+                                judged.boot_id.as_deref(),
+                                judged.now_unix,
+                                intent.as_ref().map(|intent| {
+                                    crate::autotune::research::deploy_receipt::CampaignBinding::for_this_build(
+                                        &intent.source_sha256,
                                     )
-                                })
-                        }),
+                                }),
+                            ))
+                        })
+                        .unwrap_or_default(),
                         // Restoration is established only by independent campaign evidence: every
                         // planned action study qualified with valid kernel-state receipts, and no
                         // research prefix still carrying an unrestored settings edit. Unknown is false.

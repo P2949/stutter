@@ -1,0 +1,154 @@
+use std::os::unix::fs::symlink;
+
+use super::*;
+
+fn unit(name: &str, exec: &str) -> UnitReceipt {
+    UnitReceipt {
+        unit: name.to_owned(),
+        active_state: "active".to_owned(),
+        exec_path: exec.to_owned(),
+        binary_sha256: "b".repeat(64),
+        main_pid: 1,
+        running_binary_sha256: Some("b".repeat(64)),
+        running_argv0: None,
+        start_ticks: Some(1),
+    }
+}
+
+fn complete() -> (DeployReceipt, DeployReview) {
+    let own = "b".repeat(64);
+    let mut receipt = super::super::deploy_receipt::receipt(Vec::new(), &own, 1_000, None);
+    receipt.smoke = Some(SmokeEvidence {
+        result_sha256: "1".repeat(64),
+        suite: SMOKE_SUITE.to_owned(),
+        evidence_kind: "controlled_real".to_owned(),
+        status: "PASS".to_owned(),
+        binary_sha256: own,
+        finished_unix: 900,
+    });
+    receipt.toplevel = Some("/nix/store/new".to_owned());
+    receipt.rollback_toplevel = Some("/nix/store/old".to_owned());
+    let review = DeployReview {
+        reviewed_unix: 950,
+        toplevel: "/nix/store/new".to_owned(),
+        nix_validation_receipt_sha256: "2".repeat(64),
+        nix_validation_exit_status: 0,
+        activation_scope_accepted: true,
+    };
+    (receipt, review)
+}
+
+#[test]
+fn identity_alone_qualifies_nothing_and_each_missing_part_is_named() {
+    let own = "b".repeat(64);
+    let (receipt, review) = complete();
+    assert!(missing(&receipt, Some(&review), &own).is_empty());
+
+    let mut bare = receipt.clone();
+    (bare.smoke, bare.toplevel, bare.rollback_toplevel) = (None, None, None);
+    assert_eq!(
+        missing(&bare, None, &own),
+        [
+            "ProductionSmokeMissing",
+            "SystemClosureNotBound",
+            "RollbackGenerationNotRetained",
+            "NixValidationAndActivationNotReviewed",
+        ]
+    );
+    let smoke = |change: &dyn Fn(&mut SmokeEvidence)| {
+        let mut receipt = receipt.clone();
+        change(receipt.smoke.as_mut().unwrap());
+        missing(&receipt, Some(&review), &own)
+    };
+    assert_eq!(
+        smoke(&|s| s.binary_sha256 = "c".repeat(64)),
+        ["ProductionSmokeOfAnotherBuild"]
+    );
+    for broken in [
+        smoke(&|s| s.status = "BlockedResource".to_owned()),
+        smoke(&|s| s.status = "FAIL".to_owned()),
+        smoke(&|s| s.evidence_kind = "fixture".to_owned()),
+        smoke(&|s| s.suite = "other".to_owned()),
+        smoke(&|s| s.finished_unix = 2_000),
+    ] {
+        assert_eq!(broken, ["ProductionSmokeNotPassed"]);
+    }
+    let reviewed = |change: &dyn Fn(&mut DeployReview)| {
+        let mut review = review.clone();
+        change(&mut review);
+        missing(&receipt, Some(&review), &own)
+    };
+    assert_eq!(
+        reviewed(&|r| r.toplevel = "/nix/store/other".to_owned()),
+        ["DeploymentReviewOfAnotherSystem"]
+    );
+    assert_eq!(
+        reviewed(&|r| r.activation_scope_accepted = false),
+        ["DeploymentReviewRefused"]
+    );
+    assert_eq!(
+        reviewed(&|r| r.nix_validation_exit_status = 1),
+        ["DeploymentReviewRefused"]
+    );
+}
+
+#[test]
+fn an_uninspected_deployment_is_blocked_and_identity_stays_its_own_fact() {
+    assert_eq!(
+        Deployment::default().blockers(),
+        [
+            "DeploymentNotAttested",
+            "DeploymentQualificationNotInspected"
+        ]
+    );
+    let identified = Deployment {
+        identity: true,
+        missing: Some(vec!["ProductionSmokeMissing"]),
+    };
+    assert_eq!(identified.blockers(), ["ProductionSmokeMissing"]);
+}
+
+#[test]
+fn the_closure_is_bound_through_its_own_unit_files_and_the_earlier_generation_must_resolve() {
+    let root = tempfile::tempdir().unwrap();
+    let system = root.path().join("system");
+    std::fs::create_dir_all(system.join("etc/systemd/system")).unwrap();
+    std::fs::write(
+        system.join("etc/systemd/system/stutter-x@.service"),
+        "[Service]\nExecStart=/nix/store/bin autotune\n",
+    )
+    .unwrap();
+    let bound = |exec| bound_toplevel(&system, &[unit("stutter-x@u.service", exec)]);
+    assert!(bound("/nix/store/bin").is_some());
+    assert!(bound("/nix/store/other").is_none());
+    assert!(bound_toplevel(&system, &[]).is_none());
+
+    let profiles = root.path().join("profiles");
+    std::fs::create_dir(&profiles).unwrap();
+    symlink("system-7-link", profiles.join("system")).unwrap();
+    assert!(previous_generation(&profiles).is_none());
+    symlink(&system, profiles.join("system-6-link")).unwrap();
+    assert!(previous_generation(&profiles).is_some());
+}
+
+#[test]
+fn a_smoke_result_is_read_with_the_digest_of_what_was_read() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(read_smoke(dir.path()).is_err());
+    std::fs::write(
+        dir.path().join("result.json"),
+        r#"{"suite":"live_packaged_service_smoke","evidence_kind":"controlled_real","status":"PASS",
+            "finished_unix_ms":5000,"provenance":{"build_under_test_sha256":"abc"}}"#,
+    )
+    .unwrap();
+    let smoke = read_smoke(dir.path()).unwrap();
+    assert_eq!(
+        (
+            smoke.status.as_str(),
+            smoke.binary_sha256.as_str(),
+            smoke.finished_unix
+        ),
+        ("PASS", "abc", 5)
+    );
+    assert_eq!(smoke.result_sha256.len(), 64);
+}

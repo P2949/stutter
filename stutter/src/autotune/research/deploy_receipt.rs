@@ -13,6 +13,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use super::deploy_qualification::{self as qualification, DeployReview, Deployment, SmokeEvidence};
+
 /// A binary larger than this is not a Stutter release.
 const MAX_BINARY_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -57,6 +59,15 @@ pub struct DeployReceipt {
     pub binary_matches_pin: bool,
     /// Every unit is `active`.
     pub units_active: bool,
+    /// What the smoke of the installed service said, when one was named at capture.
+    #[serde(default)]
+    pub smoke: Option<SmokeEvidence>,
+    /// The running system closure, when its own unit files name every unit's executable.
+    #[serde(default)]
+    pub toplevel: Option<String>,
+    /// The closure of the generation before it, retained to go back to.
+    #[serde(default)]
+    pub rollback_toplevel: Option<String>,
 }
 
 /// The value of one `Key=value` line of `systemctl show`.
@@ -173,20 +184,14 @@ pub fn unit_receipt(
     })
 }
 
-/// A unit counts as running the binary only when the configured binary hashes to it, it has a live,
-/// identified main process, and that process is running it. The strongest evidence is the running
-/// executable's own hash; where an unprivileged reader cannot take it (the service processes are not
-/// readable by the user), the process must at least report having been started from the unit's own
-/// immutable store path. A readable executable that differs from the pin always refuses.
+/// A unit counts as running the binary only when the configured binary hashes to it and its live, identified main
+/// process is executing that hash. A process's own `argv[0]` is what it says about itself, not what runs: where the
+/// image cannot be read, which for the root worker takes a privileged capture, the unit is not shown to run anything.
 fn unit_runs(unit: &UnitReceipt, binary: &str) -> bool {
-    let process_is_it = match unit.running_binary_sha256.as_deref() {
-        Some(running) => running == binary,
-        None => unit.running_argv0.as_deref() == Some(unit.exec_path.as_str()),
-    };
     unit.binary_sha256 == binary
         && unit.main_pid != 0
         && unit.start_ticks.is_some()
-        && process_is_it
+        && unit.running_binary_sha256.as_deref() == Some(binary)
 }
 
 /// Assemble the receipt from the units' receipts and the expected pin.
@@ -207,6 +212,9 @@ pub fn receipt(
         expected_binary_sha256: expected.to_owned(),
         binary_matches_pin,
         units_active,
+        smoke: None,
+        toplevel: None,
+        rollback_toplevel: None,
     }
 }
 
@@ -323,6 +331,9 @@ pub fn attested(
         if unit.active_state != "active" {
             return Err("UnitNotActive");
         }
+        if unit.running_binary_sha256.is_none() {
+            return Err("UnitImageUnreadable");
+        }
         if !unit_runs(unit, own_binary_sha256) {
             return Err("UnitNotRunningThisBinary");
         }
@@ -359,6 +370,28 @@ pub fn deployment_attested(
     read_latest(study).is_some_and(|receipt| {
         attested(&receipt, own_binary_sha256, current_boot, now, campaign).is_ok()
     })
+}
+
+/// G8's whole judgement: identity as above, and what the same receipt and the owner's review still lack.
+pub fn deployment(
+    study: &Path,
+    own_binary_sha256: &str,
+    current_boot: Option<&str>,
+    now: u64,
+    campaign: Option<CampaignBinding<'_>>,
+) -> Deployment {
+    let review =
+        match super::newest_record::newest(study, "deploy-review-", |review: &DeployReview| {
+            review.reviewed_unix
+        }) {
+            super::newest_record::Newest::Found(review) => Some(review),
+            _ => None,
+        };
+    Deployment {
+        identity: deployment_attested(study, own_binary_sha256, current_boot, now, campaign),
+        missing: read_latest(study)
+            .map(|receipt| qualification::missing(&receipt, review.as_ref(), own_binary_sha256)),
+    }
 }
 
 /// The campaign's own record of the binary that started it, written once beside its intent: what later evidence is held

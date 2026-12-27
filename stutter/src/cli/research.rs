@@ -178,6 +178,9 @@ enum ResearchCommand {
         /// The expected SHA-256 (hex) of the pinned release binary.
         #[arg(long)]
         expect_binary_sha256: String,
+        /// The evidence directory of a smoke of the installed service on this build.
+        #[arg(long)]
+        smoke_dir: Option<PathBuf>,
     },
     Status,
     /// Print the facts the resident computed for admission: the values a fresh intent must carry. Read-only.
@@ -302,11 +305,13 @@ impl From<ResearchArgs> for ResearchClientInput {
                 systemctl,
                 units,
                 expect_binary_sha256,
+                smoke_dir,
             } => ResearchClientAction::DeployReceipt {
                 study_root,
                 systemctl,
                 units,
                 expect_binary_sha256,
+                smoke_dir,
             },
             ResearchCommand::Status => ResearchClientAction::Status,
             ResearchCommand::Facts => ResearchClientAction::Facts,

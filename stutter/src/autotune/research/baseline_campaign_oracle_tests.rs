@@ -461,7 +461,9 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
                 controller.dir.path(),
                 crate::syscall::geteuid(),
             ),
-            deployment_attested: simulated_deployment_attested(),
+            deployment: crate::autotune::research::deploy_qualification::Deployment::complete(
+                simulated_deployment_attested(),
+            ),
             lease: Some(simulated_lease_facts(&run_of.parent)),
             host: Some(crate::autotune::research::host_baseline::tests::facts(
                 &run_of.parent,

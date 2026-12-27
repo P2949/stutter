@@ -60,6 +60,7 @@ pub(crate) mod crosswalk_producer;
 )]
 pub(crate) mod cyberpunk;
 pub(crate) mod decision_facts;
+pub(crate) mod deploy_qualification;
 pub(crate) mod deploy_receipt;
 #[cfg(feature = "wayland-probe")]
 pub(crate) mod desktop_idle;

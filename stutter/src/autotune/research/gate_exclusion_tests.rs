@@ -121,7 +121,7 @@ fn a_justified_no_op_resolves_g5_only_beside_a_passing_owned_pressure_control() 
             protected_state: Ok(()),
             hardware: Ok(()),
             control_socket: None,
-            deployment_attested: false,
+            deployment: Default::default(),
             lease: None,
             host: None,
         });
@@ -158,7 +158,7 @@ fn g3_needs_the_mandatory_resident_observation_whether_or_not_any_direct_frame_r
             protected_state: Ok(()),
             hardware: Ok(()),
             control_socket: None,
-            deployment_attested: false,
+            deployment: Default::default(),
             lease: None,
             host: None,
         });

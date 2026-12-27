@@ -108,9 +108,24 @@ Nothing here has run against a real game: the real frame sources' behaviour is u
 `stutter research deploy-receipt --study-root <private dir> --systemctl <store path> --unit <unit>... --expect-binary-sha256 <hex>`
 reads (read-only, locally) what each Stutter unit actually runs: the `ExecStart` store path, that file's
 SHA-256 and the unit's active state, and writes `deploy-receipt-<unix>.json` into the study directory.
-G8 is accepted only when the newest receipt says every unit is active and runs the expected pin **and**
-that binary is the one performing the verification (`/proc/self/exe`). A flake pin or a built store
-object is not a running service; a receipt about some other binary attests nothing about this one.
+**Identity** holds only when every unit is active, its main process is executing the expected pin (the executable is
+hashed; a process's `argv[0]` is not evidence) and that binary is the one performing the verification
+(`/proc/self/exe`). The worker runs as root, so its image can only be read by a capture run as root; the record is then
+handed to the study's owner.
+
+**G8** needs identity and each of the following, and names what is missing:
+
+| Blocker | What supplies it |
+|---|---|
+| `ProductionSmokeMissing`, `...OfAnotherBuild`, `...NotPassed` | `--smoke-dir <evidence>` of a `production-smoke` run of this binary with status PASS |
+| `SystemClosureNotBound` | the running system's own unit files name each unit's executable |
+| `RollbackGenerationNotRetained` | the previous system generation still resolves |
+| `NixValidationAndActivationNotReviewed`, `DeploymentReviewOfAnotherSystem`, `DeploymentReviewRefused` | `deploy-review-<unix>.json`, written by the owner |
+
+The review record is `{"reviewed_unix", "toplevel", "nix_validation_receipt_sha256", "nix_validation_exit_status",
+"activation_scope_accepted"}`. It states that the owner read the activation preview (every unit changed, restarted or
+reloaded, not only Stutter's) and the NixOS validation receipt. Stutter never writes it. A flake pin or a built store
+object is not a running service.
 
 ## Lease inspection (G1)
 

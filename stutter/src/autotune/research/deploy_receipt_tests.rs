@@ -300,32 +300,20 @@ fn unit_names_are_validated_before_anything_runs() {
 }
 
 #[test]
-fn where_the_executable_is_unreadable_the_process_must_report_the_units_own_store_path() {
+fn a_process_whose_image_cannot_be_read_attests_nothing_whatever_it_says_of_itself() {
     let me = sha(b"verifier");
     let (good, _store, _proc) = healthy(b"verifier");
-    // The service processes are not readable by the user: no executable hash can be taken.
+    // The service processes are not readable by the user: no executable hash can be taken, and argv[0] still names the
+    // unit's own store path.
     let mut unprivileged = good.clone();
     for unit in &mut unprivileged.units {
         unit.running_binary_sha256 = None;
     }
     assert_eq!(
         attested(&unprivileged, &me, Some("b1"), NOW, bound()),
-        Ok(())
+        Err("UnitImageUnreadable")
     );
-    // Then it must name this unit's own immutable path, and be an identified process.
-    let mut elsewhere = unprivileged.clone();
-    elsewhere.units[0].running_argv0 = Some("/nix/store/other-stutter".into());
-    assert_eq!(
-        attested(&elsewhere, &me, Some("b1"), NOW, bound()),
-        Err("UnitNotRunningThisBinary")
-    );
-    let mut unnamed = unprivileged.clone();
-    unnamed.units[1].running_argv0 = None;
-    assert_eq!(
-        attested(&unnamed, &me, Some("b1"), NOW, bound()),
-        Err("UnitNotRunningThisBinary")
-    );
-    let mut unidentified = unprivileged;
+    let mut unidentified = good.clone();
     unidentified.units[0].start_ticks = None;
     assert_eq!(
         attested(&unidentified, &me, Some("b1"), NOW, bound()),

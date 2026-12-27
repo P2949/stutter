@@ -73,7 +73,7 @@ pub struct VerdictInputs<'a> {
     /// G1: the control socket and its directory as inspected read-only (`control_socket`).
     pub control_socket: Option<super::control_socket::ControlSocketFacts>,
     /// G8: the deployed binary is attested by a receipt (see `deploy_receipt`).
-    pub deployment_attested: bool,
+    pub deployment: super::deploy_qualification::Deployment,
     /// G1: what a read-only inspection of the campaign's lease found.
     pub lease: Option<super::gate_verdict::LeaseFacts>,
     /// G0: the host as read now against what the campaign froze.
@@ -158,7 +158,7 @@ fn judge_inner(inputs: &VerdictInputs<'_>, preparing: bool) -> Verdict {
         protected_state: inputs.protected_state,
         hardware: inputs.hardware,
         control_socket: inputs.control_socket,
-        deployment_attested: inputs.deployment_attested,
+        deployment: inputs.deployment.clone(),
         lease: inputs.lease,
         host: inputs.host,
     };
