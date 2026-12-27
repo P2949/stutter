@@ -71,6 +71,8 @@ pub enum LaunchOutcome {
 /// Absent snapshots taken after a lost acknowledgement. They only look for a late-appearing unit;
 /// they never prove nothing will start, so they cannot yield `NeverStarted` on their own.
 pub const ABSENT_CONFIRMATIONS: u32 = 3;
+/// Between absent observations, so that a job still being queued can show itself to a later one.
+const ABSENT_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// `gate` is the last time-sensitive check (idle age, authorization window, ...). The port runs it after every slow
 /// step (both durable writes, the manager authentication and the transport's revalidation), immediately before
@@ -114,6 +116,9 @@ fn reconcile(
 ) -> anyhow::Result<LaunchOutcome> {
     let mut absent = 0;
     for _ in 0..ABSENT_CONFIRMATIONS {
+        if absent > 0 {
+            std::thread::sleep(ABSENT_PAUSE);
+        }
         match port.unit_state(unit)? {
             UnitState::Active => return Ok(LaunchOutcome::Running),
             UnitState::Finished => return Ok(LaunchOutcome::FinishedAlready),

@@ -641,12 +641,6 @@ fn a_restarted_driver_seals_only_a_provably_settled_interrupted_attempt() {
             )
         }
     };
-    // The launch left only a request marker, no transaction record: never assumed settled.
-    let error = settled(UnitState::Finished)(&mut recovered, adopted.clone(), now + 1).unwrap_err();
-    assert!(error.to_string().contains("UnsafeToResume"), "{error:#}");
-    assert!(recovered.journal.verify().is_err(), "nothing was sealed");
-
-    // With a durable sent-and-reconciled launch and every witness settled, it is retired.
     let unit = launch_unit_name(&intent.digest().unwrap(), adopted.index, adopted.attempt).unwrap();
     let attempt = File::from(
         crate::syscall::openat_dir_nofollow(
@@ -656,7 +650,13 @@ fn a_restarted_driver_seals_only_a_provably_settled_interrupted_attempt() {
         )
         .unwrap(),
     );
+    // A prepared request with no record of the send stays unresolved: never assumed settled.
     record_phase(&attempt, LaunchPhase::Prepared, &unit).unwrap();
+    let error = settled(UnitState::Finished)(&mut recovered, adopted.clone(), now + 1).unwrap_err();
+    assert!(error.to_string().contains("UnsafeToResume"), "{error:#}");
+    assert!(recovered.journal.verify().is_err(), "nothing was sealed");
+
+    // With a durable sent-and-reconciled launch and every witness settled, it is retired.
     record_phase(&attempt, LaunchPhase::Sent, &unit).unwrap();
     record_outcome_with_invocation(
         &attempt,
