@@ -354,7 +354,10 @@ pub fn explain_for_objective(input: ObjectiveComparisonInput<'_>) -> decision::O
         target_disappeared: input.target_disappeared,
     });
 
-    let result = compare_result_for_objective(input.clone(), generic_score_result.clone());
+    let result = common::no_improvement_without_frames(
+        &input,
+        compare_result_for_objective(input.clone(), generic_score_result.clone()),
+    );
     decision::ObjectiveDecision::from_comparison(&input, &generic_score_result, result)
 }
 

@@ -246,6 +246,21 @@ pub(super) fn reject_if_foreground_regressed(
     None
 }
 
+/// Whatever the objective, a candidate that stopped producing the frames its baseline had is not an improvement: no
+/// frame veto could judge it. A regression found by other evidence stands.
+pub(super) fn no_improvement_without_frames(
+    input: &ObjectiveComparisonInput<'_>,
+    result: ExperimentResult,
+) -> ExperimentResult {
+    let lost = input.baseline.score.frame_p99_ms > 0.0 && input.candidate.score.frame_p99_ms <= 0.0;
+    if lost && matches!(result, ExperimentResult::Improved { .. }) {
+        return ExperimentResult::Inconclusive {
+            reason: "the candidate window has no frames to compare with the baseline's".to_owned(),
+        };
+    }
+    result
+}
+
 /// A score's frame p99 of zero means no frame was seen, never a zero frame time.
 pub(super) fn score_frame_p99_regressed(
     input: &ObjectiveComparisonInput<'_>,

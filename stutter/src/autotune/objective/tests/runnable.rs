@@ -58,6 +58,24 @@ fn runnable_improvement_detected_with_flat_generic_score() {
     );
 }
 
+/// The game stopped rendering while its scheduling latency fell: not an improvement.
+#[test]
+fn a_runnable_gain_with_the_frames_gone_is_inconclusive() {
+    let baseline = score(1_000, 12.0, 1);
+    let candidate = score(1_000, 0.0, 1);
+    let result = compare(
+        ObjectiveKind::GameRunnableLatency,
+        &baseline,
+        &candidate,
+        &runnable(&baseline, 4_000_000),
+        &runnable(&candidate, 2_000_000),
+    );
+    assert!(
+        matches!(&result, ExperimentResult::Inconclusive { reason } if reason.contains("no frames")),
+        "{result:?}"
+    );
+}
+
 #[test]
 fn runnable_primary_can_improve_despite_generic_score_regression() {
     let baseline = score(1_000, 12.0, 1);
