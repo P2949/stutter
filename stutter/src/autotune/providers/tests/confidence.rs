@@ -155,3 +155,31 @@ fn confidence_calibration_caps_vm_without_memory_or_writeback_signal() {
 
     assert!(proposal.confidence <= 0.60);
 }
+
+/// PL-04: `NaN.min(cap)` is `cap`, so a provider's non-finite confidence must be dropped before the clamp.
+#[test]
+fn a_non_finite_confidence_is_never_calibrated_into_a_passing_one() {
+    let observation = AutotuneObservation {
+        active_tasks: vec![active_task_snapshot()],
+        ..AutotuneObservation::default()
+    };
+    let context = system_context_for_observation(&observation);
+    let policy = policy(DaemonMode::Suggest);
+    let health = SystemHealthSnapshot::default();
+    let controller_state = ControllerRuntimeState::default();
+    let input = CandidateProviderInput {
+        observation: &observation,
+        daemon_policy: &policy,
+        capabilities: &observation.capabilities,
+        system_health: &health,
+        system_context: &context,
+        controller_state: &controller_state,
+        profiles: &[],
+    };
+
+    for confidence in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let proposal =
+            calibrate_provider_proposal(calibration_proposal("nice", confidence), &input);
+        assert_eq!(proposal.confidence, 0.0, "{confidence}");
+    }
+}

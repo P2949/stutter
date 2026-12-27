@@ -85,7 +85,9 @@ pub fn classify_situation(
         ..SituationClassification::default()
     };
 
-    if observation.focus_confidence < crate::autotune::DEFAULT_MIN_FOCUS_CONFIDENCE {
+    if !observation.focus_confidence.is_finite()
+        || observation.focus_confidence < crate::autotune::DEFAULT_MIN_FOCUS_CONFIDENCE
+    {
         classification
             .blockers
             .push(SituationBlocker::LowFocusConfidence);

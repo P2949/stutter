@@ -246,7 +246,12 @@ pub(crate) fn calibrate_provider_proposal(
         _ => {}
     }
 
-    proposal.confidence = proposal.confidence.min(cap).clamp(0.0, 1.0);
+    // `NaN.min(cap)` is `cap`: a confidence that is not a number would leave here as a full one.
+    proposal.confidence = if proposal.confidence.is_finite() {
+        proposal.confidence.min(cap).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     proposal
 }
 

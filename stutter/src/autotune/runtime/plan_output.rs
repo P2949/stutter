@@ -46,6 +46,7 @@ impl AutotuneRuntime {
         if observation.data_quality.blocks_action()
             || observation.focus_is_idle_or_unknown()
             || observation.focus_has_critical_realtime_warning()
+            || !observation.focus_confidence.is_finite()
             || observation.focus_confidence < self.controller.policy.min_focus_confidence
         {
             self.last_plan_result = Some(PlanResult {

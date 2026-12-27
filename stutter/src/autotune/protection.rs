@@ -44,7 +44,9 @@ pub fn mutation_allowed_for_pid(
         };
     }
 
-    if observation.focus_confidence < crate::autotune::DEFAULT_MIN_FOCUS_CONFIDENCE {
+    if !observation.focus_confidence.is_finite()
+        || observation.focus_confidence < crate::autotune::DEFAULT_MIN_FOCUS_CONFIDENCE
+    {
         return ProtectionDecision::UnknownDeny {
             reason: format!(
                 "{candidate_family} candidate target denied because focus confidence is low"
