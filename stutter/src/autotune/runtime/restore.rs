@@ -38,7 +38,7 @@ impl AutotuneRuntime {
                 experiment.candidate.candidate_name().to_owned(),
                 experiment
                     .candidate
-                    .matches_active_config(active_config_input),
+                    .matches_applied_config(&experiment.rollback, active_config_input),
                 self.config.simulate_action_effects
                     && matches!(&experiment.candidate, CandidateAction::Fake { .. }),
             )

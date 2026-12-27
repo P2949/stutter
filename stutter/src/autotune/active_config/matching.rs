@@ -638,7 +638,7 @@ fn process_recorded_tree_relation(mut pid: u32, root_pid: u32) -> Option<bool> {
     None
 }
 
-fn recorded_task_is_gone(
+pub(super) fn recorded_task_is_gone(
     tid: u32,
     process_pid: Option<u32>,
     expected_process_start: Option<u64>,
