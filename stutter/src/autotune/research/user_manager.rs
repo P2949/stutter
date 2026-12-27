@@ -429,28 +429,23 @@ impl VerifiedUserManager {
         member: &str,
         signature: &str,
         body: &[u8],
-        permit: Option<&mut super::launch_txn::LaunchPermit>,
+        mut permit: Option<&mut super::launch_txn::LaunchPermit>,
     ) -> Result<Vec<Value>, BusFault> {
         self.revalidate().map_err(|error| {
             log::warn!("user-manager revalidation failed: {error:#}");
             BusFault::NotSent
         })?;
-        // Revalidation can block: the caller's own deadline and idle reading are judged only after it.
-        if let Some(permit) = permit {
-            permit().map_err(|_| BusFault::NotSent)?;
-        }
+        // Revalidation and a slow socket can both block: the caller's deadline and idle reading are judged at the write.
+        let mut permitted = || permit.as_mut().is_none_or(|permit| permit().is_ok());
         let sender = self.identity.unique_name.clone();
-        match self.client.call_with_sender(
-            SYSTEMD_DESTINATION,
-            path,
-            interface,
-            member,
-            signature,
-            body,
-            Some(&sender),
-        ) {
+        let target = (SYSTEMD_DESTINATION, path, interface, member);
+        match self
+            .client
+            .call_gated(target, (signature, body), Some(&sender), &mut permitted)
+        {
             Ok(values) => Ok(values),
             Err(DbusError::Remote(error)) => Err(BusFault::Remote(error)),
+            Err(DbusError::NotSent) => Err(BusFault::NotSent),
             Err(_) => Err(BusFault::Uncertain),
         }
     }

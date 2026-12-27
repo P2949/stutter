@@ -73,7 +73,8 @@ impl DesktopIdleMonitor {
                 .ok()
                 .and_then(|last| *last)
                 .is_some_and(|(at, seen)| {
-                    at.elapsed() <= std::time::Duration::from_secs(3)
+                    // The observer reports at least every second, and at once on resumed input.
+                    at.elapsed() <= std::time::Duration::from_secs(2)
                         && seen
                             == DesktopIdleObservation::Monitoring {
                                 inhibitor_idle: true,

@@ -82,8 +82,42 @@ fn write_all_until(
     Ok(())
 }
 
+/// Writes `frame`, asking `permit` immediately before every attempt until the socket takes its first byte: a socket
+/// that is not yet writable must not carry a request out after the caller's window closed (Audit 51, A50-01). Until
+/// then a refusal or a timeout has sent nothing; afterwards the request may have arrived.
+fn write_permitted(
+    stream: &mut UnixStream,
+    frame: &[u8],
+    deadline: Instant,
+    permit: &mut dyn FnMut() -> bool,
+) -> Result<(), DbusError> {
+    stream.set_nonblocking(true)?;
+    let first = loop {
+        if !permit() || remaining(deadline).is_err() {
+            break Err(DbusError::NotSent);
+        }
+        match stream.write(frame) {
+            Ok(0) => break Err(DbusError::NotSent),
+            Ok(count) => break Ok(count),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                ) =>
+            {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(error) => break Err(error.into()),
+        }
+    };
+    stream.set_nonblocking(false)?;
+    write_all_until(stream, &frame[first?..], deadline)
+}
+
 #[derive(Debug)]
 pub enum DbusError {
+    /// The caller's permit refused, or the socket never took a byte: nothing was sent.
+    NotSent,
     Io(std::io::Error),
     Wire(WireError),
     /// The server did not accept EXTERNAL authentication.
@@ -280,22 +314,31 @@ impl DbusClient {
         body: &[u8],
         expected_sender: Option<&str>,
     ) -> Result<Vec<Value>, DbusError> {
+        let target = (destination, path, interface, member);
+        self.call_gated(target, (signature, body), expected_sender, &mut || true)
+    }
+
+    /// As `call_with_sender`, sending only while `permit` holds.
+    pub(crate) fn call_gated(
+        &mut self,
+        (destination, path, interface, member): (&str, &str, &str, &str),
+        (signature, body): (&str, &[u8]),
+        expected_sender: Option<&str>,
+        permit: &mut dyn FnMut() -> bool,
+    ) -> Result<Vec<Value>, DbusError> {
         let serial = self.next_serial;
         self.next_serial = self.next_serial.wrapping_add(1).max(1);
         let deadline = self.operation_deadline();
-        write_all_until(
-            &mut self.stream,
-            &method_call(
-                serial,
-                destination,
-                path,
-                interface,
-                member,
-                signature,
-                body,
-            ),
-            deadline,
-        )?;
+        let frame = method_call(
+            serial,
+            destination,
+            path,
+            interface,
+            member,
+            signature,
+            body,
+        );
+        write_permitted(&mut self.stream, &frame, deadline, permit)?;
         for _ in 0..MAX_SKIPPED {
             if Instant::now() > deadline {
                 return Err(DbusError::TimedOut);
@@ -474,5 +517,50 @@ mod deadline_tests {
             Err(DbusError::TimedOut)
         ));
         assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    fn drain(reader: &mut UnixStream) -> Vec<u8> {
+        reader.set_nonblocking(true).unwrap();
+        let (mut all, mut chunk) = (Vec::new(), [0_u8; 65536]);
+        while let Ok(count) = reader.read(&mut chunk) {
+            if count == 0 {
+                break;
+            }
+            all.extend_from_slice(&chunk[..count]);
+        }
+        all
+    }
+
+    #[test]
+    fn a_socket_that_is_not_writable_in_time_carries_nothing_out_later() {
+        let (mut writer, mut reader) = UnixStream::pair().unwrap();
+        writer.set_nonblocking(true).unwrap();
+        let filler = [0_u8; 65536];
+        while writer.write(&filler).is_ok_and(|count| count > 0) {}
+        writer.set_nonblocking(false).unwrap();
+        // The window closes while the request waits for room, and only then does the peer read.
+        let closes = Instant::now() + Duration::from_millis(30);
+        let outcome = write_permitted(
+            &mut writer,
+            b"start-request",
+            Instant::now() + Duration::from_secs(2),
+            &mut || Instant::now() < closes,
+        );
+        assert!(matches!(outcome, Err(DbusError::NotSent)));
+        assert!(drain(&mut reader).iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn a_request_is_refused_whole_or_is_uncertain_once_any_of_it_left() {
+        let (mut writer, mut reader) = UnixStream::pair().unwrap();
+        let deadline = || Instant::now() + Duration::from_millis(100);
+        let refused = write_permitted(&mut writer, b"request", deadline(), &mut || false);
+        assert!(matches!(refused, Err(DbusError::NotSent)));
+        assert!(drain(&mut reader).is_empty());
+        // More than the socket holds: part of it leaves and the rest never does, which is not "nothing sent".
+        let large = vec![1_u8; 4 * 1024 * 1024];
+        let partial = write_permitted(&mut writer, &large, deadline(), &mut || true);
+        assert!(matches!(partial, Err(DbusError::TimedOut)));
+        assert!(!drain(&mut reader).is_empty());
     }
 }
