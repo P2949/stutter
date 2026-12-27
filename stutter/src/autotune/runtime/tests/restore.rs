@@ -566,7 +566,7 @@ fn accepted_external_resync_settles_and_retires_each_worker_managed_kept_entry()
     let mut config = AutotuneRuntimeConfig::from_daemon_config(daemon_config, None);
     config.history_log = None;
     config.controller_journal_path = Some(journal_path.clone());
-    let runtime = AutotuneRuntime::new(config);
+    let mut runtime = AutotuneRuntime::new(config);
 
     runtime
         .retire_kept_actions_for_resync(std::slice::from_ref(&kept))

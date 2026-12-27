@@ -203,6 +203,7 @@ pub(crate) use research_event_path::event_revert_at;
 pub(crate) use research_settlement::gated_revert_at;
 
 mod restore;
+mod resync_partial;
 
 /// A real apply on a stand-in process that changed nothing because the runtime's bounded `/proc` scan did not reach it,
 /// which a loaded host makes happen: the dry run saw no effect or no eligible task, or the readback saw none and the

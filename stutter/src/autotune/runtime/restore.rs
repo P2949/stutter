@@ -197,8 +197,8 @@ impl AutotuneRuntime {
                             ),
                         });
                     }
-                    let abandoned = self
-                        .controller
+                    let abandoned = kept.len();
+                    self.controller
                         .active_profile_state
                         .abandon_kept_actions_for_external_resync();
                     AutotuneDecision::Noop {
@@ -266,36 +266,48 @@ impl AutotuneRuntime {
             .map(|_| ())
     }
 
+    /// Each token is settled and its ledger entry retired before the next, so a later failure can
+    /// never leave an already accepted mutation to be replayed. Every action is attempted.
     pub(super) fn retire_kept_actions_for_resync(
-        &self,
+        &mut self,
         kept: &[crate::autotune::kept::KeptCandidateState],
     ) -> anyhow::Result<()> {
         let has_mutation = kept
             .iter()
             .any(|action| action.candidate.is_mutation_provider());
-        let journal = self.config.controller_journal_path.as_deref();
+        let journal = self.config.controller_journal_path.clone();
         anyhow::ensure!(
             !has_mutation || journal.is_some(),
             "kept mutation has no configured durable controller journal"
         );
+        let mut failures = Vec::new();
         for action in kept {
-            if action.candidate.is_mutation_provider()
-                && self.worker_managed_token(&action.candidate.safety_class())
-            {
-                self.settle_external_token(&action.candidate, &action.rollback)?;
+            match self.retire_kept_action(action, journal.as_deref()) {
+                Ok(()) => self
+                    .controller
+                    .active_profile_state
+                    .forget_kept_action(&action.experiment_id),
+                Err(error) => failures.push(format!("{}: {error:#}", action.experiment_id)),
             }
+        }
+        anyhow::ensure!(failures.is_empty(), "{}", failures.join("; "));
+        Ok(())
+    }
+
+    fn retire_kept_action(
+        &self,
+        action: &crate::autotune::kept::KeptCandidateState,
+        journal: Option<&std::path::Path>,
+    ) -> anyhow::Result<()> {
+        if action.candidate.is_mutation_provider()
+            && self.worker_managed_token(&action.candidate.safety_class())
+        {
+            self.settle_external_token(&action.candidate, &action.rollback)?;
         }
         if let Some(journal) = journal {
             let ledger = crate::autotune::kept_ledger::kept_ledger_path(journal);
-            for action in kept {
-                crate::autotune::kept_ledger::retire_kept(&ledger, &action.experiment_id)
-                    .with_context(|| {
-                        format!(
-                            "token for kept action {} retired but its durable kept ledger remains",
-                            action.experiment_id
-                        )
-                    })?;
-            }
+            crate::autotune::kept_ledger::retire_kept(&ledger, &action.experiment_id)
+                .context("token retired but its durable kept ledger entry remains")?;
         }
         Ok(())
     }
