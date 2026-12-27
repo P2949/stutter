@@ -292,6 +292,7 @@ mod steam_inventory;
     )
 )]
 pub(crate) mod steam_port;
+pub(crate) mod study_entries;
 #[cfg_attr(not(test), expect(dead_code, reason = "staged"))]
 pub(crate) mod study_executor;
 #[cfg_attr(

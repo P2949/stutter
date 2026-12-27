@@ -326,10 +326,7 @@ fn recover_children(
         }
         Err(error) => return Err(error.into()),
     };
-    let mut names = Vec::new();
-    for entry in std::fs::read_dir(format!("/proc/self/fd/{}", studies.as_raw_fd()))? {
-        names.push(entry?.file_name().to_string_lossy().into_owned());
-    }
+    let mut names = crate::autotune::research::study_entries::study_names(&studies)?;
     let plan = crate::autotune::research::child_study::plan(parent)?;
     names.sort_by_key(|name| {
         plan.iter()

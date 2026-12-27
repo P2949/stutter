@@ -22,19 +22,11 @@ pub(super) fn started_tries(campaign: &File, uid: u32) -> anyhow::Result<(Vec<St
     };
     let mut units = vec![campaign.try_clone()?];
     if let Some(studies) = open(campaign, "studies")? {
-        for entry in std::fs::read_dir(format!(
-            "/proc/self/fd/{}",
-            std::os::fd::AsRawFd::as_raw_fd(&studies)
-        ))? {
-            let name = entry?.file_name();
-            let name = name
-                .to_str()
-                .ok_or_else(|| anyhow::anyhow!("a child study has an unreadable name"))?;
+        for name in crate::autotune::research::study_entries::study_names(&studies)? {
             units.push(File::from(crate::syscall::openat_dir_nofollow(
                 studies.as_fd(),
-                name,
+                &name,
             )?));
-            anyhow::ensure!(units.len() <= 4_096, "too many studies to verify");
         }
     }
     // Each dedicated slot that launched has its own journal and dispatch under its launch tree, re-proven like a study's. The
@@ -199,5 +191,20 @@ impl ResearchCoordinator {
         witness: Option<Box<dyn Fn() -> anyhow::Result<usize> + Send>>,
     ) {
         self.retire_tokens = witness;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stray_file_among_the_studies_does_not_block_the_started_tries() {
+        let campaign = tempfile::tempdir().unwrap();
+        std::fs::create_dir(campaign.path().join("studies")).unwrap();
+        std::fs::write(campaign.path().join("studies/notes.txt"), "x").unwrap();
+        let campaign = File::open(campaign.path()).unwrap();
+        let (tries, journaled) = started_tries(&campaign, crate::syscall::geteuid()).unwrap();
+        assert!(tries.is_empty() && !journaled);
     }
 }

@@ -133,11 +133,7 @@ pub(super) fn verify_no_attempts(
     let mut recovered = Vec::new();
     if let Some(studies) = studies {
         let plan = crate::autotune::research::child_study::plan(&intent)?;
-        for entry in std::fs::read_dir(format!("/proc/self/fd/{}", studies.as_raw_fd()))? {
-            let name = entry?
-                .file_name()
-                .into_string()
-                .map_err(|_| anyhow::anyhow!("invalid child study name"))?;
+        for name in crate::autotune::research::study_entries::study_names(&studies)? {
             let study = File::from(crate::syscall::openat_dir_nofollow(studies.as_fd(), &name)?);
             let metadata = study.metadata()?;
             anyhow::ensure!(
