@@ -434,7 +434,7 @@ fn g0_stands_on_a_host_that_has_not_moved_from_what_the_campaign_froze() {
 #[test]
 fn g9_needs_the_holdout_to_reproduce_its_confirmation_not_merely_to_be_a_sound_run() {
     let studies = full(Some(StudyResult::Qualified));
-    let g9 = |replication: Option<bool>| {
+    let g9 = |replication, observed: Result<(), &'static str>| {
         let verdicts = gates(&GateInputs {
             raw_files_verified: true,
             loaded_runtime_qualified: true,
@@ -446,7 +446,7 @@ fn g9_needs_the_holdout_to_reproduce_its_confirmation_not_merely_to_be_a_sound_r
             replication,
             fault_matrix: Err("NoFaultMatrixReceipt"),
             pressure_control: Err("NoPressureControl"),
-            resident_observation: Ok(()),
+            resident_observation: observed,
             protected_state: Ok(()),
             hardware: Ok(()),
             control_socket: Some(SOCKET),
@@ -457,9 +457,11 @@ fn g9_needs_the_holdout_to_reproduce_its_confirmation_not_merely_to_be_a_sound_r
         of(&verdicts, "G9").blockers.clone()
     };
     // A contradicting or inconclusive holdout is a sound measurement that reproduces nothing.
-    assert!(g9(Some(false)).contains(&"HoldoutDoesNotReplicate"));
-    assert!(!g9(Some(true)).contains(&"HoldoutDoesNotReplicate"));
-    assert!(g9(None).contains(&"HoldoutReplicationMissing"));
+    assert!(g9(Some(false), Ok(())).contains(&"HoldoutDoesNotReplicate"));
+    assert!(!g9(Some(true), Ok(())).contains(&"HoldoutDoesNotReplicate"));
+    assert!(g9(None, Ok(())).contains(&"HoldoutReplicationMissing"));
+    // A holdout that replicates does not stand without the resident observation under it.
+    assert!(g9(Some(true), Err("ResidentObservationNotCollected")).contains(&"G3NotAccepted"));
 }
 
 #[test]

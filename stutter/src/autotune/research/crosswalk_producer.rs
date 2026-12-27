@@ -11,7 +11,8 @@
 //!   looked at once per interval in which the runtime saw the game.
 //!
 //! A dossier with a single attempt short of the sample floor, or no window at all, is not produced: absence stays
-//! `NotObservedInThisCampaign`. Nothing here upgrades a dossier from a plan or a fixture.
+//! `NotObservedInThisCampaign`. Nothing at all is produced while a child's sealed evidence holds a completed attempt
+//! that had to be observed and no window covers it: what another child saw does not stand for it. Nothing here upgrades a dossier from a plan or a fixture.
 
 use std::{collections::BTreeSet, fs::File, os::fd::AsFd};
 
@@ -135,6 +136,7 @@ fn raw(campaign: &File, uid: u32) -> anyhow::Result<Option<Raw>> {
     names.sort();
     // Only what a claim stands on is kept of each window, so an archive of any size the writer accepts can be read.
     let mut short = BTreeSet::new();
+    let mut uncovered = false;
     let (mut start, mut end) = (None::<u64>, None::<u64>);
     // The raw window files the observations stand on, by child and digest: the evidence names each, so it can be
     // reopened and checked against exactly what was read.
@@ -160,7 +162,9 @@ fn raw(campaign: &File, uid: u32) -> anyhow::Result<Option<Raw>> {
                 anyhow::bail!("CrosswalkChildWindowsUnreadable");
             }
         };
-        // A child with no window file kept none (it never observed a game). One whose file is there but cannot be read
+        let expected = attempts_to_observe(&studies, &child, &name, uid)?;
+        let mut covered = BTreeSet::new();
+        // A child with no window file kept none, which covers no attempt. One whose file is there but cannot be read
         // whole is a gap in the coverage, never a silent skip.
         let bytes = match archive::for_each_chunk(
             &child,
@@ -168,6 +172,7 @@ fn raw(campaign: &File, uid: u32) -> anyhow::Result<Option<Raw>> {
             uid,
             archive::MAX_ARCHIVE_BYTES,
             |_, window| {
+                covered.extend(window["attempt"].as_u64());
                 for (_, _, counter) in PRODUCED {
                     if window[counter].as_u64().unwrap_or(0) < MIN_SAMPLES {
                         short.insert(counter);
@@ -180,11 +185,16 @@ fn raw(campaign: &File, uid: u32) -> anyhow::Result<Option<Raw>> {
                 Ok(())
             },
         ) {
-            Ok(manifest) => manifest,
-            Err(error) if is_absent(&error) => continue,
+            Ok(manifest) => Some(manifest),
+            Err(error) if is_absent(&error) => None,
             Err(_) => anyhow::bail!("CrosswalkChildWindowsUnreadable"),
         };
+        uncovered |= !expected.is_subset(&covered);
+        let Some(bytes) = bytes else { continue };
         sources.push((name, stutter_core::hash::sha256_hex(&bytes)));
+    }
+    if uncovered {
+        short.extend(PRODUCED.map(|(_, _, counter)| counter));
     }
     Ok(match (start, end) {
         (Some(start), Some(end)) if start < end => Some(Raw {
@@ -195,6 +205,29 @@ fn raw(campaign: &File, uid: u32) -> anyhow::Result<Option<Raw>> {
         }),
         _ => None,
     })
+}
+
+/// The slots of the child's completed attempts that the resident runtime had to observe, from its sealed evidence.
+fn attempts_to_observe(
+    studies: &File,
+    child: &File,
+    name: &str,
+    uid: u32,
+) -> anyhow::Result<BTreeSet<u64>> {
+    let evidence = match crate::syscall::openat_dir_nofollow(child.as_fd(), "evidence") {
+        Ok(dir) => File::from(dir),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        Err(_) => anyhow::bail!("CrosswalkChildWindowsUnreadable"),
+    };
+    let evidence = super::report_store::read_evidence(&evidence, uid)
+        .map_err(|_| anyhow::anyhow!("CrosswalkChildWindowsUnreadable"))?;
+    let processes = super::child_verify_rules::processes_of(&evidence);
+    Ok(
+        super::child_verify_rules::observable(studies, name, uid, &processes)
+            .into_iter()
+            .map(|process| u64::from(process.slot))
+            .collect(),
+    )
 }
 
 /// What an observation artifact claims about its dossier.

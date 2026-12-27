@@ -213,6 +213,21 @@ fn streaming_visits_one_verified_chunk_at_a_time_and_stops_on_damage() {
         visited, 5,
         "chunks before the damage were verified, none after"
     );
+    // Damage in the very last chunk is found too: nothing is accepted on the strength of those before it.
+    write(&dir, uid, &encode(NAME, &rows).unwrap()).unwrap();
+    let last = tmp
+        .path()
+        .join(format!("resident-windows.{:03}.json", rows.len() - 1));
+    std::fs::write(last, b"{}").unwrap();
+    let mut visited = 0;
+    assert!(
+        for_each_chunk(&dir, NAME, uid, MAX_ARCHIVE_BYTES, |_, _| {
+            visited += 1;
+            Ok(())
+        })
+        .is_err()
+    );
+    assert_eq!(visited, rows.len() - 1);
 }
 
 #[test]

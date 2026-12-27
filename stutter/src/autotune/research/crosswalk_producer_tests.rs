@@ -317,3 +317,62 @@ fn an_archive_too_large_to_hold_whole_is_still_read_to_its_last_window() {
 
     assert_eq!(observed(&c), Some(vec!["5.13".into(), "5.22".into()]));
 }
+
+/// Seals a completed long session for `slot` as the child's evidence.
+fn completed(campaign: &Campaign, name: &str, slot: u32) {
+    let dir = campaign
+        .dir
+        .path()
+        .join("studies")
+        .join(name)
+        .join("evidence");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let session = json!({
+        "unit_id": "unit", "definition_sha256": "d".repeat(64), "started_unix": 1_000, "ended_unix": 1_100,
+        "measurement_started_ms": 0, "measurement_ended_ms": 1, "settlement_started_ms": 1,
+        "settled_at_ms": 1, "process": {"pid": 7, "start_ticks": 70, "uid": 1_000},
+        "phases": [], "max_poll_gap_seconds": null, "input": null, "settled": true,
+    });
+    let item = json!({ "schema_version": 1, "slot_index": slot, "average_fps": 1.0, "long_session": session });
+    let item: crate::autotune::research::report::AttemptEvidenceV1 =
+        serde_json::from_value(item).unwrap();
+    let attempt = crate::autotune::research::AttemptSlot {
+        study_sha256: "a".repeat(64),
+        context_sha256: "b".repeat(64),
+        index: slot,
+        arm: crate::autotune::research::ProtonSource::Ge,
+        attempt: 0,
+    };
+    crate::autotune::research::report_store::write_evidence(
+        &File::open(&dir).unwrap(),
+        &attempt,
+        &item,
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_completed_attempt_no_window_covers_is_not_stood_for_by_another_child() {
+    let c = campaign();
+    let mut row = window(50, 50, 50);
+    row["attempt"] = json!(0);
+    child(&c, "0123456789abcdef", vec![row.clone()]);
+    completed(&c, "0123456789abcdef", 0);
+    // The second child completed two attempts and only the first left a window.
+    child(&c, "fedcba9876543210", vec![row]);
+    completed(&c, "fedcba9876543210", 0);
+    completed(&c, "fedcba9876543210", 1);
+    produce(&c.file, c.uid, CAMPAIGN).unwrap();
+    assert_eq!(observed(&c), None);
+
+    // And one whose window file is gone altogether, as if it had never measured.
+    let lost = campaign();
+    child(&lost, "0123456789abcdef", vec![window(50, 50, 50)]);
+    let other = lost.dir.path().join("studies/fedcba9876543210");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o700)).unwrap();
+    completed(&lost, "fedcba9876543210", 0);
+    produce(&lost.file, lost.uid, CAMPAIGN).unwrap();
+    assert_eq!(observed(&lost), None);
+}

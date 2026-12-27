@@ -397,10 +397,18 @@ fn gates_inner(inputs: &GateInputs<'_>, preparing: bool) -> Vec<GateVerdict> {
         Some(false) => g9.push("HoldoutDoesNotReplicate"),
         None => g9.push("HoldoutReplicationMissing"),
     }
-    for (name, blockers) in [("G2", &g2), ("G4", &g4), ("G5", &g5), ("G7", &g7)] {
+    let measured = [
+        ("G2", &g2),
+        ("G3", &g3),
+        ("G4", &g4),
+        ("G5", &g5),
+        ("G7", &g7),
+    ];
+    for (name, blockers) in measured {
         if !blockers.is_empty() {
             g9.push(match name {
                 "G2" => "G2NotAccepted",
+                "G3" => "G3NotAccepted",
                 "G4" => "G4NotAccepted",
                 "G5" => "G5NotAccepted",
                 _ => "G7NotAccepted",
