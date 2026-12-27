@@ -8,10 +8,15 @@ const POINTER_WARNINGS: &str = "[WARN  stutter::ebpf::tracepoint_format] tracepo
     path=/sys/kernel/tracing/events/block/block_rq_issue/format field=rq read_type=u64 request pointer\n\
     [WARN  stutter::ebpf::load] Block I/O correlation is approximate: using dev+sector hashing.\n";
 
+/// The line that names the recording: a task it summarised, and why it stopped.
+const END_LINES: &str = "[INFO  stutter::metrics::output] session task=424 comm=bash samples=847\n\
+    [INFO  stutter::session] exiting stop_reason=max_duration_reached\n";
+
 fn session(stat_waits: u64, kms_requested: bool) -> String {
     format!(
         r#"{{"config":{{"stat_wait":true,"faults":true,"block_io":true,"kms_timing":{kms_requested},
-        "drm_fence_latency":true,"irq_latency":true}},"tasks":[{{"stat_wait_count":{stat_waits}}}],
+        "drm_fence_latency":true,"irq_latency":true}},"stop_reason":"max_duration_reached",
+        "tasks":[{{"task":424,"stat_wait_count":{stat_waits}}}],
         "cpu_freq_sample_count":0,"block_io_event_count":3,"kms_flip_event_count":0,
         "drm_fence_event_count":0,"irq_event_count":0}}"#
     )
@@ -22,6 +27,11 @@ fn check(name: &str, log: &str, session: &str) -> (bool, String) {
     let directory =
         std::env::temp_dir().join(format!("stutter-vm-probes-{name}-{}", std::process::id()));
     fs::create_dir_all(&directory).unwrap();
+    let log = if log.is_empty() {
+        String::new()
+    } else {
+        format!("{log}{END_LINES}")
+    };
     fs::write(directory.join("log"), log).unwrap();
     fs::write(directory.join("session.json"), session).unwrap();
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/smoke/check_vm_probes.sh");
@@ -94,6 +104,35 @@ fn a_run_that_shows_too_little_fails() {
         ),
     ] {
         let (passed, output) = check(name, &log, &session);
+        assert!(!passed, "{name}: {output}");
+    }
+}
+
+/// Audit 51, A51-08: a count the check cannot read, or files of two recordings, are not evidence.
+#[test]
+fn missing_malformed_and_foreign_evidence_fails_the_run() {
+    let good = session(7, true);
+    let kms = r#""kms_flip_event_count":0"#;
+    for (name, from, to) in [
+        ("negative", kms, r#""kms_flip_event_count":-1"#),
+        ("text", kms, r#""kms_flip_event_count":"unknown""#),
+        ("fraction", kms, r#""kms_flip_event_count":1.5"#),
+        ("absent", kms, r#""other":0"#),
+        (
+            "waits-text",
+            r#""stat_wait_count":7"#,
+            r#""stat_wait_count":"7""#,
+        ),
+        (
+            "waits-absent",
+            r#""stat_wait_count":7"#,
+            r#""other_count":7"#,
+        ),
+        ("other-stop", "max_duration_reached", "interrupted"),
+        ("other-task", r#""task":424"#, r#""task":425"#),
+    ] {
+        assert!(good.contains(from), "{name}");
+        let (passed, output) = check(name, SESSION_LINE, &good.replace(from, to));
         assert!(!passed, "{name}: {output}");
     }
 }

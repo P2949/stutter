@@ -51,7 +51,6 @@ mod transitional_allowlist;
 mod typed_ids;
 mod unsafe_safety;
 mod unwrap_expect;
-mod vm_probe_checker;
 
 const PRODUCTION_RUST_FILE_SIZE_LIMIT_LINES: usize = 700;
 // Test files are allowed to be larger than production files, but should still

@@ -77,7 +77,7 @@ fn admit_with(check: Check, interval: std::time::Duration) -> anyhow::Result<Adm
             // The thread ends when the generator drops its admission.
             while let Some(flag) = watched.upgrade() {
                 std::thread::sleep(interval);
-                if let Err(error) = check() {
+                if let Err(error) = answered(&check, interval.saturating_mul(3)) {
                     eprintln!("the CPU load is no longer admitted: {error:#}");
                     flag.store(true, std::sync::atomic::Ordering::Relaxed);
                     return;
@@ -85,6 +85,22 @@ fn admit_with(check: Check, interval: std::time::Duration) -> anyhow::Result<Adm
             }
         })?;
     Ok(Admission { stopped })
+}
+
+/// The check's answer within `limit`. One that hangs or panics has not admitted the load, which would otherwise run on
+/// to the end of its duration under a decision nobody is renewing.
+fn answered(check: &Check, limit: std::time::Duration) -> anyhow::Result<()> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let check = check.clone();
+    std::thread::Builder::new()
+        .name("pressure-recheck".into())
+        .spawn(move || {
+            // The receiver is gone once the limit has passed.
+            let _ = sender.send(check());
+        })?;
+    receiver
+        .recv_timeout(limit)
+        .map_err(|_| anyhow::anyhow!("the pressure decision did not answer in {limit:?}"))?
 }
 
 #[cfg(test)]
@@ -108,6 +124,26 @@ mod tests {
             Ok(())
         });
         (check, asked)
+    }
+
+    #[test]
+    fn a_recheck_that_hangs_or_panics_withdraws_the_load() {
+        for hang in [true, false] {
+            let asked = Arc::new(AtomicU32::new(0));
+            let check: Check = Arc::new(move || {
+                if asked.fetch_add(1, Ordering::SeqCst) > 0 {
+                    assert!(hang, "the check died");
+                    std::thread::sleep(Duration::from_secs(30));
+                }
+                Ok(())
+            });
+            let admission = admit_with(check, Duration::from_millis(10)).unwrap();
+            let started = Instant::now();
+            while !admission.stopped() && started.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(admission.stopped(), "hang={hang}");
+        }
     }
 
     /// Every route to a busy loop passes through a producer that asks first. A caller (smoke, soak, the validation runner,

@@ -84,10 +84,15 @@ impl Drop for Jobs {
     }
 }
 
-/// Start `jobs` children and see each one succeed. A child that cannot be started or fails, or a withdrawn admission,
-/// ends the batch with an error and leaves no child behind.
+/// How long past their own duration the children may take before they count as stalled.
+const STALL_GRACE: Duration = Duration::from_secs(30);
+
+/// Start `jobs` children and see each one succeed. A child that cannot be started or fails, one still running after
+/// `limit`, or a withdrawn admission ends the batch with an error and leaves no child behind. Should this process be
+/// lost instead, each child still ends at its own duration, under its own admission.
 fn supervise(
     jobs: u32,
+    limit: Duration,
     spawn: &mut dyn FnMut() -> std::io::Result<Child>,
     stopped: &dyn Fn() -> bool,
 ) -> anyhow::Result<()> {
@@ -99,7 +104,12 @@ fn supervise(
         );
         running.0.push(spawn().context("start a compiler job")?);
     }
+    let started = Instant::now();
     while !running.0.is_empty() {
+        ensure!(
+            started.elapsed() < limit,
+            "a compiler job is still running after {limit:?}"
+        );
         ensure!(
             !stopped(),
             "the CPU load was withdrawn while it ran: the platform-health decision changed"
@@ -130,6 +140,7 @@ pub fn compile(child: &Path, jobs: u32, seconds: u64) -> anyhow::Result<()> {
     let admission = crate::pressure_gate::admit("the synthetic compile load")?;
     supervise(
         jobs,
+        Duration::from_secs(seconds) + STALL_GRACE,
         &mut || {
             Command::new(child)
                 .args(["live-burst", "--burst-ms", "18", "--period-ms", "20"])
@@ -189,11 +200,22 @@ mod tests {
         move || Command::new("sh").args(["-c", script]).spawn()
     }
 
+    const LONG: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn a_stalled_child_ends_the_batch_and_is_killed() {
+        let started = Instant::now();
+        let mut stalled = || Command::new("sleep").arg("30").spawn();
+        let error = supervise(2, MS * 100, &mut stalled, &|| false).unwrap_err();
+        assert!(error.to_string().contains("still running"), "{error:#}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
     #[test]
     fn a_batch_succeeds_only_when_every_child_does_and_leaves_none_behind() {
         let admitted = || false;
-        assert!(supervise(3, &mut shell("exit 0"), &admitted).is_ok());
-        assert!(supervise(3, &mut shell("exit 3"), &admitted).is_err());
+        assert!(supervise(3, LONG, &mut shell("exit 0"), &admitted).is_ok());
+        assert!(supervise(3, LONG, &mut shell("exit 3"), &admitted).is_err());
         // The second spawn fails: the first child is killed, not waited out.
         let started = Instant::now();
         let mut spawned = 0;
@@ -204,7 +226,7 @@ mod tests {
             }
             Command::new("sleep").arg("30").spawn()
         };
-        assert!(supervise(3, &mut partial, &admitted).is_err());
+        assert!(supervise(3, LONG, &mut partial, &admitted).is_err());
         // Withdrawn while the children run.
         let asked = Cell::new(0);
         let withdrawn = || {
@@ -212,7 +234,7 @@ mod tests {
             asked.get() > 4
         };
         let mut sleepers = || Command::new("sleep").arg("30").spawn();
-        assert!(supervise(2, &mut sleepers, &withdrawn).is_err());
+        assert!(supervise(2, LONG, &mut sleepers, &withdrawn).is_err());
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 }
