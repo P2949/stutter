@@ -5,14 +5,12 @@
 
 use super::*;
 
-/// A format for `tracepoint`, and a readable `block_getrq` beside the issue format.
+/// A format for `tracepoint`, and readable `block_getrq`, merge and requeue formats beside the issue format.
 fn write_block_format(events_root: &Path, tracepoint: &str, contents: &str) {
     if tracepoint == "block_rq_issue" {
-        write_block_format(
-            events_root,
-            "block_getrq",
-            &block_rq_format(None, None, None),
-        );
+        for place in ["block_getrq", "block_rq_merge", "block_rq_requeue"] {
+            write_block_format(events_root, place, &block_rq_format(None, None, None));
+        }
     }
     let dir = events_root.join("block").join(tracepoint);
     fs::create_dir_all(&dir).unwrap();

@@ -59,7 +59,7 @@ fn every_map_insert_in_the_kernel_programs_accounts_for_its_failure() {
     }
     let queue = fs::read_to_string(sources.join("block_queue.rs")).unwrap();
     for (outcome, counter) in [
-        ("Queued::Ambiguous => ", "DROP_BLOCK_FALLBACK_KEY_COLLISION"),
+        ("Queued::Ambiguous => ", "DROP_BLOCK_SUBMITTER_AMBIGUOUS"),
         ("Queued::Failed => ", "DROP_BLOCK_START_INSERT_FAILED"),
     ] {
         assert!(

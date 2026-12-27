@@ -16,6 +16,7 @@ pub(crate) const EBPF_EVENT_ABI_VERSION: u32 = 1;
 pub(crate) const EBPF_MAP_NAMES: &[&str] = &[
     "BLOCK_QUEUED",
     "BLOCK_DISK",
+    "BLOCK_SHARED",
     "BLOCK_START",
     "CPU_RUNNABLE_DEPTH",
     "DROP_COUNTERS",
@@ -43,6 +44,8 @@ pub(crate) const EBPF_PROGRAM_NAMES: &[&str] = &[
     "block_rq_complete",
     "block_getrq",
     "block_rq_issue",
+    "block_rq_merge",
+    "block_rq_requeue",
     "cpu_frequency",
     "drm_fence_signal",
     "drm_fence_wait_done",

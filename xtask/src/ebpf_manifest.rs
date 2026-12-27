@@ -11,6 +11,7 @@ const EVENT_ABI_VERSION: u32 = 1;
 const MAP_NAMES: &[&str] = &[
     "BLOCK_QUEUED",
     "BLOCK_DISK",
+    "BLOCK_SHARED",
     "BLOCK_START",
     "CPU_RUNNABLE_DEPTH",
     "DROP_COUNTERS",

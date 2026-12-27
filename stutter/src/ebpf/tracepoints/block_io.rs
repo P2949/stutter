@@ -28,7 +28,11 @@ pub(crate) fn validate_block_io_tracepoint_offsets(events_root: &Path) -> BlockI
     let complete_path = events_root.join("block/block_rq_complete/format");
 
     // Without a readable submitter no request is measured, so block I/O is unavailable as a whole.
-    if !block_getrq_is_readable(events_root) {
+    // Without the merge and requeue records the submitter records drift from the requests pending.
+    if !["block_getrq", "block_rq_merge", "block_rq_requeue"]
+        .iter()
+        .all(|tracepoint| place_is_readable(events_root, tracepoint))
+    {
         return BlockIoTracepointOffsets::default();
     }
 
@@ -118,10 +122,10 @@ pub(crate) fn validate_block_io_tracepoint_offsets(events_root: &Path) -> BlockI
     }
 }
 
-/// The program attached to `block_getrq` reads the device and the sector at the offsets the
+/// The programs attached to these tracepoints read the device and the sector at the offsets the
 /// request tracepoints have them.
-fn block_getrq_is_readable(events_root: &Path) -> bool {
-    let path = events_root.join("block/block_getrq/format");
+fn place_is_readable(events_root: &Path, tracepoint: &str) -> bool {
+    let path = events_root.join(format!("block/{tracepoint}/format"));
     let readable = parse_tracepoint_format_at(&path).is_ok_and(|format| {
         BLOCK_RQ_REQUIRED_METADATA_FIELDS
             .iter()
@@ -137,7 +141,7 @@ fn block_getrq_is_readable(events_root: &Path) -> bool {
     });
     if !readable {
         log::warn!(
-            "block_io_tracepoint_format_unusable tracepoint=block_getrq path={} fallback=disabled",
+            "block_io_tracepoint_format_unusable tracepoint={tracepoint} path={} fallback=disabled",
             path.display()
         );
     }

@@ -139,18 +139,24 @@ pub(crate) fn queued_key(sector: u64, dev: u32, disk: Option<u32>) -> QueuedKey 
     }
 }
 
-/// The map of queued submitters, as far as recording one needs it.
+/// The map of queued submitters. Its value is the submitter and how many requests are pending at that place.
 pub(crate) trait QueuedRequests {
     /// Adds an entry only where there is none.
-    fn insert_new(&mut self, key: &QueuedKey, queuer: u32) -> bool;
-    fn holds(&self, key: &QueuedKey) -> bool;
-    fn replace(&mut self, key: &QueuedKey, queuer: u32) -> bool;
+    fn insert_new(&mut self, key: &QueuedKey, value: u64) -> bool;
+    fn get(&self, key: &QueuedKey) -> Option<u64>;
+    fn replace(&mut self, key: &QueuedKey, value: u64) -> bool;
+    fn remove(&mut self, key: &QueuedKey);
+}
+
+#[inline(always)]
+pub(crate) fn queued_value(queuer: u32, pending: u32) -> u64 {
+    u64::from(queuer) | (u64::from(pending) << 32)
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Queued {
     Recorded,
-    /// The entry now names no thread, so neither request is measured.
+    /// No request pending at this place is measured until all of them have issued.
     Ambiguous,
     Failed,
 }
@@ -161,13 +167,101 @@ pub(crate) fn record_queued<M: QueuedRequests>(
     key: &QueuedKey,
     queuer: u32,
 ) -> Queued {
-    if requests.insert_new(key, queuer) {
-        Queued::Recorded
-    } else if requests.holds(key) && requests.replace(key, AMBIGUOUS_QUEUER) {
+    if requests.insert_new(key, queued_value(queuer, 1)) {
+        return Queued::Recorded;
+    }
+    let Some(value) = requests.get(key) else {
+        return Queued::Failed;
+    };
+    let pending = ((value >> 32) as u32).saturating_add(1);
+    if requests.replace(key, queued_value(AMBIGUOUS_QUEUER, pending)) {
         Queued::Ambiguous
     } else {
+        // The older entry names one submitter for two requests.
+        requests.remove(key);
         Queued::Failed
     }
+}
+
+/// One request leaves its place, issued or merged away. An ambiguous place stays so while any
+/// request is still pending there: the first to leave may not be the first that was queued.
+#[inline(always)]
+pub(crate) fn take_queued<M: QueuedRequests>(requests: &mut M, key: &QueuedKey) -> Option<u32> {
+    let value = requests.get(key)?;
+    let pending = (value >> 32) as u32;
+    if pending <= 1 {
+        requests.remove(key);
+        return Some(value as u32);
+    }
+    // A refused update leaves the count high, so the place stays ambiguous.
+    let _ = requests.replace(key, queued_value(AMBIGUOUS_QUEUER, pending - 1));
+    Some(AMBIGUOUS_QUEUER)
+}
+
+/// Requests in flight under one fallback key, which names a place, a size and flags, not a request.
+/// A start is kept only while its request is the only one in flight under the key.
+pub(crate) trait InFlight {
+    type Start;
+    fn start(&self, key: u64) -> Option<Self::Start>;
+    fn put_start(&mut self, key: u64, start: Self::Start) -> bool;
+    fn drop_start(&mut self, key: u64);
+    /// Requests in flight that no start stands for.
+    fn others(&self, key: u64) -> u32;
+    /// Zero forgets the key.
+    fn set_others(&mut self, key: u64, others: u32) -> bool;
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Issued {
+    Tracked,
+    /// Not a measured request, and no measured one was lost to it.
+    Untracked,
+    /// A measured request was excluded, because which completion is its own cannot be told.
+    Collided,
+    Failed,
+}
+
+/// An issue under `key`; `start` is given for a request that would be measured.
+#[inline(always)]
+pub(crate) fn issue_in_flight<M: InFlight>(
+    requests: &mut M,
+    key: u64,
+    start: Option<M::Start>,
+) -> Issued {
+    let tracked = requests.start(key).is_some();
+    let others = requests.others(key);
+    if !tracked && others == 0 {
+        let (kept, outcome) = match start {
+            Some(start) => (requests.put_start(key, start), Issued::Tracked),
+            None => (requests.set_others(key, 1), Issued::Untracked),
+        };
+        return if kept { outcome } else { Issued::Failed };
+    }
+    if tracked {
+        requests.drop_start(key);
+    }
+    let lost = tracked || start.is_some();
+    if !requests.set_others(key, others.saturating_add(1 + u32::from(tracked))) {
+        Issued::Failed
+    } else if lost {
+        Issued::Collided
+    } else {
+        Issued::Untracked
+    }
+}
+
+/// A completion under `key`: the start it ends, if there is exactly one it can be.
+#[inline(always)]
+pub(crate) fn complete_in_flight<M: InFlight>(requests: &mut M, key: u64) -> Option<M::Start> {
+    if let Some(start) = requests.start(key) {
+        requests.drop_start(key);
+        return Some(start);
+    }
+    let others = requests.others(key);
+    if others > 0 {
+        let _ = requests.set_others(key, others - 1);
+    }
+    None
 }
 
 /// The thread a request issue is measured for: the one that submitted it, if that is a target

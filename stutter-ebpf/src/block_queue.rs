@@ -10,14 +10,14 @@ use aya_ebpf::{
     programs::TracePointContext,
 };
 use stutter_common::{
-    DROP_BLOCK_FALLBACK_KEY_COLLISION, DROP_BLOCK_START_INSERT_FAILED,
+    DROP_BLOCK_START_INSERT_FAILED, DROP_BLOCK_SUBMITTER_AMBIGUOUS,
     tracepoint_offsets::{BLOCK_RQ_DEV_OFFSET, BLOCK_RQ_SECTOR_OFFSET},
 };
 
 use crate::{
     counts_and_keys::{
         FOREIGN_QUEUER, Queued, QueuedKey, QueuedRequests, block_request_key, queued_key,
-        record_queued, terminated_rwbs,
+        record_queued, take_queued, terminated_rwbs,
     },
     drop_counters::increment_drop_counter,
     map_limits::BLOCK_START_MAP_MAX_ENTRIES,
@@ -31,8 +31,8 @@ use crate::{
 /// The submitting thread of each request not yet issued, by disk and start sector. They are what
 /// a `block_getrq` record and the issue of its request share: back merges change the size.
 #[map]
-static BLOCK_QUEUED: LruHashMap<QueuedKey, u32> =
-    LruHashMap::<QueuedKey, u32>::with_max_entries(BLOCK_START_MAP_MAX_ENTRIES, 0);
+static BLOCK_QUEUED: LruHashMap<QueuedKey, u64> =
+    LruHashMap::<QueuedKey, u64>::with_max_entries(BLOCK_START_MAP_MAX_ENTRIES, 0);
 
 /// The whole disk of each partition, filled by user space before the programs are attached.
 #[map]
@@ -44,25 +44,30 @@ struct QueuedMap;
 
 impl QueuedRequests for QueuedMap {
     #[inline(always)]
-    fn insert_new(&mut self, key: &QueuedKey, queuer: u32) -> bool {
+    fn insert_new(&mut self, key: &QueuedKey, value: u64) -> bool {
         // A refusal is counted by the caller, as an ambiguous place or a failed insert.
-        if BLOCK_QUEUED.insert(key, &queuer, BPF_NOEXIST).is_err() {
+        if BLOCK_QUEUED.insert(key, &value, BPF_NOEXIST).is_err() {
             return false;
         }
         true
     }
 
     #[inline(always)]
-    fn holds(&self, key: &QueuedKey) -> bool {
-        unsafe { BLOCK_QUEUED.get(key) }.is_some()
+    fn get(&self, key: &QueuedKey) -> Option<u64> {
+        unsafe { BLOCK_QUEUED.get(key) }.copied()
     }
 
     #[inline(always)]
-    fn replace(&mut self, key: &QueuedKey, queuer: u32) -> bool {
-        if BLOCK_QUEUED.insert(key, &queuer, 0).is_err() {
+    fn replace(&mut self, key: &QueuedKey, value: u64) -> bool {
+        if BLOCK_QUEUED.insert(key, &value, 0).is_err() {
             return false;
         }
         true
+    }
+
+    #[inline(always)]
+    fn remove(&mut self, key: &QueuedKey) {
+        let _ = BLOCK_QUEUED.remove(key);
     }
 }
 
@@ -107,10 +112,7 @@ pub(crate) fn read_rwbs(ctx: &TracePointContext, offset: u32) -> [u8; 8] {
 /// allocated, if it was.
 #[inline(always)]
 pub(crate) fn take_queuer(dev: u32, sector: u64) -> Option<u32> {
-    let key = queued_key(sector, dev, None);
-    let queuer = unsafe { BLOCK_QUEUED.get(&key) }.copied()?;
-    let _ = BLOCK_QUEUED.remove(&key);
-    Some(queuer)
+    take_queued(&mut QueuedMap, &queued_key(sector, dev, None))
 }
 
 /// Records which thread allocated a request, a foreign thread included, so that a target thread
@@ -118,14 +120,9 @@ pub(crate) fn take_queuer(dev: u32, sector: u64) -> Option<u32> {
 /// tracepoints do.
 #[inline(always)]
 pub(crate) fn try_block_getrq(ctx: TracePointContext) -> u32 {
-    let mut dev: u32 = 0;
-    if !read_u32(&ctx, BLOCK_RQ_DEV_OFFSET, &mut dev) {
+    let Some((dev, sector)) = read_place(&ctx) else {
         return 1;
-    }
-    let mut sector: u64 = 0;
-    if !read_u64(&ctx, BLOCK_RQ_SECTOR_OFFSET, &mut sector) {
-        return 1;
-    }
+    };
     let tid = (bpf_get_current_pid_tgid() & 0xffff_ffff) as u32;
     let queuer = if is_target_pid_or_current_cgroup(tid) {
         tid
@@ -133,10 +130,53 @@ pub(crate) fn try_block_getrq(ctx: TracePointContext) -> u32 {
         FOREIGN_QUEUER
     };
     let disk = unsafe { BLOCK_DISK.get(&dev) }.copied();
-    match record_queued(&mut QueuedMap, &queued_key(sector, dev, disk), queuer) {
+    count_queued(record_queued(
+        &mut QueuedMap,
+        &queued_key(sector, dev, disk),
+        queuer,
+    ));
+    0
+}
+
+/// A request merged into another never issues, so it is no longer pending at its place.
+#[inline(always)]
+pub(crate) fn try_block_rq_merge(ctx: TracePointContext) -> u32 {
+    let Some((dev, sector)) = read_place(&ctx) else {
+        return 1;
+    };
+    let _ = take_queuer(dev, sector);
+    0
+}
+
+/// A requeued request issues again. It is pending at its place, with no submitter to measure, so
+/// that its second issue cannot take what a request allocated there since recorded.
+#[inline(always)]
+pub(crate) fn try_block_rq_requeue(ctx: TracePointContext) -> u32 {
+    let Some((dev, sector)) = read_place(&ctx) else {
+        return 1;
+    };
+    count_queued(record_queued(
+        &mut QueuedMap,
+        &queued_key(sector, dev, None),
+        FOREIGN_QUEUER,
+    ));
+    0
+}
+
+#[inline(always)]
+fn read_place(ctx: &TracePointContext) -> Option<(u32, u64)> {
+    let mut dev: u32 = 0;
+    let mut sector: u64 = 0;
+    (read_u32(ctx, BLOCK_RQ_DEV_OFFSET, &mut dev)
+        && read_u64(ctx, BLOCK_RQ_SECTOR_OFFSET, &mut sector))
+    .then_some((dev, sector))
+}
+
+#[inline(always)]
+fn count_queued(outcome: Queued) {
+    match outcome {
         Queued::Recorded => {}
-        Queued::Ambiguous => increment_drop_counter(DROP_BLOCK_FALLBACK_KEY_COLLISION),
+        Queued::Ambiguous => increment_drop_counter(DROP_BLOCK_SUBMITTER_AMBIGUOUS),
         Queued::Failed => increment_drop_counter(DROP_BLOCK_START_INSERT_FAILED),
     }
-    0
 }

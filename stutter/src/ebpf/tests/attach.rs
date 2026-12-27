@@ -259,6 +259,8 @@ fn optional_probe_tracepoint_failures_record_warnings_and_continue() {
         "irq_handler_entry",
         "irq_handler_exit",
         "block_getrq",
+        "block_rq_merge",
+        "block_rq_requeue",
         "block_rq_issue",
         "block_rq_complete",
     ] {

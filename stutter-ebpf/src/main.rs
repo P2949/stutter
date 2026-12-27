@@ -35,6 +35,7 @@ macro_rules! emit_ringbuf_event {
     }};
 }
 
+mod block_flight;
 mod block_io;
 mod block_queue;
 mod counts_and_keys;
@@ -186,6 +187,20 @@ pub fn irq_handler_exit(ctx: TracePointContext) -> u32 {
 #[tracepoint]
 pub fn block_getrq(ctx: TracePointContext) -> u32 {
     block_queue::try_block_getrq(ctx)
+}
+
+/// Tracepoint entry for block_rq_merge.
+/// Forgets the submitter of a request merged into another.
+#[tracepoint]
+pub fn block_rq_merge(ctx: TracePointContext) -> u32 {
+    block_queue::try_block_rq_merge(ctx)
+}
+
+/// Tracepoint entry for block_rq_requeue.
+/// Records that a requeued request is pending again.
+#[tracepoint]
+pub fn block_rq_requeue(ctx: TracePointContext) -> u32 {
+    block_queue::try_block_rq_requeue(ctx)
 }
 
 #[tracepoint]

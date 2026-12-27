@@ -132,6 +132,10 @@ pub const DROP_PROCESS_LIFECYCLE_INSERT_FAILED: u32 = 13;
 /// pairing for that fence is ambiguous.
 pub const DROP_DRM_FENCE_AMBIGUOUS_WAITER: u32 = 14;
 
+/// A block request was queued where another was still pending, so which thread queued which is not known and
+/// none of them is measured. `DROP_BLOCK_FALLBACK_KEY_COLLISION` counts the later stage, issue to completion.
+pub const DROP_BLOCK_SUBMITTER_AMBIGUOUS: u32 = 15;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DropCounterMetadata {
     pub index: u32,
@@ -151,7 +155,7 @@ pub struct DropCounterMetadata {
 /// slot consumes one `u64` per possible CPU plus kernel map metadata. The cost is
 /// small compared with the wakeup maps and ring buffer, but the ABI count still
 /// needs to stay exact.
-pub const DROP_COUNTERS_MAX: u32 = 15;
+pub const DROP_COUNTERS_MAX: u32 = 16;
 
 pub const DROP_COUNTER_METADATA: [DropCounterMetadata; DROP_COUNTERS_MAX as usize] = [
     DropCounterMetadata {
@@ -243,6 +247,12 @@ pub const DROP_COUNTER_METADATA: [DropCounterMetadata; DROP_COUNTERS_MAX as usiz
         constant_name: "DROP_DRM_FENCE_AMBIGUOUS_WAITER",
         field_name: "drm_fence_ambiguous_waiter",
         label: "DRM fence ambiguous waiter",
+    },
+    DropCounterMetadata {
+        index: DROP_BLOCK_SUBMITTER_AMBIGUOUS,
+        constant_name: "DROP_BLOCK_SUBMITTER_AMBIGUOUS",
+        field_name: "block_submitter_ambiguous",
+        label: "block I/O submitter ambiguous",
     },
 ];
 

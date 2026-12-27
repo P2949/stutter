@@ -241,6 +241,7 @@ pub(in crate::test_fixture_builder) fn truncated_drop_counters_fixture()
         drm_fence_insert_failed: 0,
         process_lifecycle_insert_failed: 0,
         drm_fence_ambiguous_waiter: 0,
+        block_submitter_ambiguous: 0,
         consumer_lost_intervals: 0,
         consumer_lost_frames: 0,
         frame_rows_lost: 0,

@@ -192,6 +192,22 @@ pub(crate) fn attach_optional_probe_tracepoints(
                 ProbeKey::BlockIo
             );
         }
+        // Without these a request merged away or requeued leaves the submitter record wrong.
+        for program in ["block_rq_merge", "block_rq_requeue"] {
+            if let Err(err) = ops.attach_tracepoint(program, "block", program) {
+                activation_plan.push_tracepoint_attach_warning(
+                    ProbeKey::BlockIo,
+                    program,
+                    "block",
+                    program,
+                    err.source(),
+                );
+                log::warn!(
+                    "optional_probe_attach_failed key={:?} program={program} tracepoint=block/{program} err={err:#}",
+                    ProbeKey::BlockIo
+                );
+            }
+        }
         if let Err(err) = ops.attach_tracepoint("block_rq_issue", "block", "block_rq_issue") {
             activation_plan.push_tracepoint_attach_warning(
                 ProbeKey::BlockIo,

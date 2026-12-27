@@ -6,12 +6,13 @@ use aya::{
 };
 use serde::{Deserialize, Serialize};
 use stutter_common::{
-    DROP_BLOCK_FALLBACK_KEY_COLLISION, DROP_BLOCK_START_INSERT_FAILED, DROP_BLOCK_ZERO_KEY,
-    DROP_CPU_ACCOUNTING_UNTRACKED, DROP_DRM_FENCE_AMBIGUOUS_WAITER, DROP_DRM_FENCE_INSERT_FAILED,
-    DROP_DRM_FENCE_MISSING_START, DROP_IRQ_START_TIMES_INSERT_FAILED,
-    DROP_KMS_FLIP_START_INSERT_FAILED, DROP_PROCESS_LIFECYCLE_INSERT_FAILED,
-    DROP_RINGBUF_RESERVE_FAILED, DROP_WAKEUP_DATA_CONSUMED_READ_FAILED,
-    DROP_WAKEUP_DATA_INSERT_FAILED, DROP_WAKEUP_DATA_REPLACED_ENTRY, DROP_WAKEUP_DATA_STALE_ENTRY,
+    DROP_BLOCK_FALLBACK_KEY_COLLISION, DROP_BLOCK_START_INSERT_FAILED,
+    DROP_BLOCK_SUBMITTER_AMBIGUOUS, DROP_BLOCK_ZERO_KEY, DROP_CPU_ACCOUNTING_UNTRACKED,
+    DROP_DRM_FENCE_AMBIGUOUS_WAITER, DROP_DRM_FENCE_INSERT_FAILED, DROP_DRM_FENCE_MISSING_START,
+    DROP_IRQ_START_TIMES_INSERT_FAILED, DROP_KMS_FLIP_START_INSERT_FAILED,
+    DROP_PROCESS_LIFECYCLE_INSERT_FAILED, DROP_RINGBUF_RESERVE_FAILED,
+    DROP_WAKEUP_DATA_CONSUMED_READ_FAILED, DROP_WAKEUP_DATA_INSERT_FAILED,
+    DROP_WAKEUP_DATA_REPLACED_ENTRY, DROP_WAKEUP_DATA_STALE_ENTRY,
 };
 use tokio::io::unix::AsyncFd;
 
@@ -185,6 +186,8 @@ pub struct DropCountersSnapshot {
     /// A fence wait could not be paired with its waiter exactly (a replaced start, or a done with no waiter count).
     #[serde(default)]
     pub drm_fence_ambiguous_waiter: u64,
+    #[serde(default)]
+    pub block_submitter_ambiguous: u64,
     /// Not a kernel counter: how many interval samples the monitor could not hand to this consumer, cumulative since the
     /// monitor started. The event bus stamps it per subscriber, so a lost interval is accounted like any other loss.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -220,6 +223,7 @@ impl DropCountersSnapshot {
             .saturating_add(self.drm_fence_insert_failed)
             .saturating_add(self.process_lifecycle_insert_failed)
             .saturating_add(self.drm_fence_ambiguous_waiter)
+            .saturating_add(self.block_submitter_ambiguous)
             .saturating_add(self.consumer_lost_intervals)
             .saturating_add(self.consumer_lost_frames)
             .saturating_add(self.frame_rows_lost)
@@ -239,6 +243,7 @@ impl DropCountersSnapshot {
             .saturating_add(self.drm_fence_insert_failed)
             .saturating_add(self.process_lifecycle_insert_failed)
             .saturating_add(self.drm_fence_ambiguous_waiter)
+            .saturating_add(self.block_submitter_ambiguous)
             .saturating_add(self.consumer_lost_intervals)
             .saturating_add(self.consumer_lost_frames)
             .saturating_add(self.frame_rows_lost)
@@ -314,6 +319,10 @@ impl DropCountersSnapshot {
                 self.drm_fence_ambiguous_waiter,
                 previous.drm_fence_ambiguous_waiter,
             ),
+            block_submitter_ambiguous: kernel(
+                self.block_submitter_ambiguous,
+                previous.block_submitter_ambiguous,
+            ),
             consumer_lost_intervals: step(
                 self.consumer_lost_intervals,
                 previous.consumer_lost_intervals,
@@ -351,6 +360,7 @@ impl LoadedEbpf {
             drm_fence_insert_failed: read(DROP_DRM_FENCE_INSERT_FAILED),
             process_lifecycle_insert_failed: read(DROP_PROCESS_LIFECYCLE_INSERT_FAILED),
             drm_fence_ambiguous_waiter: read(DROP_DRM_FENCE_AMBIGUOUS_WAITER),
+            block_submitter_ambiguous: read(DROP_BLOCK_SUBMITTER_AMBIGUOUS),
             // Userspace delivery losses are not kernel counters; the event bus stamps them.
             ..DropCountersSnapshot::default()
         }

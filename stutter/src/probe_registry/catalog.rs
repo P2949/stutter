@@ -192,6 +192,12 @@ pub const PROBE_REGISTRY: &[ProbeSpec] = &[
                 name: "block_getrq",
             },
             EbpfProgramSpec {
+                name: "block_rq_merge",
+            },
+            EbpfProgramSpec {
+                name: "block_rq_requeue",
+            },
+            EbpfProgramSpec {
                 name: "block_rq_issue",
             },
             EbpfProgramSpec {
@@ -202,6 +208,14 @@ pub const PROBE_REGISTRY: &[ProbeSpec] = &[
             TracepointSpec {
                 category: "block",
                 name: "block_getrq",
+            },
+            TracepointSpec {
+                category: "block",
+                name: "block_rq_merge",
+            },
+            TracepointSpec {
+                category: "block",
+                name: "block_rq_requeue",
             },
             TracepointSpec {
                 category: "block",
