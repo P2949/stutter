@@ -6,21 +6,11 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-#[cfg_attr(not(test), expect(dead_code, reason = "staged"))]
-pub(crate) mod action_bridge;
 pub(crate) mod action_child;
 pub(crate) mod action_coverage;
 pub mod action_epochs;
 pub(crate) mod action_gate;
 pub mod action_latency;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "judges the real CP-LONG action study once it can run"
-    )
-)]
-pub(crate) mod action_study;
 pub(crate) mod analysis;
 pub(crate) mod arm_selection;
 pub(crate) mod campaign_budget;

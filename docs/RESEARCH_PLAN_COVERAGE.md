@@ -23,7 +23,7 @@ Current-state corrections (2026-12-23). The sections below are dated records; wh
 | P4 resident observations | `resident_observer` (fed by the runtime's interval, GPU, frame, CPU-frequency and decision events), `telemetry_observer`, `resident_observation`, `evidence_producers` | a running controller feeding them (the live service is older) |
 | P5 scheduler, statistics | `scheduler`, `child_study`, `child_runner`, `pilot_rule`, `analysis`, `metric_plan`, `campaign_budget`, time admission (`time_feasibility`) | calibration of provisional thresholds on real data |
 | P6 diagnosis oracle | `oracle`, `oracle_cases` (commitment and capture bound by digest) | real causal captures, a CPU-contention positive and a GPU negative |
-| P7 supported action | `action_gate`, `action_child`, `action_study`, `action_latency` (production objective decides), `controller_provenance`, `worker_provenance`, `planner_observation`, `evidence_archive` | a real apply and restore; the worker's audit file is root-private (below) |
+| P7 supported action | `action_gate`, `action_child`, `action_latency` (production objective decides), `controller_provenance`, `worker_provenance`, `planner_observation`, `evidence_archive` | a real apply and restore; the worker's audit file is root-private (below) |
 | P8 features | `features`, `functional_probe`, `feature_proof` (WineWayland, NtSync, Fsr4, Gamescope, AudioBackend, Vkd3dLowLatency); AntiLag2 and Hdr unswitchable; InputBackend and FrameGeneration have no witness | whether the game maps the named modules at run time |
 | P9 reporting | `report`, `final_bundle`, `crosswalk`, `crosswalk_evidence`, `crosswalk_producer`, `effective_graphics`, `verdict`, `gate_verdict`, `child_verify` | none beyond a real campaign |
 | P10 NixOS | pinned and validated on the research branch every milestone | deploy/switch and `research.childFunnel` are the operator's |
@@ -620,8 +620,7 @@ neither the ground truth the oracle would freeze for it (one compile may or may 
 nor what counts as starving the compile. Choosing either here would set a qualification threshold by guess. D2 is not
 planned for the reason recorded in `diagnosis_case`: nothing sanctions confining the game.
 
-The rest are earlier designs with a live replacement, or fixtures: `action_bridge` and `action_study` (the action gate
-and child judgement); the funnel helpers in `child_study` and `child_runner::rule_for` (funnel driver, ledger and rule
+The rest are earlier designs with a live replacement, or fixtures: the funnel helpers in `child_study` and `child_runner::rule_for` (funnel driver, ledger and rule
 registry); `prefix_init`'s journal (the funnel's initialization study); `join` (the telemetry observer);
 `features::classify_feature` (feature proof and functional probe); `summary` (the answers above);
 `oracle_cases::from_controller` (diagnosis campaign rows); `native_context::conformance` (`init_receipt`);
