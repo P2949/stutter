@@ -282,3 +282,15 @@ fn a_short_candidate_window_shortens_the_rolling_window_so_washout_is_not_judged
     let long = config.with_candidate_window_seconds(120);
     assert_eq!(long.window_seconds, 30);
 }
+
+#[test]
+fn a_rolling_window_longer_than_the_candidates_is_refused() {
+    let mut config =
+        AutotuneRuntimeConfig::observe(None, Some(1234), None).with_candidate_window_seconds(10);
+    config.window_seconds = 11;
+    let refused = crate::autotune::runtime::config::validate_runtime_config(&config);
+    assert!(
+        format!("{refused:?}").contains("window_seconds must not exceed"),
+        "{refused:?}"
+    );
+}
