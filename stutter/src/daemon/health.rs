@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 const MAX_HEALTH_PROBE_ENTRIES: usize = 128;
 
+mod temperature;
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SystemHealthState {
@@ -195,11 +197,7 @@ impl SystemHealthMonitor {
     }
 
     fn read_temperatures(&self, inputs: &mut SystemHealthInputs) {
-        let thermal_root = self.root.sys_root.join("class/thermal");
-        read_thermal_zone_temperatures(&thermal_root, inputs);
-
-        let hwmon_root = self.root.sys_root.join("class/hwmon");
-        read_hwmon_temperatures(&hwmon_root, inputs);
+        temperature::read(&self.root.sys_root, inputs);
     }
 
     fn read_power_supply(&self, inputs: &mut SystemHealthInputs) {
@@ -401,68 +399,6 @@ pub fn evaluate_system_health(
         inputs,
         issues,
     }
-}
-
-fn read_thermal_zone_temperatures(root: &Path, inputs: &mut SystemHealthInputs) {
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return;
-    };
-
-    for entry in entries.take(MAX_HEALTH_PROBE_ENTRIES).flatten() {
-        let path = entry.path();
-        let Some(temp) = read_trimmed(&path.join("temp")).and_then(|value| value.parse().ok())
-        else {
-            continue;
-        };
-        let label = read_trimmed(&path.join("type"))
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        if label.contains("gpu") {
-            update_max(&mut inputs.max_gpu_temp_millidegrees, temp);
-        } else {
-            update_max(&mut inputs.max_cpu_temp_millidegrees, temp);
-        }
-    }
-}
-
-fn read_hwmon_temperatures(root: &Path, inputs: &mut SystemHealthInputs) {
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return;
-    };
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let chip_name = read_trimmed(&path.join("name"))
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let Ok(files) = std::fs::read_dir(&path) else {
-            continue;
-        };
-        for file in files.take(MAX_HEALTH_PROBE_ENTRIES).flatten() {
-            let path = file.path();
-            let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
-                continue;
-            };
-            if !file_name.starts_with("temp") || !file_name.ends_with("_input") {
-                continue;
-            }
-            let Some(temp) = read_trimmed(&path).and_then(|value| value.parse().ok()) else {
-                continue;
-            };
-            if chip_name.contains("gpu")
-                || chip_name.contains("amdgpu")
-                || chip_name.contains("nvidia")
-            {
-                update_max(&mut inputs.max_gpu_temp_millidegrees, temp);
-            } else {
-                update_max(&mut inputs.max_cpu_temp_millidegrees, temp);
-            }
-        }
-    }
-}
-
-fn update_max(slot: &mut Option<i64>, value: i64) {
-    *slot = Some(slot.map_or(value, |current| current.max(value)));
 }
 
 fn parse_pressure_avg10(text: &str) -> Option<u32> {
