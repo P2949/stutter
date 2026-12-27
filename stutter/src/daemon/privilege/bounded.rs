@@ -141,12 +141,13 @@ pub(super) fn validate_request(request: &PrivilegedWorkerRequest) -> anyhow::Res
         }
     };
     let candidate = plan.clone().into_plan_request()?.candidate;
-    if !matches!(request, PrivilegedWorkerRequest::Rollback { .. })
-        && let crate::autotune::planning::candidate::CandidateAction::CpuAffinityProfile { plan } =
-            &candidate
-    {
+    // A target named by PID alone could be a different task by the time it is changed. This holds
+    // for every task-scoped operation, not only the ones registered today.
+    if !matches!(request, PrivilegedWorkerRequest::Rollback { .. }) {
         anyhow::ensure!(
-            plan.tree_starttime_ticks.is_some_and(|ticks| ticks > 0),
+            super::revalidate::candidate_task_identities(&candidate)
+                .iter()
+                .all(|target| target.starttime_ticks.is_some_and(|ticks| ticks > 0)),
             PrivilegedWorkerError::CandidatePlanMetadataMismatch
         );
     }
@@ -162,13 +163,10 @@ pub(super) fn validate_request(request: &PrivilegedWorkerRequest) -> anyhow::Res
             PrivilegedWorkerError::CandidatePlanMetadataMismatch
         );
         anyhow::ensure!(
-            plan.action.targets.iter().all(|target| {
-                target.identity.process_pid.is_some()
-                    && target
-                        .identity
-                        .starttime_ticks
-                        .is_some_and(|ticks| ticks > 0)
-            }),
+            plan.action
+                .targets
+                .iter()
+                .all(|target| target.identity.process_pid.is_some()),
             PrivilegedWorkerError::CandidatePlanMetadataMismatch
         );
     }
@@ -358,6 +356,27 @@ mod tests {
                 },
             },
         };
+        let nice = |ticks: Option<u64>| CandidateAction::Nice {
+            plan: crate::autotune::planning::executable_plan::NiceActionPlan {
+                name: "nice-42".into(),
+                action: crate::actions::nice::NiceAction {
+                    targets: vec![crate::actions::TaskIdentity {
+                        tid: 42u32.into(),
+                        process_pid: Some(42u32.into()),
+                        comm: None,
+                        starttime_ticks: ticks,
+                    }],
+                    nice: 5,
+                    policy: crate::actions::nice::NicePolicy::default(),
+                },
+                target_root_pid: Some(42),
+                evidence: vec![],
+                objective: crate::autotune::objective::ObjectiveKind::DesktopInteractivity,
+            },
+        };
+        for bad in [None, Some(0)] {
+            assert!(refusal(nice(bad)), "{bad:?}");
+        }
         assert!(!refusal(affinity(Some(100))));
         assert!(!refusal(cgroup(Some(100), Some(100))));
         for bad in [None, Some(0)] {
