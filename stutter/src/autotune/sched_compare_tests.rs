@@ -4,6 +4,7 @@ fn run(scheduler: &str, block: u32, value: f64) -> SchedulerRun {
     SchedulerRun {
         scheduler: scheduler.into(),
         kernel: "6.18.57".into(),
+        host: "desktop".into(),
         workload_id: "build".into(),
         workload_digest: "d1".into(),
         block_id: block,
@@ -120,5 +121,24 @@ fn a_certain_but_negligible_change_is_not_a_verdict() {
         let result =
             compare_schedulers(&set(&[10.0; 4], &[candidate; 4]), "default", "lavd", 0.95).unwrap();
         assert_eq!(result.verdict, Verdict::Inconclusive, "{candidate}");
+    }
+}
+
+#[test]
+fn runs_from_another_machine_or_another_workload_id_are_refused() {
+    let base = set(&[10.0, 11.0, 12.0], &[9.0, 10.0, 11.0]);
+    for (what, change) in [
+        (
+            "host",
+            (|run: &mut SchedulerRun| run.host = "laptop".into()) as fn(&mut SchedulerRun),
+        ),
+        ("workload id", |run| run.workload_id = "other".into()),
+    ] {
+        let mut runs = base.clone();
+        change(&mut runs[4]);
+        assert_eq!(
+            compare_schedulers(&runs, "default", "lavd", 0.95),
+            Err(CompareRefused::Mismatched(what))
+        );
     }
 }

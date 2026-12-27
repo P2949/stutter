@@ -20,6 +20,8 @@ pub const MIN_EFFECT_PERCENT: f64 = 1.0;
 pub struct SchedulerRun {
     pub scheduler: String,
     pub kernel: String,
+    /// The machine the run was measured on: runs from two machines are not one experiment.
+    pub host: String,
     pub workload_id: String,
     /// Digest of the exact workload and input: both schedulers must have run the same one.
     pub workload_digest: String,
@@ -60,11 +62,13 @@ pub struct SchedulerComparison {
     pub verdict: Verdict,
 }
 
-type Key = (String, String, String, String, bool);
+type Key = (String, String, String, String, String, String, bool);
 
 fn identity(run: &SchedulerRun) -> Key {
     (
         run.kernel.clone(),
+        run.host.clone(),
+        run.workload_id.clone(),
         run.workload_digest.clone(),
         run.metric.clone(),
         run.unit.clone(),
@@ -108,6 +112,10 @@ pub fn compare_schedulers(
         return Err(CompareRefused::Mismatched(
             if odd.kernel != reference.kernel {
                 "kernel"
+            } else if odd.host != reference.host {
+                "host"
+            } else if odd.workload_id != reference.workload_id {
+                "workload id"
             } else if odd.workload_digest != reference.workload_digest {
                 "workload"
             } else if odd.metric != reference.metric || odd.unit != reference.unit {
