@@ -423,6 +423,13 @@ mod tests {
                 .manifest_update_status,
             SteamUpdateStatus::Updating
         );
+        let unstaged = manifest("").replace("\"BytesStaged\" \"3\"", "\"BytesStaged\" \"2\"");
+        assert_eq!(
+            parse_manifest(unstaged.as_bytes())
+                .unwrap()
+                .manifest_update_status,
+            SteamUpdateStatus::Updating
+        );
         let update_required_flag =
             manifest("").replace("\"StateFlags\" \"4\"", "\"StateFlags\" \"6\"");
         assert_eq!(
