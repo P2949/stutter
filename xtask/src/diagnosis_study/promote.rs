@@ -74,9 +74,6 @@ pub fn promote(
         .context("accepted run has no fixture")?;
     let from = study.fixtures().join(name);
     let to = study.calibration().join("fixtures").join(name);
-    if to.exists() {
-        return Ok(());
-    }
     // Assembled outside the corpus and renamed in: a failed promotion leaves no half fixture.
     let partial = study.calibration().join("promoting").join(name);
     if partial.exists() {
@@ -95,8 +92,14 @@ pub fn promote(
             ("target_impact_report_sha256", impact_sha256.to_owned()),
         ],
     )?;
-    fs::write(partial.join("fixture.toml"), annotated)?;
+    write_atomic(&partial.join("fixture.toml"), annotated.as_bytes())?;
     fs::create_dir_all(study.calibration().join("fixtures"))?;
-    fs::rename(&partial, &to)?;
+    if to.exists() {
+        // An earlier promotion, possibly cut short: every file present must be identical, a missing one is added.
+        copy_tree(&partial, &to)?;
+        fs::remove_dir_all(&partial)?;
+    } else {
+        fs::rename(&partial, &to)?;
+    }
     Ok(())
 }

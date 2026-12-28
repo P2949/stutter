@@ -118,7 +118,7 @@ pub fn describe(out: &mut String, label: &str, row: &Value, qualified: bool) {
         };
         let _ = writeln!(out, "- {label}: {heading}: {}.", ranked.join("; "));
     }
-    if let Some((best, axes)) = front(&row["secondary"]) {
+    if qualified && let Some((best, axes)) = front(&row["secondary"]) {
         let _ = writeln!(
             out,
             "- {label}: builds no other build beats on {}: {}.",
@@ -151,6 +151,13 @@ mod tests {
         partial["em"]["one_percent_low_fps"] = Value::Null;
         assert_eq!(front(&partial).unwrap().0, ["ge"]);
         assert_eq!(front(&json!({ "ge": build(80.0, 40.0, 0) })), None);
+        // An unqualified study names no winning build.
+        let row = json!({ "secondary": beaten });
+        let mut out = String::new();
+        describe(&mut out, "cpu confirm", &row, false);
+        assert!(out.is_empty(), "{out}");
+        describe(&mut out, "cpu confirm", &row, true);
+        assert!(out.contains("no other build beats"), "{out}");
     }
 
     #[test]

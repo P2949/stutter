@@ -198,7 +198,7 @@ fn walk(
         if lines.len() >= MAX_ENTRIES {
             return Err("ProtectedStateTooLarge");
         }
-        let name = entry.file_name().to_string_lossy().into_owned();
+        let name = exact_name(&entry.file_name());
         let path = entry.path();
         let relative = if relative.is_empty() {
             name
@@ -209,7 +209,7 @@ fn walk(
         let kind = meta.file_type();
         if kind.is_symlink() {
             let target = std::fs::read_link(&path).map_err(|_| "ProtectedStateUnreadable")?;
-            lines.insert(relative, format!("L:{}", target.display()));
+            lines.insert(relative, format!("L:{}", exact_name(target.as_os_str())));
         } else if kind.is_dir() {
             lines.insert(relative.clone(), "D".to_owned());
             walk(&path, &relative, lines, bytes, budget)?;
@@ -433,6 +433,20 @@ pub fn status(
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .ok_or("ProtectedStateNotRecorded")?;
     compare(&before, &capture(steamapps)?)
+}
+
+/// A name as text that no other name maps to: one that is not UTF-8 is spelled by its bytes behind a NUL, which no
+/// file name can contain.
+fn exact_name(name: &std::ffi::OsStr) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    name.to_str().map_or_else(
+        || {
+            name.as_bytes()
+                .iter()
+                .fold(String::from("\0"), |out, byte| format!("{out}{byte:02x}"))
+        },
+        str::to_owned,
+    )
 }
 
 #[cfg(test)]
