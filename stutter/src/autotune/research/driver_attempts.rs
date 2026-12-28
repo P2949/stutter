@@ -349,9 +349,8 @@ impl DriverStudyAttempts {
             study,
             true,
         );
-        // Keep the campaign's own copy of every completed attempt's native files (hashed against the seal as
-        // they are copied), then replay them against the sealed records from that copy, and require every
-        // completed result to carry a matched runtime.
+        // Keep the campaign's own copy of each completed attempt's native files (hashed against the seal as they are
+        // copied), replay them against the sealed records, and require every result to carry a matched runtime.
         self.archive_raw(&study_dir, &evidence)?;
         let long_unit = driver
             .intent()
@@ -435,6 +434,7 @@ impl DriverStudyAttempts {
         };
         // The gate's receipts are durable now: the action's measurement is cut from the epochs they say it was held over.
         self.seal_action_latency(study, &study_dir, driver.intent(), &windows, &evidence)?;
+        self.release_resident(windows.len())?;
         Ok(AttemptsOutcome {
             planned_attempts: driver.intent().max_attempts,
             source_order: driver

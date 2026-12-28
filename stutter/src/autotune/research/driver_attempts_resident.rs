@@ -424,10 +424,6 @@ impl DriverStudyAttempts {
             .context("resident windows not recorded")?;
         archive::write(&dir, uid, &files).context("resident windows not recorded")?;
         super::stream::remove_superseded(&dir, windows.len());
-        resident
-            .lock()
-            .map_err(|_| anyhow::anyhow!("the resident observer is poisoned"))?
-            .acknowledge(windows.len());
         Ok(windows)
     }
 

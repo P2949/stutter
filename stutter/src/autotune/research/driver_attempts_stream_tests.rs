@@ -170,6 +170,14 @@ fn a_twenty_minute_admitted_rate_window_streams_seals_and_replays_without_loss()
     let early = std::fs::read(&first).expect("written as soon as it ended");
     assert!(!dir.join(WINDOWS_FILE).exists(), "no manifest yet");
     let windows = attempts.record_resident(&study).unwrap();
+    // A seal that fails after this is retried with the same windows.
+    assert_eq!(
+        attempts.record_resident(&study).unwrap().len(),
+        windows.len()
+    );
+    assert!(!windows.is_empty());
+    attempts.release_resident(windows.len()).unwrap();
+    assert!(resident.lock().unwrap().finished().is_empty());
     // Sealing does not read the released windows back into memory; a consumer loads the one it needs from its chunk.
     assert!(windows[0].epochs.is_empty() && windows[0].guard_events.is_empty());
     let handle = std::fs::File::open(&dir).unwrap();

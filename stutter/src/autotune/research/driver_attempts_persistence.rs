@@ -109,6 +109,18 @@ impl DriverStudyAttempts {
         Ok(())
     }
 
+    /// Let the observer drop the windows this study was judged on. Only once everything sealed from them is durable:
+    /// a retry of a failed seal needs the same windows again.
+    pub(super) fn release_resident(&self, count: usize) -> anyhow::Result<()> {
+        if let Some((resident, _)) = &self.resident {
+            resident
+                .lock()
+                .map_err(|_| anyhow::anyhow!("the resident observer is poisoned"))?
+                .acknowledge(count);
+        }
+        Ok(())
+    }
+
     /// What the game itself reported of a feature study's factor across its completed attempts (frame
     /// generation and the upscaler appear in the native context); `None` for any other study.
     pub(super) fn feature_functional(
