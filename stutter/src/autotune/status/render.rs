@@ -200,15 +200,21 @@ fn format_kept_actions(actions: &[StatusKeptAction]) -> String {
 pub(crate) fn format_last_decision(event: &AutotuneHistoryEvent) -> String {
     let decision = normalized_decision(&event.decision.decision);
 
+    if event.rollback_performed {
+        // A keep that was rolled back is not a keep.
+        let decision = if decision == "candidate_kept" {
+            "candidate_reverted".to_owned()
+        } else {
+            decision
+        };
+        return format!("{decision}, rollback performed");
+    }
+
     if let Some(improvement) = improvement_percent(event)
         && decision == "candidate_kept"
     {
         // The total is a diagnostic; the keep was decided by the candidate's objective.
         return format!("candidate_kept, diagnostic_score_improvement={improvement:.1}%");
-    }
-
-    if event.rollback_performed {
-        return format!("{decision}, rollback performed");
     }
 
     if !event.reason.clone().trim().is_empty() {

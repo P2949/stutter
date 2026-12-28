@@ -149,6 +149,11 @@ fn candidate_name(event: &AutotuneHistoryEvent) -> String {
 }
 
 fn is_improved_event(event: &AutotuneHistoryEvent) -> bool {
+    // The keep point records the controller's decision to keep even when it then rolls the candidate back.
+    if event.rollback_performed {
+        return false;
+    }
+
     if normalized_decision(&event.decision.decision) == "candidate_kept" {
         return true;
     }
@@ -158,6 +163,9 @@ fn is_improved_event(event: &AutotuneHistoryEvent) -> bool {
 }
 
 fn is_kept_event(event: &AutotuneHistoryEvent) -> bool {
+    if event.rollback_performed {
+        return false;
+    }
     normalized_decision(&event.decision.decision) == "candidate_kept" || {
         let reason = event.reason.to_ascii_lowercase();
         // "kept_action_no_longer_active" reports the loss of a kept action, not a new one.
@@ -280,6 +288,24 @@ mod tests {
             "noop",
             "kept_action_no_longer_active: accepted external mutation"
         ));
+    }
+
+    #[test]
+    fn a_keep_that_was_rolled_back_is_neither_an_improvement_nor_a_keep() {
+        let mut rolled_back = event(
+            1,
+            ControllerPhase::Observing,
+            "candidate_kept",
+            None,
+            "candidate was not improved at keep point",
+        );
+        rolled_back.rollback_performed = true;
+        assert!(!is_kept_event(&rolled_back));
+        assert!(!is_improved_event(&rolled_back));
+        assert_eq!(
+            crate::autotune::status::render::format_last_decision(&rolled_back),
+            "candidate_reverted, rollback performed"
+        );
     }
 
     fn event(
