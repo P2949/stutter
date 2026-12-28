@@ -85,11 +85,52 @@ pub fn run_diff_summary_from_sessions(
     }
 }
 
+/// The nearest-rank p99 of the members' pooled histograms: the upper bound of the bucket it falls in, capped by the
+/// largest latency. `None` when a member has no complete histogram or the buckets differ, leaving the worst member's
+/// p99, which never understates it.
+fn pooled_p99(members: &[&crate::recorder::RecordedLatency]) -> Option<u64> {
+    let bounds = |member: &crate::recorder::RecordedLatency| {
+        member
+            .histogram
+            .iter()
+            .map(|bucket| bucket.upper_bound_ns)
+            .collect::<Vec<_>>()
+    };
+    let first = bounds(members.first()?);
+    let mut counts = vec![0_u64; first.len()];
+    let (mut samples, mut max_ns) = (0_u64, 0_u64);
+    for member in members {
+        let held = member
+            .histogram
+            .iter()
+            .map(|bucket| bucket.count)
+            .sum::<u64>();
+        if bounds(member) != first || held != member.samples {
+            return None;
+        }
+        for (count, bucket) in counts.iter_mut().zip(&member.histogram) {
+            *count = count.saturating_add(bucket.count);
+        }
+        samples = samples.saturating_add(member.samples);
+        max_ns = max_ns.max(member.max_ns);
+    }
+    let rank = (u128::from(samples) * 99).div_ceil(100);
+    let mut cumulative = 0_u128;
+    for (bound, count) in first.iter().zip(counts) {
+        cumulative += u128::from(count);
+        if cumulative >= rank {
+            return Some(bound.unwrap_or(max_ns).min(max_ns));
+        }
+    }
+    None
+}
+
 pub(crate) fn aggregate_tasks(
     session: &SessionFile,
     filter_class: Option<TaskClass>,
 ) -> BTreeMap<TaskIdentitySummary, AggregatedTaskSummary> {
     let mut tasks = BTreeMap::<TaskIdentitySummary, AggregatedTaskSummary>::new();
+    let mut pools = BTreeMap::<TaskIdentitySummary, Vec<&crate::recorder::RecordedLatency>>::new();
     for task in session
         .tasks
         .iter()
@@ -101,6 +142,10 @@ pub(crate) fn aggregate_tasks(
             process_comm: task.process_comm.clone(),
             comm: task.comm.clone(),
         };
+        pools
+            .entry(identity.clone())
+            .or_default()
+            .push(&task.latency);
         let entry = tasks
             .entry(identity.clone())
             .or_insert_with(|| AggregatedTaskSummary {
@@ -119,6 +164,14 @@ pub(crate) fn aggregate_tasks(
         entry.over_1ms = entry.over_1ms.saturating_add(task.latency.over_1ms);
         entry.over_2ms = entry.over_2ms.saturating_add(task.latency.over_2ms);
         entry.over_5ms = entry.over_5ms.saturating_add(task.latency.over_5ms);
+    }
+    for (identity, members) in &pools {
+        if members.len() > 1
+            && let Some(entry) = tasks.get_mut(identity)
+            && let Some(p99) = pooled_p99(members)
+        {
+            entry.p99_ns = p99;
+        }
     }
     tasks
 }
@@ -164,5 +217,36 @@ fn task_delta_from_report(delta: ReportTaskDelta<TaskIdentitySummary>) -> TaskDe
         baseline_over_1ms: delta.baseline_over_1ms,
         current_over_1ms: delta.current_over_1ms,
         delta_over_1ms: delta.delta_over_1ms,
+    }
+}
+
+#[cfg(test)]
+mod pooled_tests {
+    use super::*;
+
+    #[test]
+    fn a_group_p99_is_the_pooled_distributions_not_its_worst_members() {
+        let member = |counts: [u64; 2]| -> crate::recorder::RecordedLatency {
+            let bucket = |bound: u64, count: u64| {
+                serde_json::from_value(serde_json::json!({"upper_bound_ns": bound, "count": count}))
+                    .unwrap()
+            };
+            crate::recorder::RecordedLatency {
+                samples: counts.iter().sum(),
+                histogram: vec![bucket(1_000, counts[0]), bucket(50_000, counts[1])],
+                max_ns: 50_000,
+                ..Default::default()
+            }
+        };
+        let (quiet, noisy) = (member([1_000, 0]), member([0, 2]));
+        assert_eq!(pooled_p99(&[&quiet, &noisy]), Some(1_000));
+        assert_eq!(pooled_p99(&[&noisy]), Some(50_000));
+        let mut short = member([5, 0]);
+        short.samples = 6;
+        assert_eq!(
+            pooled_p99(&[&quiet, &short]),
+            None,
+            "an incomplete histogram is not pooled"
+        );
     }
 }

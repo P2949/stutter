@@ -45,6 +45,7 @@ enum Outcome {
         unit: Box<LongWorkUnit>,
         window: u32,
         index: u32,
+        thermal: Option<Box<super::thermal::ThermalContext>>,
     },
 }
 
@@ -164,6 +165,7 @@ impl<H: AttemptHost, D: LongSessionDriver> LongAttemptHost<H, D> {
                 unit,
                 window,
                 index,
+                thermal,
             } => {
                 // Only a proven settlement lets the host attest the record as settled before it is verified.
                 let mut record = record;
@@ -183,7 +185,7 @@ impl<H: AttemptHost, D: LongSessionDriver> LongAttemptHost<H, D> {
                 }
                 Progress::Finished {
                     evidence: Box::new(AttemptEvidenceV1 {
-                        thermal: None,
+                        thermal: thermal.map(|context| *context),
                         schema_version: 1,
                         slot_index: index,
                         // No FPS exists: the record is the evidence, this only has to be a valid placeholder.
@@ -234,6 +236,9 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
     }
     fn thermal_terminal(&self) -> Option<&'static str> {
         self.inner.thermal_terminal()
+    }
+    fn take_thermal(&mut self) -> Option<super::thermal::ThermalContext> {
+        self.inner.take_thermal()
     }
     fn set_treatments(&mut self, treatments: Option<Vec<Treatment>>) {
         self.inner.set_treatments(treatments);
@@ -460,11 +465,14 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
                     ));
                 };
                 // A driver cannot know the game is gone: the host stops both halves before it attests the record.
+                // Read while the game still runs, as a short attempt's end is.
+                let thermal = self.inner.take_thermal().map(Box::new);
                 self.begin_settling(Outcome::Done {
                     record,
                     unit: Box::new(unit),
                     window,
                     index,
+                    thermal,
                 })
             }
         }

@@ -87,6 +87,11 @@ fn judge(
             .map(|tasks| tasks.get(id).filter(|task| task.scored).map(value))
             .collect::<Option<Vec<_>>>()
     };
+    let seen = |side: &[Tasks], id: &TaskIdentitySummary| {
+        side.iter()
+            .filter_map(|tasks| tasks.get(id).filter(|task| task.scored).map(value))
+            .collect::<Vec<_>>()
+    };
     let identities = baseline
         .iter()
         .chain(current)
@@ -118,7 +123,25 @@ fn judge(
             (None, Some(after)) if baseline.iter().all(|tasks| !tasks.contains_key(id)) => {
                 (median_ns(&after), true)
             }
-            _ => continue,
+            _ => {
+                let (before, after) = (seen(baseline, id), seen(current, id));
+                if after.is_empty() {
+                    // Only in some baseline runs and in no current one: removed all the same.
+                    anyhow::ensure!(
+                        before.is_empty() || scope.allow_removed_tasks,
+                        "regression_check_failed: task {} was measured in no current run (see --allow-removed-tasks)",
+                        id.comm
+                    );
+                    continue;
+                }
+                // Too few runs hold it to show separation: a worsening beyond the threshold is inconclusive.
+                let worse = if before.is_empty() {
+                    median_ns(&after)
+                } else {
+                    median_ns(&after).saturating_sub(median_ns(&before))
+                };
+                (worse, false)
+            }
         };
         if delta > threshold_ns {
             let finding = RepeatedFinding {

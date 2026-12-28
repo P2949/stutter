@@ -222,6 +222,11 @@ pub enum ThermalState {
     Unproven,
 }
 
+/// Whether every attempt recorded a context and they are one.
+pub fn consistent(contexts: impl IntoIterator<Item = Option<ThermalContext>>) -> bool {
+    state(&contexts.into_iter().collect::<Vec<_>>()) == ThermalState::Consistent
+}
+
 /// Judge a study's attempts together.
 pub fn state(contexts: &[Option<ThermalContext>]) -> ThermalState {
     if contexts.iter().all(Option::is_none) {

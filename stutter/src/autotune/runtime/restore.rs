@@ -213,7 +213,7 @@ impl AutotuneRuntime {
                 | ExternalMutationRecoveryDecision::AcceptExternalMutationAndResync => {
                     AutotuneDecision::Fault {
                         reason: format!(
-                            "kept_action_no_longer_active: kept action drifted; recovery_decision={}; run stutter daemon resync-state or restore manually",
+                            "kept_action_no_longer_active: kept action drifted; recovery_decision={}; it stays in the kept ledger (resync-state does not retire it); restore manually",
                             decision.reason_code()
                         ),
                     }

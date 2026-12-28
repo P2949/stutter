@@ -10,6 +10,24 @@ pub(super) fn rate_per_thousand(over: u64, frames: usize) -> f64 {
     }
 }
 
+/// Whether the runs cannot be compared: a frame tail measured in some and lost in others cannot veto, and runs of
+/// another scenario, workload or route are no baseline. Adds the warning for the former.
+pub(super) fn incomparable_evidence(
+    warnings: &mut Vec<String>,
+    tails: impl IntoIterator<Item = f64>,
+) -> bool {
+    let measured = tails.into_iter().map(|ms| ms > 0.0).collect::<Vec<_>>();
+    let lost = measured.contains(&true) && measured.contains(&false);
+    if lost {
+        warnings.push(
+            "some runs have frame data and others none; recommendation requires retest".to_owned(),
+        );
+    }
+    lost || warnings
+        .iter()
+        .any(|warning| warning.starts_with("scenario-mismatch"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::rate_per_thousand;

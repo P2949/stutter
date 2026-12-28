@@ -47,6 +47,11 @@ pub trait AttemptHost {
     fn thermal_terminal(&self) -> Option<&'static str> {
         None
     }
+    /// The thermal context of the running attempt, read at this moment, for a host whose attempt ends without a
+    /// native result (a long session). `None` once taken, and where the host reads no sensors.
+    fn take_thermal(&mut self) -> Option<crate::autotune::research::thermal::ThermalContext> {
+        None
+    }
     /// The treatment of every attempt of the running study, in schedule order (`None` for a study
     /// whose attempts are the Proton arms). A factor is applied only to attempts treated `On`.
     fn set_treatments(&mut self, _treatments: Option<Vec<super::super::Treatment>>) {}

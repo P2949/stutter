@@ -262,7 +262,7 @@ fn sealed_study(rig: &Rig) -> (std::fs::File, BTreeMap<u32, AttemptEvidenceV1>) 
     let evidence = BTreeMap::from([(
         1,
         AttemptEvidenceV1 {
-            thermal: None,
+            thermal: crate::autotune::research::thermal::ThermalContext::steady_fixture(),
             schema_version: 1,
             slot_index: 1,
             average_fps: 1.0,

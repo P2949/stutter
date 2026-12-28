@@ -285,7 +285,14 @@ fn each_case_is_graded_with_what_was_expected_forbidden_and_unknown() {
     let mut gpu = row("c", 2, &["gpu_bound"], false, true);
     gpu.unmapped = vec!["IrqDelayCandidate".into()];
     let graded = grade(&truth(Some("gpu_bound")), &gpu, "set");
-    assert!(graded.cause_correct && graded.expected_action_abstention);
+    // The gate counts an unmapped cause beside the injected one as a false positive, so the grade does too.
+    assert!(!graded.cause_correct && graded.expected_action_abstention);
+    let clean = grade(
+        &truth(Some("gpu_bound")),
+        &row("c", 2, &["gpu_bound"], false, true),
+        "set",
+    );
+    assert!(clean.cause_correct);
     assert!(
         graded.forbidden_action_proposed,
         "affinity is no answer to a GPU limit"

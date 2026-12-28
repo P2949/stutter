@@ -34,7 +34,7 @@ fn the_replayed_action_evidence_needs_a_valid_receipt_on_every_treated_attempt_o
                 average_fps: 1.0,
                 native_completion: None,
                 long_session: Some(Box::new(record)),
-                thermal: None,
+                thermal: crate::autotune::research::thermal::ThermalContext::steady_fixture(),
             };
             (slot, item)
         })

@@ -84,3 +84,27 @@ fn a_task_new_in_the_current_runs_is_judged_by_the_threshold_itself() {
     assert!(single(7.0).is_err());
     single(9.0).unwrap();
 }
+
+/// A task only some current runs hold cannot show separation, and is not skipped either (PLAN R2-08).
+#[test]
+fn a_task_in_only_some_current_runs_is_inconclusive_when_it_is_over_the_threshold() {
+    let root = tempfile::tempdir().unwrap();
+    let ms = 1_000_000;
+    let base = runs(root.path(), "base", &[2 * ms; 4]);
+    let current = runs(root.path(), "partial", &[2 * ms; 4]);
+    for dir in &current[..2] {
+        let path = dir.join("session.json");
+        let mut session: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let mut task = session["tasks"][0].clone();
+        task["comm"] = "newcomer".into();
+        task["tid"] = 999_999.into();
+        task["latency"]["p99_ns"] = (8 * ms).into();
+        session["tasks"].as_array_mut().unwrap().push(task);
+        fs::write(&path, serde_json::to_vec(&session).unwrap()).unwrap();
+    }
+    let result =
+        compare_repeated(&base, &current, Some(7.0), None, ComparisonScope::default()).unwrap();
+    assert!(!result.passed);
+    assert_eq!((result.violations.len(), result.inconclusive.len()), (0, 1));
+}

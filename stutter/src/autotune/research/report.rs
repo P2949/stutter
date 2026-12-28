@@ -686,14 +686,15 @@ pub(super) fn evidence_context_consistent(
     if !super::thermal::admitted(rule, evidence.values().map(|item| item.thermal)) {
         return false;
     }
-    // Long sessions carry no graphics context: they are consistent when every one played the same unit.
+    // Long sessions carry no graphics context: consistent when all played one unit in one recorded thermal context.
     if !evidence.is_empty() && evidence.values().all(|item| item.long_session.is_some()) {
         let mut units = evidence
             .values()
             .filter_map(|item| item.long_session.as_deref())
             .map(|s| (s.unit_id.as_str(), s.definition_sha256.as_str()));
         let first = units.next();
-        return units.all(|unit| Some(unit) == first);
+        return units.all(|unit| Some(unit) == first)
+            && super::thermal::consistent(evidence.values().map(|i| i.thermal));
     }
     context_state_with_treatment(evidence, treatment) == ContextState::Consistent
 }

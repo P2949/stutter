@@ -254,7 +254,9 @@ fn stopping_the_controller_rolls_back_kept_actions_too() {
     use crate::autotune::kept::KeptCandidateState;
     let mut config = AutotuneRuntimeConfig::apply_low_risk(None, Some(1234), None)
         .with_simulated_action_effects();
-    config.history_log = None;
+    let history = tempfile::tempdir().unwrap();
+    let history_log = history.path().join("history.jsonl");
+    config.history_log = Some(history_log.clone());
     let mut runtime = AutotuneRuntime::new(config);
     let candidate = CandidateAction::fake(
         crate::actions::ActionId::new("fake-kept-on-stop".to_owned()),
@@ -296,6 +298,13 @@ fn stopping_the_controller_rolls_back_kept_actions_too() {
     .unwrap();
 
     assert!(!runtime.has_kept_actions());
+    let written = std::fs::read_to_string(&history_log).unwrap();
+    assert!(
+        written.contains("\"reason\":\"released: ")
+            && written.contains("\"experiment_id\":\"kept-on-stop\"")
+            && written.contains("\"rollback_performed\":true"),
+        "a released action is recorded as released: {written}"
+    );
 }
 
 #[test]

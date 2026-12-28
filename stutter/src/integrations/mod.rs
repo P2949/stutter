@@ -231,11 +231,19 @@ fn is_scx_kernel_helper(comm: &str, stat: &str) -> bool {
         .is_some_and(|flags| flags & PF_KTHREAD != 0)
 }
 
-/// The distinct process names in `/proc`, or `None` when it cannot be read.
+/// The distinct process names in `/proc`, or `None` when it cannot be read or holds more entries than the scan takes:
+/// a truncated scan cannot show that an owner is not running.
 fn process_names(proc_root: &Path) -> Option<BTreeSet<String>> {
+    process_names_within(proc_root, MAX_PROC_ENTRIES)
+}
+
+fn process_names_within(proc_root: &Path, limit: usize) -> Option<BTreeSet<String>> {
     let entries = fs::read_dir(proc_root).ok()?;
     let mut names = BTreeSet::new();
-    for entry in entries.flatten().take(MAX_PROC_ENTRIES) {
+    for (seen, entry) in entries.flatten().enumerate() {
+        if seen >= limit {
+            return None;
+        }
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
         if name.is_empty() || !name.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -461,4 +469,21 @@ pub fn owner_appeared_for(
     operation_domain(operation).is_some_and(|domain| {
         report.external_owner(domain).is_some() && !previous.contains(&domain)
     })
+}
+
+#[cfg(test)]
+mod scan_tests {
+    use super::*;
+
+    #[test]
+    fn a_truncated_process_scan_is_unknown_not_a_short_list() {
+        let root = tempfile::tempdir().unwrap();
+        for pid in ["1", "2", "3"] {
+            let dir = root.path().join(pid);
+            fs::create_dir(&dir).unwrap();
+            fs::write(dir.join("comm"), format!("p{pid}\n")).unwrap();
+        }
+        assert_eq!(process_names_within(root.path(), 3).unwrap().len(), 3);
+        assert_eq!(process_names_within(root.path(), 2), None);
+    }
 }

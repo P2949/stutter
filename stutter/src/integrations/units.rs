@@ -85,16 +85,20 @@ pub fn read_unit_states(client: &mut DbusClient) -> Vec<(KnownOwner, Exact<Strin
         .collect()
 }
 
-/// The unit states over the system bus, or nothing when it cannot be reached.
+/// The unit states over the system bus; every owner's unit is unreachable when the bus is.
 pub fn read_system_unit_states() -> Vec<(KnownOwner, Exact<String>)> {
     match DbusClient::connect(BusKind::System) {
         Ok(mut client) => read_unit_states(&mut client),
-        Err(_) => Vec::new(),
+        Err(error) => OWNER_UNITS
+            .iter()
+            .map(|(owner, _)| (*owner, Exact::Unreachable(format!("{error:?}"))))
+            .collect(),
     }
 }
 
-/// An exactly active unit makes its owner `Running`. Nothing else changes a report: an inactive,
-/// absent or unreadable unit leaves what the process probe said.
+/// An exactly active unit makes its owner `Running`. TLP leaves no process behind, so its unit is its only evidence
+/// and an unreadable one makes it `Unknown`. Otherwise an inactive, absent or unreadable unit leaves what the process
+/// probe said.
 pub fn refine_with_units(report: &mut OwnerReport, states: &[(KnownOwner, Exact<String>)]) {
     for (owner, state) in states {
         let active = matches!(
@@ -103,6 +107,12 @@ pub fn refine_with_units(report: &mut OwnerReport, states: &[(KnownOwner, Exact<
         );
         if active && matches!(report.daemon(*owner), Daemon::NotRunning | Daemon::Idle) {
             report.daemons.insert(*owner, Daemon::Running);
+        }
+        if *owner == KnownOwner::Tlp
+            && matches!(state, Exact::Unreachable(_))
+            && matches!(report.daemon(*owner), Daemon::NotRunning | Daemon::Idle)
+        {
+            report.daemons.insert(*owner, Daemon::Unknown);
         }
     }
 }

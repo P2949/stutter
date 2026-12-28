@@ -94,6 +94,9 @@ impl AttemptHost for Host {
     fn attempt_index(&mut self) -> Option<u32> {
         Some(self.current)
     }
+    fn take_thermal(&mut self) -> Option<crate::autotune::research::thermal::ThermalContext> {
+        crate::autotune::research::thermal::ThermalContext::steady_fixture()
+    }
     fn set_treatments(&mut self, treatments: Option<Vec<crate::autotune::research::Treatment>>) {
         // Only a test that asked to follow the driver's own schedule does; the others keep a fixed treatment.
         if let (Some(shared), Some(schedule)) = (&self.schedule_out, &treatments) {

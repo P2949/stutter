@@ -45,6 +45,9 @@ impl AttemptHost for Inner {
     fn attempt_index(&mut self) -> Option<u32> {
         Some(0)
     }
+    fn take_thermal(&mut self) -> Option<crate::autotune::research::thermal::ThermalContext> {
+        crate::autotune::research::thermal::ThermalContext::steady_fixture()
+    }
     fn launch(&mut self, _: &AttemptSlot, _: &DispatchContextV1) -> anyhow::Result<()> {
         self.calls.lock().unwrap().launched += 1;
         Ok(())
@@ -226,6 +229,11 @@ fn a_verified_session_finishes_the_attempt_with_its_record_after_both_halves_set
         panic!("a verified session finishes the attempt");
     };
     assert!(evidence.native_completion.is_none());
+    assert_eq!(
+        evidence.thermal,
+        crate::autotune::research::thermal::ThermalContext::steady_fixture(),
+        "a long session records its thermal context as a short attempt does"
+    );
     assert_eq!(
         evidence.long_session.as_deref().unwrap().unit_id,
         "save-a-route-1"
@@ -446,3 +454,37 @@ fn the_loaded_runtime_is_recorded_and_another_builds_files_refuse_the_session() 
 
 #[path = "long_host_scene_tests.rs"]
 mod scene;
+
+#[test]
+fn long_sessions_are_one_comparison_only_in_a_recorded_consistent_thermal_context() {
+    use crate::autotune::research::{report, thermal::ThermalContext};
+    let intent = crate::autotune::research::tests::intent();
+    let consistent = |second: Option<ThermalContext>| {
+        let evidence = [ThermalContext::steady_fixture(), second]
+            .into_iter()
+            .enumerate()
+            .map(|(slot, thermal)| {
+                let item = report::AttemptEvidenceV1 {
+                    schema_version: 1,
+                    slot_index: slot as u32,
+                    average_fps: 1.0,
+                    native_completion: None,
+                    long_session: Some(Box::new(LongSessionRecord {
+                        runtime: Some(
+                            crate::autotune::research::loaded_runtime::RuntimeWitness::fixture_matched(),
+                        ),
+                        ..record(&"a".repeat(64))
+                    })),
+                    thermal,
+                };
+                (slot as u32, item)
+            })
+            .collect();
+        report::evidence_context_consistent(&evidence, &intent)
+    };
+    assert!(consistent(ThermalContext::steady_fixture()));
+    assert!(!consistent(None), "an unrecorded context is not consistent");
+    let mut hot = ThermalContext::steady_fixture().unwrap();
+    hot.start.cpu_mc = Some(80_000);
+    assert!(!consistent(Some(hot)), "a hot start is another condition");
+}

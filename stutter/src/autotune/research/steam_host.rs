@@ -338,6 +338,22 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
         self.thermal_terminal
     }
 
+    fn take_thermal(&mut self) -> Option<super::thermal::ThermalContext> {
+        let (early, early_limit) = self.thermal_start.take()?;
+        // The dispatch check's own last sample, when there was one, is what the launch rested on.
+        let (start, limit) = self
+            .thermal_dispatch_read
+            .lock()
+            .ok()
+            .and_then(|mut last| last.take())
+            .unwrap_or((early, early_limit));
+        Some(super::thermal::ThermalContext {
+            start,
+            limit,
+            end: super::thermal::read(&self.hwmon_root),
+        })
+    }
+
     fn set_thermal_band(&mut self, band: Option<super::thermal::ThermalBand>) {
         self.thermal_held_since = None;
         self.thermal_terminal = None;
@@ -584,20 +600,7 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
                 } else {
                     Progress::Finished {
                         evidence: Box::new(AttemptEvidenceV1 {
-                            thermal: self.thermal_start.take().map(|(early, early_limit)| {
-                                // The dispatch check's own last sample, when there was one, is what the launch rested on.
-                                let (start, limit) = self
-                                    .thermal_dispatch_read
-                                    .lock()
-                                    .ok()
-                                    .and_then(|mut last| last.take())
-                                    .unwrap_or((early, early_limit));
-                                super::thermal::ThermalContext {
-                                    start,
-                                    limit,
-                                    end: super::thermal::read(&self.hwmon_root),
-                                }
-                            }),
+                            thermal: self.take_thermal(),
                             long_session: None,
                             schema_version: 1,
                             slot_index: index,

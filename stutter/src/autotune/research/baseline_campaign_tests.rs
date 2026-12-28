@@ -241,11 +241,8 @@ impl AttemptHost for NativeHost {
     fn health_blocked(&mut self) -> bool {
         HEALTH_STOP.with(std::cell::Cell::get)
     }
-    fn runtime_witness(
-        &mut self,
-    ) -> Option<crate::autotune::research::loaded_runtime::RuntimeWitness> {
-        Some(crate::autotune::research::loaded_runtime::RuntimeWitness::fixture_matched())
-    }
+    #[rustfmt::skip]
+    fn runtime_witness(&mut self) -> Option<crate::autotune::research::loaded_runtime::RuntimeWitness> { Some(crate::autotune::research::loaded_runtime::RuntimeWitness::fixture_matched()) }
     fn check_prefixes(
         &mut self,
         _: &[ProtonSource],
@@ -260,6 +257,8 @@ impl AttemptHost for NativeHost {
     fn attempt_index(&mut self) -> Option<u32> {
         self.current.as_ref().map(|slot| slot.index)
     }
+    #[rustfmt::skip]
+    fn take_thermal(&mut self) -> Option<crate::autotune::research::thermal::ThermalContext> { crate::autotune::research::thermal::ThermalContext::steady_fixture() }
     fn game_process(&mut self) -> Option<crate::autotune::research::action_child::ChildTarget> {
         let observed_by_fixture = PRESSURE_FIXTURE.with(std::cell::Cell::get)
             && ACTION_SESSION.with(std::cell::Cell::get)

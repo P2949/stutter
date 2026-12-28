@@ -227,10 +227,14 @@ fn grade(truth: &TruthRow, row: &DiagnosisRow, holdout_id: &str) -> Grade {
         .into(),
         action_proposed: row.action_proposed,
         forbidden_action_proposed: row.action_proposed && !affinity_allowed,
-        cause_correct: match &truth.injected {
-            Some(cause) => row.reported.contains(cause),
-            None => row.reported.is_empty(),
-        },
+        // The injected cause and nothing else: an extra or unmapped cause is a false positive here as in the gate.
+        cause_correct: row.unmapped.iter().all(|name| name == "Unknown")
+            && match &truth.injected {
+                Some(cause) => {
+                    !row.reported.is_empty() && row.reported.iter().all(|name| name == cause)
+                }
+                None => row.reported.is_empty(),
+            },
         contradictory_causes: row
             .reported
             .iter()

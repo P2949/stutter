@@ -34,13 +34,21 @@ pub fn aggregate_profile_rank(runs: &[TuneCandidateSummary]) -> impl Ord {
         .iter()
         .map(|r| over_rate_ppm(r.frame_over_16ms, r.frame_count))
         .collect();
+    // A run without frames has no tail: it ranks behind every measured one, never as a tail of zero.
+    let measured = |ms: f64| {
+        if ms > 0.0 {
+            (ms * 1000.0) as u64
+        } else {
+            u64::MAX
+        }
+    };
     let frame_p99s: Vec<u64> = valid_runs
         .iter()
-        .map(|r| (r.frame_p99_ms * 1000.0) as u64)
+        .map(|r| measured(r.frame_p99_ms))
         .collect();
     let frame_maxes: Vec<u64> = valid_runs
         .iter()
-        .map(|r| (r.frame_max_ms * 1000.0) as u64)
+        .map(|r| measured(r.frame_max_ms))
         .collect();
     let max_latencies: Vec<u64> = valid_runs.iter().map(|r| r.max_latency_ns).collect();
 
@@ -152,6 +160,7 @@ pub fn profile_stats_from_grouped(
                 .collect::<Vec<_>>();
             let frame_p99_us = valid_runs
                 .iter()
+                .filter(|run| run.frame_p99_ms > 0.0)
                 .map(|run| (run.frame_p99_ms * 1000.0) as u64)
                 .collect::<Vec<_>>();
 
@@ -314,5 +323,28 @@ mod rate_tests {
         assert!(over_rate_ppm(10, 2_000) < over_rate_ppm(10, 1_000));
         assert_eq!(over_rate_ppm(0, 0), 0);
         assert_eq!(over_rate_ppm(3, 0), 3_000_000);
+    }
+}
+
+#[cfg(test)]
+mod frameless_tests {
+    use super::*;
+
+    #[test]
+    fn a_run_without_frames_does_not_rank_as_a_tail_of_zero() {
+        let run = |p99: f64| -> TuneCandidateSummary {
+            serde_json::from_value(serde_json::json!({
+                "profile": "p", "iteration": 1, "run_dir": "/tmp/r", "applied_tasks": 1,
+                "profile_plan": null, "warmup_seconds": 0, "measure_seconds": 1,
+                "interval_count": 1, "samples": 100, "scored_samples": 100,
+                "diagnostic_raw_score_total": 1, "over_1ms": 0, "over_2ms": 0, "over_5ms": 0,
+                "max_latency_ns": 0, "frame_count": 0, "frame_max_ms": p99, "frame_p99_ms": p99,
+                "frame_over_16ms": 0, "frame_over_33ms": 0, "frame_over_50ms": 0,
+                "coverage": crate::tune::TuneCoverageMetrics::default(), "valid": true,
+            }))
+            .unwrap()
+        };
+        let (framed, frameless) = ([run(20.0)], [run(0.0)]);
+        assert!(aggregate_profile_rank(&framed) < aggregate_profile_rank(&frameless));
     }
 }

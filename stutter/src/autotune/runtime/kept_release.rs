@@ -1,11 +1,18 @@
 //! Releasing kept actions: when the workload they were kept for is gone, and when the controller
 //! stops. A restore that fails leaves the action kept and in the ledger rather than forgetting it.
 use super::{
-    AutotuneRuntime, DAEMON_EMERGENCY_RESTORE_COMMAND, tick::resolve_privileged_action_service,
+    AutotuneRuntime, DAEMON_EMERGENCY_RESTORE_COMMAND, history::RuntimeHistoryContext,
+    tick::resolve_privileged_action_service,
 };
 use crate::{
-    autotune::live_experiment::{
-        LiveExperimentManager, LiveExperimentManagerInput, RuntimeLiveExperimentActionExecutor,
+    autotune::{
+        conflicts::ActionConflictGroup,
+        decision::AutotuneDecision,
+        kept::KeptCandidateState,
+        live_experiment::{
+            LiveExperimentManager, LiveExperimentManagerInput, RuntimeLiveExperimentActionExecutor,
+        },
+        observation::AutotuneObservation,
     },
     daemon::privilege::PrivilegedActionService,
 };
@@ -43,6 +50,12 @@ impl AutotuneRuntime {
         let input = self.live_experiment_input(service.as_service());
         let mut observation = self.last_observation.clone();
         observation.now_unix_nanos = crate::audit::unix_nanos_now();
+        let held: Vec<_> = self
+            .controller
+            .active_profile_state
+            .kept_actions()
+            .map(|(group, kept)| (*group, kept.clone()))
+            .collect();
         let release = LiveExperimentManager::release_kept_actions_with_executor(
             &input,
             &mut self.controller.active_profile_state,
@@ -55,7 +68,53 @@ impl AutotuneRuntime {
             release.restored,
             release.failed
         );
+        self.record_releases(&observation, held, reason);
         Ok(release.failed)
+    }
+
+    /// One history event for each action no longer kept, so a status read from the history does not list it. Best
+    /// effort: the release audit and the ledger are the record of the restore itself.
+    fn record_releases(
+        &mut self,
+        observation: &AutotuneObservation,
+        held: Vec<(ActionConflictGroup, KeptCandidateState)>,
+        reason: &str,
+    ) {
+        let pending = self.pending_history_context.take();
+        for (group, kept) in held {
+            if self
+                .controller
+                .active_profile_state
+                .kept_actions()
+                .any(|(still, _)| *still == group)
+            {
+                continue;
+            }
+            self.pending_history_context = Some(RuntimeHistoryContext {
+                experiment_id: kept.experiment_id,
+                action_id: kept.candidate.action_id(),
+                candidate_name: kept.candidate.profile_name().to_owned(),
+                action_kind: kept.candidate.action_kind().to_owned(),
+                mode: self.config.mode(),
+                safety_class: kept.candidate.safety_class(),
+                score_before: None,
+                score_after: None,
+                rollback_performed: true,
+                rollback_policy: "kept-action-released".to_owned(),
+                cooldown_until_unix_nanos: None,
+                manual_restore_command: None,
+                objective_evidence: None,
+            });
+            let decision = AutotuneDecision::Noop {
+                reason: format!("kept action released: {reason}"),
+            };
+            if let Err(error) =
+                self.append_history(observation, &decision, &format!("released: {reason}"))
+            {
+                log::warn!("kept action release not recorded in history: {error:#}");
+            }
+        }
+        self.pending_history_context = pending;
     }
 
     /// Remember what was tried, beside the controller journal, so a restart does not retry a

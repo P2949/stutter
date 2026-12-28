@@ -158,8 +158,11 @@ fn is_improved_event(event: &AutotuneHistoryEvent) -> bool {
 }
 
 fn is_kept_event(event: &AutotuneHistoryEvent) -> bool {
-    normalized_decision(&event.decision.decision) == "candidate_kept"
-        || event.reason.clone().to_ascii_lowercase().contains("kept")
+    normalized_decision(&event.decision.decision) == "candidate_kept" || {
+        let reason = event.reason.to_ascii_lowercase();
+        // "kept_action_no_longer_active" reports the loss of a kept action, not a new one.
+        reason.contains("kept") && !reason.contains("kept_action")
+    }
 }
 
 fn push_deduped_entry(entries: &mut Vec<ReplayTimelineEntry>, entry: ReplayTimelineEntry) {
@@ -258,6 +261,25 @@ mod tests {
             exe_ino: Some(2),
             active_task_count: 31,
         }
+    }
+
+    #[test]
+    fn losing_a_kept_action_is_not_replayed_as_keeping_one() {
+        let of = |decision: &str, reason: &str| {
+            is_kept_event(&event(
+                1,
+                ControllerPhase::Observing,
+                decision,
+                None,
+                reason,
+            ))
+        };
+        assert!(of("candidate_kept", "improved"));
+        assert!(of("noop", "kept after comparison"));
+        assert!(!of(
+            "noop",
+            "kept_action_no_longer_active: accepted external mutation"
+        ));
     }
 
     fn event(

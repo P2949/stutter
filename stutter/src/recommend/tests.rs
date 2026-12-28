@@ -562,12 +562,40 @@ fn a_longer_baseline_is_compared_by_rate_not_by_raw_counts() {
         let baselines = write_repeated_baselines_with_frames(name, &[over_5ms; 4]);
         lasting(&baselines, 10_000);
         let tune = temp_dir(&format!("{name}-tune"));
-        write_tune(&tune, RankingConfidence::High, 100);
+        let with_frames = |iteration| {
+            candidate_with_metrics(
+                "best",
+                CandidateMetricFixture {
+                    iteration,
+                    diagnostic_raw_score_total: 100,
+                    over_5ms: 1,
+                    max_latency_ns: 0,
+                    frame_p99_ms: 20.0,
+                    frame_over_16ms: 0,
+                    frame_over_33ms: 0,
+                    frame_over_50ms: 0,
+                },
+            )
+        };
+        write_tune_with_candidates(
+            &tune,
+            RankingConfidence::High,
+            100,
+            (1..=4).map(with_frames).collect(),
+        );
 
         let rec = build_baseline_tune_recommendation_for_baselines(&baselines, &tune).unwrap();
 
         assert_eq!(rec.baseline_over_5ms, (over_5ms + 5) / 10, "{name}");
         assert_eq!(rec.verdict, verdict, "{name}: {:?}", rec.warnings);
+        // Candidates that lost the frame data the baseline has are not recommended.
+        write_tune(&tune, RankingConfidence::High, 100);
+        let lost = build_baseline_tune_recommendation_for_baselines(&baselines, &tune).unwrap();
+        assert_ne!(
+            lost.verdict,
+            TuneRecommendationVerdict::Recommended,
+            "{name}"
+        );
         for baseline in baselines {
             fs::remove_dir_all(baseline).ok();
         }
@@ -614,5 +642,39 @@ fn one_baseline_run_listed_four_times_is_not_four_runs() {
 
     assert!(refused.unwrap_err().to_string().contains("more than once"));
     fs::remove_dir_all(baseline).ok();
+    fs::remove_dir_all(tune).ok();
+}
+
+/// A large improvement over runs of another scenario is not a recommendation (PLAN R2-09).
+#[test]
+fn runs_of_another_scenario_are_no_baseline_for_a_recommendation() {
+    let baselines: Vec<PathBuf> = (0..4)
+        .map(|idx| {
+            let dir = temp_dir(&format!("identity-{idx}"));
+            write_baseline_with_scenario(&dir, 30, 100, "city-route-a");
+            dir
+        })
+        .collect();
+    let tune = temp_dir("identity-tune");
+    write_tune(&tune, RankingConfidence::High, 100);
+    set_tune_scenario(&tune, "city-route-a");
+    let same = build_baseline_tune_recommendation_for_baselines(&baselines, &tune).unwrap();
+    assert_eq!(
+        same.verdict,
+        TuneRecommendationVerdict::Recommended,
+        "{:?}",
+        same.warnings
+    );
+    set_tune_scenario(&tune, "city-route-b");
+    let other = build_baseline_tune_recommendation_for_baselines(&baselines, &tune).unwrap();
+    assert_eq!(
+        other.verdict,
+        TuneRecommendationVerdict::NeedsRetest,
+        "{:?}",
+        other.warnings
+    );
+    for baseline in baselines {
+        fs::remove_dir_all(baseline).ok();
+    }
     fs::remove_dir_all(tune).ok();
 }

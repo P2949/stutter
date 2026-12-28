@@ -114,7 +114,7 @@ fn an_active_tlp_unit_owns_cpu_power_though_no_process_is_visible() {
 }
 
 #[test]
-fn unreachable_units_never_lower_or_raise_anything() {
+fn unreachable_units_never_lower_a_claim_and_leave_tlp_unknown() {
     let mut report = idle_report();
     report.daemons.insert(KnownOwner::Tuned, Daemon::Running);
     let before = report.clone();
@@ -123,5 +123,11 @@ fn unreachable_units_never_lower_or_raise_anything() {
         .map(|(owner, _)| (*owner, Exact::Unreachable("bus down".to_owned())))
         .collect::<Vec<_>>();
     refine_with_units(&mut report, &states);
+    // TLP has no process to see, so without its unit nothing is known about it; the rest keep what `/proc` said.
+    assert_eq!(report.daemon(KnownOwner::Tlp), Daemon::Unknown);
+    assert!(report.external_owner(ResourceDomain::CpuPower).is_some());
+    report
+        .daemons
+        .insert(KnownOwner::Tlp, before.daemon(KnownOwner::Tlp));
     assert_eq!(report, before);
 }

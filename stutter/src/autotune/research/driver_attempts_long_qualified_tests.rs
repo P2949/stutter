@@ -120,7 +120,7 @@ fn the_sealed_resident_observation_is_derived_only_when_every_attempt_verifies()
                 average_fps: 1.0,
                 native_completion: None,
                 long_session: Some(Box::new(record)),
-                thermal: None,
+                thermal: crate::autotune::research::thermal::ThermalContext::steady_fixture(),
             };
             (slot, item)
         })

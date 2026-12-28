@@ -4,7 +4,7 @@ use anyhow::Context;
 
 use super::{
     baseline_sample::{BaselineSample, ensure_distinct_runs, per_epoch, read_tune_summary},
-    frame_rate::rate_per_thousand,
+    frame_rate::{incomparable_evidence, rate_per_thousand},
     model::{
         BaselineTuneConfidenceMetadata, BaselineTuneRecommendation,
         BaselineTuneRecommendationOptions,
@@ -184,6 +184,14 @@ pub fn build_baseline_tune_recommendation_for_baselines_with_options(
     }
     let tail_regression_blocks_recommendation = !worse_tail_metrics.is_empty();
 
+    let evidence_blocks_recommendation = incomparable_evidence(
+        &mut warnings,
+        valid_baselines
+            .iter()
+            .map(|sample| sample.score.frame_p99_ms)
+            .chain(best_candidates.iter().map(|run| run.frame_p99_ms)),
+    );
+
     let score_effect_size =
         formal_metric_effect_size(&formal_metrics, "diagnostic_raw_score_total");
     let score_noise_ratio =
@@ -247,6 +255,7 @@ pub fn build_baseline_tune_recommendation_for_baselines_with_options(
             || baseline_score_blocks_recommendation
             || formal_score_blocks_recommendation
             || tail_regression_blocks_recommendation
+            || evidence_blocks_recommendation
             || improvement < improvement_threshold
         {
             TuneRecommendationVerdict::NeedsRetest
