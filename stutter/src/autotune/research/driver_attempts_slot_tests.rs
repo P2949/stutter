@@ -512,8 +512,26 @@ fn a_campaign_cancelled_mid_slot_settles_it_through_its_driver_records_it_and_st
         );
     }
     assert!(runner.slot_running(), "a running slot is not quiescent");
+    fn sealed_attempts(dir: &std::path::Path) -> usize {
+        std::fs::read_dir(dir).map_or(0, |entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .map(|path| match path.is_dir() {
+                    true => sealed_attempts(&path),
+                    false => usize::from(path.ends_with("journal/0000.json")),
+                })
+                .sum()
+        })
+    }
+    assert_eq!(sealed_attempts(root.path()), 0);
     assert_eq!(runner.abort_slot(), Ok(true));
     assert!(!runner.slot_running());
+    assert_eq!(
+        sealed_attempts(root.path()),
+        1,
+        "settled through the slot driver, which seals its attempt; a bare host abort would not"
+    );
     // The settled slot's own record, then nothing else may start in the closed phase.
     assert_eq!(
         settle_pending(

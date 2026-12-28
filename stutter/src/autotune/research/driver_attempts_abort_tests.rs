@@ -54,6 +54,27 @@ fn abort_outcome_retries_pending_settlement_on_the_next_tick() {
     );
 }
 
+/// A study cut short keeps the class of what ended it (DX-11).
+#[test]
+fn a_study_cut_short_by_a_health_halt_keeps_that_failure_class() {
+    use crate::autotune::research::{
+        driver::{FailureClass, Progress},
+        study_executor::StudyAttempts as _,
+    };
+
+    let mut host = Host::finishing();
+    // The launching tick does not poll, so the reset is what the abort's own tick finds.
+    host.polls = VecDeque::from([Progress::Failed {
+        class: FailureClass::Health,
+        code: "GpuReset".into(),
+    }]);
+    let (_root, mut runner, study, _) = attempts(host);
+    assert_eq!(runner.poll(&study, 100).unwrap(), None);
+    let outcome = runner.abort_outcome(&study).unwrap().unwrap();
+    assert_eq!(outcome.terminal_failure, Some(FailureClass::Health));
+    assert!(outcome.health_halt);
+}
+
 #[test]
 fn an_ambiguous_sent_launch_cannot_be_released_by_a_successful_noop_host_abort() {
     let mut host = Host::finishing();
