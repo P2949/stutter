@@ -17,6 +17,8 @@ pub fn build_run_diff_summary(
 ) -> anyhow::Result<RunDiffSummary> {
     let baseline = session_io::load_session(baseline_path)?;
     let current = session_io::load_session(current_path)?;
+    crate::report::load::refuse_newer_schema(baseline_path, &baseline)?;
+    crate::report::load::refuse_newer_schema(current_path, &current)?;
     Ok(run_diff_summary_from_sessions(
         baseline_path,
         current_path,
