@@ -170,6 +170,15 @@ pub(super) fn validate_request(request: &PrivilegedWorkerRequest) -> anyhow::Res
             PrivilegedWorkerError::CandidatePlanMetadataMismatch
         );
     }
+    if !matches!(request, PrivilegedWorkerRequest::Rollback { .. })
+        && let crate::autotune::planning::candidate::CandidateAction::CpuAffinityProfile { plan } =
+            &candidate
+    {
+        anyhow::ensure!(
+            profile_leaves_protected_tasks_alone(&plan.profile),
+            "bounded_service_profile_reaches_protected_tasks"
+        );
+    }
     let descriptor = candidate.descriptor();
     anyhow::ensure!(
         candidate.operation_kind() == plan.operation
@@ -247,7 +256,13 @@ mod tests {
             crate::autotune::planning::candidate::CandidateAction::cpu_affinity_profile_for(
                 crate::profiles::Profile {
                     name: "bounded-wire".into(),
-                    rules: vec![],
+                    rules: vec![crate::profiles::ProfileRule {
+                        affinity: Some(crate::affinity::CpuMask::parse("0").unwrap()),
+                        nice: None,
+                        ionice: None,
+                        match_class: vec![crate::process_tree::TaskClass::GameRenderThread],
+                        match_comm: Vec::new(),
+                    }],
                 },
                 std::process::id(),
                 objective,
@@ -392,5 +407,79 @@ mod tests {
         assert_eq!(uid_in_passwd(passwd, "alice"), Some(1000));
         assert_eq!(uid_in_passwd(passwd, "alic"), None);
         assert_eq!(uid_in_passwd(passwd, "bad"), None);
+    }
+}
+
+/// The planner's scope, checked again here: a rule applies only to the classes it names, so none may name a
+/// compositor, audio or input class, and a rule naming none would reach every task. The one rule without a class
+/// restores the whole online set.
+fn profile_leaves_protected_tasks_alone(profile: &crate::profiles::Profile) -> bool {
+    use crate::process_tree::TaskClass;
+    !profile.rules.is_empty()
+        && profile.rules.iter().all(|rule| {
+            if rule.match_class.is_empty() {
+                return rule.match_comm.is_empty()
+                    && rule.affinity.as_ref().is_some_and(|mask| {
+                        crate::affinity::CpuMask::online_cpus().is_ok_and(|online| *mask == online)
+                    });
+            }
+            !rule.match_class.iter().any(|class| {
+                matches!(
+                    class,
+                    TaskClass::AudioRealtime
+                        | TaskClass::Input
+                        | TaskClass::Compositor
+                        | TaskClass::GameScope
+                )
+            })
+        })
+}
+
+#[cfg(test)]
+mod profile_scope_tests {
+    use super::profile_leaves_protected_tasks_alone;
+    use crate::{
+        affinity::CpuMask,
+        process_tree::TaskClass,
+        profiles::{Profile, ProfileRule},
+    };
+
+    fn profile(affinity: CpuMask, match_class: Vec<TaskClass>) -> Profile {
+        Profile {
+            name: "test".to_owned(),
+            rules: vec![ProfileRule {
+                affinity: Some(affinity),
+                nice: None,
+                ionice: None,
+                match_class,
+                match_comm: Vec::new(),
+            }],
+        }
+    }
+
+    #[test]
+    fn the_worker_refuses_a_profile_that_could_move_protected_tasks() {
+        let one = CpuMask::parse("0").unwrap();
+        let online = CpuMask::online_cpus().unwrap();
+        assert!(profile_leaves_protected_tasks_alone(&profile(
+            one.clone(),
+            vec![TaskClass::GameRenderThread]
+        )));
+        assert!(profile_leaves_protected_tasks_alone(&profile(
+            online.clone(),
+            Vec::new()
+        )));
+        for class in [TaskClass::Compositor, TaskClass::AudioRealtime] {
+            assert!(!profile_leaves_protected_tasks_alone(&profile(
+                one.clone(),
+                vec![TaskClass::Game, class]
+            )));
+        }
+        if online != one {
+            assert!(!profile_leaves_protected_tasks_alone(&profile(
+                one,
+                Vec::new()
+            )));
+        }
     }
 }
