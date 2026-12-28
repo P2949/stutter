@@ -22,6 +22,14 @@ without starting a monitored game.
 | local | i915 | `i915` | discovered at runtime | wait begin/end, context/seqno or equivalent identity | run `stutter inspect-drm-tracepoints` | medium/high when identity is stable | Display-side imported/shared-buffer waits are the target signal for UHD630 scanout. |
 | local | dma-buf/sync-file | `dma_buf`, `sync_file` | discovered at runtime | fence export/import or wait identity | run `stutter inspect-drm-tracepoints` | low/medium | Useful supporting evidence when driver-specific identity is incomplete. |
 
+Captured layout, Linux 6.18.57 (the only one with a fixture; other kernels are read from their own format files):
+
+- `dma_fence/dma_fence_wait_start`, `dma_fence_wait_end` and `dma_fence_signaled`: `context` at offset 16 and `seqno`
+  at offset 20, both 4 bytes, behind the dynamic strings `driver` and `timeline`.
+- The signal event is `dma_fence_signaled`. `dma_fence_enable_signal` only asks for a signal and is never taken as one.
+- The scheduler events are under `gpu_scheduler`, not `drm_sched`.
+- This is a format-file fixture, not a qualification: no run has checked the values the probe reads on hardware.
+
 Admission notes:
 
 - i915 display wait: supported when i915 wait begin/end tracepoints expose a
