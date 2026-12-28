@@ -211,7 +211,7 @@ pub struct RollbackResult {
     pub affected_tasks: usize,
 }
 
-pub const PRIVILEGED_WORKER_IPC_SCHEMA_VERSION: u32 = 3;
+pub const PRIVILEGED_WORKER_IPC_SCHEMA_VERSION: u32 = 4;
 
 /// Binds a commit to the exact rollback token the worker prepared: the digest of its canonical JSON.
 pub fn rollback_snapshot_digest(token: &RollbackToken) -> String {

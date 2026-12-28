@@ -1,6 +1,9 @@
 //! Root-owned record of issued service tokens. A private socket authenticates the controller;
 //! only this durable ledger authorizes privileged restoration of caller-supplied token data.
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    num::NonZeroU64,
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +43,22 @@ fn compact_settled(tokens: &mut Vec<IssuedToken>) {
         }
         true
     });
+}
+
+/// Distinct for every apply of every worker process, so no two issue the same restore data.
+fn next_transaction_id() -> NonZeroU64 {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let seed = format!(
+        "{}-{}-{}",
+        std::process::id(),
+        crate::audit::unix_nanos_now(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    );
+    let digest = stutter_core::hash::sha256_hex(seed.as_bytes());
+    u64::from_str_radix(&digest[..16], 16)
+        .ok()
+        .and_then(NonZeroU64::new)
+        .unwrap_or(NonZeroU64::MIN)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -411,8 +430,11 @@ impl PrivilegedActionService for ServiceActionService {
         let plan = request.plan.clone();
         super::service_targets::ServiceTargets::policy(&plan.candidate, &request.policy)?;
         self.targets.candidate(&plan.candidate)?;
+        // One identity for this apply, stamped into what is issued and what is returned.
+        let transaction = next_transaction_id();
         let recorded = std::cell::RefCell::new(None::<RollbackToken>);
         let outcome = self.inner.apply_candidate_prepared(request, &mut |token| {
+            let token = &token.clone().for_transaction(transaction);
             // Root's token and boot identity are durable before the controller gets a prepare
             // answer and before the first mutable write. A crash retains the authority to restore.
             self.targets.prepared(&plan.candidate, token)?;
@@ -426,6 +448,10 @@ impl PrivilegedActionService for ServiceActionService {
                 self.void_unapplied(token, error)?;
             }
             barrier
+        });
+        let outcome = outcome.map(|mut applied| {
+            applied.rollback = applied.rollback.for_transaction(transaction);
+            applied
         });
         let result = self.settle_precommit_abort(outcome, recorded.borrow().as_ref());
         if result.is_ok()

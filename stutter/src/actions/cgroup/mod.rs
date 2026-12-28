@@ -474,6 +474,7 @@ impl CgroupPlacementAction {
         Ok(RollbackToken::CgroupRestore {
             records,
             cpuset: cpuset.filter(|_| cpuset_changed),
+            transaction: None,
         })
     }
 

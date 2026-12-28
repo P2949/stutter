@@ -580,6 +580,7 @@ fn manual_restore_command_supports_every_rollback_token_kind() {
                 PathBuf::from("/sys/fs/cgroup/game.slice"),
             )],
             cpuset: None,
+            transaction: None,
         },
         RollbackToken::CpuPowerRestore {
             records: vec![CpuPowerRestoreRecord {

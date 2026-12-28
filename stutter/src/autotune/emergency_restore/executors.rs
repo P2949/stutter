@@ -75,9 +75,9 @@ pub fn restore_rollback_token_direct(
         RollbackToken::IrqAffinityRestore { records } => {
             restore_irq_affinity_records_at(Path::new("/proc/irq"), records)
         }
-        RollbackToken::CgroupRestore { records, cpuset } => {
-            restore_cgroup_token(records, cpuset.as_ref())
-        }
+        RollbackToken::CgroupRestore {
+            records, cpuset, ..
+        } => restore_cgroup_token(records, cpuset.as_ref()),
         RollbackToken::CpuPowerRestore { records } => restore_cpu_power_records(records),
         RollbackToken::VmKnobRestore { records } => restore_vm_knob_records(records),
         RollbackToken::GpuPowerRestore { records } => restore_gpu_power_records(records),

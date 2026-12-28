@@ -494,6 +494,7 @@ mod tests {
                 PathBuf::from("/user.slice/app.scope"),
             )],
             cpuset: None,
+            transaction: None,
         };
         let cpu_power = RollbackToken::CpuPowerRestore { records: vec![] };
 

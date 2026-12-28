@@ -32,6 +32,7 @@ fn rollback_token_config_tids_include_every_task_scoped_token_family() {
                 std::path::PathBuf::from("/old"),
             )],
             cpuset: None,
+            transaction: None,
         },
     ];
 

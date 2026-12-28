@@ -78,6 +78,7 @@ fn a_recreated_original_cgroup_is_never_restored_into() {
     let token = RollbackToken::CgroupRestore {
         records: vec![record],
         cpuset: None,
+        transaction: None,
     };
     // The original cgroup is destroyed and recreated at the same path: a different resource.
     fs::remove_dir_all(cgroup_root.join("old.slice")).unwrap();
@@ -111,6 +112,7 @@ fn the_startup_handler_refuses_records_without_a_cgroup_identity() {
     let token = RollbackToken::CgroupRestore {
         records: vec![record],
         cpuset: None,
+        transaction: None,
     };
     let result = CgroupRollbackHandler {
         require_verified_identity: true,

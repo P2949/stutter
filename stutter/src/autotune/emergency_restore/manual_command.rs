@@ -55,7 +55,7 @@ pub fn manual_restore_command_for_token(token: &RollbackToken) -> String {
             })
             .collect::<Vec<_>>()
             .join(" && "),
-        RollbackToken::CgroupRestore { records, cpuset } => {
+        RollbackToken::CgroupRestore { records, cpuset, .. } => {
             let mut commands = records
                 .iter()
                 .map(|record| {

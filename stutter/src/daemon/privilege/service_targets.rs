@@ -623,6 +623,7 @@ mod prepared_tests {
             refusal(&RollbackToken::CgroupRestore {
                 records: Vec::new(),
                 cpuset: None,
+                transaction: None,
             })
             .contains("bounded_service_prepared_population_empty")
         );
@@ -638,6 +639,7 @@ mod prepared_tests {
             refusal(&RollbackToken::CgroupRestore {
                 records: vec![unidentified],
                 cpuset: None,
+                transaction: None,
             })
             .contains("bounded_service_cgroup_applied_identity_missing")
         );

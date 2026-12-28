@@ -14,6 +14,7 @@ fn cgroup_partial_token_keeps_cpuset_restore_state() {
     let RollbackToken::CgroupRestore {
         records,
         cpuset: restored_cpuset,
+        ..
     } = token
     else {
         panic!("expected cgroup rollback token");
@@ -37,6 +38,7 @@ fn rollback_restores_cpuset_files_from_token() {
             original_cpuset_cpus: Some("0-7".to_owned()),
             original_cpuset_mems: Some("0".to_owned()),
         }),
+        transaction: None,
     };
 
     action.rollback_at(&proc_root, &token).unwrap();
@@ -195,6 +197,7 @@ fn rollback_skips_exited_tasks_cleanly() {
             PathBuf::from("/old.slice"),
         )],
         cpuset: None,
+        transaction: None,
     };
 
     action.rollback_at(&proc_root, &token).unwrap();
@@ -227,6 +230,7 @@ fn rollback_skips_identity_mismatch_without_restoring_reused_tid() {
             PathBuf::from("/old.slice"),
         )],
         cpuset: None,
+        transaction: None,
     };
 
     action.rollback_at(&proc_root, &token).unwrap();
@@ -284,6 +288,7 @@ fn rollback_skips_dead_middle_task_and_restores_remaining_records() {
             ),
         ],
         cpuset: None,
+        transaction: None,
     };
 
     action.rollback_at(&proc_root, &token).unwrap();
@@ -337,6 +342,7 @@ fn rollback_reports_real_write_failure_after_attempting_remaining_records() {
             ),
         ],
         cpuset: None,
+        transaction: None,
     };
 
     let err = action.rollback_at(&proc_root, &token).unwrap_err();
@@ -395,6 +401,7 @@ fn cgroup_restore_token_reports_affected_tasks_and_no_restore_path() {
             ),
         ],
         cpuset: None,
+        transaction: None,
     };
 
     assert_eq!(token.affected_tasks(), 2);
@@ -420,6 +427,7 @@ fn rollback_token_handler_restores_namespace_absolute_cgroup_path_under_root() {
             PathBuf::from("/old.slice"),
         )],
         cpuset: None,
+        transaction: None,
     };
 
     let result = CgroupRollbackHandler {
@@ -464,6 +472,7 @@ fn rollback_preserves_a_task_someone_else_moved_after_stutter() {
     let token = RollbackToken::CgroupRestore {
         records: vec![record("/stutter/target", owned_id)],
         cpuset: None,
+        transaction: None,
     };
     action.rollback_at(&proc_root, &token).unwrap();
     assert_eq!(
@@ -475,6 +484,7 @@ fn rollback_preserves_a_task_someone_else_moved_after_stutter() {
     let token = RollbackToken::CgroupRestore {
         records: vec![record("/external.slice", owned_id)],
         cpuset: None,
+        transaction: None,
     };
     action.rollback_at(&proc_root, &token).unwrap();
     assert_eq!(
@@ -509,6 +519,7 @@ fn rollback_never_restores_when_the_live_placement_cannot_be_read() {
             .with_applied(PathBuf::from("/stutter/target"), 1),
         ],
         cpuset: None,
+        transaction: None,
     };
     assert!(
         action.rollback_at(&proc_root, &token).is_err(),
@@ -549,6 +560,7 @@ fn a_cgroup_recreated_at_the_applied_path_is_not_stutters_to_move_from() {
     let token = RollbackToken::CgroupRestore {
         records: vec![record(real + 1_000_000)],
         cpuset: None,
+        transaction: None,
     };
     action.rollback_at(&proc_root, &token).unwrap();
     assert_eq!(
@@ -559,6 +571,7 @@ fn a_cgroup_recreated_at_the_applied_path_is_not_stutters_to_move_from() {
     let token = RollbackToken::CgroupRestore {
         records: vec![record(real)],
         cpuset: None,
+        transaction: None,
     };
     action.rollback_at(&proc_root, &token).unwrap();
     assert_eq!(

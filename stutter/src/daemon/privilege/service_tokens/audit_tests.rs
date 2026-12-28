@@ -161,6 +161,7 @@ mod unresolved_audit_tests {
                 .with_applied(live, applied_id),
             ],
             cpuset: None,
+            transaction: None,
         };
         let candidate = crate::autotune::planning::candidate::CandidateAction::CgroupPlacement {
             plan: crate::autotune::planning::executable_plan::CgroupPlacementActionPlan {

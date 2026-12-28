@@ -65,6 +65,8 @@ pub enum RollbackToken {
         records: Vec<CgroupRestoreRecord>,
         #[serde(default)]
         cpuset: Option<CgroupCpusetRestoreRecord>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transaction: Option<std::num::NonZeroU64>,
     },
     CpuPowerRestore {
         records: Vec<CpuPowerRestoreRecord>,
@@ -122,6 +124,16 @@ pub enum RollbackToken {
 }
 
 impl RollbackToken {
+    /// Makes a cgroup snapshot, and so its digest, belong to one transaction. Two applies that found the same
+    /// original placement would otherwise issue identical tokens, and a replayed rollback of the first would restore
+    /// the second. The other kind the bounded service issues, affinity, already names a fresh file per transaction.
+    pub fn for_transaction(mut self, id: std::num::NonZeroU64) -> Self {
+        if let Self::CgroupRestore { transaction, .. } = &mut self {
+            *transaction = Some(id);
+        }
+        self
+    }
+
     pub fn kind(&self) -> &'static str {
         match self {
             Self::CpuAffinityRestoreFile { .. } => "cpu-affinity-restore-file",
@@ -242,7 +254,9 @@ impl RollbackToken {
         &self,
     ) -> Option<(&[CgroupRestoreRecord], Option<&CgroupCpusetRestoreRecord>)> {
         match self {
-            Self::CgroupRestore { records, cpuset } => Some((records, cpuset.as_ref())),
+            Self::CgroupRestore {
+                records, cpuset, ..
+            } => Some((records, cpuset.as_ref())),
             _ => None,
         }
     }
@@ -252,7 +266,9 @@ impl RollbackToken {
     ) -> Result<(Vec<CgroupRestoreRecord>, Option<CgroupCpusetRestoreRecord>), RollbackTokenKindError>
     {
         match self {
-            Self::CgroupRestore { records, cpuset } => Ok((records, cpuset)),
+            Self::CgroupRestore {
+                records, cpuset, ..
+            } => Ok((records, cpuset)),
             other => Err(other.kind_error("cgroup-restore")),
         }
     }

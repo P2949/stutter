@@ -268,6 +268,7 @@ pub(super) fn cgroup_partial_token(
         Some(RollbackToken::CgroupRestore {
             records,
             cpuset: if cpuset_changed { cpuset.clone() } else { None },
+            transaction: None,
         })
     }
 }

@@ -30,6 +30,7 @@ fn token_inventory() -> Vec<RollbackToken> {
         RollbackToken::CgroupRestore {
             records: vec![],
             cpuset: None,
+            transaction: None,
         },
         RollbackToken::IrqAffinityRestore { records: vec![] },
         RollbackToken::CpuPowerRestore { records: vec![] },

@@ -138,6 +138,7 @@ fn recovery_attempts_every_issued_token_and_keeps_unresolved_entries_outstanding
             "/sys/fs/cgroup/original".into(),
         )],
         cpuset: None,
+        transaction: None,
     };
     let good = RollbackToken::CpuAffinityRestoreFile {
         path: root.join("already-absent.json"),
@@ -211,6 +212,7 @@ fn recovery_degraded_worker_keeps_status_and_settlement_available_but_denies_app
             "/sys/fs/cgroup/original".into(),
         )],
         cpuset: None,
+        transaction: None,
     };
     service
         .record(
@@ -318,4 +320,61 @@ fn another_accounts_target_is_rejected_before_snapshot_or_commit() {
     assert!(format!("{error:#}").contains("bounded_service_target_uid_denied"));
     assert!(!service.ledger.exists());
     assert!(!root.join("never-created.json").exists());
+}
+
+/// Two applies that found the same original placement issue the same restore data. Only the transaction stamp keeps
+/// a replayed rollback of the first from settling, and restoring, the second.
+#[test]
+fn a_replayed_rollback_of_a_settled_transaction_leaves_an_identical_later_one_outstanding() {
+    let root = crate::test_support::TestRoot::new("replayed-service-token");
+    let service = ServiceActionService::new(&root.join("state"), 1000, None);
+    let unstamped = RollbackToken::CgroupRestore {
+        records: Vec::new(),
+        cpuset: None,
+        transaction: None,
+    };
+    let issue = |transaction: u64| {
+        let token = unstamped
+            .clone()
+            .for_transaction(std::num::NonZeroU64::new(transaction).unwrap());
+        let plan = CandidatePlanRequest::from_candidate(
+            request(token.clone()).candidate,
+            crate::audit::unix_nanos_now(),
+        );
+        service.record(&token, &plan).unwrap();
+        token
+    };
+    let outstanding = || service.fence_status().unwrap().outstanding_tokens;
+    let settled = |token: &RollbackToken| {
+        let mut tokens = service.read().unwrap();
+        let digest = rollback_snapshot_digest(token);
+        tokens
+            .iter_mut()
+            .find(|issued| rollback_snapshot_digest(&issued.token) == digest)
+            .unwrap()
+            .restored = true;
+        service.write(&tokens).unwrap();
+    };
+
+    let first = issue(1);
+    settled(&first);
+    let second = issue(2);
+    let replay = service.rollback(request(first)).unwrap();
+
+    assert_eq!(replay.affected_tasks, 0);
+    assert_eq!(
+        outstanding(),
+        Some(1),
+        "the replay must not settle the later one"
+    );
+    assert_ne!(
+        rollback_snapshot_digest(&second),
+        rollback_snapshot_digest(&unstamped)
+    );
+    // A token issued before the stamp existed keeps the digest it was issued under.
+    assert!(
+        !serde_json::to_string(&unstamped)
+            .unwrap()
+            .contains("transaction")
+    );
 }

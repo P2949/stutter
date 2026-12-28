@@ -305,6 +305,7 @@ fn default_rollback_registry_has_handler_for_every_reversible_token_kind() {
                     PathBuf::from("/sys/fs/cgroup"),
                 )],
                 cpuset: None,
+                transaction: None,
             },
         ),
         (

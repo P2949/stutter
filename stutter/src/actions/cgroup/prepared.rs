@@ -30,6 +30,7 @@ impl CgroupPlan {
         RollbackToken::CgroupRestore {
             records: self.records.clone(),
             cpuset: self.cpuset.clone(),
+            transaction: None,
         }
     }
 }
