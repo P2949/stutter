@@ -39,8 +39,9 @@ run_or_skip_live() {
 
     # Only the program's own final error line may excuse a failure as missing privilege: a
     # "permission denied" anywhere else in the log (a real defect that happens to mention it)
-    # must still fail.
-    if grep -E "^Error:" output.log | tail -n 1 | grep -qiE "permission denied|operation not permitted|failed to load ebpf|insufficient (privileges|permissions|capabilities)|missing capabilit"; then
+    # must still fail. A load failure alone is not an excuse, and a verifier rejection reports "permission
+    # denied" while being a defect, so any verifier output rules out the skip.
+    if ! grep -qi "verifier" output.log && grep -E "^Error:" output.log | tail -n 1 | grep -qiE "permission denied|operation not permitted|insufficient (privileges|permissions|capabilities)|missing capabilit"; then
         echo "SKIP: live eBPF smoke requires root/capabilities"
         return 77
     fi

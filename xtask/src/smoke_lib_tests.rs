@@ -31,8 +31,21 @@ fn only_the_programs_own_final_privilege_error_skips_and_anything_else_fails() {
         77
     );
     assert_eq!(
-        run("echo \"Error: failed to load eBPF program\" >&2; exit 1"),
+        run(
+            "echo \"Error: failed to load eBPF object: map create: Operation not permitted\" >&2; exit 1"
+        ),
         77
+    );
+    // A load failure that names no missing privilege is a defect, and so is a verifier rejection.
+    assert_eq!(
+        run("echo \"Error: failed to load eBPF object: bad relocation\" >&2; exit 1"),
+        1
+    );
+    assert_eq!(
+        run(
+            "echo \"Error: failed to load eBPF object: Permission denied\" >&2; echo \"Verifier output: R1 invalid\" >&2; exit 1"
+        ),
+        1
     );
     // A real failure that merely mentions permission denied somewhere in its log is not a skip.
     assert_eq!(
