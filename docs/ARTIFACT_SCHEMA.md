@@ -920,7 +920,7 @@ no relevant windows are loaded, the summary is empty and reports still succeed.
 Fields:
 
 - `sample_count`: number of interval records considered.
-- `max_cpu_some`: maximum `cpu_psi_some` value in the considered intervals.
+- `max_cpu_some`: maximum `cpu_psi_some` value, or `null` when no interval read CPU PSI.
 - `max_mem_some`: maximum `mem_psi_some` value, or `null` when no memory PSI
   fields are available.
 - `max_mem_full`: maximum `mem_psi_full` value, or `null` when unavailable.

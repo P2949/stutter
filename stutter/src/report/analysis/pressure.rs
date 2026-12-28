@@ -13,7 +13,7 @@ pub(crate) fn build_pressure_timeline(
     if intervals.is_empty() {
         return PressureTimelineSummary {
             sample_count: 0,
-            max_cpu_some: 0.0,
+            max_cpu_some: None,
             max_mem_some: None,
             max_mem_full: None,
             max_io_some: None,
@@ -117,7 +117,7 @@ pub(crate) fn build_pressure_timeline(
 
         windows.push(PressureWindow {
             elapsed_ms: record.elapsed_ms,
-            cpu_some: record.cpu_psi_some,
+            cpu_some: cpu_read.then_some(record.cpu_psi_some),
             mem_some: mem_read.then_some(record.mem_psi_some),
             mem_full: mem_read.then_some(record.mem_psi_full),
             io_some: io_read.then_some(record.io_psi_some),
@@ -134,6 +134,7 @@ pub(crate) fn build_pressure_timeline(
     });
     peak_windows.truncate(MAX_PRESSURE_PEAK_WINDOWS);
 
+    let max_cpu_some = has_cpu_psi.then_some(max_cpu_some);
     let max_mem_some = has_mem_psi.then_some(max_mem_some);
     let max_mem_full = has_mem_psi.then_some(max_mem_full);
     let max_io_some = has_io_psi.then_some(max_io_some);
@@ -198,7 +199,7 @@ pub(crate) fn push_pressure_peak_window(
 }
 
 pub(crate) struct PressureNoteInput<'a> {
-    pub max_cpu_some: f64,
+    pub max_cpu_some: Option<f64>,
     pub max_mem_some: Option<f64>,
     pub max_mem_full: Option<f64>,
     pub max_io_some: Option<f64>,
@@ -219,14 +220,16 @@ pub(crate) fn build_pressure_notes(input: PressureNoteInput<'_>) -> Vec<String> 
     let peak_windows = input.peak_windows;
     let mut notes = Vec::new();
 
-    push_pressure_note_if_above(
-        &mut notes,
-        PressureKind::CpuSome,
-        max_cpu_some,
-        PRESSURE_NOTE_CPU_SOME,
-        peak_windows,
-        "CPU pressure",
-    );
+    if let Some(value) = max_cpu_some {
+        push_pressure_note_if_above(
+            &mut notes,
+            PressureKind::CpuSome,
+            value,
+            PRESSURE_NOTE_CPU_SOME,
+            peak_windows,
+            "CPU pressure",
+        );
+    }
 
     if let Some(value) = max_mem_some {
         push_pressure_note_if_above(

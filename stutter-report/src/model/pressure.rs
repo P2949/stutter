@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct PressureTimelineSummary {
     pub sample_count: usize,
-    pub max_cpu_some: f64,
+    pub max_cpu_some: Option<f64>,
     pub max_mem_some: Option<f64>,
     pub max_mem_full: Option<f64>,
     pub max_io_some: Option<f64>,
@@ -43,7 +43,7 @@ pub enum PressureKind {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PressureWindow {
     pub elapsed_ms: u64,
-    pub cpu_some: f64,
+    pub cpu_some: Option<f64>,
     pub mem_some: Option<f64>,
     pub mem_full: Option<f64>,
     pub io_some: Option<f64>,

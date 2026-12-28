@@ -430,7 +430,7 @@ fn pressure_timeline_empty_without_intervals() {
     let summary = build_pressure_timeline(&[], &[pressure_cluster()], 5);
 
     assert_eq!(summary.sample_count, 0);
-    assert_eq!(summary.max_cpu_some, 0.0);
+    assert_eq!(summary.max_cpu_some, None);
     assert_eq!(summary.max_mem_some, None);
     assert!(summary.windows.is_empty());
 }
@@ -477,7 +477,22 @@ fn pressure_timeline_max_cpu_some() {
 
     let summary = build_pressure_timeline(&intervals, &[], 5);
 
-    assert_eq!(summary.max_cpu_some, 42.0);
+    assert_eq!(summary.max_cpu_some, Some(42.0));
+}
+
+/// A CPU channel that was never read is unavailable, not a measured zero; a read zero is zero.
+#[test]
+fn unread_cpu_pressure_is_not_a_measured_zero() {
+    let mut interval = pressure_interval(100, 0.0, 0.0, 0.0, 0.0, 0.0);
+    interval.cpu_psi_read = false;
+    let summary = build_pressure_timeline(std::slice::from_ref(&interval), &[], 5);
+    assert_eq!(summary.max_cpu_some, None);
+    assert_eq!(summary.windows[0].cpu_some, None);
+
+    interval.cpu_psi_read = true;
+    let summary = build_pressure_timeline(&[interval], &[], 5);
+    assert_eq!(summary.max_cpu_some, Some(0.0));
+    assert_eq!(summary.windows[0].cpu_some, Some(0.0));
 }
 
 #[test]

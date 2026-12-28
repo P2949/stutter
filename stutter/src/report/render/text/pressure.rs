@@ -11,8 +11,10 @@ pub(crate) fn render_pressure_timeline_summary(summary: &PressureTimelineSummary
     writer.line("pressure timeline");
     writer.line("-----------------");
     writer.line(format!(
-        "samples={} windows_near_spikes={} max_cpu_some={:.2}",
-        summary.sample_count, windows_near_spikes, summary.max_cpu_some
+        "samples={} windows_near_spikes={} max_cpu_some={}",
+        summary.sample_count,
+        windows_near_spikes,
+        format_pressure_option(summary.max_cpu_some)
     ));
     writer.line(format!(
         "max_mem_some={} max_mem_full={} max_io_some={} max_io_full={}",
@@ -27,7 +29,7 @@ pub(crate) fn render_pressure_timeline_summary(summary: &PressureTimelineSummary
 
 pub(super) fn pressure_timeline_has_pressure(summary: &PressureTimelineSummary) -> bool {
     summary.sample_count > 0
-        && (summary.max_cpu_some > 0.0
+        && (summary.max_cpu_some.unwrap_or(0.0) > 0.0
             || summary.max_mem_some.unwrap_or(0.0) > 0.0
             || summary.max_mem_full.unwrap_or(0.0) > 0.0
             || summary.max_io_some.unwrap_or(0.0) > 0.0
