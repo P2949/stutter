@@ -405,6 +405,18 @@ fn irq_objective_improves_when_overlap_drops_even_if_generic_score_is_flat() {
     );
 
     assert!(matches!(result, ExperimentResult::Improved { .. }));
+
+    // The same drop seen only by approximate attribution earns nothing.
+    let mut approximate = candidate_signals.clone();
+    approximate.signal_quality.irq_overlap = ObjectiveSignalQuality::Approximate;
+    let result = compare(
+        ObjectiveKind::IrqOverlapReduction,
+        &baseline,
+        &candidate,
+        &baseline_signals,
+        &approximate,
+    );
+    assert!(matches!(result, ExperimentResult::Inconclusive { .. }));
 }
 
 #[test]

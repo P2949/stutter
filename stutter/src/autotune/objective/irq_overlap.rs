@@ -1,5 +1,5 @@
 use super::{
-    ObjectiveComparisonInput,
+    ObjectiveComparisonInput, ObjectiveSignalQuality,
     common::{improved_count_with_generic_guard, improved_with_generic_guard, objective_regressed},
 };
 use crate::autotune::comparison::ExperimentResult;
@@ -15,6 +15,16 @@ pub(super) fn compare(
 
     if candidate_count > baseline_count || candidate_worst > baseline_worst {
         return objective_regressed(&input);
+    }
+
+    // An attribution that was only approximated can count against a candidate, never for it.
+    if [input.baseline_signals, input.candidate_signals]
+        .iter()
+        .any(|signals| signals.signal_quality.irq_overlap == ObjectiveSignalQuality::Approximate)
+    {
+        return ExperimentResult::Inconclusive {
+            reason: "IRQ overlap attribution is approximate".to_owned(),
+        };
     }
 
     if candidate_count < baseline_count
