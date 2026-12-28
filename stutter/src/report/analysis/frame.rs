@@ -55,8 +55,8 @@ pub(crate) fn build_frame_pacing_summary(
     }
 
     let median = median_f64(&mut frametimes);
-    let p95 = percentile_f64(&mut frametimes.clone(), 0.95);
-    let p99 = percentile_f64(&mut frametimes.clone(), 0.99);
+    let p95 = percentile_f64(&mut frametimes.clone(), 0.95).unwrap_or(0.0);
+    let p99 = percentile_f64(&mut frametimes.clone(), 0.99).unwrap_or(0.0);
     let max = frametimes.iter().copied().fold(0.0_f64, f64::max);
 
     let compositor_cluster_count = clusters

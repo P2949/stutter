@@ -31,10 +31,7 @@ fn optional_median_ms(values: &[f64]) -> Option<f64> {
 }
 
 fn optional_percentile_ms(values: &[f64], percentile: f64) -> Option<f64> {
-    (!values.is_empty()).then(|| {
-        let mut values = values.to_vec();
-        percentile_f64(&mut values, percentile)
-    })
+    percentile_f64(&mut values.to_vec(), percentile)
 }
 
 fn missing_evidence(reason: impl Into<String>) -> EvidenceQuality {

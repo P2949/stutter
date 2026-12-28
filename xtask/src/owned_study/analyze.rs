@@ -104,12 +104,24 @@ fn arm_failures(records: &[Record], arm: &str) -> usize {
         .count()
 }
 
-/// Survivors alone cannot show a benefit when the candidate lost more runs than the baseline.
-fn attrition_adjusted(verdict: &'static str, candidate: usize, baseline: usize) -> &'static str {
+/// The share of an arm's planned runs, in percent, that may fail before its survivors say nothing.
+const MAX_ARM_FAILURE_PERCENT: usize = 25;
+
+/// Survivors alone cannot show a benefit when the candidate lost more runs than the baseline, and
+/// show nothing at all once either arm has lost more than the allowed share of its runs.
+fn attrition_reason(
+    verdict: &str,
+    candidate: usize,
+    baseline: usize,
+    planned: u32,
+) -> Option<&'static str> {
+    let over = |failures: usize| failures * 100 > planned as usize * MAX_ARM_FAILURE_PERCENT;
     if verdict == "Beneficial" && candidate > baseline {
-        "Inconclusive"
+        Some("InformativeCandidateAttrition")
+    } else if verdict != "Inconclusive" && (over(candidate) || over(baseline)) {
+        Some("InformativeAttrition")
     } else {
-        verdict
+        None
     }
 }
 
@@ -152,17 +164,18 @@ pub fn analyze(manifest: &Manifest, dir: &Path) -> anyhow::Result<serde_json::Va
         }
         let (low, high) = bootstrap(&values, seed);
         let measured = verdict(low, high, threshold);
-        let adjusted = attrition_adjusted(
+        let reason = attrition_reason(
             measured,
             arm_failures(&records, name),
             arm_failures(&records, "baseline"),
+            manifest.blocks,
         );
         effects.insert(
             name.clone(),
             serde_json::json!({
                 "blocks": values.len(), "mean_percent": mean(&values), "ci95_percent": [low, high],
-                "verdict": adjusted,
-                "reason": (adjusted != measured).then_some("InformativeCandidateAttrition"),
+                "verdict": if reason.is_some() { "Inconclusive" } else { measured },
+                "reason": reason,
             }),
         );
     }

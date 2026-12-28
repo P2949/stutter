@@ -169,8 +169,8 @@ impl LatencyStats {
             )
         } else {
             (
-                percentile_from_sorted(&self.samples_ns, 0.95),
-                percentile_from_sorted(&self.samples_ns, 0.99),
+                percentile_from_sorted(&self.samples_ns, 0.95).unwrap_or(0),
+                percentile_from_sorted(&self.samples_ns, 0.99).unwrap_or(0),
             )
         };
 
@@ -202,10 +202,10 @@ impl LatencyStats {
     }
 }
 
-fn percentile_from_sorted(samples: &[u64], percentile: f64) -> u64 {
+fn percentile_from_sorted(samples: &[u64], percentile: f64) -> Option<u64> {
     if samples.is_empty() {
-        return 0;
+        return None;
     }
 
-    samples[crate::nearest_rank::index(samples.len(), percentile)]
+    Some(samples[crate::nearest_rank::index(samples.len(), percentile)])
 }

@@ -299,23 +299,24 @@ pub fn iqr_f64(values: &[f64]) -> f64 {
     let mut q25_values = values.clone();
     let q25 = percentile_nearest_rank_f64(&mut q25_values, 25.0);
     let q75 = percentile_nearest_rank_f64(&mut values, 75.0);
-    (q75 - q25).max(0.0)
+    q25.zip(q75).map_or(0.0, |(q25, q75)| (q75 - q25).max(0.0))
 }
 
 pub fn noise_ratio_f64(iqr: f64, median: f64) -> Option<f64> {
     (median.abs() > f64::EPSILON).then_some(iqr / median.abs())
 }
 
-pub fn percentile_nearest_rank_f64(values: &mut [f64], percentile: f64) -> f64 {
+/// `None` when there are no values: no samples is not a measurement of zero.
+pub fn percentile_nearest_rank_f64(values: &mut [f64], percentile: f64) -> Option<f64> {
     if values.is_empty() {
-        return 0.0;
+        return None;
     }
 
     values.sort_by(f64::total_cmp);
     let percentile = percentile.clamp(0.0, 100.0);
     let rank = ((percentile / 100.0) * values.len() as f64).ceil() as usize;
     let idx = rank.saturating_sub(1).min(values.len() - 1);
-    values[idx]
+    Some(values[idx])
 }
 
 pub fn median_f64(values: &[f64]) -> f64 {

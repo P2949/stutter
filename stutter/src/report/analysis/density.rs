@@ -62,7 +62,7 @@ pub fn build_spike_density(spikes: &[SpikeEvent], bucket_ms: u64) -> Vec<SpikeDe
     buckets
         .into_values()
         .map(|mut bucket| {
-            let p99_latency_ms = percentile_f64(&mut bucket.latencies_ms, 0.99);
+            let p99_latency_ms = percentile_f64(&mut bucket.latencies_ms, 0.99).unwrap_or(0.0);
             SpikeDensityBucket {
                 start_ms: bucket.start_ms,
                 end_ms: bucket.end_ms,
@@ -74,8 +74,8 @@ pub fn build_spike_density(spikes: &[SpikeEvent], bucket_ms: u64) -> Vec<SpikeDe
         .collect()
 }
 
-/// Nearest rank over the finite values, 0.0 when there are none.
-pub(crate) fn percentile_f64(values: &mut [f64], percentile: f64) -> f64 {
+/// Nearest rank over the finite values, `None` when there are none.
+pub(crate) fn percentile_f64(values: &mut [f64], percentile: f64) -> Option<f64> {
     values.sort_by(|a, b| a.total_cmp(b));
 
     // total_cmp puts non-finite values at the ends.
@@ -83,7 +83,6 @@ pub(crate) fn percentile_f64(values: &mut [f64], percentile: f64) -> f64 {
     finite
         .get(crate::nearest_rank::index(finite.len(), percentile))
         .copied()
-        .unwrap_or(0.0)
 }
 
 pub(crate) fn median_f64(values: &mut [f64]) -> f64 {

@@ -632,17 +632,17 @@ fn iqr_f64(values: &[f64]) -> f64 {
     let mut q25_values = values.clone();
     let q25 = percentile_nearest_rank_f64(&mut q25_values, 25.0);
     let q75 = percentile_nearest_rank_f64(&mut values, 75.0);
-    (q75 - q25).max(0.0)
+    q25.zip(q75).map_or(0.0, |(q25, q75)| (q75 - q25).max(0.0))
 }
 
-fn percentile_nearest_rank_f64(values: &mut [f64], percentile: f64) -> f64 {
+fn percentile_nearest_rank_f64(values: &mut [f64], percentile: f64) -> Option<f64> {
     if values.is_empty() {
-        return 0.0;
+        return None;
     }
 
     values.sort_by(f64::total_cmp);
     let percentile = percentile.clamp(0.0, 100.0);
-    values[crate::nearest_rank::index(values.len(), percentile / 100.0)]
+    Some(values[crate::nearest_rank::index(values.len(), percentile / 100.0)])
 }
 
 fn baseline_metric_values(

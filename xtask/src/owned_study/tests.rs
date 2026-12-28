@@ -604,3 +604,24 @@ fn a_scoped_study_needs_the_user_bus_and_an_unscoped_one_does_not() {
     std::fs::write(runtime.join("bus"), b"").expect("bus");
     preflight_tools(&scoped, path, variable).expect("tools and bus present");
 }
+
+#[test]
+fn equal_heavy_losses_in_both_arms_leave_the_survivors_saying_nothing() {
+    let dir = scratch("both-arms-lost");
+    let mut m = manifest(&dir);
+    m.blocks = 8;
+    // The baseline and `split` each time out on the same three of eight blocks.
+    let mut records = schedule_records(&m, None, |block, arm| {
+        (block > 3 || !matches!(arm, "baseline" | "split"))
+            .then(|| standard_time(block, arm))
+            .flatten()
+    });
+    for record in records.iter_mut().filter(|r| !r.valid) {
+        record.reason = Some("compile did not succeed: timed out".into());
+    }
+    let report = analyze(&m, &write_legacy(&dir, &records)).expect("analysis");
+    let split = &report["effects"]["split"];
+    assert_eq!(split["blocks"], 5);
+    assert_eq!(split["verdict"], "Inconclusive");
+    assert_eq!(split["reason"], "InformativeAttrition");
+}

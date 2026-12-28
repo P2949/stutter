@@ -63,12 +63,12 @@ pub(crate) fn is_compile_activity_record(record: &IntervalRecord) -> bool {
         )
 }
 
-pub(crate) fn percentile_f64(mut values: Vec<f64>, percentile: f64) -> f64 {
+pub(crate) fn percentile_f64(mut values: Vec<f64>, percentile: f64) -> Option<f64> {
     if values.is_empty() {
-        return 0.0;
+        return None;
     }
 
     values.sort_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
 
-    values[crate::nearest_rank::index(values.len(), percentile)]
+    Some(values[crate::nearest_rank::index(values.len(), percentile)])
 }

@@ -415,6 +415,7 @@ impl RollingWindow {
                 .collect(),
             0.99,
         )
+        .unwrap_or(0.0)
     }
 
     /// How many valid frames took longer than each threshold.
