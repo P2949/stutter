@@ -34,11 +34,7 @@ extern "C" fn on_signal(_: libc::c_int) {
 /// interrupted agent run reaps its group instead of orphaning it.
 pub fn install_interrupt_handlers() {
     INSTALL_HANDLERS.call_once(|| {
-        // SAFETY: `on_signal` only stores to an atomic, which is async-signal-safe.
-        unsafe {
-            libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
-            libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
-        }
+        crate::ffi::on_interrupt(on_signal);
     });
 }
 
@@ -113,13 +109,8 @@ fn drain<R: Read + AsRawFd + Send + 'static>(
 ) -> std::io::Result<thread::JoinHandle<Captured>> {
     // A detached descendant can keep a pipe open after the process group is gone. Never join a
     // reader blocked on that pipe: nonblocking reads let cleanup end it within one poll interval.
-    let fd = source.as_raw_fd();
-    // SAFETY: fd is a live pipe owned by source; these calls only change its file status flags.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    // SAFETY: source still owns this live pipe; F_SETFL takes only fd and status flags.
-    if flags == -1 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1 {
-        return Err(std::io::Error::last_os_error());
-    }
+    crate::ffi::set_nonblocking(&source)?;
+
     let mut sink = tee.and_then(super::tee::ConsoleSink::open);
     Ok(thread::spawn(move || {
         let mut captured = Captured {
@@ -163,25 +154,14 @@ fn drain<R: Read + AsRawFd + Send + 'static>(
     }))
 }
 
-fn signal_group(group: i32, signal: libc::c_int) {
-    // SAFETY: `group` is the process group this module created for its own child; a negative pid
-    // addresses exactly that group.
-    unsafe { libc::kill(-group, signal) };
-}
-
-fn group_alive(group: i32) -> bool {
-    // SAFETY: signal 0 only probes existence of the owned group.
-    unsafe { libc::kill(-group, 0) == 0 }
-}
-
 /// TERM, wait up to `grace` for the whole group to be gone, then KILL.
 fn stop_group(group: i32, grace: Duration) {
-    signal_group(group, libc::SIGTERM);
+    crate::ffi::signal_group(group, libc::SIGTERM);
     let deadline = Instant::now() + grace;
-    while group_alive(group) && Instant::now() < deadline {
+    while crate::ffi::group_alive(group) && Instant::now() < deadline {
         thread::sleep(POLL);
     }
-    signal_group(group, libc::SIGKILL);
+    crate::ffi::signal_group(group, libc::SIGKILL);
 }
 
 static STAGE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -199,7 +179,7 @@ pub fn run(mut command: Command, policy: &ExecutionPolicy) -> anyhow::Result<Sup
     install_interrupt_handlers();
     // Once per process: leftovers of a crashed earlier xtask are killed before new work starts.
     ORPHANS_RECONCILED.call_once(|| {
-        let uid = unsafe_uid();
+        let uid = crate::ffi::effective_uid();
         let killed = ownership::reconcile_orphans(Path::new("/proc"), uid, Duration::from_secs(2));
         if killed > 0 {
             eprintln!("supervisor: reaped {killed} orphaned process(es) of a crashed xtask");
@@ -219,19 +199,7 @@ pub fn run(mut command: Command, policy: &ExecutionPolicy) -> anyhow::Result<Sup
         )
         .process_group(0);
     let parent = std::process::id() as libc::pid_t;
-    // SAFETY: the hook uses only async-signal-safe syscalls with no allocation or locks.
-    unsafe {
-        command.pre_exec(move || {
-            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) == -1 {
-                return Err(std::io::Error::last_os_error());
-            }
-            // The parent may have died between fork and prctl. Never exec after that race.
-            if libc::getppid() != parent {
-                return Err(std::io::Error::from_raw_os_error(libc::ECHILD));
-            }
-            Ok(())
-        });
-    }
+    crate::ffi::die_with_parent(&mut command, parent);
     let mut child = command
         .spawn()
         .context("failed to start supervised command")?;
@@ -296,13 +264,18 @@ pub fn run(mut command: Command, policy: &ExecutionPolicy) -> anyhow::Result<Sup
     }
     // A child that detached with setsid left the group but kept the owner marker.
     if let Some(owner) = stage {
-        ownership::sweep_owned(Path::new("/proc"), unsafe_uid(), owner, policy.grace);
+        ownership::sweep_owned(
+            Path::new("/proc"),
+            crate::ffi::effective_uid(),
+            owner,
+            policy.grace,
+        );
     }
     let cleanup = containment.finish();
     let _ = child.wait();
     // Killed members become zombies until init reaps them; give that a bounded moment.
     let gone = Instant::now() + Duration::from_secs(2);
-    while group_alive(group) && Instant::now() < gone {
+    while crate::ffi::group_alive(group) && Instant::now() < gone {
         thread::sleep(POLL);
     }
     // Allow the finite pipe backlog to drain after cleanup, then stop even if a writer escaped.
@@ -332,11 +305,6 @@ pub fn run(mut command: Command, policy: &ExecutionPolicy) -> anyhow::Result<Sup
         tee_dropped_bytes: out.tee_dropped + err.tee_dropped,
         group,
     })
-}
-
-fn unsafe_uid() -> u32 {
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    unsafe { libc::geteuid() }
 }
 
 #[cfg(test)]
@@ -386,7 +354,7 @@ mod tests {
         let result = run(sh("sleep 600"), &quiet(200)).unwrap();
         assert!(matches!(result.outcome, Outcome::TimedOut));
         assert!(started.elapsed() < Duration::from_secs(10));
-        assert!(!group_alive(result.group));
+        assert!(!crate::ffi::group_alive(result.group));
     }
 
     #[test]
@@ -482,7 +450,10 @@ mod tests {
     fn a_forked_background_child_does_not_outlive_the_stage() {
         let result = run(sh("sleep 600 & echo started; exit 0"), &quiet(5000)).unwrap();
         assert_eq!(exit_code(&result), Some(0));
-        assert!(!group_alive(result.group), "owned descendant survived");
+        assert!(
+            !crate::ffi::group_alive(result.group),
+            "owned descendant survived"
+        );
     }
 
     #[test]
@@ -492,7 +463,10 @@ mod tests {
         let result = run(sh(script), &quiet(200)).unwrap();
         assert!(matches!(result.outcome, Outcome::TimedOut));
         assert!(started.elapsed() < Duration::from_secs(10));
-        assert!(!group_alive(result.group), "TERM-ignoring member survived");
+        assert!(
+            !crate::ffi::group_alive(result.group),
+            "TERM-ignoring member survived"
+        );
     }
 
     #[test]
@@ -508,7 +482,7 @@ mod tests {
         let result = run(sh("sleep 600"), &policy).unwrap();
         trigger.join().unwrap();
         assert!(matches!(result.outcome, Outcome::Cancelled));
-        assert!(!group_alive(result.group));
+        assert!(!crate::ffi::group_alive(result.group));
     }
 
     #[test]
@@ -560,7 +534,7 @@ mod tests {
 
     #[test]
     fn orphans_of_a_dead_owner_are_reaped_but_a_live_owner_is_left_alone() {
-        let uid = unsafe_uid();
+        let uid = crate::ffi::effective_uid();
         let mut orphan = Command::new("sleep")
             .arg("600")
             .env(OWNER_ENV, "4000000:1")

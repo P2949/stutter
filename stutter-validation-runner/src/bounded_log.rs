@@ -3,7 +3,6 @@
 use std::{
     fs::File,
     io::{self, Read, Write},
-    os::fd::AsRawFd,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -28,20 +27,6 @@ pub(crate) struct BoundedLog {
     readers: Vec<JoinHandle<io::Result<bool>>>,
 }
 
-fn nonblocking(reader: &impl AsRawFd) -> io::Result<()> {
-    let fd = reader.as_raw_fd();
-    // SAFETY: reader owns a valid pipe fd and F_GETFL reads its flags.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags == -1 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: this pipe's read description is private to the runner, so no caller flags change.
-    if unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
 impl BoundedLog {
     pub(crate) fn start(
         file: File,
@@ -49,8 +34,8 @@ impl BoundedLog {
         stderr: std::process::ChildStderr,
         cap: usize,
     ) -> io::Result<Self> {
-        nonblocking(&stdout)?;
-        nonblocking(&stderr)?;
+        crate::ffi::set_nonblocking(&stdout)?;
+        crate::ffi::set_nonblocking(&stderr)?;
         let mut log = Self {
             state: Arc::new(Mutex::new(State {
                 file,

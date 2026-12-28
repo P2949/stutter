@@ -7,10 +7,7 @@
 //! identity, never by executable name, and only processes of the same user are touched.
 use std::{
     fs,
-    os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
-        unix::fs::MetadataExt,
-    },
+    os::{fd::OwnedFd, unix::fs::MetadataExt},
     path::Path,
     thread,
     time::Duration,
@@ -124,26 +121,13 @@ fn open_verified(proc_root: &Path, pid: u32, start_ticks_expected: u64) -> Optio
         return None;
     }
     // SAFETY: pidfd_open takes a positive pid and zero flags and returns a new owned fd.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-    if fd < 0 {
-        return None;
-    }
-    // SAFETY: pidfd_open succeeded and returned a fresh fd owned by this scope.
-    let handle = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+    let handle = crate::ffi::pidfd_open(pid).ok()?;
+
     (start_ticks(proc_root, pid) == Some(start_ticks_expected)).then_some(handle)
 }
 
 fn send_signal(fd: &OwnedFd, sig: libc::c_int) -> bool {
-    // SAFETY: fd is an owned process handle, with no siginfo and no flags.
-    unsafe {
-        libc::syscall(
-            libc::SYS_pidfd_send_signal,
-            fd.as_raw_fd(),
-            sig,
-            std::ptr::null::<libc::siginfo_t>(),
-            0,
-        ) == 0
-    }
+    crate::ffi::pidfd_signal(fd, sig).is_ok()
 }
 
 /// SIGKILLs exactly the process that has this pid and start time: the identity is checked after

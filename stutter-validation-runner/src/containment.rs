@@ -6,7 +6,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
+        fd::{AsRawFd, OwnedFd},
         unix::{
             fs::{MetadataExt, OpenOptionsExt},
             net::UnixStream,
@@ -51,35 +51,17 @@ fn cgroup_file(path: &Path, write: bool, directory: bool) -> io::Result<File> {
 }
 
 fn cgroup_file_at(directory: &File, name: &std::ffi::CStr, write: bool) -> io::Result<File> {
-    // SAFETY: directory is an owned fd; name is NUL terminated and openat returns a fresh fd.
-    let fd = unsafe {
-        libc::openat(
-            directory.as_raw_fd(),
-            name.as_ptr(),
-            libc::O_CLOEXEC
-                | libc::O_NOFOLLOW
-                | if write {
-                    libc::O_WRONLY
-                } else {
-                    libc::O_RDONLY
-                },
-        )
+    let access = if write {
+        libc::O_WRONLY
+    } else {
+        libc::O_RDONLY
     };
-    if fd == -1 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: successful openat returned a fresh descriptor owned by this scope.
-    validate_cgroup_file(unsafe { File::from_raw_fd(fd) })
+    let flags = libc::O_CLOEXEC | libc::O_NOFOLLOW | access;
+    validate_cgroup_file(crate::ffi::open_at(directory, name, flags, 0)?)
 }
 
 fn validate_cgroup_file(file: File) -> io::Result<File> {
-    let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
-    // SAFETY: file owns a valid fd and stat points to enough writable storage for fstatfs.
-    if unsafe { libc::fstatfs(file.as_raw_fd(), stat.as_mut_ptr()) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: successful fstatfs initialized stat above.
-    if unsafe { stat.assume_init() }.f_type != libc::CGROUP2_SUPER_MAGIC {
+    if !crate::ffi::is_cgroup2(&file)? {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "not a cgroup v2 object",
@@ -112,8 +94,8 @@ pub(crate) fn delegated_root() -> anyhow::Result<PathBuf> {
                 .all(|c| matches!(c, Component::Normal(_))),
         "invalid cgroup membership"
     );
-    // SAFETY: geteuid has no preconditions.
-    let uid = unsafe { libc::geteuid() };
+    let uid = crate::sys::effective_uid();
+
     let mount = Path::new("/sys/fs/cgroup");
     let root = mount.join(relative);
     let directory = cgroup_file(&root, false, true)?;
@@ -152,8 +134,7 @@ impl OwnedCgroup {
     pub fn prepare() -> anyhow::Result<Self> {
         for fd in 0..3 {
             ensure!(
-                // SAFETY: F_GETFD only checks the supplied standard descriptor.
-                unsafe { libc::fcntl(fd, libc::F_GETFD) } != -1,
+                crate::ffi::descriptor_flags(fd).is_ok(),
                 "validation containment requires open standard descriptors"
             );
         }
@@ -185,14 +166,12 @@ impl OwnedCgroup {
             let kill = cgroup_file_at(&directory, c"cgroup.kill", true)?;
             let (reader, writer) = UnixStream::pair()?;
             // The workload must never keep the owner's write end alive after exec.
-            // SAFETY: writer owns this valid socket fd; F_GETFD is a read-only query.
-            let flags = unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_GETFD) };
+            let flags = crate::ffi::descriptor_flags(writer.as_raw_fd())?;
             ensure!(
-                flags >= 0 && flags & libc::FD_CLOEXEC != 0,
+                flags & libc::FD_CLOEXEC != 0,
                 "validation reaper control pipe must close on exec"
             );
             let reader: OwnedFd = reader.into();
-            let kill_fd = kill.as_raw_fd();
             let mut reaper = Command::new(shell);
             reaper
                 .args(["-c", "while IFS= read -r line; do :; done; printf 1 >&3"])
@@ -201,16 +180,9 @@ impl OwnedCgroup {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .process_group(0);
-            // SAFETY: only raw async-signal-safe descriptor operations occur after fork. Fd 3
-            // was already open in the parent, so it cannot be Rust's exec-error pipe.
-            unsafe {
-                reaper.pre_exec(move || {
-                    if libc::dup2(kill_fd, 3) == -1 || libc::fcntl(3, libc::F_SETFD, 0) == -1 {
-                        return Err(io::Error::last_os_error());
-                    }
-                    Ok(())
-                });
-            }
+            // Fd 3 is already open in this process, so it cannot be Rust's exec-error pipe.
+            crate::ffi::inherit_as_fd_three(&mut reaper, &kill);
+
             let reaper = reaper.spawn().context("start validation cgroup reaper")?;
             Ok(Self {
                 path: path.clone(),
@@ -240,22 +212,9 @@ impl OwnedCgroup {
     pub fn attach(&self, command: &mut Command) -> io::Result<()> {
         let procs = cgroup_file_at(&self.directory, c"cgroup.procs", true)?;
         // Keep an independent owned fd in Command, even if the guard is dropped before spawn.
-        // SAFETY: F_DUPFD_CLOEXEC duplicates an owned descriptor without touching other fds.
-        let fd = unsafe { libc::fcntl(procs.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 10) };
-        if fd == -1 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: fcntl succeeded and returned a fresh owned descriptor above standard fds.
-        let procs = unsafe { File::from_raw_fd(fd) };
-        // SAFETY: Command owns procs through spawn; only write occurs in the hook.
-        unsafe {
-            command.pre_exec(move || {
-                if libc::write(procs.as_raw_fd(), b"0".as_ptr().cast(), 1) != 1 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
+        let procs = crate::ffi::duplicate_above_standard(&procs)?;
+        crate::ffi::join_open_cgroup_on_exec(command, procs);
+
         Ok(())
     }
 

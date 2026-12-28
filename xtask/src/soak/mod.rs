@@ -277,11 +277,7 @@ extern "C" fn on_signal(_: i32) {
 }
 
 fn install_signal_handlers() {
-    // SAFETY: the handlers only store to an atomic.
-    unsafe {
-        libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
-        libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
-    }
+    crate::ffi::on_interrupt(on_signal);
 }
 
 /// The longest a run may go on: the minimum dwell, plus for the full qualification two hours in

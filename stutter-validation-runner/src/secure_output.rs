@@ -7,7 +7,7 @@ use std::{
     fs::File,
     io::{self, Write},
     os::{
-        fd::{AsRawFd, FromRawFd},
+        fd::AsRawFd,
         unix::{
             ffi::OsStrExt,
             fs::{FileTypeExt, MetadataExt},
@@ -25,20 +25,12 @@ fn name_cstring(name: &std::ffi::OsStr) -> io::Result<CString> {
 }
 
 fn open_directory_at(parent: &File, name: &CString) -> io::Result<File> {
-    // SAFETY: parent is an open directory fd and name is NUL terminated. The returned descriptor
-    // is owned by this scope and is converted to File exactly once below.
-    let fd = unsafe {
-        libc::openat(
-            parent.as_raw_fd(),
-            name.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-        )
-    };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: openat returned a fresh descriptor owned by this function.
-    Ok(unsafe { File::from_raw_fd(fd) })
+    crate::ffi::open_at(
+        parent,
+        name,
+        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        0,
+    )
 }
 
 fn open_directory_path(path: &Path) -> io::Result<File> {
@@ -67,20 +59,12 @@ fn open_directory_path(path: &Path) -> io::Result<File> {
 }
 
 fn open_new_file_at(directory: &File, name: &CString, mode: u32) -> io::Result<File> {
-    // SAFETY: directory is an open directory fd and name is one NUL-terminated child name.
-    let fd = unsafe {
-        libc::openat(
-            directory.as_raw_fd(),
-            name.as_ptr(),
-            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            mode,
-        )
-    };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: openat returned a fresh descriptor owned by this function.
-    Ok(unsafe { File::from_raw_fd(fd) })
+    crate::ffi::open_at(
+        directory,
+        name,
+        libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        mode,
+    )
 }
 
 /// Create an absolute directory path component by component without following symlinks.
@@ -95,29 +79,18 @@ pub(crate) fn prepare_absolute_directory(
             Component::RootDir | Component::CurDir => continue,
             Component::Normal(name) => {
                 let name = name_cstring(name)?;
-                // SAFETY: directory is pinned and name is a single normal path component.
-                let result = unsafe { libc::mkdirat(directory.as_raw_fd(), name.as_ptr(), mode) };
-                let created = if result == 0 {
-                    true
-                } else {
-                    let error = io::Error::last_os_error();
-                    if error.kind() != io::ErrorKind::AlreadyExists {
-                        return Err(error);
-                    }
-                    false
+                let created = match crate::ffi::mkdir_at(&directory, &name, mode) {
+                    Ok(()) => true,
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
+                    Err(error) => return Err(error),
                 };
+
                 let child = open_directory_at(&directory, &name)?;
                 if created {
                     if let Some((uid, gid)) = owner {
-                        // SAFETY: child is the newly created directory descriptor.
-                        if unsafe { libc::fchown(child.as_raw_fd(), uid, gid) } < 0 {
-                            return Err(io::Error::last_os_error());
-                        }
+                        crate::ffi::change_owner(&child, uid, gid)?;
                     }
-                    // SAFETY: child is the newly created directory descriptor.
-                    if unsafe { libc::fchmod(child.as_raw_fd(), mode) } < 0 {
-                        return Err(io::Error::last_os_error());
-                    }
+                    crate::ffi::change_mode(&child, mode)?;
                 } else if let Some((uid, _)) = owner {
                     let metadata = child.metadata()?;
                     // A sticky root-owned temporary directory is safe as a traversal ancestor:
@@ -263,43 +236,30 @@ pub(crate) fn atomic_write(
     })?;
     let write_result = (|| {
         if let Some((uid, gid)) = owner {
-            // SAFETY: file is an open descriptor for the new temporary file.
-            if unsafe { libc::fchown(file.as_raw_fd(), uid, gid) } < 0 {
-                return Err(io::Error::last_os_error());
-            }
+            crate::ffi::change_owner(&file, uid, gid)?;
         }
-        // SAFETY: file is an open descriptor for the new temporary file.
-        if unsafe { libc::fchmod(file.as_raw_fd(), mode) } < 0 {
-            return Err(io::Error::last_os_error());
-        }
+        crate::ffi::change_mode(&file, mode)?;
+
         file.write_all(bytes)?;
         file.sync_all()
     })();
     if let Err(error) = write_result {
         drop(file);
-        // SAFETY: this removes only the unique temporary file created above.
-        unsafe { libc::unlinkat(directory.as_raw_fd(), temp.as_ptr(), 0) };
+        // This removes only the unique temporary file created above.
+        let _ = crate::ffi::unlink_at(&directory, &temp);
+
         let _ = directory.sync_all();
         return Err(error);
     }
     drop(file);
-    // SAFETY: directory is pinned and both names are single child names. renameat replaces an
-    // existing final symlink itself without following it.
-    if unsafe {
-        libc::renameat(
-            directory.as_raw_fd(),
-            temp.as_ptr(),
-            directory.as_raw_fd(),
-            name.as_ptr(),
-        )
-    } < 0
-    {
-        let error = io::Error::last_os_error();
-        // SAFETY: this removes only the unique temporary file created above.
-        unsafe { libc::unlinkat(directory.as_raw_fd(), temp.as_ptr(), 0) };
+    // renameat replaces an existing final symlink itself without following it.
+    if let Err(error) = crate::ffi::rename_at(&directory, &temp, &name) {
+        // This removes only the unique temporary file created above.
+        let _ = crate::ffi::unlink_at(&directory, &temp);
         let _ = directory.sync_all();
         return Err(error);
     }
+
     directory.sync_all()
 }
 
@@ -327,24 +287,14 @@ pub(crate) fn atomic_symlink(target: &Path, link: &Path) -> io::Result<()> {
     .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "generated link name has a NUL"))?;
     let target = CString::new(target.as_os_str().as_bytes())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "symlink target contains NUL"))?;
-    // SAFETY: directory is pinned and both names are NUL-terminated.
-    if unsafe { libc::symlinkat(target.as_ptr(), directory.as_raw_fd(), temp.as_ptr()) } < 0 {
-        return Err(io::Error::last_os_error());
+    crate::ffi::symlink_at(&target, &directory, &temp)?;
+    // renameat replaces the link entry itself and cannot follow the destination symlink.
+    if let Err(error) = crate::ffi::rename_at(&directory, &temp, &name) {
+        // Only the generated temporary child name is removed.
+        let _ = crate::ffi::unlink_at(&directory, &temp);
+        return Err(error);
     }
-    // SAFETY: renameat replaces the link entry itself and cannot follow the destination symlink.
-    if unsafe {
-        libc::renameat(
-            directory.as_raw_fd(),
-            temp.as_ptr(),
-            directory.as_raw_fd(),
-            name.as_ptr(),
-        )
-    } < 0
-    {
-        // SAFETY: unlinkat removes only the generated temporary child name.
-        unsafe { libc::unlinkat(directory.as_raw_fd(), temp.as_ptr(), 0) };
-        return Err(io::Error::last_os_error());
-    }
+
     directory.sync_all()
 }
 
@@ -369,20 +319,13 @@ pub(crate) fn append_file(
     })?)?;
     let directory = open_directory_path(parent)?;
     validate_campaign_base(&directory, owner)?;
-    // SAFETY: directory is pinned and name is one child component.
-    let fd = unsafe {
-        libc::openat(
-            directory.as_raw_fd(),
-            name.as_ptr(),
-            libc::O_WRONLY | libc::O_APPEND | libc::O_CREAT | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            mode,
-        )
-    };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: openat returned a fresh descriptor owned by this scope.
-    let mut file = unsafe { File::from_raw_fd(fd) };
+    let mut file = crate::ffi::open_at(
+        &directory,
+        &name,
+        libc::O_WRONLY | libc::O_APPEND | libc::O_CREAT | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        mode,
+    )?;
+
     let metadata = file.metadata()?;
     if !metadata.is_file()
         || owner.is_some_and(|(uid, _)| metadata.uid() != uid)
@@ -395,15 +338,9 @@ pub(crate) fn append_file(
     }
     if metadata.len() == 0 {
         if let Some((uid, gid)) = owner {
-            // SAFETY: file is an open descriptor for the protected journal.
-            if unsafe { libc::fchown(file.as_raw_fd(), uid, gid) } < 0 {
-                return Err(io::Error::last_os_error());
-            }
+            crate::ffi::change_owner(&file, uid, gid)?;
         }
-        // SAFETY: file is an open descriptor for the protected journal.
-        if unsafe { libc::fchmod(file.as_raw_fd(), mode) } < 0 {
-            return Err(io::Error::last_os_error());
-        }
+        crate::ffi::change_mode(&file, mode)?;
     }
     file.write_all(bytes)?;
     file.sync_all()?;
@@ -485,29 +422,18 @@ pub(crate) fn prepare_directory(
             ));
         };
         let name = name_cstring(name)?;
-        // SAFETY: directory is an open directory fd and name is NUL terminated.
-        let result = unsafe { libc::mkdirat(directory.as_raw_fd(), name.as_ptr(), 0o750) };
-        let created = if result == 0 {
-            true
-        } else {
-            let error = io::Error::last_os_error();
-            if error.kind() != io::ErrorKind::AlreadyExists {
-                return Err(error);
-            }
-            false
+        let created = match crate::ffi::mkdir_at(&directory, &name, 0o750) {
+            Ok(()) => true,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
+            Err(error) => return Err(error),
         };
+
         let child = open_directory_at(&directory, &name)?;
         if created {
             if let Some((uid, gid)) = owner {
-                // SAFETY: child is an open descriptor for the directory created above.
-                if unsafe { libc::fchown(child.as_raw_fd(), uid, gid) } < 0 {
-                    return Err(io::Error::last_os_error());
-                }
+                crate::ffi::change_owner(&child, uid, gid)?;
             }
-            // SAFETY: child is an open descriptor for the directory created above.
-            if unsafe { libc::fchmod(child.as_raw_fd(), 0o750) } < 0 {
-                return Err(io::Error::last_os_error());
-            }
+            crate::ffi::change_mode(&child, 0o750)?;
         } else {
             validate_owned_directory(&child, owner)?;
         }
@@ -549,30 +475,17 @@ pub(crate) fn create_exclusive_file(
     let directory = open_existing_beneath(&base_directory, parent)?;
     validate_owned_directory(&directory, owner)?;
     let name = name_cstring(name)?;
-    // SAFETY: directory is an open directory fd; openat is constrained to one normal child name.
-    let fd = unsafe {
-        libc::openat(
-            directory.as_raw_fd(),
-            name.as_ptr(),
-            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            0o600,
-        )
-    };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: openat returned a fresh descriptor owned by this function.
-    let file = unsafe { File::from_raw_fd(fd) };
+    let file = crate::ffi::open_at(
+        &directory,
+        &name,
+        libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        0o600,
+    )?;
     if let Some((uid, gid)) = owner {
-        // SAFETY: file is an open descriptor for the new file created above.
-        if unsafe { libc::fchown(file.as_raw_fd(), uid, gid) } < 0 {
-            return Err(io::Error::last_os_error());
-        }
+        crate::ffi::change_owner(&file, uid, gid)?;
     }
-    // SAFETY: file is an open descriptor for the new file created above.
-    if unsafe { libc::fchmod(file.as_raw_fd(), 0o600) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
+    crate::ffi::change_mode(&file, 0o600)?;
+
     Ok(file)
 }
 

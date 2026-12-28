@@ -9,6 +9,7 @@ pub mod client;
 pub mod containment;
 pub mod credentials;
 pub mod delegation;
+mod ffi;
 pub mod install;
 pub mod model;
 pub mod process;
@@ -20,6 +21,7 @@ pub mod server;
 pub mod service;
 pub mod state;
 mod suspend;
+#[path = "syscall.rs"]
 pub mod sys;
 
 #[cfg(test)]

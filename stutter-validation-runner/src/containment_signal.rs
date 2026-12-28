@@ -25,17 +25,12 @@ fn collect(
             pid > 1 && pid != std::process::id(),
             "invalid validation child identity"
         );
-        // SAFETY: pidfd_open takes a numeric pid and zero flags and returns a fresh descriptor.
-        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-        if fd < 0 {
-            let error = io::Error::last_os_error();
-            if error.raw_os_error() == Some(libc::ESRCH) {
-                continue;
-            }
-            return Err(error.into());
-        }
-        // SAFETY: successful pidfd_open returned a fresh descriptor owned by this scope.
-        let handle = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+        let handle = match crate::ffi::pidfd_open(pid) {
+            Ok(handle) => handle,
+            Err(error) if error.raw_os_error() == Some(libc::ESRCH) => continue,
+            Err(error) => return Err(error.into()),
+        };
+
         // Open identity first, then verify membership. A reused numeric pid outside this scope
         // is never signalled; a later exit cannot redirect a signal to a replacement process.
         let Ok(membership) = fs::read_to_string(format!("/proc/{pid}/cgroup")) else {
@@ -82,21 +77,10 @@ pub(super) fn terminate(scope: &OwnedCgroup, grace: Duration) -> anyhow::Result<
         &mut handles,
     )?;
     for handle in handles {
-        // SAFETY: handle is a live owned pidfd; there is no siginfo or flag payload.
-        let result = unsafe {
-            libc::syscall(
-                libc::SYS_pidfd_send_signal,
-                handle.as_raw_fd(),
-                libc::SIGTERM,
-                std::ptr::null::<libc::siginfo_t>(),
-                0,
-            )
-        };
-        if result < 0 {
-            let error = io::Error::last_os_error();
-            if error.raw_os_error() != Some(libc::ESRCH) {
-                return Err(error.into());
-            }
+        if let Err(error) = crate::ffi::pidfd_signal(&handle, libc::SIGTERM)
+            && error.raw_os_error() != Some(libc::ESRCH)
+        {
+            return Err(error.into());
         }
     }
     let deadline = Instant::now() + grace;

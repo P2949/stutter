@@ -66,8 +66,8 @@ fn private_file(path: &Path, uid: u32) -> anyhow::Result<File> {
 
 impl Registry {
     pub fn open() -> anyhow::Result<Self> {
-        // SAFETY: geteuid has no preconditions.
-        let uid = unsafe { libc::geteuid() };
+        let uid = crate::sys::effective_uid();
+
         let base = std::env::var_os("XDG_RUNTIME_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
@@ -260,20 +260,9 @@ impl Birth {
             if initial {
                 let from = std::ffi::CString::new(destination.as_os_str().as_bytes())?;
                 let to = std::ffi::CString::new(path.as_os_str().as_bytes())?;
-                // SAFETY: both strings are live NUL-terminated paths; NOREPLACE preserves any
-                // existing stage record rather than silently taking ownership of it.
-                if unsafe {
-                    libc::renameat2(
-                        libc::AT_FDCWD,
-                        from.as_ptr(),
-                        libc::AT_FDCWD,
-                        to.as_ptr(),
-                        libc::RENAME_NOREPLACE,
-                    )
-                } != 0
-                {
-                    return Err(io::Error::last_os_error().into());
-                }
+                // NOREPLACE preserves any existing stage record rather than silently taking
+                // ownership of it.
+                crate::ffi::rename_no_replace(&from, &to)?;
             } else {
                 fs::rename(&destination, &path)?;
             }

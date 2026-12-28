@@ -87,18 +87,8 @@ fn exchange_paths(left: &Path, right: &Path) -> anyhow::Result<()> {
             .with_context(|| format!("{} contains a NUL byte", path.display()))
     };
     let (left_c, right_c) = (c_path(left)?, c_path(right)?);
-    // SAFETY: both pointers are valid NUL-terminated strings that outlive the call.
-    let status = unsafe {
-        libc::renameat2(
-            libc::AT_FDCWD,
-            left_c.as_ptr(),
-            libc::AT_FDCWD,
-            right_c.as_ptr(),
-            libc::RENAME_EXCHANGE,
-        )
-    };
-    if status == -1 {
-        return Err(std::io::Error::last_os_error())
+    if let Err(error) = crate::ffi::rename_with(&left_c, &right_c, libc::RENAME_EXCHANGE) {
+        return Err(error)
             .with_context(|| format!("exchange {} and {}", left.display(), right.display()));
     }
     Ok(())

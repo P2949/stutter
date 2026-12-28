@@ -71,11 +71,6 @@ fn is_plain_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink())
 }
 
-fn effective_uid() -> u32 {
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    unsafe { libc::geteuid() }
-}
-
 /// The source must be exactly the frozen tree and unmodified, so a build cannot silently differ.
 fn verify_source(source: &Path, expected_tree: &str) -> Result<(), UnsafeStudyWorkspace> {
     if git(source, &["rev-parse", "HEAD^{tree}"])? != expected_tree {
@@ -99,7 +94,7 @@ pub fn prepare(
     if !meta.is_dir() || meta.file_type().is_symlink() {
         return unsafe_because("the study directory is not a plain directory");
     }
-    if meta.uid() != effective_uid() || meta.permissions().mode() & 0o777 != 0o700 {
+    if meta.uid() != crate::ffi::effective_uid() || meta.permissions().mode() & 0o777 != 0o700 {
         return unsafe_because("the study directory is not private to this user (0700)");
     }
     let source = PathBuf::from(&identity.working_directory);
@@ -127,7 +122,7 @@ pub fn prepare(
     let marker = Marker {
         study_id: study_id.to_owned(),
         manifest_sha256: manifest_sha256.to_owned(),
-        uid: effective_uid(),
+        uid: crate::ffi::effective_uid(),
     };
     if fs::symlink_metadata(&root).is_err() {
         fs::DirBuilder::new()

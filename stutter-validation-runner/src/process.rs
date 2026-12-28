@@ -3,7 +3,7 @@
 //! minimal capability set before `exec`.
 use std::{
     fs,
-    os::unix::{ffi::OsStringExt, process::CommandExt},
+    os::unix::ffi::OsStringExt,
     path::{Path, PathBuf},
     process::Stdio,
     time::{Duration, Instant},
@@ -560,14 +560,8 @@ impl ActionExecutor for SystemExecutor {
         command.stdout(Stdio::null()).stderr(Stdio::null());
         // While still privileged: pin to the target CPU and take SCHED_FIFO priority. Both
         // persist across the id/capability drop and the exec that follow.
-        // SAFETY: the closure only performs raw syscalls (async-signal-safe), as `pre_exec`
-        // requires after fork.
-        unsafe {
-            command.pre_exec(move || {
-                sys::pin_to_cpu(cpu)?;
-                sys::set_fifo_priority(BURST_PRIORITY)
-            });
-        }
+        crate::ffi::pin_realtime_on_exec(&mut command, cpu, BURST_PRIORITY);
+
         drop_all_privileges(&mut command, self.identity(auth));
         let mut child = command
             .spawn()

@@ -333,8 +333,15 @@ fn all_non_ebpf_unsafe_has_local_safety_documentation() {
 #[test]
 fn production_unsafe_stays_inside_wrapper_modules() {
     let mut files = Vec::new();
-    collect_rust_files(workspace_root().join("stutter/src"), &mut files);
-    collect_rust_files(workspace_root().join("shared"), &mut files);
+    // The eBPF crate is kernel program code, unsafe throughout by nature, and a build script is one file with no
+    // modules of its own (both keep the SAFETY-comment rule). Every other root is held to this one.
+    let exempt = ["stutter-ebpf/src", "stutter/build.rs"].map(|path| workspace_root().join(path));
+    for root in scanned_roots()
+        .into_iter()
+        .filter(|root| !exempt.contains(root))
+    {
+        collect_rust_files(root, &mut files);
+    }
     files.sort();
 
     let violations = files

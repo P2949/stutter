@@ -30,10 +30,7 @@ impl OwnedChild {
 }
 
 pub(super) fn signal(pid: u32, signal: i32) {
-    // SAFETY: kill(2) takes plain integers and has no memory effects.
-    unsafe {
-        libc::kill(pid as i32, signal);
-    }
+    crate::ffi::signal_process(pid, signal);
 }
 
 pub(super) struct World {

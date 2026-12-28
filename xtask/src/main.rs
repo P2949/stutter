@@ -14,6 +14,7 @@ pub mod ebpf_manifest;
 pub mod ebpf_smoke;
 pub mod evidence_bundle;
 mod evidence_metadata;
+mod ffi;
 pub mod fixed_work;
 pub mod fixture_coverage;
 pub mod fixtures;
@@ -688,7 +689,6 @@ fn repo_root() -> anyhow::Result<PathBuf> {
         {
             return Ok(dir);
         }
-
         if !dir.pop() {
             bail!("failed to locate stutter repository root from current directory");
         }

@@ -205,14 +205,12 @@ impl DelegatedReaper {
         );
         let (reader, writer) = UnixStream::pair()?;
         // The suite must never inherit the owner's write end.
-        // SAFETY: F_GETFD only queries a descriptor this function owns.
-        let flags = unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_GETFD) };
+        let flags = crate::ffi::descriptor_flags(writer.as_raw_fd())?;
         anyhow::ensure!(
-            flags >= 0 && flags & libc::FD_CLOEXEC != 0,
+            flags & libc::FD_CLOEXEC != 0,
             "the reaper heartbeat must close on exec"
         );
         let reader: OwnedFd = reader.into();
-        let kill_fd = kill.as_raw_fd();
         let mut command = std::process::Command::new(crate::containment::trusted_shell()?);
         command
             .args(["-c", "while IFS= read -r line; do :; done; printf 1 >&3"])
@@ -221,15 +219,8 @@ impl DelegatedReaper {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .process_group(0);
-        // SAFETY: only async-signal-safe descriptor operations run between fork and exec.
-        unsafe {
-            command.pre_exec(move || {
-                if libc::dup2(kill_fd, 3) == -1 || libc::fcntl(3, libc::F_SETFD, 0) == -1 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
+        crate::ffi::inherit_as_fd_three(&mut command, &kill);
+
         let reaper = command.spawn()?;
         Ok(Self {
             reaper,

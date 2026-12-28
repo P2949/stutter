@@ -1,7 +1,7 @@
 //! Privilege hygiene for children. Two shapes: a *profiling* child (campaign UID, a fixed
 //! minimal capability set) and a *workload* child (campaign UID, no capabilities at all). The
 //! drop is explicit rather than relying on implicit exec capability transitions.
-use std::{os::unix::process::CommandExt, process::Command};
+use std::process::Command;
 
 use crate::sys::{self, CapSets};
 
@@ -72,16 +72,7 @@ pub fn restrict_child_in_cgroup(
     capabilities: CapabilitySet,
     attach: Option<std::ffi::CString>,
 ) {
-    // SAFETY: the closure only performs raw syscalls (async-signal-safe, no allocation, no locks;
-    // the path was built before the fork), which is what `pre_exec` requires after fork.
-    unsafe {
-        command.pre_exec(move || {
-            if let Some(path) = &attach {
-                sys::join_cgroup(path)?;
-            }
-            apply_to_current_process(identity, capabilities)
-        });
-    }
+    crate::ffi::restrict_on_exec(command, attach, identity, capabilities);
 }
 
 /// A child with no capabilities whatsoever (external workloads, game processes, fio, ...).
@@ -92,7 +83,7 @@ pub fn drop_all_privileges(command: &mut Command, identity: Option<Identity>) {
 /// The sequence applied in the child. Order matters: the bounding set is trimmed while the
 /// process still holds CAP_SETPCAP, ids change with KEEPCAPS so the wanted capabilities
 /// survive, then the sets and ambient capabilities are set exactly.
-fn apply_to_current_process(
+pub(crate) fn apply_to_current_process(
     identity: Option<Identity>,
     capabilities: CapabilitySet,
 ) -> std::io::Result<()> {

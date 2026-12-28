@@ -271,19 +271,5 @@ pub(crate) fn publish_no_replace(from: &Path, to: &Path) -> std::io::Result<()> 
             .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))
     };
     let (from, to) = (cstr(from)?, cstr(to)?);
-    // SAFETY: both pointers are valid NUL-terminated strings for the duration of the call.
-    let rc = unsafe {
-        libc::renameat2(
-            libc::AT_FDCWD,
-            from.as_ptr(),
-            libc::AT_FDCWD,
-            to.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        )
-    };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
+    crate::ffi::rename_with(&from, &to, libc::RENAME_NOREPLACE)
 }

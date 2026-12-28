@@ -267,8 +267,9 @@ fn run(out: &Path, scenario: Scenario) -> anyhow::Result<()> {
         .context("output must be a new owner-only directory")?;
     let out = out.canonicalize()?;
     let control_path = out.join("control.sock");
-    let listener = stutter::api::telemetry::bind_fresh(&out, "control.sock", unsafe_uid())
-        .map_err(|error| anyhow::anyhow!("control socket: {error:?}"))?;
+    let listener =
+        stutter::api::telemetry::bind_fresh(&out, "control.sock", crate::ffi::effective_uid())
+            .map_err(|error| anyhow::anyhow!("control socket: {error:?}"))?;
     listener.set_nonblocking(true)?;
     let executable = std::env::current_exe()?;
     let digest = stutter_core::hash::sha256_hex(&fs::read(&executable)?);
@@ -304,7 +305,10 @@ fn run(out: &Path, scenario: Scenario) -> anyhow::Result<()> {
         }
     };
     let peer = stutter::api::telemetry::kernel_peer_credentials(&control)?;
-    ensure!(peer.uid == unsafe_uid(), "wrong producer UID");
+    ensure!(
+        peer.uid == crate::ffi::effective_uid(),
+        "wrong producer UID"
+    );
     let live = stutter::api::telemetry::live_process(Path::new("/proc"), peer.pid)
         .context("producer exited")?;
     let owner = crate::process::ownership::current_owner(Path::new("/proc"))
@@ -479,11 +483,6 @@ fn ensure_expected(
         scenario.name()
     );
     Ok(())
-}
-
-fn unsafe_uid() -> u32 {
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    unsafe { libc::geteuid() }
 }
 
 pub fn execute(command: KpiObservationCommand) -> anyhow::Result<()> {

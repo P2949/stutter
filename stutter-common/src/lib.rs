@@ -27,6 +27,8 @@
 
 pub const EVENT_RUNNABLE_LATENCY: u32 = 1;
 pub mod ebpf_capacity;
+#[cfg(feature = "user")]
+mod ffi;
 pub mod tracepoint_offsets;
 
 pub const EVENT_IRQ_LATENCY: u32 = 2;
@@ -296,15 +298,6 @@ pub struct SchedulerEvent {
     pub switch_prev_state: i64,
 }
 
-// SAFETY: SchedulerEvent is a #[repr(C)] eBPF/userspace ABI record. It contains
-// only fixed-width integers and byte arrays, has no references, pointers, Drop
-// implementation, or invalid bit patterns, and padding is represented by the
-// explicit `_pad0` field initialized by the eBPF producer. The size and critical
-// offsets are pinned by compile-time assertions below and must stay in sync with
-// eBPF writers.
-#[cfg(feature = "user")]
-unsafe impl aya::Pod for SchedulerEvent {}
-
 #[cfg(feature = "user")]
 impl SchedulerEvent {
     /// Returns the Linux task/thread id (same as `tid`).
@@ -332,14 +325,6 @@ pub struct IrqEvent {
     pub duration_ns: u64,
 }
 
-// SAFETY: IrqEvent is a #[repr(C)] eBPF/userspace ABI record containing only
-// fixed-width integer fields. It has no references, pointers, Drop
-// implementation, or invalid bit patterns, and its alignment padding is made
-// explicit by `_pad0`, which eBPF initializes before emission. Layout is pinned
-// by the compile-time assertions below.
-#[cfg(feature = "user")]
-unsafe impl aya::Pod for IrqEvent {}
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct MigrationEvent {
@@ -349,12 +334,6 @@ pub struct MigrationEvent {
     pub to_cpu: u32,
     pub timestamp_ns: u64,
 }
-
-// SAFETY: MigrationEvent is a #[repr(C)] eBPF/userspace ABI record made only of
-// fixed-width integers. It has no references, pointers, Drop implementation, or
-// invalid bit patterns, and its size is pinned by a compile-time assertion.
-#[cfg(feature = "user")]
-unsafe impl aya::Pod for MigrationEvent {}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -366,13 +345,6 @@ pub struct CpuFreqEvent {
     pub timestamp_ns: u64,
 }
 
-// SAFETY: CpuFreqEvent is a #[repr(C)] eBPF/userspace ABI record containing only
-// fixed-width integers. It has no references, pointers, Drop implementation, or
-// invalid bit patterns, and padding is represented by the explicit `_pad` field.
-// Layout is pinned by a compile-time size assertion.
-#[cfg(feature = "user")]
-unsafe impl aya::Pod for CpuFreqEvent {}
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct StatWaitEvent {
@@ -380,12 +352,6 @@ pub struct StatWaitEvent {
     pub tid: u32,
     pub delay_ns: u64,
 }
-
-// SAFETY: StatWaitEvent is a #[repr(C)] eBPF/userspace ABI record made only of
-// fixed-width integers. It has no references, pointers, Drop implementation, or
-// invalid bit patterns, and its size is pinned by a compile-time assertion.
-#[cfg(feature = "user")]
-unsafe impl aya::Pod for StatWaitEvent {}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -400,13 +366,6 @@ pub struct BlockIoEvent {
     pub rwbs: [u8; 8],
 }
 
-// SAFETY: BlockIoEvent is a #[repr(C)] eBPF/userspace ABI record containing only
-// fixed-width integers and a byte array. It has no references, pointers, Drop
-// implementation, or invalid bit patterns, and its size is pinned by a
-// compile-time assertion.
-#[cfg(feature = "user")]
-unsafe impl aya::Pod for BlockIoEvent {}
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ExecEvent {
@@ -415,13 +374,6 @@ pub struct ExecEvent {
     pub tid: u32,
     pub comm: [u8; 16],
 }
-
-// SAFETY: ExecEvent is a #[repr(C)] eBPF/userspace ABI record containing only
-// fixed-width integers and a byte array. It has no references, pointers, Drop
-// implementation, or invalid bit patterns, and its size is pinned by a
-// compile-time assertion.
-#[cfg(feature = "user")]
-unsafe impl aya::Pod for ExecEvent {}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -442,12 +394,6 @@ pub struct KmsFlipEvent {
     pub duration_ns: u64,
     pub timestamp_ns: u64,
 }
-
-// SAFETY: KmsFlipEvent is a #[repr(C)] eBPF/userspace ABI record made only of
-// fixed-width integers. It has no references, pointers, Drop implementation, or
-// invalid bit patterns, and its size is pinned by a compile-time assertion.
-#[cfg(feature = "user")]
-unsafe impl aya::Pod for KmsFlipEvent {}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -471,14 +417,6 @@ pub struct DrmFenceEvent {
     pub duration_ns: u64,
     pub timestamp_ns: u64,
 }
-
-// SAFETY: DrmFenceEvent is a #[repr(C)] eBPF/userspace ABI record containing
-// only fixed-width integers. It has no references, pointers, Drop
-// implementation, or invalid bit patterns, and padding is represented by the
-// explicit `_pad0` field initialized by the eBPF producer. Layout is pinned by
-// the compile-time assertions below.
-#[cfg(feature = "user")]
-unsafe impl aya::Pod for DrmFenceEvent {}
 
 // Compile-time layout assertions to ensure eBPF and userspace agree on struct sizes.
 // These will fail the build if the sizes change unexpectedly.

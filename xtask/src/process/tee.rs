@@ -3,7 +3,7 @@ use std::{
     fs::{File, OpenOptions},
     io::Write,
     os::{
-        fd::{AsRawFd, FromRawFd},
+        fd::AsRawFd,
         unix::fs::{FileTypeExt, OpenOptionsExt},
     },
 };
@@ -22,13 +22,8 @@ impl ConsoleSink {
     }
 
     fn from_fd(fd: i32) -> Option<Self> {
-        // SAFETY: F_DUPFD_CLOEXEC duplicates the supplied descriptor into a fresh owned fd.
-        let copy = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 10) };
-        if copy < 0 {
-            return None;
-        }
-        // SAFETY: successful fcntl returned a fresh descriptor owned by this scope.
-        let file = unsafe { File::from_raw_fd(copy) };
+        let file = crate::ffi::duplicate_above_standard(fd).ok()?;
+
         let kind = file.metadata().ok()?.file_type();
         if kind.is_socket() {
             return Some(Self::Socket(file, false));
@@ -65,16 +60,7 @@ impl ConsoleSink {
         while done < bytes.len() {
             let rest = &bytes[done..];
             let written = if socket {
-                // SAFETY: file owns a socket fd and rest is valid for the supplied length.
-                let sent = unsafe {
-                    libc::send(
-                        file.as_raw_fd(),
-                        rest.as_ptr().cast(),
-                        rest.len(),
-                        libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL,
-                    )
-                };
-                usize::try_from(sent).map_err(|_| std::io::Error::last_os_error())
+                crate::ffi::send_nonblocking(file, rest)
             } else {
                 file.write(rest)
             };
@@ -120,30 +106,20 @@ mod tests {
     #[test]
     fn socket_backpressure_is_per_call_without_changing_original_flags() {
         let (_reader, writer) = std::os::unix::net::UnixStream::pair().unwrap();
-        // SAFETY: writer owns a valid descriptor; F_GETFL only reads its flags.
-        let before = unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_GETFL) };
+        let before = crate::ffi::status_flags(&writer);
         let mut sink = ConsoleSink::from_fd(writer.as_raw_fd()).unwrap();
         let dropped = (0..1000).filter(|_| sink.echo(&[b'x'; 8192]) == 0).count();
         assert!(dropped > 0);
-        // SAFETY: writer still owns the same valid descriptor.
-        let after = unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_GETFL) };
-        assert_eq!(after, before);
+        assert_eq!(crate::ffi::status_flags(&writer), before);
     }
     #[test]
     fn reopening_a_pipe_does_not_set_nonblocking_on_the_original_description() {
-        let mut fds = [0; 2];
-        // SAFETY: fds has space for both fresh pipe descriptors.
-        assert_eq!(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
-        // SAFETY: pipe2 returned two distinct fresh descriptors owned by this scope.
-        let (_reader, writer) = unsafe { (File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])) };
-        // SAFETY: writer owns a valid descriptor; F_GETFL only reads its flags.
-        let before = unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_GETFL) };
+        let (_reader, writer) = crate::ffi::pipe().unwrap();
+        let before = crate::ffi::status_flags(&writer);
         let mut sink = ConsoleSink::from_fd(writer.as_raw_fd()).unwrap();
         for _ in 0..100 {
             sink.echo(&[b'x'; 8192]);
         }
-        // SAFETY: writer still owns the same valid descriptor.
-        let after = unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_GETFL) };
-        assert_eq!(after, before);
+        assert_eq!(crate::ffi::status_flags(&writer), before);
     }
 }
