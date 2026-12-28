@@ -3,11 +3,13 @@
 //! A substring check lets a unit gain a capability, lose a sandboxing directive or move its restore hook and still
 //! pass. Each unit is parsed and compared as a whole, so any added, removed or altered directive is a failure that has
 //! to be reviewed here. `Description` and `Documentation` carry no behaviour and are not compared. The shell scripts
-//! the low-risk and observe units run are reduced to their interpreter here; their guards are checked separately.
+//! the low-risk and observe units run are pinned by digest, so any change to one has to be reviewed here too.
 
 use std::{collections::BTreeSet, path::Path};
 
 use anyhow::bail;
+
+use crate::evidence_bundle::sha256::sha256_hex;
 
 const SHELL: &str = "/bin/sh -eu -c";
 
@@ -53,7 +55,8 @@ fn directives(unit: &str) -> anyhow::Result<Vec<String>> {
         }
         value = ordered(key, &value);
         if key == "ExecStart" && value.starts_with(SHELL) {
-            value = SHELL.to_owned();
+            let script = &value[SHELL.len()..];
+            value = format!("{SHELL} sha256={}", sha256_hex(script.as_bytes()));
         }
         found.push(format!("{section}.{key}={value}"));
     }
@@ -174,7 +177,7 @@ const UNITS: &[(&str, &[&str])] = &[
             "Service.Environment=STUTTER_AUTOTUNE_SUMMARY_MS=1000",
             "Service.Environment=STUTTER_AUTOTUNE_FOCUS_SOURCE=hybrid",
             "Service.Environment=STUTTER_AUTOTUNE_CANDIDATE_SECONDS=30",
-            "Service.ExecStart=/bin/sh -eu -c",
+            "Service.ExecStart=/bin/sh -eu -c sha256=4249ba41d2edc705e61b03a4c02eb1c66fb5253620a2c4ec617b2075bbdacd41",
             "Service.ExecStopPost=/usr/bin/stutter daemon emergency-restore",
             "Service.Restart=on-failure",
             "Service.RestartSec=5s",
@@ -203,7 +206,7 @@ const UNITS: &[(&str, &[&str])] = &[
             "Service.Environment=STUTTER_AUTOTUNE_PRESET=diagnosis",
             "Service.Environment=STUTTER_AUTOTUNE_SUMMARY_MS=1000",
             "Service.Environment=STUTTER_AUTOTUNE_FOCUS_SOURCE=hybrid",
-            "Service.ExecStart=/bin/sh -eu -c",
+            "Service.ExecStart=/bin/sh -eu -c sha256=c39b4b9616f4440c8c0039c53705489692deb2b84d3b9e3fe093a692a9d240a2",
             "Service.Restart=on-failure",
             "Service.RestartSec=5s",
             "Service.StateDirectory=stutter",
@@ -321,6 +324,10 @@ mod tests {
 
     #[test]
     fn any_altered_removed_or_added_directive_fails() {
+        let (unit, expected) = packaged("stutter-autotune-observe.service");
+        assert!(unit.contains("--mode"));
+        let altered = unit.replacen("--mode", "--allow-medium-risk --mode", 1);
+        assert!(check_unit("stutter-autotune-observe.service", &altered, expected).is_err());
         for (name, _) in UNITS {
             let (unit, expected) = packaged(name);
             let lines: Vec<&str> = unit.lines().collect();
