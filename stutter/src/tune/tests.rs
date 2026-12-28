@@ -191,12 +191,18 @@ mod ranking_tests {
     #[test]
     fn percentile_nearest_rank_and_iqr_work_on_u64_values() {
         let mut values = vec![40, 10, 30, 20];
-        assert_eq!(percentile_nearest_rank_u64(&mut values, 25.0), 10);
+        assert_eq!(percentile_nearest_rank_u64(&mut values, 25.0), Some(10));
         let mut values = vec![40, 10, 30, 20];
-        assert_eq!(percentile_nearest_rank_u64(&mut values, 50.0), 20);
+        assert_eq!(percentile_nearest_rank_u64(&mut values, 50.0), Some(20));
         let mut values = vec![40, 10, 30, 20];
-        assert_eq!(percentile_nearest_rank_u64(&mut values, 100.0), 40);
-        assert_eq!(iqr_u64(vec![10, 20, 30, 40]), 20);
+        assert_eq!(percentile_nearest_rank_u64(&mut values, 100.0), Some(40));
+        assert_eq!(iqr_u64(vec![10, 20, 30, 40]), Some(20));
+        // No samples is not a measurement of zero (QN-4).
+        assert_eq!(percentile_nearest_rank_u64(&mut [], 50.0), None);
+        assert_eq!(iqr_u64(Vec::new()), None);
+        assert_eq!(crate::tune::ranking::median_u64(Vec::new()), None);
+        assert_eq!(crate::tune::statistics::median_f64(&[f64::NAN]), None);
+        assert_eq!(crate::tune::statistics::iqr_f64(&[]), None);
     }
 
     #[test]

@@ -142,3 +142,20 @@ fn runs_from_another_machine_or_another_workload_id_are_refused() {
         );
     }
 }
+
+#[test]
+fn the_command_reads_runs_from_a_file_and_reports_a_refusal_as_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("runs.json");
+    let write = |runs: &[SchedulerRun]| {
+        std::fs::write(&path, serde_json::to_vec(runs).unwrap()).unwrap();
+    };
+    write(&set(&[100.0, 101.0, 99.0], &[80.0, 81.0, 79.0]));
+    let line = compare_runs_file(&path, "default", "lavd", 0.95).unwrap();
+    assert!(line.contains("CandidateBetter"), "{line}");
+    write(&set(&[100.0, 101.0], &[80.0, 81.0]));
+    let error = compare_runs_file(&path, "default", "lavd", 0.95)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("TooFewBlocks"), "{error}");
+}

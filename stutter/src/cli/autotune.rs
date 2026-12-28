@@ -170,6 +170,9 @@ pub(super) enum AutotuneCommand {
 
     ReplayHistory(AutotuneReplayHistoryArgs),
 
+    /// Compare two schedulers from recorded runs. Offline: it never loads or switches a scheduler.
+    CompareSchedulers(AutotuneCompareSchedulersArgs),
+
     Restore(AutotuneRestoreArgs),
 }
 
@@ -240,6 +243,23 @@ pub(super) struct AutotuneRestoreArgs {
 pub(super) struct AutotuneReplayHistoryArgs {
     #[arg(value_name = "HISTORY_JSONL")]
     pub(super) history: PathBuf,
+}
+
+#[derive(Args, Debug, Clone)]
+pub(super) struct AutotuneCompareSchedulersArgs {
+    /// JSON array of runs: scheduler, kernel, host, workload_id, workload_digest, block_id, metric, unit,
+    /// lower_is_better, value
+    #[arg(value_name = "RUNS_JSON")]
+    pub(super) runs: PathBuf,
+
+    #[arg(long = "baseline", value_name = "SCHEDULER")]
+    pub(super) baseline: String,
+
+    #[arg(long = "candidate", value_name = "SCHEDULER")]
+    pub(super) candidate: String,
+
+    #[arg(long = "confidence", default_value_t = 0.95)]
+    pub(super) confidence: f64,
 }
 
 #[derive(Args, Debug, Clone)]

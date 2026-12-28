@@ -80,10 +80,11 @@ pub fn compare_lower_is_better_metric(
     let baseline_values = finite_values(baseline_values);
     let tuned_values = finite_values(tuned_values);
 
-    let baseline_median = median_f64(&baseline_values);
-    let tuned_median = median_f64(&tuned_values);
-    let baseline_iqr = iqr_f64(&baseline_values);
-    let tuned_iqr = iqr_f64(&tuned_values);
+    // Zero where a side has no values; `enough_samples` then keeps the comparison from deciding anything.
+    let baseline_median = median_f64(&baseline_values).unwrap_or(0.0);
+    let tuned_median = median_f64(&tuned_values).unwrap_or(0.0);
+    let baseline_iqr = iqr_f64(&baseline_values).unwrap_or(0.0);
+    let tuned_iqr = iqr_f64(&tuned_values).unwrap_or(0.0);
     let baseline_noise_ratio = noise_ratio_f64(baseline_iqr, baseline_median);
     let tuned_noise_ratio = noise_ratio_f64(tuned_iqr, tuned_median);
 
@@ -231,7 +232,7 @@ pub fn estimate_runs_per_side_for_effect(
         };
     }
 
-    let baseline_median = median_f64(&baseline_values);
+    let baseline_median = median_f64(&baseline_values).unwrap_or(0.0);
     if baseline_median.abs() <= f64::EPSILON {
         return PowerEstimate {
             target_relative_improvement_percent,
@@ -286,20 +287,14 @@ fn finite_values(values: &[f64]) -> Vec<f64> {
         .collect()
 }
 
-pub fn iqr_f64(values: &[f64]) -> f64 {
-    if values.is_empty() {
-        return 0.0;
-    }
-
+/// `None` when there is no finite value.
+pub fn iqr_f64(values: &[f64]) -> Option<f64> {
     let mut values = finite_values(values);
-    if values.is_empty() {
-        return 0.0;
-    }
 
     let mut q25_values = values.clone();
     let q25 = percentile_nearest_rank_f64(&mut q25_values, 25.0);
     let q75 = percentile_nearest_rank_f64(&mut values, 75.0);
-    q25.zip(q75).map_or(0.0, |(q25, q75)| (q75 - q25).max(0.0))
+    q25.zip(q75).map(|(q25, q75)| (q75 - q25).max(0.0))
 }
 
 pub fn noise_ratio_f64(iqr: f64, median: f64) -> Option<f64> {
@@ -319,20 +314,15 @@ pub fn percentile_nearest_rank_f64(values: &mut [f64], percentile: f64) -> Optio
     Some(values[idx])
 }
 
-pub fn median_f64(values: &[f64]) -> f64 {
-    if values.is_empty() {
-        return 0.0;
-    }
+/// `None` when there is no finite value.
+pub fn median_f64(values: &[f64]) -> Option<f64> {
     let mut values = values
         .iter()
         .copied()
         .filter(|value| value.is_finite())
         .collect::<Vec<_>>();
-    if values.is_empty() {
-        return 0.0;
-    }
     values.sort_by(f64::total_cmp);
-    values[values.len() / 2]
+    values.get(values.len() / 2).copied()
 }
 
 pub fn sample_stddev_f64(values: &[f64]) -> f64 {
@@ -454,7 +444,7 @@ fn resampled_median(values: &[f64], rng: &mut SplitMix64) -> f64 {
         let idx = rng.next_index(values.len());
         sample.push(values[idx]);
     }
-    median_f64(&sample)
+    median_f64(&sample).unwrap_or(f64::NAN)
 }
 
 fn metric_seed(metric: &str, baseline_len: usize, tuned_len: usize) -> u64 {

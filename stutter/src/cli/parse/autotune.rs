@@ -39,6 +39,14 @@ pub(super) fn parse_autotune_command(args: AutotuneArgs) -> anyhow::Result<AppCo
                     history: replay_args.history,
                 },
             )),
+            AutotuneCommand::CompareSchedulers(args) => Ok(AppCommand::AutotuneCompareSchedulers(
+                crate::commands::autotune::CompareSchedulersInput {
+                    runs: args.runs,
+                    baseline: args.baseline,
+                    candidate: args.candidate,
+                    confidence: args.confidence,
+                },
+            )),
             AutotuneCommand::Restore(args) => {
                 Ok(AppCommand::AutotuneRestore(AutotuneRestoreCommandInput {
                     journal: args.journal,

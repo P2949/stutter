@@ -85,16 +85,17 @@ pub(crate) fn percentile_f64(values: &mut [f64], percentile: f64) -> Option<f64>
         .copied()
 }
 
-pub(crate) fn median_f64(values: &mut [f64]) -> f64 {
+pub(crate) fn median_f64(values: &mut [f64]) -> Option<f64> {
     if values.is_empty() {
-        return 0.0;
+        return None;
     }
-
-    values.sort_by(|a, b| a.total_cmp(b));
-    let mid = values.len() / 2;
-    if values.len().is_multiple_of(2) {
-        (values[mid - 1] + values[mid]) / 2.0
-    } else {
-        values[mid]
-    }
+    Some({
+        values.sort_by(|a, b| a.total_cmp(b));
+        let mid = values.len() / 2;
+        if values.len().is_multiple_of(2) {
+            (values[mid - 1] + values[mid]) / 2.0
+        } else {
+            values[mid]
+        }
+    })
 }

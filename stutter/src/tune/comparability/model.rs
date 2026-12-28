@@ -87,7 +87,8 @@ pub fn check_tune_coverage_comparability(
                 runs.iter()
                     .map(|result| result.coverage.unique_tracked_tasks as u64)
                     .collect(),
-            ) as usize
+            )
+            .unwrap_or(0) as usize
         }),
     )?;
     check_tune_metric_ratio(
@@ -97,7 +98,8 @@ pub fn check_tune_coverage_comparability(
                 runs.iter()
                     .map(|result| result.coverage.unique_scored_tasks as u64)
                     .collect(),
-            ) as usize
+            )
+            .unwrap_or(0) as usize
         }),
     )?;
 
@@ -133,7 +135,8 @@ pub fn check_tune_coverage_comparability(
                 runs.iter()
                     .map(|result| result.coverage.active_target_min as u64)
                     .collect(),
-            ) as usize
+            )
+            .unwrap_or(0) as usize
         }),
     )?;
     check_tune_metric_ratio(
@@ -143,7 +146,8 @@ pub fn check_tune_coverage_comparability(
                 runs.iter()
                     .map(|result| result.coverage.active_target_max as u64)
                     .collect(),
-            ) as usize
+            )
+            .unwrap_or(0) as usize
         }),
     )?;
 
@@ -155,6 +159,7 @@ pub fn check_tune_coverage_comparability(
                     .map(|result| result.coverage.removed_task_count as u64)
                     .collect(),
             )
+            .unwrap_or(0)
         })
         .collect();
 
@@ -194,7 +199,7 @@ pub fn tune_comparability_warnings(
         grouped.iter().map(|(profile, runs)| {
             (
                 profile,
-                median_u64(runs.iter().map(|run| run.scored_samples).collect()),
+                median_u64(runs.iter().map(|run| run.scored_samples).collect()).unwrap_or(0),
             )
         }),
         TuneComparabilitySeverity::Warning,
@@ -206,7 +211,7 @@ pub fn tune_comparability_warnings(
         grouped.iter().map(|(profile, runs)| {
             (
                 profile,
-                median_u64(runs.iter().map(|run| run.frame_count as u64).collect()),
+                median_u64(runs.iter().map(|run| run.frame_count as u64).collect()).unwrap_or(0),
             )
         }),
         TuneComparabilitySeverity::Warning,
@@ -217,7 +222,7 @@ pub fn tune_comparability_warnings(
         .map(|(profile, runs)| {
             (
                 profile.as_str(),
-                median_u64(runs.iter().map(|run| run.frame_count as u64).collect()),
+                median_u64(runs.iter().map(|run| run.frame_count as u64).collect()).unwrap_or(0),
             )
         })
         .collect::<Vec<_>>();
@@ -439,7 +444,7 @@ pub fn check_tune_sample_comparability(
 ) -> anyhow::Result<()> {
     let profile_medians: Vec<_> = grouped
         .values()
-        .map(|runs| median_u64(runs.iter().map(|r| r.scored_samples).collect()))
+        .map(|runs| median_u64(runs.iter().map(|r| r.scored_samples).collect()).unwrap_or(0))
         .collect();
     let min_samples = profile_medians.iter().copied().min().unwrap_or(0);
     let max_samples = profile_medians.iter().copied().max().unwrap_or(0);
@@ -468,7 +473,7 @@ pub fn check_tune_frame_comparability(
 ) -> anyhow::Result<()> {
     let profile_frame_medians: Vec<_> = grouped
         .values()
-        .map(|runs| median_u64(runs.iter().map(|r| r.frame_count as u64).collect()))
+        .map(|runs| median_u64(runs.iter().map(|r| r.frame_count as u64).collect()).unwrap_or(0))
         .collect();
     let min_frames = profile_frame_medians.iter().copied().min().unwrap_or(0);
     let max_frames = profile_frame_medians.iter().copied().max().unwrap_or(0);

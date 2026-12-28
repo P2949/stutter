@@ -36,6 +36,7 @@ pub enum AppCommand {
     AutotuneStatus(AutotuneStatusCommandInput),
     Research(super::research::ResearchClientInput),
     AutotuneReplayHistory(AutotuneReplayHistoryCommandInput),
+    AutotuneCompareSchedulers(crate::commands::autotune::CompareSchedulersInput),
     AutotuneRestore(AutotuneRestoreCommandInput),
     Audit(AuditCommandInput),
     AutotuneReplay(AutotuneReplayCommandInput),

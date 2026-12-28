@@ -3,10 +3,11 @@
 //! A scheduler comparison is only meaningful when the same workload ran under both on the same
 //! kernel, measuring the same metric, in independent blocks. This refuses anything else, pairs the
 //! blocks by id, converts each pair to a signed percent improvement (positive means the candidate
-//! is better) and reports the interval of the mean. It is offline analysis: it never loads,
-//! switches or tunes a scheduler, and a result is a comparison, not a deployment decision.
-use std::collections::BTreeMap;
+//! is better) and reports the interval of the mean. It is offline analysis (`stutter autotune
+//! compare-schedulers`): it never loads, switches or tunes a scheduler, and a result is a comparison, not a deployment decision.
+use std::{collections::BTreeMap, io::Read, path::Path};
 
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 use super::statistics::{Interval, paired_interval};
@@ -161,6 +162,40 @@ pub fn compare_schedulers(
         interval,
         verdict,
     })
+}
+
+/// The most bytes a runs file may hold.
+const MAX_RUNS_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// The comparison of the runs recorded in a JSON file, as one line. A refusal is an error.
+pub fn compare_runs_file(
+    path: &Path,
+    baseline: &str,
+    candidate: &str,
+    confidence: f64,
+) -> anyhow::Result<String> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .with_context(|| format!("failed to open {}", path.display()))?
+        .take(MAX_RUNS_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    anyhow::ensure!(
+        bytes.len() as u64 <= MAX_RUNS_FILE_BYTES,
+        "the runs file is too large"
+    );
+    let runs: Vec<SchedulerRun> = serde_json::from_slice(&bytes)
+        .with_context(|| format!("failed to parse {}", path.display()))?;
+    let result = compare_schedulers(&runs, baseline, candidate, confidence)
+        .map_err(|refused| anyhow::anyhow!("comparison refused: {refused:?}"))?;
+    Ok(format!(
+        "{} against {}: {:?}, mean improvement {:.2}% (interval {:.2}% to {:.2}%)",
+        result.candidate,
+        result.baseline,
+        result.verdict,
+        result.interval.mean,
+        result.interval.low,
+        result.interval.high
+    ))
 }
 
 #[cfg(test)]

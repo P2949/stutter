@@ -48,6 +48,9 @@ pub async fn dispatch(command: AppCommand) -> Result<(), StutterError> {
         AppCommand::AutotuneStatus(input) => autotune::run_status_command(input),
         AppCommand::Research(input) => research::run(input).await,
         AppCommand::AutotuneReplayHistory(input) => autotune::run_replay_history_command(input),
+        AppCommand::AutotuneCompareSchedulers(input) => {
+            autotune::run_compare_schedulers_command(input)
+        }
         AppCommand::AutotuneRestore(input) => autotune::run_restore_command(input),
         AppCommand::Audit(input) => misc::run_audit_command(input),
         AppCommand::AutotuneReplay(input) => autotune::run_replay_command(input),

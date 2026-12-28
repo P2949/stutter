@@ -93,11 +93,13 @@ pub fn build_baseline_tune_recommendation_for_baselines_with_options(
     let baseline_score_total =
         median_u64_from_f64(&baseline_metric_values(&valid_baselines, |sample| {
             sample.score.total as f64
-        }));
+        }))
+        .unwrap_or(0);
     let baseline_over_5ms =
         median_u64_from_f64(&baseline_metric_values(&valid_baselines, |sample| {
             sample.score.over_5ms as f64
-        }));
+        }))
+        .unwrap_or(0);
     let baseline_frame_p99_ms =
         optional_median_f64(&baseline_metric_values(&valid_baselines, |sample| {
             sample.score.frame_p99_ms
@@ -618,40 +620,8 @@ fn metric_noise_ratio(values: &[f64]) -> Option<f64> {
         .copied()
         .filter(|value| value.is_finite())
         .collect::<Vec<_>>();
-    let median = statistics::median_f64(&values);
-    if median <= f64::EPSILON {
-        return None;
-    }
-
-    Some(iqr_f64(&values) / median.abs())
-}
-
-fn iqr_f64(values: &[f64]) -> f64 {
-    if values.is_empty() {
-        return 0.0;
-    }
-    let mut values = values
-        .iter()
-        .copied()
-        .filter(|value| value.is_finite())
-        .collect::<Vec<_>>();
-    if values.is_empty() {
-        return 0.0;
-    }
-    let mut q25_values = values.clone();
-    let q25 = percentile_nearest_rank_f64(&mut q25_values, 25.0);
-    let q75 = percentile_nearest_rank_f64(&mut values, 75.0);
-    q25.zip(q75).map_or(0.0, |(q25, q75)| (q75 - q25).max(0.0))
-}
-
-fn percentile_nearest_rank_f64(values: &mut [f64], percentile: f64) -> Option<f64> {
-    if values.is_empty() {
-        return None;
-    }
-
-    values.sort_by(f64::total_cmp);
-    let percentile = percentile.clamp(0.0, 100.0);
-    Some(values[crate::nearest_rank::index(values.len(), percentile / 100.0)])
+    let median = statistics::median_f64(&values).filter(|median| *median > f64::EPSILON)?;
+    statistics::iqr_f64(&values).map(|iqr| iqr / median.abs())
 }
 
 fn baseline_metric_values(
@@ -676,8 +646,8 @@ fn tuned_metric_values(
         .collect()
 }
 
-fn median_u64_from_f64(values: &[f64]) -> u64 {
-    statistics::median_f64(values).round().max(0.0) as u64
+fn median_u64_from_f64(values: &[f64]) -> Option<u64> {
+    statistics::median_f64(values).map(|median| median.round().max(0.0) as u64)
 }
 
 fn optional_median_f64(values: &[f64]) -> Option<f64> {
@@ -686,5 +656,5 @@ fn optional_median_f64(values: &[f64]) -> Option<f64> {
         .copied()
         .filter(|value| value.is_finite() && *value > 0.0)
         .collect::<Vec<_>>();
-    (!values.is_empty()).then(|| statistics::median_f64(&values))
+    statistics::median_f64(&values)
 }

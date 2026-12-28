@@ -59,6 +59,25 @@ pub fn run_replay_history_command(
     )
 }
 
+#[derive(Debug)]
+pub struct CompareSchedulersInput {
+    pub runs: std::path::PathBuf,
+    pub baseline: String,
+    pub candidate: String,
+    pub confidence: f64,
+}
+
+pub fn run_compare_schedulers_command(input: CompareSchedulersInput) -> anyhow::Result<()> {
+    let text = autotune::sched_compare::compare_runs_file(
+        &input.runs,
+        &input.baseline,
+        &input.candidate,
+        input.confidence,
+    )?;
+    println!("{text}");
+    Ok(())
+}
+
 pub fn run_restore_command(input: input::AutotuneRestoreCommandInput) -> anyhow::Result<()> {
     autotune::emergency_restore::autotune_restore_command(
         autotune::emergency_restore::AutotuneRestoreCommandInput {

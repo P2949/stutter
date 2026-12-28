@@ -69,26 +69,23 @@ pub fn aggregate_profile_rank(runs: &[TuneCandidateSummary]) -> impl Ord {
     )
 }
 
-pub fn percentile_nearest_rank_u64(values: &mut [u64], percentile: f64) -> u64 {
+/// `None` when there are no values: no samples is not a measurement of zero.
+pub fn percentile_nearest_rank_u64(values: &mut [u64], percentile: f64) -> Option<u64> {
     if values.is_empty() {
-        return 0;
+        return None;
     }
 
     values.sort_unstable();
     let percentile = percentile.clamp(0.0, 100.0);
-    values[crate::nearest_rank::index(values.len(), percentile / 100.0)]
+    Some(values[crate::nearest_rank::index(values.len(), percentile / 100.0)])
 }
 
-pub fn iqr_u64(values: Vec<u64>) -> u64 {
-    if values.is_empty() {
-        return 0;
-    }
-
+pub fn iqr_u64(values: Vec<u64>) -> Option<u64> {
     let mut q25_values = values.clone();
-    let q25 = percentile_nearest_rank_u64(&mut q25_values, 25.0);
+    let q25 = percentile_nearest_rank_u64(&mut q25_values, 25.0)?;
     let mut q75_values = values;
-    let q75 = percentile_nearest_rank_u64(&mut q75_values, 75.0);
-    q75.saturating_sub(q25)
+    let q75 = percentile_nearest_rank_u64(&mut q75_values, 75.0)?;
+    Some(q75.saturating_sub(q25))
 }
 
 pub fn mean_u64(values: &[u64]) -> f64 {
@@ -165,12 +162,13 @@ pub fn profile_stats_from_grouped(
                 .map(|run| (run.frame_p99_ms * 1000.0) as u64)
                 .collect::<Vec<_>>();
 
-            let score_median = median_u64(score_totals.clone());
-            let score_iqr = iqr_u64(score_totals.clone());
-            let over_5ms_median = median_u64(over_5ms.clone());
-            let over_5ms_iqr = iqr_u64(over_5ms.clone());
-            let frame_p99_median = median_u64(frame_p99_us.clone());
-            let frame_p99_iqr = iqr_u64(frame_p99_us.clone());
+            // Zero where there is nothing to summarize; `valid_runs` beside it says so.
+            let score_median = median_u64(score_totals.clone()).unwrap_or(0);
+            let score_iqr = iqr_u64(score_totals.clone()).unwrap_or(0);
+            let over_5ms_median = median_u64(over_5ms.clone()).unwrap_or(0);
+            let over_5ms_iqr = iqr_u64(over_5ms.clone()).unwrap_or(0);
+            let frame_p99_median = median_u64(frame_p99_us.clone()).unwrap_or(0);
+            let frame_p99_iqr = iqr_u64(frame_p99_us.clone()).unwrap_or(0);
 
             TuneProfileStats {
                 profile: profile.clone(),
@@ -296,12 +294,9 @@ pub fn assess_ranking_confidence(
     }
 }
 
-pub fn median_u64(mut values: Vec<u64>) -> u64 {
-    if values.is_empty() {
-        return 0;
-    }
+pub fn median_u64(mut values: Vec<u64>) -> Option<u64> {
     values.sort_unstable();
-    values[values.len() / 2]
+    values.get(values.len() / 2).copied()
 }
 
 pub fn worst_u64(values: Vec<u64>) -> u64 {

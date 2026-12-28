@@ -24,10 +24,7 @@ fn elapsed_near(left_ms: u64, right_ms: u64, window_ms: u64) -> bool {
 }
 
 fn optional_median_ms(values: &[f64]) -> Option<f64> {
-    (!values.is_empty()).then(|| {
-        let mut values = values.to_vec();
-        median_f64(&mut values)
-    })
+    median_f64(&mut values.to_vec())
 }
 
 fn optional_percentile_ms(values: &[f64], percentile: f64) -> Option<f64> {

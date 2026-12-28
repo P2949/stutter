@@ -3,12 +3,13 @@ Manage experimental autotune planning and replay commands
 Usage: stutter autotune [OPTIONS] [COMMAND]
 
 Commands:
-  generate-profiles  
-  apply-candidate    
-  replay             
-  replay-history     
-  restore            
-  help               Print this message or the help of the given subcommand(s)
+  generate-profiles   
+  apply-candidate     
+  replay              
+  replay-history      
+  compare-schedulers  Compare two schedulers from recorded runs. Offline: it never loads or switches a scheduler
+  restore             
+  help                Print this message or the help of the given subcommand(s)
 
 Options:
       --config <PATH>
