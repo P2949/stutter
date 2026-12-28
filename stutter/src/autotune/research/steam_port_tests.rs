@@ -421,6 +421,9 @@ mod transient {
         fn proves_never_executable(&mut self, _: &str) -> anyhow::Result<bool> {
             Ok(false)
         }
+        fn unit_invocation(&mut self, _: &str) -> anyhow::Result<Option<String>> {
+            Ok(Some("feedface".into()))
+        }
     }
 
     fn fixture(
