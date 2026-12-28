@@ -232,3 +232,24 @@ fn a_session_that_records_no_block_correlation_is_not_claimed_as_exact() {
         "medium"
     );
 }
+
+/// The report's frame percentiles are the ones the controller judges by (QN-3). Twelve frames tell nearest rank
+/// (p95 is the twelfth) from a rounded index (the eleventh).
+#[test]
+fn frame_pacing_percentiles_are_nearest_rank_as_the_controllers_are() {
+    for count in [12_u32, 30] {
+        let frames: Vec<FrameEvent> = (1..=count)
+            .map(|ms| FrameEvent {
+                elapsed_ms: u64::from(ms) * 100,
+                frametime_ms: f64::from(ms),
+            })
+            .collect();
+        let summary = build_frame_pacing_summary(&frames, &[], &[], 2_500);
+        let nearest = |percentile| {
+            let mut values: Vec<f64> = (1..=count).map(f64::from).collect();
+            crate::tune::statistics::percentile_nearest_rank_f64(&mut values, percentile).unwrap()
+        };
+        assert_eq!(summary.p95_frametime_ms, Some(nearest(95.0)), "{count}");
+        assert_eq!(summary.p99_frametime_ms, Some(nearest(99.0)), "{count}");
+    }
+}
