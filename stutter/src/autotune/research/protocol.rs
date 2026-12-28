@@ -3,6 +3,9 @@
 //! Parsing a request does not admit a campaign: the resident controller must separately check
 //! source, game, boot, session, deadline, policy, lease and journal before taking any action.
 //! Perform socket I/O away from the monitor tick; a client can take up to the read timeout.
+//!
+//! Authority: the peer must be this user. Any process of the same user may `Cancel` or `Retire` a campaign; a process
+//! of that user could as well kill the controller or edit its files, so no finer boundary is claimed.
 use std::{
     io::{self, Read},
     os::unix::net::UnixStream,
