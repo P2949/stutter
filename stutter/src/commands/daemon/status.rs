@@ -156,11 +156,16 @@ pub fn render_status_text(output: &DaemonStatusOutput) -> String {
     text.push_str("=============\n");
     text.push_str(&format!("state_loaded: {}\n", output.state_loaded));
     text.push_str(&format!("state_path: {}\n", output.state_path));
-    text.push_str(&format!("mode: {}\n", output.state.mode));
-    text.push_str(&format!(
-        "phase: {}\n",
-        output.state.phase.lifecycle_label()
-    ));
+    // With no snapshot read, the default state is not what the daemon is doing.
+    if output.state_loaded {
+        text.push_str(&format!("mode: {}\n", output.state.mode));
+        text.push_str(&format!(
+            "phase: {}\n",
+            output.state.phase.lifecycle_label()
+        ));
+    } else {
+        text.push_str("mode: unknown\nphase: unknown\n");
+    }
     text.push_str(&format!(
         "manual_restore_command: {}\n",
         output.manual_restore_command
@@ -175,8 +180,10 @@ pub fn render_status_text(output: &DaemonStatusOutput) -> String {
             target.comm.as_deref().unwrap_or("unknown"),
             target.active_targets
         ));
-    } else {
+    } else if output.state_loaded {
         text.push_str("active_workload: none\n");
+    } else {
+        text.push_str("active_workload: unknown\n");
     }
     if let Some(experiment) = output.state.active_experiment.as_ref() {
         text.push_str(&format!(
@@ -186,8 +193,10 @@ pub fn render_status_text(output: &DaemonStatusOutput) -> String {
             experiment.mode,
             experiment.safety_class
         ));
-    } else {
+    } else if output.state_loaded {
         text.push_str("active_action: none\n");
+    } else {
+        text.push_str("active_action: unknown\n");
     }
     if let Some(rollback) = output.state.active_rollback.as_ref() {
         text.push_str(&format!(
@@ -201,8 +210,10 @@ pub fn render_status_text(output: &DaemonStatusOutput) -> String {
                 .as_deref()
                 .unwrap_or("unknown")
         ));
-    } else {
+    } else if output.state_loaded {
         text.push_str("rollback_status: none\n");
+    } else {
+        text.push_str("rollback_status: unknown\n");
     }
     if let Some(cooldown_until) = output.state.cooldown_until_unix_nanos {
         text.push_str(&format!("cooldown_until_unix_nanos: {cooldown_until}\n"));
@@ -356,7 +367,9 @@ mod tests {
 
         assert!(text.contains("Daemon status"));
         assert!(text.contains("state_loaded:"));
-        assert!(text.contains("mode: observe"));
+        // No snapshot was read, so nothing is claimed about what the daemon is doing.
+        assert!(text.contains("mode: unknown\nphase: unknown\n"), "{text}");
+        assert!(text.contains("active_action: unknown"), "{text}");
         assert!(text.contains("manual_restore_command: stutter daemon emergency-restore"));
     }
 
