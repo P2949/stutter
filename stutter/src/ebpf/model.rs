@@ -195,6 +195,10 @@ pub struct DropCountersSnapshot {
     /// The same for presented frames the consumer's queue had no room for.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub consumer_lost_frames: u64,
+    /// Every other event the consumer's queue had no room for (IRQ, block I/O, GPU, frequency and the rest), so an
+    /// objective built on them cannot read their absence as fewer of them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub consumer_lost_events: u64,
     /// Not a kernel counter: rows of the frame log that were rejected, too long or never read, so their frames are
     /// missing from the evidence (PLAN T-03).
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -226,6 +230,7 @@ impl DropCountersSnapshot {
             .saturating_add(self.block_submitter_ambiguous)
             .saturating_add(self.consumer_lost_intervals)
             .saturating_add(self.consumer_lost_frames)
+            .saturating_add(self.consumer_lost_events)
             .saturating_add(self.frame_rows_lost)
     }
 
@@ -246,6 +251,7 @@ impl DropCountersSnapshot {
             .saturating_add(self.block_submitter_ambiguous)
             .saturating_add(self.consumer_lost_intervals)
             .saturating_add(self.consumer_lost_frames)
+            .saturating_add(self.consumer_lost_events)
             .saturating_add(self.frame_rows_lost)
     }
 }
@@ -328,6 +334,7 @@ impl DropCountersSnapshot {
                 previous.consumer_lost_intervals,
             ),
             consumer_lost_frames: step(self.consumer_lost_frames, previous.consumer_lost_frames),
+            consumer_lost_events: step(self.consumer_lost_events, previous.consumer_lost_events),
             frame_rows_lost: step(self.frame_rows_lost, previous.frame_rows_lost),
         }
     }

@@ -84,6 +84,7 @@ fn recording_serializes_sorted_tasks_schema_histogram_spikes_and_drop_counters()
         block_submitter_ambiguous: 0,
         consumer_lost_intervals: 0,
         consumer_lost_frames: 0,
+        consumer_lost_events: 0,
         frame_rows_lost: 0,
     };
 

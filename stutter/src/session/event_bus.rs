@@ -146,6 +146,14 @@ impl MonitorEventBus {
         if let MonitorEvent::Interval { drop_counters, .. } = event {
             drop_counters.consumer_lost_intervals = lost("interval");
             drop_counters.consumer_lost_frames = lost("frame");
+            let own = format!("{subscriber}:");
+            drop_counters.consumer_lost_events = self
+                .dropped
+                .iter()
+                .filter_map(|(key, count)| Some((key.strip_prefix(&own)?, count)))
+                .filter(|(kind, _)| !matches!(*kind, "interval" | "frame"))
+                .map(|(_, count)| *count)
+                .sum();
         }
     }
 
@@ -274,6 +282,18 @@ mod tests {
             bus.dropped_counts().get("remote_stream:live_diagnosis"),
             Some(&1)
         );
+        // The next interval this subscriber receives says it lost that event, whatever its kind.
+        let mut interval = MonitorEvent::Interval {
+            elapsed_ms: 1,
+            records: Vec::new(),
+            drop_counters: Default::default(),
+        };
+        bus.stamp_consumer_loss("remote_stream", &mut interval);
+        let MonitorEvent::Interval { drop_counters, .. } = interval else {
+            unreachable!()
+        };
+        assert_eq!(drop_counters.consumer_lost_events, 1);
+        assert_eq!(drop_counters.total(), 1);
     }
 
     fn stamped(event: Option<MonitorEvent>) -> (u64, u64, u64) {

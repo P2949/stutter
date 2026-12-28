@@ -236,6 +236,7 @@ fn drop_counter_serializes_wakeup_failures_as_lost_wakeup_timestamps() {
         block_submitter_ambiguous: 0,
         consumer_lost_intervals: 0,
         consumer_lost_frames: 0,
+        consumer_lost_events: 0,
         frame_rows_lost: 0,
     };
 
@@ -287,6 +288,7 @@ fn drop_counter_serializes_stale_wakeup_entries() {
         block_submitter_ambiguous: 0,
         consumer_lost_intervals: 0,
         consumer_lost_frames: 0,
+        consumer_lost_events: 0,
         frame_rows_lost: 0,
     };
 
@@ -323,6 +325,7 @@ fn drop_counter_totals_include_stale_wakeup_entries() {
         block_submitter_ambiguous: 0,
         consumer_lost_intervals: 0,
         consumer_lost_frames: 0,
+        consumer_lost_events: 0,
         frame_rows_lost: 0,
     };
 
@@ -353,6 +356,7 @@ fn drop_counter_totals_include_new_wakeup_and_cpu_accounting_counters() {
         block_submitter_ambiguous: 0,
         consumer_lost_intervals: 0,
         consumer_lost_frames: 0,
+        consumer_lost_events: 0,
         frame_rows_lost: 0,
     };
 

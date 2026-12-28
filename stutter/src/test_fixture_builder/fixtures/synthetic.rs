@@ -244,6 +244,7 @@ pub(in crate::test_fixture_builder) fn truncated_drop_counters_fixture()
         block_submitter_ambiguous: 0,
         consumer_lost_intervals: 0,
         consumer_lost_frames: 0,
+        consumer_lost_events: 0,
         frame_rows_lost: 0,
     };
     apply_artifact_counts(
