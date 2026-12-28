@@ -4,8 +4,8 @@ use std::{fs, path::Path};
 
 use super::{
     allowlists::{EXISTING_PRODUCTION_PANIC_ALLOWLIST, allowlisted_production_panic_call},
-    crate_src_root, relative_to_crate_root,
-    scanners::{production_code_lines_outside_cfg_test_modules, rust_files_under},
+    relative_to_crate_root,
+    scanners::production_code_lines_outside_cfg_test_modules,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -155,13 +155,7 @@ fn new_production_panic_paths_require_allowlist_or_invariant() {
 
     let mut violations = Vec::new();
 
-    // The validation runner is a root-run service; it is held to the same gate as the product crate.
-    let runner_src = super::workspace_root().join("stutter-validation-runner/src");
-    assert!(runner_src.is_dir(), "the runner sources must be scanned");
-    let files = rust_files_under(&crate_src_root())
-        .into_iter()
-        .chain(rust_files_under(&runner_src));
-    for file in files {
+    for file in super::gated_rust_files() {
         for call in production_panic_calls_in_file(&file) {
             if allowlisted_production_panic_call(&call.path, call.line_number, call.macro_name)
                 .is_some()

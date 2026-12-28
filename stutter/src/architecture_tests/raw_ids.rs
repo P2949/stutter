@@ -2,10 +2,7 @@
 
 use std::{fs, path::Path};
 
-use super::{
-    crate_src_root, relative_to_crate_root,
-    scanners::{production_code_lines_outside_cfg_test_modules, rust_files_under},
-};
+use super::{relative_to_crate_root, scanners::production_code_lines_outside_cfg_test_modules};
 
 const RAW_ID_FIELD_NAMES: &[&str] = &["pid", "tid", "process_pid", "task_tid", "cpu", "irq"];
 
@@ -287,13 +284,7 @@ fn new_raw_identity_fields_require_boundary_exceptions() {
 
     let mut violations = Vec::new();
 
-    // The validation runner is a root-run service; it is held to the same gate as the product crate.
-    let runner_src = super::workspace_root().join("stutter-validation-runner/src");
-    assert!(runner_src.is_dir(), "the runner sources must be scanned");
-    for file in rust_files_under(&crate_src_root())
-        .into_iter()
-        .chain(rust_files_under(&runner_src))
-    {
+    for file in super::gated_rust_files() {
         for field in raw_id_fields_in_file(&file) {
             violations.push(format!(
                 "{}:{} raw identity field needs a typed ID or explicit ABI/DTO boundary exception: {}",

@@ -87,6 +87,33 @@ fn workspace_src_roots() -> Vec<PathBuf> {
         .collect()
 }
 
+/// The sources held to the panic, unwrap and raw-identity gates: the product crate, and the validation runner,
+/// which is a root-run service.
+fn gated_rust_files() -> Vec<PathBuf> {
+    use scanners::rust_files_under;
+    let runner_src = workspace_root().join("stutter-validation-runner/src");
+    assert!(runner_src.is_dir(), "the runner sources must be scanned");
+    rust_files_under(&crate_src_root())
+        .into_iter()
+        .chain(rust_files_under(&runner_src))
+        .collect()
+}
+
+#[test]
+fn the_validation_runner_is_among_the_gated_sources() {
+    let files = gated_rust_files();
+    assert!(
+        files
+            .iter()
+            .any(|file| file.ends_with("stutter-validation-runner/src/process.rs"))
+    );
+    assert!(
+        files
+            .iter()
+            .any(|file| file.ends_with("stutter/src/lib.rs"))
+    );
+}
+
 fn relative_to_workspace_root(path: &Path) -> String {
     path.strip_prefix(workspace_root())
         .unwrap_or(path)

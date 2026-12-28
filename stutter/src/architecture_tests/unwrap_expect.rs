@@ -8,8 +8,8 @@ use super::{
         EXISTING_RUNTIME_UNWRAP_EXPECT_FILE_ALLOWLIST, UnwrapExpectAllowanceCategory,
         allowlisted_existing_unwrap_expect_file,
     },
-    crate_src_root, relative_to_crate_root,
-    scanners::{production_code_lines_outside_cfg_test_modules, rust_files_under},
+    relative_to_crate_root,
+    scanners::production_code_lines_outside_cfg_test_modules,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -161,13 +161,7 @@ fn new_production_unwrap_expect_calls_require_invariant_or_allowlist() {
 
     let mut violations = Vec::new();
 
-    // The validation runner is a root-run service; it is held to the same gate as the product crate.
-    let runner_src = super::workspace_root().join("stutter-validation-runner/src");
-    assert!(runner_src.is_dir(), "the runner sources must be scanned");
-    for file in rust_files_under(&crate_src_root())
-        .into_iter()
-        .chain(rust_files_under(&runner_src))
-    {
+    for file in super::gated_rust_files() {
         let relative_path = relative_to_crate_root(&file);
         if allowlisted_existing_unwrap_expect_file(&relative_path).is_some() {
             continue;
