@@ -505,6 +505,10 @@ fn campaign_storage_blocker(dir: &Path) -> Option<&'static str> {
     {
         return Some("BlockedResearchStorage");
     }
+    // A crash before the intent was published leaves nothing to resume. One that cannot be removed still blocks.
+    if let Ok(copy) = file.try_clone() {
+        let _ = CampaignLease::discard_uncommitted_intent(copy.into(), crate::syscall::geteuid());
+    }
     match std::fs::read_dir(format!("/proc/self/fd/{}", file.as_raw_fd())) {
         Ok(mut entries) => match entries.next() {
             None => None,

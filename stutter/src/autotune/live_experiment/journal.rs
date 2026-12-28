@@ -131,6 +131,37 @@ pub(crate) fn reserve_experiment_restore_path(journal_path: &Path) -> anyhow::Re
     Ok(directory.join("restore.json"))
 }
 
+/// Remove the restore file of a transaction that can have nothing left to restore (voided before its first write, or
+/// left over from an earlier boot), so that its directory can be pruned. Only a file in a reserved experiment
+/// directory is touched.
+pub(crate) fn discard_experiment_restore_file(restore_path: &Path) {
+    let Some(directory) = restore_path.parent() else {
+        return;
+    };
+    let reserved = directory
+        .file_name()
+        .and_then(canonical_experiment_directory_timestamp)
+        .is_some()
+        && directory
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|name| name == "experiments");
+    if !reserved {
+        return;
+    }
+    if let Err(error) = fs::remove_file(restore_path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!(
+            "settled restore file {} was not removed: {error}",
+            restore_path.display()
+        );
+        return;
+    }
+    // Best effort: an empty directory that stays is pruned at a later reservation.
+    let _ = fs::remove_dir(directory);
+}
+
 fn prune_settled_experiment_restore_directories(
     experiments: &Path,
     maximum_before_reservation: usize,

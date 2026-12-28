@@ -593,10 +593,17 @@ impl ActionGate {
             (Some(probe), Some((target, original))) => {
                 let known_processes = original.processes.keys().copied().collect::<Vec<_>>();
                 let now = probe(u32::from(target.pid), &known_processes);
-                self.superseded = now
+                let superseded = now
                     .as_ref()
                     .zip(self.applied_state.as_ref())
                     .is_some_and(|(now, applied)| now.superseded_externally(original, applied));
+                if superseded && !self.superseded {
+                    log::warn!(
+                        "research target {} was changed by something else: its restoration cannot be proven, so the stop stays pending",
+                        u32::from(target.pid)
+                    );
+                }
+                self.superseded = superseded;
                 match now.filter(|now| now.restored_to(original)) {
                     Some(now) => Some((*target, original.clone(), now)),
                     None => return State::Restoring(action),

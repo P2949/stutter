@@ -276,6 +276,13 @@ impl CampaignLease {
         Self::create_guarded(dir, intent, facts, now, peer, || Ok(()))
     }
 
+    /// Removes a never-published intent left by a crash, so that it does not read as an unfinished campaign.
+    pub fn discard_uncommitted_intent(dir: OwnedFd, uid: u32) -> anyhow::Result<()> {
+        let dir = locked_dir(dir, uid)?;
+        super::atomic_recovery::remove_lone_temp(&dir, "intent.json", uid, MAX_FILE)?;
+        Ok(())
+    }
+
     /// As `create`, with `admit` judged under the lease lock, which is then held through the intent's durable record:
     /// what it read cannot change before the campaign exists (Audit 51 A51-04).
     pub fn create_guarded(
@@ -296,6 +303,7 @@ impl CampaignLease {
             "unverified submitting peer"
         );
         let dir = locked_dir(dir, facts.uid)?;
+        super::atomic_recovery::remove_lone_temp(&dir, "intent.json", facts.uid, MAX_FILE)?;
         anyhow::ensure!(entries(&dir)?.is_empty(), "campaign directory is not empty");
         admit()?;
         let facts = facts.canonical();

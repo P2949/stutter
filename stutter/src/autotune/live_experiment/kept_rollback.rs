@@ -139,15 +139,16 @@ impl LiveExperimentManager {
             };
             write_release_audit(input, &experiment, success, message);
             if success {
-                // Restored, but a ledger entry that stays would be replayed at the next start: that release is
-                // not settled, and the caller must hear it.
-                if Self::retire_kept_durably(input, &kept.experiment_id) {
+                // Restored, but a ledger entry that stays would be replayed at the next start: the release is not
+                // settled, the action stays held so that a later release retires it, and the caller hears it.
+                let retired = Self::retire_kept_durably(input, &kept.experiment_id);
+                close_journal_if_it_names(input, &experiment, observation);
+                if retired {
                     release.restored += 1;
+                    profile.kept_actions.remove(group);
                 } else {
                     release.failed += 1;
                 }
-                close_journal_if_it_names(input, &experiment, observation);
-                profile.kept_actions.remove(group);
             } else {
                 release.failed += 1;
             }

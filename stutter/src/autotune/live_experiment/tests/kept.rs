@@ -179,6 +179,18 @@ fn a_release_whose_ledger_entry_cannot_be_retired_is_reported_as_failed() {
 
     assert_eq!(executor.rollback_calls, 1);
     assert_eq!((release.restored, release.failed), (0, 1));
+    // It stays held, so that a later stop cannot succeed while the ledger still carries it.
+    assert_eq!(profile.kept_action_count(), 1);
+    std::fs::remove_dir_all(kept_ledger_path(&journal_path)).unwrap();
+    let again = LiveExperimentManager::release_kept_actions_with_executor(
+        &input(journal_path.clone()),
+        &mut profile,
+        &observation(500, 400),
+        "test",
+        &mut executor,
+    );
+    assert_eq!((again.restored, again.failed), (1, 0));
+    assert_eq!(profile.kept_action_count(), 0);
 }
 
 #[test]

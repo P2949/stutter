@@ -17,8 +17,13 @@ impl AutotuneRuntime {
         };
         let kept_result = self.release_kept_actions(reason);
         let mut errors = Vec::new();
-        if let Err(error) = experiment_result {
-            errors.push(format!("active experiment rollback failed: {error:#}"));
+        match experiment_result {
+            Err(error) => errors.push(format!("active experiment rollback failed: {error:#}")),
+            // A rollback whose verification failed returns an outcome, not an error, and keeps the experiment.
+            Ok(()) if self.has_active_experiment() => errors.push(
+                "active experiment rollback was not verified; it remains recoverable".to_owned(),
+            ),
+            Ok(()) => {}
         }
         let failed = match kept_result {
             Ok(failed) => failed,

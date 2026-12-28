@@ -203,8 +203,7 @@ pub struct WorkerHistoryProof {
 }
 
 /// Whether the worker's history settles everything the original boot (`boot_id`) could have had it do for a campaign issued at
-/// `issued`. With an export, it must be intact, cover the campaign (it starts at the chain's genesis, or its first retained
-/// record predates the campaign), and every transaction of that boot must be exactly prepared→applied→restored or
+/// `issued`. With an export, it must be intact, cover the campaign (its first retained record predates the campaign), and every transaction of that boot must be exactly prepared→applied→restored or
 /// prepared→voided, each successful. Without one, only an observation-only intent (no actions) settles the obligation.
 pub fn historical_history(
     records: &[Value],
@@ -227,7 +226,9 @@ pub fn historical_history(
     }
     intact(records)?;
     let first = &records[0];
-    let anchored = first["prev"].as_str() == Some(GENESIS) || seconds(first) < issued;
+    // A chain that starts at genesis proves nothing by itself: the export lives in the worker's runtime directory, so a
+    // reboot erases it and the next record starts a new chain. Only records older than the campaign cover it.
+    let anchored = seconds(first) < issued;
     if !anchored && !observation_only {
         return Err("WorkerHistoryDoesNotCoverTheCampaign");
     }

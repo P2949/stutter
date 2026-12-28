@@ -504,3 +504,19 @@ fn a_target_that_exits_before_the_first_write_is_a_stale_candidate_not_a_fault()
             .is_none()
     );
 }
+
+#[test]
+fn only_a_reserved_restore_file_is_discarded_and_its_directory_can_then_be_reused() {
+    let root = crate::test_support::TestRoot::new("experiment-restore-discard");
+    let journal = root.join("controller.json");
+    let reserved = super::super::journal::reserve_experiment_restore_path(&journal).unwrap();
+    std::fs::write(&reserved, b"prepared").unwrap();
+    super::super::journal::discard_experiment_restore_file(&reserved);
+    assert!(!reserved.parent().unwrap().exists());
+
+    let manual = root.join("manual").join("restore.json");
+    std::fs::create_dir_all(manual.parent().unwrap()).unwrap();
+    std::fs::write(&manual, b"kept").unwrap();
+    super::super::journal::discard_experiment_restore_file(&manual);
+    assert!(manual.is_file());
+}

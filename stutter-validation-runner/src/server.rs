@@ -97,6 +97,12 @@ impl Server {
         }
     }
 
+    /// What a cancellation that timed out waiting for running work leaves behind.
+    #[cfg(test)]
+    pub(crate) fn request_cancel_without_persisting(&self) {
+        self.cancel_requested.store(true, Ordering::Release);
+    }
+
     #[cfg(test)]
     pub(crate) fn set_before_reboot_gate(&self, gate: Arc<RebootTestGate>) {
         *self
@@ -237,15 +243,16 @@ impl Server {
                 return Response::failed(id, ErrorCode::CorruptState, error.to_string());
             }
         };
-        // A cancelled campaign may still be inspected, cancelled again, and have its installed
-        // service removed; nothing else can start, restart, mutate or reboot.
+        // A cancelled campaign may still be inspected, cancelled again, and have what it started stopped
+        // and removed; nothing can start, restart, mutate or reboot.
         let cleanup_only = matches!(
             envelope.body,
             Request::BoundedService {
-                action: BoundedServiceAction::UninstallPinned
-            }
+                action: BoundedServiceAction::Stop | BoundedServiceAction::UninstallPinned
+            } | Request::StopAutotunePrivilegedWorker
         );
-        if state.cancelled
+        // A cancellation that timed out waiting for running work is not yet persisted, but it was asked for.
+        if (state.cancelled || self.cancel_requested.load(Ordering::Acquire))
             && !cleanup_only
             && !matches!(action, RunnerAction::Status | RunnerAction::CancelCampaign)
         {

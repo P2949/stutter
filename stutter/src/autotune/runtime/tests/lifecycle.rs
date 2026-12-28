@@ -652,3 +652,47 @@ fn a_kept_action_stays_restorable_across_a_suspend_and_is_released_on_stop() {
     )
     .unwrap();
 }
+
+#[test]
+fn a_stop_whose_rollback_cannot_be_verified_does_not_report_success() {
+    let root = crate::test_support::TestRoot::new("stop-unverified-rollback");
+    // A live workload: a restore for one that has exited has nothing left to verify.
+    let mut config = AutotuneRuntimeConfig::apply_low_risk(None, Some(std::process::id()), None);
+    config.history_log = None;
+    config.controller_journal_path = Some(root.join("controller.json"));
+    config.simulate_action_effects = false;
+    let mut runtime = AutotuneRuntime::new(config);
+    // Nothing to restore and no apply-time baseline: the restore runs, and nothing can show that it restored.
+    let candidate = CandidateAction::Nice {
+        plan: crate::autotune::planning::executable_plan::NiceActionPlan {
+            name: "unverified-rollback".to_owned(),
+            action: crate::actions::nice::NiceAction {
+                targets: Vec::new(),
+                nice: 5,
+                policy: Default::default(),
+            },
+            target_root_pid: Some(1234),
+            evidence: Vec::new(),
+            objective: crate::autotune::objective::ObjectiveKind::DesktopInteractivity,
+        },
+    };
+    let mut experiment = fake_live_experiment(candidate);
+    experiment.rollback = RollbackToken::NiceRestore {
+        records: Vec::new(),
+    };
+    runtime.live_experiments.set_current_for_tests(experiment);
+    runtime.last_observation.target_present = true;
+    for phase in [
+        AutotuneRuntimePhase::ObservingBaseline,
+        AutotuneRuntimePhase::Planning,
+        AutotuneRuntimePhase::ApplyingCandidate,
+        AutotuneRuntimePhase::MeasuringCandidate,
+    ] {
+        runtime.transition_runtime_phase(phase, "test").unwrap();
+    }
+
+    let error = runtime.rollback_on_stop("stop").unwrap_err();
+
+    assert!(error.to_string().contains("was not verified"), "{error:#}");
+    assert!(runtime.has_active_experiment());
+}

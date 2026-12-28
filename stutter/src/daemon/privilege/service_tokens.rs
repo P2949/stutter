@@ -46,6 +46,13 @@ fn compact_settled(tokens: &mut Vec<IssuedToken>) {
 }
 
 /// Distinct for every apply of every worker process, so no two issue the same restore data.
+/// A settled affinity token has nothing left to restore, so its restore file is not kept.
+fn discard_restore_file(token: &RollbackToken) {
+    if let RollbackToken::CpuAffinityRestoreFile { path, .. } = token {
+        crate::autotune::live_experiment::discard_experiment_restore_file(path);
+    }
+}
+
 fn next_transaction_id() -> NonZeroU64 {
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let seed = format!(
@@ -302,6 +309,7 @@ impl ServiceActionService {
                 ),
             )?;
             self.write(&tokens)?;
+            discard_restore_file(token);
         }
         Ok(())
     }
@@ -576,6 +584,7 @@ impl PrivilegedActionService for ServiceActionService {
                 audit(true, "settled")?;
                 tokens[index].restored = true;
                 self.write(&tokens)?;
+                discard_restore_file(&token_kind);
                 self.export_event(
                     super::research_export::Event::Restored,
                     &exported_token,

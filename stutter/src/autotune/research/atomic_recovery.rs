@@ -28,6 +28,26 @@ pub(crate) fn remove_uncommitted_temp(
     remove_open_temp(dir, temporary, file, owner_uid, max_bytes)
 }
 
+/// A record whose temporary is all the directory holds was never published, so never acknowledged: nothing was done
+/// for it, and the temporary is removed. The caller proves exclusive ownership of the directory.
+pub(crate) fn remove_lone_temp(
+    dir: &File,
+    name: &str,
+    owner_uid: u32,
+    max_bytes: u64,
+) -> anyhow::Result<bool> {
+    let temporary = format!("{name}.tmp");
+    let mut entries = std::fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))?;
+    let lone = match entries.next() {
+        Some(entry) => entry?.file_name() == temporary.as_str() && entries.next().is_none(),
+        None => false,
+    };
+    if !lone {
+        return Ok(false);
+    }
+    remove_uncommitted_temp(dir, &temporary, name, owner_uid, max_bytes)
+}
+
 /// Recover a fixed replacement temporary while preserving the previous canonical file.
 /// The caller proves exclusive ownership of the replacement transaction.
 pub(crate) fn remove_uncommitted_replace_temp(

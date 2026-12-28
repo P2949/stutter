@@ -13,6 +13,7 @@ use crate::{
 mod authorization;
 mod boot;
 mod boot_ops;
+mod cancel;
 mod credentials;
 mod install;
 mod packaging;

@@ -221,3 +221,28 @@ fn a_campaign_is_refused_when_another_mutator_or_a_validation_override_is_presen
     // Without either, the same facts admit.
     assert!(CampaignLease::create(fd(&dir), intent, facts, 11, 123, 456).is_ok());
 }
+
+#[test]
+fn a_never_published_intent_is_removed_and_anything_beside_it_is_not() {
+    let (dir, intent, facts) = setup();
+    let torn = dir.path().join("intent.json.tmp");
+    let write_torn = |path: &std::path::Path| {
+        std::fs::write(path, b"{\"partial").unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    write_torn(&torn);
+    CampaignLease::discard_uncommitted_intent(fd(&dir), facts.uid).unwrap();
+    assert!(!torn.exists());
+
+    write_torn(&torn);
+    let other = dir.path().join("event-0001.json");
+    write_torn(&other);
+    CampaignLease::discard_uncommitted_intent(fd(&dir), facts.uid).unwrap();
+    assert!(torn.exists() && other.exists());
+    std::fs::remove_file(&other).unwrap();
+
+    // A submit over the leftover is admitted.
+    drop(CampaignLease::create(fd(&dir), intent, facts.clone(), 11, 123, 456).unwrap());
+    assert!(!torn.exists());
+    assert!(dir.path().join("intent.json").is_file());
+}
