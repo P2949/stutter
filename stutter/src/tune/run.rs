@@ -255,7 +255,7 @@ pub(super) async fn write_tune_summary(
                 Ok(records) => records,
                 Err(err) => {
                     crate::audit::audit_or_warn(&crate::audit::AuditEvent {
-                        schema_version: 1,
+                        schema_version: crate::audit::AUDIT_SCHEMA_VERSION,
                         unix_nanos: crate::audit::unix_nanos_now(),
                         command: "tune --keep-best".to_owned(),
                         action_id: Some(crate::actions::ActionId::new(format!(
@@ -283,7 +283,7 @@ pub(super) async fn write_tune_summary(
                 }
             };
             crate::audit::audit_or_warn(&crate::audit::AuditEvent {
-                schema_version: 1,
+                schema_version: crate::audit::AUDIT_SCHEMA_VERSION,
                 unix_nanos: crate::audit::unix_nanos_now(),
                 command: "tune --keep-best".to_owned(),
                 action_id: Some(crate::actions::ActionId::new(format!(
@@ -395,7 +395,7 @@ pub async fn measure_tune_candidate(
         Ok(res) => res,
         Err(err) => {
             crate::audit::audit_or_warn(&crate::audit::AuditEvent {
-                schema_version: 1,
+                schema_version: crate::audit::AUDIT_SCHEMA_VERSION,
                 unix_nanos: crate::audit::unix_nanos_now(),
                 command: "tune candidate".to_owned(),
                 action_id: Some(crate::actions::ActionId::new(format!(
@@ -420,7 +420,7 @@ pub async fn measure_tune_candidate(
     };
     let initial_applied_tasks = initial_apply.affected_tasks();
     crate::audit::audit_or_warn(&crate::audit::AuditEvent {
-        schema_version: 1,
+        schema_version: crate::audit::AUDIT_SCHEMA_VERSION,
         unix_nanos: crate::audit::unix_nanos_now(),
         command: "tune candidate".to_owned(),
         action_id: Some(crate::actions::ActionId::new(format!(

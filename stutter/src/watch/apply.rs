@@ -173,7 +173,7 @@ pub async fn apply_profile_command(input: ApplyProfileCommandInput) -> anyhow::R
         apply_result.affected_tasks()
     );
     crate::audit::audit_or_warn(&crate::audit::AuditEvent {
-        schema_version: 1,
+        schema_version: crate::audit::AUDIT_SCHEMA_VERSION,
         unix_nanos: crate::audit::unix_nanos_now(),
         command: "apply-profile --watch".to_owned(),
         action_id: Some(crate::actions::ActionId::new(format!(

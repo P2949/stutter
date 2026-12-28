@@ -7,6 +7,7 @@ mod allow_attributes;
 mod allowlists;
 mod apply_gate;
 mod artifact_paths;
+mod audit_schema_version;
 mod autotune_facades;
 mod autotune_focus_policy;
 mod autotune_invariant_coverage;

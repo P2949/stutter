@@ -8,7 +8,7 @@ pub fn restore_profile_watch_on_exit() -> anyhow::Result<()> {
     match crate::profile_restore::restore_saved(&path) {
         Ok(summary) => {
             crate::audit::audit_or_warn(&crate::audit::AuditEvent {
-                schema_version: 1,
+                schema_version: crate::audit::AUDIT_SCHEMA_VERSION,
                 unix_nanos: crate::audit::unix_nanos_now(),
                 command: "apply-profile --watch restore".to_owned(),
                 action_id: Some(crate::actions::ActionId::new("profile-restore")),
@@ -40,7 +40,7 @@ pub fn restore_profile_watch_on_exit() -> anyhow::Result<()> {
         }
         Err(err) => {
             crate::audit::audit_or_warn(&crate::audit::AuditEvent {
-                schema_version: 1,
+                schema_version: crate::audit::AUDIT_SCHEMA_VERSION,
                 unix_nanos: crate::audit::unix_nanos_now(),
                 command: "apply-profile --watch restore".to_owned(),
                 action_id: Some(crate::actions::ActionId::new("profile-restore")),
