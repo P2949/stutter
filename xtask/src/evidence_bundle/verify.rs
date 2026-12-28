@@ -123,9 +123,11 @@ fn check_receipt(receipt: &Value) -> anyhow::Result<String> {
         "cases must be an array"
     );
     let sanitization = field(receipt, "sanitization")?;
+    // Older bundles also carried name digests; new ones publish none.
     ensure!(
         field(sanitization, "placeholders")?.is_object()
-            && string_set(sanitization, "local_identity_sha256").is_ok(),
+            && (sanitization.get("local_identity_sha256").is_none()
+                || string_set(sanitization, "local_identity_sha256").is_ok()),
         "sanitization record incomplete"
     );
     Ok(format!("suite={suite}"))
@@ -404,8 +406,14 @@ pub(super) fn run_checks(bundle: &Path) -> anyhow::Result<Vec<(String, bool, Str
         "privacy_scan",
         (|| {
             let hashes = match &receipt {
-                Ok(receipt) => string_set(&receipt["sanitization"], "local_identity_sha256")?,
-                Err(_) => BTreeSet::new(),
+                Ok(receipt)
+                    if receipt["sanitization"]
+                        .get("local_identity_sha256")
+                        .is_some() =>
+                {
+                    string_set(&receipt["sanitization"], "local_identity_sha256")?
+                }
+                _ => BTreeSet::new(),
             };
             let mut scanned = 0;
             for file in &files {

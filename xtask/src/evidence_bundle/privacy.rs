@@ -2,12 +2,17 @@
 //! Order is: sanitize (explicit, documented placeholders), then scan; any finding
 //! after sanitization is an error. Values that carry scientific provenance
 //! (kernel, distribution, CPU, commit and digests) are never redacted.
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::LazyLock};
+
+use fancy_regex::Regex;
 
 use super::sha256::sha256_hex;
+use crate::sanitize_run::redact_identifiers;
 
 /// Placeholders and what they replace; recorded in every receipt.
-pub(crate) const PLACEHOLDERS: [(&str, &str); 6] = [
+pub(crate) const PLACEHOLDERS: [(&str, &str); 8] = [
+    ("<MOUNT>", "path under /mnt, /media or /run/media"),
+    ("sanitized-secret", "token, ticket or client secret"),
     ("<EVIDENCE_DIR>", "absolute directory of the raw evidence"),
     ("<CHECKOUT>", "absolute repository checkout path"),
     ("<HOME>", "home directory"),
@@ -17,39 +22,37 @@ pub(crate) const PLACEHOLDERS: [(&str, &str); 6] = [
 ];
 const EMAIL_PLACEHOLDER: &str = "<EMAIL>";
 
+static MOUNT_PATH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?<![A-Za-z0-9._>-])/(?:run/media|mnt|media)/[^\s"']+"#)
+        .expect("a fixed pattern compiles")
+});
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Redactor {
     paths: Vec<(String, &'static str)>,
-    user: Option<String>,
+    users: Vec<String>,
     host: Option<String>,
 }
 
-fn is_token_char(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')
-}
-
-/// Replaces whole-token occurrences of `needle` (so `p29` does not hit `p2949`).
-fn replace_token(text: &str, needle: &str, replacement: &str) -> String {
-    if needle.len() < 3 {
-        return text.to_owned();
-    }
+/// Replaces `needle`, in any ASCII case, wherever no letter or digit adjoins it (so `p29` does not hit `p2949`,
+/// but `p2949_home` and `p2949-pc` do not hide it).
+fn replace_name(text: &str, needle: &str, replacement: &str) -> String {
     let bytes = text.as_bytes();
+    let lower = text.to_ascii_lowercase();
+    let needle = needle.to_ascii_lowercase();
     let mut out = String::with_capacity(text.len());
-    let mut index = 0;
-    while let Some(found) = text[index..].find(needle) {
-        let start = index + found;
-        let end = start + needle.len();
-        let boundary_before = start == 0 || !is_token_char(bytes[start - 1]);
-        let boundary_after = end == bytes.len() || !is_token_char(bytes[end]);
-        out.push_str(&text[index..start]);
-        out.push_str(if boundary_before && boundary_after {
-            replacement
-        } else {
-            needle
-        });
-        index = end;
+    let mut copied = 0;
+    for (start, found) in lower.match_indices(&needle) {
+        let end = start + found.len();
+        let joined_before = start > 0 && bytes[start - 1].is_ascii_alphanumeric();
+        let joined_after = end < bytes.len() && bytes[end].is_ascii_alphanumeric();
+        if !joined_before && !joined_after {
+            out.push_str(&text[copied..start]);
+            out.push_str(replacement);
+            copied = end;
+        }
     }
-    out.push_str(&text[index..]);
+    out.push_str(&text[copied..]);
     out
 }
 
@@ -83,8 +86,8 @@ impl Redactor {
     pub(crate) fn for_machine(
         raw_dir: &str,
         checkout: &str,
-        home: Option<&str>,
-        user: Option<&str>,
+        homes: &[&str],
+        users: &[String],
         host: Option<&str>,
         protected: &BTreeSet<String>,
     ) -> Self {
@@ -92,20 +95,23 @@ impl Redactor {
             (raw_dir.to_owned(), "<EVIDENCE_DIR>"),
             (checkout.to_owned(), "<CHECKOUT>"),
         ];
-        if let Some(home) = home.filter(|home| home.len() > 1) {
-            paths.push((home.to_owned(), "<HOME>"));
+        for home in homes.iter().filter(|home| home.len() > 1) {
+            paths.push(((*home).to_owned(), "<HOME>"));
         }
         paths.sort_by_key(|(path, _)| std::cmp::Reverse(path.len()));
         // A hostname equal to provenance (e.g. a distribution id) cannot be told apart.
-        let keep = |value: Option<&str>| {
-            value
-                .filter(|value| value.len() >= 3 && !protected.contains(*value))
-                .map(str::to_owned)
+        // `local_identity` refuses names too short to redact, so none is dropped for its length here.
+        let keep = |value: &str| {
+            (value != "root" && !value.is_empty() && !protected.contains(value))
+                .then(|| value.to_owned())
         };
+        let mut users: Vec<String> = users.iter().filter_map(|user| keep(user)).collect();
+        users.sort_by_key(|user| std::cmp::Reverse(user.len()));
+        users.dedup();
         Self {
             paths,
-            user: keep(user),
-            host: keep(host),
+            users,
+            host: host.and_then(keep),
         }
     }
 
@@ -115,23 +121,15 @@ impl Redactor {
             text = text.replace(path.trim_end_matches('/'), placeholder);
         }
         text = text.replace("/tmp/", "<TMP>/");
-        if let Some(user) = &self.user {
-            text = replace_token(&text, user, "<USER>");
+        text = redact_identifiers(&text);
+        text = MOUNT_PATH.replace_all(&text, "<MOUNT>").into_owned();
+        for user in &self.users {
+            text = replace_name(&text, user, "<USER>");
         }
         if let Some(host) = &self.host {
-            text = replace_token(&text, host, "<HOST>");
+            text = replace_name(&text, host, "<HOST>");
         }
         replace_emails(&text)
-    }
-
-    /// Salted-free digests of the local identity tokens, so a verifier on another
-    /// machine can still prove their absence without learning them.
-    pub(crate) fn literal_hashes(&self) -> Vec<String> {
-        self.user
-            .iter()
-            .chain(self.host.iter())
-            .map(|literal| sha256_hex(literal.as_bytes()))
-            .collect()
     }
 }
 
@@ -194,8 +192,8 @@ fn contains_email(line: &str) -> bool {
     replace_emails(line) != line
 }
 
-/// Scans already-sanitized text. `literal_hashes` are digests of local identity
-/// tokens; every identifier-like token is hashed and compared.
+/// Scans already-sanitized text. `literal_hashes` come only from receipts of older bundles, which published
+/// digests of the local names; every identifier-like token is then hashed and compared.
 pub(crate) fn scan(text: &str, literal_hashes: &BTreeSet<String>) -> Vec<Finding> {
     let mut findings = Vec::new();
     for (index, line) in text.lines().enumerate() {
@@ -232,6 +230,12 @@ pub(crate) fn scan(text: &str, literal_hashes: &BTreeSet<String>) -> Vec<Finding
                 push("credential");
             }
         }
+        if redact_identifiers(line) != line {
+            push("account-identifier-or-secret");
+        }
+        if MOUNT_PATH.is_match(line).unwrap_or(true) {
+            push("mount-path");
+        }
         if contains_email(line) {
             push("email");
         }
@@ -257,8 +261,8 @@ mod tests {
         Redactor::for_machine(
             "/tmp/run/evidence",
             "/home/alice/src/stutter",
-            Some("/home/alice"),
-            Some("alice"),
+            &["/home/alice"],
+            &["alice".to_owned()],
             Some("workstation"),
             &BTreeSet::from(["nixos".to_owned()]),
         )
@@ -282,13 +286,28 @@ mod tests {
         let redactor = Redactor::for_machine(
             "/r",
             "/c",
-            None,
-            None,
+            &[],
+            &[],
             Some("nixos"),
             &BTreeSet::from(["nixos".to_owned()]),
         );
         assert_eq!(redactor.sanitize("ID=nixos"), "ID=nixos");
-        assert!(redactor.literal_hashes().is_empty());
+        assert!(redactor.host.is_none());
+    }
+
+    #[test]
+    fn names_joined_by_punctuation_and_identifiers_do_not_survive() {
+        let text = "alice_home host=workstation-2 Alice.slice userdata/12345678 -accountid 12345678 \
+                    \"-steamid\",\"76561198000000001\" /mnt/games/x /run/media/alice/disk \
+                    STEAM_ACCESS_TOKEN=abcdef0123456789";
+        assert!(!scan(text, &BTreeSet::new()).is_empty());
+        let clean = redactor().sanitize(text);
+        assert_eq!(
+            clean,
+            "<USER>_home host=<HOST>-2 <USER>.slice userdata/0 -accountid 0 \
+             \"-steamid\",\"0\" <MOUNT> <MOUNT> STEAM_ACCESS_TOKEN=sanitized-secret"
+        );
+        assert!(scan(&clean, &BTreeSet::new()).is_empty());
     }
 
     #[test]

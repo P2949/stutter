@@ -6,6 +6,7 @@ use std::{
     io::Read,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 
 use anyhow::{Context, bail, ensure};
@@ -13,7 +14,8 @@ use fancy_regex::{Captures, Regex};
 use serde_json::{Map, Value};
 
 mod leaks;
-use leaks::{find_obvious_leaks, identifier_key, redact_identifiers};
+pub(crate) use leaks::redact_identifiers;
+use leaks::{find_obvious_leaks, identifier_key};
 
 /// Shorter names cannot be told from ordinary text, so none is redacted and none is accepted as an identity.
 const MIN_NAME: usize = 3;
@@ -173,37 +175,61 @@ impl Sanitizer {
     /// login environment only as extra names. No trusted account name is an error: nothing is sanitized against an
     /// unknown identity.
     pub(crate) fn for_this_machine(fixture_name: &str) -> anyhow::Result<Self> {
-        let uid = fs::read_to_string("/proc/self/status")?
-            .lines()
-            .find_map(|line| line.strip_prefix("Uid:"))
-            .and_then(|rest| rest.split_whitespace().nth(1)?.parse::<u32>().ok())
-            .context("the effective uid is unreadable")?;
-        let mut users = Vec::new();
-        let mut account = None;
-        for entry in fs::read_to_string("/etc/passwd")?.lines() {
-            let fields: Vec<&str> = entry.split(':').collect();
-            if fields.len() >= 6 && fields[2].parse::<u32>().ok() == Some(uid) {
-                account = Some(fields[0].to_owned());
-                users.push(fields[0].to_owned());
-                if let Some(home) = Path::new(fields[5]).file_name() {
-                    users.push(home.to_string_lossy().into_owned());
-                }
+        let identity = local_identity()?;
+        Ok(Self::with_identity(
+            fixture_name,
+            identity.users,
+            identity.hostname,
+        ))
+    }
+}
+
+/// Who this machine and account are, for redaction. Every name in `users` must be removed.
+pub(crate) struct LocalIdentity {
+    pub users: Vec<String>,
+    pub home: Option<String>,
+    pub hostname: String,
+}
+
+pub(crate) fn local_identity() -> anyhow::Result<LocalIdentity> {
+    let uid = fs::read_to_string("/proc/self/status")?
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))
+        .and_then(|rest| rest.split_whitespace().nth(1)?.parse::<u32>().ok())
+        .context("the effective uid is unreadable")?;
+    let mut users = Vec::new();
+    let mut account = None;
+    let mut home_directory = None;
+    for entry in fs::read_to_string("/etc/passwd")?.lines() {
+        let fields: Vec<&str> = entry.split(':').collect();
+        if fields.len() >= 6 && fields[2].parse::<u32>().ok() == Some(uid) {
+            account = Some(fields[0].to_owned());
+            users.push(fields[0].to_owned());
+            home_directory = Some(fields[5].to_owned());
+            if let Some(home) = Path::new(fields[5]).file_name() {
+                users.push(home.to_string_lossy().into_owned());
             }
         }
-        ensure!(
-            !users.is_empty(),
-            "no account name for uid {uid} in /etc/passwd: refusing to sanitize against an unknown identity"
-        );
-        for variable in ["USER", "LOGNAME"] {
-            users.extend(std::env::var(variable).ok());
-        }
-        let hostname = fs::read_to_string("/proc/sys/kernel/hostname")
-            .map(|name| name.trim().to_owned())
-            .context("the hostname is unreadable")?;
-        check_identity(account.as_deref().unwrap_or_default(), &hostname)?;
-        Ok(Self::with_identity(fixture_name, users, hostname))
     }
+    ensure!(
+        !users.is_empty(),
+        "no account name for uid {uid} in /etc/passwd: refusing to sanitize against an unknown identity"
+    );
+    for variable in ["USER", "LOGNAME"] {
+        users.extend(std::env::var(variable).ok());
+    }
+    let hostname = fs::read_to_string("/proc/sys/kernel/hostname")
+        .map(|name| name.trim().to_owned())
+        .context("the hostname is unreadable")?;
+    check_identity(account.as_deref().unwrap_or_default(), &hostname)?;
+    Ok(LocalIdentity {
+        users,
+        home: home_directory,
+        hostname,
+    })
+}
 
+impl Sanitizer {
     pub(crate) fn with_identity(fixture_name: &str, users: Vec<String>, hostname: String) -> Self {
         let mut users: Vec<String> = users
             .into_iter()
@@ -267,6 +293,9 @@ impl Sanitizer {
         }
         if HOST_KEYS.contains(&key.as_str()) && !value.trim().is_empty() {
             return Some("sanitized-host".to_owned());
+        }
+        if leaks::secret_key(&key) && !value.trim().is_empty() {
+            return Some("sanitized-secret".to_owned());
         }
         if USER_KEYS.contains(&key.as_str()) && !value.trim().is_empty() {
             return Some("sanitized-user".to_owned());

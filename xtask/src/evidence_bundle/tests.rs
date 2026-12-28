@@ -397,3 +397,19 @@ fn cases_for(suite: &str) -> Vec<Value> {
     }
     cases
 }
+
+#[test]
+fn an_export_publishes_no_name_digest_and_no_identity_in_file_names() {
+    let account = crate::sanitize_run::local_identity().unwrap().users[0].clone();
+    let raw = raw(KNOWN_SUITES[0], &local_leak());
+    fs::write(raw.join(&format!("{account}_notes.txt")), "text\n").unwrap();
+    let out = Dir::new("out");
+    let bundle = export(&raw, &out).unwrap();
+    let receipt = fs::read_to_string(bundle.join("receipt.json")).unwrap();
+    assert!(!receipt.contains("local_identity_sha256"));
+    assert!(bundle.join("logs/<USER>_notes.txt").exists());
+    for relative in verify::list_files(&bundle).unwrap() {
+        assert!(!relative.contains(&account), "{relative}");
+    }
+    verify_bundle(&bundle).unwrap();
+}

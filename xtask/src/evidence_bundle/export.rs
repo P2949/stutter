@@ -59,13 +59,7 @@ fn is_log(relative: &str) -> bool {
         .any(|suffix| relative.ends_with(&format!(".{suffix}")))
 }
 
-fn first_line(path: &str) -> Option<String> {
-    fs::read_to_string(path)
-        .ok()
-        .map(|text| text.trim().to_owned())
-}
-
-fn local_redactor(root: &Path, raw: &Path, environment: &Value) -> Redactor {
+fn local_redactor(root: &Path, raw: &Path, environment: &Value) -> anyhow::Result<Redactor> {
     // Tokens that carry provenance must survive even if they equal a local name.
     let protected = ["distribution", "kernel_release", "cpu_model", "rust"]
         .iter()
@@ -76,17 +70,21 @@ fn local_redactor(root: &Path, raw: &Path, environment: &Value) -> Redactor {
                 .collect::<Vec<_>>()
         })
         .collect::<BTreeSet<_>>();
-    let user = std::env::var("USER")
-        .or_else(|_| std::env::var("LOGNAME"))
-        .ok();
-    Redactor::for_machine(
+    let identity = crate::sanitize_run::local_identity()
+        .context("the local identity is unknown, so it cannot be redacted")?;
+    let environment_home = std::env::var("HOME").ok();
+    let homes: Vec<&str> = [identity.home.as_deref(), environment_home.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect();
+    Ok(Redactor::for_machine(
         &raw.to_string_lossy(),
         &root.to_string_lossy(),
-        std::env::var("HOME").ok().as_deref(),
-        user.as_deref(),
-        first_line("/proc/sys/kernel/hostname").as_deref(),
+        &homes,
+        &identity.users,
+        Some(&identity.hostname),
         &protected,
-    )
+    ))
 }
 
 pub fn export_bundle(root: &Path, raw: &Path, out: &Path) -> anyhow::Result<()> {
@@ -110,7 +108,7 @@ pub fn export_bundle(root: &Path, raw: &Path, out: &Path) -> anyhow::Result<()> 
         }
     }
     let kind = EvidenceKind::parse(string_field(&environment, "evidence_kind")?)?;
-    let redactor = local_redactor(root, &raw, &environment);
+    let redactor = local_redactor(root, &raw, &environment)?;
     let partial = staging_dir(out)?;
     let built = (|| -> anyhow::Result<()> {
         fs::create_dir(partial.join("logs"))?;
@@ -135,13 +133,19 @@ pub fn export_bundle(root: &Path, raw: &Path, out: &Path) -> anyhow::Result<()> 
                 .filter(|text| !text.contains('\0'))
                 .with_context(|| format!("refusing non-text artifact {relative}"))?;
             let clean = redactor.sanitize(&text);
+            // A file name can carry identity as well as its text can.
+            let name = redactor.sanitize(&relative);
             let target = if is_log(&relative) {
                 logs += 1;
-                partial.join("logs").join(&relative)
+                partial.join("logs").join(&name)
             } else {
                 artifacts += 1;
-                partial.join("artifacts").join(&relative)
+                partial.join("artifacts").join(&name)
             };
+            ensure!(
+                !target.exists(),
+                "two raw files share the sanitized name {name}"
+            );
             fs::create_dir_all(target.parent().context("no parent")?)?;
             fs::write(target, clean)?;
         }
@@ -193,8 +197,7 @@ pub fn export_bundle(root: &Path, raw: &Path, out: &Path) -> anyhow::Result<()> 
             "cases": cases,
             "files": {"logs": logs, "artifacts": artifacts},
             "sanitization": {
-                "placeholders": PLACEHOLDERS.iter().map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<_, _>>(),
-                "local_identity_sha256": redactor.literal_hashes(),
+                "placeholders": PLACEHOLDERS.iter().map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<_, _>>()
             },
         });
         fs::write(
