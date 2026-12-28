@@ -47,6 +47,62 @@ fn sha256_of(path: &Path) -> anyhow::Result<String> {
         .to_owned())
 }
 
+/// `git status` runs the content filters the configuration names, with this process's privileges. The campaign user's
+/// repository configuration is theirs to write, so one that defines a filter is refused (YX-01).
+fn refuse_repository_filters(root: &Path) -> anyhow::Result<()> {
+    let output = Command::new("git")
+        .args([
+            "config",
+            "--show-scope",
+            "--includes",
+            "--get-regexp",
+            "^filter\\.",
+        ])
+        .current_dir(root)
+        .output()?;
+    // Status 1 is git's "no such key".
+    ensure!(
+        matches!(output.status.code(), Some(0 | 1)),
+        "the git configuration could not be read"
+    );
+    let listed = String::from_utf8_lossy(&output.stdout);
+    ensure!(
+        !listed
+            .lines()
+            .any(|line| line.starts_with("local") || line.starts_with("worktree")),
+        "the repository configuration defines a content filter; metadata is not collected"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::*;
+
+    #[test]
+    fn a_repository_that_names_a_content_filter_is_refused_before_git_reads_its_work_tree() {
+        let root = std::env::temp_dir().join(format!("stutter-filter-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let git = |args: &[&str]| {
+            assert!(
+                Command::new("git")
+                    .args(args)
+                    .current_dir(&root)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        git(&["init", "-q"]);
+        refuse_repository_filters(&root).unwrap();
+        git(&["config", "filter.x.clean", "touch ran"]);
+        let error = refuse_repository_filters(&root).unwrap_err();
+        assert!(error.to_string().contains("content filter"), "{error:#}");
+        fs::remove_dir_all(&root).unwrap();
+    }
+}
+
 /// The environment record of one capture. It is returned even when the source is dirty or the
 /// binaries do not match; `require_clean` is the gate that refuses to publish such a capture.
 pub(crate) fn capture(
@@ -72,11 +128,17 @@ pub(crate) fn capture(
         Ok(String::from_utf8(output.stdout)?.trim().to_owned())
     };
     let captured_unix_ms = unix_ms();
+    refuse_repository_filters(root)?;
     let (commit, short, dirty) = match source {
         Source::Checkout => (
             run("git", &["rev-parse", "HEAD"])?,
             run("git", &["rev-parse", "--short", "HEAD"])?,
-            !run("git", &["status", "--porcelain"])?.is_empty(),
+            // A submodule has its own configuration, which is not looked at: git is kept out of its work tree.
+            !run(
+                "git",
+                &["status", "--porcelain", "--ignore-submodules=dirty"],
+            )?
+            .is_empty(),
         ),
         Source::Bound { commit, dirty } => {
             run("git", &["cat-file", "-e", &format!("{commit}^{{commit}}")])

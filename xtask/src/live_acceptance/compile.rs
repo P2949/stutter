@@ -125,7 +125,7 @@ fn supervise(
                 None => index += 1,
             }
         }
-        std::thread::sleep(POLL);
+        crate::live_acceptance::watch::pause(POLL)?;
     }
     Ok(())
 }

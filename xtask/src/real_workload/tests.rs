@@ -298,3 +298,24 @@ fn an_unreadable_library_or_manifest_is_an_error_not_no_match_and_only_an_absent
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A study is run only with the build and on the kernel its frozen manifest names (YX-13).
+#[test]
+fn a_manifest_binds_the_build_and_the_kernel_it_runs_on() {
+    let mut manifest: super::Manifest = serde_json::from_value(serde_json::json!({
+        "schema_version": 1, "evidence_kind": "controlled_real", "source_commit": "a".repeat(40),
+        "binary_sha256": "b".repeat(64), "workload": "w", "launch_mode": "native", "work_unit": "u",
+        "command": ["w"], "time_boxed": false, "instrumentation": [], "context": {"kernel": "6.0"},
+        "warmup_seconds": 0, "measure_seconds": 1, "cooldown_seconds": 0, "timeout_seconds": 5,
+        "max_pairs": 4, "candidate": "gamemode",
+        "primary": {"name": "m", "unit": "ms", "direction": "lower_is_better"},
+        "min_effect_percent": 2.0, "equivalence_margin_percent": 1.0, "guardrails": [],
+        "abort_rules": []
+    }))
+    .unwrap();
+    super::check_binding(&manifest, "stutter 0.2.0 (git aaaaaaa)", "6.0").unwrap();
+    assert!(super::check_binding(&manifest, "stutter 0.2.0 (git ccccccc)", "6.0").is_err());
+    assert!(super::check_binding(&manifest, "stutter 0.2.0 (git aaaaaaa)", "6.1").is_err());
+    manifest.context.clear();
+    assert!(super::check_binding(&manifest, "stutter 0.2.0 (git aaaaaaa)", "6.0").is_err());
+}

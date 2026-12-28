@@ -365,7 +365,7 @@ fn loader_workload(out: &Path) -> anyhow::Result<(u32, u64, OwnedChild)> {
             child.0.try_wait()?.is_none() && Instant::now() < deadline,
             "workload not ready"
         );
-        std::thread::sleep(Duration::from_millis(20));
+        crate::live_acceptance::watch::pause(Duration::from_millis(20))?;
     }
     let pid = child.0.id();
     Ok((pid, start_ticks(pid)?, child))

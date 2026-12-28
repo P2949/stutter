@@ -355,7 +355,7 @@ pub(super) fn run(
                         Instant::now() < deadline,
                         "Reverting(token) never journaled"
                     );
-                    std::thread::sleep(Duration::from_millis(10));
+                    crate::live_acceptance::watch::pause(Duration::from_millis(10))?;
                     continue;
                 }
                 let current = procfs::snapshot(mutation, root, root_ticks)?;
@@ -377,7 +377,7 @@ pub(super) fn run(
                     "tracer missed the injected stall"
                 );
                 ensure!(Instant::now() < deadline, "no partial mutation observed");
-                std::thread::sleep(Duration::from_millis(10));
+                crate::live_acceptance::watch::pause(Duration::from_millis(10))?;
             }
         } else {
             let ready = wait_file(&out.join("pause-ready.json"), &mut actor.child, 10)?;

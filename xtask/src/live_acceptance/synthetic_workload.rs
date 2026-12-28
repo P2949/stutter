@@ -55,7 +55,7 @@ pub fn workload(
                 child.0.try_wait()?.is_none() && Instant::now() < timeout,
                 "owned Wine-like helper failed readiness"
             );
-            std::thread::sleep(Duration::from_millis(10));
+            crate::live_acceptance::watch::pause(Duration::from_millis(10))?;
         }
         Some(child)
     } else {
@@ -88,7 +88,7 @@ pub fn workload(
                     Instant::now() < ready_deadline,
                     "descendant readiness timed out"
                 );
-                std::thread::sleep(Duration::from_millis(10));
+                crate::live_acceptance::watch::pause(Duration::from_millis(10))?;
             }
             // The parent's owned stdin writer remains open. Parent death closes
             // it in the kernel, so the child's read receives EOF and exits.

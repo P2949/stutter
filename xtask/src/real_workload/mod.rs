@@ -90,6 +90,44 @@ fn read_manifest(path: &Path) -> anyhow::Result<Manifest> {
     Ok(manifest)
 }
 
+/// The frozen manifest says what was built and on what: the pinned binary must report that commit, and the running
+/// kernel must be the one recorded (YX-13). The binary is run only after its bytes match the frozen digest.
+fn bind_to_host(manifest: &Manifest, stutter_bin: &Path) -> anyhow::Result<()> {
+    let digest = crate::evidence_bundle::sha256::sha256_hex(
+        &fs::read(stutter_bin).context("read the stutter binary")?,
+    );
+    anyhow::ensure!(
+        digest == manifest.binary_sha256,
+        "the stutter binary differs from the frozen manifest"
+    );
+    let version = std::process::Command::new(stutter_bin)
+        .arg("--version")
+        .output()
+        .context("ask the stutter binary for its version")?;
+    let kernel =
+        fs::read_to_string("/proc/sys/kernel/osrelease").context("read the kernel release")?;
+    check_binding(
+        manifest,
+        &String::from_utf8_lossy(&version.stdout),
+        kernel.trim(),
+    )
+}
+
+fn check_binding(manifest: &Manifest, version: &str, kernel: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        crate::validation_campaign::repository::reports_revision(version, &manifest.source_commit),
+        "the stutter binary reports {:?}, not a build of source_commit {}",
+        version.trim(),
+        manifest.source_commit
+    );
+    let recorded = manifest.context.get("kernel").map(String::as_str);
+    anyhow::ensure!(
+        recorded == Some(kernel),
+        "context.kernel is {recorded:?}; the running kernel is {kernel:?}"
+    );
+    Ok(())
+}
+
 pub fn run(args: &RealWorkloadArgs) -> anyhow::Result<()> {
     match &args.command {
         RealWorkloadCommand::Validate { manifest } => {
@@ -101,6 +139,7 @@ pub fn run(args: &RealWorkloadArgs) -> anyhow::Result<()> {
             out,
             stutter_bin,
         } => {
+            bind_to_host(&read_manifest(manifest)?, stutter_bin)?;
             let report = run::run_guarded(
                 manifest,
                 out,

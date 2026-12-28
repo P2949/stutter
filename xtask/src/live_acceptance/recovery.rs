@@ -44,7 +44,7 @@ fn wait_file(path: &Path, child: &mut OwnedChild, seconds: u64) -> anyhow::Resul
             "readiness deadline for {}",
             path.display()
         );
-        std::thread::sleep(Duration::from_millis(20));
+        crate::live_acceptance::watch::pause(Duration::from_millis(20))?;
     }
 }
 

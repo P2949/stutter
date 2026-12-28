@@ -23,6 +23,7 @@ pub(crate) mod recovery;
 mod runner_burst;
 mod score_degradation;
 mod synthetic_workload;
+mod watch;
 pub use synthetic_workload::workload;
 
 #[derive(Clone, Debug, Eq, PartialEq, Subcommand)]
@@ -192,7 +193,7 @@ fn command(
             return Ok(());
         }
         ensure!(Instant::now() < deadline, "{name} exceeded its deadline");
-        std::thread::sleep(Duration::from_millis(20));
+        crate::live_acceptance::watch::pause(Duration::from_millis(20))?;
     }
 }
 
@@ -214,6 +215,8 @@ fn allowed_cpu() -> anyhow::Result<u32> {
 pub fn run(root: &Path, suite: Suite) -> anyhow::Result<()> {
     // Every suite starts load or changes live state, so none starts beside a game.
     crate::owned_study::host::require_idle_host()?;
+    // And none keeps its load up beside one that starts later.
+    let _watch = watch::Watch::start();
     let (out, stutter_bin, seconds) = match suite {
         Suite::Observation {
             out,
@@ -391,7 +394,7 @@ pub fn run(root: &Path, suite: Suite) -> anyhow::Result<()> {
                 "workload exited before readiness"
             );
             ensure!(Instant::now() < deadline, "workload readiness timed out");
-            std::thread::sleep(Duration::from_millis(20));
+            crate::live_acceptance::watch::pause(Duration::from_millis(20))?;
         }
         let pid = child.0.id();
         let ticks = start_ticks(pid)?;

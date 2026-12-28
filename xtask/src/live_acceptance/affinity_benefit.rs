@@ -379,7 +379,7 @@ pub(super) fn run(root: &Path, out: &Path, binary: &Path, spec: &Spec) -> anyhow
                 "workload exited before readiness"
             );
             ensure!(Instant::now() < deadline, "workload readiness timed out");
-            std::thread::sleep(Duration::from_millis(20));
+            crate::live_acceptance::watch::pause(Duration::from_millis(20))?;
         }
         let pid = target.0.id();
         let ticks = start_ticks(pid)?;
@@ -429,7 +429,7 @@ pub(super) fn run(root: &Path, out: &Path, binary: &Path, spec: &Spec) -> anyhow
                 event = Some(found);
                 break;
             }
-            std::thread::sleep(Duration::from_millis(200));
+            crate::live_acceptance::watch::pause(Duration::from_millis(200))?;
         }
         interrupt(&controller.0);
         let stop_deadline = Instant::now() + Duration::from_secs(15);

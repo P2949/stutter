@@ -198,7 +198,7 @@ fn read_progress(ready: &Path) -> anyhow::Result<(u64, u64)> {
     let deadline = Instant::now() + Duration::from_secs(2);
     while !path.exists() {
         ensure!(Instant::now() < deadline, "workload published no progress");
-        std::thread::sleep(Duration::from_millis(20));
+        crate::live_acceptance::watch::pause(Duration::from_millis(20))?;
     }
     parse_progress(&fs::read_to_string(path)?)
 }
@@ -261,7 +261,7 @@ pub(super) fn run_one(
                 child.0.try_wait()?.is_none() && Instant::now() < deadline,
                 "workload not ready"
             );
-            std::thread::sleep(Duration::from_millis(20));
+            crate::live_acceptance::watch::pause(Duration::from_millis(20))?;
         }
     }
     let (pid, ticks) = (child.0.id(), start_ticks(child.0.id())?);
@@ -274,7 +274,7 @@ pub(super) fn run_one(
     let started = Instant::now();
     if flags.is_none() && window_start.is_some() {
         // The profiler-disabled baseline is measured over a window of the same length.
-        std::thread::sleep(Duration::from_secs(seconds));
+        crate::live_acceptance::watch::pause(Duration::from_secs(seconds))?;
         ensure_workload_alive(&mut child)?;
     }
     if let Some(flags) = flags {
@@ -313,7 +313,7 @@ pub(super) fn run_one(
                 last = Some(sample);
             }
             ensure!(Instant::now() < limit, "record did not finish");
-            std::thread::sleep(Duration::from_millis(100));
+            crate::live_acceptance::watch::pause(Duration::from_millis(100))?;
         }
         ensure_workload_alive(&mut child)?;
     }
@@ -327,7 +327,7 @@ pub(super) fn run_one(
             let limit = Instant::now() + Duration::from_secs(workload_seconds + 10);
             while child.0.try_wait()?.is_none() {
                 ensure!(Instant::now() < limit, "workload did not finish");
-                std::thread::sleep(Duration::from_millis(50));
+                crate::live_acceptance::watch::pause(Duration::from_millis(50))?;
             }
             window_end.context("measured window")?
         }
