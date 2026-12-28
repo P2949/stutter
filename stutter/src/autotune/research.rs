@@ -533,12 +533,19 @@ pub struct ResearchIntentV1 {
     /// The managed frame capture every arm runs under (Audit 37 section 3); absent: uninstrumented, digests unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instrumentation: Option<managed_capture::InstrumentationContractV1>,
+    /// The campaign this one continues after a recorded reboot (P-05); absent: independent work, digests unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predecessor: Option<reboot_resume::PredecessorV1>,
 }
 
 impl ResearchIntentV1 {
     /// Validate the closed contract. This alone never grants execution authority.
     pub fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(self.schema_version == 1, "unsupported intent schema");
+        anyhow::ensure!(
+            self.predecessor.as_ref().is_none_or(|p| p.well_formed()),
+            "malformed predecessor reference"
+        );
         anyhow::ensure!(
             self.obligation_plan.is_none_or(|v| (2..=3).contains(&v)),
             "unknown fault obligation plan version"

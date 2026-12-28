@@ -54,6 +54,7 @@ pub(super) fn intent() -> ResearchIntentV1 {
         long_work_unit: None,
         obligation_plan: None,
         instrumentation: None,
+        predecessor: None,
         treatment: None,
     }
 }

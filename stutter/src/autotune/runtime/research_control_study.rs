@@ -68,7 +68,7 @@ impl ResearchCoordinator {
     ) -> Result<CampaignLease, (&'static str, &'static str)> {
         let mut refused = None;
         let admit = || {
-            refused = self.reboot_refusal(digest);
+            refused = self.reboot_refusal(intent, digest);
             anyhow::ensure!(refused.is_none(), "the reboot records refuse this intent");
             Ok(())
         };
@@ -90,16 +90,27 @@ impl ResearchCoordinator {
         })
     }
 
-    pub(super) fn reboot_refusal(&self, digest: &str) -> Option<(&'static str, &'static str)> {
+    pub(super) fn reboot_refusal(
+        &self,
+        intent: &ResearchIntentV1,
+        digest: &str,
+    ) -> Option<(&'static str, &'static str)> {
         use crate::autotune::research::reboot_resume::{Gate, admission};
-        let path = self.study_dir.as_deref()?;
+        let Some(path) = self.study_dir.as_deref() else {
+            // Without a studies directory nothing a predecessor left can be read.
+            return intent
+                .predecessor
+                .as_ref()
+                .map(|_| ("denied", "PredecessorRefused"));
+        };
         let gate = crate::syscall::open_dir_no_symlinks(path)
-            .map(|dir| admission(&File::from(dir), crate::syscall::geteuid(), digest))
+            .map(|dir| admission(&File::from(dir), crate::syscall::geteuid(), intent, digest))
             .unwrap_or(Gate::Unverified);
         match gate {
             Gate::Clear => None,
             Gate::Unverified => Some(("blocked", "BlockedRebootTransitionUnverified")),
             Gate::Recorded => Some(("denied", "IntentSealedBeforeReboot")),
+            Gate::Predecessor => Some(("denied", "PredecessorRefused")),
         }
     }
 

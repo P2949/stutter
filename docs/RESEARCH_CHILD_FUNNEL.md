@@ -1057,8 +1057,15 @@ before a reboot you have decided on. `research reboot-verify` with the same two 
 configuration must be the administrator's own file; it fixes the lease and the studies directory, and the study must
 lie directly below the latter. Neither reboots. Both refuse while the lease holds a campaign, and write only into the study's `reboot/` directory.
 
-- A new authorization is a new campaign with its own budgets. The record states what the old one consumed; none of
-  it carries over, and nothing continues the old campaign.
+- A new authorization is a new campaign with its own budgets. The record states what the old one consumed; the old
+  campaign itself never runs again.
+- A new intent may name what it continues: `"predecessor": {"intent_sha256": ..., "record_sha256": ...}`, the
+  predecessor's intent digest and the SHA-256 of its latest `reboot/resume-NNNN.json`. It is refused
+  (`PredecessorRefused`) unless that record was verified in the new intent's boot with nothing changed, the intent was
+  issued after it, and no other study already continues it. Only the boot, session, issue time and budgets may differ,
+  and they only narrow: the deadline is no later; attempts, active seconds and evidence bytes fit what is left. Active
+  time is not journalled, so each earlier try is charged the longest attempt allowed. A predecessor that was never
+  run below the studies directory cannot be named, and an intent without the field is independent work.
 - Admission refuses with `BlockedRebootTransitionUnverified` while any study below the studies directory has a
   record that was not verified after its reboot, or records it cannot read. Run `reboot-verify` after the reboot. A
   record you no longer intend to act on still needs the reboot and the check, or the owner removing that study's

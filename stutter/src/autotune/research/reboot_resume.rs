@@ -27,6 +27,10 @@ use super::{
     report_store::{load_and_verify, read_private_bounded, write_new_bounded},
 };
 
+#[path = "reboot_successor.rs"]
+mod successor;
+pub use successor::PredecessorV1;
+
 pub const RECORD_DIR: &str = "reboot";
 const SCHEMA: u32 = 2;
 const MAX_FILES: usize = 20_000;
@@ -248,10 +252,12 @@ pub enum Gate {
     Unverified,
     /// The intent's own study was closed for a reboot: it never runs again.
     Recorded,
+    /// The intent names a predecessor it cannot continue.
+    Predecessor,
 }
 
-/// Looks at every study's records; `digest` is the digest of the intent asking to be admitted.
-pub fn admission(studies: &File, uid: u32, digest: &str) -> Gate {
+/// Looks at every study's records for `intent`, whose digest is `digest`, asking to be admitted.
+pub fn admission(studies: &File, uid: u32, intent: &ResearchIntentV1, digest: &str) -> Gate {
     let pending = |name: &str| -> anyhow::Result<Option<(String, bool)>> {
         if !std::fs::symlink_metadata(path_of(studies).join(name))?.is_dir() {
             return Ok(None);
@@ -291,6 +297,13 @@ pub fn admission(studies: &File, uid: u32, digest: &str) -> Gate {
             Ok(Some((_, true))) => {}
             Ok(Some((_, false))) | Err(_) => return Gate::Unverified,
         }
+    }
+    if let Some(named) = &intent.predecessor
+        && gate == Gate::Clear
+        && let Err(error) = successor::check(studies, uid, intent, digest, named)
+    {
+        log::warn!("the named predecessor cannot be continued: {error:#}");
+        gate = Gate::Predecessor;
     }
     gate
 }

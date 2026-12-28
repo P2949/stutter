@@ -183,6 +183,7 @@ fn fixture() -> (crate::autotune::research::ResearchIntentV1, CampaignFacts) {
         long_work_unit: None,
         obligation_plan: None,
         instrumentation: None,
+        predecessor: None,
         treatment: None,
     };
     let facts = CampaignFacts {
