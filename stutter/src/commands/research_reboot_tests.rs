@@ -13,9 +13,13 @@ fn the_lease_and_the_study_are_the_configured_ones_and_nothing_the_caller_picks(
     std::fs::write(
         &config,
         format!(
-            "[autotune]\nresearch_campaign_dir = \"{}\"\nresearch_study_dir = \"{}\"\n",
+            "[autotune]\nresearch_campaign_dir = \"{}\"\nresearch_study_dir = \"{}\"\n\
+             research_socket_dir = \"{}\"\nresearch_steamapps_dir = \"{}\"\nresearch_proton_manifest = \"{}\"\n",
             path("lease").display(),
-            path("studies").display()
+            path("studies").display(),
+            path("socket").display(),
+            path("steamapps").display(),
+            path("proton.json").display()
         ),
     )
     .unwrap();
