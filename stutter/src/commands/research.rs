@@ -325,7 +325,7 @@ fn dispatch(target: &DispatchTarget, args: &[String], uid: u32) -> anyhow::Resul
         attempt.is_dir() && attempt.uid() == uid && attempt.mode() & 0o077 == 0,
         "untrusted dispatch attempt directory"
     );
-    let env: std::collections::BTreeMap<String, String> = std::env::vars().collect();
+    let env = crate::autotune::research::dispatcher::utf8_environment(std::env::vars_os())?;
     let (plan, ticket) = crate::autotune::research::dispatch_context::authorize_dispatch(
         &directory,
         args,

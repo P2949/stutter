@@ -36,7 +36,7 @@ fn arm_cache_directories_are_private_and_reject_linked_cache_roots() {
         Probe,
     );
     port.ensure_arm_cache_tree(&slot, &context).unwrap();
-    for name in ["dxvk", "mesa", "gl", "xdg"] {
+    for name in ["dxvk", "mesa", "gl", "xdg", "shader", "media", "transcoded"] {
         let path = study.path().join("cache/ge").join(name);
         let meta = std::fs::symlink_metadata(path).unwrap();
         assert!(meta.is_dir());

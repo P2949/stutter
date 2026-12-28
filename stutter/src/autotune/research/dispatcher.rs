@@ -106,12 +106,19 @@ const AMBIENT_KEYS: [&str; 21] = [
     "VK_ADD_IMPLICIT_LAYER_PATH",
 ];
 
-const CACHE_ENV_KEYS: [&str; 4] = [
-    "DXVK_SHADER_CACHE_PATH",
-    "MESA_SHADER_CACHE_DIR",
-    "GL_SHADER_DISK_CACHE_PATH",
-    "XDG_CACHE_HOME",
+/// Every cache location a launch is given, and its directory under the arm's own cache root. The `STEAM_COMPAT_*`
+/// ones replace Steam's, which point into the player's `steamapps/shadercache` where Proton removes and writes files.
+const ARM_CACHES: [(&str, &str); 7] = [
+    ("DXVK_SHADER_CACHE_PATH", "dxvk"),
+    ("MESA_SHADER_CACHE_DIR", "mesa"),
+    ("GL_SHADER_DISK_CACHE_PATH", "gl"),
+    ("XDG_CACHE_HOME", "xdg"),
+    ("STEAM_COMPAT_SHADER_PATH", "shader"),
+    ("STEAM_COMPAT_MEDIA_PATH", "media"),
+    ("STEAM_COMPAT_TRANSCODED_MEDIA_PATH", "transcoded"),
 ];
+pub(super) const ARM_CACHE_DIRS: [&str; 7] =
+    ["dxvk", "mesa", "gl", "xdg", "shader", "media", "transcoded"];
 
 fn arm_cache_env(study_compat_data: &Path) -> anyhow::Result<BTreeMap<String, String>> {
     let arm = study_compat_data
@@ -130,14 +137,10 @@ fn arm_cache_env(study_compat_data: &Path) -> anyhow::Result<BTreeMap<String, St
         .and_then(Path::parent)
         .ok_or_else(|| anyhow::anyhow!("study compatdata has no study root"))?;
     let root = study_root.join("cache").join(arm);
-    let keys = [
-        ("DXVK_SHADER_CACHE_PATH", root.join("dxvk")),
-        ("MESA_SHADER_CACHE_DIR", root.join("mesa")),
-        ("GL_SHADER_DISK_CACHE_PATH", root.join("gl")),
-        ("XDG_CACHE_HOME", root.join("xdg")),
-    ];
-    keys.into_iter()
-        .map(|(key, path)| {
+    ARM_CACHES
+        .into_iter()
+        .map(|(key, name)| {
+            let path = root.join(name);
             let value = path
                 .to_str()
                 .ok_or_else(|| anyhow::anyhow!("non-UTF8 study cache path"))?;
@@ -164,6 +167,29 @@ fn ambient_key_allowed(key: &str, value: &str) -> bool {
         ]
         .contains(&key)
             && value == "1")
+}
+
+/// The ambient environment as text. A variable that could reach the game or be judged as a setting must be valid
+/// UTF-8; any other is left out, since the launch is given only the variables chosen here.
+pub(crate) fn utf8_environment(
+    variables: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> anyhow::Result<BTreeMap<String, String>> {
+    let mut environment = BTreeMap::new();
+    for (key, value) in variables {
+        let Ok(key) = key.into_string() else {
+            continue;
+        };
+        match value.into_string() {
+            Ok(value) => {
+                environment.insert(key, value);
+            }
+            Err(_) => anyhow::ensure!(
+                !controlled(&key) && !ambient_key_allowed(&key, "1"),
+                "environment variable {key} is not valid UTF-8"
+            ),
+        }
+    }
+    Ok(environment)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -295,7 +321,7 @@ pub fn plan_dispatch(
     anyhow::ensure!(
         arm_env
             .keys()
-            .all(|key| controlled(key) && !CACHE_ENV_KEYS.contains(&key.as_str())),
+            .all(|key| controlled(key) && ARM_CACHES.iter().all(|(cache, _)| cache != key)),
         "arm environment contains a key outside the controlled set"
     );
     let mut env: BTreeMap<String, String> = ambient_env
@@ -352,6 +378,41 @@ mod tests {
             Path::new("/tools/GE"),
             &BTreeMap::from([("PROTON_ENABLE_WAYLAND".to_owned(), "1".to_owned())]),
         )
+    }
+
+    #[test]
+    fn steams_shader_and_media_cache_paths_are_replaced_by_the_arms_own() {
+        let mut steam = env();
+        for key in [
+            "STEAM_COMPAT_SHADER_PATH",
+            "STEAM_COMPAT_MEDIA_PATH",
+            "STEAM_COMPAT_TRANSCODED_MEDIA_PATH",
+        ] {
+            steam.insert(
+                key.to_owned(),
+                "/s/steamapps/shadercache/1091500".to_owned(),
+            );
+        }
+        let plan = plan(&argv("run"), &steam).unwrap();
+        assert!(
+            plan.env
+                .values()
+                .all(|value| !value.contains("steamapps/shadercache")),
+            "{:?}",
+            plan.env
+        );
+        assert!(plan.env["STEAM_COMPAT_MEDIA_PATH"].ends_with("/media"));
+    }
+
+    #[test]
+    fn a_non_utf8_variable_is_dropped_or_refused_and_never_panics() {
+        use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+        let bytes = || OsString::from_vec(vec![120, 0xff]);
+        let kept = utf8_environment([("UNRELATED".into(), bytes()), ("HOME".into(), "/h".into())])
+            .unwrap();
+        assert_eq!(kept.keys().collect::<Vec<_>>(), ["HOME"]);
+        assert!(utf8_environment([("STEAM_COMPAT_APP_ID".into(), bytes())]).is_err());
+        assert!(utf8_environment([("MESA_GLTHREAD".into(), bytes())]).is_err());
     }
 
     #[test]

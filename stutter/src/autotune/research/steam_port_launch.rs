@@ -310,7 +310,7 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
         );
         let cache = child(&root, "cache", metadata.uid())?;
         let arm = child(&cache, slot.arm.dir_name(), metadata.uid())?;
-        for name in ["dxvk", "mesa", "gl", "xdg"] {
+        for name in super::super::dispatcher::ARM_CACHE_DIRS {
             child(&arm, name, metadata.uid())?;
         }
         arm.sync_all()?;
