@@ -30,6 +30,7 @@ use crate::{
     daemon_policy::{ActionDescriptor, PolicyIntent},
 };
 
+mod accept;
 mod allowlist;
 mod audit;
 mod bounded;

@@ -89,24 +89,7 @@ impl Driver {
             return Ok(0);
         }
         let studies = File::from(crate::syscall::openat_dir_nofollow(study.as_fd(), "..")?);
-        let path = format!("/proc/self/fd/{}", studies.as_raw_fd());
-        let mut total = 0usize;
-        for entry in std::fs::read_dir(path)? {
-            let name = entry?.file_name();
-            let Some(name) = name.to_str() else {
-                anyhow::bail!("non-UTF8 study entry");
-            };
-            let journal = crate::syscall::openat_dir_nofollow(studies.as_fd(), name)
-                .and_then(|dir| crate::syscall::openat_dir_nofollow(dir.as_fd(), "journal"));
-            match journal {
-                Ok(journal) => {
-                    total += super::super::journal::interruptions_in(&File::from(journal))?
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
-        Ok(total)
+        interruptions_under(&studies)
     }
 
     /// An interruption past the study's bound is recorded as the terminal environmental failure it then is.
@@ -392,5 +375,39 @@ impl Driver {
             self.terminal_failure = Some(class);
         }
         Ok(sealed)
+    }
+}
+
+/// The interruptions journalled by the studies under `studies`. A stray file is no study and has no journal;
+/// anything that could be a study must be readable (RC-8).
+fn interruptions_under(studies: &File) -> anyhow::Result<usize> {
+    use std::os::fd::AsFd;
+    let mut total = 0usize;
+    for name in crate::autotune::research::study_entries::study_names(studies)? {
+        let journal = crate::syscall::openat_dir_nofollow(studies.as_fd(), name.as_str())
+            .and_then(|dir| crate::syscall::openat_dir_nofollow(dir.as_fd(), "journal"));
+        match journal {
+            Ok(journal) => total += super::super::journal::interruptions_in(&File::from(journal))?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(total)
+}
+
+#[cfg(test)]
+mod stray_entry_tests {
+    use super::*;
+
+    #[test]
+    fn a_stray_file_beside_the_studies_does_not_stop_the_interruption_count() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("0123456789abcdef")).unwrap();
+        std::fs::write(root.path().join(".DS_Store"), b"x").unwrap();
+        let open = || File::open(root.path()).unwrap();
+        assert_eq!(interruptions_under(&open()).unwrap(), 0);
+        // Something that carries a study's name but is no directory is not passed over.
+        std::fs::write(root.path().join("fedcba9876543210"), b"x").unwrap();
+        assert!(interruptions_under(&open()).is_err());
     }
 }

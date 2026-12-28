@@ -53,7 +53,8 @@ pub fn aggregate_profile_rank(runs: &[TuneCandidateSummary]) -> impl Ord {
     let max_latencies: Vec<u64> = valid_runs.iter().map(|r| r.max_latency_ns).collect();
 
     (
-        invalid_run_count,
+        // A profile with no valid run has medians of zero that mean nothing: it ranks behind every profile with one.
+        (valid_runs.is_empty(), invalid_run_count),
         median_u64(score_totals.clone()),
         median_u64(over_5ms),
         median_u64(over_2ms),
@@ -346,5 +347,11 @@ mod frameless_tests {
         };
         let (framed, frameless) = ([run(20.0)], [run(0.0)]);
         assert!(aggregate_profile_rank(&framed) < aggregate_profile_rank(&frameless));
+        let invalid = || TuneCandidateSummary {
+            valid: false,
+            ..run(20.0)
+        };
+        let (never_valid, mostly_valid) = ([invalid()], [invalid(), invalid(), run(20.0)]);
+        assert!(aggregate_profile_rank(&mostly_valid) < aggregate_profile_rank(&never_valid));
     }
 }

@@ -3,6 +3,7 @@
 use std::os::unix::fs::MetadataExt;
 
 use super::{
+    accept::accept_with_retry,
     exchange::{CommitExchange, commit_timeout},
     worker_lifecycle::{
         prepare_privileged_worker_socket_path, remove_owned_socket, socket_identity,
@@ -118,27 +119,6 @@ pub(super) fn run_worker(
         )
     });
     result.and(cleanup_result)
-}
-
-fn accept_with_retry(
-    mut accept: impl FnMut() -> std::io::Result<UnixStream>,
-) -> std::io::Result<UnixStream> {
-    loop {
-        match accept() {
-            Ok(stream) => return Ok(stream),
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::Interrupted
-                        | std::io::ErrorKind::ConnectionAborted
-                        | std::io::ErrorKind::WouldBlock
-                ) =>
-            {
-                continue;
-            }
-            Err(error) => return Err(error),
-        }
-    }
 }
 
 pub(super) fn handle_privileged_worker_connection(
@@ -554,23 +534,6 @@ mod accept_tests {
         assert!(text.contains("request=settle_issued_tokens"), "{text}");
         assert!(text.contains("verdict=allow"), "{text}");
         let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn a_transient_accept_error_does_not_stop_the_worker() {
-        let (_peer, accepted) = UnixStream::pair().unwrap();
-        let mut calls = 0;
-        let stream = accept_with_retry(|| {
-            calls += 1;
-            if calls == 1 {
-                Err(std::io::Error::from(std::io::ErrorKind::Interrupted))
-            } else {
-                Ok(accepted.try_clone().unwrap())
-            }
-        })
-        .unwrap();
-        assert_eq!(calls, 2);
-        drop(stream);
     }
 }
 
