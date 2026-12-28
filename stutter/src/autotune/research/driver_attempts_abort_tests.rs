@@ -75,6 +75,36 @@ fn a_study_cut_short_by_a_health_halt_keeps_that_failure_class() {
     assert!(outcome.health_halt);
 }
 
+/// A monitor that never comes back holds the next launch, but not a schedule with nothing left to launch (DX-03).
+#[test]
+fn a_finished_schedule_does_not_wait_for_a_monitor_that_stays_stopped() {
+    use crate::autotune::research::monitor_switch::SharedMonitorSwitch;
+
+    let sealed = |root: &std::path::Path, study: &str| {
+        std::fs::read_dir(root.join("studies").join(study).join("journal")).map_or(0, |entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().extension().is_some_and(|e| e == "json"))
+                .count()
+        })
+    };
+    // How many attempts the schedule seals, from a run with no monitor.
+    let (root, mut runner, study, _) = attempts(Host::finishing());
+    while runner.poll(&study, 100).unwrap().is_none() {}
+    let scheduled = sealed(root.path(), &study.study_sha256[..16]);
+    assert!(scheduled > 0);
+
+    let switch: SharedMonitorSwitch = Default::default();
+    let (root, runner, study, _) = attempts(Host::finishing());
+    let mut runner = runner.with_monitor_switch(switch.clone(), Box::new(|| Some(0)));
+    while sealed(root.path(), &study.study_sha256[..16]) < scheduled {
+        assert_eq!(runner.poll(&study, 100).unwrap(), None);
+    }
+    switch.lock().unwrap().stopped();
+    let ended = (0..5).any(|_| runner.poll(&study, 100).unwrap().is_some());
+    assert!(ended, "the finished study waited for the monitor");
+}
+
 #[test]
 fn an_ambiguous_sent_launch_cannot_be_released_by_a_successful_noop_host_abort() {
     let mut host = Host::finishing();
