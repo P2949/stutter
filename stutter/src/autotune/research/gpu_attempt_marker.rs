@@ -3,7 +3,7 @@
 //! settlement. A controller death, host lockup, boot change or crash between write and settlement
 //! leaves the record behind, and an unsealed record withholds every later launch until the owner
 //! reviews it (the same content-bound acknowledgement mechanism as an incident). A clean boot alone
-//! never clears it; only a *proven* cancellation before dispatch (same boot, phase never advanced)
+//! never clears it; in the same boot review also needs a settlement proof (`settlement`); only a *proven* cancellation before dispatch (same boot, phase never advanced)
 //! is released without review.
 
 use std::{
@@ -22,6 +22,10 @@ const TMP_FILE: &str = ".gpu-attempt-active.tmp";
 const SEALED_PREFIX: &str = "gpu-attempt-sealed-";
 const CANCELLED_PREFIX: &str = "gpu-attempt-cancelled-";
 const REVIEWED_PREFIX: &str = "gpu-attempt-reviewed-";
+#[path = "gpu_marker_settlement.rs"]
+mod settlement;
+pub use settlement::{is_settled, record_settled};
+
 const MAX_BYTES: u64 = 8 * 1024;
 const SCHEMA: u32 = 1;
 
@@ -44,6 +48,10 @@ pub struct Marker {
     pub coverage_from_unix: u64,
     pub config_fingerprint: Option<String>,
     pub phase: Phase,
+    /// The transient unit that was to start this attempt, so its settlement can be proven (A45-07). Absent in
+    /// older markers, which are released only by a later boot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_unit: Option<String>,
 }
 
 impl Marker {
@@ -61,6 +69,7 @@ impl Marker {
             coverage_from_unix: started_unix.saturating_sub(2),
             config_fingerprint,
             phase: Phase::PreDispatch,
+            launch_unit: None,
         }
     }
 }

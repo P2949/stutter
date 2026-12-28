@@ -91,6 +91,8 @@ pub struct GpuGuard {
     pub(super) probe: Box<dyn GpuResetProbe>,
     /// The private directory holding the incident records and the human acknowledgements.
     pub(super) state_dir: PathBuf,
+    /// The unit the next attempt marker names.
+    launch_unit: Option<String>,
     pub(super) attempt_started_unix: Option<u64>,
     pub(super) last_poll: Option<Instant>,
     reset_seen: bool,
@@ -158,6 +160,7 @@ impl GpuGuard {
             qualification: None,
             attempt_config: None,
             attempt_id: None,
+            launch_unit: None,
         }
     }
 
@@ -419,36 +422,19 @@ impl GpuGuard {
         let Some(attempt_id) = marker::new_attempt_id(now) else {
             return false;
         };
-        let record = marker::Marker::new(
+        let mut record = marker::Marker::new(
             attempt_id.clone(),
             boot_id,
             now,
             self.attempt_config.clone(),
         );
+        record.launch_unit = self.launch_unit.take();
         if let Err(error) = marker::publish(&self.state_dir, &record) {
             log::warn!("the GPU attempt marker could not be published: {error}");
             return false;
         }
         self.attempt_id = Some(attempt_id);
         true
-    }
-
-    /// Retire the reviewed interrupted attempt, if any. `false` when a marker remains that must block.
-    fn retire_reviewed_attempt(&self, running_boot: &str) -> bool {
-        let marker::State::Active { hash16, .. } = marker::read_state(&self.state_dir) else {
-            return matches!(marker::read_state(&self.state_dir), marker::State::Clear);
-        };
-        let reviewed = self
-            .acknowledgements()
-            .iter()
-            .any(|(id, hash)| id == marker::ACK_STEM && *hash == hash16);
-        if !reviewed {
-            return false;
-        }
-        matches!(
-            marker::retire_reviewed(&self.state_dir, &hash16, running_boot, false),
-            Ok(marker::Retirement::Retired)
-        )
     }
 
     /// The external launch is about to be requested: from here the outcome is unknown until sealed.
@@ -689,6 +675,9 @@ pub fn state_blocked(state_dir: &Path) -> bool {
     }
     GpuGuard::new(Box::new(NoProbe), state_dir.to_path_buf()).blocked()
 }
+
+#[path = "gpu_marker_guard.rs"]
+mod marker_guard;
 
 #[cfg(test)]
 #[path = "gpu_health_tests.rs"]

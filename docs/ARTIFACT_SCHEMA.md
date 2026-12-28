@@ -1132,7 +1132,12 @@ Beside the studies of a campaign, private to its owner; none is part of the reda
 
 - `context.json` and one-use tickets: what the Steam-invoked dispatcher may launch.
 - `launch-prepared-v1.json`, `launch-sent-v1.json`, `launch-outcome-v1.json`: whether a requested launch is settled.
-- `gpu-attempt-active.json`: written before a GPU-exposing launch and sealed after its health check.
+- `gpu-attempt-active.json`: written before a GPU-exposing launch and sealed after its health check. It names the
+  launch unit. An unsealed one blocks until the owner acknowledges it, and then only a later boot or the proof below
+  releases it.
+- `gpu-attempt-settled`: written when campaign retirement has re-proven every started launch (unit and invocation,
+  process tree, worker, settings) and the active marker names one of them. It holds the digest of that exact marker.
+  It is no acknowledgement and releases nothing without one.
 - `worker-transactions.json`, or `worker-transactions-unavailable.json` with the reason; `worker-export-start.json` and
   `worker-export-end.json` bound the copied part of the worker's export.
 - `outside-work.json`: the fixed-work compile measured beside an action study.

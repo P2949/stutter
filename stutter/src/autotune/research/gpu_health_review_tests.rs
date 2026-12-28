@@ -183,3 +183,51 @@ fn an_attempt_without_a_readable_configuration_identity_is_refused_not_run_unwat
     .unwrap();
     assert!(g.begin_attempt());
 }
+
+#[test]
+fn a_reviewed_attempt_of_this_boot_is_retired_only_with_proof_of_its_own_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let ans = answer(0);
+    let boot = marker::current_boot_id().unwrap();
+    let units = ["unit-a.service".to_owned()];
+    let mut first = guard(dir.path(), &ans);
+    first.name_launch(units[0].clone());
+    assert!(first.begin_attempt() && first.mark_dispatched());
+
+    // No proof for another launch, or for this launch in another boot.
+    let other = ["unit-b.service".to_owned()];
+    assert!(!marker::record_settled(dir.path(), &other, &boot).unwrap());
+    assert!(!marker::record_settled(dir.path(), &units, "another-boot").unwrap());
+    assert!(marker::record_settled(dir.path(), &units, &boot).unwrap());
+
+    // Proof without the owner's review releases nothing.
+    let mut next = guard(dir.path(), &ans);
+    assert!(next.blocked());
+    assert!(!next.begin_attempt());
+
+    marker_ack(dir.path());
+    let mut after = guard(dir.path(), &ans);
+    assert!(after.begin_attempt());
+}
+
+#[test]
+fn a_proof_is_bound_to_one_marker_and_a_marker_that_names_no_launch_gets_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let ans = answer(0);
+    let boot = marker::current_boot_id().unwrap();
+    let units = ["unit-a.service".to_owned()];
+    let mut unnamed = guard(dir.path(), &ans);
+    assert!(unnamed.begin_attempt());
+    assert!(!marker::record_settled(dir.path(), &units, &boot).unwrap());
+    unnamed.cancel_attempt();
+
+    let mut first = guard(dir.path(), &ans);
+    first.name_launch(units[0].clone());
+    assert!(first.begin_attempt());
+    assert!(marker::record_settled(dir.path(), &units, &boot).unwrap());
+    // The marker moves on after the proof was written: the proof no longer matches it.
+    assert!(first.mark_dispatched());
+    marker_ack(dir.path());
+    let mut next = guard(dir.path(), &ans);
+    assert!(!next.begin_attempt());
+}

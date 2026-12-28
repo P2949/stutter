@@ -78,6 +78,16 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
         let wanted = gpu_envelope(context);
         self.health_unresolved = false;
         if let Some(guard) = self.gpu.as_mut() {
+            // Named so a restart can prove this launch settled; an unnameable one keeps the boot rule.
+            if let Ok(unit) = context.intent.digest().and_then(|digest| {
+                crate::autotune::research::user_launcher::launch_unit_name(
+                    &digest,
+                    slot.index,
+                    slot.attempt,
+                )
+            }) {
+                guard.name_launch(unit);
+            }
             LaunchFailure::require(
                 guard.begin_attempt(),
                 Class::Health,

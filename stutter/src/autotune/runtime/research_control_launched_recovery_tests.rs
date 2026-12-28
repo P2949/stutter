@@ -408,6 +408,32 @@ mod funnel_campaign {
         );
         drop(result);
         drop(again);
+        // A45-07: retiring re-proves the launch, and only then may its interrupted GPU marker be released.
+        let mut marker = crate::autotune::research::gpu_attempt_marker::Marker::new(
+            "1-2-ab".into(),
+            intent.boot_id.clone(),
+            1,
+            None,
+        );
+        marker.launch_unit = Some(unit.clone());
+        crate::autotune::research::gpu_attempt_marker::publish(study.path(), &marker).unwrap();
+        let proof = study.path().join("gpu-attempt-settled");
+        let mut retiring = restart(witnesses(false));
+        if let Some(result) = retiring.prepare_recovery(104).map(|job| job.run()) {
+            retiring.finish_recovery(result);
+        }
+        retiring.set_retire_token_witness(Some(Box::new(|| Ok(0))));
+        send(&mut retiring, ResearchRequest::Retire {}, 104);
+        assert!(!proof.exists(), "an unsettled launch is not proven");
+        drop(retiring);
+        let mut retiring = restart(witnesses(true));
+        if let Some(result) = retiring.prepare_recovery(104).map(|job| job.run()) {
+            retiring.finish_recovery(result);
+        }
+        retiring.set_retire_token_witness(Some(Box::new(|| Ok(0))));
+        let answer = send(&mut retiring, ResearchRequest::Retire {}, 104);
+        assert!(proof.exists(), "{answer}");
+        drop(retiring);
         std::fs::write(studies[0].join("report.json"), b"{}").unwrap();
         let mut corrupted = restart(witnesses(true));
         assert!(corrupted.prepare_recovery(105).unwrap().run().is_err());

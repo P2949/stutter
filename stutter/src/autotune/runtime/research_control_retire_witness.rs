@@ -156,6 +156,7 @@ impl ResearchCoordinator {
         let factory = self.recovery_factory.as_ref().ok_or_else(|| {
             anyhow::anyhow!("no witnesses are configured to settle a launched campaign")
         })?;
+        let mut proven = Vec::new();
         for StartedTry {
             dir: attempt,
             context,
@@ -165,6 +166,11 @@ impl ResearchCoordinator {
             super::super::research_recovery::slots::prove_try_settled(
                 &attempt, &context, uid, factory,
             )?;
+            proven.push(crate::autotune::research::user_launcher::launch_unit_name(
+                &context.intent.digest()?,
+                context.slot.index,
+                context.slot.attempt,
+            )?);
             if let Some(study) = self.study_dir.as_deref() {
                 for tool in &context.intent.tools {
                     anyhow::ensure!(
@@ -179,6 +185,14 @@ impl ResearchCoordinator {
                     );
                 }
             }
+        }
+        // Every launch is settled: an interrupted GPU marker of one of them may be retired once acknowledged.
+        if let Some(study) = self.study_dir.as_deref() {
+            crate::autotune::research::gpu_attempt_marker::record_settled(
+                study,
+                &proven,
+                &crate::telemetry::identity::read_boot_id()?,
+            )?;
         }
         Ok(())
     }
