@@ -31,6 +31,9 @@ pub struct LiveExperimentManager {
     pub(crate) failed_apply_context: Option<LiveExperimentHistoryContext>,
     /// The comparison that decided the last keep-point, consumed by the revert it triggers.
     pub(crate) pending_objective_evidence: Option<ObjectiveEvidence>,
+    /// Set while a rollback is for an outside cause (focus change, suspend, health stop, shutdown): whatever the
+    /// last observation shows, such an abort says nothing about the candidate.
+    pub(crate) external_abort: bool,
     /// Separate observation records, never read by the mutation/keep state machine.
     pub(super) observation_study: Option<super::observation_study::ObservationStudy>,
     #[cfg(test)]

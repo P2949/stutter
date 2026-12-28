@@ -190,6 +190,7 @@ mod frame_attestation;
 
 mod emission;
 
+mod external_abort;
 mod lifecycle;
 
 mod mode_matrix;

@@ -206,7 +206,8 @@ impl LiveExperimentManager {
 
         // Only a trial the session could actually measure says anything about the candidate: a focus change, suspend,
         // health stop or shutdown is no mark against it.
-        let measured = observation.target_present
+        let measured = !self.external_abort
+            && observation.target_present
             && observation.system_health.ok_for_apply
             && !matches!(observation.data_quality, OnlineDataQuality::Low { .. });
         let cooldown = if measured {

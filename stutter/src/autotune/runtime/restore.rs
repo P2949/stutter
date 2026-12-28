@@ -342,7 +342,10 @@ impl AutotuneRuntime {
             experiment_id,
             reason: reason.to_owned(),
         };
-        self.apply_decision_side_effects(&observation, &decision, reason)
+        self.live_experiments.external_abort = true;
+        let result = self.apply_decision_side_effects(&observation, &decision, reason);
+        self.live_experiments.external_abort = false;
+        result
     }
 }
 
