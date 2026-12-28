@@ -11,6 +11,7 @@ use crate::{
 pub(crate) fn read_and_stream_non_live_events(
     config: &MonitorConfig,
     recorder: &mut recorder::LiveRecorder,
+    rows_lost: &std::sync::atomic::AtomicU64,
 ) -> Vec<recorder::FrameEvent> {
     let Some(path) = config.mangohud.log.as_ref() else {
         return Vec::new();
@@ -27,14 +28,20 @@ pub(crate) fn read_and_stream_non_live_events(
     let mangohud_ignore_offset = run.mangohud_start_offset.unwrap_or(0);
     let recorder_start_monotonic_ns = run.monotonic_start_ns;
 
-    let frame_events = match mangohud::read_frame_events(
+    let frame_events = match mangohud::read_frame_events_counted(
         path,
         mangohud_ignore_offset,
         alignment_monotonic_ns,
         alignment_raw_elapsed_ms,
         recorder_start_monotonic_ns,
     ) {
-        Ok(events) => events,
+        Ok((events, lost)) => {
+            if lost > 0 {
+                warn!("mangohud_rows_rejected path={} rows={lost}", path.display());
+                rows_lost.fetch_add(lost, std::sync::atomic::Ordering::Relaxed);
+            }
+            events
+        }
         Err(err) => {
             warn!(
                 "mangohud_log_read_failed path={} err={err:#}",

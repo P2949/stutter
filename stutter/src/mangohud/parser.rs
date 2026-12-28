@@ -14,6 +14,24 @@ pub fn read_frame_events(
     alignment_raw_elapsed_ms: Option<u64>,
     recorder_start_monotonic_ns: Option<u64>,
 ) -> anyhow::Result<Vec<FrameEvent>> {
+    read_frame_events_counted(
+        path,
+        ignore_offset,
+        alignment_monotonic_ns,
+        alignment_raw_elapsed_ms,
+        recorder_start_monotonic_ns,
+    )
+    .map(|(events, _)| events)
+}
+
+/// The frames of a log, and how many of its rows could not be read as one.
+pub(crate) fn read_frame_events_counted(
+    path: &Path,
+    ignore_offset: u64,
+    alignment_monotonic_ns: Option<u64>,
+    alignment_raw_elapsed_ms: Option<u64>,
+    recorder_start_monotonic_ns: Option<u64>,
+) -> anyhow::Result<(Vec<FrameEvent>, u64)> {
     let layout = detect_layout(path)?;
     let mut file = super::guarded::open_log(path)
         .with_context(|| format!("failed to read MangoHud log {}", path.display()))?;
@@ -89,6 +107,7 @@ where
         alignment_raw_elapsed_ms,
         recorder_start_monotonic_ns,
     )
+    .map(|(events, _)| events)
 }
 
 fn parse_frame_events_with_schema<I>(
@@ -97,11 +116,12 @@ fn parse_frame_events_with_schema<I>(
     alignment_monotonic_ns: Option<u64>,
     alignment_raw_elapsed_ms: Option<u64>,
     recorder_start_monotonic_ns: Option<u64>,
-) -> anyhow::Result<Vec<FrameEvent>>
+) -> anyhow::Result<(Vec<FrameEvent>, u64)>
 where
     I: Iterator<Item = std::io::Result<String>>,
 {
     let mut events = Vec::new();
+    let mut rejected = 0_u64;
     let mut first_elapsed_ms: Option<u64> = None;
     let mut accumulated_ms = 0.0;
     let mut plausibility_filter = MangoHudFramePlausibilityFilter::default();
@@ -117,6 +137,7 @@ where
         }
         if let Some((raw_val, frametime_ms)) = parse_frame_line(schema, &line) {
             if !plausibility_filter.accept(raw_val, frametime_ms) {
+                rejected += 1;
                 continue;
             }
 
@@ -137,10 +158,12 @@ where
                 elapsed_ms,
                 frametime_ms,
             });
+        } else {
+            rejected += 1;
         }
     }
 
-    Ok(events)
+    Ok((events, rejected))
 }
 
 pub struct MangoHudLiveParser {

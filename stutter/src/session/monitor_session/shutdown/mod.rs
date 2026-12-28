@@ -95,7 +95,10 @@ impl MonitorSession {
             let frame_events = crate::session::mangohud_frames::read_and_stream_non_live_events(
                 self.config.as_ref(),
                 &mut crate::recorder_mut!(self.handles),
+                &self.runtime.frame_rows_lost,
             );
+            // Taken again so the rows the log read just rejected are in the run's record.
+            let drop_counters = self.drop_counters();
 
             let probe_activation_warnings = self.handles.ebpf.recorded_activation_warnings();
 

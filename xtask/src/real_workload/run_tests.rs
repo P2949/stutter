@@ -339,6 +339,7 @@ fn a_crashed_or_killed_run_with_frames_is_damaged_not_a_measurement() {
         gpu_faults: Vec::new(),
         gpu_health_observed: true,
         allowed_cpus: None,
+        gamemode_active: Some(arm == "treatment"),
     };
     let clean = |pair: u32| {
         [
@@ -355,6 +356,15 @@ fn a_crashed_or_killed_run_with_frames_is_damaged_not_a_measurement() {
     }
     let runs: Vec<Execution> = (0..4).flat_map(clean).collect();
     assert!(assemble(&manifest, &runs, true).engineering_pass);
+    // GameMode not read as active under the treatment, or active under the baseline too, is no comparison.
+    for (slot, arm_active) in [(1, None), (1, Some(false)), (0, Some(true))] {
+        let mut runs: Vec<Execution> = (0..4).flat_map(clean).collect();
+        runs[slot].gamemode_active = arm_active;
+        assert!(
+            !assemble(&manifest, &runs, true).engineering_pass,
+            "{slot} {arm_active:?}"
+        );
+    }
     // A deadline end is a declared censoring, not a failure.
     let mut runs: Vec<Execution> = (0..4).flat_map(clean).collect();
     runs[1] = execution(0, "treatment", "ended_by_deadline", 8.0);

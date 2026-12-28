@@ -60,6 +60,9 @@ pub struct Execution {
     /// a measurement of that treatment.
     #[serde(default)]
     pub allowed_cpus: Option<String>,
+    /// What `gamemoded -s` said from inside the workload; `None` when it said neither.
+    #[serde(default)]
+    pub gamemode_active: Option<bool>,
 }
 
 fn arm_name(arm: Arm) -> &'static str {
@@ -82,15 +85,22 @@ fn cpu_set(list: &str) -> Option<std::collections::BTreeSet<u32>> {
     Some(cpus)
 }
 
-/// Whether a treatment execution shows the treatment it claims. GameMode leaves no mask to read back.
-fn treatment_applied(candidate: Option<&Candidate>, treatment: &Execution) -> bool {
+/// Whether a pair shows the treatment it claims. GameMode must be read as active under the treatment and not under
+/// the baseline: without that, two identical arms would pass for a comparison.
+fn treatment_applied(
+    candidate: Option<&Candidate>,
+    baseline: &Execution,
+    treatment: &Execution,
+) -> bool {
     match candidate {
         Some(Candidate::Taskset(list)) => treatment
             .allowed_cpus
             .as_deref()
             .and_then(cpu_set)
             .is_some_and(|got| cpu_set(list) == Some(got)),
-        Some(Candidate::GameMode) => true,
+        Some(Candidate::GameMode) => {
+            treatment.gamemode_active == Some(true) && baseline.gamemode_active != Some(true)
+        }
         None => false,
     }
 }
@@ -102,7 +112,7 @@ fn now_unix() -> u64 {
 }
 
 /// Run in front of the workload, in both arms: records the CPUs the kernel actually allows the process it becomes.
-const AFFINITY_WITNESS: &str = r#"grep ^Cpus_allowed_list: /proc/$$/status > "$0"; exec "$@""#;
+const AFFINITY_WITNESS: &str = r#"grep ^Cpus_allowed_list: /proc/$$/status > "$0"; gamemoded -s >> "$0" 2>/dev/null; exec "$@""#;
 
 /// The argv of one execution: the wrapper, then the optional treatment prefix, then the workload.
 pub fn execution_argv(
@@ -221,6 +231,7 @@ fn execute_one(
             }
         }
     }
+    let witnessed = fs::read_to_string(&witness).unwrap_or_default();
     Ok((
         Execution {
             slot,
@@ -231,9 +242,15 @@ fn execute_one(
             metrics: values,
             gpu_health_observed: faults.is_some(),
             gpu_faults: faults.unwrap_or_default(),
-            allowed_cpus: fs::read_to_string(&witness)
-                .ok()
-                .and_then(|text| text.split_whitespace().nth(1).map(str::to_owned)),
+            allowed_cpus: witnessed
+                .lines()
+                .find(|line| line.starts_with("Cpus_allowed_list:"))
+                .and_then(|line| line.split_whitespace().nth(1).map(str::to_owned)),
+            gamemode_active: if witnessed.contains("gamemode is inactive") {
+                Some(false)
+            } else {
+                witnessed.contains("gamemode is active").then_some(true)
+            },
         },
         parsed,
     ))
@@ -470,7 +487,7 @@ pub fn assemble(
                     && completed(treat)
                     && base.frames > 0
                     && treat.frames > 0
-                    && treatment_applied(candidate.as_ref(), treat) =>
+                    && treatment_applied(candidate.as_ref(), base, treat) =>
             {
                 pairs.push(row);
             }

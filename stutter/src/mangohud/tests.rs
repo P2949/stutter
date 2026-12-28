@@ -500,3 +500,13 @@ fn the_whole_file_route_refuses_a_symlink_and_skips_an_oversize_line_without_los
         "a symlinked log is not read"
     );
 }
+
+#[test]
+fn rows_that_cannot_be_read_as_frames_are_counted() {
+    let dir = crate::test_support::TestRoot::new("mangohud-rejected");
+    let log = dir.join("frames.csv");
+    std::fs::write(&log, "elapsed,frametime\n0,16.0\nbroken\n32,nan\n48,16.0\n").unwrap();
+    let (events, rejected) =
+        super::parser::read_frame_events_counted(&log, 0, None, None, None).unwrap();
+    assert_eq!((events.len(), rejected), (2, 2), "{events:?}");
+}

@@ -332,8 +332,15 @@ impl AutotuneRuntime {
         );
         self.sensor_hub
             .set_pmu_targets(&self.target_state.active_tasks);
-        self.sensor_hub
-            .note_topology(observation.topology_signature.as_deref());
+        // The inventory hash counts offline CPUs too, so the online set is named beside it: a CPU coming back would
+        // otherwise report its whole residency history as one interval's.
+        let topology = observation.topology_signature.as_deref().map(|signature| {
+            let online = crate::affinity::CpuMask::online_cpus()
+                .map(|mask| mask.to_range_string())
+                .unwrap_or_default();
+            format!("{signature} online={online}")
+        });
+        self.sensor_hub.note_topology(topology.as_deref());
         observation.sensor_readings = self.sensor_hub.sample();
         // A memory guard firing in the user's session makes a running experiment untrustworthy:
         // restore and invalidate it. This is a safety stop, never an input to planning.

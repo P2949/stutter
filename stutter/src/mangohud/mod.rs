@@ -14,6 +14,7 @@ mod tail_session;
 pub use alignment::poll_alignment;
 pub(crate) use guarded::open_regular;
 pub use parser::read_frame_events;
+pub(crate) use parser::read_frame_events_counted;
 #[cfg(test)]
 use parser::{MangoHudLiveParser, parse_frame_events};
 pub use population::{frame_population, frame_times};
