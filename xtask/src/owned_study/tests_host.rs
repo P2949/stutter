@@ -249,6 +249,11 @@ fn every_live_entry_point_asks_for_an_idle_host_before_it_starts() {
     let entries = [
         ("local_ci.rs", "pub fn ci_live(", "require_idle_host"),
         (
+            "validation_campaign/system_host.rs",
+            "fn preflight(&mut self, spec",
+            "require_idle_host",
+        ),
+        (
             "live_acceptance/mod.rs",
             "pub fn run(root: &Path, suite: Suite)",
             "require_idle_host",

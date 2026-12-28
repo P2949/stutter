@@ -171,10 +171,21 @@ impl TaskRunner for ReleaseVerifyRunner {
                 ),
             );
         }
+        let Ok(sums) =
+            crate::validation_campaign::repository::file_sha256(&package.join("SHA256SUMS"))
+        else {
+            return failed(
+                FailureClass::SoftwareDefect,
+                "verify",
+                "the package has no readable SHA256SUMS",
+            );
+        };
         let mut args = vec![
             "release-verify".to_owned(),
             package.to_string_lossy().into_owned(),
             "--require-acceptance".to_owned(),
+            "--expect-sums-sha256".to_owned(),
+            sums,
         ];
         for bundle in &bundles {
             args.push("--acceptance-bundle".to_owned());

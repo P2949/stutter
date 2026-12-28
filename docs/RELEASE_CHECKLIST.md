@@ -54,7 +54,7 @@ These flags should only be passed when the packaging evidence exists.
 ## Release contract (v0.1.0 and later)
 
 `cargo run -p xtask -- release-package --binary BIN --bpf-object OBJ --out DIR` builds,
-from a clean committed tree, the artifacts named below; `release-verify DIR [--expect-commit SHA] [--expect-sums-sha256 HEX]`
+from a clean committed tree, the artifacts named below; `release-verify DIR --expect-sums-sha256 HEX [--expect-commit SHA]`
 recomputes and checks them independently. `cargo run -p xtask -- release-check [--out DIR]
 [--expected-tag vX.Y.Z]` is the local release gate: it builds `stutter --release`, locates the
 required eBPF object, runs both commands and checks the tag against the crate version. It runs

@@ -178,10 +178,13 @@ pub(crate) fn run_suspend_resume(
         if let Some(event) = runtime.poll_lifecycle_clock()? {
             break event;
         }
-        ensure!(
-            std::time::Instant::now() < deadline,
-            "no suspend/resume discontinuity observed"
-        );
+        if std::time::Instant::now() >= deadline {
+            // Nothing suspended, so no resume will restore the candidate: it is rolled back here.
+            runtime.rollback_on_stop("no suspend/resume discontinuity observed")?;
+            anyhow::bail!(
+                "no suspend/resume discontinuity observed; the candidate was rolled back"
+            );
+        }
         std::thread::sleep(std::time::Duration::from_millis(200));
     };
     let journal = read_controller_journal(&journal_path)?;

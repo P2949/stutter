@@ -35,8 +35,8 @@ pub(crate) mod target_state;
 mod tick;
 pub(crate) mod worker;
 
-pub(crate) use config::validate_runtime_config;
 pub use config::{AutotuneRuntimeConfig, daemon_config_for_runtime_mode};
+pub(crate) use config::{RESEARCH_PATHS_RULE, research_paths_valid, validate_runtime_config};
 pub(crate) use context_signature::UNKNOWN_TOPOLOGY;
 pub use daemon_state::daemon_phase_from_controller_phase;
 pub(crate) use decision_view::data_quality_label;

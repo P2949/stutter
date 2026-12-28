@@ -591,3 +591,35 @@ fn a_declared_abort_rule_is_one_the_engine_enforces() {
     assert!(!out.join("slot-000.json").exists());
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// The abort rule outlives the process: a rerun after a recorded GPU fault starts no further slot.
+#[test]
+fn a_rerun_after_a_recorded_gpu_fault_starts_nothing() {
+    use super::run::run_with_gpu_log;
+    let dir = scratch("fault-rerun");
+    let stutter = fake_stutter(&dir);
+    let manifest = tiny_manifest(
+        sha256_hex(&fs::read(&stutter).unwrap()),
+        "taskset:0",
+        vec!["sh".into(), "-c".into(), WORKLOAD.into()],
+    );
+    let manifest_path = manifest_file(&dir, &manifest);
+    let out = dir.join("out");
+    let reset = |_| Some(vec!["amdgpu: GPU reset".to_owned()]);
+    let clean = |_| Some(Vec::new());
+    for log in [&reset as &dyn Fn(u64) -> Option<Vec<String>>, &clean] {
+        run_with_gpu_log(
+            &manifest_path,
+            &out,
+            &stutter,
+            false,
+            &|| Ok(()),
+            log,
+            &|_| {},
+        )
+        .unwrap();
+        assert!(out.join("slot-000.json").is_file());
+        assert!(!out.join("slot-001.json").exists());
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}

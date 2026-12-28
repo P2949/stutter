@@ -57,10 +57,17 @@ pub(crate) fn capture(
     source: Source<'_>,
 ) -> anyhow::Result<Value> {
     let run = |program: &str, argv: &[&str]| -> anyhow::Result<String> {
-        let output = Command::new(program)
-            .args(argv)
-            .current_dir(root)
-            .output()?;
+        let mut command = Command::new(program);
+        // The repository's own configuration must not name a program for this process to run.
+        if program == "git" {
+            command.args([
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ]);
+        }
+        let output = command.args(argv).current_dir(root).output()?;
         ensure!(output.status.success(), "metadata command {program} failed");
         Ok(String::from_utf8(output.stdout)?.trim().to_owned())
     };

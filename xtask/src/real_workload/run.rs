@@ -354,7 +354,13 @@ pub fn run_with_gpu_log(
         let result_path = out.join(format!("slot-{slot:03}.json"));
         match fs::read_to_string(&result_path) {
             Ok(text) => {
-                executions.push(serde_json::from_str::<Execution>(&text)?);
+                let recorded = serde_json::from_str::<Execution>(&text)?;
+                // The abort rule outlives the process: a rerun does not continue past a recorded fault.
+                let fault = !recorded.gpu_faults.is_empty();
+                executions.push(recorded);
+                if fault {
+                    break;
+                }
                 continue;
             }
             // A slot that cannot be read may have run: it is not run again.

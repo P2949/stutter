@@ -209,6 +209,19 @@ pub fn smoke(
     if !recording.join("session.json").is_file() {
         return Err("no exact-RC observation recording to validate".to_owned());
     }
+    // The recording must say which build made it, and that build must be this release's.
+    let session: Value = fs::read(recording.join("session.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .ok_or("the observation recording's session.json cannot be read")?;
+    let recorded = session["metadata"]["stutter_git_rev"]
+        .as_str()
+        .unwrap_or("");
+    if recorded.len() < 7 || !revision.starts_with(recorded) {
+        return Err(format!(
+            "the observation recording was made by build {recorded:?}, not by {revision}"
+        ));
+    }
     let recording = recording.to_string_lossy().into_owned();
     step(
         shell,
@@ -328,6 +341,7 @@ mod tests {
         bpf: &'static [u8],
         manifest_digest: Option<String>,
         recording: bool,
+        recorded_revision: String,
         manifest_fault: Option<Fault>,
     }
 
@@ -345,6 +359,7 @@ mod tests {
             bpf: ELF,
             manifest_digest: None,
             recording: true,
+            recorded_revision: REVISION[..7].to_owned(),
             manifest_fault: None,
         }
     }
@@ -415,7 +430,12 @@ mod tests {
         .unwrap();
         let recording = Dir::new("install-recording");
         if spec.recording {
-            fs::write(recording.join("session.json"), "{}").unwrap();
+            fs::write(
+                recording.join("session.json"),
+                serde_json::json!({"metadata": {"stutter_git_rev": spec.recorded_revision}})
+                    .to_string(),
+            )
+            .unwrap();
         }
         Package { dir, recording }
     }
@@ -430,6 +450,18 @@ mod tests {
             &install.join("x"),
             None,
         )
+    }
+
+    #[test]
+    fn a_recording_made_by_another_build_does_not_certify_this_release() {
+        for recorded_revision in ["fedcba9", "", "0123"] {
+            let error = smoke_of(&Spec {
+                recorded_revision: recorded_revision.to_owned(),
+                ..spec()
+            })
+            .unwrap_err();
+            assert!(error.contains("was made by build"), "{error}");
+        }
     }
 
     #[test]

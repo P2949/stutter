@@ -330,7 +330,14 @@ impl TaskRunner for Publisher {
                 .attempt_dir(spec.id, attempt)
                 .join("raw/recording");
             fs::create_dir_all(&recording).unwrap();
-            fs::write(recording.join("session.json"), "{}").unwrap();
+            // Recorded by the build of this candidate, as the install smoke requires.
+            let candidate = context.state.release_candidate.clone().unwrap_or_default();
+            let build: String = candidate.chars().take(7).collect();
+            fs::write(
+                recording.join("session.json"),
+                json!({"metadata": {"stutter_git_rev": build}}).to_string(),
+            )
+            .unwrap();
         }
         RunnerOutcome::passed()
     }

@@ -99,6 +99,18 @@ pub(super) fn workload_policy_config_diagnostics(config: &UserConfigFile) -> Vec
 }
 
 pub fn validate_daemon_user_config(config: &UserConfigFile) -> Result<()> {
+    if let Some(autotune) = config.autotune.as_ref()
+        && !crate::autotune::runtime::research_paths_valid([
+            autotune.research_socket_dir.as_deref(),
+            autotune.research_campaign_dir.as_deref(),
+            autotune.research_study_dir.as_deref(),
+            autotune.research_steamapps_dir.as_deref(),
+            autotune.research_proton_manifest.as_deref(),
+        ])
+    {
+        anyhow::bail!(crate::autotune::runtime::RESEARCH_PATHS_RULE);
+    }
+
     if let Some(preset) = config.daemon_preset.as_deref() {
         preset
             .parse::<crate::daemon::DaemonPreset>()

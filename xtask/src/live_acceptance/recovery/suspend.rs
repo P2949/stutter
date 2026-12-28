@@ -106,6 +106,27 @@ fn counted_after(before: u64, after: Option<u64>) -> anyhow::Result<u64> {
     Ok(after)
 }
 
+/// What a failed suspend request left behind: the controller is given `wait` to end, and the state is read back.
+fn after_failed_request(
+    controller: &mut OwnedChild,
+    wait: Duration,
+    restored: impl FnOnce() -> anyhow::Result<bool>,
+) -> String {
+    let deadline = Instant::now() + wait;
+    while matches!(controller.0.try_wait(), Ok(None)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    match restored() {
+        Ok(true) => "the suspend request failed; the original state was read back".to_owned(),
+        Ok(false) => {
+            "the suspend request failed and the original state was NOT restored".to_owned()
+        }
+        Err(error) => {
+            format!("the suspend request failed and the state could not be read back: {error:#}")
+        }
+    }
+}
+
 /// Cleans up whatever the case did, then reports the case. A case that passed but left an owned task running is not a
 /// pass.
 fn after_cleanup(
@@ -288,7 +309,7 @@ fn case(
         let program = words.next().context("empty suspend command")?;
         let words = words.map(str::to_owned).collect::<Vec<_>>();
         let timeout = Duration::from_secs(options.resume_timeout_seconds);
-        request_suspend(
+        let requested = request_suspend(
             program,
             &words,
             suspends_before,
@@ -297,7 +318,15 @@ fn case(
                 command(Path::new(program), words, out, label, timeout).map(|_| ())
             },
             &|| fs::read_to_string(out.join("suspend.stderr")).unwrap_or_default(),
-        )?;
+        );
+        if let Err(error) = requested {
+            // The controller rolls back when it sees no suspend: wait for it, then read the state back.
+            let wait = options.resume_timeout_seconds.saturating_add(30);
+            let state = after_failed_request(&mut controller, Duration::from_secs(wait), || {
+                Ok(procfs::snapshot(mutation, root, root_ticks)? == before)
+            });
+            return Err(error.context(state));
+        }
         let handled = wait_file(&out.join("resume-handled.json"), &mut controller, 120)?;
         let status = controller.0.wait()?;
         ensure!(status.success(), "controller exited with {status}");
@@ -378,6 +407,30 @@ mod tests {
         Acceptance, acceptance, after_cleanup, command_failure, counted_after,
         may_repeat_with_sudo, request_suspend,
     };
+
+    #[test]
+    fn a_failed_suspend_request_waits_for_the_controller_and_reports_what_it_read_back() {
+        for (restored, expected) in [
+            (Ok(true), "the original state was read back"),
+            (Ok(false), "NOT restored"),
+            (Err(anyhow::anyhow!("gone")), "could not be read back"),
+        ] {
+            let mut controller = super::super::super::OwnedChild(
+                std::process::Command::new("true").spawn().unwrap(),
+            );
+            let mut read = false;
+            let state = super::after_failed_request(
+                &mut controller,
+                std::time::Duration::from_secs(30),
+                || {
+                    read = true;
+                    restored
+                },
+            );
+            assert!(read && state.contains(expected), "{state}");
+            assert!(controller.0.try_wait().unwrap().is_some());
+        }
+    }
 
     #[test]
     fn a_resume_without_a_readable_higher_kernel_count_is_not_a_suspend() {

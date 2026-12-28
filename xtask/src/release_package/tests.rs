@@ -103,7 +103,10 @@ fn package(root: &Path, binary: &Path, object: &Path, out: &Path) -> anyhow::Res
 
 fn verify(dir: &Path, require_acceptance: bool) -> anyhow::Result<()> {
     verify_release(&VerifyArgs {
-        expect_sums_sha256: None,
+        // Pinned to the directory as it stands: these tests tamper with what verification itself must catch.
+        expect_sums_sha256: Some(crate::validation_campaign::repository::file_sha256(
+            &dir.join(SUMS_NAME),
+        )?),
         expect_commit: None,
         dir: dir.to_owned(),
         require_acceptance,
@@ -305,4 +308,22 @@ fn a_self_consistent_package_whose_binary_lacks_its_object_is_refused_by_verific
     let error = format!("{:#}", verify(&out, false).unwrap_err());
     assert!(error.contains("does not embed"), "{error}");
     let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn nothing_is_run_from_a_release_that_is_not_pinned_from_outside() {
+    let unpinned = verify_release(&VerifyArgs {
+        expect_sums_sha256: None,
+        expect_commit: None,
+        dir: std::env::temp_dir(),
+        require_acceptance: false,
+        acceptance_bundle: Vec::new(),
+    })
+    .unwrap_err();
+    assert!(
+        unpinned
+            .to_string()
+            .contains("--expect-sums-sha256 is required"),
+        "{unpinned:#}"
+    );
 }

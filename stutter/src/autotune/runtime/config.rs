@@ -84,26 +84,15 @@ fn rolling_window_for(candidate_window_seconds: u64) -> u64 {
     DEFAULT_RUNTIME_WINDOW_SECONDS.min(candidate_window_seconds)
 }
 
-pub(crate) fn validate_runtime_config(
-    config: &AutotuneRuntimeConfig,
-) -> Result<(), AutotuneRuntimeError> {
-    let research = &config.daemon_config.autotune;
-    let research_paths = [
-        research.research_socket_dir.as_ref(),
-        research.research_campaign_dir.as_ref(),
-        research.research_study_dir.as_ref(),
-        research.research_steamapps_dir.as_ref(),
-        research.research_proton_manifest.as_ref(),
-    ];
-    let configured = research_paths.iter().filter(|path| path.is_some()).count();
-    let private_dirs = [
-        research.research_socket_dir.as_deref(),
-        research.research_campaign_dir.as_deref(),
-        research.research_study_dir.as_deref(),
-        research.research_steamapps_dir.as_deref(),
-    ];
-    let overlapping_storage = private_dirs.iter().enumerate().any(|(index, left)| {
-        private_dirs
+pub(crate) const RESEARCH_PATHS_RULE: &str = "research socket, campaign, study, SteamApps and Proton manifest paths must all be absolute and configured together; directories must not overlap";
+
+/// Whether the research paths (socket, campaign, study, SteamApps, Proton manifest) are all unset, or all set,
+/// absolute, free of `..` and in directories that do not contain one another.
+pub(crate) fn research_paths_valid(paths: [Option<&std::path::Path>; 5]) -> bool {
+    let configured = paths.iter().filter(|path| path.is_some()).count();
+    let directories = &paths[..4];
+    let overlapping = directories.iter().enumerate().any(|(index, left)| {
+        directories
             .iter()
             .skip(index + 1)
             .any(|right| match (left, right) {
@@ -111,17 +100,29 @@ pub(crate) fn validate_runtime_config(
                 _ => false,
             })
     });
-    if (configured != 0 && configured != research_paths.len())
-        || research_paths.into_iter().flatten().any(|path| {
-            !path.is_absolute()
-                || path
+    (configured == 0 || configured == paths.len())
+        && !overlapping
+        && paths.into_iter().flatten().all(|path| {
+            path.is_absolute()
+                && !path
                     .components()
                     .any(|part| matches!(part, std::path::Component::ParentDir))
         })
-        || overlapping_storage
-    {
+}
+
+pub(crate) fn validate_runtime_config(
+    config: &AutotuneRuntimeConfig,
+) -> Result<(), AutotuneRuntimeError> {
+    let research = &config.daemon_config.autotune;
+    if !research_paths_valid([
+        research.research_socket_dir.as_deref(),
+        research.research_campaign_dir.as_deref(),
+        research.research_study_dir.as_deref(),
+        research.research_steamapps_dir.as_deref(),
+        research.research_proton_manifest.as_deref(),
+    ]) {
         return Err(AutotuneRuntimeError::InvalidMode {
-            message: "research socket, campaign, study, SteamApps and Proton manifest paths must all be absolute and configured together; directories must not overlap".to_owned(),
+            message: RESEARCH_PATHS_RULE.to_owned(),
         });
     }
     if config.window_seconds == 0 {

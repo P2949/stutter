@@ -522,21 +522,7 @@ pub fn release_check(
             &staging_text,
         ],
     )?;
-    run_process(
-        root,
-        "cargo",
-        &[
-            "run",
-            "-q",
-            "-p",
-            "xtask",
-            "--",
-            "release-verify",
-            &staging_text,
-            "--expect-commit",
-            head.trim(),
-        ],
-    )?;
+    crate::release_package::verify_just_built(root, &staging_text, head.trim())?;
     staging.install(&destination)?;
     println!("release-check: PASS ({})", destination.path().display());
     Ok(())

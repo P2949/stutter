@@ -264,6 +264,11 @@ impl CaptureHost for SystemCaptureHost {
     }
 
     fn preflight(&mut self, spec: &ScenarioSpec) -> Result<(), String> {
+        // Every capture runs load or stressors, so none starts beside a game. Unit tests of the preflight run on
+        // whatever host runs them; the source gate in `owned_study` checks that this call is here.
+        if !cfg!(test) {
+            crate::owned_study::host::require_idle_host().map_err(|error| format!("{error:#}"))?;
+        }
         let tools = SystemTools;
         let mut wanted: Vec<&str> = Vec::new();
         let vkmark_target = matches!(

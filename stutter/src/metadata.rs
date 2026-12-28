@@ -16,6 +16,9 @@ pub struct SystemMetadata {
     pub scx_state: Option<String>,
     pub scx_ops: Option<String>,
     pub scx_enable_seq: Option<String>,
+    /// The revision of the build that recorded, so that a recording can be bound to a release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stutter_git_rev: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize, Default, Debug)]
@@ -52,6 +55,7 @@ pub fn build_feature_labels() -> Vec<&'static str> {
 
 pub fn collect_system_metadata() -> SystemMetadata {
     SystemMetadata {
+        stutter_git_rev: Some(build_git_rev().to_owned()),
         kernel_osrelease: read_trimmed("/proc/sys/kernel/osrelease"),
         kernel_version: read_trimmed("/proc/version"),
         cpu_online: read_trimmed("/sys/devices/system/cpu/online"),

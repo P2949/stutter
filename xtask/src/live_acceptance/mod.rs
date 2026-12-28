@@ -207,13 +207,8 @@ fn start_ticks(pid: u32) -> anyhow::Result<u64> {
         .context("process start-time identity unavailable")
 }
 fn allowed_cpu() -> anyhow::Result<u32> {
-    let status = fs::read_to_string("/proc/self/status")?;
-    status
-        .lines()
-        .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
-        .and_then(|value| value.trim().split([',', '-']).next())
-        .and_then(|value| value.parse().ok())
-        .context("no allowed CPU for disposable workload")
+    crate::diagnosis_study::facts::cpu_outside_housekeeping()
+        .map_err(|error| anyhow::anyhow!("BLOCKED: no CPU for a disposable workload: {error}"))
 }
 
 pub fn run(root: &Path, suite: Suite) -> anyhow::Result<()> {

@@ -101,6 +101,11 @@ fn unpack(archive: &Path, into: &Path, prefix: &str) -> anyhow::Result<BTreeSet<
 }
 
 pub fn verify_release(args: &VerifyArgs) -> anyhow::Result<()> {
+    // Verification runs the packaged binary: nothing is run unless the caller pins the release from outside it.
+    ensure!(
+        args.expect_sums_sha256.is_some(),
+        "--expect-sums-sha256 is required: verification runs the packaged binary"
+    );
     let dir = fs::canonicalize(&args.dir)?;
     check_expected_sums(&dir, args.expect_sums_sha256.as_deref())?;
     let manifest: Value = serde_json::from_slice(&fs::read(dir.join(MANIFEST_NAME))?)?;

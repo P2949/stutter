@@ -2,7 +2,7 @@
 //! rewritten to the protected snapshot of the authorized binaries, so no launch site can execute the checkout.
 use std::{
     ops::Deref,
-    os::unix::process::CommandExt,
+    os::unix::{fs::MetadataExt, process::CommandExt},
     process::{Command, Stdio},
 };
 
@@ -32,7 +32,10 @@ impl LaunchPlan {
             return Ok(Self(plan.clone()));
         }
         crate::service::pin_authorized_binaries(auth)?;
-        rewrite_privileged_plan(auth, plan).map(Self)
+        let mut pinned = rewrite_privileged_plan(auth, plan)?;
+        // The capability-bearing process finds its tools by name: only directories the campaign user cannot write.
+        pinned.path_env = protected_path(&pinned.path_env, 0);
+        Ok(Self(pinned))
     }
 
     pub(super) fn command(&self) -> Command {
@@ -52,6 +55,21 @@ impl LaunchPlan {
         }
         command
     }
+}
+
+/// The entries of `path` that are absolute directories owned by `owner` and writable by nobody else, resolved.
+fn protected_path(path: &str, owner: u32) -> String {
+    std::env::split_paths(path)
+        .filter(|entry| entry.is_absolute())
+        .filter_map(|entry| std::fs::canonicalize(entry).ok())
+        .filter(|entry| {
+            std::fs::metadata(entry).is_ok_and(|metadata| {
+                metadata.is_dir() && metadata.uid() == owner && metadata.mode() & 0o022 == 0
+            })
+        })
+        .filter_map(|entry| entry.to_str().map(str::to_owned))
+        .collect::<Vec<_>>()
+        .join(":")
 }
 
 #[cfg(test)]
@@ -87,5 +105,30 @@ mod tests {
         let launch = LaunchPlan::snapshot(false, &auth, &plan).unwrap();
         assert_eq!(*launch, plan);
         assert_eq!(launch.command().get_program(), plan.program.as_os_str());
+    }
+
+    #[test]
+    fn a_privileged_path_keeps_only_directories_the_campaign_user_cannot_write() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let root = crate::tests::Scratch::new("protected-path");
+        let owned = root.path().join("owned");
+        let shared = root.path().join("shared");
+        for (dir, mode) in [(&owned, 0o755), (&shared, 0o777)] {
+            std::fs::create_dir(dir).unwrap();
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let owner = std::fs::metadata(&owned).unwrap().uid();
+        let path = format!(
+            "relative:{}:{}:{}/missing",
+            owned.display(),
+            shared.display(),
+            owned.display()
+        );
+        assert_eq!(
+            protected_path(&path, owner),
+            std::fs::canonicalize(&owned).unwrap().to_str().unwrap()
+        );
+        // Another owner's directories are not protected from them.
+        assert_eq!(protected_path(&path, owner.wrapping_add(1)), "");
     }
 }

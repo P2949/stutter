@@ -164,14 +164,17 @@ fn freeze_fixed_work(scratch: &Path) -> Result<u64, String> {
 /// The score matrix needs only a permitted CPU other than CPU 0 for its pinned target.
 pub fn freeze_study_cpu_only(frozen: &mut Frozen) -> Result<(), String> {
     if frozen.study_cpu.is_none() {
-        let allowed = allowed_cpus().ok_or("the permitted CPU list is unreadable")?;
-        let housekeeping = smt_siblings(0).map_err(|error| format!("{error:#}"))?;
-        frozen.study_cpu = Some(
-            choose_study_cpu(&allowed, &housekeeping)
-                .ok_or("no permitted CPU outside CPU 0's core")?,
-        );
+        frozen.study_cpu = Some(cpu_outside_housekeeping()?);
     }
     Ok(())
+}
+
+/// A permitted CPU outside CPU 0's core, where the desktop's housekeeping and interrupts tend to run.
+pub fn cpu_outside_housekeeping() -> Result<u32, String> {
+    let allowed = allowed_cpus().ok_or("the permitted CPU list is unreadable")?;
+    let housekeeping = smt_siblings(0).map_err(|error| format!("{error:#}"))?;
+    choose_study_cpu(&allowed, &housekeeping)
+        .ok_or_else(|| "no permitted CPU outside CPU 0's core".to_owned())
 }
 
 /// Freezes whatever is not frozen yet; `Err` is an honest resource block.

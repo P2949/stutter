@@ -83,6 +83,31 @@ fn check_expected_sums(dir: &Path, expected: Option<&str>) -> anyhow::Result<()>
     Ok(())
 }
 
+/// Verifies a release this run packaged a moment ago: its digest pins what is verified to what was just built.
+/// Through cargo, as the packaging was: an earlier stage may have rebuilt the running binary.
+pub(crate) fn verify_just_built(root: &Path, dir: &str, commit: &str) -> anyhow::Result<()> {
+    let sums = file_sha256(&Path::new(dir).join(SUMS_NAME))?;
+    let args = [
+        "run",
+        "-q",
+        "-p",
+        "xtask",
+        "--",
+        "release-verify",
+        dir,
+        "--expect-commit",
+        commit,
+        "--expect-sums-sha256",
+        &sums,
+    ];
+    let status = Command::new("cargo")
+        .args(args)
+        .current_dir(root)
+        .status()?;
+    ensure!(status.success(), "release-verify failed: {status}");
+    Ok(())
+}
+
 pub(crate) fn run(root: &Path, program: &str, args: &[&str]) -> anyhow::Result<String> {
     let output = Command::new(program)
         .args(args)

@@ -509,3 +509,26 @@ fn an_allowlist_entry_that_names_nothing_is_rejected_not_taken_as_a_restriction(
     }
     assert!(checked("gpu_cards = [\"card0\"]\nvm_knobs = [\"/proc/sys/vm/swappiness\"]").is_ok());
 }
+
+/// `config check` refuses what the daemon would refuse to start with (R2-10).
+#[test]
+fn research_paths_are_judged_by_configuration_validation() {
+    let check = |text: &str| {
+        let config: super::super::types::UserConfigFile = toml::from_str(text).unwrap();
+        super::super::validation::validate_daemon_user_config(&config)
+    };
+    let all = "[autotune]\nresearch_socket_dir = \"/r/socket\"\nresearch_campaign_dir = \"/r/campaign\"\n\
+               research_study_dir = \"/r/study\"\nresearch_steamapps_dir = \"/r/steamapps\"\n\
+               research_proton_manifest = \"/r/proton.json\"\n";
+    check(all).unwrap();
+    check("").unwrap();
+    for wrong in [
+        all.replace("\"/r/study\"", "\"study\""),
+        all.replace("\"/r/study\"", "\"/r/campaign/study\""),
+        all.replace("\"/r/study\"", "\"/r/../study\""),
+        "[autotune]\nresearch_study_dir = \"/r/study\"\n".to_owned(),
+    ] {
+        let error = check(&wrong).unwrap_err().to_string();
+        assert!(error.contains("must all be absolute"), "{wrong}: {error}");
+    }
+}
