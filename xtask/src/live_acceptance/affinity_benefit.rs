@@ -459,6 +459,12 @@ pub(super) fn run(root: &Path, out: &Path, binary: &Path, spec: &Spec) -> anyhow
         let guard_failures = evidence["decision"]["guard_failures"]
             .as_array()
             .map_or(0, Vec::len);
+        for contender in &mut contenders {
+            ensure!(
+                contender.0.try_wait()?.is_none(),
+                "a contention worker exited during the pair: the windows did not see the declared contention"
+            );
+        }
         drop(target);
         drop(contenders);
         Ok(json!({
