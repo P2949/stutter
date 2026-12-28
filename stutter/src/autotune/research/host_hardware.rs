@@ -184,7 +184,7 @@ fn gpus(sys: &Path, graphics: &Path) -> Result<Vec<Gpu>, &'static str> {
         cards.push((name, gpu));
     }
     // A PCI display controller the kernel exposes no DRM card for is a GPU the inventory would silently lack.
-    if cards.is_empty() && has_display_controller(sys) {
+    if has_display_controller_without_a_card(sys, &cards) {
         return Err("HostHardwareUnreadable");
     }
     cards.sort_by(|a, b| a.0.cmp(&b.0));
@@ -321,10 +321,25 @@ pub fn drift_since_end(
 pub(in crate::autotune::research) mod tests;
 
 /// Whether any PCI device of base class 0x03 (display controller) is present.
-fn has_display_controller(sys: &Path) -> bool {
-    std::fs::read_dir(sys.join("bus/pci/devices")).is_ok_and(|entries| {
-        entries.flatten().any(|entry| {
-            text(&entry.path().join("class")).is_some_and(|class| class.starts_with("0x03"))
-        })
+/// Whether some PCI display controller is not one of `cards`, counted by vendor and device id so that two alike
+/// need two cards.
+fn has_display_controller_without_a_card(sys: &Path, cards: &[(String, Gpu)]) -> bool {
+    let Ok(entries) = std::fs::read_dir(sys.join("bus/pci/devices")) else {
+        return false;
+    };
+    let mut unclaimed: Vec<(&str, &str)> = cards
+        .iter()
+        .map(|(_, gpu)| (gpu.vendor.as_str(), gpu.device.as_str()))
+        .collect();
+    entries.flatten().any(|entry| {
+        let path = entry.path();
+        if !text(&path.join("class")).is_some_and(|class| class.starts_with("0x03")) {
+            return false;
+        }
+        let identity = (text(&path.join("vendor")), text(&path.join("device")));
+        let claimed = unclaimed.iter().position(|(vendor, device)| {
+            identity.0.as_deref() == Some(*vendor) && identity.1.as_deref() == Some(*device)
+        });
+        claimed.map(|index| unclaimed.swap_remove(index)).is_none()
     })
 }

@@ -339,13 +339,19 @@ pub(crate) fn evaluate_proposal_static(
             Op::Uclamp => Some(Knob::Uclamp),
             _ => None,
         };
-        if let (Some(knob), SchedExt::Enabled { ops }) = (knob, &owners.sched_ext)
-            && !knob_is_honored(Some(ops.as_str()), knob)
-        {
+        let unverified = match (knob, &owners.sched_ext) {
+            (Some(knob), SchedExt::Enabled { ops }) => (!knob_is_honored(Some(ops.as_str()), knob))
+                .then(|| {
+                    format!("the sched_ext scheduler {ops} is not verified to honor {knob:?}")
+                }),
+            (Some(knob), SchedExt::Unknown) => Some(format!(
+                "the sched_ext state is unreadable, so {knob:?} is not verified to be honored"
+            )),
+            _ => None,
+        };
+        if let Some(message) = unverified {
             deny_reasons.push(CandidateDenyReason::SchedulerSemanticsUnverified);
-            deny_messages.push(format!(
-                "the sched_ext scheduler {ops} is not verified to honor {knob:?}"
-            ));
+            deny_messages.push(message);
         }
     }
 

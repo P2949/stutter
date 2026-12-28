@@ -304,9 +304,11 @@ pub fn worst_u64(values: Vec<u64>) -> u64 {
 }
 
 /// Frames over a threshold per million frames, so a profile that renders more frames in the same time is not ranked worse
-/// for it. A run that recorded no frame count keeps its raw count as the worst-case rate (one frame), never as zero.
+/// for it. A run that recorded no frames has shown nothing and ranks as the worst, never as free of slow frames.
 fn over_rate_ppm(over: u64, frames: usize) -> u64 {
-    over.saturating_mul(1_000_000) / frames.max(1) as u64
+    over.saturating_mul(1_000_000)
+        .checked_div(frames as u64)
+        .unwrap_or(u64::MAX)
 }
 
 #[cfg(test)]
@@ -317,8 +319,9 @@ mod rate_tests {
     fn ranking_compares_slow_frames_by_rate_not_by_how_many_frames_ran() {
         assert_eq!(over_rate_ppm(10, 1_000), over_rate_ppm(20, 2_000));
         assert!(over_rate_ppm(10, 2_000) < over_rate_ppm(10, 1_000));
-        assert_eq!(over_rate_ppm(0, 0), 0);
-        assert_eq!(over_rate_ppm(3, 0), 3_000_000);
+        assert_eq!(over_rate_ppm(0, 1_000), 0);
+        assert_eq!(over_rate_ppm(0, 0), u64::MAX);
+        assert_eq!(over_rate_ppm(3, 0), u64::MAX);
     }
 }
 

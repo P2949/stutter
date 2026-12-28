@@ -1071,11 +1071,23 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         const TASK_INTERRUPTIBLE = 1;
         const TASK_UNINTERRUPTIBLE = 2;
+        // As sched_state.rs decodes the tracepoint's reporting bits.
+        const TASK_IDLE = 0x80;
+        const TASK_REPORT_MAX = 0x100;
+        if (state < 0) {
+            return 'preempted_or_runnable';
+        }
         if ((state & TASK_INTERRUPTIBLE) !== 0) {
             return 'voluntary_sleep_interruptible';
         }
         if ((state & TASK_UNINTERRUPTIBLE) !== 0) {
             return 'voluntary_sleep_uninterruptible';
+        }
+        if ((state & TASK_IDLE) !== 0) {
+            return 'idle';
+        }
+        if ((state & TASK_REPORT_MAX) !== 0) {
+            return 'preempted_or_runnable';
         }
         return 'other_sleep';
     }

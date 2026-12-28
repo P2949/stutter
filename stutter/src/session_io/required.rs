@@ -36,7 +36,19 @@ impl<'a> ArtifactLoader<'a> {
 
 pub fn load_session(path: &Path) -> Result<SessionFile> {
     let session_path = artifact_input_path(path, ArtifactKind::Session);
-    load_json_file(&session_path)
+    let session: SessionFile = load_json_file(&session_path)?;
+    // A newer run may mean something else by the same fields: report and diff must not read it as understood.
+    anyhow::ensure!(
+        !session
+            .core
+            .schema_version
+            .is_newer_than(crate::recorder::SESSION_SCHEMA_VERSION),
+        "{} has session schema {}, newer than this build reads ({})",
+        session_path.display(),
+        session.core.schema_version,
+        crate::recorder::SESSION_SCHEMA_VERSION
+    );
+    Ok(session)
 }
 
 pub fn load_metadata(path: &Path) -> Result<Option<MetadataFile>> {

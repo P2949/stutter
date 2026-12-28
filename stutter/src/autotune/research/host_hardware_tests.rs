@@ -229,6 +229,17 @@ fn a_finished_campaign_is_judged_by_the_hardware_it_ended_on() {
 
 #[test]
 fn a_display_controller_with_no_drm_card_is_not_an_empty_gpu_inventory() {
+    // Beside a working card as well: a second GPU without one must not be left out.
+    let second = fake();
+    let pci = second.roots.sys.join("bus/pci/devices/0000:09:00.0");
+    write(&pci.join("class"), "0x030200\n");
+    write(&pci.join("vendor"), "0x10de\n");
+    write(&pci.join("device"), "0x2684\n");
+    assert!(capture(&second.roots).is_err());
+    // The card's own controller is not a second one.
+    write(&pci.join("vendor"), "0x1002\n");
+    write(&pci.join("device"), "0x744c\n");
+    capture(&second.roots).unwrap();
     let f = fake();
     std::fs::remove_dir_all(f.roots.sys.join("class/drm")).unwrap();
     // No GPU anywhere: an honest empty inventory.
