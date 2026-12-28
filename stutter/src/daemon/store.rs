@@ -256,6 +256,7 @@ mod tests {
         let rollback_token = crate::actions::RollbackToken::CpuAffinityRestoreFile {
             path: std::path::PathBuf::from("/tmp/stutter-restore.json"),
             affected_tasks: 31,
+            applied: Vec::new(),
         };
         let mut store = DaemonStateStore::new(
             DaemonState {

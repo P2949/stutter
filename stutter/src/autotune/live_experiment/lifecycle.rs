@@ -337,6 +337,7 @@ impl LiveExperimentManager {
                     "/tmp/stutter-simulated-rollback-{experiment_id}.json"
                 )),
                 affected_tasks: observation.active_target_count.max(1),
+                applied: Vec::new(),
             });
         }
 

@@ -521,5 +521,6 @@ pub(super) fn fake_rollback() -> RollbackToken {
     RollbackToken::CpuAffinityRestoreFile {
         path: PathBuf::from("/tmp/stutter-test-rollback.json"),
         affected_tasks: 1,
+        applied: Vec::new(),
     }
 }

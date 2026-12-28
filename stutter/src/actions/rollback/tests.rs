@@ -243,6 +243,7 @@ fn default_rollback_registry_has_handler_for_every_reversible_token_kind() {
             RollbackToken::CpuAffinityRestoreFile {
                 path: PathBuf::from("/tmp/stutter-affinity-restore.json"),
                 affected_tasks: 1,
+                applied: Vec::new(),
             },
         ),
         (

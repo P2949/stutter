@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use super::support::*;
 use crate::{
-    actions::RollbackToken,
+    actions::{AppliedAffinity, RollbackToken},
     affinity::{AffinityRecord, CpuMask},
     autotune::{
         active_config::{ActiveConfigMatch, ActiveConfigMatchInput},
@@ -34,6 +34,7 @@ fn token(root: &TestRoot, process_pid: Option<u32>) -> RollbackToken {
     RollbackToken::CpuAffinityRestoreFile {
         path,
         affected_tasks: 1,
+        applied: Vec::new(),
     }
 }
 
@@ -81,4 +82,70 @@ fn an_unread_recorded_thread_is_unknown_unless_it_has_exited() {
     // No process has this PID, so the recorded thread is gone.
     let exited = applied_match(&token(&root, Some(u32::MAX - 1)), &snapshot);
     assert!(exited.is_match(), "{exited:?}");
+}
+
+/// The worker's restore file cannot be read by the controller: the token alone must show both drift and its absence.
+#[test]
+fn a_token_that_carries_what_was_applied_needs_no_restore_file() {
+    let rollback = RollbackToken::CpuAffinityRestoreFile {
+        path: PathBuf::from("/nonexistent/worker-private/restore.json"),
+        affected_tasks: 1,
+        applied: vec![AppliedAffinity {
+            tid: PROCESS.into(),
+            mask: "0-1".to_owned(),
+            process_pid: None,
+            process_starttime_ticks: None,
+        }],
+    };
+    let kept = applied_match(&rollback, &affinity_snapshot([(11, "0-1"), (22, "0-7")]));
+    assert!(kept.is_match(), "{kept:?}");
+    let changed = applied_match(&rollback, &affinity_snapshot([(11, "0-7"), (22, "0-1")]));
+    assert!(changed.is_differs(), "{changed:?}");
+}
+
+/// A token written before the masks were recorded must keep its bytes: the worker's ledger compares digests.
+#[test]
+fn a_token_without_applied_masks_serializes_as_it_did() {
+    let old = r#"{"kind":"cpu-affinity-restore-file","restore_path":"/r.json","affected_tasks":2}"#;
+    let token: RollbackToken = serde_json::from_str(old).unwrap();
+    assert_eq!(serde_json::to_string(&token).unwrap(), old);
+}
+
+/// A planned target records its thread's start time, which is not its process's: a live worker thread with no value
+/// read is unknown, not gone.
+#[test]
+fn a_live_thread_whose_value_cannot_be_read_is_not_taken_for_exited() {
+    let (sent, received) = std::sync::mpsc::channel();
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    // A later start time than the process's own.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let worker = std::thread::spawn(move || {
+        sent.send(crate::syscall::gettid()).unwrap();
+        let _ = wait.recv();
+    });
+    let tid = received.recv().unwrap();
+    let process = std::process::id();
+    let tasks = std::path::Path::new("/proc")
+        .join(process.to_string())
+        .join("task");
+    let started = crate::process_tree::process_starttime_at(&tasks, tid).unwrap();
+    let mut candidate = nice_candidate_for_rollback();
+    if let CandidateAction::Nice { plan } = &mut candidate {
+        plan.action.targets = vec![crate::actions::TaskIdentity {
+            tid: tid.into(),
+            process_pid: Some(process.into()),
+            comm: None,
+            starttime_ticks: Some(started),
+        }];
+    }
+    let result = candidate.matches_active_config(ActiveConfigMatchInput {
+        snapshot: &ActiveConfigSnapshot::default(),
+        active_tasks: &[],
+    });
+    assert!(
+        matches!(result, ActiveConfigMatch::Unknown { .. }),
+        "{result:?}"
+    );
+    release.send(()).unwrap();
+    worker.join().unwrap();
 }

@@ -119,6 +119,7 @@ impl TuningAction for TestAction<'_> {
             Ok(RollbackToken::CpuAffinityRestoreFile {
                 path: PathBuf::from("/tmp/restore"),
                 affected_tasks: self.affected_tasks,
+                applied: Vec::new(),
             })
         })();
         res.map_err(Into::into)

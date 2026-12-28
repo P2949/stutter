@@ -101,6 +101,7 @@ fn runtime_reports_active_experiment_state() {
             rollback: RollbackToken::CpuAffinityRestoreFile {
                 path: PathBuf::from("/tmp/stutter-active-restore.json"),
                 affected_tasks: 1,
+                applied: Vec::new(),
             },
         });
 

@@ -37,6 +37,7 @@ fn a_failed_token_does_not_leave_an_already_settled_one_to_be_replayed() {
     let token = RollbackToken::CpuAffinityRestoreFile {
         path: dir.join("restore.json"),
         affected_tasks: 1,
+        applied: Vec::new(),
     };
     let candidate = CandidateAction::cpu_affinity_profile_for(
         crate::profiles::Profile {

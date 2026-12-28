@@ -136,6 +136,7 @@ pub fn verify_cpu_affinity_lifecycle(
     let token = super::RollbackToken::CpuAffinityRestoreFile {
         path: restore_path.to_owned(),
         affected_tasks: original.len(),
+        applied: Vec::new(),
     };
     // All post-apply assertions stay inside this closure so rollback runs even
     // when evidence validation fails.

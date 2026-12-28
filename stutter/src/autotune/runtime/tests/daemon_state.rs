@@ -46,6 +46,7 @@ fn daemon_state_snapshot_serializes_live_runtime_state() {
     let rollback = RollbackToken::CpuAffinityRestoreFile {
         path: PathBuf::from("/tmp/stutter-restore.json"),
         affected_tasks: 2,
+        applied: Vec::new(),
     };
 
     runtime.target_state = RuntimeTargetState {

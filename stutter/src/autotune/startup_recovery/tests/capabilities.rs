@@ -23,6 +23,7 @@ fn token_inventory() -> Vec<RollbackToken> {
         RollbackToken::CpuAffinityRestoreFile {
             path: PathBuf::from("unused-restore.json"),
             affected_tasks: 1,
+            applied: Vec::new(),
         },
         RollbackToken::NiceRestore { records: vec![] },
         RollbackToken::IoPrioRestore { records: vec![] },

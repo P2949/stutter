@@ -402,6 +402,7 @@ fn accepted_external_resync_reports_journal_retirement_failure_and_keeps_recover
     let token = RollbackToken::CpuAffinityRestoreFile {
         path: dir.join("restore.json"),
         affected_tasks: 1,
+        applied: Vec::new(),
     };
     crate::autotune::controller_journal::write_controller_journal_record(
         &journal_path,
@@ -520,6 +521,7 @@ fn accepted_external_resync_settles_and_retires_each_worker_managed_kept_entry()
     let token = RollbackToken::CpuAffinityRestoreFile {
         path: dir.join("restore.json"),
         affected_tasks: 1,
+        applied: Vec::new(),
     };
     let candidate = CandidateAction::cpu_affinity_profile_for(
         crate::profiles::Profile {

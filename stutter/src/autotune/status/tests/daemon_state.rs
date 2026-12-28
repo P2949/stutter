@@ -30,6 +30,7 @@ fn status_from_daemon_state_reports_snapshot_fields() {
             token: Some(RollbackToken::CpuAffinityRestoreFile {
                 path: PathBuf::from("/tmp/stutter-restore.json"),
                 affected_tasks: 31,
+                applied: Vec::new(),
             }),
             manual_restore_command: Some("stutter restore".to_owned()),
         }),

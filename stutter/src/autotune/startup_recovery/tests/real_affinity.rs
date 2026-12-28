@@ -25,6 +25,7 @@ fn applied(config: &StartupRecoveryConfig, path: PathBuf) {
         RollbackToken::CpuAffinityRestoreFile {
             path,
             affected_tasks: 1,
+            applied: Vec::new(),
         },
     );
     write_controller_journal_record(&config.journal_path, &record).unwrap();

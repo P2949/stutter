@@ -219,6 +219,7 @@ fn emergency_restore_attempts_later_kept_tokens_after_an_earlier_failure() {
         RollbackToken::CpuAffinityRestoreFile {
             path: bad_path,
             affected_tasks: 1,
+            applied: Vec::new(),
         },
     );
     let good_id = record_kept_entry(
@@ -253,6 +254,7 @@ fn reverted_journal_reports_clean_and_normalizes_journal() {
         Some(RollbackToken::CpuAffinityRestoreFile {
             path: dir.join("restore.json"),
             affected_tasks: 1,
+            applied: Vec::new(),
         }),
     );
     write_controller_journal_record(&journal_path, &record).unwrap();

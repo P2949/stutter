@@ -231,6 +231,7 @@ mod missing_restore_file {
                 crate::audit::unix_nanos_now()
             )),
             affected_tasks: 3,
+            applied: Vec::new(),
         };
         let summary = RealStartupRecoveryRollbackExecutor::default()
             .rollback(&token)

@@ -188,6 +188,7 @@ pub(super) fn token_for(path: PathBuf) -> RollbackToken {
     RollbackToken::CpuAffinityRestoreFile {
         path,
         affected_tasks: 1,
+        applied: Vec::new(),
     }
 }
 

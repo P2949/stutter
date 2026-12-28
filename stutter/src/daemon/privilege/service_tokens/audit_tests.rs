@@ -12,6 +12,7 @@ mod void_tests {
         let token = RollbackToken::CpuAffinityRestoreFile {
             path: root.join("never-written.json"),
             affected_tasks: 1,
+            applied: Vec::new(),
         };
         let plan = CandidatePlanRequest::from_candidate(
             crate::autotune::planning::candidate::CandidateAction::cpu_affinity_profile_for(
@@ -85,6 +86,7 @@ mod disposition_audit_tests {
         let token = RollbackToken::CpuAffinityRestoreFile {
             path: path.clone(),
             affected_tasks: 1,
+            applied: Vec::new(),
         };
         let candidate =
             crate::autotune::planning::candidate::CandidateAction::cpu_affinity_profile_for(
@@ -224,6 +226,7 @@ mod precommit_abort_tests {
         let token = RollbackToken::CpuAffinityRestoreFile {
             path: root.join("never-written.json"),
             affected_tasks: 1,
+            applied: Vec::new(),
         };
         let plan = CandidatePlanRequest::from_candidate(
             crate::autotune::planning::candidate::CandidateAction::cpu_affinity_profile_for(
@@ -297,6 +300,7 @@ mod compaction_tests {
             token: RollbackToken::CpuAffinityRestoreFile {
                 path: format!("/never/{index}.json").into(),
                 affected_tasks: 1,
+                applied: Vec::new(),
             },
             plan: PrivilegedWorkerCandidatePlan::from_plan_request(
                 &CandidatePlanRequest::from_candidate(

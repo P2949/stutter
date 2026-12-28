@@ -74,6 +74,7 @@ pub(crate) fn rollback_token() -> RollbackToken {
     RollbackToken::CpuAffinityRestoreFile {
         path: std::path::PathBuf::from("/tmp/stutter-restore.json"),
         affected_tasks: 1,
+        applied: Vec::new(),
     }
 }
 

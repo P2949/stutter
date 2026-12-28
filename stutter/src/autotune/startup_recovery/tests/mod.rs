@@ -62,6 +62,7 @@ fn rollback_token() -> RollbackToken {
     RollbackToken::CpuAffinityRestoreFile {
         path: crate::affinity::default_restore_path(),
         affected_tasks: 31,
+        applied: Vec::new(),
     }
 }
 

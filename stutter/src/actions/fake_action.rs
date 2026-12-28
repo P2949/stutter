@@ -273,6 +273,7 @@ impl TuningAction for FakeAction {
                         rollback: Some(RollbackToken::CpuAffinityRestoreFile {
                             path: self.restore_path.clone(),
                             affected_tasks: 1,
+                            applied: Vec::new(),
                         }),
                     });
                 }
@@ -293,6 +294,7 @@ impl TuningAction for FakeAction {
             Ok(RollbackToken::CpuAffinityRestoreFile {
                 path: self.restore_path.clone(),
                 affected_tasks: self.affected_tasks,
+                applied: Vec::new(),
             })
         })();
         res
@@ -356,6 +358,7 @@ mod tests {
             RollbackToken::CpuAffinityRestoreFile {
                 path,
                 affected_tasks,
+                ..
             } => {
                 assert_eq!(path, &restore_path);
                 assert_eq!(*affected_tasks, 5);

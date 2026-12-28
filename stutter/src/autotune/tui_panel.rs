@@ -416,6 +416,7 @@ mod tests {
             RollbackToken::CpuAffinityRestoreFile {
                 path: dir.join("restore.json"),
                 affected_tasks: 31,
+                applied: Vec::new(),
             },
         )
         .unwrap();

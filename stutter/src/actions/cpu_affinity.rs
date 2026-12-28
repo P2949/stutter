@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use crate::actions::{
-    ActionBoundaryError, ActionId, ActionState, ActionWarning, RollbackToken, SafetyClass,
-    TuningAction,
+    ActionBoundaryError, ActionId, ActionState, ActionWarning, AppliedAffinity, RollbackToken,
+    SafetyClass, TuningAction,
     rollback::{
         RollbackCandidate, RollbackHandler, RollbackPreview, RollbackResult, token_dry_run_preview,
         token_restore_result,
@@ -274,6 +274,7 @@ impl TuningAction for CpuAffinityProfileAction {
             Ok(RollbackToken::CpuAffinityRestoreFile {
                 path: self.restore_path(),
                 affected_tasks: result.affected_tasks(),
+                applied: AppliedAffinity::recorded_at(&self.restore_path()),
             })
         })();
         res
@@ -316,6 +317,7 @@ impl TuningAction for CpuAffinityProfileAction {
         let token = RollbackToken::CpuAffinityRestoreFile {
             path: prepared.restore_path().to_owned(),
             affected_tasks: prepared.affected_tasks(),
+            applied: AppliedAffinity::recorded_at(prepared.restore_path()),
         };
         // A rejected journal write must not even invoke a restore syscall:
         // commit has not begun and the original snapshot remains retained.
@@ -455,6 +457,7 @@ mod tests {
         let token = RollbackToken::CpuAffinityRestoreFile {
             path: path.clone(),
             affected_tasks: 1,
+            applied: Vec::new(),
         };
 
         let error = format!("{:#}", action().rollback(&token).unwrap_err());

@@ -4,7 +4,10 @@ use super::{
     ActiveConfigMatch, ActiveConfigMatchInput, helpers::cpu_mask_strings_match,
     matching::recorded_task_is_gone,
 };
-use crate::{actions::RollbackToken, autotune::planning::candidate::CandidateAction};
+use crate::{
+    actions::{AppliedAffinity, RollbackToken},
+    autotune::planning::candidate::CandidateAction,
+};
 
 impl CandidateAction {
     /// Whether the live state still holds what this action applied.
@@ -20,22 +23,25 @@ impl CandidateAction {
     ) -> ActiveConfigMatch {
         let (
             CandidateAction::CpuAffinityProfile { plan },
-            RollbackToken::CpuAffinityRestoreFile { path, .. },
+            RollbackToken::CpuAffinityRestoreFile { path, applied, .. },
         ) = (self, rollback)
         else {
             return self.matches_active_config(input);
         };
-        let Some(state) = crate::profile_restore::load_restore_state(path)
-            .ok()
-            .filter(|state| !state.affinity_records.is_empty())
-        else {
-            return self.matches_active_config(input);
+        // The token carries what was applied; an older one leaves only the restore file, where it can be read.
+        let records = if applied.is_empty() {
+            AppliedAffinity::recorded_at(path)
+        } else {
+            applied.clone()
         };
+        if records.is_empty() {
+            return self.matches_active_config(input);
+        }
 
-        for record in &state.affinity_records {
+        for record in &records {
             let tid = record.tid.as_u32();
             let current = input.snapshot.affinity.per_tid.get(&tid);
-            let applied = record.applied_mask.to_range_string();
+            let applied = record.mask.clone();
             if current.is_some_and(|current| cpu_mask_strings_match(current, &applied))
                 || recorded_task_is_gone(
                     tid,

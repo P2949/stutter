@@ -97,6 +97,7 @@ mod tests {
             Some(RollbackToken::CpuAffinityRestoreFile {
                 path: PathBuf::from("/tmp/stutter-fake-action-restore.json"),
                 affected_tasks: 9,
+                applied: Vec::new(),
             })
         );
 

@@ -95,6 +95,7 @@ fn settling_takes_no_input_and_counts_only_its_own_outstanding_tokens() {
     let token = RollbackToken::CpuAffinityRestoreFile {
         path: root.join("restored-and-unlinked.json"),
         affected_tasks: 1,
+        applied: Vec::new(),
     };
     let candidate = request(token.clone()).candidate;
     service
@@ -143,6 +144,7 @@ fn recovery_attempts_every_issued_token_and_keeps_unresolved_entries_outstanding
     let good = RollbackToken::CpuAffinityRestoreFile {
         path: root.join("already-absent.json"),
         affected_tasks: 1,
+        applied: Vec::new(),
     };
     for token in [&bad, &good] {
         service
@@ -265,6 +267,7 @@ fn fabricated_token_is_refused_and_issued_restore_is_idempotent() {
     let token = RollbackToken::CpuAffinityRestoreFile {
         path: root.join("restored-and-unlinked.json"),
         affected_tasks: 1,
+        applied: Vec::new(),
     };
     let error = service.rollback(request(token.clone())).unwrap_err();
     assert!(format!("{error:#}").contains("service_rollback_token_not_issued"));
@@ -286,6 +289,7 @@ fn fabricated_token_is_refused_and_issued_restore_is_idempotent() {
     let forged = RollbackToken::CpuAffinityRestoreFile {
         path: root.join("forged.json"),
         affected_tasks: 1,
+        applied: Vec::new(),
     };
     assert!(service.rollback(request(forged)).is_err());
 }
@@ -299,6 +303,7 @@ fn another_accounts_target_is_rejected_before_snapshot_or_commit() {
     let candidate = request(RollbackToken::CpuAffinityRestoreFile {
         path: root.join("never-created.json"),
         affected_tasks: 0,
+        applied: Vec::new(),
     })
     .candidate;
     let error = service

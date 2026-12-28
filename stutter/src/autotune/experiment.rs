@@ -202,6 +202,7 @@ mod tests {
         RollbackToken::CpuAffinityRestoreFile {
             path: PathBuf::from("/tmp/stutter-restore.json"),
             affected_tasks: 31,
+            applied: Vec::new(),
         }
     }
 

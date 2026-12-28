@@ -29,6 +29,7 @@ fn token(name: &str) -> RollbackToken {
     RollbackToken::CpuAffinityRestoreFile {
         path: PathBuf::from(format!("/tmp/stutter-ledger-test-{name}.json")),
         affected_tasks: 1,
+        applied: Vec::new(),
     }
 }
 

@@ -196,6 +196,7 @@ mod tests {
                     let token = RollbackToken::CpuAffinityRestoreFile {
                         path: self.journal.with_file_name("restore.json"),
                         affected_tasks: 5,
+                        applied: Vec::new(),
                     };
                     std::fs::write(token.restore_path().unwrap(), b"{\"synthetic\":true}")?;
                     prepared(&token)?;

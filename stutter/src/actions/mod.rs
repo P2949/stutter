@@ -98,7 +98,7 @@ pub use rollback::{
     RestoreAllInput, RestoreAllSummary, RollbackCandidate, RollbackHandler, RollbackPreview,
     RollbackRegistry, RollbackRegistryError, RollbackResult, default_rollback_registry,
 };
-pub use token::{RollbackToken, RollbackTokenKindError};
+pub use token::{AppliedAffinity, RollbackToken, RollbackTokenKindError};
 pub use traits::TuningAction;
 pub use vm_knobs::{VmKnobAction, VmKnobChange, VmKnobMode, VmKnobPolicy};
 

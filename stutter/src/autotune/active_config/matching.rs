@@ -136,7 +136,7 @@ impl CandidateAction {
                             };
                         }
                         None => {
-                            if recorded_task_is_gone(
+                            if recorded_thread_is_gone(
                                 target.tid.as_u32(),
                                 target.process_pid.map(|pid| pid.as_u32()),
                                 target.starttime_ticks,
@@ -172,7 +172,7 @@ impl CandidateAction {
                             };
                         }
                         None => {
-                            if recorded_task_is_gone(
+                            if recorded_thread_is_gone(
                                 target.tid.as_u32(),
                                 target.process_pid.map(|pid| pid.as_u32()),
                                 target.starttime_ticks,
@@ -215,7 +215,7 @@ impl CandidateAction {
                             };
                         }
                         None => {
-                            if recorded_task_is_gone(
+                            if recorded_thread_is_gone(
                                 target.tid.as_u32(),
                                 target.process_pid.map(|pid| pid.as_u32()),
                                 target.starttime_ticks,
@@ -255,7 +255,7 @@ impl CandidateAction {
                             };
                         }
                         None => {
-                            if recorded_task_is_gone(
+                            if recorded_thread_is_gone(
                                 target.identity.tid.as_u32(),
                                 target.identity.process_pid.map(|pid| pid.as_u32()),
                                 target.identity.starttime_ticks,
@@ -636,6 +636,27 @@ fn process_recorded_tree_relation(mut pid: u32, root_pid: u32) -> Option<bool> {
         pid = info.ppid;
     }
     None
+}
+
+/// Whether a planned target thread has exited: its process is gone, or the thread is, or its id now names a thread
+/// that started at another time. `expected_thread_start` is the thread's own start time, not its process's.
+fn recorded_thread_is_gone(
+    tid: u32,
+    process_pid: Option<u32>,
+    expected_thread_start: Option<u64>,
+) -> bool {
+    let (Some(process_pid), Some(expected_thread_start)) = (process_pid, expected_thread_start)
+    else {
+        return false;
+    };
+    let tasks = std::path::Path::new("/proc")
+        .join(process_pid.to_string())
+        .join("task");
+    if !tasks.join(tid.to_string()).exists() {
+        return true;
+    }
+    crate::process_tree::process_starttime_at(&tasks, tid)
+        .is_some_and(|actual| actual != expected_thread_start)
 }
 
 pub(super) fn recorded_task_is_gone(

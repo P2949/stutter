@@ -449,6 +449,7 @@ mod tests {
         let rollback_token = RollbackToken::CpuAffinityRestoreFile {
             path: PathBuf::from("/tmp/stutter-restore.json"),
             affected_tasks: 31,
+            applied: Vec::new(),
         };
 
         let state = daemon_state_for_startup_recovery_snapshot(StartupRecoveryDaemonStateInput {
@@ -513,6 +514,7 @@ mod tests {
         let rollback_token = RollbackToken::CpuAffinityRestoreFile {
             path: PathBuf::from("/tmp/stutter-restore.json"),
             affected_tasks: 31,
+            applied: Vec::new(),
         };
 
         let state = daemon_state_for_startup_recovery_snapshot(StartupRecoveryDaemonStateInput {

@@ -606,6 +606,7 @@ mod prepared_tests {
             RollbackToken::CpuAffinityRestoreFile {
                 path,
                 affected_tasks: 1,
+                applied: Vec::new(),
             }
         };
 

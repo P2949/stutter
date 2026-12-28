@@ -40,6 +40,37 @@ impl std::fmt::Display for RollbackTokenKindError {
 
 impl std::error::Error for RollbackTokenKindError {}
 
+/// One thread's applied CPU mask and the process it belonged to when it was applied.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AppliedAffinity {
+    pub tid: stutter_core::ids::Tid,
+    pub mask: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_pid: Option<stutter_core::ids::Pid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_starttime_ticks: Option<u64>,
+}
+
+impl AppliedAffinity {
+    /// What the restore file at `path` says was applied. Empty when it cannot be read.
+    pub fn recorded_at(path: &Path) -> Vec<Self> {
+        crate::profile_restore::load_restore_state(path)
+            .map(|state| {
+                state
+                    .affinity_records
+                    .iter()
+                    .map(|record| Self {
+                        tid: record.tid,
+                        mask: record.applied_mask.to_range_string(),
+                        process_pid: record.process_pid,
+                        process_starttime_ticks: record.process_starttime_ticks,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind")]
 pub enum RollbackToken {
@@ -48,6 +79,10 @@ pub enum RollbackToken {
         #[serde(rename = "restore_path")]
         path: PathBuf,
         affected_tasks: usize,
+        /// The masks applied, so that whoever holds the token can check for drift without the restore file, which
+        /// only the applying account can read. Empty in older tokens, which keep their digest.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        applied: Vec<AppliedAffinity>,
     },
     NiceRestore {
         records: Vec<NiceRestoreRecord>,
@@ -166,6 +201,7 @@ impl RollbackToken {
             Self::CpuAffinityRestoreFile {
                 path,
                 affected_tasks,
+                ..
             } => Some((path.as_path(), *affected_tasks)),
             _ => None,
         }
@@ -178,6 +214,7 @@ impl RollbackToken {
             Self::CpuAffinityRestoreFile {
                 path,
                 affected_tasks,
+                ..
             } => Ok((path, affected_tasks)),
             other => Err(other.kind_error("cpu-affinity-restore-file")),
         }

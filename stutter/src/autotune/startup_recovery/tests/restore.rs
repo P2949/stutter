@@ -532,6 +532,7 @@ fn manual_restore_command_for_non_default_cpu_affinity_restore_file_copies_then_
     let token = RollbackToken::CpuAffinityRestoreFile {
         path: PathBuf::from("/tmp/custom restore.json"),
         affected_tasks: 1,
+        applied: Vec::new(),
     };
 
     let command = manual_restore_command_for_token(&token);
@@ -547,6 +548,7 @@ fn manual_restore_command_supports_every_rollback_token_kind() {
         RollbackToken::CpuAffinityRestoreFile {
             path: crate::affinity::default_restore_path(),
             affected_tasks: 1,
+            applied: Vec::new(),
         },
         RollbackToken::NiceRestore {
             records: vec![NiceRestoreRecord::new(

@@ -175,6 +175,7 @@ fn fake_live_experiment(candidate: CandidateAction) -> LiveExperiment {
         rollback: RollbackToken::CpuAffinityRestoreFile {
             path: PathBuf::from("/tmp/stutter-test-restore.json"),
             affected_tasks: 1,
+            applied: Vec::new(),
         },
     }
 }
