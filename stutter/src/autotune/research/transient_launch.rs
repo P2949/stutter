@@ -71,6 +71,13 @@ pub fn start_attempt(
         }
         _ => None,
     };
+    // Without an invocation id nothing later can be tied to this request.
+    let outcome = match outcome {
+        LaunchOutcome::Running if invocation.is_none() => {
+            LaunchOutcome::Ambiguous("the running unit reported no invocation id")
+        }
+        other => other,
+    };
     if record_outcome_with_invocation(attempt_dir, &unit, &outcome, invocation.as_deref()).is_err()
     {
         return Ok(LaunchDecision::NeedsRecovery(
@@ -122,6 +129,7 @@ mod tests {
         send: Option<Result<(), SendError>>,
         states: VecDeque<UnitState>,
         sent_when: Rc<RefCell<Option<bool>>>,
+        invocation: Option<String>,
         dir: File,
     }
 
@@ -144,7 +152,7 @@ mod tests {
             Ok(false)
         }
         fn unit_invocation(&mut self, _: &str) -> anyhow::Result<Option<String>> {
-            Ok(Some("feedface".into()))
+            Ok(self.invocation.clone())
         }
     }
 
@@ -171,6 +179,7 @@ mod tests {
             send: Some(send),
             states: states.iter().copied().collect(),
             sent_when: seen.clone(),
+            invocation: Some("feedface".into()),
             dir: dir.try_clone().unwrap(),
         };
         let decision = start_attempt(&mut port, &dir, &request(), &mut || Ok(())).unwrap();
@@ -199,6 +208,32 @@ mod tests {
             None
         );
         assert_eq!(asked, INVOCATION_QUERIES);
+    }
+
+    #[test]
+    fn a_running_unit_that_never_reports_an_invocation_is_ambiguous() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(
+            tmp.path(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .unwrap();
+        let dir = File::from(crate::syscall::open_dir_no_symlinks(tmp.path()).unwrap());
+        let mut port = Fake {
+            send: Some(Ok(())),
+            states: [UnitState::Active].into_iter().collect(),
+            sent_when: Rc::new(RefCell::new(None)),
+            invocation: None,
+            dir: dir.try_clone().unwrap(),
+        };
+        let decision = start_attempt(&mut port, &dir, &request(), &mut || Ok(())).unwrap();
+        assert!(
+            matches!(decision, LaunchDecision::NeedsRecovery(_)),
+            "{decision:?}"
+        );
+        let record = read_launch_record(&dir, crate::syscall::geteuid()).unwrap();
+        assert_eq!(record.outcome, Some(RecordedOutcome::Ambiguous));
+        assert!(!request_settled(&record, Some(UnitState::Finished), None));
     }
 
     #[test]
@@ -253,6 +288,7 @@ mod tests {
             send: Some(Ok(())),
             states: [UnitState::Active].into(),
             sent_when: Rc::new(RefCell::new(None)),
+            invocation: Some("feedface".into()),
             dir: dir.try_clone().unwrap(),
         };
         let decision = start_attempt(&mut port, &dir, &request(), &mut || Ok(())).unwrap();
@@ -271,6 +307,7 @@ mod tests {
             send: Some(send),
             states: states.iter().copied().collect(),
             sent_when: Rc::new(RefCell::new(None)),
+            invocation: Some("feedface".into()),
             dir: dir.try_clone().unwrap(),
         };
         launch_through_manager(&mut port, &dir, &request(), &mut || Ok(()))

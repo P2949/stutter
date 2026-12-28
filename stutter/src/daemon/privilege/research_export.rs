@@ -145,6 +145,9 @@ impl ResearchExport {
         if state.restarted {
             body["chain_restarted"] = json!(true);
         }
+        if let Some(count) = input.affected_tasks {
+            body["affected_tasks"] = json!(count);
+        }
         if input.event == Event::RequestRefused {
             let (
                 Some(request),
@@ -271,6 +274,8 @@ pub(super) struct Input<'a> {
     /// The target process the plan was frozen on: pid and start ticks.
     pub process: Option<(u32, u64)>,
     pub success: bool,
+    /// How many tasks an applied mutation reached.
+    pub affected_tasks: Option<usize>,
     /// Canonical typed IPC payloads and their hashes exist only for a refused request.
     pub request: Option<Value>,
     pub response: Option<Value>,

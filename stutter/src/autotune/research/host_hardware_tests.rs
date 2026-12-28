@@ -202,14 +202,13 @@ fn real_host_hardware() {
 }
 
 #[test]
-fn a_gpu_whose_identity_cannot_be_read_is_recorded_not_omitted() {
-    let f = fake();
-    let device = f.roots.sys.join("class/drm/card1/device");
-    std::fs::remove_file(device.join("vendor")).unwrap();
-    let hardware = capture(&f.roots).unwrap();
-    assert_eq!(hardware.gpus.len(), 1);
-    assert_eq!(hardware.gpus[0].vendor, "unknown");
-    assert_eq!(hardware.gpus[0].driver, "amdgpu");
+fn a_gpu_whose_identity_cannot_be_read_fails_the_capture() {
+    for part in ["vendor", "device", "driver"] {
+        let f = fake();
+        let device = f.roots.sys.join("class/drm/card1/device");
+        std::fs::remove_file(device.join(part)).unwrap();
+        assert_eq!(capture(&f.roots), Err("HostHardwareUnreadable"), "{part}");
+    }
 }
 
 #[test]

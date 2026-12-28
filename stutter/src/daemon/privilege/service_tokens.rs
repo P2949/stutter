@@ -101,6 +101,8 @@ impl ServiceActionService {
             operation: format!("{:?}", plan.operation),
             process,
             success,
+            affected_tasks: matches!(event, super::research_export::Event::Applied)
+                .then(|| token.affected_tasks()),
             request: None,
             response: None,
             request_sha256: None,
@@ -167,6 +169,7 @@ impl ServiceActionService {
             operation: format!("{:?}", plan.operation),
             process,
             success: false,
+            affected_tasks: None,
             request: Some(request_value),
             response: Some(response_value),
             request_sha256: Some(request_sha256),

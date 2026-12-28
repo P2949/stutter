@@ -9,6 +9,7 @@ fn input(event: Event, transaction: &str) -> Input<'_> {
         operation: "CpuAffinityProfile".into(),
         process: Some((4242, 9)),
         success: true,
+        affected_tasks: None,
         request: None,
         response: None,
         request_sha256: None,
@@ -87,6 +88,7 @@ fn a_worker_refusal_keeps_the_exact_request_and_response_inside_its_hash_chain()
         operation: "CpuAffinityProfile".into(),
         process: Some((4242, 9)),
         success: false,
+        affected_tasks: None,
         request: Some(request.clone()),
         response: Some(response.clone()),
         request_sha256: Some(request_sha256.clone()),
@@ -241,4 +243,19 @@ fn the_export_is_private_to_the_worker_and_readable_only_by_the_named_user() {
     assert!(!crate::syscall::grants_read_only_to(&file, 4_243));
     // Others get nothing; the group bits shown are the ACL's mask for the named user.
     assert_eq!(file.metadata().unwrap().mode() & 0o007, 0);
+}
+
+#[test]
+fn an_applied_record_says_how_many_tasks_it_reached_and_others_say_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let export = ResearchExport::in_dir(dir.path());
+    export.record(input(Event::Prepared, "t1"));
+    export.record(Input {
+        affected_tasks: Some(3),
+        ..input(Event::Applied, "t1")
+    });
+    let records = lines(&dir.path().join(FILE));
+    assert!(chain_is_intact(&records));
+    assert!(records[0].get("affected_tasks").is_none());
+    assert_eq!(records[1]["affected_tasks"], 3);
 }

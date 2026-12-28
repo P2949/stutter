@@ -147,8 +147,8 @@ fn gpu_differs(before: &Gpu, after: &Gpu) -> bool {
 }
 
 /// Every DRM card (not its connectors): vendor and device id, and the bound kernel driver's name.
-/// A card whose identity cannot be read is recorded as `unknown`, never left out; a host without
-/// the DRM class has no cards.
+/// A card whose identity cannot be read fails the capture: two unreadable records would compare
+/// equal. A host without the DRM class has no cards.
 fn gpus(sys: &Path, graphics: &Path) -> Result<Vec<Gpu>, &'static str> {
     let entries = match std::fs::read_dir(sys.join("class/drm")) {
         Ok(entries) => entries.collect::<Result<Vec<_>, _>>(),
@@ -156,34 +156,33 @@ fn gpus(sys: &Path, graphics: &Path) -> Result<Vec<Gpu>, &'static str> {
         Err(error) => Err(error),
     }
     .map_err(|_| "HostHardwareUnreadable")?;
-    let mut cards: Vec<(String, Gpu)> = entries
-        .into_iter()
-        .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
-            let digits = name.strip_prefix("card")?;
-            if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-                return None;
-            }
-            let device = entry.path().join("device");
-            let unknown = || "unknown".to_owned();
-            let driver = std::fs::read_link(device.join("driver"))
-                .ok()
-                .and_then(|link| Some(link.file_name()?.to_string_lossy().into_owned()))
-                .unwrap_or_else(unknown);
-            Some((
-                name,
-                Gpu {
-                    vendor: text(&device.join("vendor")).unwrap_or_else(unknown),
-                    device: text(&device.join("device")).unwrap_or_else(unknown),
-                    driver: driver.clone(),
-                    vbios: text(&device.join("vbios_version")),
-                    board: board(&device),
-                    firmware: firmware(&device),
-                    userspace: userspace(sys, graphics, &driver),
-                },
-            ))
-        })
-        .collect();
+    let mut cards: Vec<(String, Gpu)> = Vec::new();
+    for entry in entries {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Some(digits) = name.strip_prefix("card") else {
+            continue;
+        };
+        if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            continue;
+        }
+        let device = entry.path().join("device");
+        let driver = std::fs::read_link(device.join("driver"))
+            .ok()
+            .and_then(|link| Some(link.file_name()?.to_string_lossy().into_owned()))
+            .ok_or("HostHardwareUnreadable")?;
+        let gpu = Gpu {
+            vendor: text(&device.join("vendor")).ok_or("HostHardwareUnreadable")?,
+            device: text(&device.join("device")).ok_or("HostHardwareUnreadable")?,
+            vbios: text(&device.join("vbios_version")),
+            board: board(&device),
+            firmware: firmware(&device),
+            userspace: userspace(sys, graphics, &driver),
+            driver,
+        };
+        cards.push((name, gpu));
+    }
     // A PCI display controller the kernel exposes no DRM card for is a GPU the inventory would silently lack.
     if cards.is_empty() && has_display_controller(sys) {
         return Err("HostHardwareUnreadable");
