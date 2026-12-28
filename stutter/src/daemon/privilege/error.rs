@@ -46,6 +46,8 @@ pub enum PrivilegedWorkerError {
     BoundedServiceBackendUnknown,
     #[error("stale_candidate_plan: stale candidate plan: age {age_ns}ns exceeded max {max_ns}ns")]
     StaleCandidatePlan { age_ns: u128, max_ns: u128 },
+    #[error("future_dated_candidate_plan: plan is dated {ahead_ns}ns ahead of this worker")]
+    FutureDatedCandidatePlan { ahead_ns: u128 },
 
     #[error("privileged_worker_invalid_action_descriptor: {reason}")]
     InvalidActionDescriptor { reason: String },
@@ -199,6 +201,7 @@ impl PrivilegedWorkerError {
                 "bounded_service_target_boundary_unimplemented"
             }
             Self::StaleCandidatePlan { .. } => "stale_candidate_plan",
+            Self::FutureDatedCandidatePlan { .. } => "future_dated_candidate_plan",
             Self::InvalidActionDescriptor { .. } => "privileged_worker_invalid_action_descriptor",
             Self::CandidatePlanDescriptorMismatch => "candidate_plan_descriptor_mismatch",
             Self::CandidatePlanObjectiveMismatch => "candidate_plan_objective_mismatch",

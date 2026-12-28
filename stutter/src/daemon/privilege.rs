@@ -176,7 +176,14 @@ fn validate_candidate_plan_request(
     intent: PolicyIntent,
 ) -> anyhow::Result<()> {
     const MAX_CANDIDATE_PLAN_AGE_NANOS: u128 = 30_000_000_000;
+    // The wall clock may be stepped back slightly between planning and this check.
+    const MAX_CANDIDATE_PLAN_AHEAD_NANOS: u128 = 1_000_000_000;
     let now = crate::audit::unix_nanos_now();
+    // A date ahead of the clock would read as age zero for as long as the caller liked.
+    let ahead_ns = request.plan.created_unix_nanos.saturating_sub(now);
+    if ahead_ns > MAX_CANDIDATE_PLAN_AHEAD_NANOS {
+        return Err(PrivilegedWorkerError::FutureDatedCandidatePlan { ahead_ns }.into());
+    }
     let age_ns = now.saturating_sub(request.plan.created_unix_nanos);
     // The request comes across worker IPC. A caller may ask for a shorter lease, but cannot
     // disable freshness checks or extend the product's maximum target-identity window.

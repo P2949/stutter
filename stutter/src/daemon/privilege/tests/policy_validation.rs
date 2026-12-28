@@ -246,6 +246,22 @@ fn caller_cannot_extend_the_candidate_plan_age_limit() {
 }
 
 #[test]
+fn a_future_dated_candidate_plan_is_refused_on_both_paths() {
+    let service = InProcessPrivilegedActionService::default();
+    for created in [crate::audit::unix_nanos_now() + 60_000_000_000, u128::MAX] {
+        let mut request = fake_apply_request();
+        request.plan.created_unix_nanos = created;
+
+        let dry_run = service.dry_run_candidate(request.clone()).unwrap_err();
+        let apply = service.apply_candidate(request).unwrap_err();
+
+        for err in [dry_run.to_string(), apply.to_string()] {
+            assert!(err.contains("future_dated_candidate_plan"), "{err}");
+        }
+    }
+}
+
+#[test]
 fn a_session_critical_process_and_its_helpers_are_refused_at_the_worker() {
     let proc_root = temp_proc_root("session-critical");
     let compositor = proc_root.join("compositor-binary");
