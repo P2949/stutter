@@ -126,6 +126,8 @@ pub(super) fn cpu_percent(cpu_ticks: u64, wall_seconds: f64, ticks_per_second: f
 #[derive(Clone, Debug)]
 pub(super) struct Sample {
     pub throughput: f64,
+    /// The profiler ran for too little of the run that `throughput` divides by to show its cost.
+    pub partly_profiled: bool,
     pub profiler_cpu_percent: Option<f64>,
     pub profiler_rss_kib: Option<f64>,
     pub event_rate: Option<f64>,
@@ -322,6 +324,7 @@ pub(super) fn run_one(
         Some(start) => Some(window_throughput(start, read_progress(&ready)?)?),
         None => None,
     };
+    let mut partly_profiled = false;
     let throughput = match workload {
         Workload::Disposable { .. } => {
             let limit = Instant::now() + Duration::from_secs(workload_seconds + 10);
@@ -334,11 +337,14 @@ pub(super) fn run_one(
         // Fixed work: throughput is work units over the whole run's elapsed time.
         Workload::External(external) => {
             external.wait(&mut child)?;
-            external.throughput(workload_started.elapsed().as_secs_f64())
+            let elapsed = workload_started.elapsed().as_secs_f64();
+            partly_profiled = flags.is_some() && !covers_run(seconds, elapsed);
+            external.throughput(elapsed)
         }
     };
     let mut sample = Sample {
         throughput,
+        partly_profiled,
         profiler_cpu_percent: last.map(|(ticks, _)| cpu_percent(ticks, wall, clock_ticks())),
         profiler_rss_kib: last.map(|(_, rss)| rss),
         event_rate: None,
@@ -385,6 +391,19 @@ fn series(samples: &[&Sample], select: fn(&Sample) -> Option<f64>) -> Value {
     }
 }
 
+/// Whether a profile of `seconds` covers enough of a run of `elapsed` seconds that the run's throughput shows the
+/// profiler's cost rather than diluting it.
+fn covers_run(seconds: u64, elapsed: f64) -> bool {
+    seconds as f64 >= 0.95 * elapsed
+}
+
+/// A probe set that completed some rounds and lost others means the suite did not do what it set out to.
+fn partly_completed(completed: &[usize], rounds: u32) -> bool {
+    completed
+        .iter()
+        .any(|&runs| runs > 0 && runs != rounds as usize)
+}
+
 /// A probe set is PASS only when it completed every round: a set that lost one is not comparable with the complete
 /// baselines, so it is DEGRADED, never a PASS and never silently a smaller sample.
 fn set_status(completed: usize, rounds: u32) -> &'static str {
@@ -418,6 +437,7 @@ pub(super) fn run(
         "# Isolated overhead defaults.\n",
     )?;
     let mut stage = "preflight";
+    let mut lost_rounds = false;
     let mut cases = Vec::new();
     let result = (|| -> anyhow::Result<Value> {
         evidence::metadata_with_kind(
@@ -499,7 +519,8 @@ pub(super) fn run(
             }
             let throughput = series(&refs, |s| Some(s.throughput));
             let median = throughput["median"].as_f64().unwrap_or(0.0);
-            let overhead = throughput_overhead_percent(disabled.median, median);
+            let overhead = throughput_overhead_percent(disabled.median, median)
+                .filter(|_| !refs.iter().any(|sample| sample.partly_profiled));
             configs.push(json!({"id":id,"label":label,"status":status,"runs":refs.len(),
                 "reason":degraded.get(id),
                 "workload_throughput_iterations_per_s":throughput,"throughput_overhead_percent_vs_disabled":overhead,
@@ -514,6 +535,10 @@ pub(super) fn run(
                     overhead.map_or("n/a".to_owned(), |v| format!("{v:.2}")),
                     throughput["q1"].as_f64().unwrap_or(0.0), throughput["q3"].as_f64().unwrap_or(0.0), refs.len())}));
         }
+        lost_rounds = partly_completed(
+            &samples.iter().map(|set| set.len()).collect::<Vec<_>>(),
+            rounds,
+        );
         Ok(
             json!({"workload":workload_identity,"warm_up_seconds":warm_up_seconds,
             "cache_policy":"same workload, settings and scene in every run; one unmeasured warm-up run before the rounds; page cache not dropped by the harness",
@@ -522,7 +547,7 @@ pub(super) fn run(
             "irq_used":irq,"clock_ticks_per_second":clock_ticks(),"degraded":degraded}),
         )
     })();
-    let status = if result.is_ok() {
+    let status = if result.is_ok() && !lost_rounds {
         "PASS"
     } else if stage == "preflight" {
         "BLOCKED"
@@ -581,6 +606,14 @@ mod tests {
         assert_eq!(throughput_overhead_percent(100.0, 97.5), Some(2.5));
         assert_eq!(throughput_overhead_percent(0.0, 1.0), None);
         assert!((cpu_percent(250, 10.0, 100.0) - 25.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_short_profile_or_a_lost_round_is_not_reported_as_measured() {
+        assert!(covers_run(60, 60.0));
+        assert!(!covers_run(10, 300.0));
+        assert!(!partly_completed(&[3, 3, 0], 3));
+        assert!(partly_completed(&[3, 2], 3));
     }
 
     #[test]
