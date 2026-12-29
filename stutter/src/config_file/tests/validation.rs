@@ -532,3 +532,29 @@ fn research_paths_are_judged_by_configuration_validation() {
         assert!(error.contains("must all be absolute"), "{wrong}: {error}");
     }
 }
+
+#[test]
+fn a_high_risk_family_made_autonomous_is_refused_by_its_lint() {
+    let toml = r#"
+            daemon_preset = "gaming-low-risk"
+
+            [autotune]
+
+            [[autotune.workload_policy.rules]]
+            situation = "browser_focused"
+            allowed_families = ["resctrl"]
+            allowed_objectives = ["browser_interactivity"]
+            autonomous_families = ["resctrl"]
+        "#;
+    let parsed = parse_user_config_toml_versioned(toml).unwrap();
+
+    let error = daemon_config_from_user_config(
+        Some(&parsed.file),
+        None,
+        crate::daemon_policy::ActionSource::Test,
+    )
+    .unwrap_err();
+    let error = format!("{error:#}");
+
+    assert!(error.contains("high-risk action family"), "{error}");
+}

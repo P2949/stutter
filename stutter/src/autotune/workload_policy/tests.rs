@@ -320,3 +320,11 @@ fn a_family_matches_its_own_kind_and_separated_variants_but_never_a_longer_word(
     assert!(!family_matches("", "nice"));
     assert!(!family_matches("nice", ""));
 }
+
+/// A high-risk family reaches the lint from a configured rule, which refuses it with the reason; a name that is
+/// no family at all is still refused when the rule is read.
+#[test]
+fn a_configured_high_risk_family_is_refused_by_its_lint() {
+    assert!(validate_action_family_name("resctrl").is_ok());
+    assert!(validate_action_family_name("resctrll").is_err());
+}

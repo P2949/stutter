@@ -95,8 +95,10 @@ pub fn validate_workload_policy_rule(rule: &WorkloadPolicyRule) -> anyhow::Resul
     Ok(())
 }
 
+/// A high-risk family is accepted here so that `lint_workload_policy` can say why it may not be autonomous; no
+/// autonomous contract covers any of them, so naming one grants nothing.
 pub fn validate_action_family_name(family: &str) -> anyhow::Result<()> {
-    if !known_action_family(family) {
+    if !known_action_family(family) && !super::lint::high_risk_family(family) {
         anyhow::bail!(
             "unknown workload policy action family {family:?}; valid families are {}",
             known_action_families().join(", ")

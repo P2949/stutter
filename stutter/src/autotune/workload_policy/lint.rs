@@ -156,7 +156,7 @@ fn lint_rule(
 
 /// Families whose actions are high risk however they are configured. CPU and GPU power are high
 /// risk only for some settings, which the daemon's own risk gate judges per action.
-fn high_risk_family(family: &str) -> bool {
+pub(super) fn high_risk_family(family: &str) -> bool {
     matches!(
         family,
         "pm_qos"
