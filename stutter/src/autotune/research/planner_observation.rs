@@ -9,6 +9,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{ResearchAction, action_latency::IdentityRef, child_verify::AttemptProcess};
+use crate::autotune::planning::{denial::CandidateDenyReason, model::PlannerSummary};
 
 /// The file, beside the study, holding the planner's per-attempt observations.
 pub const FILE: &str = "planner-observation.json";
@@ -29,6 +30,8 @@ struct Entry {
     /// Passes that ran but denied every authorized action: a refusal, not an indication that none was needed.
     #[serde(default)]
     denied: u64,
+    #[serde(default)]
+    owner_denied: u64,
     lost: u64,
     source_quality: String,
 }
@@ -39,6 +42,27 @@ struct Record {
     schema: u32,
     action: String,
     attempts: Vec<Entry>,
+}
+
+/// `None` unless the pass offered nothing because proposals were denied; `Some(true)` when an external owner of the
+/// setting (or an unreadable owner state) was the only thing any of them was denied for.
+pub(super) fn denial(planner: &PlannerSummary) -> Option<bool> {
+    let other = !planner.missing_capabilities.is_empty()
+        || !planner.workload_blocked.is_empty()
+        || !planner.manual_only_suggestions.is_empty();
+    let denied = planner.selected.is_none()
+        && planner.eligible_candidates.is_empty()
+        && (other
+            || !planner.grouped_denials.is_empty()
+            || !planner.top_denied_candidates.is_empty());
+    denied.then(|| {
+        !other
+            && !planner.grouped_denials.is_empty()
+            && planner
+                .grouped_denials
+                .iter()
+                .all(|group| group.reason == CandidateDenyReason::ExternallyOwnedResource)
+    })
 }
 
 /// Why the record cannot support a justified abstention of this action over these completed attempts, or `Ok`.
@@ -85,7 +109,11 @@ pub fn verify(
             return Err("PlannerHadACandidate");
         }
         if entry.denied != 0 {
-            return Err("PlannerDeniedTheAction");
+            return Err(if entry.owner_denied == entry.denied {
+                "PlannerDeniedForExternalOwner"
+            } else {
+                "PlannerDeniedTheAction"
+            });
         }
     }
     Ok(())
@@ -133,6 +161,8 @@ pub fn matches_windows(
         let same = entry["evaluations"].as_u64() == Some(counted("evaluations")?)
             && entry["candidates"].as_u64() == Some(candidates)
             && entry["denied"].as_u64().unwrap_or(0) == counted("denied_evaluations")?
+            && entry["owner_denied"].as_u64().unwrap_or(0)
+                == window["owner_denied"].as_u64().unwrap_or(0)
             && entry["lost"].as_u64() == Some(lost)
             && entry["source_quality"].as_str() == Some(if direct { "direct" } else { "derived" })
             && entry["start_unix"].as_u64() == Some(start)

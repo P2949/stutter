@@ -360,7 +360,7 @@ pub(crate) fn advanced_case_projection(
     ];
     const WHY: &[&str] = &[
         "no witness: pointer capture, window behaviour and IME need physical observation",
-        "needs a matching controller; no hardware is bought for it",
+        "MissingInputHardware: needs a matching controller; no hardware is bought for it",
         "no witness that the launch path applies Wine fullscreen FSR to this game",
         "no witness that the game uses a compatible AGS API; the flag alone is not support",
         "the tool downloads its components into the prefix at launch, so the build under test cannot be frozen",

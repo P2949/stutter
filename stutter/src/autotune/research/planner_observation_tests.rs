@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 
 use super::*;
+use crate::autotune::planning::model::PlannerDenySummary;
 
 fn processes() -> Vec<AttemptProcess> {
     (0..8)
@@ -110,6 +111,34 @@ fn an_attempt_in_which_the_planner_denied_the_action_is_not_a_justified_abstenti
     assert_eq!(check(&denied), Err("PlannerDeniedTheAction"));
     // A record without the field (written before it existed) reads as none denied.
     assert_eq!(check(&record(|_| {})), Ok(()));
+}
+
+#[test]
+fn a_denial_only_for_an_external_owner_is_recorded_as_that() {
+    let owned = record(|v| {
+        v["attempts"][3]["denied"] = 2.into();
+        v["attempts"][3]["owner_denied"] = 2.into();
+    });
+    assert_eq!(check(&owned), Err("PlannerDeniedForExternalOwner"));
+    let mixed = record(|v| {
+        v["attempts"][3]["denied"] = 2.into();
+        v["attempts"][3]["owner_denied"] = 1.into();
+    });
+    assert_eq!(check(&mixed), Err("PlannerDeniedTheAction"));
+
+    let group = |reason| PlannerDenySummary {
+        reason,
+        reason_code: String::new(),
+        count: 1,
+    };
+    let mut planner = PlannerSummary::default();
+    assert_eq!(denial(&planner), None);
+    planner.grouped_denials = vec![group(CandidateDenyReason::ExternallyOwnedResource)];
+    assert_eq!(denial(&planner), Some(true));
+    planner
+        .grouped_denials
+        .push(group(CandidateDenyReason::UserExplicitSetting));
+    assert_eq!(denial(&planner), Some(false));
 }
 
 /// The sealed observation is only what the attempts' own raw windows counted: an entry that differs from its window in

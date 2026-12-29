@@ -407,7 +407,12 @@ fn open_items(out: &mut String, planned: &[&Value]) {
     }
     let counts: Vec<String> = cells
         .iter()
-        .map(|(what, n)| format!("{what} {n}"))
+        .map(
+            |(what, n)| match blockers::lookup(what).and_then(|entry| entry.0) {
+                Some(name) => format!("{what} [plan code {name}] {n}"),
+                None => format!("{what} {n}"),
+            },
+        )
         .collect();
     let _ = writeln!(
         out,

@@ -38,7 +38,9 @@ fn why_no_study(cases: &str) -> &'static str {
         "CP-EM-WAYLAND-UI" => {
             "no witness: pointer capture, window behaviour and IME need physical observation"
         }
-        "CP-GE-PAD" => "needs a matching controller; no hardware is bought for it",
+        "CP-GE-PAD" => {
+            "MissingInputHardware: needs a matching controller; no hardware is bought for it"
+        }
         "CP-GE-FULLSCREEN-FSR" => {
             "no witness that the launch path applies Wine fullscreen FSR to this game"
         }
