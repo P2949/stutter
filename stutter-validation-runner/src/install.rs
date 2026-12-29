@@ -347,6 +347,7 @@ pub fn execute(plan: &InstallPlan, activate: bool) -> Result<(), String> {
         return Err("the planned unit list is incomplete".to_owned());
     }
     refuse_pending_resume(&plan.current_link)?;
+    refuse_replacing_a_live_campaign(&plan.current_link, &plan.campaign_state)?;
     let owner = (crate::sys::effective_uid() == 0).then_some((0, 0));
     let mut destinations: Vec<&Path> = vec![&plan.runner_destination];
     destinations.extend(
@@ -460,6 +461,44 @@ fn refuse_pending_resume(current_link: &Path) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Another campaign that has made a privileged request and was not cancelled may still be executing: the runner cannot
+/// tell, so the operator says so by cancelling it. Reinstalling the current campaign is not a replacement.
+fn refuse_replacing_a_live_campaign(current_link: &Path, incoming: &Path) -> Result<(), String> {
+    let told = |e: std::io::Error| format!("{}: {e}", current_link.display());
+    let current = match fs::read_link(current_link) {
+        Ok(current) => current,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(told(error)),
+    };
+    if current == incoming {
+        return Ok(());
+    }
+    let acted = match fs::read_dir(current_link.join("privileged-receipts")) {
+        Ok(entries) => entries.count() > 0,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(told(error)),
+    };
+    if !acted {
+        return Ok(());
+    }
+    let cancelled = match fs::read(current_link.join("boot-state.json")) {
+        Ok(bytes) => {
+            serde_json::from_slice::<crate::state::RunnerState>(&bytes)
+                .map_err(|e| format!("{}: {e}", current_link.display()))?
+                .cancelled
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(told(error)),
+    };
+    if cancelled {
+        return Ok(());
+    }
+    Err(format!(
+        "the current campaign at {} has made privileged requests and is not cancelled; cancel it first",
+        current.display()
+    ))
 }
 
 /// Points `link` at `target` atomically and durably.

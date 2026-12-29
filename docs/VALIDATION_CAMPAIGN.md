@@ -123,7 +123,8 @@ authorization and runs `runner install` through `sudo -n` (or directly as root).
 re-validates everything (staged file owned by the invoking user, owner == invoker, repository,
 runner digest, units present) and installs only fixed files to fixed locations. Without root
 or passwordless sudo the result is `BLOCKED_PRIVILEGE_BOOTSTRAP`; authentication is never
-bypassed. After a successful bootstrap no further interaction is required. `--dry-run` prints
+bypassed. A different campaign that has made a privileged request is replaced only after it is cancelled
+(`validation-campaign cancel`), because the runner cannot tell whether it is still executing. After a successful bootstrap no further interaction is required. `--dry-run` prints
 the authorization without changing anything.
 
 **Resume.** The oneshot resume unit restarts the controller after a reboot: only the pinned

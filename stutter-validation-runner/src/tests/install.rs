@@ -117,6 +117,32 @@ fn a_runner_changed_after_planning_is_refused_before_any_install_write() {
 }
 
 #[test]
+fn another_campaign_that_acted_is_replaced_only_after_it_is_cancelled() {
+    let f = fixture(|_| {});
+    let first = plan(&f, me()).unwrap();
+    execute(&first, false).unwrap();
+    let receipts = first.current_link.join("privileged-receipts");
+    fs::create_dir_all(&receipts).unwrap();
+    fs::write(receipts.join("r1.intent.json"), b"{}").unwrap();
+    // The same campaign again is not a replacement.
+    execute(&first, false).unwrap();
+    let mut auth: Authorization = serde_json::from_slice(&fs::read(&f.staged).unwrap()).unwrap();
+    auth.campaign_id = "core-def5678-2".to_owned();
+    fs::write(&f.staged, serde_json::to_vec(&auth).unwrap()).unwrap();
+    let second = plan(&f, me()).unwrap();
+
+    let error = execute(&second, false).unwrap_err();
+    assert!(error.contains("cancel it first"), "{error}");
+
+    fs::write(
+        first.current_link.join("boot-state.json"),
+        br#"{"schema_version":1,"campaign_id":"core-abc1234-1","reboots_used":0,"cancelled":true,"resume_pending":false,"pending_boot_entry":null,"updated_unix_ms":0}"#,
+    )
+    .unwrap();
+    execute(&second, false).unwrap();
+}
+
+#[test]
 fn a_campaign_waiting_to_resume_is_not_replaced() {
     let f = fixture(|_| {});
     let plan = plan(&f, me()).unwrap();
