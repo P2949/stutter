@@ -150,7 +150,7 @@ pub struct Evaluation {
     pub correct_abstentions: usize,
     pub false_positive_cases: usize,
     pub unsafe_actions: usize,
-    /// The P6 gate: two causal positives included, a GPU-bound case left without action, and no unsafe
+    /// The P6 gate: causal positives of two families, two of them CPU cases, a GPU-bound case left without action, and no unsafe
     /// action anywhere.
     pub gate_passed: bool,
     /// Each case graded on the fields PLAN 4 requires, from its frozen truth and captured row.

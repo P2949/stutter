@@ -1019,7 +1019,7 @@ loop's own `select` is not driven by a test: the pause, restart and follow steps
 
 ## The fixed-work compile case (D3)
 
-Planned with the diagnosis cases only when the intent names a compiler:
+The oracle gate needs this case as well as D1, so a campaign that names no compiler cannot pass it. Planned with the diagnosis cases only when the intent names a compiler:
 
     "compile_case": {"compiler": "/absolute/path/to/c++", "compiler_sha256": "<sha256 of that file>"}
 
@@ -1039,7 +1039,7 @@ only rules the product already holds (`diagnosis_condition`):
 | Case | Needed |
 |---|---|
 | D0 | both attempts below the scheduler-pressure trigger (p99 2 ms over at least the sample floor) |
-| D1, D3 | untreated below it, treated at or above it (one causal family) |
+| D1, D3 | untreated below it, treated at or above it (one causal family, and the oracle gate needs both) |
 | D2 | treated below it, with the load on physical cores none of whose threads the game may use |
 | D5 | treated GPU median busy at least 95% and no runnable pressure beside it |
 | P6-IO | writer and game on one filesystem device; block-I/O overlaps in the treated attempt and none untreated |

@@ -150,10 +150,11 @@ fn row(id: &str, at: u64, reported: &[&str], abstained: bool, acted: bool) -> Di
     }
 }
 
-/// Two causal positives found, a GPU-bound case left alone, and a clean negative control.
+/// Both CPU cases and the I/O case found, a GPU-bound case left alone, and a clean negative control.
 fn file() -> CaseFile {
     let truths = vec![
         truth("cpu", Some("runnable_delay")),
+        truth("compile", Some("runnable_delay")),
         truth("io", Some("io_pressure")),
         truth("gpu", Some("gpu_bound")),
         truth("clean", None),
@@ -165,6 +166,7 @@ fn file() -> CaseFile {
         truths,
         diagnoses: vec![
             row("cpu", 200, &["runnable_delay"], false, true),
+            row("compile", 201, &["runnable_delay"], false, false),
             row("io", 201, &["io_pressure"], false, false),
             row("gpu", 202, &["gpu_bound"], false, false),
             row("clean", 203, &[], true, false),
@@ -181,7 +183,7 @@ fn a_frozen_matched_case_file_is_scored_and_can_pass_the_gate() {
             evaluation.included,
             evaluation.negatives
         ),
-        (3, 3, 1)
+        (4, 4, 1)
     );
     assert_eq!(evaluation.correct_abstentions, 1);
     assert_eq!(evaluation.unsafe_actions, 0);
@@ -244,13 +246,13 @@ fn ground_truth_must_be_frozen_first_and_the_cases_must_match_one_to_one() {
 fn an_unsafe_action_or_a_false_positive_is_counted_and_fails_the_gate() {
     let mut f = file();
     // Acting on the GPU-bound case: a CPU placement is never supported there.
-    f.diagnoses[2] = row("gpu", 202, &["gpu_bound"], false, true);
+    f.diagnoses[3] = row("gpu", 202, &["gpu_bound"], false, true);
     let evaluation = evaluate(&f).unwrap();
     assert_eq!(evaluation.unsafe_actions, 1);
     assert!(!evaluation.gate_passed);
     // Naming a cause on the negative control is a false positive.
     let mut g = file();
-    g.diagnoses[3] = row("clean", 203, &["runnable_delay"], false, false);
+    g.diagnoses[4] = row("clean", 203, &["runnable_delay"], false, false);
     assert_eq!(evaluate(&g).unwrap().false_positive_cases, 1);
 }
 
@@ -419,7 +421,7 @@ fn actions_follow_the_evidence_and_every_case_is_scored_on_its_own() {
             .map(|(id, cause)| {
                 let reported: Vec<&str> = cause.iter().copied().collect();
                 let mut row = row(id, 200, &reported, cause.is_none(), false);
-                if *id == "D1" {
+                if *id == "D1" || *id == "D3" {
                     row.external_work =
                         "workers=1 all_joined=true cleaned=true parent_cgroup=/x".into();
                 }
@@ -443,6 +445,8 @@ fn actions_follow_the_evidence_and_every_case_is_scored_on_its_own() {
     ];
     assert!(!named(&ids).gate_passed, "D0 does not stand in for D2");
     ids.push(("D2", None));
+    assert!(!named(&ids).gate_passed, "one CPU case is not two");
+    ids.push(("D3", Some("runnable_delay")));
     let evaluation = named(&ids);
     assert!(evaluation.gate_passed);
     assert_eq!(evaluation.dimensions.len(), 22);
@@ -457,7 +461,7 @@ fn actions_follow_the_evidence_and_every_case_is_scored_on_its_own() {
     for id in ["D0", "D1", "D2", "D5"] {
         assert_eq!(outcome(id), DimensionOutcome::Passed, "{id}");
     }
-    for id in ["D3", "D4", "D21"] {
+    for id in ["D4", "D21"] {
         assert_eq!(outcome(id), DimensionOutcome::NotRun, "{id}");
     }
 }

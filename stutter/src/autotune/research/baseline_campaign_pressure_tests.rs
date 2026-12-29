@@ -283,7 +283,7 @@ fn one_campaign_holding_every_stage_runs_and_verifies() {
         "{dispositions:#?}"
     );
     assert_eq!(count(|s| matches!(s, Stage::PressureControl(_))), 1);
-    assert_eq!(count(|s| matches!(s, Stage::Diagnosis(_))), 5);
+    assert_eq!(count(|s| matches!(s, Stage::Diagnosis(_))), 6);
     for study in &dispositions {
         let expected = match study.stage {
             Stage::Action(_) => (Some(StudyResult::Unqualified), "ActionNotIndicated"),
@@ -304,3 +304,15 @@ fn one_campaign_holding_every_stage_runs_and_verifies() {
 
 #[path = "baseline_campaign_oracle_tests.rs"]
 mod oracle;
+
+/// Any file stands for the compiler a diagnosis campaign names: the rig's worker is a spinner, not a compile.
+pub(in crate::autotune::research) fn stand_in_compiler(
+    root: &std::path::Path,
+) -> crate::autotune::research::oracle_cases::diagnosis_case::compile_load::CompileCase {
+    let compiler = root.join("cc");
+    std::fs::write(&compiler, "stand-in").unwrap();
+    crate::autotune::research::oracle_cases::diagnosis_case::compile_load::CompileCase {
+        compiler,
+        compiler_sha256: stutter_core::hash::sha256_hex(b"stand-in"),
+    }
+}

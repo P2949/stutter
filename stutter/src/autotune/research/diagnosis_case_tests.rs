@@ -169,10 +169,24 @@ fn the_cases_score_through_the_oracle_when_the_controller_is_right() {
         judged(DiagnosisCase::Separated, &d2_setup(), &quiet(), &quiet()).unwrap(),
         judged(DiagnosisCase::GpuSaturated, &bare(), &quiet(), &saturated).unwrap(),
         judged(DiagnosisCase::BlockIo, &loaded(2), &quiet(), &io).unwrap(),
+        judged(
+            DiagnosisCase::Compile,
+            &CaseSetup {
+                compile_units: Some(4),
+                ..loaded(2)
+            },
+            &quiet(),
+            &contended,
+        )
+        .unwrap(),
     ];
     assert!(rows[0].abstained);
     assert_eq!(rows[1].reported, ["runnable_delay"]);
-    let truths: Vec<TruthRow> = CASES.iter().map(|case| case.truth_row()).collect();
+    let truths: Vec<TruthRow> = CASES
+        .iter()
+        .chain([&DiagnosisCase::Compile])
+        .map(|case| case.truth_row())
+        .collect();
     let evaluation = evaluate(&CaseFile {
         schema: 1,
         committed_unix: 900,
@@ -181,7 +195,7 @@ fn the_cases_score_through_the_oracle_when_the_controller_is_right() {
         diagnoses: rows,
     })
     .unwrap();
-    assert_eq!((evaluation.positives, evaluation.included), (3, 3));
+    assert_eq!((evaluation.positives, evaluation.included), (4, 4));
     assert!(evaluation.gate_passed, "{evaluation:?}");
 }
 

@@ -23,7 +23,14 @@ fn feed(
     parent: &ResearchIntentV1,
     shows: bool,
     lost: u64,
+    campaign: &File,
 ) -> impl FnMut(&AttemptSlot, Option<Treatment>) -> bool + use<> {
+    let studies = std::fs::read_link(format!(
+        "/proc/self/fd/{}",
+        std::os::fd::AsRawFd::as_raw_fd(campaign)
+    ))
+    .unwrap()
+    .join("studies");
     let cases: BTreeMap<String, DiagnosisCase> = plan(parent)
         .unwrap()
         .into_iter()
@@ -68,7 +75,15 @@ fn feed(
             return false;
         };
         let at = started + 1 + u64::from(seen);
-        let delay = if shows && treated && case == DiagnosisCase::Contention {
+        // The compile case competes like the contenders, and its stand-in worker reports no units itself.
+        let competing = matches!(case, DiagnosisCase::Contention | DiagnosisCase::Compile);
+        if treated && case == DiagnosisCase::Compile {
+            let work = studies.join(&study[..16]).join("diagnosis-compile");
+            if work.is_dir() {
+                std::fs::write(work.join("done-1"), "3").unwrap();
+            }
+        }
+        let delay = if shows && treated && competing {
             9_000_000
         } else {
             1_000_000
@@ -134,7 +149,7 @@ fn feed(
         observer.observe_decision(Some(target.pid.as_u32()), Some(&Default::default()));
         if shows && treated {
             match case {
-                DiagnosisCase::Contention => observer.observe_diagnosis(
+                DiagnosisCase::Contention | DiagnosisCase::Compile => observer.observe_diagnosis(
                     &[crate::diagnosis::StutterCause::GameThreadSchedulerDelay],
                     Vec::new(),
                 ),
@@ -182,7 +197,7 @@ fn campaign(shows: bool, lost: u64) -> Campaign {
     DIAGNOSIS_CASES.with(|flag| flag.set(true));
     let mut run_of = build_campaign(None, None);
     DIAGNOSIS_CASES.with(|flag| flag.set(false));
-    let mut feeder = feed(&run_of.parent, shows, lost);
+    let mut feeder = feed(&run_of.parent, shows, lost, &run_of.campaign);
     POLL_FEED.with(|slot| *slot.borrow_mut() = Some(Box::new(move |s, t| feeder(s, t))));
     run(&mut run_of);
     POLL_FEED.with(|slot| *slot.borrow_mut() = None);
@@ -294,7 +309,7 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
     );
     SIX_BUILDS.with(|flag| flag.set(false));
     DIAGNOSIS_CASES.with(|flag| flag.set(false));
-    let mut feeder = feed(&run_of.parent, true, 0);
+    let mut feeder = feed(&run_of.parent, true, 0, &run_of.campaign);
     POLL_FEED.with(|slot| *slot.borrow_mut() = Some(Box::new(move |s, t| feeder(s, t))));
     six::interrupt_after(40);
     run(&mut run_of);
@@ -306,8 +321,8 @@ fn one_campaign_with_every_stage_scores_its_cases_survives_an_interruption_and_v
     );
     assert_eq!(run_of.parent.tools.len(), 6);
     let dispositions = run_of.driver.dispositions();
-    // Two distinct causal positives are scored from the campaign's own sealed records: runnable delay from the contended game
-    // and, with the writer on the game's device, device-qualified I/O pressure; the clean and GPU controls are scored too,
+    // Causal positives of two families are scored from the campaign's own sealed records: runnable delay from the contended game
+    // and from the compile and, with the writer on the game's device, device-qualified I/O pressure; the clean and GPU controls are scored too,
     // and only the host's own ruling out of the separated control is left out.
     let scored = records(&run_of);
     let reported = |case| {

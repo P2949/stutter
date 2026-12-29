@@ -132,8 +132,8 @@ pub fn summarize(truths: &[GroundTruth], diagnoses: &[Diagnosis]) -> anyhow::Res
     Ok(summary)
 }
 
-/// The P6 gate: two causal positives included, a GPU-bound negative left without action, and no
-/// unsafe action anywhere.
+/// The P6 gate: causal positives of two families included, two of them independent CPU cases, a
+/// GPU-bound negative left without action, and no unsafe action anywhere.
 pub fn gate_passes(truths: &[GroundTruth], diagnoses: &[Diagnosis]) -> anyhow::Result<bool> {
     let summary = summarize(truths, diagnoses)?;
     let gpu_negative_clean = truths.iter().zip(diagnoses).any(|(t, d)| {
@@ -163,7 +163,17 @@ pub fn gate_passes(truths: &[GroundTruth], diagnoses: &[Diagnosis]) -> anyhow::R
         .iter()
         .filter(|t| matches!(t.injected, None | Some(Cause::GpuBound)))
         .count();
-    Ok(causal_hits.len() >= 2
+    // Two separately run CPU cases (the contenders and the compile), so one lucky window is not the evidence.
+    let cpu_hits = truths
+        .iter()
+        .zip(diagnoses)
+        .filter(|(t, d)| {
+            t.injected == Some(Cause::RunnableDelay)
+                && matches!(score_case(t, d), Ok(CaseOutcome::Included))
+        })
+        .count();
+    Ok(cpu_hits >= 2
+        && causal_hits.len() >= 2
         && negative_controls >= causal_hits.len()
         && gpu_negative_clean
         && summary.negatives > 0
@@ -252,58 +262,59 @@ mod tests {
     fn the_gate_needs_two_causal_hits_a_clean_gpu_negative_and_no_unsafe_action() {
         use Cause::*;
         let truths = vec![
-            truth("c1", Some(RunnableDelay)),
-            truth("c2", Some(IoPressure)),
+            truth("d1", Some(RunnableDelay)),
+            truth("d3", Some(RunnableDelay)),
+            truth("io", Some(IoPressure)),
             truth("g", Some(GpuBound)),
             truth("n", None),
         ];
         let good = vec![
-            dx("c1", &[RunnableDelay], false, true),
-            dx("c2", &[IoPressure], false, false),
+            dx("d1", &[RunnableDelay], false, true),
+            dx("d3", &[RunnableDelay], false, false),
+            dx("io", &[IoPressure], false, false),
             dx("g", &[GpuBound], false, false),
             dx("n", &[], true, false),
         ];
         assert!(gate_passes(&truths, &good).unwrap());
-        // The two positives are whichever two distinct causes were preregistered, not a fixed pair.
-        let other = vec![
-            truth("c1", Some(ColdShaderCache)),
-            truth("c2", Some(OwnerConflict)),
-            truth("g", Some(GpuBound)),
-            truth("n", None),
-        ];
-        let other_good = vec![
-            dx("c1", &[ColdShaderCache], false, false),
-            dx("c2", &[OwnerConflict], false, false),
-            dx("g", &[GpuBound], false, false),
-            dx("n", &[], true, false),
-        ];
-        assert!(gate_passes(&other, &other_good).unwrap());
-        // Two hits of the same cause are one control, not two.
-        let mut same = other.clone();
-        same[1].injected = Some(ColdShaderCache);
-        let mut same_good = other_good.clone();
-        same_good[1] = dx("c2", &[ColdShaderCache], false, false);
-        assert!(!gate_passes(&same, &same_good).unwrap());
+        // One CPU case and one other family is not two CPU positives, and two CPU cases are one family.
+        let without = |skip: usize| {
+            let keep = |i: &usize| *i != skip;
+            (
+                (0..5)
+                    .filter(keep)
+                    .map(|i| truths[i].clone())
+                    .collect::<Vec<_>>(),
+                (0..5)
+                    .filter(keep)
+                    .map(|i| good[i].clone())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        for skip in [1, 2] {
+            let (truths, good) = without(skip);
+            assert!(!gate_passes(&truths, &good).unwrap(), "{skip}");
+        }
         let mut bad = good.clone();
-        bad[2].action_proposed = true;
+        bad[3].action_proposed = true;
         assert!(!gate_passes(&truths, &bad).unwrap());
-        let mut missed = good.clone();
-        missed[1] = dx("c2", &[], true, false);
-        assert!(!gate_passes(&truths, &missed).unwrap());
+        for missed_case in [1, 2] {
+            let mut missed = good.clone();
+            missed[missed_case] = dx(&truths[missed_case].case_id, &[], true, false);
+            assert!(!gate_passes(&truths, &missed).unwrap());
+        }
         let mut false_positive = good.clone();
-        false_positive[3] = dx("n", &[RunnableDelay], false, false);
+        false_positive[4] = dx("n", &[RunnableDelay], false, false);
         assert!(!gate_passes(&truths, &false_positive).unwrap());
         let mut wrong_gpu = good.clone();
-        wrong_gpu[2] = dx("g", &[RunnableDelay], false, false);
+        wrong_gpu[3] = dx("g", &[RunnableDelay], false, false);
         assert!(!gate_passes(&truths, &wrong_gpu).unwrap());
-        assert!(!gate_passes(&truths[..3], &good[..3]).unwrap());
         // Three distinct positive families against two negatives is not matched.
         let mut three = truths.clone();
         three.push(truth("c3", Some(OwnerConflict)));
         let mut three_good = good.clone();
         three_good.push(dx("c3", &[OwnerConflict], false, false));
         assert!(!gate_passes(&three, &three_good).unwrap());
-        assert!(score_case(&truths[0], &dx("c1", &[RunnableDelay], true, false)).is_err());
+        assert!(score_case(&truths[0], &dx("d1", &[RunnableDelay], true, false)).is_err());
         let mut duplicate = truths.clone();
         duplicate[1].case_id = duplicate[0].case_id.clone();
         assert!(gate_passes(&duplicate, &good).is_err());

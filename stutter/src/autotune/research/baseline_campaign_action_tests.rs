@@ -448,6 +448,9 @@ fn build_campaign(
         super::baseline_campaign::six::six(&mut parent);
     }
     parent.diagnosis_cases = DIAGNOSIS_CASES.with(std::cell::Cell::get);
+    if parent.diagnosis_cases {
+        parent.compile_case = Some(qualified::pressure::stand_in_compiler(root.path()));
+    }
     parent.validate().unwrap();
     let rules: RuleRegistry = Default::default();
     let host = NativeHost {
