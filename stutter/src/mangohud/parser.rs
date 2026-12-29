@@ -58,9 +58,13 @@ pub(crate) fn read_frame_events_counted(
         let mut line = String::new();
         match super::guarded::read_bounded_line(&mut reader, &mut line) {
             Ok(0) => None,
-            Ok(_) => {
+            Ok(consumed) => {
                 let kept = line.trim_end_matches(['\n', '\r']).len();
                 line.truncate(kept);
+                // An over-long row is discarded as it is read; it must count as a rejected row, not as a blank one.
+                if line.is_empty() && consumed > super::guarded::MAX_LINE_BYTES {
+                    line.push_str("over-long row");
+                }
                 Some(Ok(line))
             }
             Err(error) => Some(Err(error)),

@@ -115,10 +115,23 @@ pub fn render_watch_line(output: &DaemonStatusOutput) -> String {
         .map(|decision| decision.decision.as_str())
         .unwrap_or("none");
 
+    // With no snapshot read, the default state is not what the daemon is doing.
+    let read = |value: &str| {
+        if output.state_loaded {
+            value.to_owned()
+        } else {
+            "unknown".to_owned()
+        }
+    };
+    let (mode, phase) = (
+        read(&output.state.mode.to_string()),
+        read(output.state.phase.lifecycle_label()),
+    );
+    let (workload, action, rollback) = (read(&workload), read(action), read(rollback));
     format!(
         "daemon mode={} phase={} health={} watchdog_ok={} workload={} action={} rollback={} last_decision={} restore=\"{}\"\n",
-        output.state.mode,
-        output.state.phase.lifecycle_label(),
+        mode,
+        phase,
         output.current_health.state.as_str(),
         output.watchdog.ok,
         workload,
@@ -180,6 +193,9 @@ mod tests {
     #[test]
     fn daemon_watch_line_is_compact_and_notification_only_tracks_meaningful_changes() {
         let mut output = build_status_output_with_recent_decisions(0);
+        output.state_loaded = false;
+        assert!(render_watch_line(&output).contains("mode=unknown phase=unknown"));
+        output.state_loaded = true;
         output.state.mode = DaemonMode::ApplyLowRisk;
         output.state.phase = DaemonPhase::Apply;
         output.current_health = SystemHealthSnapshot {
