@@ -96,13 +96,11 @@ fn frame_spike_strength(frame: &FrameEvent, config: DiagnosisConfig) -> f32 {
     (0.20 + (excess_ms / 50.0) as f32).clamp(0.20, 0.60)
 }
 
-/// Whether the interrupt ran while a delayed task was waiting to run. The CPU is not compared: the validation corpus
-/// expects an interrupt on another CPU to be attributed.
+/// Whether the interrupt ran on a delayed task's CPU while that task was waiting to run there.
 fn during_a_wait(cluster: &SpikeCluster, irq: &IrqEventRecord) -> bool {
-    cluster
-        .points
-        .iter()
-        .any(|point| irq.exit_ns >= point.wakeup_ns && irq.enter_ns <= point.switch_ns)
+    cluster.points.iter().any(|point| {
+        irq.cpu == point.cpu && irq.exit_ns >= point.wakeup_ns && irq.enter_ns <= point.switch_ns
+    })
 }
 
 fn max_drm_fence_wait(events: &[DrmFenceEventRecord]) -> Option<&DrmFenceEventRecord> {

@@ -134,24 +134,8 @@ fn validation_corpus_real_irq_overlap() {
         "GPU evidence should not dominate real_irq_overlap"
     );
 
-    let candidate = find_candidate(&analysis, StutterCause::IrqDelayCandidate)
-        .expect("real_irq_overlap missing IRQ diagnosis candidate");
-    let candidate_evidence = candidate
-        .evidence
-        .iter()
-        .map(|item| item.message.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(
-        candidate_evidence.contains("IRQ"),
-        "real_irq_overlap IRQ candidate evidence did not mention IRQ; evidence was:\n{}",
-        candidate_evidence
-    );
-    assert!(
-        !candidate_evidence.contains("147") && !candidate_evidence.contains("148"),
-        "real_irq_overlap IRQ candidate evidence should stay focused on the correlated IRQ window and not report unrelated IRQ 147/148 noise; evidence was:\n{}",
-        candidate_evidence
-    );
+    // The interrupts ran on CPUs the delayed tasks were not waiting on.
+    assert!(find_candidate(&analysis, StutterCause::IrqDelayCandidate).is_none());
 }
 
 #[test]
@@ -471,7 +455,7 @@ fn validation_corpus_real_amd_gamescope_gpu_bound() {
 fn validation_corpus_real_nvidia_kwin_irq_overlap() {
     let analysis = assert_fixture_from_metadata("real_nvidia_kwin_irq_overlap");
 
-    assert_candidate_contains(&analysis, StutterCause::IrqDelayCandidate, &["IRQ"]);
+    assert!(find_candidate(&analysis, StutterCause::IrqDelayCandidate).is_none());
     assert!(
         analysis.artifacts_summary.irq_event_count > 0,
         "IRQ fixture should include IRQ artifacts"

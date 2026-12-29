@@ -2,7 +2,7 @@ name = "real_irq_overlap"
 schema_version = 23
 source = "sanitized-real-recording"
 quality_expectation = "High"
-description = "IRQ handler activity overlapped the scheduler-latency cluster while unrelated IRQ noise occurred outside the correlation window."
+description = "IRQ handler activity on another CPU overlapped the scheduler-latency cluster in time; it is not attributed."
 
 [platform]
 gpu_vendor = "NVIDIA"
@@ -22,12 +22,9 @@ capture_features = [
 ]
 
 [expected]
-primary_cause = "IrqDelayCandidate"
-expected_behavior = "must_diagnose"
-accepted_confidence = [
-    "Medium",
-    "High",
-]
+primary_cause = "Unknown"
+expected_behavior = "must_not_diagnose"
+accepted_confidence = ["Low"]
 data_quality = "High"
 
 [expected.artifacts]
@@ -45,7 +42,7 @@ dmabuf_events = 0
 gpu_engine_samples = 0
 
 [expected.evidence]
-contains = ["IRQ"]
+contains = []
 
 [privacy]
 titles_redacted = true

@@ -235,7 +235,7 @@ fn irq_candidate_message_includes_device_identity_when_metadata_has_irq_line() {
         irq_events: vec![IrqEventRecord {
             elapsed_ms: Some(100),
             irq: 137,
-            cpu: 1,
+            cpu: 0,
             enter_ns: 100_000_000,
             exit_ns: 104_000_000,
             duration_ns: 4_000_000,
@@ -251,7 +251,7 @@ fn irq_candidate_message_includes_device_identity_when_metadata_has_irq_line() {
             evidence.message.contains("IRQ 137")
                 && evidence.message.contains("amdgpu")
                 && evidence.message.contains("class=Gpu")
-                && evidence.message.contains("cpu=1")
+                && evidence.message.contains("cpu=0")
         }),
         "IRQ evidence should include device identity: {irq:#?}"
     );
@@ -357,7 +357,7 @@ fn irq_candidate_records_explicit_evidence_chain() {
         irq_events: vec![IrqEventRecord {
             elapsed_ms: Some(100),
             irq: 137,
-            cpu: 1,
+            cpu: 0,
             enter_ns: 100_000_000,
             exit_ns: 104_000_000,
             duration_ns: 4_000_000,
@@ -464,4 +464,34 @@ fn one_barely_significant_block_io_is_not_a_primary_cause() {
 
     assert_eq!(d.cause, StutterCause::Unknown);
     assert!(d.primary.is_none());
+}
+
+#[test]
+fn an_interrupt_on_another_cpu_is_not_blamed_for_the_wait() {
+    let cluster = spike_cluster(vec![spike_point(
+        100,
+        TaskClass::Unknown,
+        "worker",
+        3_000_000,
+    )]);
+    let irq_on = |cpu| RunArtifacts {
+        irq_events: vec![IrqEventRecord {
+            elapsed_ms: Some(100),
+            irq: 137,
+            cpu,
+            enter_ns: 100_000_000,
+            exit_ns: 104_000_000,
+            duration_ns: 4_000_000,
+        }],
+        ..Default::default()
+    };
+    let blamed = |cpu| {
+        candidate_index(
+            &diagnose_cluster(&cluster, &irq_on(cpu), 0),
+            StutterCause::IrqDelayCandidate,
+        )
+        .is_some()
+    };
+    assert!(blamed(0));
+    assert!(!blamed(1));
 }
