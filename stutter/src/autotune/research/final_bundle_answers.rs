@@ -473,3 +473,64 @@ pub(in super::super) fn section(response: &Value) -> String {
 #[cfg(test)]
 #[path = "final_bundle_answers_tests.rs"]
 mod tests;
+
+/// One gate of the campaign summary: its blockers, each with the plan's failure name where it has one. A note that
+/// names a plan failure (a rejected frame source) is listed too, since it does not block the gate.
+pub(in super::super) fn gate_line(gate: &Value) -> String {
+    let codes = |field: &str| -> Vec<String> {
+        gate[field]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(
+                |code| match blockers::lookup(code).and_then(|entry| entry.0) {
+                    Some(name) => format!("{code} [plan code {name}]"),
+                    None => code.to_owned(),
+                },
+            )
+            .collect()
+    };
+    let (blockers, notes) = (codes("blockers"), codes("notes"));
+    format!(
+        "- {}: {}{}{}\n",
+        gate["gate"].as_str().unwrap_or("?"),
+        if gate["accepted"] == true {
+            "accepted"
+        } else {
+            "not accepted"
+        },
+        if blockers.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", blockers.join(", "))
+        },
+        if notes.is_empty() {
+            String::new()
+        } else {
+            format!("; noted: {}", notes.join(", "))
+        },
+    )
+}
+
+#[cfg(test)]
+mod gate_line_tests {
+    use serde_json::json;
+
+    use super::gate_line;
+
+    #[test]
+    fn a_gate_line_names_the_plan_failure_and_a_rejected_frame_source() {
+        let line = gate_line(&json!({ "gate": "G3", "accepted": false,
+            "blockers": ["ResidentObservationRunnableFloor"], "notes": ["FramePrimaryClaimRejected"] }));
+        assert_eq!(
+            line,
+            "- G3: not accepted (ResidentObservationRunnableFloor [plan code NoGameRunnableSamples]); \
+             noted: FramePrimaryClaimRejected [plan code UntrustedFrameSource]\n"
+        );
+        assert_eq!(
+            gate_line(&json!({ "gate": "G0", "accepted": true, "blockers": [] })),
+            "- G0: accepted\n"
+        );
+    }
+}

@@ -357,6 +357,40 @@ mod tests {
     }
 
     #[test]
+    fn a_bridge_and_helpers_carrying_the_apps_environment_are_not_the_game() {
+        let f = Fixture::new();
+        let env = ["SteamAppId=1091500"];
+        f.add(
+            400,
+            "wineserver",
+            &env,
+            &["/proton/files/bin/wineserver"],
+            1,
+        );
+        // The 32-bit side of a WoW64 prefix: its own program, under the game's Steam app.
+        f.add(
+            401,
+            "services.exe",
+            &env,
+            &["C:\\windows\\syswow64\\services.exe"],
+            2,
+        );
+        f.add(
+            402,
+            "steam.exe",
+            &env,
+            &["c:\\windows\\system32\\steam.exe", &f.wine_arg()],
+            3,
+        );
+        assert_eq!(f.facts(owner(&f)).sight().unwrap(), Sighting::None);
+        f.add(500, "GameThread", &env, &[&f.wine_arg()], 900);
+        let Sighting::One(identity) = f.facts(owner(&f)).sight().unwrap() else {
+            panic!("the game alone is sighted")
+        };
+        assert_eq!(identity.pid, Pid::new(500));
+    }
+
+    #[test]
     fn two_attributable_processes_are_ambiguous() {
         let f = Fixture::new();
         let arg = f.wine_arg();

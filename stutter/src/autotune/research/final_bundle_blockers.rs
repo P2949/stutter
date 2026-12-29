@@ -2,7 +2,22 @@
 //! exact condition that would unblock it (PLAN 10). A reason not listed is stated as such, never given a guess.
 
 /// `(this build's code, the plan's name, what must be true before trying again)`.
-const CODES: [(&str, Option<&str>, &str); 81] = [
+const CODES: [(&str, Option<&str>, &str); 84] = [
+    (
+        "ActionLatencyTooFewEvents",
+        Some("NoGameRunnableSamples"),
+        "a session in which the game is runnable often enough to meet the sample floor",
+    ),
+    (
+        "FramePrimaryClaimRejected",
+        Some("UntrustedFrameSource"),
+        "one healthy, lossless frame source bound to the game for every completed attempt",
+    ),
+    (
+        "ResidentObservationRunnableFloor",
+        Some("NoGameRunnableSamples"),
+        "attempts with enough runnable events of the game and none lost",
+    ),
     (
         "ActionNotIndicated",
         None,
