@@ -12,10 +12,12 @@ use crate::{
             LiveExperimentActionExecutor, LiveExperimentEvent, LiveExperimentRuntimeState,
             RuntimeLiveExperimentActionExecutor,
         },
+        objective::ObjectiveKind,
         observation::AutotuneObservation,
         observation_builder::{
             AutotuneObservationBuilder, AutotuneObservationBuilderInput, AutotuneObservationFocus,
         },
+        quality::{FrameDataPolicy, OnlineDataQualityPolicy},
     },
     daemon::{
         policy::DaemonMode,
@@ -496,6 +498,21 @@ impl AutotuneRuntime {
         }
     }
 
+    /// While a frame-pacing candidate is on trial, a window without frames is low quality, not merely quiet.
+    pub(super) fn window_quality_policy(&self) -> OnlineDataQualityPolicy {
+        let mut policy = self.config.online_data_quality_policy.clone();
+        if self
+            .live_experiments
+            .current_experiment()
+            .is_some_and(|experiment| {
+                experiment.candidate.objective() == ObjectiveKind::GameFramePacing
+            })
+        {
+            policy.frame_data_policy = FrameDataPolicy::Required;
+        }
+        policy
+    }
+
     pub(super) fn build_observation(&self) -> AutotuneObservation {
         let explicit_focus = self.explicit_target_focus();
         let focus = self.latest_focus.as_ref().or(explicit_focus.as_ref());
@@ -513,7 +530,7 @@ impl AutotuneRuntime {
         }
         AutotuneObservationBuilder::build(AutotuneObservationBuilderInput {
             window: &self.controller.window,
-            online_data_quality_policy: &self.config.online_data_quality_policy,
+            online_data_quality_policy: &self.window_quality_policy(),
             focus,
             offenders,
             extra_config_tids: extra_config_tids.into_iter().collect(),

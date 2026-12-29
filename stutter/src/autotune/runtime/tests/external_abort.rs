@@ -34,6 +34,19 @@ fn a_frame_pacing_trial_without_frames_is_not_counted_against_the_candidate() {
     assert!(counted(ObjectiveKind::DesktopInteractivity));
 }
 
+#[test]
+fn a_frame_pacing_trial_requires_frames_in_its_window() {
+    let required = |objective| {
+        measuring_runtime("frames-required", objective)
+            .window_quality_policy()
+            .frame_data_policy
+            .requires_frames()
+    };
+
+    assert!(required(ObjectiveKind::GameFramePacing));
+    assert!(!required(ObjectiveKind::DesktopInteractivity));
+}
+
 fn measuring_runtime(name: &str, objective: ObjectiveKind) -> AutotuneRuntime {
     let root = crate::test_support::TestRoot::new(name);
     let mut config = AutotuneRuntimeConfig::apply_low_risk(None, Some(std::process::id()), None);
