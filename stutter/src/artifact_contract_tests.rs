@@ -377,3 +377,28 @@ fn an_unknown_enum_value_in_a_session_is_refused_not_mapped() {
     assert!(format!("{error:#}").contains("NotAClass"), "{error:#}");
     fs::remove_dir_all(root).ok();
 }
+
+#[test]
+fn a_stored_frame_time_of_zero_or_less_is_left_out_and_reported() {
+    let root = write_corpus("negative-frames");
+    let dir = root.join("clean_run");
+    fs::write(
+        dir.join(artifact_file_name(ArtifactKind::FrameEvents)),
+        "{\"elapsed_ms\":1,\"frametime_ms\":-5.0}\n{\"elapsed_ms\":2,\"frametime_ms\":0.0}\n\
+         {\"elapsed_ms\":3,\"frametime_ms\":16.6}\n",
+    )
+    .unwrap();
+
+    let run = session_io::load_run_artifacts(&dir, ArtifactSelection::report()).unwrap();
+
+    assert_eq!(run.frame_events.len(), 1);
+    assert!(
+        run.validation
+            .warnings
+            .iter()
+            .any(|warning| warning.starts_with("2 stored frames")),
+        "{:?}",
+        run.validation.warnings
+    );
+    fs::remove_dir_all(root).ok();
+}

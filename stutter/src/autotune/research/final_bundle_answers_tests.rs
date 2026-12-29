@@ -275,3 +275,20 @@ fn a_child_that_joins_no_planned_study_supports_no_claim() {
         assert!(!text.contains("best source-qualified"), "{name:?}: {text}");
     }
 }
+
+/// A study that qualifies inside a campaign that did not pass names no build, even descriptively.
+#[test]
+fn a_failed_campaign_names_no_unbeaten_build() {
+    let build = |fps: f64| json!({ "mean_fps": { "mean": fps }, "attempts_failed": 0 });
+    let mut response = json!({
+        "verdict": { "final_gate_qualified": true, "loaded_runtime_qualified": true, "raw_files_verified": true,
+            "restoration_verified": true },
+        "child_reports": { "missing": [], "children": [
+            { "study": "aaaa", "study_result": "qualified", "reconstruction": true, "raw_files_verified": true,
+              "secondary": { "ge": build(90.0), "cachyos": build(80.0) }, "report": { "arms": [] } },
+        ] }
+    });
+    assert!(section(&response).contains("builds no other build beats"));
+    response["verdict"]["final_gate_qualified"] = false.into();
+    assert!(!section(&response).contains("builds no other build beats"));
+}

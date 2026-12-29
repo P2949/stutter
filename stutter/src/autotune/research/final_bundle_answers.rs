@@ -146,7 +146,7 @@ fn tools_and_features(out: &mut String, rows: &[Value]) {
     }
 }
 
-fn scenario_results(out: &mut String, rows: &[Value]) {
+fn scenario_results(out: &mut String, rows: &[Value], campaign_passed: bool) {
     out.push_str("\n## (b) Which comparisons produced a valid FPS or tail result\n\n");
     let mut any = false;
     for row in rows
@@ -191,13 +191,13 @@ fn scenario_results(out: &mut String, rows: &[Value]) {
             );
         }
     }
-    secondary_figures(out, rows);
+    secondary_figures(out, rows, campaign_passed);
 }
 
 /// The dossiers of the tools that can own a scheduling or power decision beside Stutter.
 const OWNER_ROWS: [&str; 6] = ["5.1", "5.2", "5.3", "5.4", "5.5", "5.7"];
 
-fn secondary_figures(out: &mut String, rows: &[Value]) {
+fn secondary_figures(out: &mut String, rows: &[Value], campaign_passed: bool) {
     out.push_str("\nSecondary figures per build (descriptive; no verdict rests on them):\n\n");
     let mut any = false;
     for row in rows {
@@ -234,7 +234,7 @@ fn secondary_figures(out: &mut String, rows: &[Value]) {
         .iter()
         .filter(|row| row["profile"] != "long" && row["frame_population"].is_null())
     {
-        ranking::describe(out, &label(row), row, qualified(row));
+        ranking::describe(out, &label(row), row, campaign_passed && qualified(row));
     }
     if out.len() == before {
         out.push_str("- Nothing to rank.\n");
@@ -460,7 +460,7 @@ pub(in super::super) fn section(response: &Value) -> String {
     let mut out = String::new();
     conclusion(&mut out, response, &rows);
     tools_and_features(&mut out, &rows);
-    scenario_results(&mut out, &rows);
+    scenario_results(&mut out, &rows, campaign_supports_claims(response));
     correlated_layers(&mut out, response);
     operations(&mut out, &rows, &planned);
     improvement(&mut out, &rows);

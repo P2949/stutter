@@ -47,6 +47,8 @@ pub(crate) fn read_and_stream_non_live_events(
                 "mangohud_log_read_failed path={} err={err:#}",
                 path.display()
             );
+            // An unreadable log is lost frames, not a run without any.
+            rows_lost.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             Vec::new()
         }
     };

@@ -434,6 +434,19 @@ fn test_parse_agent_autotune_limits() {
 }
 
 #[test]
+fn a_misspelled_top_level_restriction_or_autotune_section_is_rejected() {
+    for text in [
+        "deamon_denied_action_families = []\n",
+        "daemn_mode = \"observe\"\n",
+        "[autotun]\nvalidation_workload_cgroup = \"/x\"\n",
+    ] {
+        assert!(parse_user_config_toml(text).is_err(), "{text}");
+    }
+    // Keys that resemble neither are still only warned about.
+    assert!(parse_user_config_toml("data_dir = \"/x\"\nlegacy_thing = 1\n").is_ok());
+}
+
+#[test]
 fn a_misspelled_safety_key_in_the_autotune_section_is_rejected_not_ignored() {
     // A typo in the root-worker restriction must not silently leave the worker unrestricted (D-02).
     let toml = "[autotune]\nvalidation_workload_cgrop = \"/sys/fs/cgroup/x\"\n";

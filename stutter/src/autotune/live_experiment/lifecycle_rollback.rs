@@ -4,11 +4,23 @@ use crate::autotune::{
         DEFAULT_SCORE_COMPARISON_CONFIG, ExperimentDataQuality, ScoreComparisonInput,
         compare_scores_with_config,
     },
-    objective::{ObjectiveComparisonInput, ObjectiveKind, explain_for_objective},
+    objective::{
+        FRAME_MINIMUM_SAMPLES, ObjectiveComparisonInput, ObjectiveKind, ObjectiveSignalQuality,
+        explain_for_objective,
+    },
     quality::OnlineDataQuality,
 };
 
 /// Whether what the session measured while the candidate was applied is worse than its baseline.
+/// Whether the window held what the candidate is judged by: a frame-pacing trial with no trusted frames measured
+/// nothing, whatever the rest of the window says.
+fn objective_was_observed(objective: ObjectiveKind, observation: &AutotuneObservation) -> bool {
+    let signals = &observation.objective_signals;
+    objective != ObjectiveKind::GameFramePacing
+        || (signals.signal_quality.frame_pacing == ObjectiveSignalQuality::Direct
+            && signals.frame_samples.unwrap_or(0) >= FRAME_MINIMUM_SAMPLES)
+}
+
 fn measured_harm(experiment: &LiveExperiment, observation: &AutotuneObservation) -> bool {
     let candidate = observation.to_window_score();
     let result = if experiment.candidate.objective() == ObjectiveKind::StutterScore {
@@ -209,7 +221,8 @@ impl LiveExperimentManager {
         let measured = !self.external_abort
             && observation.target_present
             && observation.system_health.ok_for_apply
-            && !matches!(observation.data_quality, OnlineDataQuality::Low { .. });
+            && !matches!(observation.data_quality, OnlineDataQuality::Low { .. })
+            && objective_was_observed(experiment.candidate.objective(), observation);
         let cooldown = if measured {
             controller_state.unsuccessful_trial_cooldown(
                 &input.controller_policy,

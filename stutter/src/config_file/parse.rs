@@ -99,7 +99,7 @@ pub fn parse_user_config_toml_versioned(
     if let Some(key) = raw.flattened.as_table().and_then(|table| {
         table
             .keys()
-            .find(|key| key.starts_with("daemon_") && !known_top_level_user_config_field(key))
+            .find(|key| !known_top_level_user_config_field(key) && meant_as_a_restriction(key))
     }) {
         return Err(ConfigError::InvalidValue {
             field: key.clone(),
@@ -117,6 +117,28 @@ pub fn parse_user_config_toml_versioned(
     file.diagnostics = diagnostics.clone();
 
     Ok(ParsedUserConfigFile::new(version, file, diagnostics))
+}
+
+/// Whether an unknown key is near enough to `[autotune]` or a `daemon_` setting to be a misspelling of one.
+fn meant_as_a_restriction(key: &str) -> bool {
+    let near = |word: &str, meant: &str| edit_distance(word, meant) <= 2;
+    near(key, "autotune")
+        || key
+            .split_once('_')
+            .is_some_and(|(first, _)| near(first, "daemon"))
+}
+
+fn edit_distance(left: &str, right: &str) -> usize {
+    let mut row: Vec<usize> = (0..=right.chars().count()).collect();
+    for (i, a) in left.chars().enumerate() {
+        let mut diagonal = std::mem::replace(&mut row[0], i + 1);
+        for (j, b) in right.chars().enumerate() {
+            let substituted = diagonal + usize::from(a != b);
+            diagonal = row[j + 1];
+            row[j + 1] = substituted.min(row[j] + 1).min(diagonal + 1);
+        }
+    }
+    row.last().copied().unwrap_or(0)
 }
 
 pub(super) fn raw_user_config_file(

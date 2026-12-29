@@ -112,11 +112,21 @@ pub fn load_run_artifacts(path: &Path, selection: ArtifactSelection) -> Result<R
         Vec::new()
     };
 
-    let frame_events = if selection.contains(ArtifactKind::FrameEvents) {
-        loader.load_optional_ndjson_with_aliases(ArtifactKind::FrameEvents)?
-    } else {
-        Vec::new()
-    };
+    let mut frame_events: Vec<crate::recorder::FrameEvent> =
+        if selection.contains(ArtifactKind::FrameEvents) {
+            loader.load_optional_ndjson_with_aliases(ArtifactKind::FrameEvents)?
+        } else {
+            Vec::new()
+        };
+    // A frame cannot take no time or less: such a row would pull the percentiles down.
+    let stored_frames = frame_events.len();
+    frame_events.retain(|frame| frame.frametime_ms.is_finite() && frame.frametime_ms > 0.0);
+    if frame_events.len() < stored_frames {
+        loader.validation.warnings.push(format!(
+            "{} stored frames with an impossible frame time were left out",
+            stored_frames - frame_events.len()
+        ));
+    }
 
     let migration_events = if selection.contains(ArtifactKind::MigrationEvents) {
         loader.load_optional_ndjson(ArtifactKind::MigrationEvents)?

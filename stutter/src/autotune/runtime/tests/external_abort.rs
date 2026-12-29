@@ -1,8 +1,41 @@
 use super::*;
+use crate::autotune::objective::ObjectiveKind;
 
 #[test]
 fn a_trial_aborted_from_outside_is_not_counted_against_the_candidate() {
-    let root = crate::test_support::TestRoot::new("external-abort");
+    let mut runtime = measuring_runtime("external-abort", ObjectiveKind::DesktopInteractivity);
+
+    runtime.rollback_on_stop("focus changed").unwrap();
+
+    assert!(!runtime.has_active_experiment());
+    assert!(
+        runtime.controller.state.unsuccessful_trials.is_empty(),
+        "{:?}",
+        runtime.controller.state.unsuccessful_trials
+    );
+}
+
+#[test]
+fn a_frame_pacing_trial_without_frames_is_not_counted_against_the_candidate() {
+    let counted = |objective| {
+        let mut runtime = measuring_runtime("frameless-trial", objective);
+        let observation = runtime.last_observation.clone();
+        let decision = AutotuneDecision::Revert {
+            experiment_id: runtime.live_experiments.current_experiment_id().unwrap(),
+            reason: "not improved".to_owned(),
+        };
+        runtime
+            .apply_decision_side_effects(&observation, &decision, "not improved")
+            .unwrap();
+        !runtime.controller.state.unsuccessful_trials.is_empty()
+    };
+
+    assert!(!counted(ObjectiveKind::GameFramePacing));
+    assert!(counted(ObjectiveKind::DesktopInteractivity));
+}
+
+fn measuring_runtime(name: &str, objective: ObjectiveKind) -> AutotuneRuntime {
+    let root = crate::test_support::TestRoot::new(name);
     let mut config = AutotuneRuntimeConfig::apply_low_risk(None, Some(std::process::id()), None);
     config.history_log = None;
     config.controller_journal_path = Some(root.join("controller.json"));
@@ -18,7 +51,7 @@ fn a_trial_aborted_from_outside_is_not_counted_against_the_candidate() {
             },
             target_root_pid: Some(1234),
             evidence: Vec::new(),
-            objective: crate::autotune::objective::ObjectiveKind::DesktopInteractivity,
+            objective,
         },
     };
     let mut experiment = fake_live_experiment(candidate);
@@ -38,13 +71,5 @@ fn a_trial_aborted_from_outside_is_not_counted_against_the_candidate() {
     ] {
         runtime.transition_runtime_phase(phase, "test").unwrap();
     }
-
-    runtime.rollback_on_stop("focus changed").unwrap();
-
-    assert!(!runtime.has_active_experiment());
-    assert!(
-        runtime.controller.state.unsuccessful_trials.is_empty(),
-        "{:?}",
-        runtime.controller.state.unsuccessful_trials
-    );
+    runtime
 }
