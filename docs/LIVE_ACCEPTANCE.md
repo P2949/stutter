@@ -318,17 +318,19 @@ probe-set comparison, counterbalanced order and sampling run against a repeatabl
 workload with `xtask live-acceptance overhead --stutter-bin BIN --out DIR --seconds N
 --workload-label NAME [--work-units K] -- PROGRAM ARGS...`; the receipt is `real_workload` and
 the suite id stays `live_overhead`. The command must be fixed work that terminates (a
-benchmark scene, a fixed build unit) and must outlive the `--seconds` profiling window by at
-least 2 s; throughput is `K` work units over the whole run's elapsed time. It is run
+benchmark scene, a fixed build unit) and must run at least 2 s longer than `--seconds`, which
+is its minimum length; throughput is `K` work units over the whole run's elapsed time. The
+whole run is profiled: the command waits at a gate until `record` reports its probes
+attached, and `record` is interrupted once the command has exited. It is run
 unchanged in every configuration, so workload, settings and scene are identical; one
 unmeasured warm-up run precedes the rounds so the cache policy is the same for every
 configuration (the harness does not drop caches; wrap the command if you need that). Use
 `exec`-style invocation so the launched pid is the game: runnable p99 and the >5 ms rate are
 read for that process. Commit, binary and kernel are fixed by the clean-tree provenance check
 that every suite performs. The workload's stdout and stderr are discarded (arbitrary application output cannot be
-sanitized generically, so it is never retained or exported). Every profiled run monitors the
-workload for the whole profiling window: any exit before the profiler finishes, successful or
-not, rejects the sample, and a nonzero exit after it rejects the run; a failed A or B round
+sanitized generically, so it is never retained or exported). A profiled run is rejected if the
+profiler stops before the workload, if the workload exits before its minimum length, or if
+either exits unsuccessfully; a failed A or B round
 fails the suite (they are required baselines) while optional C-F probe sets stay `DEGRADED`.
 The receipt keeps the label, the program file name, the argument count and digests of the
 command line and program, never paths or argument text. The harness

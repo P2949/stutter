@@ -7,8 +7,8 @@
 use super::*;
 use crate::evidence_bundle::sha256::sha256_hex;
 
-/// Margin by which the workload must outlive the profiler window, so every probe-set run
-/// profiles the same part of a still-running workload.
+/// Margin by which the warm-up run must exceed the minimum window, so that a measured run
+/// which is a little faster still lasts that long.
 pub(super) const MIN_MARGIN_SECONDS: f64 = 2.0;
 
 #[derive(Clone, Debug)]
@@ -58,18 +58,85 @@ impl ExternalWorkload {
     }
 
     /// The workload's own output is never retained: arbitrary application output cannot be
-    /// sanitized generically, so it goes nowhere and is not exportable evidence.
+    /// sanitized generically, so it goes nowhere and is not exportable evidence. The process
+    /// waits at a gate until [`release`] and then becomes the command under the same PID, so a
+    /// profiler can be attached before any of the workload runs.
     pub fn spawn(&self) -> anyhow::Result<OwnedChild> {
         Ok(OwnedChild(
-            Command::new(&self.command[0])
-                .args(&self.command[1..])
-                .stdin(Stdio::null())
+            Command::new("sh")
+                .args(["-c", "read -r _ && exec \"$@\"", "sh"])
+                .args(&self.command)
+                .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .unprivileged()
                 .spawn()
                 .with_context(|| format!("start workload {}", self.label))?,
         ))
+    }
+
+    /// One run of the whole command, with the profiler attached from before its first
+    /// instruction until after its exit. `record` is `None` for the profiler-disabled baseline.
+    pub fn measure(
+        &self,
+        record: Option<(&Path, &[String])>,
+        dir: &Path,
+        window_seconds: u64,
+    ) -> anyhow::Result<Measured> {
+        let mut child = self.spawn()?;
+        let (pid, ticks) = (child.0.id(), start_ticks(child.0.id())?);
+        let attaching = Instant::now();
+        let mut profiler = match record {
+            Some((binary, flags)) => {
+                // The duration only bounds an abandoned profiler; the run ends it.
+                let bound = self.limit.as_secs() + 30;
+                let mut profiler = overhead_run::spawn_record(binary, dir, pid, bound, flags)?;
+                overhead_run::wait_until_attached(&mut profiler, dir)?;
+                Some(profiler)
+            }
+            None => None,
+        };
+        let released = Instant::now();
+        release(&mut child)?;
+        let deadline = released + self.limit;
+        let mut last = None;
+        let status = loop {
+            if let Some(profiler) = profiler.as_mut() {
+                let ended = profiler.0.try_wait()?;
+                // Looked at after the profiler: it may stop by itself once its target is gone.
+                if ended.is_some() && child.0.try_wait()?.is_none() {
+                    anyhow::bail!("the profiler finished before the workload; see record.stderr");
+                }
+                last = overhead_run::read_profiler_sample(profiler.0.id()).or(last);
+            }
+            if let Some(status) = child.0.try_wait()? {
+                break status;
+            }
+            ensure!(
+                Instant::now() < deadline,
+                "workload exceeded its {} s limit",
+                self.limit.as_secs()
+            );
+            crate::live_acceptance::watch::pause(Duration::from_millis(50))?;
+        };
+        let elapsed = released.elapsed().as_secs_f64();
+        ensure!(status.success(), "workload exited with {status}");
+        let wall = attaching.elapsed().as_secs_f64();
+        if let Some(profiler) = profiler.as_mut() {
+            ensure!(
+                elapsed >= window_seconds as f64,
+                "workload exited after {elapsed:.1} s, before the profiling window ended"
+            );
+            overhead_run::stop_record(profiler)?;
+        }
+        Ok(Measured {
+            throughput: self.throughput(elapsed),
+            profiler: last,
+            wall,
+            seconds: elapsed,
+            pid,
+            start_ticks: ticks,
+        })
     }
 
     /// Waits for a run to finish within `limit`, failing closed on a non-zero exit.
@@ -96,11 +163,12 @@ impl ExternalWorkload {
         fs::create_dir_all(dir)?;
         let started = Instant::now();
         let mut child = self.spawn()?;
+        release(&mut child)?;
         self.wait(&mut child)?;
         let elapsed = started.elapsed().as_secs_f64();
         ensure!(
             elapsed >= window_seconds as f64 + MIN_MARGIN_SECONDS,
-            "workload ran {elapsed:.1} s but must outlive the {window_seconds} s profiling window by \
+            "workload ran {elapsed:.1} s but must outlive the {window_seconds} s minimum window by \
              {MIN_MARGIN_SECONDS} s; use a longer fixed-work scene"
         );
         self.limit = Duration::from_secs_f64(elapsed * 3.0 + 30.0);
@@ -134,6 +202,24 @@ impl ExternalWorkload {
     }
 }
 
+/// Lets a gated workload start. Closing the pipe afterwards leaves it at end of input.
+pub(super) fn release(child: &mut OwnedChild) -> anyhow::Result<()> {
+    let mut gate = child.0.stdin.take().context("workload gate")?;
+    std::io::Write::write_all(&mut gate, b"\n").context("release the workload")
+}
+
+/// What one workload run measured, whichever workload it was.
+pub(super) struct Measured {
+    pub throughput: f64,
+    /// The last CPU ticks and peak RSS read from the profiler.
+    pub profiler: Option<(u64, f64)>,
+    /// The profiler's lifetime, which its CPU share is taken over.
+    pub wall: f64,
+    /// How long the profiled part of the run lasted.
+    pub seconds: f64,
+    pub pid: u32,
+    pub start_ticks: u64,
+}
 #[cfg(test)]
 mod tests {
     use super::{overhead, *};
@@ -232,10 +318,16 @@ mod tests {
         dir
     }
 
-    /// A stand-in profiler: exits successfully after `seconds` without recording anything.
+    /// A stand-in profiler that reports its probes attached and records nothing. It exits successfully when
+    /// interrupted, or by itself after `seconds`.
     fn fake_profiler(dir: &Path, seconds: u64) -> PathBuf {
         let path = dir.join("fake-stutter");
-        fs::write(&path, format!("#!/bin/sh\nsleep {seconds}\n")).unwrap();
+        let attached = stutter::api::PROBES_ATTACHED_LOG_TARGET;
+        fs::write(
+            &path,
+            format!("#!/bin/sh\ntrap 'exit 0' INT\necho {attached} >&2\nsleep {seconds} & wait\n"),
+        )
+        .unwrap();
         fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         path
     }
@@ -248,16 +340,18 @@ mod tests {
     fn liveness_check_rejects_any_early_exit_and_accepts_a_running_workload() {
         let running = ExternalWorkload::new("r", &command(&["sleep", "5"]), None).unwrap();
         let mut child = running.spawn().unwrap();
-        overhead::ensure_workload_alive(&mut child).unwrap();
+        release(&mut child).unwrap();
+        overhead_run::ensure_workload_alive(&mut child).unwrap();
         drop(child);
         for early in [command(&["true"]), command(&["false"])] {
             let workload = ExternalWorkload::new("e", &early, None).unwrap();
             let mut child = workload.spawn().unwrap();
+            release(&mut child).unwrap();
             while child.0.try_wait().unwrap().is_none() {
                 std::thread::sleep(Duration::from_millis(10));
             }
             // Successful and nonzero early exits both invalidate the run.
-            let error = overhead::ensure_workload_alive(&mut child)
+            let error = overhead_run::ensure_workload_alive(&mut child)
                 .unwrap_err()
                 .to_string();
             assert!(
@@ -272,7 +366,7 @@ mod tests {
         let dir = scratch("early");
         let mut workload = ExternalWorkload::new("w", &command(&["sleep", "3"]), None).unwrap();
         workload.warm_up(&dir.join("warm-up"), 0).unwrap();
-        // The measured invocation now exits at once, while the profiler is still running.
+        // The measured invocation now exits at once, short of the minimum window.
         let early = ExternalWorkload::new("w", &command(&["true"]), None).unwrap();
         let error = overhead::run_one(
             &fake_profiler(&dir, 4),
@@ -293,11 +387,11 @@ mod tests {
     #[test]
     fn a_workload_that_outlives_the_window_passes_the_liveness_checks() {
         let dir = scratch("alive");
-        let alive = ExternalWorkload::new("w", &command(&["sleep", "5"]), None).unwrap();
+        let alive = ExternalWorkload::new("w", &command(&["sleep", "2"]), None).unwrap();
         // The fake profiler records nothing, so the run later fails on the missing
         // recording, which proves the liveness checks themselves were satisfied.
         let error = overhead::run_one(
-            &fake_profiler(&dir, 1),
+            &fake_profiler(&dir, 8),
             overhead::Workload::External(&alive),
             &dir.join("run"),
             Some(&flags()),
@@ -305,7 +399,42 @@ mod tests {
         )
         .unwrap_err()
         .to_string();
-        assert!(!error.contains("profiling window"), "{error}");
+        assert!(
+            !error.contains("profiling window") && !error.contains("before the workload"),
+            "{error}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_profiler_that_stops_before_the_workload_rejects_the_run() {
+        let dir = scratch("short-profile");
+        let workload = ExternalWorkload::new("w", &command(&["sleep", "4"]), None).unwrap();
+        let error = overhead::run_one(
+            &fake_profiler(&dir, 1),
+            overhead::Workload::External(&workload),
+            &dir.join("run"),
+            Some(&flags()),
+            1,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("before the workload"), "{error}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_workload_does_not_run_before_it_is_released() {
+        let dir = scratch("gate");
+        let ran = dir.join("ran");
+        let script = format!("touch {}", ran.display());
+        let workload = ExternalWorkload::new("w", &command(&["sh", "-c", &script]), None).unwrap();
+        let mut child = workload.spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!ran.exists() && child.0.try_wait().unwrap().is_none());
+        release(&mut child).unwrap();
+        workload.wait(&mut child).unwrap();
+        assert!(ran.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -371,6 +500,7 @@ mod tests {
         );
         let workload = ExternalWorkload::new("w", &command(&["sh", "-c", &script]), None).unwrap();
         let mut child = workload.spawn().unwrap();
+        release(&mut child).unwrap();
         workload.wait(&mut child).unwrap();
         let status = fs::read_to_string(&report).unwrap();
         for name in ["CapInh", "CapPrm", "CapEff", "CapAmb"] {

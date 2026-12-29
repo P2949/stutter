@@ -5,7 +5,6 @@
 use std::os::unix::fs::PermissionsExt;
 
 use stutter::api::{
-    PROBES_ATTACHED_LOG_TARGET,
     autotune::runnable_signals_for_target,
     recorder::{IntervalRecord, SessionFile},
 };
@@ -127,8 +126,7 @@ pub(super) fn cpu_percent(cpu_ticks: u64, wall_seconds: f64, ticks_per_second: f
 #[derive(Clone, Debug)]
 pub(super) struct Sample {
     pub throughput: f64,
-    /// The profiler ran for too little of the run that `throughput` divides by to show its cost.
-    pub partly_profiled: bool,
+
     pub profiler_cpu_percent: Option<f64>,
     pub profiler_rss_kib: Option<f64>,
     pub event_rate: Option<f64>,
@@ -160,81 +158,6 @@ fn clock_ticks() -> f64 {
     100.0
 }
 
-fn read_profiler_sample(pid: u32) -> Option<(u64, f64)> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let fields = stat
-        .rsplit_once(')')?
-        .1
-        .split_whitespace()
-        .collect::<Vec<_>>();
-    let ticks = fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?;
-    let rss = fs::read_to_string(format!("/proc/{pid}/status"))
-        .ok()?
-        .lines()
-        .find_map(|line| line.strip_prefix("VmHWM:"))
-        .and_then(|value| {
-            value
-                .trim()
-                .trim_end_matches("kB")
-                .trim()
-                .parse::<f64>()
-                .ok()
-        })?;
-    Some((ticks, rss))
-}
-
-/// A profiled run is only valid if its workload was still running for the entire profiling
-/// window: any exit before the profiler finished (successful or not) rejects the sample.
-pub(super) fn ensure_workload_alive(workload: &mut OwnedChild) -> anyhow::Result<()> {
-    if let Some(status) = workload.0.try_wait()? {
-        anyhow::bail!(
-            "workload exited ({status}) before the profiling window ended; a measured run must \
-             outlive the window"
-        );
-    }
-    Ok(())
-}
-
-/// `(milliseconds, iterations)` as last published by the disposable workload.
-fn read_progress(ready: &Path) -> anyhow::Result<(u64, u64)> {
-    let path = ready.with_extension("progress");
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while !path.exists() {
-        ensure!(Instant::now() < deadline, "workload published no progress");
-        crate::live_acceptance::watch::pause(Duration::from_millis(20))?;
-    }
-    parse_progress(&fs::read_to_string(path)?)
-}
-
-fn parse_progress(text: &str) -> anyhow::Result<(u64, u64)> {
-    let (millis, iterations) = text.split_once(' ').context("workload progress")?;
-    Ok((millis.parse()?, iterations.parse()?))
-}
-
-/// How long the disposable workload's window lasts. It opens when the profiler reports its probes attached and is
-/// short enough that a poll closes it before a profiler of that duration can exit. The profiler-disabled baseline
-/// measures a window of the same length.
-fn window_length(seconds: u64) -> Duration {
-    Duration::from_secs(seconds).saturating_sub(Duration::from_millis(500))
-}
-
-/// How long the disposable workload outlives the profiling duration, which bounds how slow an attach may be.
-const ATTACH_ALLOWANCE_SECONDS: u64 = 15;
-
-/// How long the profiler-disabled baseline runs before its window opens.
-const BASELINE_WARMUP: Duration = Duration::from_secs(2);
-
-fn probes_attached(stderr: &str) -> bool {
-    stderr.contains(PROBES_ATTACHED_LOG_TARGET)
-}
-
-/// Iterations per second between two published samples.
-fn window_throughput(start: (u64, u64), end: (u64, u64)) -> anyhow::Result<f64> {
-    let millis = end.0.saturating_sub(start.0);
-    ensure!(millis > 0, "the measured window holds no workload progress");
-    Ok(end.1.saturating_sub(start.1) as f64 * 1_000.0 / millis as f64)
-}
-
 /// The workload one profiler configuration is measured against.
 #[derive(Clone, Copy)]
 pub(super) enum Workload<'a> {
@@ -252,133 +175,18 @@ pub(super) fn run_one(
     seconds: u64,
 ) -> anyhow::Result<Sample> {
     fs::create_dir_all(dir)?;
-    let ready = dir.join("workload-ready.json");
-    let workload_seconds = seconds + ATTACH_ALLOWANCE_SECONDS;
-    let workload_started = Instant::now();
-    let mut child = match workload {
-        Workload::Disposable { game, cpu } => OwnedChild(
-            Command::new("taskset")
-                .args(["-c", &cpu.to_string()])
-                .arg(game)
-                .args([
-                    "live-workload",
-                    "--seconds",
-                    &workload_seconds.to_string(),
-                    "--ready",
-                ])
-                .arg(&ready)
-                .stdout(Stdio::null())
-                .stderr(fs::File::create(dir.join("workload.stderr"))?)
-                .unprivileged()
-                .spawn()?,
-        ),
-        Workload::External(external) => external.spawn()?,
-    };
-    if matches!(workload, Workload::Disposable { .. }) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !ready.exists() {
-            ensure!(
-                child.0.try_wait()?.is_none() && Instant::now() < deadline,
-                "workload not ready"
-            );
-            crate::live_acceptance::watch::pause(Duration::from_millis(20))?;
+    let record = flags.map(|flags| (binary, flags));
+    let measured = match workload {
+        Workload::Disposable { game, cpu } => {
+            overhead_run::measure_disposable(record, game, cpu, dir, seconds)?
         }
-    }
-    let (pid, ticks) = (child.0.id(), start_ticks(child.0.id())?);
-    let mut last = None;
+        Workload::External(external) => external.measure(record, dir, seconds)?,
+    };
+    let (pid, ticks, wall) = (measured.pid, measured.start_ticks, measured.wall);
+    let (throughput, last) = (measured.throughput, measured.profiler);
     let recordings = dir.join("recording");
-    // The disposable workload's window opens once the profiler's probes are attached and closes just short of the
-    // requested duration, before the profiler can have finished: its attach and exit are not part of the comparison.
-    let disposable = matches!(workload, Workload::Disposable { .. });
-    let length = window_length(seconds);
-    let (mut window_start, mut window_stop) = (None, None);
-    let mut closes = None;
-    let started = Instant::now();
-    if flags.is_none() && disposable {
-        crate::live_acceptance::watch::pause(BASELINE_WARMUP)?;
-        window_start = Some(read_progress(&ready)?);
-        crate::live_acceptance::watch::pause(length)?;
-        window_stop = Some(read_progress(&ready)?);
-        ensure_workload_alive(&mut child)?;
-    }
-    if let Some(flags) = flags {
-        let mut record = args(&[
-            "record",
-            "--tree-pid",
-            &pid.to_string(),
-            "--duration",
-            &seconds.to_string(),
-            "--summary-ms",
-            "250",
-            "--out-dir",
-        ]);
-        record.push(recordings.to_string_lossy().into_owned());
-        record.extend(flags.iter().cloned());
-        let mut profiler = OwnedChild(
-            Command::new(binary)
-                .args(&record)
-                .env("RUST_LOG", format!("{PROBES_ATTACHED_LOG_TARGET}=info"))
-                .stdout(fs::File::create(dir.join("record.stdout"))?)
-                .stderr(fs::File::create(dir.join("record.stderr"))?)
-                .spawn()?,
-        );
-        let limit = Instant::now() + Duration::from_secs(seconds + 20);
-        loop {
-            let record = &mut profiler.0;
-            if let Some(status) = record.try_wait()? {
-                ensure!(
-                    status.success(),
-                    "record exited with {status}; see record.stderr"
-                );
-                break;
-            }
-            // The workload must be alive for the whole profiling window.
-            ensure_workload_alive(&mut child)?;
-            if let Some(sample) = read_profiler_sample(record.id()) {
-                last = Some(sample);
-            }
-            if disposable
-                && window_start.is_none()
-                && probes_attached(&fs::read_to_string(dir.join("record.stderr"))?)
-            {
-                window_start = Some(read_progress(&ready)?);
-                closes = Some(Instant::now() + length);
-            }
-            if window_stop.is_none() && closes.is_some_and(|at| Instant::now() >= at) {
-                window_stop = Some(read_progress(&ready)?);
-            }
-            ensure!(Instant::now() < limit, "record did not finish");
-            crate::live_acceptance::watch::pause(Duration::from_millis(100))?;
-        }
-        ensure_workload_alive(&mut child)?;
-    }
-    let wall = started.elapsed().as_secs_f64();
-    // A profiler that finished before the window closed leaves no throughput rather than a shorter window.
-    let window = match (window_start, window_stop) {
-        (Some(start), Some(stop)) => Some(window_throughput(start, stop)?),
-        _ => None,
-    };
-    let mut partly_profiled = false;
-    let throughput = match workload {
-        Workload::Disposable { .. } => {
-            let limit = Instant::now() + Duration::from_secs(workload_seconds + 10);
-            while child.0.try_wait()?.is_none() {
-                ensure!(Instant::now() < limit, "workload did not finish");
-                crate::live_acceptance::watch::pause(Duration::from_millis(50))?;
-            }
-            window.context("the profiler finished before the measured window closed")?
-        }
-        // Fixed work: throughput is work units over the whole run's elapsed time.
-        Workload::External(external) => {
-            external.wait(&mut child)?;
-            let elapsed = workload_started.elapsed().as_secs_f64();
-            partly_profiled = flags.is_some() && !covers_run(seconds, elapsed);
-            external.throughput(elapsed)
-        }
-    };
     let mut sample = Sample {
         throughput,
-        partly_profiled,
         profiler_cpu_percent: last.map(|(ticks, _)| cpu_percent(ticks, wall, clock_ticks())),
         profiler_rss_kib: last.map(|(_, rss)| rss),
         event_rate: None,
@@ -401,7 +209,7 @@ pub(super) fn run_one(
             .filter(|r| r.process_pid == Some(pid))
             .map(|r| r.samples)
             .sum::<u64>();
-        sample.event_rate = Some(events as f64 / seconds as f64);
+        sample.event_rate = Some(events as f64 / measured.seconds);
         let drops = serde_json::to_value(&session.core.drop_counters)?;
         sample.drops = Some(drops.as_object().map_or(0.0, |m| {
             m.values().filter_map(Value::as_u64).sum::<u64>() as f64
@@ -423,12 +231,6 @@ fn series(samples: &[&Sample], select: fn(&Sample) -> Option<f64>) -> Value {
         Some(s) => json!({"n":s.n,"median":s.median,"min":s.min,"max":s.max,"q1":s.q1,"q3":s.q3}),
         None => Value::Null,
     }
-}
-
-/// Whether a profile of `seconds` covers enough of a run of `elapsed` seconds that the run's throughput shows the
-/// profiler's cost rather than diluting it.
-fn covers_run(seconds: u64, elapsed: f64) -> bool {
-    seconds as f64 >= 0.95 * elapsed
 }
 
 /// A probe set that completed some rounds and lost others means the suite did not do what it set out to.
@@ -553,8 +355,7 @@ pub(super) fn run(
             }
             let throughput = series(&refs, |s| Some(s.throughput));
             let median = throughput["median"].as_f64().unwrap_or(0.0);
-            let overhead = throughput_overhead_percent(disabled.median, median)
-                .filter(|_| !refs.iter().any(|sample| sample.partly_profiled));
+            let overhead = throughput_overhead_percent(disabled.median, median);
             configs.push(json!({"id":id,"label":label,"status":status,"runs":refs.len(),
                 "reason":degraded.get(id),
                 "workload_throughput_iterations_per_s":throughput,"throughput_overhead_percent_vs_disabled":overhead,
@@ -609,7 +410,10 @@ pub(super) fn run(
 mod tests {
     use stutter::api::tune_recommendation::counterbalanced_order;
 
-    use super::*;
+    use super::{
+        overhead_run::{parse_progress, probes_attached, window_length, window_throughput},
+        *,
+    };
 
     #[test]
     fn probe_sets_add_only_what_they_name() {
@@ -643,9 +447,7 @@ mod tests {
     }
 
     #[test]
-    fn a_short_profile_or_a_lost_round_is_not_reported_as_measured() {
-        assert!(covers_run(60, 60.0));
-        assert!(!covers_run(10, 300.0));
+    fn a_lost_round_is_not_reported_as_measured() {
         assert!(!partly_completed(&[3, 3, 0], 3));
         assert!(partly_completed(&[3, 2], 3));
     }

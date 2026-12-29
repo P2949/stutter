@@ -60,7 +60,6 @@ mod tests {
 
     fn sample() -> Sample {
         Sample {
-            partly_profiled: false,
             throughput: 1.0,
             profiler_cpu_percent: None,
             profiler_rss_kib: None,
