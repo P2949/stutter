@@ -195,6 +195,32 @@ fn gpu_bound_beats_below_threshold_scheduler_delay() {
     assert_no_candidate(&d, StutterCause::GameThreadSchedulerDelay);
 }
 
+/// An interrupt that ran before the wait, and another thread's I/O, explain no delay.
+#[test]
+fn unrelated_irq_and_block_io_are_not_attributed() {
+    let cluster = spike_cluster(vec![spike_point(
+        100,
+        TaskClass::Unknown,
+        "worker",
+        3_000_000,
+    )]);
+    let mut earlier = irq_event(4_000_000);
+    earlier.enter_ns = 10_000_000;
+    earlier.exit_ns = 14_000_000;
+    let mut other_thread = block_io_event(8_000_000);
+    other_thread.tid = 999.into();
+    let artifacts = RunArtifacts {
+        irq_events: vec![earlier],
+        block_io_events: vec![other_thread],
+        ..Default::default()
+    };
+
+    let diagnosis = diagnose_cluster(&cluster, &artifacts, 100_000_000);
+
+    assert_no_candidate(&diagnosis, StutterCause::IrqDelayCandidate);
+    assert_no_candidate(&diagnosis, StutterCause::BlockIoCandidate);
+}
+
 #[test]
 fn irq_candidate_message_includes_device_identity_when_metadata_has_irq_line() {
     let cluster = spike_cluster(vec![spike_point(

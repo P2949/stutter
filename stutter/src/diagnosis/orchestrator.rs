@@ -96,6 +96,15 @@ fn frame_spike_strength(frame: &FrameEvent, config: DiagnosisConfig) -> f32 {
     (0.20 + (excess_ms / 50.0) as f32).clamp(0.20, 0.60)
 }
 
+/// Whether the interrupt ran while a delayed task was waiting to run. The CPU is not compared: the validation corpus
+/// expects an interrupt on another CPU to be attributed.
+fn during_a_wait(cluster: &SpikeCluster, irq: &IrqEventRecord) -> bool {
+    cluster
+        .points
+        .iter()
+        .any(|point| irq.exit_ns >= point.wakeup_ns && irq.enter_ns <= point.switch_ns)
+}
+
 fn max_drm_fence_wait(events: &[DrmFenceEventRecord]) -> Option<&DrmFenceEventRecord> {
     events
         .iter()
@@ -347,7 +356,7 @@ pub(crate) fn diagnose_cluster_with_config(
     // 3. IRQ overlap
     let max_irq = irq_events
         .iter()
-        .filter(|e| e.duration_ns >= config.irq_significant_ns)
+        .filter(|e| e.duration_ns >= config.irq_significant_ns && during_a_wait(cluster, e))
         .max_by_key(|e| e.duration_ns);
 
     if let Some(irq) = max_irq {
@@ -480,7 +489,14 @@ pub(crate) fn diagnose_cluster_with_config(
     // 5. Block I/O
     let max_io = io_events
         .iter()
-        .filter(|e| e.duration_ns >= config.block_io_significant_ns)
+        // Another monitored thread's I/O is not what a delayed task waited for.
+        .filter(|e| {
+            e.duration_ns >= config.block_io_significant_ns
+                && cluster
+                    .points
+                    .iter()
+                    .any(|point| point.task == e.tid.as_u32())
+        })
         .max_by_key(|e| e.duration_ns);
 
     if let Some(io) = max_io {
