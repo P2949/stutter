@@ -303,3 +303,18 @@ fn a_gpu_temperature_alone_is_not_the_cpus_thermal_evidence() {
         ObjectiveSignalQuality::Direct
     );
 }
+
+#[test]
+fn brief_interrupts_and_block_io_are_not_counted_as_overlap() {
+    let mut window = RollingWindow::new(Duration::from_secs(30));
+    window.push_interval(interval(1_000, 10));
+    for at in [1_100, 1_101, 1_102] {
+        window.push_irq_event(irq_event(at, 5_000));
+    }
+    window.push_block_io_event(block_io_event(1_200, 5_000));
+
+    let signals = window.objective_signals();
+
+    assert_eq!(signals.irq_overlap_count, Some(0));
+    assert_eq!(signals.block_io_overlap_count, Some(0));
+}

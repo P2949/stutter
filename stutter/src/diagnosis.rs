@@ -9,6 +9,7 @@ mod orchestrator;
 mod wording;
 
 pub(crate) use anchor::{select_anchor, select_anchor_for_diagnosis};
+pub(crate) use model::{BLOCK_IO_SIGNIFICANT_NS, IRQ_SIGNIFICANT_NS};
 pub use model::{
     CandidateRejection, CausalConfidence, ClusterAnchor, ClusterAnchorKind, Confidence, Diagnosis,
     DiagnosisCandidate, DiagnosisConfig, DiagnosisThresholdDoc, EvidenceChain, EvidenceChainKind,

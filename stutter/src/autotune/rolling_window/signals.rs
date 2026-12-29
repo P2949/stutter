@@ -7,8 +7,11 @@ use super::{
     RollingWindow,
     utils::{is_compile_activity_record, overlap_basis_label},
 };
-use crate::autotune::objective::{
-    ObjectiveSignalQuality, ObjectiveSignalQualitySnapshot, ObjectiveSignals,
+use crate::{
+    autotune::objective::{
+        ObjectiveSignalQuality, ObjectiveSignalQualitySnapshot, ObjectiveSignals,
+    },
+    diagnosis::{BLOCK_IO_SIGNIFICANT_NS, IRQ_SIGNIFICANT_NS},
 };
 
 const GPU_THERMAL_DEGRADED_MILLIDEGREES: u32 = 85_000;
@@ -20,10 +23,11 @@ pub(crate) fn compute_objective_signals(
     runnable_target: Option<(u32, &BTreeMap<u32, u64>)>,
     root_start_ticks: Option<u64>,
 ) -> ObjectiveSignals {
+    // Counted from the same floors the diagnosis uses: a handful of microsecond events is not pressure.
     let block_io_overlap_count = window
         .block_io_events()
         .iter()
-        .filter(|event| event.duration_ns > 0)
+        .filter(|event| event.duration_ns >= BLOCK_IO_SIGNIFICANT_NS)
         .count() as u64;
     let block_io_worst_latency_ns = window
         .block_io_events()
@@ -53,7 +57,7 @@ pub(crate) fn compute_objective_signals(
     let irq_overlap_count = window
         .irq_events()
         .iter()
-        .filter(|event| event.duration_ns > 0)
+        .filter(|event| event.duration_ns >= IRQ_SIGNIFICANT_NS)
         .count() as u64;
     let irq_worst_overlap_ns = irq_worst_event.map(|event| event.duration_ns).unwrap_or(0);
     let has_irq_events = !window.irq_events().is_empty();

@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::process_tree::TaskClass;
 
-const IRQ_SIGNIFICANT_NS: u64 = 250_000; // start conservative
-const BLOCK_IO_SIGNIFICANT_NS: u64 = 1_000_000;
+pub(crate) const IRQ_SIGNIFICANT_NS: u64 = 250_000; // start conservative
+pub(crate) const BLOCK_IO_SIGNIFICANT_NS: u64 = 1_000_000;
 const GPU_BUSY_BOUND_PERCENT: u32 = 95;
 pub(super) const SCHED_DELAY_SIGNIFICANT_NS: u64 = 2_000_000;
 
