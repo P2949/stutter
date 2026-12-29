@@ -5,6 +5,7 @@
 use std::os::unix::fs::PermissionsExt;
 
 use stutter::api::{
+    PROBES_ATTACHED_LOG_TARGET,
     autotune::runnable_signals_for_target,
     recorder::{IntervalRecord, SessionFile},
 };
@@ -210,12 +211,21 @@ fn parse_progress(text: &str) -> anyhow::Result<(u64, u64)> {
     Ok((millis.parse()?, iterations.parse()?))
 }
 
-/// When, after the profiler starts, the disposable workload's window opens and closes. It closes early enough that
-/// a poll lands before a profiler of that duration can exit.
-fn window_bounds(seconds: u64) -> (Duration, Duration) {
-    let duration = Duration::from_secs(seconds);
-    let opens = Duration::from_secs(2).min(duration / 4);
-    (opens, duration.saturating_sub(Duration::from_millis(500)))
+/// How long the disposable workload's window lasts. It opens when the profiler reports its probes attached and is
+/// short enough that a poll closes it before a profiler of that duration can exit. The profiler-disabled baseline
+/// measures a window of the same length.
+fn window_length(seconds: u64) -> Duration {
+    Duration::from_secs(seconds).saturating_sub(Duration::from_millis(500))
+}
+
+/// How long the disposable workload outlives the profiling duration, which bounds how slow an attach may be.
+const ATTACH_ALLOWANCE_SECONDS: u64 = 15;
+
+/// How long the profiler-disabled baseline runs before its window opens.
+const BASELINE_WARMUP: Duration = Duration::from_secs(2);
+
+fn probes_attached(stderr: &str) -> bool {
+    stderr.contains(PROBES_ATTACHED_LOG_TARGET)
 }
 
 /// Iterations per second between two published samples.
@@ -243,7 +253,7 @@ pub(super) fn run_one(
 ) -> anyhow::Result<Sample> {
     fs::create_dir_all(dir)?;
     let ready = dir.join("workload-ready.json");
-    let workload_seconds = seconds + 4;
+    let workload_seconds = seconds + ATTACH_ALLOWANCE_SECONDS;
     let workload_started = Instant::now();
     let mut child = match workload {
         Workload::Disposable { game, cpu } => OwnedChild(
@@ -277,17 +287,17 @@ pub(super) fn run_one(
     let (pid, ticks) = (child.0.id(), start_ticks(child.0.id())?);
     let mut last = None;
     let recordings = dir.join("recording");
-    // The disposable workload's window opens once the profiler has had time to attach and closes just short of the
-    // requested duration, before the profiler can have finished: its start and exit are not part of the comparison. The
-    // profiler-disabled baseline uses the same window.
+    // The disposable workload's window opens once the profiler's probes are attached and closes just short of the
+    // requested duration, before the profiler can have finished: its attach and exit are not part of the comparison.
     let disposable = matches!(workload, Workload::Disposable { .. });
-    let (opens, closes) = window_bounds(seconds);
+    let length = window_length(seconds);
     let (mut window_start, mut window_stop) = (None, None);
+    let mut closes = None;
     let started = Instant::now();
     if flags.is_none() && disposable {
-        crate::live_acceptance::watch::pause(opens)?;
+        crate::live_acceptance::watch::pause(BASELINE_WARMUP)?;
         window_start = Some(read_progress(&ready)?);
-        crate::live_acceptance::watch::pause(closes.saturating_sub(opens))?;
+        crate::live_acceptance::watch::pause(length)?;
         window_stop = Some(read_progress(&ready)?);
         ensure_workload_alive(&mut child)?;
     }
@@ -307,6 +317,7 @@ pub(super) fn run_one(
         let mut profiler = OwnedChild(
             Command::new(binary)
                 .args(&record)
+                .env("RUST_LOG", format!("{PROBES_ATTACHED_LOG_TARGET}=info"))
                 .stdout(fs::File::create(dir.join("record.stdout"))?)
                 .stderr(fs::File::create(dir.join("record.stderr"))?)
                 .spawn()?,
@@ -326,10 +337,14 @@ pub(super) fn run_one(
             if let Some(sample) = read_profiler_sample(record.id()) {
                 last = Some(sample);
             }
-            if disposable && window_start.is_none() && started.elapsed() >= opens {
+            if disposable
+                && window_start.is_none()
+                && probes_attached(&fs::read_to_string(dir.join("record.stderr"))?)
+            {
                 window_start = Some(read_progress(&ready)?);
+                closes = Some(Instant::now() + length);
             }
-            if disposable && window_stop.is_none() && started.elapsed() >= closes {
+            if window_stop.is_none() && closes.is_some_and(|at| Instant::now() >= at) {
                 window_stop = Some(read_progress(&ready)?);
             }
             ensure!(Instant::now() < limit, "record did not finish");
@@ -652,8 +667,17 @@ mod tests {
         assert!(window_throughput(start, start).is_err());
         assert!(parse_progress("1000").is_err());
         let ms = Duration::from_millis;
-        assert_eq!(window_bounds(30), (ms(2_000), ms(29_500)));
-        assert_eq!(window_bounds(4), (ms(1_000), ms(3_500)));
+        assert_eq!(window_length(30), ms(29_500));
+        assert_eq!(window_length(4), ms(3_500));
+    }
+
+    #[test]
+    fn the_window_waits_for_the_attach_line() {
+        assert!(!probes_attached(""));
+        assert!(!probes_attached("[WARN  stutter::session] slow attach\n"));
+        assert!(probes_attached(
+            "[INFO  stutter::probes_attached] probes_attached\n"
+        ));
     }
 
     #[test]

@@ -134,6 +134,7 @@ impl MonitorSession {
         // Created once: a per-iteration `ctrl_c()` misses an interrupt that lands while a tick
         // handler is running (see `crate::interrupt`).
         let mut interrupt = crate::interrupt::InterruptWatch::new()?;
+        log::info!(target: crate::api::PROBES_ATTACHED_LOG_TARGET, "probes_attached");
         loop {
             tokio::select! {
                 _ = optional_tick(workload_progress_tick.as_mut()) => {

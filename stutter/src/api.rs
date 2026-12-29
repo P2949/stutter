@@ -11,6 +11,10 @@ pub use crate::api_integration::{
     unit_properties,
 };
 
+/// Log target of the one info line `record` emits when its probes are attached and its duration
+/// timer is about to start. A harness enables it with `RUST_LOG` to know when profiling began.
+pub const PROBES_ATTACHED_LOG_TARGET: &str = "stutter::probes_attached";
+
 pub mod workload_progress {
     //! Fixed-work identity, marker protocol, and validated completion evidence.
     pub use crate::workload_progress::{
