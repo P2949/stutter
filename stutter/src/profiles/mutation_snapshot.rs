@@ -1,4 +1,4 @@
-//! The process scan behind a profile mutation.
+//! The process scan behind a profile mutation, its dry run and its readback.
 
 use std::time::Duration;
 

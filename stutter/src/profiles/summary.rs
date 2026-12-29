@@ -5,7 +5,7 @@ use stutter_core::ids::Tid;
 use super::{Profile, action_decision::anyhow_raw_os_error, matching::matching_profile_rule};
 use crate::{
     affinity::{self, AffinityRecord, CpuMask},
-    process_tree::{self, TaskMap},
+    process_tree::TaskMap,
     profile_restore::{IoPrioRestoreRecordV2, NiceRestoreRecordV2},
 };
 
@@ -36,9 +36,8 @@ pub fn profile_apply_summary_for_tree(
     tree_pid: u32,
     profile: &Profile,
 ) -> anyhow::Result<ProfileApplySummary> {
-    let snapshot = process_tree::target_snapshot(
-        process_tree::TargetSnapshotInput::default().tree_pids(&[tree_pid]),
-    );
+    // Read by an action's dry run and readback, where a missed task looks like a refused change.
+    let snapshot = super::mutation_snapshot::for_mutation(tree_pid)?;
 
     profile_apply_summary(&snapshot.tasks, profile)
 }

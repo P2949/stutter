@@ -16,7 +16,7 @@ use crate::{
         runner::{ActionRunPolicy, run_audited_action},
     },
     affinity::{self, AffinityRecord},
-    process_tree, profile_restore,
+    profile_restore,
 };
 
 pub fn profile_uses_priority_actions(profile: &Profile) -> bool {
@@ -101,13 +101,8 @@ fn apply_managed_profile_to_tree_with_cache(
     mut cache: Option<&mut ProfileApplyCache>,
     restore_path: Option<&std::path::Path>,
 ) -> anyhow::Result<ProfileApplyResult> {
-    let snapshot = if dry_run {
-        process_tree::target_snapshot(
-            process_tree::TargetSnapshotInput::default().tree_pids(&[tree_pid]),
-        )
-    } else {
-        super::mutation_snapshot::for_mutation(tree_pid)?
-    };
+    // A dry run decides whether the mutation happens, so it has to see the same whole tree.
+    let snapshot = super::mutation_snapshot::for_mutation(tree_pid)?;
 
     if let Err(err) = warn_profile_offline_cpus(profile) {
         log::warn!("profile_online_cpu_check_failed err={err:#}");
