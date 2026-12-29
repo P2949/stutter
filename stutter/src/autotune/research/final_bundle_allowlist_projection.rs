@@ -192,8 +192,10 @@ pub(super) fn planner(value: &Value) -> bool {
             "affinity_candidates",
             "cgroup_candidates",
         ],
-        &["owner_denied"],
-    ) && value.get("owner_denied").is_none_or(Value::is_u64)
+        &["owner_denied", "worker_refused"],
+    ) && ["owner_denied", "worker_refused"]
+        .iter()
+        .all(|key| value.get(*key).is_none_or(Value::is_u64))
         && [
             "windows",
             "evaluations",

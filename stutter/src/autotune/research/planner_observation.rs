@@ -43,6 +43,15 @@ struct Record {
     attempts: Vec<Entry>,
 }
 
+/// Actions of one window that were refused, by who refused them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Refusals {
+    /// Planning passes denied only for another owner of the setting.
+    pub by_owner: u64,
+    /// Applies the root worker refused before writing anything.
+    pub by_worker: u64,
+}
+
 /// `None` unless the pass offered nothing because proposals were denied; `Some(true)` when an external owner of the
 /// setting (or an unreadable owner state) was the only thing any of them was denied for.
 pub(super) fn denial(planner: &PlannerSummary) -> Option<bool> {
@@ -228,8 +237,8 @@ pub fn described(studies: &std::fs::File, name: &str, uid: u32) -> Option<serde_
 struct PlannerTotals {
     windows: usize,
     sums: [Option<u64>; 4],
-    /// Denials only for another owner; a window written before this was counted adds none.
-    owner_denied: u64,
+    /// Denials only for another owner and applies the worker refused; a window written before these adds none.
+    refused: Refusals,
 }
 
 impl PlannerTotals {
@@ -244,15 +253,18 @@ impl PlannerTotals {
         Self {
             windows: 0,
             sums: [Some(0); 4],
-            owner_denied: 0,
+            refused: Refusals::default(),
         }
     }
 
     fn add(&mut self, window: &serde_json::Value) {
         self.windows += 1;
-        self.owner_denied = self
-            .owner_denied
-            .saturating_add(window["owner_denied"].as_u64().unwrap_or(0));
+        let count = |field: &str| window[field].as_u64().unwrap_or(0);
+        self.refused.by_owner = self.refused.by_owner.saturating_add(count("owner_denied"));
+        self.refused.by_worker = self
+            .refused
+            .by_worker
+            .saturating_add(count("worker_refused"));
         for (sum, field) in self.sums.iter_mut().zip(Self::FIELDS) {
             *sum = sum
                 .zip(window[field].as_u64())
@@ -270,8 +282,11 @@ impl PlannerTotals {
             "affinity_candidates": affinity?,
             "cgroup_candidates": cgroup?,
         });
-        if self.owner_denied > 0 {
-            totals["owner_denied"] = self.owner_denied.into();
+        if self.refused.by_owner > 0 {
+            totals["owner_denied"] = self.refused.by_owner.into();
+        }
+        if self.refused.by_worker > 0 {
+            totals["worker_refused"] = self.refused.by_worker.into();
         }
         Some(totals)
     }
@@ -305,10 +320,10 @@ mod totals_tests {
         assert!(totals.get("owner_denied").is_none());
         let mut owned = window(2);
         owned["owner_denied"] = 2.into();
-        assert_eq!(
-            planner_totals(&[owned, window(1)]).unwrap()["owner_denied"],
-            2
-        );
+        owned["worker_refused"] = 1.into();
+        let totals = planner_totals(&[owned, window(1)]).unwrap();
+        assert_eq!(totals["owner_denied"], 2);
+        assert_eq!(totals["worker_refused"], 1);
         assert_eq!(planner_totals(&[]), None);
         assert_eq!(
             planner_totals(&[window(1), json!({ "evaluations": 1 })]),

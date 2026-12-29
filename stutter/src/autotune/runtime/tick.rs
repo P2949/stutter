@@ -599,6 +599,7 @@ impl AutotuneRuntime {
             ) {
             Ok(outcome) => outcome,
             Err(err) => {
+                self.observe_research_apply_error(&err);
                 let failure_reason = format!("runtime decision side effect failed: {err:#}");
                 self.fault_runtime_phase(failure_reason.clone());
                 self.pending_history_context = self

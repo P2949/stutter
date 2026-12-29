@@ -6,8 +6,14 @@ use crate::autotune::live_experiment::{LiveExperimentActionExecutor, LiveExperim
 #[derive(Clone, Copy, Debug)]
 enum Failure {
     Preflight,
-    Verify { rollback_fails: bool },
-    Partial { rollback_fails: bool },
+    Verify {
+        rollback_fails: bool,
+    },
+    Partial {
+        rollback_fails: bool,
+    },
+    /// The root worker's own refusal, as the IPC client renders it.
+    WorkerRefusal,
 }
 struct Executor {
     failure: Failure,
@@ -22,12 +28,17 @@ impl LiveExperimentActionExecutor for Executor {
         _: &AutotuneObservation,
     ) -> anyhow::Result<RollbackToken> {
         self.calls += 1;
+        anyhow::ensure!(
+            !matches!(self.failure, Failure::WorkerRefusal),
+            "system_wide_operation_not_allowlisted: refused"
+        );
         let journal = input.controller_journal_path.as_ref().unwrap();
         let audit = journal.with_file_name("audit.jsonl");
         let action = crate::actions::fake_action::FakeAction::new()
             .with_action_id(candidate.action_id().as_str())
             .with_restore_path(journal.with_file_name("synthetic-restore.json"));
         let action = match self.failure {
+            Failure::WorkerRefusal => unreachable!("refused above"),
             Failure::Preflight => action.with_fail_preflight(),
             Failure::Verify { rollback_fails } => {
                 let action = action.with_fail_verify();
@@ -65,6 +76,54 @@ impl LiveExperimentActionExecutor for Executor {
         _: &AutotuneObservation,
     ) -> anyhow::Result<Option<ActiveConfigSnapshot>> {
         unreachable!("automatic failure rollback belongs to the real action runner")
+    }
+}
+
+/// A refused apply reaches the research observer's window through the runtime's own failure path; any other apply
+/// failure is not counted as the worker's refusal.
+#[test]
+fn only_a_worker_refusal_is_counted_in_the_research_window() {
+    use crate::autotune::research::{action_child::ChildTarget, resident_observer::SharedResident};
+    for (failure, refused) in [(Failure::WorkerRefusal, 1), (Failure::Preflight, 0)] {
+        let root = crate::test_support::TestRoot::new("runtime-worker-refusal");
+        let mut config = AutotuneRuntimeConfig::from_daemon_config(
+            daemon_config_for_runtime_mode(
+                DaemonMode::ApplyLowRisk,
+                ActionSource::Test,
+                Some(1234),
+                None,
+            ),
+            Some(root.join("decisions.jsonl")),
+        );
+        config.controller_journal_path = Some(root.join("controller.json"));
+        config.history_log = Some(root.join("history.jsonl"));
+        let mut runtime = AutotuneRuntime::new(config);
+        let resident: SharedResident = Default::default();
+        let target = ChildTarget {
+            pid: stutter_core::ids::Pid::new(4_194_999),
+            start_ticks: 99,
+            uid: 1000,
+        };
+        resident.lock().unwrap().arm(target, Some(0), 1_000);
+        runtime.set_research_resident(Some(resident.clone()));
+        let decision = AutotuneDecision::StartExperiment {
+            candidate: CandidateAction::fake(
+                crate::actions::ActionId::new("refused-action"),
+                SafetyClass::ReversibleLowRisk,
+            ),
+            reason: "synthetic refusal".into(),
+        };
+        runtime
+            .apply_decision_side_effects_with_executor(
+                &high_quality_game_observation_with_focus_confidence(0.95),
+                &decision,
+                "refusal",
+                &mut Executor { failure, calls: 0 },
+            )
+            .unwrap_err();
+        let mut observer = resident.lock().unwrap();
+        observer.end_attempt(1_001);
+        assert_eq!(observer.finished()[0].refusals.by_worker, refused);
     }
 }
 

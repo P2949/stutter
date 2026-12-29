@@ -472,10 +472,17 @@ fn planner_line(out: &mut String, label: &str, planner: &Value) {
     let owner = planner["owner_denied"].as_u64().map_or_else(String::new, |count| {
         format!(", {count} of them only for another owner of the setting [plan code ExternalOwnerConflict]")
     });
+    let worker = planner["worker_refused"]
+        .as_u64()
+        .map_or_else(String::new, |count| {
+            format!(
+                "; the root worker refused {count} applies before writing [plan code WorkerDenied]"
+            )
+        });
     let _ = writeln!(
         out,
         "- {label}: the planner evaluated {} times over {} windows, proposed {} affinity and {} cgroup candidates, and was \
-         denied {} times{owner}.",
+         denied {} times{owner}{worker}.",
         text(&planner["evaluations"]),
         text(&planner["windows"]),
         text(&planner["affinity_candidates"]),
@@ -541,7 +548,11 @@ mod gate_line_tests {
         planner_line(
             &mut line,
             "study",
-            &json!({ "denied_evaluations": 3, "owner_denied": 2 }),
+            &json!({ "denied_evaluations": 3, "owner_denied": 2, "worker_refused": 1 }),
+        );
+        assert!(
+            line.contains("refused 1 applies before writing [plan code WorkerDenied]"),
+            "{line}"
         );
         assert!(
             line.contains("denied 3 times, 2 of them only for another owner"),

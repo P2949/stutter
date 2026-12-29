@@ -131,6 +131,20 @@ impl AutotuneRuntime {
         }
     }
 
+    /// Count an apply the root worker refused before writing: the error carries the worker's own reason code.
+    pub(super) fn observe_research_apply_error(&self, error: &anyhow::Error) {
+        let text = format!("{error:#}");
+        let refused = crate::daemon::privilege::RESEARCH_PREWRITE_REFUSALS
+            .iter()
+            .any(|code| text.contains(&format!("{code}: ")));
+        if refused
+            && let Some(resident) = self.research_resident.as_ref()
+            && let Ok(mut observer) = resident.lock()
+        {
+            observer.observe_worker_refusal();
+        }
+    }
+
     /// Report a live diagnosis the runtime just received.
     pub(super) fn observe_research_diagnosis(&self, entry: &crate::diagnosis::LiveDiagnosisEntry) {
         if let Some(resident) = self.research_resident.as_ref()

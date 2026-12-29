@@ -88,8 +88,8 @@ pub struct AttemptResident {
     /// Planning passes that ran but denied every authorized action (policy, capability, workload or manual-only),
     /// which is not evidence that no action was indicated.
     pub denied_evaluations: u64,
-    /// Those of them in which only another owner of the setting stood in the way.
-    pub owner_denied: u64,
+    /// Actions refused by another owner of the setting, or by the root worker before any write.
+    pub refusals: super::planner_observation::Refusals,
     pub affinity_candidates: u64,
     pub cgroup_candidates: u64,
     /// `None` when any of the signals the guards need was not observed over the window.
@@ -143,7 +143,7 @@ struct Running {
     epochs_truncated: bool,
     evaluations: u64,
     denied_evaluations: u64,
-    owner_denied: u64,
+    refusals: super::planner_observation::Refusals,
     affinity_candidates: u64,
     cgroup_candidates: u64,
 }
@@ -207,7 +207,7 @@ impl ResidentObserver {
             live_batches: 0,
             evaluations: 0,
             denied_evaluations: 0,
-            owner_denied: 0,
+            refusals: Default::default(),
             affinity_candidates: 0,
             cgroup_candidates: 0,
         });
@@ -377,7 +377,7 @@ impl ResidentObserver {
         // not indicated: it is kept apart and the abstention record refuses it.
         if let Some(by_owner) = super::planner_observation::denial(planner) {
             running.denied_evaluations = running.denied_evaluations.saturating_add(1);
-            running.owner_denied = running.owner_denied.saturating_add(u64::from(by_owner));
+            running.refusals.by_owner += u64::from(by_owner);
             return;
         }
         running.evaluations = running.evaluations.saturating_add(1);
@@ -466,6 +466,12 @@ impl ResidentObserver {
     }
 
     /// The attempt ended (or its process is gone): keep its window.
+    pub fn observe_worker_refusal(&mut self) {
+        if let Some(running) = self.running.as_mut() {
+            running.refusals.by_worker += 1;
+        }
+    }
+
     pub fn end_attempt(&mut self, now_unix: u64) {
         if let Some(running) = self.running.take() {
             let guards = guard_events::facts_of(&running.window, running.target.pid.as_u32());
@@ -497,7 +503,7 @@ impl ResidentObserver {
                 unattributed_intervals: running.unattributed,
                 evaluations: running.evaluations,
                 denied_evaluations: running.denied_evaluations,
-                owner_denied: running.owner_denied,
+                refusals: running.refusals,
                 affinity_candidates: running.affinity_candidates,
                 cgroup_candidates: running.cgroup_candidates,
                 guards,
@@ -603,7 +609,7 @@ pub fn window_record(window: &AttemptResident) -> serde_json::Value {
         "epochs": window.epochs, "epochs_truncated": window.epochs_truncated,
         "cpu_samples": window.cpu_samples, "gpu_samples": window.gpu_samples, "cpu_freq_samples": window.cpu_freq_samples,
         "psi_samples": window.psi_samples, "gpu_devices": window.gpu_devices, "gpu_unidentified": window.gpu_unidentified, "renderer_nodes": window.renderer_nodes, "unattributed_intervals": window.unattributed_intervals, "evaluations": window.evaluations,
-        "denied_evaluations": window.denied_evaluations, "owner_denied": window.owner_denied,
+        "denied_evaluations": window.denied_evaluations, "owner_denied": window.refusals.by_owner, "worker_refused": window.refusals.by_worker,
         "affinity_candidates": window.affinity_candidates, "cgroup_candidates": window.cgroup_candidates,
         "guards": window.guards.map(|g| serde_json::json!({
             "frame_p99_ms": g.frame_p99_ms, "frame_samples": g.frame_samples,
