@@ -28,10 +28,10 @@ pub(crate) fn kms_flip_provider_name(provider: u32) -> &'static str {
     }
 }
 
-/// The card a flip event itself names. The event carries 0 when the tracepoint has no card field,
-/// so nothing is assumed then: a configured card may not be the one that flipped.
+/// The card a flip event itself names. When the tracepoint has no card field the event says so and
+/// nothing is assumed: a configured card may not be the one that flipped.
 pub(crate) fn kms_flip_card(card_minor: u32) -> Option<String> {
-    (card_minor != 0).then(|| format!("card{card_minor}"))
+    (card_minor != stutter_common::KMS_FLIP_CARD_UNKNOWN).then(|| format!("card{card_minor}"))
 }
 
 pub(crate) fn kms_flip_flag_names(flags: u32) -> Vec<String> {
@@ -80,7 +80,11 @@ pub(crate) fn drm_gpu_role_name(role: u32) -> &'static str {
 mod tests {
     #[test]
     fn a_flip_without_a_card_number_is_attributed_to_no_card() {
-        assert_eq!(super::kms_flip_card(0), None);
+        assert_eq!(super::kms_flip_card(0).as_deref(), Some("card0"));
+        assert_eq!(
+            super::kms_flip_card(stutter_common::KMS_FLIP_CARD_UNKNOWN),
+            None
+        );
         assert_eq!(super::kms_flip_card(1).as_deref(), Some("card1"));
     }
 }

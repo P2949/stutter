@@ -375,6 +375,9 @@ pub struct ExecEvent {
     pub comm: [u8; 16],
 }
 
+/// `KmsFlipEvent::card_minor` when the tracepoint names no card; 0 is a real card.
+pub const KMS_FLIP_CARD_UNKNOWN: u32 = u32::MAX;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct KmsFlipEvent {

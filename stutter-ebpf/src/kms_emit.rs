@@ -55,7 +55,11 @@ pub(crate) fn emit_kms_flip_event(
             pid: (pid_tgid >> 32) as u32,
             tid: (pid_tgid & 0xffff_ffff) as u32,
             cpu: bpf_get_smp_processor_id() as u32,
-            card_minor: key.card_minor,
+            card_minor: if key.card_minor_known != 0 {
+                key.card_minor
+            } else {
+                stutter_common::KMS_FLIP_CARD_UNKNOWN
+            },
             crtc_id: key.crtc_id,
             pipe: key.pipe,
             sequence: if has_sequence { sequence } else { 0 },
