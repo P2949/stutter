@@ -228,3 +228,33 @@ fn prepare_recording_refuses_to_overwrite_existing_output_dir() {
 
     fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn an_unreadable_frame_log_counts_one_lost_row() {
+    let dir = temp_test_dir("unreadable-frame-log");
+    let mut config = test_config(vec![], vec![], None);
+    config.mangohud.log = Some(dir.join("missing.csv"));
+    let mut recorder = recorder::LiveRecorder {
+        run: Some(RecordingRun {
+            run_name: None,
+            run_dir: dir,
+            started_at: UNIX_EPOCH,
+            started_instant: Instant::now(),
+            monotonic_start_ns: Some(1_000),
+            mangohud_start_offset: None,
+            mangohud_first_frame_monotonic_ns: None,
+            mangohud_first_frame_raw_elapsed_ms: None,
+        }),
+        ..Default::default()
+    };
+    let lost = std::sync::atomic::AtomicU64::new(0);
+
+    let frames = crate::session::mangohud_frames::read_and_stream_non_live_events(
+        &config,
+        &mut recorder,
+        &lost,
+    );
+
+    assert!(frames.is_empty());
+    assert_eq!(lost.load(std::sync::atomic::Ordering::Relaxed), 1);
+}
