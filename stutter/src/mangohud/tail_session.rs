@@ -6,7 +6,9 @@
 //! file until there is room. A truncated, replaced or rotated source starts a new epoch with a
 //! fresh header and parser, so frames from different epochs are never mixed.
 use std::{
+    collections::{HashMap, VecDeque, hash_map::DefaultHasher},
     fs::File,
+    hash::{Hash, Hasher},
     io::{Read, Seek, SeekFrom},
     time::{Duration, Instant},
 };
@@ -51,6 +53,41 @@ pub struct TailCounters {
     pub rejected_lines: u64,
     pub truncations: u64,
     pub replacements: u64,
+    /// Rows of an earlier epoch read again after a truncation or replacement. They are not handed
+    /// on a second time and are not lost frames.
+    pub replayed_lines: u64,
+}
+
+/// How many delivered rows are remembered for recognising a replay; minutes of frames at any rate
+/// a window covers.
+const REMEMBERED_ROWS: usize = 1 << 16;
+
+/// The rows already handed on, by the hash of their exact text (which carries MangoHud's
+/// nanosecond `elapsed`), with the epoch each was read in.
+#[derive(Default)]
+struct DeliveredRows {
+    epochs: HashMap<u64, u64>,
+    order: VecDeque<u64>,
+}
+
+impl DeliveredRows {
+    /// Whether this row was already handed on in an earlier epoch; otherwise it is remembered.
+    fn replayed(&mut self, line: &str, epoch: u64) -> bool {
+        let mut hasher = DefaultHasher::new();
+        line.hash(&mut hasher);
+        let key = hasher.finish();
+        if let Some(seen) = self.epochs.get(&key) {
+            return *seen < epoch;
+        }
+        if self.order.len() >= REMEMBERED_ROWS
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.epochs.remove(&oldest);
+        }
+        self.order.push_back(key);
+        self.epochs.insert(key, epoch);
+        false
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +135,7 @@ pub struct MangoHudTailSession {
     header_lines_seen: usize,
     epoch: u64,
     counters: TailCounters,
+    delivered: DeliveredRows,
     state: TailState,
 }
 
@@ -116,6 +154,7 @@ impl MangoHudTailSession {
             header_lines_seen: 0,
             epoch: 0,
             counters: TailCounters::default(),
+            delivered: DeliveredRows::default(),
             state: TailState::WaitingForFile,
         }
     }
@@ -284,6 +323,10 @@ impl MangoHudTailSession {
                 }
                 Some(parser) => match parser.parse_line_checked(line) {
                     LineOutcome::Frame(event) => {
+                        if self.delivered.replayed(line, self.epoch) {
+                            self.counters.replayed_lines += 1;
+                            continue;
+                        }
                         self.counters.frames += 1;
                         *produced += 1;
                         out.push(TailedFrame {

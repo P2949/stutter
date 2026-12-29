@@ -336,7 +336,12 @@ pub(super) fn telemetry_receipts(value: &Value) -> bool {
         "clock_alignment_ns",
         "frame_verdict",
     ];
-    const DELIVERY: &[&str] = &["delivered_frames", "old_epoch_frames", "unplaced_rows"];
+    const DELIVERY: &[&str] = &[
+        "delivered_frames",
+        "old_epoch_frames",
+        "unplaced_rows",
+        "replayed_rows",
+    ];
     let mut attempts = std::collections::BTreeSet::new();
     value.as_array().is_some_and(|rows| {
         rows.iter().all(|row| {

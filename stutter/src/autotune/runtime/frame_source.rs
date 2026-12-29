@@ -191,6 +191,7 @@ impl AutotuneRuntime {
                     delivered: frames.saturating_add(aligned.unplaced),
                     old_epoch: u64::try_from(old_epoch).unwrap_or(u64::MAX),
                     unplaced: aligned.unplaced,
+                    replayed: source.take_replayed(),
                 },
             );
         }

@@ -71,6 +71,8 @@ pub struct ManagedFrameSource {
     generation: u64,
     /// Rejected and oversize rows already counted when the current loss window began.
     loss_baseline: u64,
+    /// Replayed rows of the session already handed to the caller.
+    replayed_reported: u64,
     /// The same count as the newest poll found it before reading: where the losses of that poll begin.
     poll_start_loss: u64,
     /// Frames read but not placeable on the controller's clock, in the current loss window.
@@ -102,6 +104,7 @@ impl ManagedFrameSource {
             generation: 0,
             loss_baseline: 0,
             poll_start_loss: 0,
+            replayed_reported: 0,
             unplaced: 0,
             boundary_unproven: false,
             drain_rounds: MAX_DRAIN_ROUNDS,
@@ -123,6 +126,20 @@ impl ManagedFrameSource {
         if let Ok(mut status) = self.status.lock() {
             update(&mut status);
         }
+    }
+
+    /// Rows the log repeated since this was last asked or the loss window was last reset.
+    pub fn take_replayed(&mut self) -> u64 {
+        let total = self.session_replayed();
+        let new = total.saturating_sub(self.replayed_reported);
+        self.replayed_reported = total;
+        new
+    }
+
+    fn session_replayed(&self) -> u64 {
+        self.session
+            .as_ref()
+            .map_or(0, |session| session.counters().replayed_lines)
     }
 
     fn session_loss(&self) -> u64 {
@@ -176,6 +193,7 @@ impl ManagedFrameSource {
     /// Starts a fresh loss window: what was lost before this point does not taint the next one.
     pub fn reset_loss(&mut self) {
         self.loss_baseline = self.session_loss();
+        self.replayed_reported = self.session_replayed();
         self.unplaced = 0;
         self.publish_loss();
     }

@@ -213,6 +213,7 @@ fn a_delivery_is_counted_only_for_the_attempts_own_process() {
         delivered: 7,
         old_epoch: 2,
         unplaced: 1,
+        replayed: 3,
     };
     observer.count_delivery(&source(4242), poll);
     observer.count_delivery(&source(4242), poll);
@@ -222,9 +223,10 @@ fn a_delivery_is_counted_only_for_the_attempts_own_process() {
         (
             receipt.delivered_frames,
             receipt.old_epoch_frames,
-            receipt.unplaced_rows
+            receipt.unplaced_rows,
+            receipt.replayed_rows
         ),
-        (14, 4, 2)
+        (14, 4, 2, 6)
     );
 }
 

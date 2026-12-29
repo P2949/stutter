@@ -38,6 +38,34 @@ fn drain(session: &mut MangoHudTailSession, now: Instant) -> Vec<TailedFrame> {
 }
 
 #[test]
+fn rows_read_again_after_a_rewrite_are_counted_as_replayed_and_not_delivered_twice() {
+    let dir = dir("replayed");
+    let path = dir.join("log.csv");
+    fs::write(
+        &path,
+        format!("{HEADER}{}{}{}", row(100), row(200), row(300)),
+    )
+    .unwrap();
+    let (mut session, now) = session(&dir, TailConfig::default());
+    assert_eq!(drain(&mut session, now).len(), 3);
+    // Shorter than what was read, so a truncation: two old rows and one new one.
+    fs::write(&path, format!("{HEADER}{}{}", row(100), row(200))).unwrap();
+    assert!(drain(&mut session, now).is_empty());
+    let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    write!(file, "{}", row(400)).unwrap();
+    assert_eq!(drain(&mut session, now).len(), 1);
+    let counters = session.counters();
+    assert_eq!(
+        (
+            counters.frames,
+            counters.replayed_lines,
+            counters.rejected_lines
+        ),
+        (4, 2, 0)
+    );
+}
+
+#[test]
 fn a_file_that_never_appears_fails_at_the_deadline() {
     let dir = dir("deadline");
     let (mut session, now) = session(&dir, TailConfig::default());

@@ -69,6 +69,8 @@ pub struct AttemptTelemetry {
     pub delivered_frames: u64,
     pub old_epoch_frames: u64,
     pub unplaced_rows: u64,
+    /// Log rows read again after a rewrite; not part of `delivered_frames`.
+    pub replayed_rows: u64,
     /// The frame source was bound to this exact process (pid and start time), not merely a game.
     pub source_bound_to_game: bool,
     pub dropped_frames: u64,
@@ -145,6 +147,7 @@ pub struct Delivery {
     pub delivered: u64,
     pub old_epoch: u64,
     pub unplaced: u64,
+    pub replayed: u64,
 }
 
 /// An attempt long enough to fill this many distinct seconds is far past any research attempt.
@@ -186,6 +189,7 @@ impl Running {
             delivered_frames: self.delivery.delivered,
             old_epoch_frames: self.delivery.old_epoch,
             unplaced_rows: self.delivery.unplaced,
+            replayed_rows: self.delivery.replayed,
             source_bound_to_game: bound,
             dropped_frames: self.worst_dropped,
             unexplained_gaps: self.worst_gaps,
@@ -289,6 +293,7 @@ impl TelemetryObserver {
             total.delivered = total.delivered.saturating_add(poll.delivered);
             total.old_epoch = total.old_epoch.saturating_add(poll.old_epoch);
             total.unplaced = total.unplaced.saturating_add(poll.unplaced);
+            total.replayed = total.replayed.saturating_add(poll.replayed);
         }
     }
 
