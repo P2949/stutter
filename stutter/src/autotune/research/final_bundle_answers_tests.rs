@@ -283,9 +283,11 @@ fn a_failed_campaign_names_no_unbeaten_build() {
     let mut response = json!({
         "verdict": { "final_gate_qualified": true, "loaded_runtime_qualified": true, "raw_files_verified": true,
             "restoration_verified": true },
+        "child_studies": [ { "study_sha256": "aaaa", "profile": "cpu", "stage": { "stage": "confirm" },
+            "result": "qualified", "reason": "" } ],
         "child_reports": { "missing": [], "children": [
-            { "study": "aaaa", "study_result": "qualified", "reconstruction": true, "raw_files_verified": true,
-              "secondary": { "ge": build(90.0), "cachyos": build(80.0) }, "report": { "arms": [] } },
+            { "study": "aaaa", "reconstruction": true, "raw_files_verified": true,
+              "described": { "secondary": { "ge": build(90.0), "cachyos": build(80.0) } }, "report": { "arms": [] } },
         ] }
     });
     assert!(section(&response).contains("builds no other build beats"));
