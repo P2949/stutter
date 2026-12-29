@@ -237,7 +237,7 @@ impl DriverStudyAttempts {
                 "start_unix": window.started_unix.max(process.started_unix),
                 "end_unix": window.ended_unix.min(process.completed_unix),
                 "evaluations": window.evaluations, "candidates": candidates,
-                "denied": window.denied_evaluations, "owner_denied": window.owner_denied,
+                "denied": window.denied_evaluations,
                 "lost": window.lost_events.saturating_add(window.invalid_intervals),
                 "source_quality": if direct { "direct" } else { "derived" },
             }));

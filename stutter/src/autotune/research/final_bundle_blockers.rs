@@ -2,21 +2,11 @@
 //! exact condition that would unblock it (PLAN 10). A reason not listed is stated as such, never given a guess.
 
 /// `(this build's code, the plan's name, what must be true before trying again)`.
-const CODES: [(&str, Option<&str>, &str); 86] = [
+const CODES: [(&str, Option<&str>, &str); 84] = [
     (
-        "NeedsQualifiedOutput",
+        "NotObservable",
         Some("HDRProtocolMissing"),
         "a qualified HDR output and a protocol for judging it",
-    ),
-    (
-        "PlannerDeniedForExternalOwner",
-        Some("ExternalOwnerConflict"),
-        "a readable owner state in which no other owner holds the setting",
-    ),
-    (
-        "ActionLatencyTooFewEvents",
-        Some("NoGameRunnableSamples"),
-        "a session in which the game is runnable often enough to meet the sample floor",
     ),
     (
         "FramePrimaryClaimRejected",

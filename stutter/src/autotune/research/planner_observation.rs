@@ -30,8 +30,7 @@ struct Entry {
     /// Passes that ran but denied every authorized action: a refusal, not an indication that none was needed.
     #[serde(default)]
     denied: u64,
-    #[serde(default)]
-    owner_denied: u64,
+
     lost: u64,
     source_quality: String,
 }
@@ -109,11 +108,7 @@ pub fn verify(
             return Err("PlannerHadACandidate");
         }
         if entry.denied != 0 {
-            return Err(if entry.owner_denied == entry.denied {
-                "PlannerDeniedForExternalOwner"
-            } else {
-                "PlannerDeniedTheAction"
-            });
+            return Err("PlannerDeniedTheAction");
         }
     }
     Ok(())
@@ -161,8 +156,6 @@ pub fn matches_windows(
         let same = entry["evaluations"].as_u64() == Some(counted("evaluations")?)
             && entry["candidates"].as_u64() == Some(candidates)
             && entry["denied"].as_u64().unwrap_or(0) == counted("denied_evaluations")?
-            && entry["owner_denied"].as_u64().unwrap_or(0)
-                == window["owner_denied"].as_u64().unwrap_or(0)
             && entry["lost"].as_u64() == Some(lost)
             && entry["source_quality"].as_str() == Some(if direct { "direct" } else { "derived" })
             && entry["start_unix"].as_u64() == Some(start)
@@ -235,6 +228,8 @@ pub fn described(studies: &std::fs::File, name: &str, uid: u32) -> Option<serde_
 struct PlannerTotals {
     windows: usize,
     sums: [Option<u64>; 4],
+    /// Denials only for another owner; a window written before this was counted adds none.
+    owner_denied: u64,
 }
 
 impl PlannerTotals {
@@ -249,11 +244,15 @@ impl PlannerTotals {
         Self {
             windows: 0,
             sums: [Some(0); 4],
+            owner_denied: 0,
         }
     }
 
     fn add(&mut self, window: &serde_json::Value) {
         self.windows += 1;
+        self.owner_denied = self
+            .owner_denied
+            .saturating_add(window["owner_denied"].as_u64().unwrap_or(0));
         for (sum, field) in self.sums.iter_mut().zip(Self::FIELDS) {
             *sum = sum
                 .zip(window[field].as_u64())
@@ -264,13 +263,17 @@ impl PlannerTotals {
     fn finish(self) -> Option<serde_json::Value> {
         (self.windows > 0).then_some(())?;
         let [evaluations, denied, affinity, cgroup] = self.sums;
-        Some(serde_json::json!({
+        let mut totals = serde_json::json!({
             "windows": self.windows,
             "evaluations": evaluations?,
             "denied_evaluations": denied?,
             "affinity_candidates": affinity?,
             "cgroup_candidates": cgroup?,
-        }))
+        });
+        if self.owner_denied > 0 {
+            totals["owner_denied"] = self.owner_denied.into();
+        }
+        Some(totals)
     }
 }
 
@@ -299,6 +302,13 @@ mod totals_tests {
         assert_eq!(totals["evaluations"], 20);
         assert_eq!(totals["denied_evaluations"], 5);
         assert_eq!(totals["affinity_candidates"], 2);
+        assert!(totals.get("owner_denied").is_none());
+        let mut owned = window(2);
+        owned["owner_denied"] = 2.into();
+        assert_eq!(
+            planner_totals(&[owned, window(1)]).unwrap()["owner_denied"],
+            2
+        );
         assert_eq!(planner_totals(&[]), None);
         assert_eq!(
             planner_totals(&[window(1), json!({ "evaluations": 1 })]),

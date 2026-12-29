@@ -114,18 +114,7 @@ fn an_attempt_in_which_the_planner_denied_the_action_is_not_a_justified_abstenti
 }
 
 #[test]
-fn a_denial_only_for_an_external_owner_is_recorded_as_that() {
-    let owned = record(|v| {
-        v["attempts"][3]["denied"] = 2.into();
-        v["attempts"][3]["owner_denied"] = 2.into();
-    });
-    assert_eq!(check(&owned), Err("PlannerDeniedForExternalOwner"));
-    let mixed = record(|v| {
-        v["attempts"][3]["denied"] = 2.into();
-        v["attempts"][3]["owner_denied"] = 1.into();
-    });
-    assert_eq!(check(&mixed), Err("PlannerDeniedTheAction"));
-
+fn only_a_pass_denied_for_nothing_but_an_external_owner_counts_as_the_owners() {
     let group = |reason| PlannerDenySummary {
         reason,
         reason_code: String::new(),

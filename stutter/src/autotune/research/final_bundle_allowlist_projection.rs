@@ -192,16 +192,17 @@ pub(super) fn planner(value: &Value) -> bool {
             "affinity_candidates",
             "cgroup_candidates",
         ],
-        &[],
-    ) && [
-        "windows",
-        "evaluations",
-        "denied_evaluations",
-        "affinity_candidates",
-        "cgroup_candidates",
-    ]
-    .iter()
-    .all(|key| value[*key].is_u64())
+        &["owner_denied"],
+    ) && value.get("owner_denied").is_none_or(Value::is_u64)
+        && [
+            "windows",
+            "evaluations",
+            "denied_evaluations",
+            "affinity_candidates",
+            "cgroup_candidates",
+        ]
+        .iter()
+        .all(|key| value[*key].is_u64())
 }
 
 pub(super) fn outside_work(value: &Value) -> bool {

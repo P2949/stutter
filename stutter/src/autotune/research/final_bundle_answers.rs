@@ -324,18 +324,7 @@ fn operations(out: &mut String, rows: &[Value], planned: &[&Value]) {
         out.push_str("- No applied action or recorded abstention.\n");
     }
     for row in rows.iter().filter(|row| row["planner"].is_object()) {
-        let planner = &row["planner"];
-        let _ = writeln!(
-            out,
-            "- {}: the planner evaluated {} times over {} windows, proposed {} affinity and {} cgroup candidates, and was \
-             denied {} times.",
-            label(row),
-            text(&planner["evaluations"]),
-            text(&planner["windows"]),
-            text(&planner["affinity_candidates"]),
-            text(&planner["cgroup_candidates"]),
-            text(&planner["denied_evaluations"]),
-        );
+        planner_line(out, &label(row), &row["planner"]);
     }
     out.push_str(
         "- A study with no planner line recorded no counts: they are unknown, not zero. Worker transactions are checked \
@@ -479,6 +468,22 @@ pub(in super::super) fn section(response: &Value) -> String {
 #[path = "final_bundle_answers_tests.rs"]
 mod tests;
 
+fn planner_line(out: &mut String, label: &str, planner: &Value) {
+    let owner = planner["owner_denied"].as_u64().map_or_else(String::new, |count| {
+        format!(", {count} of them only for another owner of the setting [plan code ExternalOwnerConflict]")
+    });
+    let _ = writeln!(
+        out,
+        "- {label}: the planner evaluated {} times over {} windows, proposed {} affinity and {} cgroup candidates, and was \
+         denied {} times{owner}.",
+        text(&planner["evaluations"]),
+        text(&planner["windows"]),
+        text(&planner["affinity_candidates"]),
+        text(&planner["cgroup_candidates"]),
+        text(&planner["denied_evaluations"]),
+    );
+}
+
 /// One gate of the campaign summary: its blockers, each with the plan's failure name where it has one. A note that
 /// names a plan failure (a rejected frame source) is listed too, since it does not block the gate.
 pub(in super::super) fn gate_line(gate: &Value) -> String {
@@ -522,7 +527,27 @@ pub(in super::super) fn gate_line(gate: &Value) -> String {
 mod gate_line_tests {
     use serde_json::json;
 
-    use super::gate_line;
+    use super::{gate_line, open_items, planner_line};
+
+    #[test]
+    fn the_report_names_an_unobservable_cell_and_an_owners_denial() {
+        let mut out = String::new();
+        open_items(&mut out, &[]);
+        assert!(
+            out.contains("NotObservable [plan code HDRProtocolMissing]"),
+            "{out}"
+        );
+        let mut line = String::new();
+        planner_line(
+            &mut line,
+            "study",
+            &json!({ "denied_evaluations": 3, "owner_denied": 2 }),
+        );
+        assert!(
+            line.contains("denied 3 times, 2 of them only for another owner"),
+            "{line}"
+        );
+    }
 
     #[test]
     fn a_gate_line_names_the_plan_failure_and_a_rejected_frame_source() {
