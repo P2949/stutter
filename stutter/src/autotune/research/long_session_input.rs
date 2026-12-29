@@ -294,6 +294,7 @@ pub fn load(path: &Path, uid: u32) -> Result<Loaded, &'static str> {
             session,
             focus_probe,
             helper_environment: proc_environment,
+            kernel_session: proc_session,
             attested: None,
             inner: None,
         },
@@ -365,6 +366,8 @@ pub struct SessionInput {
     session: Option<Box<dyn super::session_provider::SessionProvider>>,
     /// Reads the helper's environment: the kernel's, unless a test supplies its own.
     helper_environment: fn(u32) -> Option<Vec<u8>>,
+    /// The kernel's audit session of a process, which no copied variable can claim.
+    kernel_session: fn(u32) -> Option<u32>,
     /// The attested game process and the seat it was attested on, once bound.
     attested: Option<(SessionProcess, IsolatedSeat)>,
     inner: Option<ScriptedInput<IsolatedSink<SeatSocketSink>>>,
@@ -376,6 +379,16 @@ fn proc_environment(pid: u32) -> Option<Vec<u8>> {
         .and_then(|file| file.take(MAX_ENVIRON_BYTES).read_to_end(&mut bytes))
         .ok()?;
     Some(bytes)
+}
+
+fn proc_session(pid: u32) -> Option<u32> {
+    std::fs::read_to_string(format!("/proc/{pid}/sessionid"))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+        // The kernel's value for a process that belongs to no session.
+        .filter(|session| *session != u32::MAX)
 }
 
 /// Whether the helper runs in the very session, seat and compositor the game was attested in. The
@@ -510,10 +523,14 @@ impl RouteInput for SessionInput {
         {
             return Err("LongSessionHelperNotOwned");
         }
-        if !sink
-            .helper_pid()
-            .and_then(self.helper_environment)
-            .is_some_and(|helper| in_game_session(&helper, &environ))
+        let helper = sink.helper_pid();
+        let same_kernel_session = helper
+            .and_then(self.kernel_session)
+            .is_some_and(|session| (self.kernel_session)(process.pid.as_u32()) == Some(session));
+        if !same_kernel_session
+            || !helper
+                .and_then(self.helper_environment)
+                .is_some_and(|helper| in_game_session(&helper, &environ))
         {
             return Err("SinkHelperNotInTheGameSession");
         }

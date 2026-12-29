@@ -100,3 +100,27 @@ fn a_session_file_naming_its_processes_must_name_absolute_programs() {
     });
     assert!(load(&named, uid()).is_ok(), "loading starts nothing");
 }
+
+/// Copied variables are not enough: the kernel's session of the helper and of the game must be the same one.
+#[test]
+fn a_helper_with_copied_variables_but_another_kernel_session_gets_no_key() {
+    let rig = Rig::new();
+    let helper = rig.helper();
+    let clock = Arc::new(AtomicU64::new(100));
+    let mut driver = driver_on(&rig.config(|_| {}), &clock);
+    driver.input.helper_environment = own_seat_environment;
+    // Every process asked about is in a session of its own.
+    driver.input.kernel_session = Some;
+    let (mut child, process) = game(&OWN_SEAT);
+    rig.focus(process.pid.as_u32());
+    driver.start(&unit_for(&driver)).unwrap();
+    driver.observe_process(Some(process));
+    assert!(matches!(
+        driver.poll(),
+        LongProgress::Failed("SinkHelperNotInTheGameSession")
+    ));
+    drop(driver);
+    assert_eq!(helper.join().unwrap(), Vec::<u8>::new());
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
