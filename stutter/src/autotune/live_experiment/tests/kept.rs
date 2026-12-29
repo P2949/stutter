@@ -321,3 +321,42 @@ fn releasing_a_kept_action_records_the_verified_restore_in_the_journal() {
         crate::autotune::controller_journal::read_controller_journal(&journal_path).unwrap();
     assert_eq!(after.state, ControllerJournalState::Clean);
 }
+
+#[test]
+fn a_kept_release_is_journaled_verified_only_after_a_matching_read_back() {
+    let released = |post_rollback: Option<ActiveConfigSnapshot>| {
+        let journal_path = temp_journal_path("kept-release-read-back");
+        let input = medium_input(journal_path.clone(), None);
+        let mut manager = LiveExperimentManager::new();
+        manager.set_current_for_tests(nice_live_experiment_with_baseline_config());
+        let mut controller_state = ControllerRuntimeState::default();
+        let mut profile = ActiveProfileState::default();
+        let mut executor = FakeLiveExecutor {
+            post_rollback_active_config: post_rollback,
+            ..Default::default()
+        };
+        manager
+            .keep_current_experiment_with_executor(
+                &input,
+                &mut controller_state,
+                &mut profile,
+                &observation(500, 400),
+                "kept",
+                &mut executor,
+            )
+            .unwrap();
+        let release = LiveExperimentManager::release_kept_actions_with_executor(
+            &input,
+            &mut profile,
+            &observation(500, 400),
+            "test",
+            &mut executor,
+        );
+        assert_eq!((release.restored, release.failed), (1, 0));
+        std::fs::read_to_string(input.audit_path.as_ref().unwrap()).unwrap()
+    };
+
+    assert!(released(Some(active_nice_config(42, 0))).contains("(rollback_verified)"));
+    assert!(released(Some(active_nice_config(42, 5))).contains("(rollback_completed_unverified)"));
+    assert!(released(None).contains("(rollback_completed_unverified)"));
+}

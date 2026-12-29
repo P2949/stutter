@@ -179,6 +179,8 @@ impl Round {
             .experiment_id
             .clone();
         let after = observation(self.pid(), 100, 2_000_000);
+        // As the tick does before it acts: a later release reads back the tasks of the latest observation.
+        self.runtime.last_observation = after.clone();
         self.runtime
             .apply_decision_side_effects(
                 &after,

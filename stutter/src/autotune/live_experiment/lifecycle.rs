@@ -431,7 +431,7 @@ impl LiveExperimentManager {
                     return Err(err);
                 }
 
-                let kept = KeptCandidateState::new(
+                let mut kept = KeptCandidateState::new(
                     experiment.experiment_id.clone(),
                     experiment.candidate.clone(),
                     experiment.baseline_score.clone(),
@@ -440,6 +440,7 @@ impl LiveExperimentManager {
                     observation.now_unix_nanos,
                     reason.to_owned(),
                 );
+                kept.baseline_active_config = experiment.baseline_active_config.clone();
 
                 if let Err(err) = active_profile_state.record_kept_candidate(kept, result.clone()) {
                     Self::retire_kept_durably(input, &experiment.experiment_id);

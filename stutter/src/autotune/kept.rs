@@ -4,6 +4,7 @@ use super::{
     comparison::ExperimentResult,
     conflicts::ActionConflictGroup,
     experiment::{ExperimentId, WindowScore},
+    observation::ActiveConfigSnapshot,
     planning::candidate::CandidateAction,
 };
 use crate::actions::RollbackToken;
@@ -18,6 +19,8 @@ pub struct KeptCandidateState {
     pub rollback: RollbackToken,
     pub kept_unix_nanos: u128,
     pub reason: String,
+    /// The configuration before the apply, which a later release reads back against.
+    pub baseline_active_config: Option<ActiveConfigSnapshot>,
 }
 
 impl KeptCandidateState {
@@ -41,6 +44,7 @@ impl KeptCandidateState {
             rollback,
             kept_unix_nanos,
             reason: reason.into(),
+            baseline_active_config: None,
         }
     }
 

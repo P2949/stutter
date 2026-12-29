@@ -2,6 +2,7 @@
 //! as kept, and released (rolled back, then retired) when the workload or the controller ends.
 use super::{
     journal::{controller_journal_path, write_controller_journal_phase_for_live_experiment},
+    rollback::rollback_verification_for_experiment,
     *,
 };
 use crate::{
@@ -120,7 +121,7 @@ impl LiveExperimentManager {
                 mode: input.mode,
                 baseline_score: kept.baseline_score.clone(),
                 baseline_signals: ObjectiveSignals::default(),
-                baseline_active_config: None,
+                baseline_active_config: kept.baseline_active_config.clone(),
                 applied_unix_nanos: kept.kept_unix_nanos,
                 washout_until_unix_nanos: kept.kept_unix_nanos,
                 measure_until_unix_nanos: kept.kept_unix_nanos,
@@ -133,8 +134,23 @@ impl LiveExperimentManager {
                 executor.rollback_candidate(input, &experiment, observation)
             };
             let success = result.is_ok();
+            // Only a read-back that matches the pre-apply configuration may be journaled as verified.
+            let verify_result = match &result {
+                _ if input.simulate_action_effects => "rollback_simulated",
+                Ok(after)
+                    if rollback_verification_for_experiment(
+                        &experiment,
+                        after.as_ref(),
+                        observation,
+                    )
+                    .is_some_and(|verification| verification.verified) =>
+                {
+                    "rollback_verified"
+                }
+                _ => "rollback_completed_unverified",
+            };
             let message = match &result {
-                Ok(_) => format!("kept action released: {reason}"),
+                Ok(_) => format!("kept action released ({verify_result}): {reason}"),
                 Err(error) => format!("kept action release failed: {reason}: {error:#}"),
             };
             write_release_audit(input, &experiment, success, message);
@@ -142,7 +158,7 @@ impl LiveExperimentManager {
                 // Restored, but a ledger entry that stays would be replayed at the next start: the release is not
                 // settled, the action stays held so that a later release retires it, and the caller hears it.
                 let retired = Self::retire_kept_durably(input, &kept.experiment_id);
-                close_journal_if_it_names(input, &experiment, observation);
+                close_journal_if_it_names(input, &experiment, observation, verify_result);
                 if retired {
                     release.restored += 1;
                     profile.kept_actions.remove(group);
@@ -164,6 +180,7 @@ fn close_journal_if_it_names(
     input: &LiveExperimentManagerInput<'_>,
     experiment: &LiveExperiment,
     observation: &AutotuneObservation,
+    verify_result: &str,
 ) {
     let path = controller_journal_path(input);
     let Ok(record) = read_controller_journal(&path) else {
@@ -174,17 +191,13 @@ fn close_journal_if_it_names(
     {
         return;
     }
-    let verified = if input.simulate_action_effects {
-        "rollback_simulated"
-    } else {
-        "rollback_verified"
-    };
+
     if let Err(error) = write_controller_journal_phase_for_live_experiment(
         input,
         experiment,
         observation,
         ControllerJournalState::Reverted,
-        verified,
+        verify_result,
     ) {
         log::warn!("controller_journal_reverted_failed after kept release: {error:#}");
     }
