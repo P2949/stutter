@@ -8,6 +8,7 @@ Commands:
   bench                    Benchmark a recording workflow against a target process tree
   inspect-tree             Inspect a process tree before recording or profile planning
   report                   Generate an offline report from a recording
+  report-model             Render, analyze or compare a saved report model
   summary                  Print a compact summary for one or more recordings
   validate                 Validate a recording directory and its artifacts
   restore                  Restore affinity state captured by stutter

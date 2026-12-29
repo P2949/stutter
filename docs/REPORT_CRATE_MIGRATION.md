@@ -17,6 +17,7 @@ main `stutter` crate.
 - [x] `stutter-report/src/render/html.rs`: basic self-contained HTML rendering for migrated report models.
 - [x] `stutter-report/src/diff/mod.rs`: diff logic based on the migrated report model.
 - [x] `stutter report diff`: uses `stutter-report` diff logic through main-crate integration.
+- [x] `stutter report-model`: loads a saved `ReportModel` and renders, analyzes or compares it.
 - [x] Main crate compiles through compatibility re-exports where needed.
 
 ## Current ownership boundary

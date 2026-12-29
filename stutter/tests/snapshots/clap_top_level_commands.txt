@@ -4,6 +4,7 @@ stutter
   bench
   inspect-tree
   report
+  report-model
   summary
   validate
   restore

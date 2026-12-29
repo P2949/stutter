@@ -7,6 +7,7 @@ pub mod misc;
 pub mod monitor;
 pub mod release;
 pub mod report;
+pub mod report_model;
 pub mod research;
 pub mod research_qualification;
 pub mod research_reboot;
@@ -32,6 +33,7 @@ pub async fn dispatch(command: AppCommand) -> Result<(), StutterError> {
         AppCommand::Summary(input) => report::run_summary_command(input),
         AppCommand::Validate(input) => report::run_validate_command(input),
         AppCommand::Report(input) => report::run_report_command(input),
+        AppCommand::ReportModel(input) => report_model::run_report_model_command(input),
         AppCommand::ReleaseCheck(input) => release::run_release_check_command(input),
         AppCommand::Tune(input) => misc::run_tune_command(input).await,
         AppCommand::Recommend(input) => report::run_recommend_command(input),

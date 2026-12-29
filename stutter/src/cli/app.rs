@@ -46,6 +46,11 @@ pub(super) enum Command {
     InspectTree(InspectTreeArgs),
     #[command(about = "Generate an offline report from a recording")]
     Report(ReportArgs),
+    #[command(
+        name = "report-model",
+        about = "Render, analyze or compare a saved report model"
+    )]
+    ReportModel(super::report_model::ReportModelArgs),
     #[command(about = "Print a compact summary for one or more recordings")]
     Summary(SummaryArgs),
     #[command(about = "Validate a recording directory and its artifacts")]

@@ -46,6 +46,7 @@ where
         Some(Command::Bench(args)) => monitoring::parse_bench_command(args, &matches),
         Some(Command::InspectTree(args)) => reports::parse_inspect_tree_command(args),
         Some(Command::Report(args)) => reports::parse_report_command(args),
+        Some(Command::ReportModel(args)) => Ok(super::report_model::parse(args)),
         Some(Command::Summary(args)) => reports::parse_summary_command(args),
         Some(Command::Validate(args)) => reports::parse_validate_command(args),
         Some(Command::Restore(args)) => reports::parse_restore_command(args),

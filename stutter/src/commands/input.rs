@@ -22,6 +22,7 @@ pub enum AppCommand {
     Summary(SummaryCommandInput),
     Validate(ValidateCommandInput),
     Report(ReportCommandInput),
+    ReportModel(super::report_model::ReportModelCommandInput),
     ReleaseCheck(ReleaseCheckCommandInput),
     Tune(TuneCommandInput),
     Recommend(RecommendCommandInput),
