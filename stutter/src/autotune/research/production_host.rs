@@ -125,6 +125,39 @@ fn qualify(intent: &ResearchIntentV1, inputs: &ProductionHostInputs) -> anyhow::
 /// Free bytes the study filesystem must keep before any game launch (shader caches, logs, results).
 const MIN_FREE_BYTES: u64 = 20 * 1024 * 1024 * 1024;
 
+/// The free bytes judged against [`MIN_FREE_BYTES`]: none once less than a tenth of the filesystem
+/// is free, so the stricter of the two reserves applies.
+fn free_for_reserve(space: crate::syscall::DiskSpace) -> u64 {
+    if space.free_bytes < space.total_bytes / 10 {
+        0
+    } else {
+        space.free_bytes
+    }
+}
+
+#[cfg(test)]
+mod reserve_tests {
+    use super::{MIN_FREE_BYTES, free_for_reserve};
+    use crate::syscall::DiskSpace;
+
+    #[test]
+    fn the_stricter_of_the_fixed_and_the_tenth_reserve_applies() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let ok = |free, total| {
+            free_for_reserve(DiskSpace {
+                free_bytes: free * GIB,
+                total_bytes: total * GIB,
+            }) >= MIN_FREE_BYTES
+        };
+        // A large filesystem: the tenth is the stricter one.
+        assert!(!ok(89, 900));
+        assert!(ok(90, 900));
+        // A small one: the fixed reserve is.
+        assert!(!ok(19, 100));
+        assert!(ok(20, 100));
+    }
+}
+
 /// The exact `journalctl` the host configuration names for the GPU health guard.
 const JOURNALCTL_ENV: &str = "STUTTER_JOURNALCTL";
 
@@ -195,7 +228,7 @@ fn build_guarded_host(
     ))
     .with_campaign_dir(intent.digest()?[..16].to_owned())
     .with_disk_reserve(MIN_FREE_BYTES, |path| {
-        crate::syscall::statvfs(path).map(|space| space.free_bytes)
+        crate::syscall::statvfs(path).map(free_for_reserve)
     });
     // The host configuration names the exact `journalctl`. Without a trusted probe no host is
     // built: a live launch is never possible without the GPU health guard.

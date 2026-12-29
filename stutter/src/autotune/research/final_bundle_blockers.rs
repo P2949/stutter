@@ -2,7 +2,7 @@
 //! exact condition that would unblock it (PLAN 10). A reason not listed is stated as such, never given a guess.
 
 /// `(this build's code, the plan's name, what must be true before trying again)`.
-const CODES: [(&str, Option<&str>, &str); 77] = [
+const CODES: [(&str, Option<&str>, &str); 81] = [
     (
         "ActionNotIndicated",
         None,
@@ -363,6 +363,26 @@ const CODES: [(&str, Option<&str>, &str); 77] = [
         "SystemSuspendedDuringAttempt",
         Some("ClockUncertain"),
         "a new campaign during which the machine does not sleep",
+    ),
+    (
+        "ThermalSensorUnavailable",
+        None,
+        "readable CPU and GPU temperature sensors",
+    ),
+    (
+        "ThermalNearCriticalLimit",
+        Some("ThermalDrift"),
+        "a host that is well below its sensors' critical temperatures",
+    ),
+    (
+        "ThermalDidNotSettle",
+        Some("ThermalDrift"),
+        "a host that holds steady inside the study's thermal band within its wait",
+    ),
+    (
+        "ThermalBelowBand",
+        Some("ThermalDrift"),
+        "a study with an authorized warm-up that reaches its thermal band",
     ),
 ];
 

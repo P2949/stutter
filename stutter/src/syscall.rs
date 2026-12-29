@@ -84,6 +84,7 @@ pub fn get_pagesize() -> u64 {
 
 pub struct DiskSpace {
     pub free_bytes: u64,
+    pub total_bytes: u64,
 }
 
 pub fn statvfs(path: &Path) -> io::Result<DiskSpace> {
@@ -97,6 +98,7 @@ pub fn statvfs(path: &Path) -> io::Result<DiskSpace> {
         let stat = unsafe { stat.assume_init() };
         Ok(DiskSpace {
             free_bytes: stat.f_bfree.saturating_mul(stat.f_frsize),
+            total_bytes: stat.f_blocks.saturating_mul(stat.f_frsize),
         })
     } else {
         Err(io::Error::last_os_error())
