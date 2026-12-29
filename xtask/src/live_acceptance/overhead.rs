@@ -210,6 +210,14 @@ fn parse_progress(text: &str) -> anyhow::Result<(u64, u64)> {
     Ok((millis.parse()?, iterations.parse()?))
 }
 
+/// When, after the profiler starts, the disposable workload's window opens and closes. It closes early enough that
+/// a poll lands before a profiler of that duration can exit.
+fn window_bounds(seconds: u64) -> (Duration, Duration) {
+    let duration = Duration::from_secs(seconds);
+    let opens = Duration::from_secs(2).min(duration / 4);
+    (opens, duration.saturating_sub(Duration::from_millis(500)))
+}
+
 /// Iterations per second between two published samples.
 fn window_throughput(start: (u64, u64), end: (u64, u64)) -> anyhow::Result<f64> {
     let millis = end.0.saturating_sub(start.0);
@@ -269,14 +277,18 @@ pub(super) fn run_one(
     let (pid, ticks) = (child.0.id(), start_ticks(child.0.id())?);
     let mut last = None;
     let recordings = dir.join("recording");
-    let window_start = match workload {
-        Workload::Disposable { .. } => Some(read_progress(&ready)?),
-        Workload::External(_) => None,
-    };
+    // The disposable workload's window opens once the profiler has had time to attach and closes just short of the
+    // requested duration, before the profiler can have finished: its start and exit are not part of the comparison. The
+    // profiler-disabled baseline uses the same window.
+    let disposable = matches!(workload, Workload::Disposable { .. });
+    let (opens, closes) = window_bounds(seconds);
+    let (mut window_start, mut window_stop) = (None, None);
     let started = Instant::now();
-    if flags.is_none() && window_start.is_some() {
-        // The profiler-disabled baseline is measured over a window of the same length.
-        crate::live_acceptance::watch::pause(Duration::from_secs(seconds))?;
+    if flags.is_none() && disposable {
+        crate::live_acceptance::watch::pause(opens)?;
+        window_start = Some(read_progress(&ready)?);
+        crate::live_acceptance::watch::pause(closes.saturating_sub(opens))?;
+        window_stop = Some(read_progress(&ready)?);
         ensure_workload_alive(&mut child)?;
     }
     if let Some(flags) = flags {
@@ -314,15 +326,22 @@ pub(super) fn run_one(
             if let Some(sample) = read_profiler_sample(record.id()) {
                 last = Some(sample);
             }
+            if disposable && window_start.is_none() && started.elapsed() >= opens {
+                window_start = Some(read_progress(&ready)?);
+            }
+            if disposable && window_stop.is_none() && started.elapsed() >= closes {
+                window_stop = Some(read_progress(&ready)?);
+            }
             ensure!(Instant::now() < limit, "record did not finish");
             crate::live_acceptance::watch::pause(Duration::from_millis(100))?;
         }
         ensure_workload_alive(&mut child)?;
     }
     let wall = started.elapsed().as_secs_f64();
-    let window_end = match window_start {
-        Some(start) => Some(window_throughput(start, read_progress(&ready)?)?),
-        None => None,
+    // A profiler that finished before the window closed leaves no throughput rather than a shorter window.
+    let window = match (window_start, window_stop) {
+        (Some(start), Some(stop)) => Some(window_throughput(start, stop)?),
+        _ => None,
     };
     let mut partly_profiled = false;
     let throughput = match workload {
@@ -332,7 +351,7 @@ pub(super) fn run_one(
                 ensure!(Instant::now() < limit, "workload did not finish");
                 crate::live_acceptance::watch::pause(Duration::from_millis(50))?;
             }
-            window_end.context("measured window")?
+            window.context("the profiler finished before the measured window closed")?
         }
         // Fixed work: throughput is work units over the whole run's elapsed time.
         Workload::External(external) => {
@@ -632,6 +651,9 @@ mod tests {
         assert_eq!(window_throughput(start, end).unwrap(), 2_000.0);
         assert!(window_throughput(start, start).is_err());
         assert!(parse_progress("1000").is_err());
+        let ms = Duration::from_millis;
+        assert_eq!(window_bounds(30), (ms(2_000), ms(29_500)));
+        assert_eq!(window_bounds(4), (ms(1_000), ms(3_500)));
     }
 
     #[test]
