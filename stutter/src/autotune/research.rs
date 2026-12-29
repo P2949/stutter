@@ -509,6 +509,10 @@ pub struct ResearchIntentV1 {
     /// the study was created and sealed with it (a sidecar label could be edited after the fact).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefix_cohort: Option<String>,
+    /// Only on a child study's intent: one arm's own shader or media caches were filled and another's empty when
+    /// the study began, so it cannot qualify. Absent otherwise, so existing digests are unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mixed_arm_caches: bool,
     /// The arms whose Wine prefix was cold when the campaign was issued: each gets one supervised,
     /// non-measuring initialization attempt (the funnel's `Init` study) before any screen. Frozen with the
     /// intent so the plan, and every digest bound to it, cannot be changed afterwards; absent for a

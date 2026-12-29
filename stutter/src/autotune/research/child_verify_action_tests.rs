@@ -185,10 +185,12 @@ fn a_qualified_comparison_over_a_cold_or_unknown_cohort_is_not_comparable_but_a_
     let parent = parent();
     let uid = crate::syscall::geteuid();
     let plan = plan(&parent).unwrap();
+    let mixed = std::cell::Cell::new(false);
     let verdict = |stage_is: fn(&Stage) -> bool, cohort: Option<&str>| {
         let study = plan.iter().find(|s| stage_is(&s.stage)).unwrap();
         let mut child = built(&parent, study);
         child.prefix_cohort = cohort.map(str::to_owned);
+        child.mixed_arm_caches = mixed.get();
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join(name(study));
         std::fs::create_dir_all(&dir).unwrap();
@@ -215,6 +217,13 @@ fn a_qualified_comparison_over_a_cold_or_unknown_cohort_is_not_comparable_but_a_
     // An initialized prefix alone cannot qualify the pilot without its sealed report.
     let pilot_error = verdict(|s| matches!(s, Stage::Pilot), Some("warm")).unwrap_err();
     assert!(!pilot_error.contains("ColdOrUnknownCohortNotComparable"));
+    // Arms whose own caches differed cannot qualify, however warm their prefixes were; a screen is exempt.
+    mixed.set(true);
+    let error = verdict(|s| matches!(s, Stage::Pilot), Some("warm")).unwrap_err();
+    assert!(error.contains("MixedArmCachesNotComparable"), "{error}");
+    let screen = verdict(|s| matches!(s, Stage::Screen), Some("warm")).unwrap_err();
+    assert!(!screen.contains("MixedArmCachesNotComparable"), "{screen}");
+    mixed.set(false);
     for cohort in [Some("cold"), None] {
         let error = verdict(|s| matches!(s, Stage::Pilot), cohort).unwrap_err();
         assert!(

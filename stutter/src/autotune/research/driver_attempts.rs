@@ -249,9 +249,10 @@ impl DriverStudyAttempts {
             .host
             .check_prefixes(&inputs.arms)
             .map_err(|code| anyhow::anyhow!("the study's prefixes are not comparable: {code}"))?;
-        // The cohort is sealed into the child's own intent, so it is part of what the journal and the
-        // report are bound to and cannot be rewritten afterwards.
+        // Sealed into the child's own intent, so the journal and report are bound to both and neither can be rewritten.
         intent.prefix_cohort = cohort.map(|class| class.label().to_owned());
+        let caches = self.host.arm_caches(&inputs.arms);
+        intent.mixed_arm_caches = caches == "mixed";
         let studies = match open_dir(&self.campaign, STUDIES_DIR) {
             Ok(dir) => dir,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -278,7 +279,6 @@ impl DriverStudyAttempts {
         // The cache cohort the arms ran in (PLAN D6, section 6.1), recorded beside the study so a
         // cold and a warm study are never mistaken for one another in the bundle.
         if let Some(cohort) = cohort {
-            let caches = self.host.arm_caches(&inputs.arms);
             let record = super::arm_cache_state::record(cohort.label(), caches);
             write_new(
                 &study_dir,

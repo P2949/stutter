@@ -203,6 +203,7 @@ pub(crate) fn derived_from(
     rebuilt.max_attempt_seconds = parent.max_attempt_seconds;
     rebuilt.child_study_sha256 = None;
     rebuilt.prefix_cohort = None;
+    rebuilt.mixed_arm_caches = false;
     rebuilt.confirmation_rule = None;
     rebuilt.treatment = None;
     rebuilt.initialization = false;
@@ -513,6 +514,7 @@ fn study_checks(
             child.prefix_cohort.as_deref() == Some("warm"),
             "ColdOrUnknownCohortNotComparable"
         );
+        anyhow::ensure!(!child.mixed_arm_caches, "MixedArmCachesNotComparable");
     }
     super::child_verify_rules::treatment_rule_matches(rules, decided, &child, parent)?;
     match decided.stage {

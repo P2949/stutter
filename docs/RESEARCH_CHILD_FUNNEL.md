@@ -203,7 +203,8 @@ real 2026-11-15 lease it reports a valid chain that stopped in `Launching`.
   `UnavailableDriver` (`BlockedNoLongSessionDriver`): nothing here can play a route in the game.
 - **Cache cohort.** A child's prefix cohort (cold or warm) is observed before the study exists and
   sealed into its own intent (`prefix_cohort`), not left as an editable sidecar. Beside it, `prefix-cohort.json` records whether the arms' own shader and
-  media caches were `empty`, `populated`, `mixed` or `unknown` when the study began; nothing is refused on it. A qualified
+  media caches were `empty`, `populated`, `mixed` or `unknown` when the study began. A `mixed` study is also marked in its sealed intent and cannot
+  qualify (`MixedArmCachesNotComparable`), except as initialization or screen. A qualified
   comparison stage (pilot, confirmation, holdout, action, feature) is verified only over a warm
   cohort; a cold or unrecorded one is `ColdOrUnknownCohortNotComparable`, and only the exploratory
   screen may be cold. Prefix state is still not shader-cache state: a warm Wine prefix does not prove
