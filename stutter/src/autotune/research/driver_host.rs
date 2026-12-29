@@ -70,6 +70,10 @@ pub trait AttemptHost {
     ) -> Result<Option<super::super::prefix_identity::PrefixClass>, &'static str> {
         Ok(None)
     }
+    /// Whether the arms' own caches held anything, for the record beside the study (`arm_cache_state`).
+    fn arm_caches(&mut self, _arms: &[super::super::ProtonSource]) -> &'static str {
+        "unknown"
+    }
     /// The sighted game process of the current attempt, once attested; an action child arms its gate on it.
     fn game_process(&mut self) -> Option<super::super::action_child::ChildTarget> {
         None

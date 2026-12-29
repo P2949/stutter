@@ -46,6 +46,10 @@ pub type DispatchRecheck = Box<dyn Fn() -> Option<&'static str> + Send>;
 
 pub trait SteamPort {
     /// Hand the port a read to repeat after its slow health verification (default: none).
+    /// The directory holding one cache tree per arm.
+    fn study_cache_root(&self) -> Option<std::path::PathBuf> {
+        None
+    }
     fn set_dispatch_recheck(&mut self, _recheck: Option<DispatchRecheck>) {}
     fn observe_idle_recheck(&mut self, _recheck: Option<IdleRecheck>) {}
     fn observe_desktop_idle(&mut self, idle_at: Option<std::time::Instant>);
@@ -396,6 +400,12 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
             inputs.push((self.port.study_compat_data().join(arm.dir_name()), tool));
         }
         super::prefix_identity::check(&inputs).map(Some)
+    }
+
+    fn arm_caches(&mut self, arms: &[super::ProtonSource]) -> &'static str {
+        self.port
+            .study_cache_root()
+            .map_or("unknown", |root| super::arm_cache_state::state(&root, arms))
     }
 
     fn set_treatments(&mut self, treatments: Option<Vec<super::Treatment>>) {

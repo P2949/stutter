@@ -278,7 +278,8 @@ impl DriverStudyAttempts {
         // The cache cohort the arms ran in (PLAN D6, section 6.1), recorded beside the study so a
         // cold and a warm study are never mistaken for one another in the bundle.
         if let Some(cohort) = cohort {
-            let record = serde_json::json!({ "schema": 1, "cohort": cohort.label() });
+            let caches = self.host.arm_caches(&inputs.arms);
+            let record = super::arm_cache_state::record(cohort.label(), caches);
             write_new(
                 &study_dir,
                 "prefix-cohort.json",

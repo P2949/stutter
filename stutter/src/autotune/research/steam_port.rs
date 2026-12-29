@@ -535,6 +535,10 @@ impl<R: ResultProbe> SteamPort for ProductionSteamPort<R> {
             .ok_or_else(|| anyhow::anyhow!("no verified installation for the scheduled arm"))
     }
 
+    fn study_cache_root(&self) -> Option<PathBuf> {
+        Some(self.study_root.join("cache"))
+    }
+
     fn study_compat_data(&self) -> PathBuf {
         self.study_compat_data.clone()
     }

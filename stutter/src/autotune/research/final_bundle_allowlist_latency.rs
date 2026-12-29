@@ -3,9 +3,12 @@
 use super::*;
 
 pub(crate) fn prefix_cohort(value: &Value) -> bool {
-    object_fields(value, &["schema", "cohort"], &[])
+    object_fields(value, &["schema", "cohort"], &["arm_caches"])
         && value["schema"] == 1
         && ["cold", "warm"].contains(&value["cohort"].as_str().unwrap_or(""))
+        && value.get("arm_caches").is_none_or(|caches| {
+            ["empty", "populated", "mixed", "unknown"].contains(&caches.as_str().unwrap_or(""))
+        })
 }
 
 pub(crate) fn action_latency(value: &Value) -> bool {

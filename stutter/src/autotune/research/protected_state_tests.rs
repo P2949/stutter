@@ -531,3 +531,18 @@ fn the_seal_carries_both_fingerprints_and_a_replay_refuses_any_substitution() {
     std::fs::write(world.saves.join("ManualSave-1/sav.dat"), b"edited later").unwrap();
     assert_eq!(sealed(&study, uid, &campaign), Ok(()));
 }
+
+#[test]
+fn a_walk_stays_with_the_directory_it_opened() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().canonicalize().unwrap();
+    std::fs::create_dir(path.join("saves")).unwrap();
+    std::fs::write(path.join("saves/mine"), b"1").unwrap();
+    let opened = std::fs::File::open(path.join("saves")).unwrap();
+    std::fs::rename(path.join("saves"), path.join("moved")).unwrap();
+    std::fs::create_dir(path.join("saves")).unwrap();
+    std::fs::write(path.join("saves/other"), b"2").unwrap();
+    let (mut lines, mut bytes, mut budget) = (BTreeMap::new(), 0, 16);
+    walk(&opened, "", 0, &mut lines, &mut bytes, &mut budget).unwrap();
+    assert_eq!(lines.keys().collect::<Vec<_>>(), ["mine"]);
+}

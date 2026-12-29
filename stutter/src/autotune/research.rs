@@ -12,6 +12,7 @@ pub mod action_epochs;
 pub(crate) mod action_gate;
 pub mod action_latency;
 pub(crate) mod analysis;
+mod arm_cache_state;
 pub(crate) mod arm_selection;
 pub(crate) mod campaign_budget;
 #[cfg_attr(not(test), expect(dead_code, reason = "staged"))]

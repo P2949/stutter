@@ -12,6 +12,7 @@
 
 use std::{
     collections::BTreeMap,
+    os::{fd::AsRawFd as _, unix::fs::OpenOptionsExt as _},
     path::{Path, PathBuf},
 };
 
@@ -22,6 +23,8 @@ use super::report_store::{read_private, write_new};
 const APP_ID: u32 = 1_091_500;
 /// More entries than this under one root is not a save directory.
 const MAX_ENTRIES: usize = 50_000;
+/// Deeper than this is not a save directory either, and each level holds one descriptor open.
+const MAX_DEPTH: usize = 64;
 /// A single file larger than this is not hashed (saves are a few megabytes).
 const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
 /// The most bytes hashed across all roots.
@@ -181,25 +184,34 @@ fn file_print(
 }
 
 /// Walk a root, adding one line per entry to the digest. Links are recorded by their target text and
-/// never followed.
+/// never followed. Every name is resolved against the open directory, so a directory replaced by a
+/// link while the walk runs cannot send it elsewhere.
 fn walk(
-    dir: &Path,
+    dir: &std::fs::File,
     relative: &str,
+    depth: usize,
     lines: &mut BTreeMap<String, String>,
     bytes: &mut u64,
     budget: &mut u64,
 ) -> Result<(), &'static str> {
-    let mut entries: Vec<_> = std::fs::read_dir(dir)
-        .map_err(|_| "ProtectedStateUnreadable")?
-        .collect::<Result<_, _>>()
-        .map_err(|_| "ProtectedStateUnreadable")?;
-    entries.sort_by_key(|entry| entry.file_name());
-    for entry in entries {
+    if depth > MAX_DEPTH {
+        return Err("ProtectedStateTooLarge");
+    }
+    let base = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(&base).map_err(|_| "ProtectedStateUnreadable")? {
+        if names.len() >= MAX_ENTRIES {
+            return Err("ProtectedStateTooLarge");
+        }
+        names.push(entry.map_err(|_| "ProtectedStateUnreadable")?.file_name());
+    }
+    names.sort();
+    for file_name in names {
         if lines.len() >= MAX_ENTRIES {
             return Err("ProtectedStateTooLarge");
         }
-        let name = exact_name(&entry.file_name());
-        let path = entry.path();
+        let name = exact_name(&file_name);
+        let path = base.join(&file_name);
         let relative = if relative.is_empty() {
             name
         } else {
@@ -212,7 +224,12 @@ fn walk(
             lines.insert(relative, format!("L:{}", exact_name(target.as_os_str())));
         } else if kind.is_dir() {
             lines.insert(relative.clone(), "D".to_owned());
-            walk(&path, &relative, lines, bytes, budget)?;
+            let child = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+                .open(&path)
+                .map_err(|_| "ProtectedStateUnreadable")?;
+            walk(&child, &relative, depth + 1, lines, bytes, budget)?;
         } else if kind.is_file() {
             if meta.len() > MAX_FILE_BYTES || meta.len() > *budget {
                 return Err("ProtectedStateTooLarge");
@@ -257,10 +274,17 @@ pub fn capture(steamapps: &Path) -> Result<Snapshot, &'static str> {
             }),
             Err(_) => return Err("ProtectedStateUnreadable"),
             Ok(meta) if meta.is_dir() => {
-                crate::syscall::open_dir_no_symlinks(&root)
+                let opened = crate::syscall::open_dir_no_symlinks(&root)
                     .map_err(|_| "ProtectedStateUnreadable")?;
                 let (mut lines, mut bytes) = (BTreeMap::new(), 0u64);
-                walk(&root, "", &mut lines, &mut bytes, &mut budget)?;
+                walk(
+                    &std::fs::File::from(opened),
+                    "",
+                    0,
+                    &mut lines,
+                    &mut bytes,
+                    &mut budget,
+                )?;
                 let text: String = lines
                     .iter()
                     .map(|(path, line)| format!("{path}\0{line}\n"))
