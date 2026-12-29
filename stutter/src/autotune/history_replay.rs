@@ -4,8 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     history::{AutotuneHistoryEvent, ControllerPhase, read_autotune_history_events},
-    objective::ObjectiveKind,
-    status::render::normalized_decision,
+    status::{objective_change, render::normalized_decision},
 };
 
 #[derive(Clone, Debug)]
@@ -135,13 +134,12 @@ fn event_to_timeline_text(event: &AutotuneHistoryEvent) -> Vec<String> {
 /// A keep is decided by the candidate's objective; the score total only says it improved when that is the objective,
 /// or when an older event without the evidence shows the total falling.
 fn improvement_text(event: &AutotuneHistoryEvent, before: u64, after: u64) -> String {
-    match event.objective_evidence.as_ref() {
-        Some(evidence) if evidence.objective != ObjectiveKind::StutterScore => format!(
-            "candidate improved {:?} (diagnostic score {before} → {after})",
-            evidence.objective
-        ),
-        None if after >= before => format!("diagnostic score {before} → {after}"),
-        _ => format!("candidate improved score {before} → {after}"),
+    if let Some(change) = objective_change(event) {
+        format!("candidate improved {change} (diagnostic score {before} → {after})")
+    } else if after >= before {
+        format!("diagnostic score {before} → {after}")
+    } else {
+        format!("candidate improved score {before} → {after}")
     }
 }
 
@@ -225,9 +223,14 @@ mod tests {
 
     use super::*;
     use crate::{
-        autotune::history::{
-            AutotuneDecisionSummary, AutotuneMode, ObservationSummary, SituationKind,
-            TargetIdentity,
+        autotune::{
+            comparison::ExperimentDataQuality,
+            history::{
+                AutotuneDecisionSummary, AutotuneMode, ObservationSummary, SituationKind,
+                TargetIdentity,
+            },
+            objective::{ObjectiveComparisonInput, ObjectiveEvidence, ObjectiveKind},
+            status::format_last_decision,
         },
         scorer::StutterScore,
     };
@@ -468,6 +471,41 @@ mod tests {
             "{rendered}"
         );
         assert!(!rendered.contains("improved score"), "{rendered}");
+    }
+
+    #[test]
+    fn status_and_replay_state_what_the_deciding_objective_measured() {
+        let mut kept = event(
+            0,
+            ControllerPhase::Measuring,
+            "candidate_kept",
+            Some("renice"),
+            "kept",
+        );
+        kept.score_before = Some(score(300));
+        kept.score_after = Some(score(420));
+        let (before, after) = (score(300), score(420));
+        kept.objective_evidence = Some(ObjectiveEvidence::compare(ObjectiveComparisonInput {
+            objective: ObjectiveKind::GameRunnableLatency,
+            baseline: &before,
+            candidate: &after,
+            baseline_signals: &Default::default(),
+            candidate_signals: &Default::default(),
+            data_quality: ExperimentDataQuality::High,
+            target_disappeared: false,
+        }));
+
+        let status = format_last_decision(&kept);
+        let replay = render_replay_timeline(&replay_timeline_from_history_events(&[kept]));
+
+        assert!(
+            status.starts_with("candidate_kept, GameRunnableLatency "),
+            "{status}"
+        );
+        assert!(
+            replay.contains("candidate improved GameRunnableLatency "),
+            "{replay}"
+        );
     }
 
     #[test]

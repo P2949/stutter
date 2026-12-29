@@ -6,6 +6,7 @@ use super::{
 };
 use crate::autotune::{
     history::AutotuneHistoryEvent,
+    objective::ObjectiveKind,
     planner::{PlannerEvaluationSummary, PlannerSummary},
 };
 
@@ -197,6 +198,23 @@ fn format_kept_actions(actions: &[StatusKeptAction]) -> String {
         .join("; ")
 }
 
+/// What the deciding objective measured, for an event that carries its evidence and was not judged by the score total.
+pub(crate) fn objective_change(event: &AutotuneHistoryEvent) -> Option<String> {
+    let evidence = event.objective_evidence.as_ref()?;
+    if evidence.objective == ObjectiveKind::StutterScore {
+        return None;
+    }
+    let signal = &evidence.decision.primary_signal;
+    let value = |value: &Option<String>| value.clone().unwrap_or_else(|| "unknown".to_owned());
+    Some(format!(
+        "{:?} {} {} → {}",
+        evidence.objective,
+        signal.name,
+        value(&signal.baseline),
+        value(&signal.candidate)
+    ))
+}
+
 pub(crate) fn format_last_decision(event: &AutotuneHistoryEvent) -> String {
     let decision = normalized_decision(&event.decision.decision);
 
@@ -208,6 +226,12 @@ pub(crate) fn format_last_decision(event: &AutotuneHistoryEvent) -> String {
             decision
         };
         return format!("{decision}, rollback performed");
+    }
+
+    if decision == "candidate_kept"
+        && let Some(change) = objective_change(event)
+    {
+        return format!("candidate_kept, {change}");
     }
 
     if let Some(improvement) = improvement_percent(event)
