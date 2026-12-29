@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     history::{AutotuneHistoryEvent, ControllerPhase, read_autotune_history_events},
+    objective::ObjectiveKind,
     status::render::normalized_decision,
 };
 
@@ -105,9 +106,10 @@ fn event_to_timeline_text(event: &AutotuneHistoryEvent) -> Vec<String> {
     if is_improved_event(event)
         && let (Some(before), Some(after)) = (&event.score_before, &event.score_after)
     {
-        out.push(format!(
-            "candidate improved score {} → {}",
-            before.score.total, after.score.total
+        out.push(improvement_text(
+            event,
+            before.score.total,
+            after.score.total,
         ));
     }
 
@@ -128,6 +130,19 @@ fn event_to_timeline_text(event: &AutotuneHistoryEvent) -> Vec<String> {
     }
 
     out
+}
+
+/// A keep is decided by the candidate's objective; the score total only says it improved when that is the objective,
+/// or when an older event without the evidence shows the total falling.
+fn improvement_text(event: &AutotuneHistoryEvent, before: u64, after: u64) -> String {
+    match event.objective_evidence.as_ref() {
+        Some(evidence) if evidence.objective != ObjectiveKind::StutterScore => format!(
+            "candidate improved {:?} (diagnostic score {before} → {after})",
+            evidence.objective
+        ),
+        None if after >= before => format!("diagnostic score {before} → {after}"),
+        _ => format!("candidate improved score {before} → {after}"),
+    }
 }
 
 fn fallback_timeline_text(event: &AutotuneHistoryEvent) -> String {
@@ -432,6 +447,27 @@ mod tests {
         assert!(rendered.contains("01:10 kept candidate"));
         assert!(rendered.contains("01:11 kept candidate"));
         assert!(rendered.contains("02:11 cooldown complete"));
+    }
+
+    #[test]
+    fn a_keep_whose_score_total_rose_is_not_shown_as_an_improved_score() {
+        let mut kept = event(
+            0,
+            ControllerPhase::Measuring,
+            "candidate_kept",
+            Some("renice"),
+            "kept",
+        );
+        kept.score_before = Some(score(300));
+        kept.score_after = Some(score(420));
+
+        let rendered = render_replay_timeline(&replay_timeline_from_history_events(&[kept]));
+
+        assert!(
+            rendered.contains("diagnostic score 300 → 420"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("improved score"), "{rendered}");
     }
 
     #[test]
