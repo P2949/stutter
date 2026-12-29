@@ -64,6 +64,11 @@ pub struct AttemptTelemetry {
     pub uid: u32,
     /// Frame events the resident runtime received while this attempt's game process was attested.
     pub frames: u64,
+    /// What the source handed over for this process, before anything was withheld: frames, and rows that could not be
+    /// placed. `old_epoch_frames` and `unplaced_rows` are the parts of it discarded for those two reasons.
+    pub delivered_frames: u64,
+    pub old_epoch_frames: u64,
+    pub unplaced_rows: u64,
     /// The frame source was bound to this exact process (pid and start time), not merely a game.
     pub source_bound_to_game: bool,
     pub dropped_frames: u64,
@@ -112,6 +117,7 @@ struct Running {
     /// The journal slot this attempt is (the host's launched attempt index), when known.
     attempt: Option<u32>,
     frames: u64,
+    delivery: Delivery,
     source: Option<SourceSnapshot>,
     /// How many source snapshots were taken over the attempt.
     snapshots: u64,
@@ -132,6 +138,13 @@ struct Running {
     frame_seconds: std::collections::BTreeMap<u64, u32>,
     /// More distinct seconds were seen than are kept; the buckets then cannot show a window count.
     seconds_truncated: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Delivery {
+    pub delivered: u64,
+    pub old_epoch: u64,
+    pub unplaced: u64,
 }
 
 /// An attempt long enough to fill this many distinct seconds is far past any research attempt.
@@ -170,6 +183,9 @@ impl Running {
             start_ticks: self.target.start_ticks,
             uid: self.target.uid,
             frames: self.frames,
+            delivered_frames: self.delivery.delivered,
+            old_epoch_frames: self.delivery.old_epoch,
+            unplaced_rows: self.delivery.unplaced,
             source_bound_to_game: bound,
             dropped_frames: self.worst_dropped,
             unexplained_gaps: self.worst_gaps,
@@ -216,6 +232,7 @@ impl TelemetryObserver {
             target,
             attempt,
             frames: 0,
+            delivery: Delivery::default(),
             source: None,
             snapshots: 0,
             unhealthy_seen: false,
@@ -260,6 +277,18 @@ impl TelemetryObserver {
             .is_some_and(|running| snapshot_is_bound(source, &running.target))
         {
             self.count_frame_at(second);
+        }
+    }
+
+    /// One poll's delivery from the managed source, counted when that source is this attempt's own process.
+    pub fn count_delivery(&mut self, source: &SourceSnapshot, poll: Delivery) {
+        if let Some(running) = self.running.as_mut()
+            && snapshot_is_bound(source, &running.target)
+        {
+            let total = &mut running.delivery;
+            total.delivered = total.delivered.saturating_add(poll.delivered);
+            total.old_epoch = total.old_epoch.saturating_add(poll.old_epoch);
+            total.unplaced = total.unplaced.saturating_add(poll.unplaced);
         }
     }
 

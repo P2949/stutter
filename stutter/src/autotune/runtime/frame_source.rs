@@ -175,6 +175,25 @@ impl AutotuneRuntime {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_secs());
         let unplaced_owed = aligned.unplaced;
+        if let (Some(Ok(mut observer)), Some(snapshot)) = (
+            self.research_telemetry.as_ref().map(|t| t.lock()),
+            snapshot.as_ref(),
+        ) {
+            let frames = u64::try_from(aligned.frames.len()).unwrap_or(u64::MAX);
+            let old_epoch = aligned
+                .frames
+                .iter()
+                .filter(|(epoch, _)| Some(*epoch) != current)
+                .count();
+            observer.count_delivery(
+                snapshot,
+                crate::autotune::research::telemetry_observer::Delivery {
+                    delivered: frames.saturating_add(aligned.unplaced),
+                    old_epoch: u64::try_from(old_epoch).unwrap_or(u64::MAX),
+                    unplaced: aligned.unplaced,
+                },
+            );
+        }
         let mut newest_mapped = None;
         let mut first = true;
         for (epoch, event) in aligned.frames {

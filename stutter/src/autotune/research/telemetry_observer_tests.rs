@@ -205,6 +205,29 @@ fn frames_are_bucketed_by_second_and_a_flood_of_distinct_seconds_is_flagged_not_
     assert!(receipt.frame_seconds_truncated);
 }
 
+#[test]
+fn a_delivery_is_counted_only_for_the_attempts_own_process() {
+    let mut observer = TelemetryObserver::default();
+    observer.arm(target(4242), Some(0));
+    let poll = Delivery {
+        delivered: 7,
+        old_epoch: 2,
+        unplaced: 1,
+    };
+    observer.count_delivery(&source(4242), poll);
+    observer.count_delivery(&source(4242), poll);
+    observer.count_delivery(&source(7), poll);
+    let receipt = observer.take_receipts().remove(0);
+    assert_eq!(
+        (
+            receipt.delivered_frames,
+            receipt.old_epoch_frames,
+            receipt.unplaced_rows
+        ),
+        (14, 4, 2)
+    );
+}
+
 /// A source that was replaced restarts its loss counters, and one that went away left a hole: neither is one
 /// measurement window, whatever its last snapshot says.
 #[test]
