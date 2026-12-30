@@ -305,20 +305,35 @@ pub(super) fn improved_with_generic_guard(
     baseline: f64,
     candidate: f64,
 ) -> ExperimentResult {
+    improved_beyond_with_generic_guard(
+        generic_score_result,
+        baseline,
+        candidate,
+        MINIMUM_PRIMARY_CHANGE_PERCENT,
+    )
+}
+
+/// [`improved_with_generic_guard`] with the noise floor of this signal.
+pub(super) fn improved_beyond_with_generic_guard(
+    generic_score_result: ExperimentResult,
+    baseline: f64,
+    candidate: f64,
+    minimum_percent: f64,
+) -> ExperimentResult {
     if matches!(
         generic_score_result,
         ExperimentResult::Regressed { .. } | ExperimentResult::Invalid { .. }
     ) {
         return generic_score_result;
     }
-    match classify_relative_change(baseline, candidate, MINIMUM_PRIMARY_CHANGE_PERCENT) {
+    match classify_relative_change(baseline, candidate, minimum_percent) {
         RelativeChange::Improved(improvement_percent) => ExperimentResult::Improved {
             improvement_percent,
         },
         RelativeChange::Regressed(change) | RelativeChange::Inconclusive(change) => {
             ExperimentResult::Inconclusive {
                 reason: format!(
-                    "primary signal changed {change:.2}%, short of the {MINIMUM_PRIMARY_CHANGE_PERCENT}% needed"
+                    "primary signal changed {change:.2}%, short of the {minimum_percent}% needed"
                 ),
             }
         }

@@ -3,6 +3,7 @@ mod compile_fixed_work;
 mod contract_matrix;
 mod guard_without_baseline;
 mod mechanism_only;
+mod overlap_noise;
 mod required_signals;
 mod runnable;
 use crate::{
@@ -386,36 +387,6 @@ fn io_objective_rejects_when_required_signals_missing() {
         &candidate_signals,
     );
 
-    assert!(matches!(result, ExperimentResult::Inconclusive { .. }));
-}
-
-#[test]
-fn irq_objective_improves_when_overlap_drops_even_if_generic_score_is_flat() {
-    let baseline = score(1_000, 12.0, 1);
-    let candidate = score(1_000, 12.0, 1);
-    let baseline_signals = irq_signals(&baseline, 3, 5_000_000);
-    let candidate_signals = irq_signals(&candidate, 1, 5_000_000);
-
-    let result = compare(
-        ObjectiveKind::IrqOverlapReduction,
-        &baseline,
-        &candidate,
-        &baseline_signals,
-        &candidate_signals,
-    );
-
-    assert!(matches!(result, ExperimentResult::Improved { .. }));
-
-    // The same drop seen only by approximate attribution earns nothing.
-    let mut approximate = candidate_signals.clone();
-    approximate.signal_quality.irq_overlap = ObjectiveSignalQuality::Approximate;
-    let result = compare(
-        ObjectiveKind::IrqOverlapReduction,
-        &baseline,
-        &candidate,
-        &baseline_signals,
-        &approximate,
-    );
     assert!(matches!(result, ExperimentResult::Inconclusive { .. }));
 }
 

@@ -1,51 +1,28 @@
 use super::{
     ObjectiveComparisonInput, ObjectiveSignalQuality,
-    common::{improved_count_with_generic_guard, improved_with_generic_guard, objective_regressed},
+    overlap::{self, Overlap},
 };
-use crate::autotune::comparison::ExperimentResult;
+use crate::{autotune::comparison::ExperimentResult, diagnosis::IRQ_SIGNIFICANT_NS};
 
 pub(super) fn compare(
     input: ObjectiveComparisonInput<'_>,
     generic_score_result: ExperimentResult,
 ) -> ExperimentResult {
-    let baseline_count = input.baseline_signals.irq_overlap_count.unwrap_or(0);
-    let candidate_count = input.candidate_signals.irq_overlap_count.unwrap_or(0);
-    let baseline_worst = input.baseline_signals.irq_worst_overlap_ns.unwrap_or(0);
-    let candidate_worst = input.candidate_signals.irq_worst_overlap_ns.unwrap_or(0);
-
-    if candidate_count > baseline_count || candidate_worst > baseline_worst {
-        return objective_regressed(&input);
-    }
-
-    // An attribution that was only approximated can count against a candidate, never for it.
-    if [input.baseline_signals, input.candidate_signals]
-        .iter()
-        .any(|signals| signals.signal_quality.irq_overlap == ObjectiveSignalQuality::Approximate)
-    {
-        return ExperimentResult::Inconclusive {
-            reason: "IRQ overlap attribution is approximate".to_owned(),
-        };
-    }
-
-    if candidate_count < baseline_count
-        || (candidate_count == baseline_count && candidate_worst < baseline_worst)
-    {
-        // The count is the primary; the worst case decides only when the counts are equal.
-        if candidate_count < baseline_count {
-            return improved_count_with_generic_guard(
-                generic_score_result,
-                baseline_count,
-                candidate_count,
-            );
-        }
-        return improved_with_generic_guard(
-            generic_score_result,
-            baseline_worst as f64,
-            candidate_worst as f64,
-        );
-    }
-
-    ExperimentResult::Inconclusive {
-        reason: "IRQ objective primary signal did not improve".to_owned(),
-    }
+    let (baseline, candidate) = (input.baseline_signals, input.candidate_signals);
+    let overlap = Overlap {
+        name: "IRQ",
+        count: (
+            baseline.irq_overlap_count.unwrap_or(0),
+            candidate.irq_overlap_count.unwrap_or(0),
+        ),
+        worst_ns: (
+            baseline.irq_worst_overlap_ns.unwrap_or(0),
+            candidate.irq_worst_overlap_ns.unwrap_or(0),
+        ),
+        significant_ns: IRQ_SIGNIFICANT_NS,
+        approximate: [baseline, candidate].iter().any(|signals| {
+            signals.signal_quality.irq_overlap == ObjectiveSignalQuality::Approximate
+        }),
+    };
+    overlap::compare(&input, generic_score_result, overlap)
 }
