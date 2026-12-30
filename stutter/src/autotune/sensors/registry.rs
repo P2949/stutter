@@ -5,7 +5,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{Availability, Sensor, SensorCost, SensorDescriptor, SensorReading};
+use super::{
+    Availability, Sensor, SensorCost, SensorDescriptor, SensorReading,
+    budget::{CHEAP_ADMITTED_NS_PER_S, CostAccount, CostVerdict, EXPENSIVE_ADMITTED_NS_PER_S},
+};
 use crate::autotune::objective::ObjectiveSignalQuality;
 
 /// Limits on expensive sensors.
@@ -35,15 +38,24 @@ pub enum AdmissionDenied {
     Offline,
     Unavailable(String),
     ConcurrencyLimit,
-    Cooling { remaining_ns: u64 },
+    Cooling {
+        remaining_ns: u64,
+    },
     StartFailed(String),
+    /// Its sampling cost more than it was admitted with, earlier in this session.
+    OverBudget,
 }
 
 /// The longest one round of sampling may hold the caller, however many sensors do not answer.
 const SAMPLE_DEADLINE: Duration = Duration::from_millis(500);
 
-/// What a sampling thread hands back: the sensor, what it read and how long the read took.
-type Sampled = (Box<dyn Sensor>, SensorReading, u64);
+/// What a sampling thread hands back: the sensor, what it read, how long the read took and, when it could be read,
+/// the CPU time the thread spent on it.
+type Sampled = (Box<dyn Sensor>, SensorReading, u64, Option<u64>);
+
+fn thread_cpu_ns() -> Option<u64> {
+    crate::syscall::clock_gettime_ns(libc::CLOCK_THREAD_CPUTIME_ID).ok()
+}
 
 struct Entry {
     descriptor: SensorDescriptor,
@@ -59,6 +71,8 @@ struct Entry {
     /// Shortest time between two samples of this sensor; `0` samples on every call.
     min_interval_ns: u64,
     last_sample_ns: Option<u64>,
+    account: CostAccount,
+    rejected: bool,
 }
 
 impl Entry {
@@ -70,9 +84,10 @@ impl Entry {
     fn collect_late(&mut self) {
         let Some(out) = self.out.as_ref() else { return };
         match out.try_recv() {
-            Ok((mut sensor, _, cost_ns)) => {
+            Ok((mut sensor, _, cost_ns, cpu_ns)) => {
                 self.out = None;
                 self.add_cost(cost_ns);
+                self.account.add(cpu_ns);
                 let restart = std::mem::take(&mut self.restart_on_return);
                 if self.running_since.is_none() {
                     sensor.stop();
@@ -101,10 +116,14 @@ impl Entry {
             .name(format!("sensor-{}", self.descriptor.id))
             .spawn(move || {
                 let begun = Instant::now();
+                let cpu_begun = thread_cpu_ns();
                 let reading = sensor.sample(now_ns);
+                let cpu_ns = cpu_begun
+                    .zip(thread_cpu_ns())
+                    .map(|(begun, ended)| ended.saturating_sub(begun));
                 let cost_ns = begun.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
                 // A receiver gone means the sensor was replaced; it is dropped here.
-                let _ = sent.send((sensor, reading, cost_ns));
+                let _ = sent.send((sensor, reading, cost_ns, cpu_ns));
             });
         if let Err(error) = spawned {
             log::warn!("sensor {} could not be read: {error}", self.descriptor.id);
@@ -162,8 +181,55 @@ impl SensorRegistry {
                 cost_ns: 0,
                 min_interval_ns: 0,
                 last_sample_ns: None,
+                account: CostAccount::default(),
+                rejected: false,
             },
         );
+    }
+
+    /// Admits every sensor registered so far with the figure of its cost class, except the `guards`, which are never
+    /// dropped for what they cost.
+    pub fn admit_by_cost(&mut self, guards: &[&str]) {
+        for (id, entry) in &mut self.entries {
+            entry.account.admitted_ns_per_s = (!guards.contains(id)).then(|| {
+                if Self::expensive(entry.descriptor.cost) {
+                    EXPENSIVE_ADMITTED_NS_PER_S
+                } else {
+                    CHEAP_ADMITTED_NS_PER_S
+                }
+            });
+        }
+    }
+
+    pub fn cost_verdict(&self, id: &str) -> Option<CostVerdict> {
+        self.entries.get(id).map(|entry| entry.account.verdict())
+    }
+
+    /// The sensors stopped for costing more than they were admitted with.
+    pub fn over_budget(&self) -> Vec<&'static str> {
+        self.entries
+            .iter()
+            .filter(|(_, entry)| entry.rejected)
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    fn reject_over_budget(&mut self, now_ns: u64) {
+        for entry in self.entries.values_mut() {
+            if entry.running_since.is_none() || entry.account.verdict() != CostVerdict::Exceeded {
+                continue;
+            }
+            // One still out is stopped when it returns.
+            if let Some(sensor) = entry.sensor.as_mut() {
+                sensor.stop();
+            }
+            entry.running_since = None;
+            entry.rejected = true;
+            entry.account.pause();
+            if Self::expensive(entry.descriptor.cost) {
+                self.last_expensive_stop_ns = Some(now_ns);
+            }
+        }
     }
 
     fn expensive(cost: SensorCost) -> bool {
@@ -188,6 +254,9 @@ impl SensorRegistry {
             .cost;
         if cost == SensorCost::Offline {
             return Err(AdmissionDenied::Offline);
+        }
+        if self.entries.get(id).is_some_and(|entry| entry.rejected) {
+            return Err(AdmissionDenied::OverBudget);
         }
         if Self::expensive(cost) {
             if self.running_expensive() >= self.budget.max_concurrent {
@@ -258,9 +327,11 @@ impl SensorRegistry {
                     sensor.stop();
                 }
                 entry.running_since = None;
+                entry.account.pause();
                 stopped_expensive = true;
                 continue;
             }
+            entry.account.round(now_ns);
             if entry.out.is_some() {
                 round.push((*id, None));
                 continue;
@@ -289,9 +360,10 @@ impl SensorRegistry {
                 continue;
             };
             match out.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                Ok((sensor, reading, cost_ns)) => {
+                Ok((sensor, reading, cost_ns, cpu_ns)) => {
                     entry.sensor = Some(sensor);
                     entry.add_cost(cost_ns);
+                    entry.account.add(cpu_ns);
                     readings.push(reading);
                 }
                 Err(RecvTimeoutError::Timeout) => {
@@ -304,6 +376,7 @@ impl SensorRegistry {
                 }
             }
         }
+        self.reject_over_budget(now_ns);
         readings
     }
 
@@ -319,6 +392,7 @@ impl SensorRegistry {
         if let Some(entry) = self.entries.get_mut(id)
             && entry.running_since.take().is_some()
         {
+            entry.account.pause();
             // One still out is stopped when it returns.
             if let Some(sensor) = entry.sensor.as_mut() {
                 sensor.stop();

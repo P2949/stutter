@@ -5,6 +5,7 @@
 //! admitted one at a time with a duration cap and a cooling period, and their own cost is recorded
 //! so the daemon's incremental overhead stays visible.
 mod block_io;
+mod budget;
 mod cpu_idle;
 mod cpu_power;
 #[cfg(test)]
@@ -28,6 +29,7 @@ mod tests;
 use std::collections::BTreeMap;
 
 pub use block_io::BlockIoSensor;
+pub use budget::CostVerdict;
 pub use cpu_idle::CpuIdleSensor;
 pub use cpu_power::{CpuPowerSensor, thermal_guard_event};
 pub use escalation::{Escalator, Hypothesis, Thresholds, Trigger, diagnostic_sensor};

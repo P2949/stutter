@@ -147,3 +147,69 @@ fn a_topology_change_or_a_stop_reaches_a_sensor_when_its_late_read_returns() {
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+
+/// A sensor that spends three milliseconds of CPU on every sample.
+struct Costly(&'static str);
+
+impl Sensor for Costly {
+    fn descriptor(&self) -> SensorDescriptor {
+        SensorDescriptor {
+            id: self.0,
+            cost: SensorCost::Cheap,
+            scope: SensorScope::System,
+            requires: "nothing",
+        }
+    }
+    fn probe(&self) -> Availability {
+        Availability::Available
+    }
+    fn start(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn sample(&mut self, monotonic_ns: u64) -> SensorReading {
+        let spent = || crate::syscall::clock_gettime_ns(libc::CLOCK_THREAD_CPUTIME_ID).unwrap();
+        let begun = spent();
+        while spent() - begun < 3_000_000 {}
+        SensorReading {
+            sensor: self.0.into(),
+            monotonic_ns,
+            scope: SensorScope::System,
+            quality: ObjectiveSignalQuality::Direct,
+            values: Default::default(),
+            lost: 0,
+            provenance: "fake".into(),
+        }
+    }
+    fn health(&self) -> SensorHealth {
+        SensorHealth::Healthy
+    }
+    fn stop(&mut self) {}
+}
+
+#[test]
+fn a_sensor_over_its_admitted_cost_is_rejected_and_a_guard_is_not() {
+    let mut registry = SensorRegistry::default();
+    registry.register(Box::new(Costly("costly")));
+    registry.register(Box::new(Costly("guard")));
+    registry.admit_by_cost(&["guard"]);
+    registry.activate("costly", 0).unwrap();
+    registry.activate("guard", 0).unwrap();
+    for second in 0..30 {
+        registry.sample_all(second * 1_000_000_000);
+        assert_eq!(
+            registry.cost_verdict("costly"),
+            Some(CostVerdict::Unmeasured)
+        );
+    }
+    assert_eq!(registry.sample_all(30_000_000_000).len(), 2);
+    assert_eq!(registry.over_budget(), ["costly"]);
+    assert_eq!(
+        registry.cost_verdict("guard"),
+        Some(CostVerdict::Unbudgeted)
+    );
+    assert_eq!(registry.sample_all(31_000_000_000).len(), 1);
+    assert_eq!(
+        registry.activate("costly", 32_000_000_000),
+        Err(AdmissionDenied::OverBudget)
+    );
+}

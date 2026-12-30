@@ -32,6 +32,15 @@ pub(super) struct SensorHub {
     unavailable: Vec<(&'static str, String)>,
 }
 
+/// Sensors a safety guard reads: never dropped for what they cost.
+const GUARDS: &[&str] = &[
+    "oom_guard",
+    "psi_system",
+    "psi_cgroup",
+    "sched_ext",
+    "cpu_power",
+];
+
 impl SensorHub {
     pub(super) fn new(proc_root: &Path) -> Self {
         Self::with_cgroup_root(proc_root, Path::new("/sys/fs/cgroup"))
@@ -120,6 +129,7 @@ impl SensorHub {
                 unavailable.push((id, describe(&denied)));
             }
         }
+        registry.admit_by_cost(GUARDS);
         Self {
             registry,
             cgroup_root: cgroup_root.to_path_buf(),
@@ -152,6 +162,7 @@ impl SensorHub {
         self.registry.register(Box::new(PsiSensor::cgroup(
             &self.cgroup_root.join(relative),
         )));
+        self.registry.admit_by_cost(GUARDS);
         if let Err(denied) = self.registry.activate("psi_cgroup", now_ns) {
             log::debug!(
                 "sensor psi_cgroup unavailable for {path}: {}",
@@ -177,6 +188,7 @@ impl SensorHub {
             pid,
             start_ticks,
         )));
+        self.registry.admit_by_cost(GUARDS);
         if let Err(denied) = self.registry.activate("numa_maps", now_ns) {
             log::debug!(
                 "sensor numa_maps unavailable for pid {pid}: {}",
@@ -213,6 +225,13 @@ impl SensorHub {
     pub(super) fn sample(&mut self) -> Vec<SensorReading> {
         let now_ns = self.started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
         let mut readings = self.registry.sample_all(now_ns);
+        for id in self.registry.over_budget() {
+            if !self.unavailable.iter().any(|(known, _)| *known == id) {
+                log::warn!("sensor {id} rejected: over its admitted sampling cost");
+                self.unavailable
+                    .push((id, "over its admitted sampling cost".to_owned()));
+            }
+        }
         if !readings.iter().any(|reading| reading.sensor == "oom_guard")
             && let Some((_, reason)) = self.unavailable.iter().find(|(id, _)| *id == "oom_guard")
         {

@@ -738,10 +738,14 @@ Left out, with the reason:
 
 **What the overhead study does not compare, and why.** `CP-OBS-OVERHEAD` also names admitted optional GPU, DRM, PMU and
 Wayland probes. `PROBE_ADMISSION.md` admits none of those: the DRM/KMS, fence and Wayland probes are candidates there,
-and the PMU is a sensor the escalator starts under the registry's own concurrency, duration and cooling limits. There is
-also no admitted per-probe overhead figure to reject a probe against (section 6's budget rule). The study compares the
-monitor the service actually runs with no monitor; adding a probe arm needs the probe's admission and its stated budget
-first.
+and the PMU is a sensor the escalator starts under the registry's own concurrency, duration and cooling limits. The study
+compares the monitor the service actually runs with no monitor; adding a probe arm needs the probe's admission first.
+
+Section 6's budget rule is applied to the userspace sensors since 2026-12-30: each is admitted with 0.2% of one CPU
+(cheap) or 1% (diagnostic), measured as its own thread CPU time, and one over it after at least five samples and 30
+seconds of running is stopped, refused for the rest of the session and reported unavailable. The sensors a safety guard
+reads are not dropped. The figures are declared, not calibrated on this host, and what the kernel-side probes cost is
+still not measured, so no budget applies to them.
 
 **Earlier list entries now settled.** The section 3.2 and open-item lists above are as written at their time. Since then:
 interruptions, oracle grading fields, failure names, attempt times, native FSR and frame generation, observation
