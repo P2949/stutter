@@ -353,6 +353,14 @@ fn a_kept_release_is_journaled_verified_only_after_a_matching_read_back() {
             "test",
             &mut executor,
         );
+        // Tried again, as the next tick would.
+        LiveExperimentManager::release_kept_actions_with_executor(
+            &input,
+            &mut profile,
+            &observation(500, 400),
+            "test",
+            &mut executor,
+        );
         (
             (release.restored, release.failed),
             profile.kept_action_count(),
@@ -368,5 +376,6 @@ fn a_kept_release_is_journaled_verified_only_after_a_matching_read_back() {
         let (counts, held, audit) = released(read_back);
         assert_eq!((counts, held), ((0, 1), 1));
         assert!(audit.contains("rollback_acknowledged_unverified"));
+        assert_eq!(audit.matches("kept action release not proved").count(), 1);
     }
 }

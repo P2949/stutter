@@ -172,7 +172,10 @@ impl LiveExperimentManager {
                 }
                 (Ok(_), _) => format!("kept action release not proved ({UNVERIFIED}): {reason}"),
             };
-            write_release_audit(input, &experiment, success, message);
+            // A release tried again that still proves nothing is the same event, not another one for the log.
+            if !(kept.restore_acknowledged && verify_result == Some(UNVERIFIED)) {
+                write_release_audit(input, &experiment, success, message);
+            }
             if verify_result == Some(UNVERIFIED) {
                 if let Some(held) = profile.kept_actions.get_mut(group) {
                     held.restore_acknowledged = true;
