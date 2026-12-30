@@ -525,13 +525,15 @@ pub struct ResearchIntentV1 {
     /// Only on the intent of the `Init` child study: its attempts initialize a prefix and measure nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub initialization: bool,
-    /// Plan the P6 diagnosis cases, which run the campaign's own load and writer.
+    /// Plan the P6 diagnosis cases.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub diagnosis_cases: bool,
-    /// Let case D2 confine the game to part of its cores where it leaves no physical core for the competitors, for the
-    /// time of that case's treated attempts. Absent: D2 is blocked there, and existing digests are unchanged.
+    /// Let D2 confine the game where it leaves competitors no physical core; absent, D2 is blocked there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub d2_confine_game: bool,
+    /// May run on an unqualified deployment, and can never satisfy the final gate (PLAN P11).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub commissioning: bool,
     /// The compiler diagnosis case D3 may run; absent plans no D3.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compile_case: Option<oracle_cases::diagnosis_case::compile_load::CompileCase>,

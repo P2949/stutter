@@ -2,7 +2,7 @@
 //! exact condition that would unblock it (PLAN 10). A reason not listed is stated as such, never given a guess.
 
 /// `(this build's code, the plan's name, what must be true before trying again)`.
-const CODES: [(&str, Option<&str>, &str); 84] = [
+const CODES: [(&str, Option<&str>, &str); 85] = [
     (
         "NotObservable",
         Some("HDRProtocolMissing"),
@@ -291,6 +291,11 @@ const CODES: [(&str, Option<&str>, &str); 84] = [
         "BlockedSteamSessionEnvironment",
         None,
         "the Steam session's environment available to the launcher",
+    ),
+    (
+        "BlockedDeploymentUnqualified",
+        None,
+        "a fresh deployment receipt, a whole passing smoke on the running system and the owner's review of it",
     ),
     (
         "BlockedStudyStorage",

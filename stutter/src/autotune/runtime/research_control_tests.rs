@@ -187,6 +187,7 @@ fn fixture() -> (crate::autotune::research::ResearchIntentV1, CampaignFacts) {
         instrumentation: None,
         predecessor: None,
         treatment: None,
+        commissioning: false,
     };
     let facts = CampaignFacts {
         study_filesystem: None,
@@ -520,3 +521,30 @@ mod followup;
 
 #[path = "research_control_reboot_tests.rs"]
 mod reboot_handoff;
+
+/// A52-04: a campaign for the final result writes no lease, and so asks for no launch, on an unqualified deployment.
+#[test]
+fn only_a_commissioning_campaign_is_admitted_on_an_unqualified_deployment() {
+    let campaign_dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(campaign_dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut coordinator = ResearchCoordinator::new(
+        Some(campaign_dir.path().to_path_buf()),
+        None,
+        "BlockedHostIdentity",
+    );
+    let mut intent = fixture().0;
+    let digest = intent.digest().unwrap();
+    assert_eq!(
+        coordinator.deployment_refusal(&intent, &digest),
+        None,
+        "off in tests"
+    );
+    coordinator.launch_gate_enforced = true;
+    assert_eq!(
+        coordinator.deployment_refusal(&intent, &digest),
+        Some("BlockedDeploymentUnqualified"),
+        "nothing to judge is not qualified"
+    );
+    intent.commissioning = true;
+    assert_eq!(coordinator.deployment_refusal(&intent, &digest), None);
+}

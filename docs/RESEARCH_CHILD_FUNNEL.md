@@ -127,6 +127,11 @@ The review record is `{"reviewed_unix", "toplevel", "nix_validation_receipt_sha2
 reloaded, not only Stutter's) and the NixOS validation receipt. Stutter never writes it. A flake pin or a built store
 object is not a running service.
 
+**Admission** asks the same question before any launch (PLAN P11). The coordinator refuses a submitted campaign with
+`BlockedDeploymentUnqualified` unless the deployment judged from the newest receipt holds, so no lease is written and
+nothing is launched. An intent with `"commissioning": true` is admitted anyway, and its verification always lists
+`CommissioningCampaign` as missing under G8, so it can never satisfy the final gate.
+
 ## Lease inspection (G1)
 
 `research::lease_inspect::inspect` re-reads a campaign's lease directory read-only (no lock, nothing

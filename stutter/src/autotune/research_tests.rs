@@ -2,6 +2,7 @@ use super::*;
 
 pub(super) fn intent() -> ResearchIntentV1 {
     ResearchIntentV1 {
+        commissioning: false,
         schema_version: 1,
         game: ResearchGame::Cyberpunk2077,
         app_id: 1_091_500,

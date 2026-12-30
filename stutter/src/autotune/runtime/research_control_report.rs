@@ -83,7 +83,7 @@ impl ResearchCoordinator {
     /// Read-only evidence reconstruction while the coordinator still holds the restoring lease.
     /// Where this campaign's operator receipts are judged from: the study root until finalization, then its own
     /// indexed copies.
-    fn judged_receipts(
+    pub(super) fn judged_receipts(
         &self,
         intent_sha256: &str,
         uid: u32,
@@ -353,6 +353,15 @@ impl ResearchCoordinator {
                                     )
                                 }),
                             ))
+                        })
+                        .map(|mut deployment| {
+                            if intent.as_ref().is_some_and(|intent| intent.commissioning) {
+                                deployment
+                                    .missing
+                                    .get_or_insert_default()
+                                    .push("CommissioningCampaign");
+                            }
+                            deployment
                         })
                         .unwrap_or_default(),
                         // Restoration is established only by independent campaign evidence: every

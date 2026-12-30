@@ -137,6 +137,8 @@ pub(super) struct ResearchCoordinator {
     /// Replaces the worker socket as the source of the reading a retirement takes afresh (tests only set it).
     retire_tokens: Option<Box<dyn Fn() -> anyhow::Result<usize> + Send>>,
     driver: Option<drive::DriverState>,
+    /// Off only in tests of other admission rules, which have no installed deployment to attest.
+    launch_gate_enforced: bool,
     #[cfg(feature = "wayland-probe")]
     desktop_idle: idle::DesktopIdleState,
 }
@@ -197,6 +199,7 @@ impl ResearchCoordinator {
             recovery_attempted: false,
             terminal_probe_attempted: false,
             mutable_action_present,
+            launch_gate_enforced: !cfg!(test),
             host_factory: None,
             funnel_builder: None,
             recovery_factory: None,
@@ -440,6 +443,9 @@ impl ResearchCoordinator {
             Err(_) => return response("blocked", "BlockedResearchStorage"),
         };
         let peer = (peer_pid, peer_start_ticks);
+        if let Some(code) = self.deployment_refusal(intent, &digest) {
+            return response("blocked", code);
+        }
         let lease = match self.admit_lease(opened, (intent, facts), now, peer, &digest) {
             Ok(value) => value,
             Err((state, code)) => return response(state, code),

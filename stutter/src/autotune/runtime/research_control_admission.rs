@@ -51,6 +51,37 @@ impl ResearchCoordinator {
         }
     }
 
+    /// A campaign that is not commissioning starts only on a qualified deployment (G8, PLAN P11): refusing it here
+    /// means no lease is written and no launch is ever requested. Anything that cannot be judged is not qualified.
+    pub(super) fn deployment_refusal(
+        &self,
+        intent: &crate::autotune::research::ResearchIntentV1,
+        digest: &str,
+    ) -> Option<&'static str> {
+        use crate::autotune::research::deploy_receipt;
+        if intent.commissioning || !self.launch_gate_enforced {
+            return None;
+        }
+        let qualified = self
+            .judged_receipts(digest, intent.uid)
+            .ok()
+            .zip(deploy_receipt::own_binary_sha256())
+            .is_some_and(|(judged, own)| {
+                deploy_receipt::deployment(
+                    &judged.root,
+                    &own,
+                    judged.boot_id.as_deref(),
+                    judged.now_unix,
+                    Some(deploy_receipt::CampaignBinding::for_this_build(
+                        &intent.source_sha256,
+                    )),
+                )
+                .blockers()
+                .is_empty()
+            });
+        (!qualified).then_some("BlockedDeploymentUnqualified")
+    }
+
     /// Discard every host fact collected before now: the next admission waits for a fresh inventory.
     pub(super) fn invalidate_host_context(&mut self) {
         self.facts = None;
