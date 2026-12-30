@@ -32,6 +32,12 @@ vmTools.runInLinuxVM (
         pkgs.procps
       ];
       memSize = 3072;
+      # A disk of its own, so that the target tree's direct reads are block requests to attribute.
+      preVM = vmTools.createEmptyImage {
+        size = 256;
+        fullName = "stutter-block-target";
+        destination = "./disk";
+      };
     }
     ''
       set -eu
@@ -61,8 +67,10 @@ vmTools.runInLinuxVM (
       done
 
       flags="--block-io --stat-wait --faults --cpu-freq --kms-timing --drm-fence-latency --irq-latency --irq 1"
-      # More spinners than CPUs, so tasks wait on the run queue.
-      ${pkgs.bash}/bin/bash -c 'while true; do for i in 1 2 3 4; do (j=0; while [ $j -lt 20000 ]; do j=$((j+1)); done) & done; wait; done' >/dev/null 2>&1 &
+      # More spinners than CPUs, so tasks wait on the run queue. One long-lived reader in the same tree reads the
+      # disk past the page cache, held back by a slow consumer of its pipe.
+      test -b /dev/vda
+      ${pkgs.bash}/bin/bash -c '(dd if=/dev/vda bs=64k iflag=direct | while head -c 65536 >/dev/null; do sleep 0.25; done) & while true; do pids=; for i in 1 2 3 4; do (j=0; while [ $j -lt 200000 ]; do j=$((j+1)); done) & pids="$pids $!"; done; wait $pids; done' >/dev/null 2>&1 &
       churn=$!
       echo 1 > /proc/sys/kernel/sched_schedstats
       (cd /tmp && RUST_LOG=info timeout -s INT 60 $repo/target/debug/stutter record --tree-pid $churn --duration 20 --out-dir /tmp/all $flags) > $out/all.log 2>&1 \
@@ -73,5 +81,7 @@ vmTools.runInLinuxVM (
       ${pkgs.bash}/bin/bash $repo/scripts/smoke/check_vm_probes.sh $out/all.log $out/session.json > $out/probes.tsv \
         || { cat $out/all.log $out/probes.tsv; exit 1; }
       cat $out/probes.tsv
+      grep -Eq '^block-io[[:space:]]+yes[[:space:]]+[0-9]+$' $out/probes.tsv \
+        || { echo 'no block request was attributed to the target tree'; cat $out/all.log; exit 1; }
     ''
 )
