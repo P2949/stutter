@@ -1,31 +1,63 @@
-//! Requests in flight between issue and completion: the start of each measured one, and how many others share
-//! its fallback key.
+//! What the block programs keep between events: the start of each request in flight, and the places and keys where
+//! two requests have met. Neither map evicts. A record that cannot be stored costs measurements, never credit.
 
-use aya_ebpf::{macros::map, maps::LruHashMap};
+use aya_ebpf::{macros::map, maps::HashMap};
 
-use crate::{counts_and_keys::InFlight, map_limits::BLOCK_START_MAP_MAX_ENTRIES};
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(crate) struct IoStart {
-    pub(crate) ts: u64,
-    pub(crate) tid: u32,
-}
+use crate::{
+    counts_and_keys::{Contested, InFlight, IoStart},
+    map_limits::BLOCK_START_MAP_MAX_ENTRIES,
+};
 
 #[map]
-static BLOCK_START: LruHashMap<u64, IoStart> =
-    LruHashMap::<u64, IoStart>::with_max_entries(BLOCK_START_MAP_MAX_ENTRIES, 0);
+static BLOCK_START: HashMap<u64, IoStart> =
+    HashMap::<u64, IoStart>::with_max_entries(BLOCK_START_MAP_MAX_ENTRIES, 0);
 
-/// How many requests in flight under a fallback key no start stands for. Its own map, so that
-/// unrelated system I/O cannot evict target entries from the start map.
+/// Places and fallback keys where requests have met.
 #[map]
-static BLOCK_SHARED: LruHashMap<u64, u32> =
-    LruHashMap::<u64, u32>::with_max_entries(BLOCK_START_MAP_MAX_ENTRIES, 0);
+static BLOCK_SHARED: HashMap<u64, u32> =
+    HashMap::<u64, u32>::with_max_entries(BLOCK_START_MAP_MAX_ENTRIES, 0);
+
+/// Set once a mark could not be stored, and read by every CPU until the next load.
+static mut BLOCK_LOST_TRACK: u32 = 0;
+
+const BPF_NOEXIST: u64 = 1;
 
 pub(crate) struct InFlightMaps;
 
+impl Contested for InFlightMaps {
+    #[inline(always)]
+    fn mark(&mut self, key: u64) -> bool {
+        // A mark already there is a mark kept. A refusal is the caller's to act on.
+        if BLOCK_SHARED.insert(key, 1, 0).is_err() {
+            return false;
+        }
+        true
+    }
+
+    #[inline(always)]
+    fn marked(&self, key: u64) -> bool {
+        unsafe { BLOCK_SHARED.get(key) }.is_some()
+    }
+
+    #[inline(always)]
+    fn lose_track(&mut self) {
+        unsafe { core::ptr::write_volatile(&raw mut BLOCK_LOST_TRACK, 1) };
+    }
+
+    #[inline(always)]
+    fn lost_track(&self) -> bool {
+        unsafe { core::ptr::read_volatile(&raw const BLOCK_LOST_TRACK) != 0 }
+    }
+}
+
 impl InFlight for InFlightMaps {
-    type Start = IoStart;
+    #[inline(always)]
+    fn put_new_start(&mut self, key: u64, start: IoStart) -> bool {
+        if BLOCK_START.insert(key, start, BPF_NOEXIST).is_err() {
+            return false;
+        }
+        true
+    }
 
     #[inline(always)]
     fn start(&self, key: u64) -> Option<IoStart> {
@@ -33,31 +65,7 @@ impl InFlight for InFlightMaps {
     }
 
     #[inline(always)]
-    fn put_start(&mut self, key: u64, start: IoStart) -> bool {
-        // A refusal is counted by the caller.
-        if BLOCK_START.insert(key, start, 0).is_err() {
-            return false;
-        }
-        true
-    }
-
-    #[inline(always)]
     fn drop_start(&mut self, key: u64) {
         let _ = BLOCK_START.remove(key);
-    }
-
-    #[inline(always)]
-    fn others(&self, key: u64) -> u32 {
-        unsafe { BLOCK_SHARED.get(key) }.copied().unwrap_or(0)
-    }
-
-    #[inline(always)]
-    fn set_others(&mut self, key: u64, others: u32) -> bool {
-        if others == 0 {
-            let _ = BLOCK_SHARED.remove(key);
-        } else if BLOCK_SHARED.insert(key, others, 0).is_err() {
-            return false;
-        }
-        true
     }
 }

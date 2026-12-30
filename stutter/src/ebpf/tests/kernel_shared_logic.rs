@@ -6,38 +6,16 @@ use std::sync::atomic::{AtomicU32, Ordering};
 mod counts_and_keys;
 
 use counts_and_keys::{
-    AMBIGUOUS_QUEUER, FOREIGN_QUEUER, InFlight, Issued, KmsFlipKey, Queued, QueuedKey,
-    QueuedRequests, WaitDone, WaitStart, add_to_count, block_request_key, clamped_count,
-    complete_in_flight, fill_display_identity, issue_in_flight, measured_thread, queued_key,
-    record_queued, take_queued, terminated_rwbs, wait_done, wait_started,
+    AMBIGUOUS_QUEUER, Completed, FOREIGN_QUEUER, IoStart, KmsFlipKey, Queued, QueuedKey,
+    QueuedRequests, WaitDone, WaitStart, add_to_count, clamped_count, complete_in_flight,
+    fill_display_identity, issue_in_flight, measured_thread, queued_key, record_queued,
+    record_unplaced, take_queued, terminated_rwbs, wait_done, wait_started,
 };
 
-/// The queued-submitter map as the kernel holds it.
-#[derive(Default)]
-struct QueuedModel(std::collections::HashMap<QueuedKey, u64>);
+#[path = "block_model.rs"]
+mod block_model;
 
-impl QueuedRequests for QueuedModel {
-    fn insert_new(&mut self, key: &QueuedKey, value: u64) -> bool {
-        let vacant = !self.0.contains_key(key);
-        if vacant {
-            self.0.insert(*key, value);
-        }
-        vacant
-    }
-
-    fn get(&self, key: &QueuedKey) -> Option<u64> {
-        self.0.get(key).copied()
-    }
-
-    fn replace(&mut self, key: &QueuedKey, value: u64) -> bool {
-        self.0.insert(*key, value);
-        true
-    }
-
-    fn remove(&mut self, key: &QueuedKey) {
-        self.0.remove(key);
-    }
-}
+use block_model::{FlightModel, QueuedModel};
 
 impl QueuedModel {
     fn take(&mut self, dev: u32, sector: u64) -> Option<u32> {
@@ -62,23 +40,6 @@ fn equal_sectors_of_two_disks_keep_their_own_submitters() {
     // Issued in the other order, under the whole disks the request tracepoints name.
     assert_eq!(measured_thread(queued.take(second_disk, 2_048)), None);
     assert_eq!(measured_thread(queued.take(first_disk, 2_048)), Some(41));
-}
-
-#[test]
-fn a_place_queued_twice_before_issue_measures_neither_request() {
-    let disk = 8 << 20;
-    for (first, second) in [(41, FOREIGN_QUEUER), (FOREIGN_QUEUER, 41), (41, 42)] {
-        let mut queued = QueuedModel::default();
-        let key = queued_key(64, disk, None);
-        assert_eq!(record_queued(&mut queued, &key, first), Queued::Recorded);
-        assert_eq!(record_queued(&mut queued, &key, second), Queued::Ambiguous);
-
-        assert_eq!(measured_thread(queued.take(disk, 64)), None);
-        assert_eq!(measured_thread(queued.take(disk, 64)), None);
-        // The place is usable again afterwards.
-        assert_eq!(record_queued(&mut queued, &key, 43), Queued::Recorded);
-        assert_eq!(measured_thread(queued.take(disk, 64)), Some(43));
-    }
 }
 
 #[test]
@@ -278,18 +239,6 @@ fn a_request_with_a_foreign_or_unknown_submitter_is_not_measured() {
 }
 
 #[test]
-fn a_partial_completion_does_not_end_a_request_under_another_size() {
-    let issued = block_request_key(4608, 0x800000, 64, 0);
-    for completed_sectors in [0, 52, 12] {
-        let sector = if completed_sectors == 12 { 4660 } else { 4608 };
-        assert_ne!(
-            block_request_key(sector, 0x800000, completed_sectors, 0),
-            issued
-        );
-    }
-}
-
-#[test]
 fn the_captured_medium_error_completes_the_issued_size_exactly_once() {
     let capture = include_str!("../../../tests/fixtures/block_io/medium_error_6_18_69.trace");
     let completions: Vec<&str> = capture
@@ -310,27 +259,6 @@ fn bytes_left_after_the_flags_terminator_do_not_change_a_request_key() {
 }
 
 #[test]
-fn a_refused_insert_at_an_empty_place_is_a_failure_and_measures_nothing() {
-    /// A map that takes nothing, as one does when the kernel refuses the insert.
-    struct Refusing;
-    impl QueuedRequests for Refusing {
-        fn insert_new(&mut self, _: &QueuedKey, _: u64) -> bool {
-            false
-        }
-        fn get(&self, _: &QueuedKey) -> Option<u64> {
-            None
-        }
-        fn replace(&mut self, _: &QueuedKey, _: u64) -> bool {
-            false
-        }
-        fn remove(&mut self, _: &QueuedKey) {}
-    }
-
-    let key = queued_key(64, 8 << 20, None);
-    assert_eq!(record_queued(&mut Refusing, &key, 41), Queued::Failed);
-}
-
-#[test]
 fn a_request_whose_start_moved_after_it_was_queued_is_not_measured() {
     // A front merge lowers a request's start sector, so its issue finds no record where it now starts.
     let disk = 8 << 20;
@@ -346,20 +274,77 @@ fn queue(queued: &mut QueuedModel, queuer: u32) -> Queued {
     record_queued(queued, &queued_key(64, DISK, None), queuer)
 }
 
+fn issued(queued: &mut QueuedModel) -> Option<u32> {
+    measured_thread(queued.take(DISK, 64))
+}
+
 #[test]
-fn an_ambiguous_place_stays_so_until_every_pending_request_has_left() {
-    // Foreign A and B allocate, A issues, target C allocates, then B issues: B must not be taken for C.
-    let mut queued = QueuedModel::default();
-    assert_eq!(queue(&mut queued, FOREIGN_QUEUER), Queued::Recorded);
-    assert_eq!(queue(&mut queued, FOREIGN_QUEUER), Queued::Ambiguous);
-    assert_eq!(queued.take(DISK, 64), Some(AMBIGUOUS_QUEUER));
-    assert_eq!(queue(&mut queued, 213), Queued::Ambiguous);
-    for _ in 0..2 {
-        assert_eq!(measured_thread(queued.take(DISK, 64)), None);
+fn a_place_two_requests_have_met_at_is_never_measured_again() {
+    for (first, second) in [(41, FOREIGN_QUEUER), (FOREIGN_QUEUER, 41), (41, 42)] {
+        let mut queued = QueuedModel::default();
+        assert_eq!(queue(&mut queued, first), Queued::Recorded);
+        assert_eq!(queue(&mut queued, second), Queued::Ambiguous);
+        assert_eq!(queued.take(DISK, 64), Some(AMBIGUOUS_QUEUER));
+        assert_eq!(issued(&mut queued), None);
+        // Which of the two is still to issue is never known.
+        assert_eq!(queue(&mut queued, 43), Queued::Recorded);
+        assert_eq!(issued(&mut queued), None);
+        // Another place is not affected.
+        let other = queued_key(128, DISK, None);
+        assert_eq!(record_queued(&mut queued, &other, 43), Queued::Recorded);
+        assert_eq!(measured_thread(queued.take(DISK, 128)), Some(43));
     }
-    assert_eq!(queued.take(DISK, 64), None);
+}
+
+/// A52-05: the counterexample. A foreign record is lost to the capacity of the map, a target queues at the same
+/// place, and the foreign request issues first.
+#[test]
+fn a_record_refused_by_a_full_map_never_takes_a_later_owner() {
+    let mut queued = QueuedModel {
+        capacity: 1,
+        ..Default::default()
+    };
+    let elsewhere = queued_key(8, DISK, None);
+    assert_eq!(record_queued(&mut queued, &elsewhere, 7), Queued::Recorded);
+    assert_eq!(queue(&mut queued, FOREIGN_QUEUER), Queued::Failed);
+    assert_eq!(measured_thread(queued.take(DISK, 8)), Some(7));
+    // There is room again. The target's record is stored, and the foreign request issues.
     assert_eq!(queue(&mut queued, 213), Queued::Recorded);
-    assert_eq!(measured_thread(queued.take(DISK, 64)), Some(213));
+    assert_eq!(issued(&mut queued), None);
+    assert_eq!(issued(&mut queued), None);
+}
+
+#[test]
+fn a_mark_that_cannot_be_stored_stops_all_measurement() {
+    let mut queued = QueuedModel {
+        capacity: 0,
+        ..Default::default()
+    };
+    queued.shared.capacity = 0;
+    assert_eq!(queue(&mut queued, FOREIGN_QUEUER), Queued::Failed);
+    queued.capacity = usize::MAX;
+    let elsewhere = queued_key(4_096, DISK, None);
+    assert_eq!(
+        record_queued(&mut queued, &elsewhere, 213),
+        Queued::Recorded
+    );
+    assert_eq!(measured_thread(queued.take(DISK, 4_096)), None);
+}
+
+#[test]
+fn an_issue_between_the_refused_insert_and_its_mark_takes_only_its_own_record() {
+    // A target is queued; a second request is refused at the same place and, before it has marked the place, the
+    // first issues. The first is credited with itself, and the second cannot issue before its mark.
+    let mut queued = QueuedModel::default();
+    queue(&mut queued, 213);
+    let key = queued_key(64, DISK, None);
+    assert!(!block_model_insert(&mut queued, &key));
+    assert_eq!(issued(&mut queued), Some(213));
+    assert_eq!(record_queued(&mut queued, &key, 214), Queued::Recorded);
+}
+
+fn block_model_insert(queued: &mut QueuedModel, key: &QueuedKey) -> bool {
+    QueuedRequests::insert_new(queued, key, FOREIGN_QUEUER)
 }
 
 #[test]
@@ -369,88 +354,97 @@ fn a_merged_request_leaves_nothing_and_a_requeued_one_cannot_take_a_later_owner(
     // Merged away before issue: the program takes it as an issue would.
     queued.take(DISK, 64);
     assert_eq!(queue(&mut queued, 213), Queued::Recorded);
-    assert_eq!(measured_thread(queued.take(DISK, 64)), Some(213));
+    assert_eq!(issued(&mut queued), Some(213));
 
     // Issued, requeued, and only then a target allocates at the same place.
     assert_eq!(queue(&mut queued, FOREIGN_QUEUER), Queued::Recorded);
     assert_eq!(queue(&mut queued, 213), Queued::Ambiguous);
-    assert_eq!(measured_thread(queued.take(DISK, 64)), None);
-    assert_eq!(measured_thread(queued.take(DISK, 64)), None);
+    assert_eq!(issued(&mut queued), None);
+    assert_eq!(issued(&mut queued), None);
 }
 
-/// The start and shared-key maps, refusing every insert when `full`.
-#[derive(Default)]
-struct FlightModel {
-    starts: std::collections::HashMap<u64, u32>,
-    others: std::collections::HashMap<u64, u32>,
-    full: bool,
+#[test]
+fn a_request_on_a_device_with_no_known_disk_contests_its_sector_on_every_disk() {
+    let mut queued = QueuedModel::default();
+    assert_eq!(record_unplaced(&mut queued, 64), Queued::Ambiguous);
+    assert_eq!(queue(&mut queued, 213), Queued::Recorded);
+    assert_eq!(issued(&mut queued), None);
 }
 
-impl InFlight for FlightModel {
-    type Start = u32;
-
-    fn start(&self, key: u64) -> Option<u32> {
-        self.starts.get(&key).copied()
-    }
-
-    fn put_start(&mut self, key: u64, start: u32) -> bool {
-        !self.full && {
-            self.starts.insert(key, start);
-            true
-        }
-    }
-
-    fn drop_start(&mut self, key: u64) {
-        self.starts.remove(&key);
-    }
-
-    fn others(&self, key: u64) -> u32 {
-        self.others.get(&key).copied().unwrap_or(0)
-    }
-
-    fn set_others(&mut self, key: u64, others: u32) -> bool {
-        if others == 0 {
-            self.others.remove(&key);
-        } else if self.full {
-            return false;
-        } else {
-            self.others.insert(key, others);
-        }
-        true
+fn start(tid: u32, nr_sector: u32) -> IoStart {
+    IoStart {
+        ts: 1,
+        tid,
+        nr_sector,
     }
 }
 
 #[test]
 fn identical_keys_in_flight_give_no_completion_to_a_measured_request() {
-    let foreign = None;
-    // In either issue order, whichever completes first; and two target threads alike.
-    for (first, second, first_outcome, second_outcome) in [
-        (Some(213), foreign, Issued::Tracked, Issued::Collided),
-        (foreign, Some(213), Issued::Untracked, Issued::Collided),
-        (Some(213), Some(214), Issued::Tracked, Issued::Collided),
-        (foreign, foreign, Issued::Untracked, Issued::Untracked),
+    for (first, second) in [
+        (213, FOREIGN_QUEUER),
+        (FOREIGN_QUEUER, 213),
+        (213, 214),
+        (FOREIGN_QUEUER, FOREIGN_QUEUER),
     ] {
         let mut flight = FlightModel::default();
-        assert_eq!(issue_in_flight(&mut flight, 7, first), first_outcome);
-        assert_eq!(issue_in_flight(&mut flight, 7, second), second_outcome);
-        // A third of the same key, issued while both are out, is no more identifiable.
-        assert_ne!(issue_in_flight(&mut flight, 7, Some(215)), Issued::Tracked);
+        assert!(issue_in_flight(&mut flight, 7, start(first, 8)));
+        assert!(issue_in_flight(&mut flight, 7, start(second, 8)));
         for _ in 0..3 {
-            assert_eq!(complete_in_flight(&mut flight, 7), None);
+            assert!(!matches!(
+                complete_in_flight(&mut flight, 7, 8, 9),
+                Completed::Measured(_)
+            ));
         }
-        assert!(flight.starts.is_empty() && flight.others.is_empty());
-        assert_eq!(issue_in_flight(&mut flight, 7, Some(216)), Issued::Tracked);
-        assert_eq!(complete_in_flight(&mut flight, 7), Some(216));
+        // The key is never trusted again.
+        assert!(issue_in_flight(&mut flight, 7, start(216, 8)));
+        assert_eq!(complete_in_flight(&mut flight, 7, 8, 9), Completed::Refused);
     }
 }
 
 #[test]
-fn a_refused_insert_at_issue_measures_nothing() {
+fn a_partial_completion_is_followed_to_where_the_rest_starts() {
+    let mut flight = FlightModel::default();
+    issue_in_flight(&mut flight, 1, start(213, 64));
+    // Nothing done, then part of it, then the rest.
+    assert_eq!(complete_in_flight(&mut flight, 1, 0, 1), Completed::Nothing);
+    assert_eq!(
+        complete_in_flight(&mut flight, 1, 52, 2),
+        Completed::Nothing
+    );
+    assert_eq!(
+        complete_in_flight(&mut flight, 2, 12, 3),
+        Completed::Measured(start(213, 12))
+    );
+    assert!(flight.starts.is_empty() && flight.shared.marks.is_empty());
+
+    // The rest of a foreign request lands where a target's is in flight.
+    issue_in_flight(&mut flight, 5, start(214, 8));
+    issue_in_flight(&mut flight, 4, start(FOREIGN_QUEUER, 16));
+    assert_eq!(complete_in_flight(&mut flight, 4, 8, 5), Completed::Nothing);
+    assert_eq!(complete_in_flight(&mut flight, 5, 8, 6), Completed::Refused);
+
+    // More done than is left is another request's completion.
+    issue_in_flight(&mut flight, 8, start(213, 8));
+    assert_eq!(
+        complete_in_flight(&mut flight, 8, 16, 9),
+        Completed::Refused
+    );
+}
+
+#[test]
+fn a_refused_start_marks_its_key_so_that_its_completion_takes_no_other() {
     let mut flight = FlightModel {
         full: true,
         ..Default::default()
     };
-    assert_eq!(issue_in_flight(&mut flight, 7, Some(213)), Issued::Failed);
-    assert_eq!(issue_in_flight(&mut flight, 7, None), Issued::Failed);
-    assert_eq!(complete_in_flight(&mut flight, 7), None);
+    assert!(issue_in_flight(&mut flight, 7, start(FOREIGN_QUEUER, 8)));
+    flight.full = false;
+    issue_in_flight(&mut flight, 7, start(213, 8));
+    assert_eq!(complete_in_flight(&mut flight, 7, 8, 9), Completed::Refused);
+    flight.full = true;
+    flight.shared.capacity = 0;
+    flight.shared.marks.clear();
+    assert!(!issue_in_flight(&mut flight, 11, start(213, 8)));
+    assert!(flight.shared.lost);
 }

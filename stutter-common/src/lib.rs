@@ -134,8 +134,8 @@ pub const DROP_PROCESS_LIFECYCLE_INSERT_FAILED: u32 = 13;
 /// pairing for that fence is ambiguous.
 pub const DROP_DRM_FENCE_AMBIGUOUS_WAITER: u32 = 14;
 
-/// A block request was queued where another was still pending, so which thread queued which is not known and
-/// none of them is measured. `DROP_BLOCK_FALLBACK_KEY_COLLISION` counts the later stage, issue to completion.
+/// A block request issued at a place where two requests have met, so which thread submitted it is not known and it
+/// is not measured. `DROP_BLOCK_FALLBACK_KEY_COLLISION` counts the later stage, issue to completion.
 pub const DROP_BLOCK_SUBMITTER_AMBIGUOUS: u32 = 15;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

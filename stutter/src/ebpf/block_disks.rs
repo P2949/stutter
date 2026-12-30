@@ -1,8 +1,8 @@
 //! The whole disk of each partition, for the program that records who queued a block request.
 //!
-//! `block_getrq` names the partition and the request tracepoints name the disk. A partition that
-//! appears after the programs are loaded is not in the map: requests queued on it are not
-//! measured until the next load.
+//! `block_getrq` names the partition and the request tracepoints name the disk. A device that
+//! appears after the programs are loaded is not in the map: its requests are not measured, and a
+//! sector they use is not measured on any disk again, until the next load.
 
 use std::{fs, path::Path};
 
@@ -51,8 +51,25 @@ pub(crate) fn partition_disks(class_block: &Path) -> anyhow::Result<Vec<(u32, u3
     Ok(pairs)
 }
 
+/// Every device listed under `class_block` that is not a partition, as its own disk.
+pub(crate) fn whole_disks(class_block: &Path) -> anyhow::Result<Vec<(u32, u32)>> {
+    let mut pairs = Vec::new();
+    for entry in
+        fs::read_dir(class_block).with_context(|| format!("listing {}", class_block.display()))?
+    {
+        let device = entry?.path();
+        if !device.join("partition").try_exists()? {
+            let dev = kernel_dev(&device.join("dev"))?;
+            pairs.push((dev, dev));
+        }
+    }
+    pairs.sort_unstable();
+    Ok(pairs)
+}
+
 pub(crate) fn fill_partition_disks(ebpf: &mut Ebpf, class_block: &Path) -> anyhow::Result<()> {
-    let pairs = partition_disks(class_block)?;
+    let mut pairs = partition_disks(class_block)?;
+    pairs.extend(whole_disks(class_block)?);
     let mut map: AyaHashMap<_, u32, u32> = AyaHashMap::try_from(
         ebpf.map_mut(BLOCK_DISK_MAP)
             .context("eBPF load failed: BLOCK_DISK map not found")?,
@@ -98,6 +115,11 @@ mod tests {
         assert_eq!(
             partition_disks(&class).unwrap(),
             vec![((8 << 20) | 1, 8 << 20), ((259 << 20) | 5, 259 << 20)]
+        );
+
+        assert_eq!(
+            whole_disks(&class).unwrap(),
+            vec![(8 << 20, 8 << 20), (259 << 20, 259 << 20)]
         );
 
         fs::write(devices.join("sda/dev"), "garbled\n").unwrap();

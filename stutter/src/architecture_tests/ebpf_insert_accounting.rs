@@ -58,15 +58,18 @@ fn every_map_insert_in_the_kernel_programs_accounts_for_its_failure() {
         );
     }
     let queue = fs::read_to_string(sources.join("block_queue.rs")).unwrap();
-    for (outcome, counter) in [
-        ("Queued::Ambiguous => ", "DROP_BLOCK_SUBMITTER_AMBIGUOUS"),
-        ("Queued::Failed => ", "DROP_BLOCK_START_INSERT_FAILED"),
-    ] {
-        assert!(
-            queue.contains(&format!("{outcome}increment_drop_counter({counter})")),
-            "{outcome}is not counted"
-        );
-    }
+    assert!(
+        queue.contains("Queued::Failed => increment_drop_counter(DROP_BLOCK_START_INSERT_FAILED)")
+    );
+    // An ambiguous submitter is counted where it costs a measurement: at the issue that finds it.
+    let io = fs::read_to_string(sources.join("block_io.rs")).unwrap();
+    let refused = "if queuer == Some(AMBIGUOUS_QUEUER) {";
+    let after = &io[io.find(refused).expect(refused)..];
+    assert!(
+        after.lines().skip(1).take(1).any(|line| {
+            line.contains("increment_drop_counter(DROP_BLOCK_SUBMITTER_AMBIGUOUS)")
+        })
+    );
 }
 
 #[test]

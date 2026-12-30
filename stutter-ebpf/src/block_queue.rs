@@ -4,37 +4,33 @@
 //! another submitter dispatches a queued one, under an I/O scheduler or none.
 
 use aya_ebpf::{
-    helpers::bpf_get_current_pid_tgid,
-    macros::map,
-    maps::{HashMap, LruHashMap},
-    programs::TracePointContext,
+    helpers::bpf_get_current_pid_tgid, macros::map, maps::HashMap, programs::TracePointContext,
 };
 use stutter_common::{
-    DROP_BLOCK_START_INSERT_FAILED, DROP_BLOCK_SUBMITTER_AMBIGUOUS,
+    DROP_BLOCK_START_INSERT_FAILED,
     tracepoint_offsets::{BLOCK_RQ_DEV_OFFSET, BLOCK_RQ_SECTOR_OFFSET},
 };
 
 use crate::{
+    block_flight::InFlightMaps,
     counts_and_keys::{
-        FOREIGN_QUEUER, Queued, QueuedKey, QueuedRequests, block_request_key, queued_key,
-        record_queued, take_queued, terminated_rwbs,
+        Contested, FOREIGN_QUEUER, Queued, QueuedKey, QueuedRequests, block_request_key,
+        queued_key, record_queued, record_unplaced, take_queued, terminated_rwbs,
     },
     drop_counters::increment_drop_counter,
     map_limits::BLOCK_START_MAP_MAX_ENTRIES,
     target_filter::is_target_pid_or_current_cgroup,
-    trace_offsets::{
-        BLOCK_RQ_ISSUE_NR_SECTOR_OFFSET, BLOCK_RQ_ISSUE_RWBS_OFFSET, BLOCK_RQ_KEY_OFFSET,
-    },
+    trace_offsets::{BLOCK_RQ_ISSUE_RWBS_OFFSET, BLOCK_RQ_KEY_OFFSET},
     trace_read::{read_u32, read_u64},
 };
 
 /// The submitting thread of each request not yet issued, by disk and start sector. They are what
 /// a `block_getrq` record and the issue of its request share: back merges change the size.
 #[map]
-static BLOCK_QUEUED: LruHashMap<QueuedKey, u64> =
-    LruHashMap::<QueuedKey, u64>::with_max_entries(BLOCK_START_MAP_MAX_ENTRIES, 0);
+static BLOCK_QUEUED: HashMap<QueuedKey, u32> =
+    HashMap::<QueuedKey, u32>::with_max_entries(BLOCK_START_MAP_MAX_ENTRIES, 0);
 
-/// The whole disk of each partition, filled by user space before the programs are attached.
+/// The whole disk of each partition and of each disk, filled by user space before the programs are attached.
 #[map]
 static BLOCK_DISK: HashMap<u32, u32> = HashMap::<u32, u32>::with_max_entries(4096, 0);
 
@@ -42,27 +38,41 @@ const BPF_NOEXIST: u64 = 1;
 
 struct QueuedMap;
 
+impl Contested for QueuedMap {
+    #[inline(always)]
+    fn mark(&mut self, key: u64) -> bool {
+        InFlightMaps.mark(key)
+    }
+
+    #[inline(always)]
+    fn marked(&self, key: u64) -> bool {
+        InFlightMaps.marked(key)
+    }
+
+    #[inline(always)]
+    fn lose_track(&mut self) {
+        InFlightMaps.lose_track();
+    }
+
+    #[inline(always)]
+    fn lost_track(&self) -> bool {
+        InFlightMaps.lost_track()
+    }
+}
+
 impl QueuedRequests for QueuedMap {
     #[inline(always)]
-    fn insert_new(&mut self, key: &QueuedKey, value: u64) -> bool {
+    fn insert_new(&mut self, key: &QueuedKey, queuer: u32) -> bool {
         // A refusal is counted by the caller, as an ambiguous place or a failed insert.
-        if BLOCK_QUEUED.insert(key, &value, BPF_NOEXIST).is_err() {
+        if BLOCK_QUEUED.insert(key, &queuer, BPF_NOEXIST).is_err() {
             return false;
         }
         true
     }
 
     #[inline(always)]
-    fn get(&self, key: &QueuedKey) -> Option<u64> {
+    fn get(&self, key: &QueuedKey) -> Option<u32> {
         unsafe { BLOCK_QUEUED.get(key) }.copied()
-    }
-
-    #[inline(always)]
-    fn replace(&mut self, key: &QueuedKey, value: u64) -> bool {
-        if BLOCK_QUEUED.insert(key, &value, 0).is_err() {
-            return false;
-        }
-        true
     }
 
     #[inline(always)]
@@ -78,13 +88,12 @@ pub(crate) fn issued_request_key(ctx: &TracePointContext, sector: u64, dev: u32)
     if request_key_offset != 0 {
         return unsafe { ctx.read_at::<u64>(request_key_offset as usize).unwrap_or(0) };
     }
-    let nr_sector_offset =
-        unsafe { core::ptr::read_volatile(&raw const BLOCK_RQ_ISSUE_NR_SECTOR_OFFSET) };
     let rwbs_offset = unsafe { core::ptr::read_volatile(&raw const BLOCK_RQ_ISSUE_RWBS_OFFSET) };
+    // Without the size: a partial completion names a smaller one, and overlapping requests must meet.
     block_request_key(
         sector,
         dev,
-        read_u32_or_zero(ctx, nr_sector_offset),
+        0,
         u64::from_ne_bytes(read_rwbs(ctx, rwbs_offset)),
     )
 }
@@ -129,12 +138,10 @@ pub(crate) fn try_block_getrq(ctx: TracePointContext) -> u32 {
     } else {
         FOREIGN_QUEUER
     };
-    let disk = unsafe { BLOCK_DISK.get(&dev) }.copied();
-    count_queued(record_queued(
-        &mut QueuedMap,
-        &queued_key(sector, dev, disk),
-        queuer,
-    ));
+    count_queued(match unsafe { BLOCK_DISK.get(&dev) }.copied() {
+        Some(disk) => record_queued(&mut QueuedMap, &queued_key(sector, dev, Some(disk)), queuer),
+        None => record_unplaced(&mut QueuedMap, sector),
+    });
     0
 }
 
@@ -175,8 +182,8 @@ fn read_place(ctx: &TracePointContext) -> Option<(u32, u64)> {
 #[inline(always)]
 fn count_queued(outcome: Queued) {
     match outcome {
-        Queued::Recorded => {}
-        Queued::Ambiguous => increment_drop_counter(DROP_BLOCK_SUBMITTER_AMBIGUOUS),
+        // Counted where the request it costs is issued.
+        Queued::Recorded | Queued::Ambiguous => {}
         Queued::Failed => increment_drop_counter(DROP_BLOCK_START_INSERT_FAILED),
     }
 }
