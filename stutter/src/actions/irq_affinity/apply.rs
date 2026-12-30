@@ -126,6 +126,18 @@ impl RollbackHandler for IrqAffinityRollbackHandler {
     }
 }
 
+/// Whether a failed write is the kernel's own answer that it places this interrupt: a managed interrupt, or one whose
+/// controller cannot move it. There is no readable flag for it (that needs IRQ debugfs); the refusal, `EPERM` or `EIO`
+/// on a file that opened for writing, is the signal, and it comes before anything changes.
+fn kernel_refuses_placement(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .and_then(std::io::Error::raw_os_error)
+            .is_some_and(|code| code == libc::EPERM || code == libc::EIO)
+    })
+}
+
 impl IrqAffinityAction {
     pub fn preflight_with_policy(
         &self,
@@ -143,12 +155,31 @@ impl IrqAffinityAction {
     }
 
     pub fn apply_with_policy(&self, policy: &IrqAffinityPolicy) -> anyhow::Result<RollbackToken> {
+        self.apply_through(policy, write_trimmed)
+    }
+
+    pub(super) fn apply_through(
+        &self,
+        policy: &IrqAffinityPolicy,
+        write: fn(&Path, &str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<RollbackToken> {
         let snapshot = self.collect_snapshot(policy)?;
         let path = self.smp_affinity_path();
 
         if snapshot.smp_affinity.trim() != self.smp_affinity.trim() {
-            write_trimmed(&path, &self.smp_affinity)
-                .with_context(|| format!("failed to write IRQ {} smp_affinity", self.irq))?;
+            if let Err(error) = write(&path, &self.smp_affinity) {
+                if kernel_refuses_placement(&error) {
+                    return Err(ActionBoundaryError::InvalidRequest {
+                        action_kind: "irq_affinity",
+                        reason: format!(
+                            "IrqAffinityKernelManaged: the kernel does not let userspace place IRQ {} ({}); nothing was changed",
+                            self.irq, self.device_hint
+                        ),
+                    }
+                    .into());
+                }
+                return Err(error.context(format!("failed to write IRQ {} smp_affinity", self.irq)));
+            }
 
             let after = read_trimmed(&path)
                 .with_context(|| format!("failed to verify IRQ {} smp_affinity write", self.irq))?;

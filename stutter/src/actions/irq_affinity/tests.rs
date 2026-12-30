@@ -421,3 +421,34 @@ fn masks_compare_by_the_cpus_they_name() {
     assert_eq!(normalize_affinity("1,0"), "100000000");
     assert_eq!(normalize_affinity("00000000"), "0");
 }
+
+/// The kernel refuses the write to an interrupt it places itself (on this host: `EPERM` for every NVMe I/O queue, the
+/// admin queue accepted). The refusal is named, nothing changes and no rollback is owed; any other failure stays one.
+#[test]
+fn a_write_the_kernel_refuses_is_named_as_a_managed_interrupt_and_changes_nothing() {
+    let root = temp_irq_root("kernel-managed");
+    write_fake_irq(&root, 44, "amdgpu", "0001");
+    let action = action(&root);
+    let file = root.join("44").join("smp_affinity");
+    let refused = |_: &Path, _: &str| -> anyhow::Result<()> {
+        Err(anyhow::Error::from(std::io::Error::from_raw_os_error(libc::EPERM)).context("write"))
+    };
+    let error = action
+        .apply_through(&permissive_policy(), refused)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("IrqAffinityKernelManaged"), "{error}");
+    assert_eq!(fs::read_to_string(&file).unwrap().trim(), "0001");
+
+    let full = |_: &Path, _: &str| -> anyhow::Result<()> {
+        Err(std::io::Error::from_raw_os_error(libc::ENOSPC).into())
+    };
+    let error = format!(
+        "{:#}",
+        action
+            .apply_through(&permissive_policy(), full)
+            .unwrap_err()
+    );
+    assert!(!error.contains("IrqAffinityKernelManaged"), "{error}");
+    let _ = fs::remove_dir_all(root);
+}
