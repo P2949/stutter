@@ -413,3 +413,29 @@ fn an_export_publishes_no_name_digest_and_no_identity_in_file_names() {
     }
     verify_bundle(&bundle).unwrap();
 }
+
+/// A52-04: a harness built at one commit may test a binary built at another, and then says so.
+#[test]
+fn the_binary_and_the_harness_each_name_their_own_commit() {
+    let other = "fedcba9876543210fedcba9876543210fedcba98";
+    let with = |binary_commit: Option<&str>, version: &str| {
+        let raw = raw("live_recovery", "ok");
+        let mut environment = environment("live_recovery");
+        if let Some(commit) = binary_commit {
+            environment["binary_commit"] = json!(commit);
+        }
+        environment["binary_version"] = json!(version);
+        fs::write(
+            raw.join("environment.json"),
+            serde_json::to_vec(&environment).unwrap(),
+        )
+        .unwrap();
+        let out = Dir::new("out");
+        export(&raw, &out).and_then(|bundle| verify_bundle(&bundle).map(drop))
+    };
+    let fedcba = "stutter 0.1.0 (git fedcba9)";
+    with(Some(other), fedcba).unwrap();
+    assert!(with(None, fedcba).is_err(), "unstated, so one commit");
+    assert!(with(Some(COMMIT), fedcba).is_err(), "names another");
+    assert!(with(Some("fedcba9"), fedcba).is_err(), "not a whole commit");
+}

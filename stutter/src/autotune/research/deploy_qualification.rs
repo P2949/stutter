@@ -15,6 +15,8 @@ const SMOKE_SUITE: &str = "live_packaged_service_smoke";
 const STEAM_TOOL_CASE: &str = "steam_registered_dispatcher_runs_the_pinned_build";
 const STEAM_TOOL_RUNS: &str = "Steam's tool runs ";
 const MAX_SMOKE_RESULT_BYTES: u64 = 8 * 1024 * 1024;
+/// A smoke older than this at capture says too little about the host the receipt describes.
+const MAX_SMOKE_AGE_SECONDS: u64 = 7 * 24 * 60 * 60;
 
 /// What a smoke run's own result says, with the digest of the file it was read from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +31,12 @@ pub struct SmokeEvidence {
     /// passes on a host with none; a research deployment does not qualify on that.
     #[serde(default)]
     pub steam_tool_registered: bool,
+    /// The run named at least one case, each once, every one passed and nothing blocked it.
+    #[serde(default)]
+    pub cases_clean: bool,
+    /// The system closure that was running when the smoke ran.
+    #[serde(default)]
+    pub toplevel: Option<String>,
 }
 
 /// `deploy-review-<unix>.json`, written by the owner into the study directory after reading the activation preview and
@@ -42,6 +50,17 @@ pub struct DeployReview {
     pub nix_validation_exit_status: i32,
     /// The units activation changed, restarted or reloaded were read and accepted.
     pub activation_scope_accepted: bool,
+    /// The retained system closure the owner approves going back to.
+    #[serde(default)]
+    pub rollback_toplevel: String,
+}
+
+/// A SHA-256 in lower-case hex.
+fn is_digest(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 /// The deployment as G8 judges it: identity is its own fact, and qualification is what is still missing beyond it.
@@ -77,9 +96,16 @@ pub fn missing(
             if smoke.suite != SMOKE_SUITE
                 || smoke.evidence_kind != "controlled_real"
                 || smoke.status != "PASS"
+                || !smoke.cases_clean
                 || smoke.finished_unix > receipt.captured_unix =>
         {
             missing.push("ProductionSmokeNotPassed");
+        }
+        Some(smoke) if receipt.captured_unix - smoke.finished_unix > MAX_SMOKE_AGE_SECONDS => {
+            missing.push("ProductionSmokeStale");
+        }
+        Some(smoke) if smoke.toplevel.is_none() || smoke.toplevel != receipt.toplevel => {
+            missing.push("ProductionSmokeOfAnotherSystem");
         }
         Some(smoke) if !smoke.steam_tool_registered => missing.push("SteamToolNotRegistered"),
         Some(_) => {}
@@ -87,7 +113,20 @@ pub fn missing(
     if receipt.toplevel.is_none() {
         missing.push("SystemClosureNotBound");
     }
-    if receipt.rollback_toplevel.is_none() || receipt.rollback_toplevel == receipt.toplevel {
+    // The closure to go back to is the one the owner approved, not merely the generation before this one.
+    let approved = review.map(|review| review.rollback_toplevel.as_str());
+    let retained = |closure: &str| {
+        receipt.toplevel.as_deref() != Some(closure)
+            && receipt
+                .retained_toplevels
+                .iter()
+                .any(|held| held == closure)
+    };
+    let kept = match approved {
+        Some(closure) => retained(closure),
+        None => receipt.retained_toplevels.iter().any(|held| retained(held)),
+    };
+    if !kept {
         missing.push("RollbackGenerationNotRetained");
     }
     match review {
@@ -98,7 +137,7 @@ pub fn missing(
         Some(review)
             if review.nix_validation_exit_status != 0
                 || !review.activation_scope_accepted
-                || review.nix_validation_receipt_sha256.len() != 64 =>
+                || !is_digest(&review.nix_validation_receipt_sha256) =>
         {
             missing.push("DeploymentReviewRefused");
         }
@@ -120,6 +159,10 @@ pub fn read_smoke(dir: &Path) -> anyhow::Result<SmokeEvidence> {
         status: text(&result["status"]),
         binary_sha256: text(&result["provenance"]["build_under_test_sha256"]),
         finished_unix: result["finished_unix_ms"].as_u64().unwrap_or(u64::MAX) / 1000,
+        cases_clean: cases_clean(&result),
+        toplevel: result["provenance"]["system_toplevel"]
+            .as_str()
+            .map(str::to_owned),
         steam_tool_registered: result["cases"].as_array().is_some_and(|cases| {
             cases.iter().any(|case| {
                 case["name"] == STEAM_TOOL_CASE
@@ -128,6 +171,35 @@ pub fn read_smoke(dir: &Path) -> anyhow::Result<SmokeEvidence> {
             })
         }),
     })
+}
+
+fn cases_clean(result: &Value) -> bool {
+    let blocked = result["blocked_by"]
+        .as_array()
+        .is_some_and(|reasons| !reasons.is_empty());
+    let Some(cases) = result["cases"].as_array() else {
+        return false;
+    };
+    let mut names = std::collections::BTreeSet::new();
+    !blocked
+        && !cases.is_empty()
+        && cases.iter().all(|case| {
+            case["status"] == "PASS" && case["name"].as_str().is_some_and(|name| names.insert(name))
+        })
+}
+
+/// Whether the unit file starts exactly `executable`, not merely mentions it.
+fn starts(unit_file: &str, executable: &str) -> bool {
+    unit_file
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("ExecStart="))
+        .any(|command| {
+            command
+                .trim_start_matches(['-', '@', '+', '!', ':'])
+                .split_whitespace()
+                .next()
+                == Some(executable)
+        })
 }
 
 /// The running system closure, when every unit's executable is named by that closure's own unit file.
@@ -143,9 +215,31 @@ pub fn bound_toplevel(current_system: &Path, units: &[UnitReceipt]) -> Option<St
         let file = toplevel
             .join("etc/systemd/system")
             .join(format!("{name}@.{kind}"));
-        std::fs::read_to_string(file).is_ok_and(|text| text.contains(&unit.exec_path))
+        std::fs::read_to_string(file).is_ok_and(|text| starts(&text, &unit.exec_path))
     });
     (named && !units.is_empty()).then(|| toplevel.to_string_lossy().into_owned())
+}
+
+/// Every system closure a profile generation still holds.
+pub fn retained_generations(profiles: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(profiles) else {
+        return Vec::new();
+    };
+    let mut closures: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry.file_name().to_str().is_some_and(|name| {
+                name.strip_prefix("system-")
+                    .and_then(|rest| rest.strip_suffix("-link"))
+                    .is_some_and(|number| number.parse::<u64>().is_ok())
+            })
+        })
+        .filter_map(|entry| std::fs::canonicalize(entry.path()).ok())
+        .map(|closure| closure.to_string_lossy().into_owned())
+        .collect();
+    closures.sort();
+    closures.dedup();
+    closures
 }
 
 /// The closure of the generation before the current one, when its profile link still resolves.
@@ -171,6 +265,7 @@ pub fn gather(receipt: &mut DeployReceipt, smoke_dir: Option<&Path>) -> anyhow::
     receipt.smoke = smoke_dir.map(read_smoke).transpose()?;
     receipt.toplevel = bound_toplevel(Path::new("/run/current-system"), &receipt.units);
     receipt.rollback_toplevel = previous_generation(Path::new("/nix/var/nix/profiles"));
+    receipt.retained_toplevels = retained_generations(Path::new("/nix/var/nix/profiles"));
     Ok(())
 }
 

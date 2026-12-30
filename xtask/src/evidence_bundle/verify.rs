@@ -213,9 +213,16 @@ fn check_environment(environment: &Value) -> anyhow::Result<String> {
         "environment.binary_sha256"
     );
     let version = string_field(environment, "binary_version")?;
+    // The binary under test may be an earlier build than the harness: then it says which commit it is. Without that
+    // statement the two are one commit.
+    let built_from = match environment.get("binary_commit").and_then(Value::as_str) {
+        Some(commit) => commit,
+        None => string_field(environment, "commit")?,
+    };
+    ensure!(is_hex(built_from, 40), "environment.binary_commit");
     ensure!(
-        version.contains(&string_field(environment, "commit")?[..7]),
-        "binary_version {version:?} does not name the source commit"
+        version.contains(&built_from[..7]),
+        "binary_version {version:?} does not name the binary's commit"
     );
     Ok("required provenance present".to_owned())
 }

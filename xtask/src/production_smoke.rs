@@ -437,6 +437,8 @@ fn write_evidence(root: &Path, args: &SmokeArgs, checks: &[Check]) -> anyhow::Re
             "provenance": {
                 "harness_source": "the checkout this harness was built from (environment.json); not the build under test",
                 "build_under_test_sha256": args.binary_sha256,
+                // Qualification holds the smoke to the system it ran on.
+                "system_toplevel": std::fs::canonicalize("/run/current-system").ok(),
                 "build_under_test": "the executable each unit's main process runs, attested through /proc/<pid>/exe",
             },
             "scope": "Exact-build smoke of the installed production bounded service: the running controller and worker execute the pinned immutable binary as the intended accounts with the intended capabilities, a workload fixture is discovered and a prepared mutation is applied through the root worker and settled, and the units restart, stop and start cleanly with no token outstanding.",

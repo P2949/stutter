@@ -100,8 +100,9 @@ pub(crate) const KNOWN_SUITES: [&str; 16] = [
 
 /// Environment fields copied to the portable bundle. `proc_version` is excluded on
 /// purpose: it embeds the kernel builder's user and host.
-pub(crate) const ENVIRONMENT_FIELDS: [&str; 20] = [
+pub(crate) const ENVIRONMENT_FIELDS: [&str; 21] = [
     "schema_version",
+    "binary_commit",
     "suite",
     "evidence_kind",
     "capture_id",

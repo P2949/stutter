@@ -68,6 +68,9 @@ pub struct DeployReceipt {
     /// The closure of the generation before it, retained to go back to.
     #[serde(default)]
     pub rollback_toplevel: Option<String>,
+    /// Every closure a system generation held at capture: the owner's approved rollback must be one.
+    #[serde(default)]
+    pub retained_toplevels: Vec<String>,
 }
 
 /// The value of one `Key=value` line of `systemctl show`.
@@ -215,6 +218,7 @@ pub fn receipt(
         smoke: None,
         toplevel: None,
         rollback_toplevel: None,
+        retained_toplevels: Vec::new(),
     }
 }
 
@@ -360,6 +364,7 @@ pub fn attested(
 
 /// G8's evidence: the newest receipt attests the deployment of the very binary doing this
 /// verification (see `attested`).
+#[cfg(test)]
 pub fn deployment_attested(
     study: &Path,
     own_binary_sha256: &str,
@@ -387,9 +392,13 @@ pub fn deployment(
             super::newest_record::Newest::Found(review) => Some(review),
             _ => None,
         };
+    // One receipt, read once: identity and qualification are about the same capture.
+    let receipt = read_latest(study);
     Deployment {
-        identity: deployment_attested(study, own_binary_sha256, current_boot, now, campaign),
-        missing: read_latest(study)
+        identity: receipt.as_ref().is_some_and(|receipt| {
+            attested(receipt, own_binary_sha256, current_boot, now, campaign).is_ok()
+        }),
+        missing: receipt
             .map(|receipt| qualification::missing(&receipt, review.as_ref(), own_binary_sha256)),
     }
 }

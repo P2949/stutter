@@ -174,7 +174,7 @@ pub(crate) fn capture(
             })
         });
     Ok(
-        json!({"schema_version":1,"commit":commit,"binary_version":version,"source_matches_binary":source_matches_binary,
+        json!({"schema_version":1,"commit":commit,"binary_version":version,"binary_commit":commit_named_by(&version),"source_matches_binary":source_matches_binary,
         "source_dirty":dirty,"binary_sha256":digest,"kernel_release":fs::read_to_string("/proc/sys/kernel/osrelease")?.trim(),
         "proc_version":fs::read_to_string("/proc/version")?.trim(),"distribution":os,"cpu_model":cpu_model,
         "cpu_online":fs::read_to_string("/sys/devices/system/cpu/online")?.trim(),
@@ -188,6 +188,13 @@ pub(crate) fn capture(
 }
 
 /// Refuses a capture that could not become publishable evidence.
+/// The whole commit a version line such as `stutter 0.2.0 (git <40 hex>)` names, if it names one.
+fn commit_named_by(version: &str) -> Option<&str> {
+    let after = version.split_once("(git ")?.1;
+    let commit = after.split([')', ' ', '-']).next()?;
+    (commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(commit)
+}
+
 pub(crate) fn require_clean(environment: &Value) -> anyhow::Result<()> {
     ensure!(
         environment["source_dirty"] == false,

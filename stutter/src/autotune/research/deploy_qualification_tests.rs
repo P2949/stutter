@@ -26,17 +26,79 @@ fn complete() -> (DeployReceipt, DeployReview) {
         binary_sha256: own,
         finished_unix: 900,
         steam_tool_registered: true,
+        cases_clean: true,
+        toplevel: Some("/nix/store/new".to_owned()),
     });
     receipt.toplevel = Some("/nix/store/new".to_owned());
-    receipt.rollback_toplevel = Some("/nix/store/old".to_owned());
+    receipt.retained_toplevels = vec!["/nix/store/new".to_owned(), "/nix/store/old".to_owned()];
     let review = DeployReview {
         reviewed_unix: 950,
         toplevel: "/nix/store/new".to_owned(),
         nix_validation_receipt_sha256: "2".repeat(64),
         nix_validation_exit_status: 0,
         activation_scope_accepted: true,
+        rollback_toplevel: "/nix/store/old".to_owned(),
     };
     (receipt, review)
+}
+
+/// A52-04: what the earlier judgement let through.
+#[test]
+fn a_partial_stale_or_foreign_smoke_and_an_unapproved_rollback_do_not_qualify() {
+    let own = "b".repeat(64);
+    let (receipt, review) = complete();
+    let judged = |change: &dyn Fn(&mut DeployReceipt, &mut DeployReview)| {
+        let (mut receipt, mut review) = (receipt.clone(), review.clone());
+        change(&mut receipt, &mut review);
+        missing(&receipt, Some(&review), &own)
+    };
+    assert_eq!(
+        judged(&|r, _| r.smoke.as_mut().unwrap().cases_clean = false),
+        ["ProductionSmokeNotPassed"]
+    );
+    assert_eq!(
+        judged(&|r, _| r.captured_unix = 900 + MAX_SMOKE_AGE_SECONDS + 1),
+        ["ProductionSmokeStale"]
+    );
+    for other in [None, Some("/nix/store/older".to_owned())] {
+        assert_eq!(
+            judged(&|r, _| r.smoke.as_mut().unwrap().toplevel = other.clone()),
+            ["ProductionSmokeOfAnotherSystem"]
+        );
+    }
+    // Not retained, the running system itself, and nothing named.
+    for closure in ["/nix/store/gone", "/nix/store/new", ""] {
+        assert_eq!(
+            judged(&|_, review| review.rollback_toplevel = closure.to_owned()),
+            ["RollbackGenerationNotRetained"],
+            "{closure}"
+        );
+    }
+    assert_eq!(
+        judged(&|_, review| review.nix_validation_receipt_sha256 = "Z".repeat(64)),
+        ["DeploymentReviewRefused"]
+    );
+}
+
+#[test]
+fn only_a_whole_passing_run_with_unique_cases_is_clean() {
+    let case = |name: &str, status: &str| serde_json::json!({ "name": name, "status": status });
+    let run = |cases: Vec<Value>, blocked: Vec<&str>| {
+        cases_clean(&serde_json::json!({ "cases": cases, "blocked_by": blocked }))
+    };
+    assert!(run(vec![case("a", "PASS"), case("b", "PASS")], vec![]));
+    assert!(!run(vec![], vec![]));
+    assert!(!run(vec![case("a", "PASS"), case("b", "FAIL")], vec![]));
+    assert!(!run(vec![case("a", "PASS"), case("a", "PASS")], vec![]));
+    assert!(!run(vec![case("a", "PASS")], vec!["busy host"]));
+    assert!(starts(
+        "[Service]\nExecStart=-/nix/store/x/bin/stutter daemon\n",
+        "/nix/store/x/bin/stutter"
+    ));
+    assert!(!starts(
+        "Environment=OLD=/nix/store/x/bin/stutter\nExecStart=/bin/true\n",
+        "/nix/store/x/bin/stutter"
+    ));
 }
 
 #[test]
@@ -47,6 +109,7 @@ fn identity_alone_qualifies_nothing_and_each_missing_part_is_named() {
 
     let mut bare = receipt.clone();
     (bare.smoke, bare.toplevel, bare.rollback_toplevel) = (None, None, None);
+    bare.retained_toplevels.clear();
     assert_eq!(
         missing(&bare, None, &own),
         [

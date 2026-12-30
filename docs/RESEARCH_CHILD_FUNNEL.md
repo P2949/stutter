@@ -117,13 +117,13 @@ handed to the study's owner.
 
 | Blocker | What supplies it |
 |---|---|
-| `ProductionSmokeMissing`, `...OfAnotherBuild`, `...NotPassed` | `--smoke-dir <evidence>` of a `production-smoke` run of this binary with status PASS |
+| `ProductionSmokeMissing`, `...OfAnotherBuild`, `...NotPassed`, `...Stale`, `...OfAnotherSystem` | `--smoke-dir <evidence>` of a `production-smoke` run of this binary, on the running system closure, at most seven days before the capture, every case PASS and named once, nothing blocked |
 | `SystemClosureNotBound` | the running system's own unit files name each unit's executable |
-| `RollbackGenerationNotRetained` | the previous system generation still resolves |
+| `RollbackGenerationNotRetained` | the closure the review names as `rollback_toplevel` is not the running one and a system generation still holds it |
 | `NixValidationAndActivationNotReviewed`, `DeploymentReviewOfAnotherSystem`, `DeploymentReviewRefused` | `deploy-review-<unix>.json`, written by the owner |
 
 The review record is `{"reviewed_unix", "toplevel", "nix_validation_receipt_sha256", "nix_validation_exit_status",
-"activation_scope_accepted"}`. It states that the owner read the activation preview (every unit changed, restarted or
+"activation_scope_accepted", "rollback_toplevel"}`. It states that the owner read the activation preview (every unit changed, restarted or
 reloaded, not only Stutter's) and the NixOS validation receipt. Stutter never writes it. A flake pin or a built store
 object is not a running service.
 
