@@ -49,6 +49,9 @@ pub struct AppliedAffinity {
     pub process_pid: Option<stutter_core::ids::Pid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process_starttime_ticks: Option<u64>,
+    /// When the thread itself started: its id can be given to another thread of the same process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_starttime_ticks: Option<u64>,
 }
 
 impl AppliedAffinity {
@@ -64,6 +67,7 @@ impl AppliedAffinity {
                         mask: record.applied_mask.to_range_string(),
                         process_pid: record.process_pid,
                         process_starttime_ticks: record.process_starttime_ticks,
+                        task_starttime_ticks: record.task_starttime_ticks,
                     })
                     .collect()
             })

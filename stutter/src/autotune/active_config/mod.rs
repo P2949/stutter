@@ -3,6 +3,7 @@ mod collector;
 mod helpers;
 mod matching;
 mod rollback;
+mod task_identity;
 
 #[cfg(test)]
 mod tests;

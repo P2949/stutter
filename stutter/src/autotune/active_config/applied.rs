@@ -1,8 +1,9 @@
 //! Drift checks for an applied action, limited to what its rollback token recorded.
 
 use super::{
-    ActiveConfigMatch, ActiveConfigMatchInput, helpers::cpu_mask_strings_match,
-    matching::recorded_task_is_gone,
+    ActiveConfigMatch, ActiveConfigMatchInput,
+    helpers::cpu_mask_strings_match,
+    task_identity::{RecordedTask, recorded_task},
 };
 use crate::{
     actions::{AppliedAffinity, RollbackToken},
@@ -42,13 +43,22 @@ impl CandidateAction {
             let tid = record.tid.as_u32();
             let current = input.snapshot.affinity.per_tid.get(&tid);
             let applied = record.mask.clone();
-            if current.is_some_and(|current| cpu_mask_strings_match(current, &applied))
-                || recorded_task_is_gone(
-                    tid,
-                    record.process_pid.map(|pid| pid.as_u32()),
-                    record.process_starttime_ticks,
-                )
-            {
+            // Who holds the id is settled before its mask is read: another thread's mask says nothing either way.
+            match recorded_task(
+                tid,
+                record.process_pid.map(|pid| pid.as_u32()),
+                record.process_starttime_ticks,
+                record.task_starttime_ticks,
+            ) {
+                RecordedTask::Gone => continue,
+                RecordedTask::Unknown => {
+                    return ActiveConfigMatch::Unknown {
+                        summary: format!("tid={tid} recorded thread cannot be identified"),
+                    };
+                }
+                RecordedTask::Present => {}
+            }
+            if current.is_some_and(|current| cpu_mask_strings_match(current, &applied)) {
                 continue;
             }
             return match current {

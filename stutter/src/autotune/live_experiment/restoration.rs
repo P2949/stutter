@@ -65,8 +65,15 @@ pub(crate) fn token_exits(proc_root: &Path, token: &RollbackToken) -> Exits {
         RollbackToken::CpuAffinityRestoreFile { applied, .. } => {
             for task in applied {
                 let tid = task.tid.as_u32();
-                // The thread is gone when its id is; its process when that id names another start or none.
-                let thread = matches!(start_ticks(proc_root, tid), Err(error) if gone(&error));
+                // The thread is gone when its id is, or names a thread that started at another time; its process when
+                // that id names another start or none.
+                let thread = match start_ticks(proc_root, tid) {
+                    Ok(now) => task
+                        .task_starttime_ticks
+                        .zip(now)
+                        .is_some_and(|(then, now)| now != then),
+                    Err(error) => gone(&error),
+                };
                 let process = task
                     .process_pid
                     .zip(task.process_starttime_ticks)

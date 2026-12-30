@@ -1,4 +1,4 @@
-use super::helpers::*;
+use super::{helpers::*, task_identity::recorded_thread_is_gone};
 use crate::{
     actions::irq_affinity::normalize_affinity,
     autotune::{
@@ -636,47 +636,4 @@ fn process_recorded_tree_relation(mut pid: u32, root_pid: u32) -> Option<bool> {
         pid = info.ppid;
     }
     None
-}
-
-/// Whether a planned target thread has exited: its process is gone, or the thread is, or its id now names a thread
-/// that started at another time. `expected_thread_start` is the thread's own start time, not its process's.
-fn recorded_thread_is_gone(
-    tid: u32,
-    process_pid: Option<u32>,
-    expected_thread_start: Option<u64>,
-) -> bool {
-    let (Some(process_pid), Some(expected_thread_start)) = (process_pid, expected_thread_start)
-    else {
-        return false;
-    };
-    let tasks = std::path::Path::new("/proc")
-        .join(process_pid.to_string())
-        .join("task");
-    if !tasks.join(tid.to_string()).exists() {
-        return true;
-    }
-    crate::process_tree::process_starttime_at(&tasks, tid)
-        .is_some_and(|actual| actual != expected_thread_start)
-}
-
-pub(super) fn recorded_task_is_gone(
-    tid: u32,
-    process_pid: Option<u32>,
-    expected_process_start: Option<u64>,
-) -> bool {
-    let (Some(process_pid), Some(expected_process_start)) = (process_pid, expected_process_start)
-    else {
-        return false;
-    };
-    let process_path = std::path::Path::new("/proc").join(process_pid.to_string());
-    if !process_path.exists() {
-        return true;
-    }
-    let Some(actual_start) =
-        crate::process_tree::process_starttime_at(std::path::Path::new("/proc"), process_pid)
-    else {
-        return false;
-    };
-    actual_start != expected_process_start
-        || !process_path.join("task").join(tid.to_string()).exists()
 }

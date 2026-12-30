@@ -44,6 +44,31 @@ fn only_an_absent_or_replaced_task_has_exited() {
     assert!(token_exits(root.path(), &token(&[(11, 100), (12, 100)])).all);
 }
 
+/// A52-09: the process lives on and the thread id is another thread's now.
+#[test]
+fn a_reused_thread_id_of_a_live_process_has_exited() {
+    let root = tempfile::tempdir().unwrap();
+    process(root.path(), 10, 100);
+    process(root.path(), 11, 999);
+    let applied = |task_start| RollbackToken::CpuAffinityRestoreFile {
+        path: "/nonexistent".into(),
+        affected_tasks: 1,
+        applied: vec![crate::actions::AppliedAffinity {
+            tid: stutter_core::ids::Tid::new(11),
+            mask: "0".to_owned(),
+            process_pid: Some(stutter_core::ids::Pid::new(10)),
+            process_starttime_ticks: Some(100),
+            task_starttime_ticks: task_start,
+        }],
+    };
+    assert!(token_exits(root.path(), &applied(Some(500))).all);
+    assert!(!token_exits(root.path(), &applied(Some(999))).all);
+    assert!(
+        !token_exits(root.path(), &applied(None)).all,
+        "an older token cannot say"
+    );
+}
+
 #[test]
 fn an_unreadable_task_or_a_host_wide_token_never_counts_as_gone() {
     let root = tempfile::tempdir().unwrap();

@@ -95,6 +95,7 @@ fn a_token_that_carries_what_was_applied_needs_no_restore_file() {
             mask: "0-1".to_owned(),
             process_pid: None,
             process_starttime_ticks: None,
+            task_starttime_ticks: None,
         }],
     };
     let kept = applied_match(&rollback, &affinity_snapshot([(11, "0-1"), (22, "0-7")]));
@@ -109,6 +110,35 @@ fn a_token_without_applied_masks_serializes_as_it_did() {
     let old = r#"{"kind":"cpu-affinity-restore-file","restore_path":"/r.json","affected_tasks":2}"#;
     let token: RollbackToken = serde_json::from_str(old).unwrap();
     assert_eq!(serde_json::to_string(&token).unwrap(), old);
+}
+
+/// A52-09: the recorded thread's id belongs to a later thread of the same live process. Whatever its mask, it is not
+/// the thread that was changed, and it is neither drift nor proof that the action holds.
+#[test]
+fn a_reused_thread_id_is_not_the_recorded_thread_whatever_its_mask() {
+    let process = std::process::id();
+    let tasks = std::path::Path::new("/proc")
+        .join(process.to_string())
+        .join("task");
+    let process_start =
+        crate::process_tree::process_starttime_at(std::path::Path::new("/proc"), process).unwrap();
+    let thread_start = crate::process_tree::process_starttime_at(&tasks, process).unwrap();
+    let token = |task_start| RollbackToken::CpuAffinityRestoreFile {
+        path: PathBuf::from("/nonexistent/restore.json"),
+        affected_tasks: 1,
+        applied: vec![AppliedAffinity {
+            tid: process.into(),
+            mask: "0-1".to_owned(),
+            process_pid: Some(process.into()),
+            process_starttime_ticks: Some(process_start),
+            task_starttime_ticks: Some(task_start),
+        }],
+    };
+    let changed = affinity_snapshot([(process, "0-7"), (22, "0-7")]);
+    let same = applied_match(&token(thread_start), &changed);
+    assert!(same.is_differs(), "{same:?}");
+    let reused = applied_match(&token(thread_start + 1), &changed);
+    assert!(!reused.is_differs(), "{reused:?}");
 }
 
 /// A planned target records its thread's start time, which is not its process's: a live worker thread with no value
