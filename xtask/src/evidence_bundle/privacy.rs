@@ -11,8 +11,12 @@ use super::sha256::sha256_hex;
 use crate::sanitize_run::redact_identifiers;
 
 /// Placeholders and what they replace; recorded in every receipt.
-pub(crate) const PLACEHOLDERS: [(&str, &str); 9] = [
-    ("<MOUNT>", "path under /mnt, /media or /run/media"),
+pub(crate) const PLACEHOLDERS: [(&str, &str); 10] = [
+    (
+        "<MOUNT>",
+        "path under /mnt, /media, /run/media, /srv or /data",
+    ),
+    ("<WINDOWS_PATH>", "path with a drive letter"),
     ("<RUNTIME>", "per-user runtime directory under /run/user"),
     ("sanitized-secret", "token, ticket or client secret"),
     ("<EVIDENCE_DIR>", "absolute directory of the raw evidence"),
@@ -24,25 +28,75 @@ pub(crate) const PLACEHOLDERS: [(&str, &str); 9] = [
 ];
 const EMAIL_PLACEHOLDER: &str = "<EMAIL>";
 
+/// A directory name may hold spaces, so a path runs to a quote, an escaped end of string or line, the next option,
+/// assignment or path, or the end of the line. What follows it on the line may be lost, never published.
 static MOUNT_PATH: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?<![A-Za-z0-9._>-])/(?:run/media|mnt|media)/[^\s"']+"#)
+    Regex::new(concat!(
+        r"(?<![A-Za-z0-9._>-])/(?:run/media|mnt|media|srv|data)/",
+        r#"(?:(?!\\["nrt]| --| /| [A-Za-z_]+=|, |: )[^"'\n])+"#,
+    ))
+    .expect("a fixed pattern compiles")
+});
+
+/// A drive letter and what follows it, such as a Wine path to the host's files.
+static WINDOWS_PATH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?<![A-Za-z0-9])[A-Za-z]:(?:\\{1,4}(?![nrt](?![A-Za-z]))|/(?!/))[^"'\n]+"#)
         .expect("a fixed pattern compiles")
 });
 
 static RUNTIME_DIR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"/run/user/[0-9]+").expect("a fixed pattern compiles"));
 
-/// A secret given to a named option or key, in one word or in the next: `--auth-token X`,
-/// `["--auth-token","X"]`, `"api_key": "X"`, escaped or not. Group 1 is what stays.
-static SECRET_VALUE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-        r"(?i)((?:--(?:token|secret|password|passwd|cookie|key)",
-        r"|(?:auth|access|refresh|client|api|session|bearer)[-_]?(?:token|secret|key|ticket|cookie))",
-        r#"(?![-_a-z0-9])[\\"' \t=:,]+)"#,
-        r#"(?!sanitized-secret|null\b|true\b|false\b|[-{\[<])([^\s\\"',\]}]{4,})"#,
+/// What names a secret: an option, a compound key, an environment variable or a quoted key.
+const SECRET_NAME: &str = concat!(
+    r"(?:--(?:[a-z0-9]+-)*(?:token|secret|password|passwd|cookie)|--(?:api-)?key",
+    r"|(?:auth|access|refresh|client|api|session|bearer)[-_]?(?:token|secret|key|ticket|cookie)",
+    r"|(?-i:[A-Z][A-Z0-9]*_(?:TOKEN|SECRET|PASSWORD|PASSWD|KEY|COOKIE))",
+    r#"|(?<=["\\])(?:token|secret|password|passwd)(?=\\*["']))"#,
+    r"(?![-_a-z0-9])",
+);
+
+/// A quoted secret, which may hold spaces. Group 1 is what stays.
+static SECRET_QUOTED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r#"(?i)({SECRET_NAME}(?:\\*["'])?[ \t]*[=:, ][ \t]*\\*["'])(?!sanitized-secret|--|[{{\[<])([^"'\\\n]{{4,}})(?=\\*["'])"#
     ))
     .expect("a fixed pattern compiles")
 });
+
+/// A secret given to a named option or key, in one word or in the next: `--auth-token X`,
+/// `["--auth-token","X"]`, `"api_key": "X"`, escaped or not. Group 1 is what stays.
+static SECRET_VALUE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r#"(?i)({SECRET_NAME}[\\"' \t=:,]+)(?!sanitized-secret|null\b|true\b|false\b|--|[{{\[<])([^\s\\"',\]}}]{{4,}})"#
+    ))
+    .expect("a fixed pattern compiles")
+});
+
+/// What follows an authorization scheme.
+static AUTHORIZATION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r#"(?i)(authorization\\*["']?[ \t]*[:=][ \t]*\\*["']?(?:basic|bearer|token)[ \t]+)"#,
+        r#"(?!sanitized-secret)([^\s\\"',]{4,})"#,
+    ))
+    .expect("a fixed pattern compiles")
+});
+
+/// The user and password of a URL.
+static URL_CREDENTIALS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"([A-Za-z][A-Za-z0-9+.-]*://)(?!sanitized-secret@)[^/\s:@"']*:[^/\s@"']+@"#)
+        .expect("a fixed pattern compiles")
+});
+
+/// Whether the text before `start` ends in an escape, whose last letter or digit is not part of a word.
+fn after_escape(bytes: &[u8], start: usize) -> bool {
+    let before = &bytes[..start];
+    matches!(before, [.., b'\\', b'n' | b't' | b'r'])
+        || matches!(before, [.., b'%', a, b] if a.is_ascii_hexdigit() && b.is_ascii_hexdigit())
+        || (before.len() >= 6
+            && before[before.len() - 6..].starts_with(b"\\u")
+            && before[before.len() - 4..].iter().all(u8::is_ascii_hexdigit))
+}
 
 /// The text as a reader would decode it, so that an escaped separator or letter cannot hide a marker.
 fn decoded(line: &str) -> Cow<'_, str> {
@@ -82,7 +136,8 @@ fn replace_name(text: &str, needle: &str, replacement: &str) -> String {
     let mut copied = 0;
     for (start, found) in lower.match_indices(&needle) {
         let end = start + found.len();
-        let joined_before = start > 0 && bytes[start - 1].is_ascii_alphanumeric();
+        let joined_before =
+            start > 0 && bytes[start - 1].is_ascii_alphanumeric() && !after_escape(bytes, start);
         let joined_after = end < bytes.len() && bytes[end].is_ascii_alphanumeric();
         if !joined_before && !joined_after {
             out.push_str(&text[copied..start]);
@@ -154,12 +209,23 @@ impl Redactor {
             text = text.replace(path.trim_end_matches('/'), placeholder);
         }
         text = text.replace("/tmp/", "<TMP>/");
-        text = redact_identifiers(&text);
-        text = SECRET_VALUE
+        text = URL_CREDENTIALS
+            .replace_all(&text, "${1}sanitized-secret@")
+            .into_owned();
+        text = AUTHORIZATION
             .replace_all(&text, "${1}sanitized-secret")
             .into_owned();
+        text = redact_identifiers(&text);
+        for secret in [&SECRET_QUOTED, &SECRET_VALUE] {
+            text = secret
+                .replace_all(&text, "${1}sanitized-secret")
+                .into_owned();
+        }
         text = RUNTIME_DIR.replace_all(&text, "<RUNTIME>").into_owned();
         text = MOUNT_PATH.replace_all(&text, "<MOUNT>").into_owned();
+        text = WINDOWS_PATH
+            .replace_all(&text, "<WINDOWS_PATH>")
+            .into_owned();
         for user in &self.users {
             text = replace_name(&text, user, "<USER>");
         }
@@ -271,8 +337,20 @@ pub(crate) fn scan(text: &str, literal_hashes: &BTreeSet<String>) -> Vec<Finding
         if redact_identifiers(line) != line {
             push("account-identifier-or-secret");
         }
-        if SECRET_VALUE.is_match(line).unwrap_or(true) {
+        let secrets = [
+            &SECRET_QUOTED,
+            &SECRET_VALUE,
+            &AUTHORIZATION,
+            &URL_CREDENTIALS,
+        ];
+        if secrets
+            .iter()
+            .any(|secret| secret.is_match(line).unwrap_or(true))
+        {
             push("credential");
+        }
+        if WINDOWS_PATH.is_match(line).unwrap_or(true) {
+            push("windows-path");
         }
         if RUNTIME_DIR.is_match(line).unwrap_or(true) {
             push("runtime-path");
@@ -378,6 +456,54 @@ mod tests {
         ] {
             assert!(scan(text, &BTreeSet::new()).is_empty(), "{text}");
         }
+    }
+
+    /// A52-06 review: the forms that came through unchanged.
+    #[test]
+    fn paths_with_spaces_escaped_names_and_other_secret_forms_do_not_survive() {
+        for (text, leaked) in [
+            (
+                "exe=/mnt/Games SSD/Steam Library/Cyberpunk 2077/x.exe",
+                "Library",
+            ),
+            (r#""cwd":"/srv/private share/holiday""#, "holiday"),
+            ("/data/My Saves/slot", "Saves"),
+            (r#"cmd Z:\\home\\someone\\My Games\\x.exe"#, "Games"),
+            (r"first line\nalice wrote", "alice"),
+            ("url=file%3A%20alice%20x", "alice"),
+            (r"\u0022alice\u0022", "alice"),
+            ("GITHUB_TOKEN=DUMMYVALUE123", "DUMMYVALUE"),
+            ("DISCORD_TOKEN: DUMMYVALUE123", "DUMMYVALUE"),
+            ("gh --github-token DUMMYVALUE123", "DUMMYVALUE"),
+            (r#"{"token":"DUMMYVALUE123"}"#, "DUMMYVALUE"),
+            (r#"{"body":"{\"secret\":\"DUMMYVALUE123\"}"}"#, "DUMMYVALUE"),
+            ("Authorization: Basic DUMMYVALUE123=", "DUMMYVALUE"),
+            ("https://bob:DUMMYVALUE123@example.org/x", "DUMMYVALUE"),
+            (r#"SESSION_TOKEN="correct horse battery""#, "horse"),
+            ("--client-secret -DUMMYVALUE123", "DUMMYVALUE"),
+        ] {
+            // A name is known only here; every other form is also refused unsanitized.
+            if leaked != "alice" {
+                assert!(!scan(text, &BTreeSet::new()).is_empty(), "{text}");
+            }
+            let clean = redactor().sanitize(text);
+            assert!(!clean.contains(leaked), "{text} -> {clean}");
+            assert!(scan(&clean, &BTreeSet::new()).is_empty(), "{clean}");
+            assert_eq!(redactor().sanitize(&clean), clean);
+        }
+        // What is not a path or a secret stays.
+        for text in [
+            "warning: a token expired",
+            "see https://example.org:443/a@b",
+            "kernel/sched/core.c:12 ratio 3:1",
+            r#"{"note":"error:\n next"}"#,
+        ] {
+            assert_eq!(redactor().sanitize(text), text);
+        }
+        assert_eq!(
+            redactor().sanitize("/mnt/games/x --fast a=/media/y z=1"),
+            "<MOUNT> --fast a=<MOUNT> z=1"
+        );
     }
 
     #[test]

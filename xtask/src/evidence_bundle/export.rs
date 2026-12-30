@@ -62,12 +62,15 @@ fn is_log(relative: &str) -> bool {
 /// Fields that describe the platform rather than this machine's owner, kept as they are when they read as one.
 const PROVENANCE_FIELDS: [&str; 4] = ["distribution", "kernel_release", "cpu_model", "rust"];
 
+/// The compiler and distribution fields are several lines, with the URLs `/etc/os-release` carries.
 fn reads_as_provenance(text: &str) -> bool {
-    text.len() <= 200
-        && !text.contains("/home")
+    text.len() <= 2_000
+        && ["/home", "/root", "/mnt/", "/media/", "/run/", "/tmp/"]
+            .iter()
+            .all(|private| !text.contains(private))
         && text
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || " _-.()@+=#:~\"".contains(c))
+            .all(|c| c.is_ascii_alphanumeric() || " _-.()@+=#:~\"'/,;?&%\n".contains(c))
 }
 
 fn local_redactor(root: &Path, raw: &Path) -> anyhow::Result<Redactor> {
@@ -311,4 +314,24 @@ pub(crate) fn publish_no_replace(from: &Path, to: &Path) -> std::io::Result<()> 
     };
     let (from, to) = (cstr(from)?, cstr(to)?);
     crate::ffi::rename_with(&from, &to, libc::RENAME_NOREPLACE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A52-06 review: the multi-line provenance fields were rewritten whenever they held the account's name.
+    #[test]
+    fn multi_line_provenance_keeps_a_word_that_is_also_a_local_name() {
+        let redactor = Redactor::for_machine("/r", "/c", &[], &["nixos".to_owned()], Some("nixos"));
+        let distribution = "NAME=NixOS\nID=nixos\nHOME_URL=\"https://nixos.org/\"\n";
+        let environment = json!({"distribution": distribution, "suite": "nixos"});
+
+        let portable: Value =
+            serde_json::from_str(&portable_environment(&environment, &redactor).unwrap()).unwrap();
+
+        assert_eq!(portable["distribution"], distribution);
+        assert_eq!(portable["suite"], "<USER>");
+        assert!(!reads_as_provenance("NAME=x\nDIR=/home/x"));
+    }
 }
