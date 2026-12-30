@@ -1046,10 +1046,16 @@ only rules the product already holds (`diagnosis_condition`):
 
 A population that is too small or lossy leaves the case unscorable. D2 is planned again; where the game leaves no
 separate physical core it is `BlockedNoSeparateCores` and left out of the oracle on both sides. An intent with
-`d2_confine_game` (absent by default) instead confines the game, for that case's treated attempts only, to at least half
-of its physical cores and runs the competitors on the rest; the masks are recorded before the first thread moves and
-given back when the attempt ends, or by the next driver if this one was killed. The case record then keeps the CPUs the
-game had as `confined_from`. The campaign's oracle
+`d2_confine_game` (absent by default) instead confines the game, in both attempts of that case, to at least half of its
+physical cores, and the treated attempt's competitors run on the rest. No thread is written: the user manager is asked to
+set `AllowedCPUs` on the game's own `app-steam-app<id>-*.scope`, bound to its invocation, and the kernel gives every
+thread its own mask back when the property is cleared. This needs the cpuset controller delegated to the user manager
+(`Delegate=` on `user@.service`), which NixOS does not do by default; without it, or for a game outside such a scope or
+a scope already restricted, nothing is asked and D2 stays `BlockedNoSeparateCores`. A record is durable before the
+request and is removed only when the restriction is proved off or the unit has ended; a restriction changed by someone
+else, an unreadable manager or a damaged record is kept and stops further confinement. A case whose control did not run
+confined is `DiagnosisD2ArmsUnmatched`. The case record keeps the CPUs the game had as `confined_from`. This path has
+been tested against a scripted manager only, not on a host. The campaign's oracle
 is rebuilt from the planned case studies against the one truth commitment; the capture file is no longer read.
 
 Action studies run one unpinned compile of the campaign's own in every attempt when the intent names a compiler, and

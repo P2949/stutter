@@ -173,7 +173,7 @@ fn text_path(path: &Path) -> anyhow::Result<&str> {
 
 // D-Bus array lengths exclude the padding before the first element. Struct elements are
 // eight-byte aligned, including empty arrays (see the existing bounded wire reader).
-fn array(writer: &mut Writer, alignment: usize, append: impl FnOnce(&mut Writer)) {
+pub(super) fn array(writer: &mut Writer, alignment: usize, append: impl FnOnce(&mut Writer)) {
     writer.align(4);
     let length_at = writer.buf.len();
     writer.u32(0);
@@ -184,7 +184,12 @@ fn array(writer: &mut Writer, alignment: usize, append: impl FnOnce(&mut Writer)
     writer.buf[length_at..length_at + 4].copy_from_slice(&length.to_le_bytes());
 }
 
-fn property(writer: &mut Writer, name: &str, signature: &str, append: impl FnOnce(&mut Writer)) {
+pub(super) fn property(
+    writer: &mut Writer,
+    name: &str,
+    signature: &str,
+    append: impl FnOnce(&mut Writer),
+) {
     writer.align(8);
     writer.string(name);
     writer.signature(signature);

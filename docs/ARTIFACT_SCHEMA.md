@@ -1142,8 +1142,9 @@ Beside the studies of a campaign, private to its owner; none is part of the reda
   `worker-export-end.json` bound the copied part of the worker's export.
 - `outside-work.json`: the fixed-work compile measured beside an action study.
 - `diagnosis-case.json`, `oracle-truth-campaign.json`, `oracle-capture-campaign.json`: diagnosis cases.
-- `diagnosis-confinement.json`: the thread CPU masks the game had while case D2 holds it confined; removed once they are
-  given back, so it remains only where a driver was killed or a restore was refused.
+- `diagnosis-confinement.json`: written before case D2 restricts the game: the boot, the attempt, the game scope and its
+  invocation, the CPUs asked for and the masks its threads had; removed once the restriction is proved off, or its unit
+  ended, so it remains only where a driver was killed or the settlement was uncertain.
 - `fault-probe-*.json`, `fault-obligation-outcomes.json`, `fault-matrix-indexed.json`, `deploy-receipt-indexed.json` and
   `evidence-index.json`: the fault matrix and the campaign's own copy of the receipts its verdict was judged from.
 

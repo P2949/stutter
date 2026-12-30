@@ -99,7 +99,7 @@ impl DriverStudyAttempts {
     /// End any running session: its load is killed and reaped by the drop, and it leaves no schedule.
     pub(super) fn stop_pressure(&mut self) {
         self.pressure.session = None;
-        self.pressure.diagnosis = Default::default();
+        self.pressure.diagnosis.reset();
         // An interrupted attempt's outside work is stopped and not kept.
         self.pressure.outside.abandon();
         self.pressure.bystander = None;

@@ -34,6 +34,7 @@ struct Seen {
     health_blocked: bool,
     withheld: bool,
     index: Option<u32>,
+    game: Option<ChildTarget>,
 }
 
 struct Host(Arc<Mutex<Seen>>);
@@ -61,7 +62,7 @@ impl AttemptHost for Host {
         self.0.lock().unwrap().treatment
     }
     fn game_process(&mut self) -> Option<ChildTarget> {
-        Some(target())
+        Some(self.0.lock().unwrap().game.unwrap_or_else(target))
     }
     fn health_blocked(&mut self) -> bool {
         self.0.lock().unwrap().health_blocked

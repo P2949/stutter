@@ -137,72 +137,64 @@ fn interrupted_outside_work_does_not_start_again_for_the_same_try() {
     assert!(work.exists(), "another attempt is its own");
 }
 
-/// A real child stands for the game: D2 confines it only when the campaign asks, and a driver that was killed while it
-/// was confined leaves a record the next one gives back.
+/// D2 confines the game's scope only when the campaign asks, in the control attempt as in the treated one, and a driver
+/// that was killed while it was confined leaves a record the next one settles.
 #[test]
-fn d2_confines_the_game_only_when_asked_and_a_killed_drivers_confinement_is_given_back() {
+fn d2_confines_both_arms_only_when_asked_and_a_killed_drivers_confinement_is_settled() {
     use crate::autotune::research::{
-        diagnosis_affinity::threads_of, diagnosis_confine::split,
-        driver_attempts::pressure::smt_siblings, oracle_cases::diagnosis_case::DiagnosisCase,
+        diagnosis_confine::{fake::Rig as Unit, split},
+        driver_attempts::pressure::smt_siblings,
+        oracle_cases::diagnosis_case::DiagnosisCase,
     };
-    struct Game(std::process::Child);
-    impl Drop for Game {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-    let game = Game(
-        std::process::Command::new("sleep")
-            .arg("30")
-            .spawn()
-            .unwrap(),
-    );
-    let proc_root = std::path::Path::new("/proc");
-    let pid = game.0.id();
-    let cpus = || threads_of(proc_root, pid).unwrap()[0].cpus.clone();
-    let before = cpus();
-    // With one physical core there is nothing to split.
-    if split(&before, &smt_siblings, 4).is_none() {
-        return;
-    }
-    let allowed = before
-        .iter()
-        .map(u32::to_string)
-        .collect::<Vec<_>>()
-        .join(",");
     let online = std::fs::read_to_string("/sys/devices/system/cpu/online").unwrap();
-    let whole_machine = before == crate::topology::parse_cpu_list(online.trim()).unwrap();
-    let mut rig = rig();
-    assert!(
-        rig.attempts
-            .confine_for_separation(DiagnosisCase::Separated, pid, &allowed)
-            .is_none(),
-        "not asked"
-    );
-    assert_eq!(cpus(), before);
-    rig.attempts.parent.d2_confine_game = true;
-    let confined = rig
-        .attempts
-        .confine_for_separation(DiagnosisCase::Separated, pid, &allowed);
-    // A test run held to part of the machine already has cores the game may not use.
-    if !whole_machine {
-        assert!(confined.is_none());
+    let online = online.trim();
+    // With one physical core there is nothing to split.
+    if split(
+        &crate::topology::parse_cpu_list(online).unwrap(),
+        &smt_siblings,
+        4,
+    )
+    .is_none()
+    {
         return;
     }
-    let (now, _) = confined.expect("the game leaves no core of its own machine");
-    assert_eq!(crate::topology::parse_cpu_list(&now).unwrap(), cpus());
-    assert!(cpus().len() < before.len());
-    let record = rig.root.path().join("diagnosis-confinement.json");
-    assert!(record.exists());
+    let unit = Unit::with_mask(online);
+    let record = |rig: &Rig| rig.root.path().join("diagnosis-confinement.json").exists();
+    let mut rig = rig();
+    rig.attempts.pressure.diagnosis.unit_cpus = Some(unit.host.clone());
+    let study = |case| {
+        plan(&parent())
+            .unwrap()
+            .into_iter()
+            .find(|study| study.stage == Stage::Diagnosis(case))
+            .unwrap()
+    };
+    let separated = study(DiagnosisCase::Separated);
+    rig.seen.lock().unwrap().game = Some(unit.game());
+    let tick = |rig: &mut Rig, attempt, treatment, now, running| {
+        rig.seen.lock().unwrap().index = Some(attempt);
+        rig.seen.lock().unwrap().treatment = Some(treatment);
+        rig.attempts.tick_pressure(&separated, now, running);
+    };
+    tick(&mut rig, 1, Treatment::Off, 1_000, true);
+    assert!(unit.writes().is_empty(), "not asked");
+    rig.attempts.parent.d2_confine_game = true;
+    for (attempt, treatment) in [(3, Treatment::Off), (4, Treatment::On)] {
+        tick(&mut rig, attempt, treatment, 1_000, true);
+        assert!(record(&rig), "attempt {attempt}");
+        assert_ne!(unit.mask(100), online);
+        tick(&mut rig, attempt, treatment, 1_001, false);
+        assert!(!record(&rig));
+        assert_eq!(unit.mask(100), online);
+    }
+    // Two requests and two removals: nothing else was ever written.
+    assert_eq!(unit.writes().len(), 4);
 
+    tick(&mut rig, 5, Treatment::Off, 1_002, true);
     assert!(rig.attempts.pressure.diagnosis.abandon_confinement());
-    let study = plan(&parent())
-        .unwrap()
-        .into_iter()
-        .find(|study| study.stage == Stage::Diagnosis(DiagnosisCase::CleanIdle))
-        .unwrap();
-    rig.attempts.tick_pressure(&study, 1_000, false);
-    assert_eq!(cpus(), before);
-    assert!(!record.exists());
+    assert_ne!(unit.mask(100), online);
+    rig.attempts
+        .tick_pressure(&study(DiagnosisCase::CleanIdle), 1_003, false);
+    assert_eq!(unit.mask(100), online);
+    assert!(!record(&rig));
 }

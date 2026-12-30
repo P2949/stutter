@@ -99,6 +99,9 @@ pub struct CaseSetup {
     /// The CPUs the game had before D2 confined it to `game_cpus`; absent when it was not confined.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confined_from: Option<String>,
+    /// Whether the control attempt ran confined as the treated one did.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub arms_matched: bool,
     /// Whole-tree identity, affinity and physical topology sampled while the separated D2 case ran.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub d2_exposure: Vec<D2ExposureSample>,
@@ -225,6 +228,9 @@ fn separated_held(setup: &CaseSetup, window: &CaseWindow<'_>) -> Result<(), &'st
     load_held(setup, window, false)?;
     if !setup.d2_observations_complete {
         return Err("DiagnosisD2ExposureIncomplete");
+    }
+    if setup.confined_from.is_some() && !setup.arms_matched {
+        return Err("DiagnosisD2ArmsUnmatched");
     }
     let samples = &setup.d2_exposure;
     let (Some(first), Some(last)) = (samples.first(), samples.last()) else {

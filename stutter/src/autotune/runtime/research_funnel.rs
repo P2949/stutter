@@ -272,6 +272,11 @@ pub(in crate::autotune::runtime) fn build(
         journal_archive,
         crate::autotune::research::evidence_archive::worker_export_path(worker_socket),
     );
+    // D2 restricts the game's own scope through the user manager; without it D2 confines nothing and stays blocked.
+    match crate::autotune::research::session_host::unit_cpus_host(intent) {
+        Ok(host) => attempts = attempts.with_unit_cpus(host),
+        Err(error) => log::warn!("the game's unit cannot be restricted for D2: {error:#}"),
+    }
     if let Some(socket) = worker_socket.map(std::path::Path::to_path_buf) {
         attempts = attempts.with_claim_verifier_factory(Box::new(move || {
             super::drive::production_claim_verifier(socket.clone())

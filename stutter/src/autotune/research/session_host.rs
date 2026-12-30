@@ -113,6 +113,23 @@ fn manager_authenticator(
     }
 }
 
+/// D2's restriction of the game's scope, asked of the same authenticated manager that observes launched units.
+pub(crate) fn unit_cpus_host(
+    intent: &ResearchIntentV1,
+) -> anyhow::Result<super::diagnosis_confine::ConfineHost> {
+    let port = super::diagnosis_confine::bus::DbusUnitCpus::new(
+        ReauthenticatingBus::new(observation_authenticator(intent)),
+        intent.uid,
+    );
+    Ok(super::diagnosis_confine::ConfineHost::new(
+        Box::new(port),
+        Path::new("/proc"),
+        crate::telemetry::identity::read_boot_id()?,
+        intent.uid,
+        intent.app_id,
+    ))
+}
+
 type UnitStateFn = Box<dyn FnMut(&str) -> anyhow::Result<UnitState> + Send>;
 type UnitInvocationFn = Box<dyn FnMut(&str) -> anyhow::Result<Option<String>> + Send>;
 

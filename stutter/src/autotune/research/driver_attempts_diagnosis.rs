@@ -2,15 +2,13 @@
 //! it has one) and reads it; when the study is sealed, the case record is derived from the attempt's archived window.
 //! Anything that ends the attempt or a health stop ends the load.
 
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeMap, path::PathBuf};
 
 use crate::autotune::research::{
+    action_child::ChildTarget,
     child_study::{ChildStudy, Stage},
     child_verify_rules::processes_of,
-    diagnosis_confine::{self, Confinement},
+    diagnosis_confine::{self, ConfineHost, Confinement},
     driver_attempts::{DriverStudyAttempts, STUDIES_DIR, dir_name, open_dir},
     oracle_cases::{
         diagnosis_campaign,
@@ -40,12 +38,19 @@ pub(super) struct DiagnosisRun {
     shared_device: Option<bool>,
     blocked: Option<String>,
     topology: Option<CaseTopology>,
-    /// The game confined for D2, given back when the case ends or this run is dropped.
-    confinement: Option<Confinement>,
-    /// The CPUs the game had before D2 confined it.
+    /// The game confined for D2 in the running attempt, treated or not: whose attempt, the restriction (taken off when
+    /// dropped, which is after the load above) and the CPUs the game had before.
+    confinement: Option<((String, u32), Confinement, String)>,
+    /// The attempt whose confinement was asked for and settled one way or the other; it is not asked again.
+    confine_tried: Option<(String, u32)>,
+    /// Every attempt that ran confined: a case's two arms are compared only when both did.
+    confined: Vec<(String, u32)>,
+    /// The CPUs the game had before D2 confined it, for the running setup.
     confined_from: Option<String>,
     /// Whether this process has already looked for a record a killed driver left.
     looked_for_confinement: bool,
+    /// How the game's unit is restricted; without it D2 confines nothing.
+    pub(super) unit_cpus: Option<ConfineHost>,
     /// Stands in for the game's process tree, where there is no game process.
     #[cfg(test)]
     scripted_tree: Option<(Vec<u32>, String)>,
@@ -60,6 +65,15 @@ impl DiagnosisRun {
     pub(super) fn abandon_confinement(&mut self) -> bool {
         self.looked_for_confinement = false;
         self.confinement.take().map(std::mem::forget).is_some()
+    }
+
+    /// Everything of the running setup ended and dropped, the load before the restriction.
+    pub(super) fn reset(&mut self) {
+        let unit_cpus = self.unit_cpus.clone();
+        *self = Self {
+            unit_cpus,
+            ..Self::default()
+        };
     }
 
     #[cfg(test)]
@@ -99,12 +113,11 @@ impl DiagnosisRun {
             let _ = std::fs::remove_dir_all(dir);
             units
         });
-        // Only after the load is gone, so the game never shares its narrow cores with it.
-        self.confinement = None;
         self.finished = Some((
             study,
             CaseSetup {
                 attempt,
+                arms_matched: false,
                 confined_from: self.confined_from.take(),
                 game_cpus: std::mem::take(&mut self.game_cpus),
                 d2_exposure: std::mem::take(&mut self.d2_exposure),
@@ -224,6 +237,12 @@ fn case_cpus(
 }
 
 impl DriverStudyAttempts {
+    /// Let D2 restrict the game's unit through `host`.
+    pub fn with_unit_cpus(mut self, host: ConfineHost) -> Self {
+        self.pressure.diagnosis.unit_cpus = Some(host);
+        self
+    }
+
     /// Advance a diagnosis study at `now`; `running` is whether an attempt is running.
     pub(in crate::autotune::research::driver_attempts) fn tick_diagnosis(
         &mut self,
@@ -231,18 +250,17 @@ impl DriverStudyAttempts {
         now: u64,
         running: bool,
     ) {
-        if !self.pressure.diagnosis.looked_for_confinement {
+        if !self.pressure.diagnosis.looked_for_confinement
+            && self.pressure.diagnosis.confinement.is_none()
+        {
             self.pressure.diagnosis.looked_for_confinement = true;
-            if let Some(record) = self.confinement_record()
-                && !diagnosis_confine::restore(
-                    Path::new("/proc"),
-                    &record,
-                    diagnosis_confine::set_cpus,
-                )
+            if let Some(host) = self.pressure.diagnosis.unit_cpus.as_ref()
+                && let Err(code) = diagnosis_confine::settle(host, &self.campaign)
             {
-                log::warn!("a game confined by an earlier driver was not fully given back");
+                log::warn!("a game confined by an earlier driver is not settled: {code}");
             }
         }
+        self.tick_confinement(study, now, running);
         let Stage::Diagnosis(case) = study.stage else {
             return;
         };
@@ -308,9 +326,12 @@ impl DriverStudyAttempts {
             );
             return;
         };
-        let (allowed, generation) = self
-            .confine_for_separation(case, game, &allowed)
-            .unwrap_or((allowed, generation));
+        self.pressure.diagnosis.confined_from = self
+            .pressure
+            .diagnosis
+            .confinement
+            .as_ref()
+            .map(|(_, _, from)| from.clone());
         let seconds =
             u64::from(self.parent.max_owned_pressure_seconds_per_study).clamp(1, MAX_SECONDS);
         self.pressure.diagnosis.origin = Some(std::time::Instant::now());
@@ -428,56 +449,69 @@ impl DriverStudyAttempts {
         }
     }
 
-    fn confinement_record(&self) -> Option<PathBuf> {
-        use std::os::fd::AsRawFd;
-        std::fs::read_link(format!(
-            "/proc/{}/fd/{}",
-            std::process::id(),
-            self.campaign.as_raw_fd()
-        ))
-        .ok()
-        .map(|dir| dir.join(diagnosis_confine::RECORD_FILE))
+    /// Hold the restriction for exactly the attempts of a D2 study, the control like the treated one, so that the two
+    /// differ by the load alone. It is taken off when its attempt ends or a health stop arrives, after the load.
+    fn tick_confinement(&mut self, study: &ChildStudy, now: u64, running: bool) {
+        let separated = study.stage == Stage::Diagnosis(DiagnosisCase::Separated);
+        let key = (separated && running)
+            .then(|| self.host.attempt_index())
+            .flatten()
+            .map(|attempt| (study.study_sha256.clone(), attempt));
+        let stopped = self.host.health_blocked() || self.host.cpu_pressure_withheld();
+        if let Some((held, ..)) = self.pressure.diagnosis.confinement.as_ref()
+            && (stopped || key.as_ref() != Some(held))
+        {
+            self.pressure.diagnosis.finish(now);
+            self.pressure.diagnosis.confinement = None;
+        }
+        let Some(key) = key else { return };
+        if stopped
+            || !self.parent.d2_confine_game
+            || self.pressure.diagnosis.confine_tried.as_ref() == Some(&key)
+        {
+            return;
+        }
+        if let Some(game) = self.host.game_process() {
+            self.confine_for_separation(key, &game);
+        }
     }
 
-    /// Confine the game so that D2 has cores it may not use, where the campaign asks for that and there are none. The
-    /// game's CPUs and tree identity as they are afterwards; `None` when nothing was moved.
-    pub(super) fn confine_for_separation(
-        &mut self,
-        case: DiagnosisCase,
-        game: u32,
-        allowed: &str,
-    ) -> Option<(String, String)> {
-        if case != DiagnosisCase::Separated || !self.parent.d2_confine_game {
-            return None;
-        }
-        let cpus = crate::topology::parse_cpu_list(allowed).ok()?;
+    /// Confine the game so that D2 has cores it may not use, where it leaves none.
+    pub(super) fn confine_for_separation(&mut self, key: (String, u32), game: &ChildTarget) {
+        let Some(host) = self.pressure.diagnosis.unit_cpus.clone() else {
+            return;
+        };
+        let observed = crate::autotune::research::diagnosis_affinity::tree_affinity_generation(
+            &host.proc_root,
+            game.pid.as_u32(),
+        );
+        // A tree in motion is read again at the next tick.
+        let Some((cpus, _)) = observed else { return };
+        let case = DiagnosisCase::Separated;
         if !case_cpus(case, &cpus, &online_cpus(), &super::smt_siblings).is_empty() {
-            return None;
+            return;
         }
-        let (kept, _) = diagnosis_confine::split(&cpus, &super::smt_siblings, MAX_WORKERS)?;
-        let record = self.confinement_record()?;
-        let proc_root = Path::new("/proc");
-        let confinement = match Confinement::apply(
-            proc_root,
-            game,
-            &kept,
-            &record,
-            diagnosis_confine::set_cpus,
-        ) {
-            Ok(confinement) => confinement,
+        let Some((kept, _)) = diagnosis_confine::split(&cpus, &super::smt_siblings, MAX_WORKERS)
+        else {
+            return;
+        };
+        let applied = diagnosis_confine::settle(&host, &self.campaign)
+            .and_then(|_| Confinement::apply(&host, &self.campaign, &key.0, key.1, game, &kept));
+        match applied {
+            Ok(confinement) => {
+                self.pressure.diagnosis.confined.push(key.clone());
+                self.pressure.diagnosis.confine_tried = Some(key.clone());
+                self.pressure.diagnosis.confinement = Some((key, confinement, cpu_list(&cpus)));
+            }
+            // Nothing was asked of the unit yet.
+            Err(code @ ("ConfinementTreeUnknown" | "ConfinementGameChanged")) => {
+                log::info!("the game is not confined for D2 yet: {code}");
+            }
             Err(code) => {
                 log::warn!("the game was not confined for D2: {code}");
-                return None;
+                self.pressure.diagnosis.confine_tried = Some(key);
             }
-        };
-        let (now, generation) =
-            crate::autotune::research::diagnosis_affinity::tree_affinity_generation(
-                proc_root, game,
-            )?;
-        self.pressure.diagnosis.confinement = Some(confinement);
-        self.pressure.diagnosis.confined_from = Some(allowed.to_owned());
-        self.pressure.diagnosis.game_cpus = cpu_list(&now);
-        Some((cpu_list(&now), generation))
+        }
     }
 
     /// The study directory as another process can reach it: through this one's descriptor.
@@ -516,6 +550,7 @@ impl DriverStudyAttempts {
                 .filter(|(owner, _)| owner == &study.study_sha256)
                 .map(|(_, setup)| setup.clone())
                 .ok_or_else(|| anyhow::anyhow!("the case was never set up"))?;
+            let mut setup = setup;
             let mut processes = processes_of(evidence);
             let treated = processes
                 .iter()
@@ -526,6 +561,13 @@ impl DriverStudyAttempts {
             let untreated = processes
                 .pop()
                 .ok_or_else(|| anyhow::anyhow!("the untreated attempt did not complete"))?;
+            // A process that restarted between the arms no longer knows the first one ran confined: unmatched.
+            setup.arms_matched = [setup.attempt, untreated.slot].iter().all(|slot| {
+                self.pressure
+                    .diagnosis
+                    .confined
+                    .contains(&(study.study_sha256.clone(), *slot))
+            });
             let held = diagnosis_campaign::seal(
                 study_dir,
                 self.parent.uid,

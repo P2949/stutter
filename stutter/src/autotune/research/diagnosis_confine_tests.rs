@@ -1,6 +1,4 @@
-use std::process::{Command, Stdio};
-
-use super::*;
+use super::{fake::*, *};
 
 /// Two threads per core: 0/4, 1/5, 2/6, 3/7.
 fn siblings(cpu: u32) -> Vec<u32> {
@@ -22,76 +20,173 @@ fn the_competitors_get_whole_cores_never_more_than_half() {
     assert_eq!(split(&game, &|_| Vec::new(), 4), None);
 }
 
-fn allowed(pid: u32) -> Vec<u32> {
-    threads_of(Path::new("/proc"), pid).unwrap()[0].cpus.clone()
+#[test]
+fn the_game_is_confined_through_its_scope_and_given_back_without_a_thread_being_written() {
+    let rig = Rig::new();
+    let held = rig.apply().unwrap();
+    assert_eq!(rig.writes(), [(SCOPE.to_owned(), vec![0, 1])]);
+    assert_eq!(rig.mask(100), "0,1");
+    assert!(rig.record_exists());
+    // A second confinement never overwrites the first one's record.
+    assert_eq!(rig.apply().err(), Some("ConfinementUnsettled"));
+    drop(held);
+    assert_eq!(rig.writes().last().unwrap(), &(SCOPE.to_owned(), vec![]));
+    assert_eq!(rig.mask(100), "0-3");
+    assert!(!rig.record_exists());
+    assert_eq!(rig.settle(), Ok(Settled::Nothing));
 }
 
-struct Child(std::process::Child);
+#[test]
+fn a_killed_drivers_record_alone_settles_the_unit() {
+    let rig = Rig::new();
+    std::mem::forget(rig.apply().unwrap());
+    assert_eq!(rig.settle(), Ok(Settled::Restored));
+    assert_eq!(rig.mask(100), "0-3");
+    assert!(!rig.record_exists());
+}
 
-impl Drop for Child {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+/// A52-01: the id of a thread or a process may be another's by the time of the settlement; nothing is addressed by one.
+#[test]
+fn a_reused_process_id_or_a_replaced_unit_is_never_written() {
+    for replaced in ["another invocation", "no such unit", "another boot"] {
+        let mut rig = Rig::new();
+        std::mem::forget(rig.apply().unwrap());
+        match replaced {
+            "another invocation" => rig.unit(|unit| unit.invocation = "beef".to_owned()),
+            "no such unit" => rig.fake.lock().unwrap().unit = None,
+            _ => rig.host.boot_id = "a later boot".to_owned(),
+        }
+        rig.fake.lock().unwrap().writes.clear();
+        assert_eq!(rig.settle(), Ok(Settled::UnitGone), "{replaced}");
+        assert_eq!(rig.writes(), [], "{replaced}");
+        assert!(!rig.record_exists());
     }
 }
 
-fn sleeper() -> Child {
-    Child(
-        Command::new("sleep")
-            .arg("30")
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap(),
-    )
-}
-
-/// A real child of this test, confined to one of its own CPUs and given back.
 #[test]
-fn a_confined_process_gets_its_mask_back_when_the_value_is_dropped_or_its_record_is_found() {
-    let child = sleeper();
-    let pid = child.0.id();
-    let before = allowed(pid);
-    let one = [before[0]];
-    let dir = tempfile::tempdir().unwrap();
-    let record = dir.path().join(RECORD_FILE);
-    let proc_root = Path::new("/proc");
-
-    let held = Confinement::apply(proc_root, pid, &one, &record, set_cpus).unwrap();
-    assert_eq!(allowed(pid), one);
-    assert!(record.exists());
-    // A second confinement never overwrites the first one's record.
-    assert_eq!(
-        Confinement::apply(proc_root, pid, &one, &record, set_cpus).err(),
-        Some("ConfinementNotRecorded")
-    );
-    drop(held);
-    assert_eq!(allowed(pid), before);
-    assert!(!record.exists());
-
-    // A killed driver drops nothing: the record alone gives the mask back.
-    let held = Confinement::apply(proc_root, pid, &one, &record, set_cpus).unwrap();
-    std::mem::forget(held);
-    assert!(restore(proc_root, &record, set_cpus));
-    assert_eq!(allowed(pid), before);
-    assert!(!record.exists());
+fn an_uncertain_settlement_keeps_the_record_and_blocks_the_next_confinement() {
+    type Fault = fn(&mut Fake);
+    let cases: [(Fault, &str, bool); 4] = [
+        (
+            |fake| fake.unit.as_mut().unwrap().allowed = vec![3],
+            "ConfinementChangedElsewhere",
+            false,
+        ),
+        (
+            |fake| fake.read_fails = true,
+            "ConfinementUnitUnreadable",
+            false,
+        ),
+        (
+            |fake| fake.clear_fails = true,
+            "ConfinementNotRestored",
+            true,
+        ),
+        // The property clears but the threads are still held: the kernel did not give the masks back.
+        (
+            |fake| fake.keeps_masks = true,
+            "ConfinementNotRestored",
+            true,
+        ),
+    ];
+    for (fault, code, asked) in cases {
+        let rig = Rig::new();
+        std::mem::forget(rig.apply().unwrap());
+        fault(&mut rig.fake.lock().unwrap());
+        rig.fake.lock().unwrap().writes.clear();
+        assert_eq!(rig.settle(), Err(code));
+        assert_eq!(!rig.writes().is_empty(), asked, "{code}");
+        assert!(rig.record_exists(), "{code}");
+        assert!(rig.apply().is_err(), "{code}");
+    }
 }
 
 #[test]
-fn a_refused_move_leaves_the_game_as_it_was_and_keeps_the_record_until_it_is_given_back() {
-    let child = sleeper();
-    let pid = child.0.id();
-    let before = allowed(pid);
-    let dir = tempfile::tempdir().unwrap();
-    let record = dir.path().join(RECORD_FILE);
-    let refuse: SetCpus = |_, _| false;
+fn a_damaged_record_is_preserved_and_nothing_is_written() {
+    for bytes in [&b"{\"schema\":1,\"boot"[..], b"", b"{}"] {
+        let rig = Rig::new();
+        std::mem::forget(rig.apply().unwrap());
+        rig.fake.lock().unwrap().writes.clear();
+        rig.damage_record(bytes);
+        assert_eq!(rig.settle(), Err("ConfinementRecordCorrupt"));
+        assert_eq!(rig.apply().err(), Some("ConfinementRecordCorrupt"));
+        assert_eq!(rig.writes(), []);
+        assert!(rig.record_exists());
+    }
+}
+
+#[test]
+fn a_request_that_is_refused_or_only_partly_applied_is_taken_back() {
+    type Fault = fn(&mut Fake);
+    let cases: [(Fault, &str); 3] = [
+        (|fake| fake.set_fails = true, "ConfinementRefused"),
+        // The unit says it is restricted but a thread of the game did not follow.
+        (|fake| fake.moves_nothing = true, "ConfinementNotApplied"),
+        (|fake| fake.records_nothing = true, "ConfinementNotApplied"),
+    ];
+    for (fault, code) in cases {
+        let rig = Rig::new();
+        fault(&mut rig.fake.lock().unwrap());
+        assert_eq!(rig.apply().err(), Some(code));
+        assert_eq!(rig.mask(100), "0-3", "{code}");
+        assert!(!rig.record_exists(), "{code}");
+    }
+}
+
+#[test]
+fn nothing_is_asked_unless_the_scope_is_the_games_own_and_unrestricted() {
+    type Fault = fn(&mut Fake);
+    let cases: [(Fault, &str); 4] = [
+        (
+            |fake| fake.name = "session-3.scope".to_owned(),
+            "ConfinementNotTheGamesScope",
+        ),
+        (
+            |fake| fake.name = "app-steam-app999-1.scope".to_owned(),
+            "ConfinementNotTheGamesScope",
+        ),
+        (
+            |fake| fake.unit.as_mut().unwrap().cpuset = false,
+            "ConfinementCpusetNotDelegated",
+        ),
+        (
+            |fake| fake.unit.as_mut().unwrap().allowed = vec![2],
+            "ConfinementAlreadyRestricted",
+        ),
+    ];
+    for (fault, code) in cases {
+        let rig = Rig::new();
+        fault(&mut rig.fake.lock().unwrap());
+        assert_eq!(rig.apply().err(), Some(code));
+        assert_eq!(rig.writes(), [], "{code}");
+        assert!(!rig.record_exists(), "{code}");
+    }
+    let rig = Rig::new();
+    let mut game = rig.game();
+    game.start_ticks += 1;
     assert_eq!(
-        Confinement::apply(Path::new("/proc"), pid, &before[..1], &record, refuse).err(),
-        Some("ConfinementRefused")
+        Confinement::apply(&rig.host, &rig.dir(), "s", 1, &game, &[0]).err(),
+        Some("ConfinementGameChanged")
     );
-    assert!(
-        record.exists(),
-        "a restore that was refused keeps the record"
-    );
-    assert!(restore(Path::new("/proc"), &record, set_cpus));
-    assert_eq!(allowed(pid), before);
+    assert_eq!(rig.writes(), []);
+}
+
+/// A52-01: a thread that started under the restriction and pinned itself keeps its own mask, and so does anything the
+/// settlement did not record; the property alone is cleared.
+#[test]
+fn a_52_01_a_self_pinned_later_thread_is_left_as_it_chose() {
+    let rig = Rig::new();
+    std::mem::forget(rig.apply().unwrap());
+    rig.add_thread(101, "1");
+    assert_eq!(rig.settle(), Ok(Settled::Restored));
+    assert_eq!(rig.mask(101), "1");
+}
+
+#[test]
+fn an_unreadable_tree_is_never_confined() {
+    let rig = Rig::new();
+    rig.make_mask_unreadable(100);
+    assert_eq!(rig.apply().err(), Some("ConfinementTreeUnknown"));
+    assert_eq!(rig.writes(), []);
+    assert!(!rig.record_exists());
 }

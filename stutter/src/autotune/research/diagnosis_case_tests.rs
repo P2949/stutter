@@ -95,6 +95,7 @@ fn bare() -> CaseSetup {
         attempt: 1,
         game_cpus: "0-7".into(),
         confined_from: None,
+        arms_matched: false,
         d2_exposure: Vec::new(),
         d2_observations_complete: false,
         load: None,
@@ -467,5 +468,21 @@ fn an_irq_claimed_on_the_clean_idle_case_is_kept_and_scored_as_a_false_positive(
         ),
         (1, 0),
         "{evaluation:?}"
+    );
+}
+
+/// A52-01: a D2 case whose control attempt did not run confined as the treated one did compares nothing.
+#[test]
+fn a_confined_separated_case_needs_both_arms_confined() {
+    let confined = |arms_matched| CaseSetup {
+        confined_from: Some("0-15".into()),
+        arms_matched,
+        ..d2_setup()
+    };
+    let judge = |setup: &CaseSetup| judged(DiagnosisCase::Separated, setup, &quiet(), &quiet());
+    assert!(judge(&confined(true)).is_ok());
+    assert_eq!(
+        judge(&confined(false)).err(),
+        Some("DiagnosisD2ArmsUnmatched")
     );
 }
