@@ -282,21 +282,43 @@ fn matched_on_and_off_rates_use_only_successful_attempt_progress_inside_their_wi
 /// the load does, and stays usable.
 #[test]
 fn a_long_attempt_stops_sampling_when_the_load_ends_and_keeps_its_history() {
+    const BOUND: u64 = 300;
     let (mut progress, mut valid, mut ended) = (Vec::new(), true, None);
     for now in 0..1_200u64 {
-        let units = now.min(MAX_SECONDS);
+        let units = now.min(BOUND);
         sample(
             &mut progress,
             &mut valid,
             &mut ended,
             now,
             units,
-            now < MAX_SECONDS,
+            now < BOUND,
         );
     }
     assert!(valid);
-    assert_eq!(ended, Some(MAX_SECONDS));
-    assert_eq!(progress.last().unwrap().at_unix, MAX_SECONDS);
+    assert_eq!(ended, Some(BOUND));
+    assert_eq!(progress.last().unwrap().at_unix, BOUND);
+}
+
+/// A52-03 review: a compile that died during the held stretch read as within, its rate up to then being unchanged.
+#[test]
+fn a_compile_that_died_is_never_within() {
+    assert!(died(false, 40, 900));
+    assert!(!died(false, 898, 900), "its own deadline");
+    assert!(!died(true, 40, 900));
+
+    let rows = [
+        AttemptWork {
+            early_exit: true,
+            load_seconds: Some(40),
+            ..row(0, 0, Treatment::On, 20)
+        },
+        row(1, 0, Treatment::Off, 50),
+    ];
+    let said = describe_rows(&rows, &BTreeSet::from([(0, 0), (1, 0)]), &[], None);
+    assert_eq!(said["state"], "Failed");
+    assert!(said["verdict"].is_null());
+    assert!(STATES.contains(&"Failed"));
 }
 
 /// A52-03: a compile that was named and did not run, did not finish, or was not watched is said to be that.

@@ -409,7 +409,7 @@ pub fn build(report: &Value, response: &Value) -> Vec<(&'static str, Vec<u8>)> {
                 "outside_compile": row
                     .pointer("/outside_work/state")
                     .and_then(Value::as_str)
-                    .filter(|state| ["NotNamed", "Within", "Starved"].contains(state))
+                    .filter(|state| ["NotNamed", "Within", "Starved", "Failed"].contains(state))
                     .unwrap_or("Unknown"),
                 "study_qualified": row.get("study_result") == Some(&json!("qualified"))
                     && row.get("reconstruction") == Some(&json!(true))

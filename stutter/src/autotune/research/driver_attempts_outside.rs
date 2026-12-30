@@ -13,7 +13,7 @@ use crate::autotune::research::{
     child_study::{ChildStudy, Stage},
     driver_attempts::{DriverStudyAttempts, STUDIES_DIR, dir_name, open_dir},
     oracle_cases::diagnosis_case::compile_load,
-    pressure_control::owned_load::{MAX_SECONDS, OwnedLoad},
+    pressure_control::owned_load::{COMPILE_MAX_SECONDS, OwnedLoad},
     report_store::{read_private, write_new},
 };
 
@@ -22,7 +22,9 @@ const DIR: &str = "outside-compile";
 /// One worker: enough to be real work, the least that disturbs what is being compared.
 const WORKERS: usize = 1;
 /// A campaign attempt cannot run longer than this load bound; allow endpoints as well.
-const MAX_PROGRESS_SAMPLES: usize = MAX_SECONDS as usize + 2;
+const MAX_PROGRESS_SAMPLES: usize = COMPILE_MAX_SECONDS as usize + 2;
+/// The slack between a compile's own deadline and the last time it was seen running.
+const END_SLACK_SECONDS: u64 = 5;
 /// The name the report states the rule under.
 pub(crate) const COMPILE_THRESHOLD: &str = "CompileSlowdownAtMost25Percent";
 const MAX_SLOWDOWN: f64 = 0.25;
@@ -30,7 +32,7 @@ const MAX_SLOWDOWN: f64 = 0.25;
 pub(crate) const MIN_EXPOSURE_SECONDS: u64 = 30;
 /// What the report can say of the compile beside a study. The intent not naming one is said in so many words: a record
 /// that is simply not there is never read as that.
-pub(crate) const STATES: [&str; 8] = [
+pub(crate) const STATES: [&str; 9] = [
     "NotNamed",
     "Missing",
     "Corrupt",
@@ -39,7 +41,14 @@ pub(crate) const STATES: [&str; 8] = [
     "Unknown",
     "Within",
     "Starved",
+    "Failed",
 ];
+
+/// Whether a compile bounded to `bound` seconds died: it was not running `elapsed` seconds after it started, well
+/// before its own deadline.
+fn died(running: bool, elapsed: u64, bound: u64) -> bool {
+    !running && elapsed.saturating_add(END_SLACK_SECONDS) < bound
+}
 
 fn compile_verdict(off: Option<f64>, on: Option<f64>) -> Option<&'static str> {
     let (off, on) = (off.filter(|rate| *rate > 0.0)?, on?);
@@ -102,6 +111,8 @@ struct Running {
     started: u64,
     /// When the load was first seen to have ended, if it did before the attempt.
     ended: Option<u64>,
+    /// The seconds it was started to run for.
+    bound: u64,
     load: OwnedLoad,
     dir: PathBuf,
     progress: Vec<ProgressSample>,
@@ -210,9 +221,14 @@ impl OutsideRun {
 
     /// Stop the compile, if one runs, and keep what it finished.
     pub(super) fn finish(&mut self, now: u64) {
-        let Some(running) = self.running.take() else {
+        let Some(mut running) = self.running.take() else {
             return;
         };
+        // A compile that reached its own deadline did not die; one gone before it did.
+        let alive = running.ended.is_none() && running.load.alive() > 0;
+        let ended = running.ended.or((!alive).then_some(now));
+        let early_exit = ended
+            .is_some_and(|ended| died(false, ended.saturating_sub(running.started), running.bound));
         // Dropped with its cgroup, so the count is final.
         drop(running.load.stop(now));
         let units = compile_load::finished_units(&running.dir);
@@ -221,7 +237,7 @@ impl OutsideRun {
         observe_progress(
             &mut progress,
             &mut progress_valid,
-            running.ended.unwrap_or(now),
+            ended.unwrap_or(now),
             units,
         );
         let _ = std::fs::remove_dir_all(&running.dir);
@@ -233,8 +249,8 @@ impl OutsideRun {
                 treatment: running.treatment,
                 units,
                 seconds: now.saturating_sub(running.started),
-                load_seconds: Some(running.ended.unwrap_or(now).saturating_sub(running.started)),
-                early_exit: running.ended.is_some(),
+                load_seconds: Some(ended.unwrap_or(now).saturating_sub(running.started)),
+                early_exit,
                 started_unix: Some(running.started),
                 target: running.target,
                 progress,
@@ -360,10 +376,16 @@ impl DriverStudyAttempts {
                 .refuse(sha, slot, try_number, treatment, "CompilerOrScratch");
             return;
         }
-        let seconds = u64::from(self.parent.max_attempt_seconds).clamp(1, MAX_SECONDS);
+        let seconds = u64::from(self.parent.max_attempt_seconds).clamp(1, COMPILE_MAX_SECONDS);
         #[cfg(test)]
         let started = match self.pressure.worker {
-            Some(worker) => OwnedLoad::start_with(WORKERS, seconds, now, &move |_, _| worker()),
+            Some(worker) => OwnedLoad::start_bounded(
+                WORKERS,
+                seconds,
+                COMPILE_MAX_SECONDS,
+                now,
+                &move |_, _| worker(),
+            ),
             None => OwnedLoad::start_compile(WORKERS, &compile.compiler, &dir, seconds, now),
         };
         #[cfg(not(test))]
@@ -378,6 +400,7 @@ impl DriverStudyAttempts {
                     target,
                     started: now,
                     ended: None,
+                    bound: seconds,
                     progress: vec![ProgressSample {
                         at_unix: now,
                         units: compile_load::finished_units(&dir),
@@ -638,7 +661,11 @@ fn describe_rows(
     let verdict = (unbound == 0 && covered && !refused)
         .then(|| compile_verdict(held_off, held_on))
         .flatten();
+    // A compile that died beside the game is not one the game left to run: no rate of the rest says it was.
+    let died_beside = rows.iter().any(|row| row.early_exit);
+    let verdict = verdict.filter(|_| !died_beside);
     let state = match verdict {
+        _ if died_beside => "Failed",
         Some(verdict) => verdict,
         None if refused => "Refused",
         None => "Incomplete",

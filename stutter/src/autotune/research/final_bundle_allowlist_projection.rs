@@ -560,7 +560,7 @@ pub(super) fn action_comparisons(value: &Value) -> bool {
                 && is_or_null(&row["runnable_latency"], action_latency)
                 && result_matches
                 && row["study_qualified"].is_boolean()
-                && ["NotNamed", "Within", "Starved", "Unknown"]
+                && ["NotNamed", "Within", "Starved", "Failed", "Unknown"]
                     .contains(&row["outside_compile"].as_str().unwrap_or(""))
         })
     })

@@ -17,6 +17,9 @@ use serde::{Deserialize, Serialize};
 pub const MAX_WORKERS: usize = 4;
 /// The longest a control's load may run before its workers stop themselves.
 pub const MAX_SECONDS: u64 = 300;
+/// The longest the one-worker compile runs: it has to be beside the whole of an attempt, the held stretch of a
+/// session of twenty minutes included, or nothing was measured next to it.
+pub const COMPILE_MAX_SECONDS: u64 = 1_800;
 
 /// One worker process as the kernel showed it when it started.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -257,11 +260,21 @@ impl OwnedLoad {
         now_unix: u64,
         command: &dyn Fn(u64, u32) -> Command,
     ) -> Result<Self, &'static str> {
+        Self::start_bounded(workers, max_seconds, MAX_SECONDS, now_unix, command)
+    }
+
+    pub(crate) fn start_bounded(
+        workers: usize,
+        max_seconds: u64,
+        limit: u64,
+        now_unix: u64,
+        command: &dyn Fn(u64, u32) -> Command,
+    ) -> Result<Self, &'static str> {
         let cpus = std::thread::available_parallelism().map_or(1, usize::from);
         if workers == 0 || workers > MAX_WORKERS || workers >= cpus {
             return Err("OwnedLoadSizeRefused");
         }
-        if max_seconds == 0 || max_seconds > MAX_SECONDS {
+        if max_seconds == 0 || max_seconds > limit {
             return Err("OwnedLoadDurationRefused");
         }
         let pid = std::process::id();
@@ -335,7 +348,7 @@ impl OwnedLoad {
         now_unix: u64,
     ) -> Result<Self, &'static str> {
         let program = std::env::current_exe().map_err(|_| "OwnedLoadProgramUnknown")?;
-        Self::start_with(workers, max_seconds, now_unix, &|seconds, parent| {
+        let command = |seconds: u64, parent: u32| {
             let mut command = Command::new(&program);
             command
                 .args(["research", "load-worker", "--seconds"])
@@ -347,7 +360,14 @@ impl OwnedLoad {
                 .arg("--scratch")
                 .arg(scratch);
             command
-        })
+        };
+        Self::start_bounded(
+            workers,
+            max_seconds,
+            COMPILE_MAX_SECONDS,
+            now_unix,
+            &command,
+        )
     }
 
     /// Pin each worker to its own CPU of `cpus`, which are CPUs the game itself may run on (`target`), so the load competes
