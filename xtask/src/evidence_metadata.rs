@@ -190,6 +190,10 @@ pub(crate) fn capture(
 /// Refuses a capture that could not become publishable evidence.
 /// The whole commit a version line such as `stutter 0.2.0 (git <40 hex>)` names, if it names one.
 fn commit_named_by(version: &str) -> Option<&str> {
+    // A build of a changed tree is not the commit it started from.
+    if version.contains("-dirty") {
+        return None;
+    }
     let after = version.split_once("(git ")?.1;
     let commit = after.split([')', ' ', '-']).next()?;
     (commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(commit)

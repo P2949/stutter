@@ -114,6 +114,15 @@ impl RollbackHandler for IrqAffinityRollbackHandler {
                     path.display()
                 )
             })?;
+            // A write that was accepted is not yet a mask that is back.
+            let back = read_trimmed(&path).is_ok_and(|now| {
+                normalize_affinity(&now) == normalize_affinity(&record.original_smp_affinity)
+            });
+            anyhow::ensure!(
+                back,
+                "IRQ {} smp_affinity was written and does not read back as the original",
+                record.irq
+            );
             restored += 1;
         }
 
@@ -133,6 +142,18 @@ const IRQ_DEBUG_ROOT: &str = "/sys/kernel/debug/irq/irqs";
 /// Why a write did not happen. A refusal alone does not say the interrupt is managed: only the kernel's own flag does.
 fn write_refusal(error: &anyhow::Error, irq_debug: &Path) -> Option<(&'static str, &'static str)> {
     if error.downcast_ref::<NotOpened>().is_some() {
+        // Only a refusal of permission is a denial; a file that is gone or a process out of descriptors is not.
+        let denied = error.chain().any(|cause| {
+            cause.downcast_ref::<std::io::Error>().is_some_and(|io| {
+                matches!(
+                    io.raw_os_error(),
+                    Some(libc::EACCES | libc::EPERM | libc::EROFS)
+                )
+            })
+        });
+        if !denied {
+            return None;
+        }
         return Some((
             "IrqAffinityDenied",
             "the file did not open for writing, so nothing is known about the interrupt",
@@ -231,11 +252,18 @@ impl IrqAffinityAction {
                 let debug = irq_debug_root.join(self.irq.to_string());
                 if let Some((code, meaning)) = write_refusal(&error, &debug) {
                     // "Nothing was changed" is said of a mask read back as it was, not inferred from the refusal.
-                    let unchanged = read_trimmed(&path).is_ok_and(|now| {
-                        normalize_affinity(&now) == normalize_affinity(&snapshot.smp_affinity)
-                    });
-                    if !unchanged {
-                        let found = format!("the write was refused ({code}) and the mask differs");
+                    let found = match read_trimmed(&path) {
+                        Ok(now)
+                            if normalize_affinity(&now)
+                                == normalize_affinity(&snapshot.smp_affinity) =>
+                        {
+                            None
+                        }
+                        Ok(_) => Some("and the mask differs"),
+                        Err(_) => Some("and the mask could not be read back"),
+                    };
+                    if let Some(found) = found {
+                        let found = format!("the write was refused ({error:#}) {found}");
                         return Err(self.undo_unverified(write, &snapshot.smp_affinity, &found));
                     }
                     return Err(ActionBoundaryError::InvalidRequest {

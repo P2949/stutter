@@ -17,6 +17,9 @@ pub(crate) static mut BLOCK_RQ_COMPLETE_NR_SECTOR_OFFSET: u32 = 0;
 pub(crate) static mut BLOCK_RQ_COMPLETE_RWBS_OFFSET: u32 = 0;
 
 #[unsafe(no_mangle)]
+pub(crate) static mut BLOCK_RQ_COMPLETE_ERROR_OFFSET: u32 = 0;
+
+#[unsafe(no_mangle)]
 pub(crate) static mut I915_FLIP_REQUEST_CRTC_OFFSET: u32 = 0;
 
 #[unsafe(no_mangle)]

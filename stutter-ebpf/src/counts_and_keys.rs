@@ -305,21 +305,30 @@ pub(crate) enum Completed {
 }
 
 /// A completion of `nr_sector` sectors under `key`. What a partial completion leaves starts further on,
-/// under `rest_key`, and its next completion is looked for there.
+/// under `rest_key`, and its next completion is looked for there. A `failed` completion is never measured: a
+/// request can fail without having been issued, and would then name another's start.
+///
+/// Where the start cannot be followed, what may be left of the request at `rest_key` is contested, so that its
+/// later completion cannot take the start of a request issued there.
 #[inline(always)]
 pub(crate) fn complete_in_flight<M: InFlight>(
     requests: &mut M,
     key: u64,
     nr_sector: u32,
     rest_key: u64,
+    failed: bool,
 ) -> Completed {
     let Some(mut start) = requests.start(key) else {
+        let _ = contest(requests, rest_key);
         return Completed::Nothing;
     };
     requests.drop_start(key);
     let measured = start.tid != FOREIGN_QUEUER;
-    if contested(requests, key) || nr_sector > start.nr_sector {
-        let _ = contest(requests, key);
+    if failed || contested(requests, key) || nr_sector > start.nr_sector {
+        if !failed {
+            let _ = contest(requests, key);
+        }
+        let _ = contest(requests, rest_key);
         return if measured {
             Completed::Refused
         } else {

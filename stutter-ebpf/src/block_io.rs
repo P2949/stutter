@@ -18,8 +18,8 @@ use crate::{
     },
     drop_counters::increment_drop_counter,
     trace_offsets::{
-        BLOCK_RQ_COMPLETE_NR_SECTOR_OFFSET, BLOCK_RQ_COMPLETE_RWBS_OFFSET,
-        BLOCK_RQ_ISSUE_NR_SECTOR_OFFSET, BLOCK_RQ_KEY_OFFSET,
+        BLOCK_RQ_COMPLETE_ERROR_OFFSET, BLOCK_RQ_COMPLETE_NR_SECTOR_OFFSET,
+        BLOCK_RQ_COMPLETE_RWBS_OFFSET, BLOCK_RQ_ISSUE_NR_SECTOR_OFFSET, BLOCK_RQ_KEY_OFFSET,
     },
     trace_read::{read_u32, read_u64},
 };
@@ -105,7 +105,10 @@ pub(crate) fn try_block_rq_complete(ctx: TracePointContext) -> u32 {
 
     let ended = if request_key_offset == 0 {
         let rest = block_request_key(sector.wrapping_add(u64::from(nr_sector)), dev, 0, flags);
-        match complete_in_flight(&mut InFlightMaps, key, nr_sector, rest) {
+        let error_offset =
+            unsafe { core::ptr::read_volatile(&raw const BLOCK_RQ_COMPLETE_ERROR_OFFSET) };
+        let failed = read_u32_or_zero(&ctx, error_offset) != 0;
+        match complete_in_flight(&mut InFlightMaps, key, nr_sector, rest, failed) {
             Completed::Measured(start) => Some(start),
             Completed::Refused => {
                 increment_drop_counter(DROP_BLOCK_FALLBACK_KEY_COLLISION);

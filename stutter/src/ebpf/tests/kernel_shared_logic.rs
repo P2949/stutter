@@ -439,13 +439,16 @@ fn identical_keys_in_flight_give_no_completion_to_a_measured_request() {
         assert!(issue_in_flight(&mut flight, 7, start(second, 8)));
         for _ in 0..3 {
             assert!(!matches!(
-                complete_in_flight(&mut flight, 7, 8, 9),
+                complete_in_flight(&mut flight, 7, 8, 9, false),
                 Completed::Measured(_)
             ));
         }
         // The key is never trusted again.
         assert!(issue_in_flight(&mut flight, 7, start(216, 8)));
-        assert_eq!(complete_in_flight(&mut flight, 7, 8, 9), Completed::Refused);
+        assert_eq!(
+            complete_in_flight(&mut flight, 7, 8, 9, false),
+            Completed::Refused
+        );
     }
 }
 
@@ -454,13 +457,16 @@ fn a_partial_completion_is_followed_to_where_the_rest_starts() {
     let mut flight = FlightModel::default();
     issue_in_flight(&mut flight, 1, start(213, 64));
     // Nothing done, then part of it, then the rest.
-    assert_eq!(complete_in_flight(&mut flight, 1, 0, 1), Completed::Nothing);
     assert_eq!(
-        complete_in_flight(&mut flight, 1, 52, 2),
+        complete_in_flight(&mut flight, 1, 0, 1, false),
         Completed::Nothing
     );
     assert_eq!(
-        complete_in_flight(&mut flight, 2, 12, 3),
+        complete_in_flight(&mut flight, 1, 52, 2, false),
+        Completed::Nothing
+    );
+    assert_eq!(
+        complete_in_flight(&mut flight, 2, 12, 3, false),
         Completed::Measured(start(213, 12))
     );
     assert!(flight.starts.is_empty() && flight.shared.marks.is_empty());
@@ -468,13 +474,57 @@ fn a_partial_completion_is_followed_to_where_the_rest_starts() {
     // The rest of a foreign request lands where a target's is in flight.
     issue_in_flight(&mut flight, 5, start(214, 8));
     issue_in_flight(&mut flight, 4, start(FOREIGN_QUEUER, 16));
-    assert_eq!(complete_in_flight(&mut flight, 4, 8, 5), Completed::Nothing);
-    assert_eq!(complete_in_flight(&mut flight, 5, 8, 6), Completed::Refused);
+    assert_eq!(
+        complete_in_flight(&mut flight, 4, 8, 5, false),
+        Completed::Nothing
+    );
+    assert_eq!(
+        complete_in_flight(&mut flight, 5, 8, 6, false),
+        Completed::Refused
+    );
 
     // More done than is left is another request's completion.
     issue_in_flight(&mut flight, 8, start(213, 8));
     assert_eq!(
-        complete_in_flight(&mut flight, 8, 16, 9),
+        complete_in_flight(&mut flight, 8, 16, 9, false),
+        Completed::Refused
+    );
+}
+
+/// A52-05 review: what was left of a request whose start was lost took the start of the next one issued there.
+#[test]
+fn the_rest_of_a_request_that_cannot_be_followed_takes_no_later_start() {
+    // No start at all under the key, then part of the request done.
+    let mut flight = FlightModel::default();
+    assert_eq!(
+        complete_in_flight(&mut flight, 1, 52, 2, false),
+        Completed::Nothing
+    );
+    issue_in_flight(&mut flight, 2, start(213, 12));
+    assert_eq!(
+        complete_in_flight(&mut flight, 2, 12, 3, false),
+        Completed::Refused
+    );
+
+    // Two requests met under the key.
+    let mut flight = FlightModel::default();
+    issue_in_flight(&mut flight, 1, start(214, 64));
+    issue_in_flight(&mut flight, 1, start(FOREIGN_QUEUER, 64));
+    assert_eq!(
+        complete_in_flight(&mut flight, 1, 52, 2, false),
+        Completed::Refused
+    );
+    issue_in_flight(&mut flight, 2, start(213, 12));
+    assert_eq!(
+        complete_in_flight(&mut flight, 2, 12, 3, false),
+        Completed::Refused
+    );
+
+    // A failed completion, which may name a request that was never issued, measures nothing.
+    let mut flight = FlightModel::default();
+    issue_in_flight(&mut flight, 1, start(213, 8));
+    assert_eq!(
+        complete_in_flight(&mut flight, 1, 8, 2, true),
         Completed::Refused
     );
 }
@@ -488,7 +538,10 @@ fn a_refused_start_marks_its_key_so_that_its_completion_takes_no_other() {
     assert!(issue_in_flight(&mut flight, 7, start(FOREIGN_QUEUER, 8)));
     flight.full = false;
     issue_in_flight(&mut flight, 7, start(213, 8));
-    assert_eq!(complete_in_flight(&mut flight, 7, 8, 9), Completed::Refused);
+    assert_eq!(
+        complete_in_flight(&mut flight, 7, 8, 9, false),
+        Completed::Refused
+    );
     flight.full = true;
     flight.shared.capacity = 0;
     flight.shared.marks.clear();

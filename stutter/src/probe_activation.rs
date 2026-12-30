@@ -415,6 +415,7 @@ mod tests {
             block_rq_issue_nr_sector_offset: Some(24),
             block_rq_issue_rwbs_offset: Some(32),
             block_rq_requeue_rwbs_offset: Some(30),
+            block_rq_complete_error_offset: Some(28),
             block_rq_complete_nr_sector_offset: Some(24),
             block_rq_complete_rwbs_offset: Some(32),
             kms: crate::drm_tracepoints::KmsTracepointAvailability::unavailable(),

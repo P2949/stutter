@@ -25,6 +25,7 @@ fn attach_test_tracepoints() -> TracepointAvailability {
         block_rq_issue_nr_sector_offset: None,
         block_rq_issue_rwbs_offset: None,
         block_rq_requeue_rwbs_offset: None,
+        block_rq_complete_error_offset: None,
         block_rq_complete_nr_sector_offset: None,
         block_rq_complete_rwbs_offset: None,
         kms: drm_tracepoints::KmsTracepointAvailability::unavailable(),

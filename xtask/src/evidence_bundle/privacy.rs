@@ -28,19 +28,19 @@ pub(crate) const PLACEHOLDERS: [(&str, &str); 10] = [
 ];
 const EMAIL_PLACEHOLDER: &str = "<EMAIL>";
 
-/// A directory name may hold spaces, so a path runs to a quote, an escaped end of string or line, the next option,
-/// assignment or path, or the end of the line. What follows it on the line may be lost, never published.
+/// A directory name may hold spaces, apostrophes, commas and colons, so a path runs to a double quote, an escaped
+/// end of string or line, or the end of the line. What follows it on the line may be lost, never published.
 static MOUNT_PATH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r"(?<![A-Za-z0-9._>-])/(?:run/media|mnt|media|srv|data)/",
-        r#"(?:(?!\\["nrt]| --| /| [A-Za-z_]+=|, |: )[^"'\n])+"#,
+        r"(?:(?<![A-Za-z0-9._>-])|(?<=-[IL]))/(?:run/media|mnt|media|srv|data)/",
+        r#"(?:(?!\\["nr])[^"\n])+"#,
     ))
     .expect("a fixed pattern compiles")
 });
 
 /// A drive letter and what follows it, such as a Wine path to the host's files.
 static WINDOWS_PATH: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?<![A-Za-z0-9])[A-Za-z]:(?:\\{1,4}(?![nrt](?![A-Za-z]))|/(?!/))[^"'\n]+"#)
+    Regex::new(r#"(?<![A-Za-z0-9])[A-Za-z]:(?:\\{1,4}(?![nrt](?![A-Za-z]))|/(?!/))[^"\n]+"#)
         .expect("a fixed pattern compiles")
 });
 
@@ -68,7 +68,26 @@ static SECRET_QUOTED: LazyLock<Regex> = LazyLock::new(|| {
 /// `["--auth-token","X"]`, `"api_key": "X"`, escaped or not. Group 1 is what stays.
 static SECRET_VALUE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r#"(?i)({SECRET_NAME}[\\"' \t=:,]+)(?!sanitized-secret|null\b|true\b|false\b|--|[{{\[<])([^\s\\"',\]}}]{{4,}})"#
+        r#"(?i)({SECRET_NAME}[\\"' \t=:,]+)(?!sanitized-secret|null\b|true\b|false\b|--|[{{\[<])((?:[^\s\\"',\]}}]|,(?![\s"'}}\]])){{4,}})"#
+    ))
+    .expect("a fixed pattern compiles")
+});
+
+/// Any key ending in a secret's name, such as `github_token=` or `"idToken":`, assigned with `=` or `:`.
+static SECRET_ASSIGNED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r#"(?i)((?:token|secret|password|passwd)\\*["']?[ \t]*[=:][ \t]*\\*["']?)"#,
+        r#"(?!sanitized-secret|null\b|true\b|false\b|[{\[<\\"'])"#,
+        r#"((?:[^\s\\"',\]}]|,(?![\s"'}\]])){4,})"#,
+    ))
+    .expect("a fixed pattern compiles")
+});
+
+/// A cookie header's whole value.
+static COOKIE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r#"(?i)((?<![A-Za-z0-9_])cookie\\*["']?[ \t]*:[ \t]*\\*["']?)"#,
+        r#"(?!sanitized-secret|null\b|[{\[<\\"' \t])([^"\\\n]{4,})"#,
     ))
     .expect("a fixed pattern compiles")
 });
@@ -76,8 +95,8 @@ static SECRET_VALUE: LazyLock<Regex> = LazyLock::new(|| {
 /// What follows an authorization scheme.
 static AUTHORIZATION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r#"(?i)(authorization\\*["']?[ \t]*[:=][ \t]*\\*["']?(?:basic|bearer|token)[ \t]+)"#,
-        r#"(?!sanitized-secret)([^\s\\"',]{4,})"#,
+        r#"(?i)(authorization\\*["']?[ \t]*[:=][ \t]*\\*["']?(?:(?:basic|bearer|token)[ \t]+)?)"#,
+        r#"(?!sanitized-secret|basic\b|bearer\b|token\b|null\b|[{\[<\\"'])([^\s\\"',]{4,})"#,
     ))
     .expect("a fixed pattern compiles")
 });
@@ -92,6 +111,7 @@ static URL_CREDENTIALS: LazyLock<Regex> = LazyLock::new(|| {
 fn after_escape(bytes: &[u8], start: usize) -> bool {
     let before = &bytes[..start];
     matches!(before, [.., b'\\', b'n' | b't' | b'r'])
+        || matches!(before, [.., b'\\', b'x', a, b] if a.is_ascii_hexdigit() && b.is_ascii_hexdigit())
         || matches!(before, [.., b'%', a, b] if a.is_ascii_hexdigit() && b.is_ascii_hexdigit())
         || (before.len() >= 6
             && before[before.len() - 6..].starts_with(b"\\u")
@@ -216,7 +236,7 @@ impl Redactor {
             .replace_all(&text, "${1}sanitized-secret")
             .into_owned();
         text = redact_identifiers(&text);
-        for secret in [&SECRET_QUOTED, &SECRET_VALUE] {
+        for secret in [&SECRET_QUOTED, &SECRET_VALUE, &SECRET_ASSIGNED, &COOKIE] {
             text = secret
                 .replace_all(&text, "${1}sanitized-secret")
                 .into_owned();
@@ -340,6 +360,8 @@ pub(crate) fn scan(text: &str, literal_hashes: &BTreeSet<String>) -> Vec<Finding
         let secrets = [
             &SECRET_QUOTED,
             &SECRET_VALUE,
+            &SECRET_ASSIGNED,
+            &COOKIE,
             &AUTHORIZATION,
             &URL_CREDENTIALS,
         ];
@@ -481,6 +503,18 @@ mod tests {
             ("https://bob:DUMMYVALUE123@example.org/x", "DUMMYVALUE"),
             (r#"SESSION_TOKEN="correct horse battery""#, "horse"),
             ("--client-secret -DUMMYVALUE123", "DUMMYVALUE"),
+            ("/mnt/Games/Marvel's Spider-Man/save.dat", "Spider"),
+            ("/mnt/lib/Middle-earth: Shadow of War/x", "Shadow"),
+            ("/mnt/lib/Me, Myself/diary", "diary"),
+            ("cc -I/mnt/private/x", "private"),
+            (r"unit app-\x2dalice.scope", "alice"),
+            (r#"{"github_token":"DUMMYVALUE123"}"#, "DUMMYVALUE"),
+            ("discord_token=DUMMYVALUE123", "DUMMYVALUE"),
+            (r#""idToken": "DUMMYVALUE123""#, "DUMMYVALUE"),
+            ("Cookie: sid=DUMMYVALUE123", "DUMMYVALUE"),
+            ("Authorization: DUMMYVALUE123", "DUMMYVALUE"),
+            ("--token=abcd,EFGH5678", "EFGH"),
+            ("--auth-token ab,cdefgh12", "cdefgh"),
         ] {
             // A name is known only here; every other form is also refused unsanitized.
             if leaked != "alice" {
@@ -501,8 +535,8 @@ mod tests {
             assert_eq!(redactor().sanitize(text), text);
         }
         assert_eq!(
-            redactor().sanitize("/mnt/games/x --fast a=/media/y z=1"),
-            "<MOUNT> --fast a=<MOUNT> z=1"
+            redactor().sanitize("a \"/mnt/games/x\" --fast z=1"),
+            "a \"<MOUNT>\" --fast z=1"
         );
     }
 
@@ -516,7 +550,7 @@ mod tests {
         assert_eq!(
             clean,
             "<USER>_home host=<HOST>-2 <USER>.slice userdata/0 -accountid 0 \
-             \"-steamid\",\"0\" <MOUNT> <MOUNT> STEAM_ACCESS_TOKEN=sanitized-secret"
+             \"-steamid\",\"0\" <MOUNT>"
         );
         assert!(scan(&clean, &BTreeSet::new()).is_empty());
     }

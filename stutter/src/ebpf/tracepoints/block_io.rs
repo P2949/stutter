@@ -20,6 +20,7 @@ pub(crate) struct BlockIoTracepointOffsets {
     pub(crate) block_rq_issue_nr_sector_offset: Option<u32>,
     pub(crate) block_rq_issue_rwbs_offset: Option<u32>,
     pub(crate) block_rq_requeue_rwbs_offset: Option<u32>,
+    pub(crate) block_rq_complete_error_offset: Option<u32>,
     pub(crate) block_rq_complete_nr_sector_offset: Option<u32>,
     pub(crate) block_rq_complete_rwbs_offset: Option<u32>,
 }
@@ -132,6 +133,9 @@ pub(crate) fn validate_block_io_tracepoint_offsets(events_root: &Path) -> BlockI
         return BlockIoTracepointOffsets::default();
     }
 
+    let block_rq_complete_error_offset =
+        validated_tracepoint_field_offset(&complete, "error", 4, "int error");
+
     BlockIoTracepointOffsets {
         block_rq: true,
         block_rq_has_rwbs: block_rq_issue_rwbs_offset.is_some()
@@ -140,6 +144,7 @@ pub(crate) fn validate_block_io_tracepoint_offsets(events_root: &Path) -> BlockI
         block_rq_issue_nr_sector_offset,
         block_rq_issue_rwbs_offset,
         block_rq_requeue_rwbs_offset,
+        block_rq_complete_error_offset,
         block_rq_complete_nr_sector_offset,
         block_rq_complete_rwbs_offset,
     }
