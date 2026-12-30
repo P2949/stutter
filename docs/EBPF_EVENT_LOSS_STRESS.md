@@ -33,7 +33,7 @@ Force a small ring buffer to confirm drop counters and data-quality warnings are
 visible:
 
 ```bash
-sudo stutter monitor --duration 10s --target-pid "$PID" --ebpf-ringbuf-size-kb 64
+sudo stutter record --duration 10 --target-pid "$PID" --ebpf-ringbuf-size-kb 64
 ```
 
 Expected result: if event pressure exceeds the small ring buffer, reports should
@@ -44,7 +44,7 @@ show nonzero drop counters or degraded data quality instead of silent success.
 Repeat with a larger buffer to verify losses disappear or materially decrease:
 
 ```bash
-sudo stutter monitor --duration 10s --target-pid "$PID" --ebpf-ringbuf-size-kb 4096
+sudo stutter record --duration 10 --target-pid "$PID" --ebpf-ringbuf-size-kb 4096
 ```
 
 Expected result: `DROP_RINGBUF_RESERVE_FAILED` should be zero or lower than the
@@ -55,7 +55,7 @@ small-buffer run under the same workload.
 Stress map sizing with many target tasks:
 
 ```bash
-sudo stutter monitor --duration 10s --tree-pid "$PID" --target-max-tasks 1024
+sudo stutter record --duration 10 --tree-pid "$PID" --max-tasks 1024
 ```
 
 Expected result: wakeup-data, runnable-task, and previous-fault maps should not
@@ -93,9 +93,12 @@ silent: record once with `--cpu-freq` and once with `--no-cpu-freq` under the sa
 bursty workload and a small buffer.
 
 ```bash
-sudo stutter monitor --duration 10s --target-pid "$PID" --cpu-freq --ebpf-ringbuf-size-kb 64
-sudo stutter monitor --duration 10s --target-pid "$PID" --no-cpu-freq --ebpf-ringbuf-size-kb 64
+sudo stutter record --duration 10 --target-pid "$PID" --cpu-freq --ebpf-ringbuf-size-kb 64
+sudo stutter record --duration 10 --target-pid "$PID" --no-cpu-freq --ebpf-ringbuf-size-kb 64
 ```
+
+The run is only a test of this if `cpu_freq_samples.json` is not empty. A driver that lets the hardware pick the
+frequency (`intel_pstate` in active mode, on the host this was tried on) emitted no event at all.
 
 Expected result: any extra loss in the `--cpu-freq` run appears as
 `DROP_RINGBUF_RESERVE_FAILED` or degraded data quality.
