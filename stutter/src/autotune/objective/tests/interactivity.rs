@@ -24,25 +24,30 @@ fn judged(baseline: (u64, u64), candidate: (u64, u64)) -> ExperimentResult {
     )
 }
 
-/// A52-07: one late event more or less is not a change, in either direction, whatever the score says.
+/// A52-07: one late event fewer is not an improvement, and the objective's own rate calls neither direction a change.
+/// A rise is still reverted by the score's guard, which tolerates none: that veto is kept.
 #[test]
-fn a_difference_within_the_counts_noise_neither_improves_nor_regresses() {
+fn a_difference_within_the_counts_noise_earns_nothing() {
     for (baseline, candidate) in [
         ((1, 1_000), (0, 1_000)),
-        ((0, 1_000), (1, 1_000)),
         ((3, 1_000), (0, 1_000)),
-        ((2, 100), (20, 1_000)),
         ((10, 1_000), (7, 1_000)),
     ] {
         let result = judged(baseline, candidate);
-        // Equal rates leave the score to speak; different ones within noise earn nothing.
-        let equal = baseline.0 * candidate.1 == candidate.0 * baseline.1;
-        assert_eq!(
+        assert!(
             matches!(result, ExperimentResult::Inconclusive { .. }),
-            !equal,
             "{baseline:?} {candidate:?}: {result:?}"
         );
     }
+    // Equal rates over unequal durations leave the score to speak.
+    assert!(matches!(
+        judged((2, 100), (20, 1_000)),
+        ExperimentResult::Improved { .. }
+    ));
+    assert!(matches!(
+        judged((0, 1_000), (1, 1_000)),
+        ExperimentResult::Regressed { .. }
+    ));
 }
 
 #[test]
