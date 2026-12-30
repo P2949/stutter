@@ -151,18 +151,29 @@ pub(super) fn compare_interactivity_objective(
     input: ObjectiveComparisonInput<'_>,
     generic_score_result: ExperimentResult,
 ) -> ExperimentResult {
-    match foreground_over_5ms_comparison(&input) {
-        PrimaryMetricComparison::Improved => {
-            let of =
-                |signals, score| foreground_over_5ms_per_sample(signals, score).map_or(0.0, rate);
-            let baseline = of(input.baseline_signals, input.baseline);
-            let candidate = of(input.candidate_signals, input.candidate);
-            improved_with_generic_guard(generic_score_result, baseline, candidate)
-        }
-        PrimaryMetricComparison::Regressed => objective_regressed(&input),
-        PrimaryMetricComparison::Unchanged | PrimaryMetricComparison::Missing => {
-            generic_score_result
-        }
+    let Some((baseline, candidate)) =
+        foreground_over_5ms_per_sample(input.baseline_signals, input.baseline).zip(
+            foreground_over_5ms_per_sample(input.candidate_signals, input.candidate),
+        )
+    else {
+        return generic_score_result;
+    };
+    if significantly_higher(candidate, baseline) {
+        return objective_regressed(&input);
+    }
+    if baseline.0 >= MINIMUM_PRIMARY_COUNT && significantly_higher(baseline, candidate) {
+        return improved_with_generic_guard(generic_score_result, rate(baseline), rate(candidate));
+    }
+    // A difference the counts cannot tell from noise earns nothing, whatever the score says.
+    let differs = rate(candidate) != rate(baseline);
+    match generic_score_result {
+        ExperimentResult::Improved { .. } if differs => ExperimentResult::Inconclusive {
+            reason: format!(
+                "foreground late events went from {} in {} samples to {} in {}, within their noise",
+                baseline.0, baseline.1, candidate.0, candidate.1
+            ),
+        },
+        other => other,
     }
 }
 

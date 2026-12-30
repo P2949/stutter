@@ -3,6 +3,9 @@
 //! The floors come from ten identical 30 s recordings of a synthetic CPU and disk load on one idle host, not from
 //! a game. In the steady half of them the count of block I/O events over its floor stayed within 4% while the worst
 //! latency rose by up to 24% from one window to the next, and every interrupt handler stayed under its floor.
+//!
+//! They are provisional. The recordings they were chosen from are the ones they were compared with, later windows of
+//! the same runs varied more, and nothing held out has judged them: they are not validated evidence of anything.
 
 use super::{
     ObjectiveComparisonInput,

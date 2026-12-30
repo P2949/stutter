@@ -41,7 +41,8 @@ fn signals(
         ObjectiveKind::GameRunnableLatency => runnable::runnable(score, value * 1_000_000),
         ObjectiveKind::DesktopInteractivity | ObjectiveKind::BrowserInteractivity => {
             ObjectiveSignals {
-                foreground_over_5ms: Some(value),
+                // Scaled past the noise of its 100 samples.
+                foreground_over_5ms: Some(value * 10),
                 ..ObjectiveSignals::from_window_score(score)
             }
         }
