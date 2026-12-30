@@ -11,7 +11,8 @@ use super::sha256::sha256_hex;
 use crate::sanitize_run::redact_identifiers;
 
 /// Placeholders and what they replace; recorded in every receipt.
-pub(crate) const PLACEHOLDERS: [(&str, &str); 10] = [
+pub(crate) const PLACEHOLDERS: [(&str, &str); 11] = [
+    ("<PATH>", "path under no published system root"),
     (
         "<MOUNT>",
         "path under /mnt, /media, /run/media, /srv or /data",
@@ -34,6 +35,18 @@ static MOUNT_PATH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?:(?<![A-Za-z0-9._>-])|(?<=-[IL]))/(?:run/media|mnt|media|srv|data)/",
         r#"(?:(?!\\["nr])[^"\n])+"#,
+    ))
+    .expect("a fixed pattern compiles")
+});
+
+/// An absolute path under no root that describes the system rather than its owner: what is published is listed, and
+/// everything else is taken out to the end of its quotes or line.
+static UNLISTED_PATH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?:(?<![A-Za-z0-9._>}\-/<])|(?<=file://))/",
+        r"(?!(?:nix|proc|sys|dev|usr|etc|bin|sbin|boot|build|org|var/lib/stutter|run/current-system",
+        r"|run/booted-system|run/wrappers|run/stutter|system\.slice|user\.slice|init\.scope)(?![A-Za-z0-9_.\-]))",
+        r#"[A-Za-z0-9._~\-]+/(?:(?!\\["nr])[^"\n])*"#,
     ))
     .expect("a fixed pattern compiles")
 });
@@ -252,6 +265,7 @@ impl Redactor {
         if let Some(host) = &self.host {
             text = replace_name(&text, host, "<HOST>");
         }
+        text = UNLISTED_PATH.replace_all(&text, "<PATH>").into_owned();
         replace_emails(&text)
     }
 }
@@ -553,6 +567,31 @@ mod tests {
              \"-steamid\",\"0\" <MOUNT>"
         );
         assert!(scan(&clean, &BTreeSet::new()).is_empty());
+    }
+
+    #[test]
+    fn a_path_under_no_listed_root_is_not_published() {
+        for (text, clean) in [
+            ("cwd=/opt/games/holiday photos", "cwd=<PATH>"),
+            (
+                r#"{"path":"/vault/private/x","n":1}"#,
+                r#"{"path":"<PATH>","n":1}"#,
+            ),
+            ("file:///opt/private/x", "file://<PATH>"),
+            ("PATH_LIST=ab:/opt/private/x", "PATH_LIST=ab:<PATH>"),
+            ("/var/log/private", "<PATH>"),
+            ("/running/private/x", "<PATH>"),
+        ] {
+            assert_eq!(redactor().sanitize(text), clean, "{text}");
+        }
+        for text in [
+            "/nix/store/abc-x/bin/x /proc/12/status /sys/class/drm /dev/nvme0n1",
+            "/user.slice/user-1000.slice/app.scope /org/freedesktop/systemd1",
+            "/var/lib/stutter/x /run/current-system/sw/bin/nix",
+            "see https://example.org/a/b and 8/8 of a/b/c",
+        ] {
+            assert_eq!(redactor().sanitize(text), text);
+        }
     }
 
     #[test]

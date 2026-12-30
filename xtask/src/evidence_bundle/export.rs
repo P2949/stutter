@@ -62,15 +62,40 @@ fn is_log(relative: &str) -> bool {
 /// Fields that describe the platform rather than this machine's owner, kept as they are when they read as one.
 const PROVENANCE_FIELDS: [&str; 4] = ["distribution", "kernel_release", "cpu_model", "rust"];
 
-/// The compiler and distribution fields are several lines, with the URLs `/etc/os-release` carries.
-fn reads_as_provenance(text: &str) -> bool {
-    text.len() <= 2_000
-        && ["/home", "/root", "/mnt/", "/media/", "/run/", "/tmp/"]
+/// Whether a provenance field holds only what its schema allows; anything else is sanitized like any other text.
+fn reads_as_provenance(field: &str, text: &str) -> bool {
+    let made_of = |text: &str, others: &str| {
+        text.chars()
+            .all(|c| c.is_ascii_alphanumeric() || others.contains(c))
+    };
+    let lines = |test: &dyn Fn(&str) -> bool| text.len() <= 1_000 && text.lines().all(test);
+    match field {
+        "kernel_release" => text.len() <= 100 && made_of(text, "._+-"),
+        "cpu_model" => text.len() <= 200 && made_of(text, " _.()@+-"),
+        "distribution" => lines(&|line| {
+            line.split_once('=').is_some_and(|(key, value)| match key {
+                "ID" | "VERSION_ID" | "NAME" | "VERSION" | "PRETTY_NAME" | "VERSION_CODENAME"
+                | "BUILD_ID" => made_of(value, " ._\"()-"),
+                "HOME_URL" => value.starts_with("\"https://") && made_of(value, "._\"-:/"),
+                _ => false,
+            })
+        }),
+        "rust" => lines(&|line| {
+            [
+                "rustc ",
+                "binary: ",
+                "commit-hash: ",
+                "commit-date: ",
+                "host: ",
+                "release: ",
+                "LLVM version: ",
+            ]
             .iter()
-            .all(|private| !text.contains(private))
-        && text
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || " _-.()@+=#:~\"'/,;?&%\n".contains(c))
+            .any(|start| line.starts_with(start))
+                && made_of(line, " _-.():+")
+        }),
+        _ => false,
+    }
 }
 
 fn local_redactor(root: &Path, raw: &Path) -> anyhow::Result<Redactor> {
@@ -97,8 +122,10 @@ fn portable_environment(environment: &Value, redactor: &Redactor) -> anyhow::Res
         let Some(value) = environment.get(name) else {
             continue;
         };
-        let kept =
-            PROVENANCE_FIELDS.contains(&name) && value.as_str().is_some_and(reads_as_provenance);
+        let kept = PROVENANCE_FIELDS.contains(&name)
+            && value
+                .as_str()
+                .is_some_and(|text| reads_as_provenance(name, text));
         let value = if kept {
             value.clone()
         } else {
@@ -170,7 +197,8 @@ pub fn export_bundle(root: &Path, raw: &Path, out: &Path) -> anyhow::Result<()> 
             // A file name can carry identity as well as its text can.
             let name = redactor.sanitize(&relative);
             ensure!(
-                publishable_name(&name),
+                publishable_name(&name)
+                    && super::privacy::scan(&name, &Default::default()).is_empty(),
                 "refusing a file whose name cannot be published"
             );
             // What sanitizing again would still change is something it cannot settle.
@@ -332,6 +360,13 @@ mod tests {
 
         assert_eq!(portable["distribution"], distribution);
         assert_eq!(portable["suite"], "<USER>");
-        assert!(!reads_as_provenance("NAME=x\nDIR=/home/x"));
+        for (field, text) in [
+            ("distribution", "NAME=x\nDIR=/home/x"),
+            ("cpu_model", "CPU of /home/x"),
+            ("kernel_release", "6.18 x"),
+            ("rust", "rustc 1.0\nsysroot: /opt/x"),
+        ] {
+            assert!(!reads_as_provenance(field, text), "{text}");
+        }
     }
 }
