@@ -422,10 +422,10 @@ fn masks_compare_by_the_cpus_they_name() {
     assert_eq!(normalize_affinity("00000000"), "0");
 }
 
-/// The kernel refuses the write to an interrupt it places itself (on this host: `EPERM` for every NVMe I/O queue, the
-/// admin queue accepted). The refusal is named, nothing changes and no rollback is owed; any other failure stays one.
+/// A52-08: an `EPERM` or `EIO` is a refusal, not proof of management, which only the kernel's flag gives. Any other
+/// failure stays one.
 #[test]
-fn a_write_the_kernel_refuses_is_named_as_a_managed_interrupt_and_changes_nothing() {
+fn a_refused_write_is_named_for_what_is_known_and_changes_nothing() {
     let root = temp_irq_root("kernel-managed");
     write_fake_irq(&root, 44, "amdgpu", "0001");
     let action = action(&root);
@@ -433,10 +433,18 @@ fn a_write_the_kernel_refuses_is_named_as_a_managed_interrupt_and_changes_nothin
     let refused = |_: &Path, _: &str| -> anyhow::Result<()> {
         Err(anyhow::Error::from(std::io::Error::from_raw_os_error(libc::EPERM)).context("write"))
     };
-    let error = action
-        .apply_through(&permissive_policy(), refused)
-        .unwrap_err()
-        .to_string();
+    let debug = root.join("debug");
+    fs::create_dir_all(&debug).unwrap();
+    let refusal = || {
+        action
+            .apply_through(&permissive_policy(), refused, &debug)
+            .unwrap_err()
+            .to_string()
+    };
+    let error = refusal();
+    assert!(error.contains("IrqAffinityPlacementRefused"), "{error}");
+    fs::write(debug.join("44"), "dstate: IRQD_AFFINITY_MANAGED\n").unwrap();
+    let error = refusal();
     assert!(error.contains("IrqAffinityKernelManaged"), "{error}");
     assert_eq!(fs::read_to_string(&file).unwrap().trim(), "0001");
 
@@ -446,9 +454,54 @@ fn a_write_the_kernel_refuses_is_named_as_a_managed_interrupt_and_changes_nothin
     let error = format!(
         "{:#}",
         action
-            .apply_through(&permissive_policy(), full)
+            .apply_through(&permissive_policy(), full, &debug)
             .unwrap_err()
     );
-    assert!(!error.contains("IrqAffinityKernelManaged"), "{error}");
+    assert!(!error.contains("IrqAffinity"), "{error}");
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_file_that_does_not_open_is_a_denial_and_not_a_managed_interrupt() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = temp_irq_root("denied");
+    write_fake_irq(&root, 44, "amdgpu", "0001");
+    let file = root.join("44").join("smp_affinity");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o400)).unwrap();
+    let error = super::sysfs::write_trimmed(&file, "0002").unwrap_err();
+    assert!(error.downcast_ref::<super::sysfs::NotOpened>().is_some());
+    let _ = fs::remove_dir_all(root);
+}
+
+/// The write lands as something else, or cannot be read back: the old mask returns before the error does.
+#[test]
+fn a_write_that_does_not_verify_is_undone_before_it_is_reported() {
+    let root = temp_irq_root("unverified");
+    write_fake_irq(&root, 44, "amdgpu", "0001");
+    let action = action(&root);
+    let file = root.join("44").join("smp_affinity");
+    let misplaced = |path: &Path, value: &str| -> anyhow::Result<()> {
+        // The requested mask lands as another; the original is taken as written.
+        let value = if value == "0001" { value } else { "0004" };
+        Ok(fs::write(path, value)?)
+    };
+    let error = format!(
+        "{:#}",
+        action
+            .apply_through(&permissive_policy(), misplaced, &root)
+            .unwrap_err()
+    );
+    assert!(error.contains("IrqAffinityVerificationFailed"), "{error}");
+    assert!(error.contains("original mask is restored"), "{error}");
+    assert_eq!(fs::read_to_string(&file).unwrap().trim(), "0001");
+
+    let lost = |path: &Path, _: &str| -> anyhow::Result<()> { Ok(fs::remove_file(path)?) };
+    let error = format!(
+        "{:#}",
+        action
+            .apply_through(&permissive_policy(), lost, &root)
+            .unwrap_err()
+    );
+    assert!(error.contains("could NOT be shown"), "{error}");
     let _ = fs::remove_dir_all(root);
 }

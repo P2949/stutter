@@ -190,11 +190,17 @@ fn observed_irq(
         return None;
     }
     // The interrupt already runs only there, whatever wider mask it is allowed: moving it would change nothing.
-    if std::fs::read_to_string(irq_root.join(irq.to_string()).join("effective_affinity")).is_ok_and(
-        |effective| normalize_affinity(effective.trim()) == normalize_affinity(&suggested_mask),
-    ) {
-        return None;
-    }
+    let placement_rationale =
+        match std::fs::read_to_string(irq_root.join(irq.to_string()).join("effective_affinity")) {
+            Ok(effective)
+                if normalize_affinity(effective.trim()) == normalize_affinity(&suggested_mask) =>
+            {
+                return None;
+            }
+            Ok(_) => placement_rationale,
+            // Proposed all the same, being for a person to apply, but not as if it were known to move anything.
+            Err(_) => format!("{placement_rationale}; effective affinity unknown"),
+        };
 
     let stable_identity = !irq_line.name.trim().is_empty();
     let known_device_mapping = stable_identity && !irq_line.kind.trim().is_empty();

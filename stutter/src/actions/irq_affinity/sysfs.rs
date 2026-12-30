@@ -1,4 +1,9 @@
-use std::{fs, fs::OpenOptions, path::Path};
+use std::{
+    fs,
+    fs::OpenOptions,
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 use anyhow::Context;
 
@@ -73,7 +78,22 @@ pub(super) fn read_trimmed(path: &Path) -> anyhow::Result<String> {
         .with_context(|| format!("failed to read {}", path.display()))
 }
 
+/// The file could not be opened for writing, so the kernel was never asked to place the interrupt.
+#[derive(Debug)]
+pub(super) struct NotOpened(PathBuf);
+
+impl std::fmt::Display for NotOpened {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "cannot open {} for writing", self.0.display())
+    }
+}
+
 pub(super) fn write_trimmed(path: &Path, value: &str) -> anyhow::Result<()> {
-    fs::write(path, value.trim())
+    let mut file = OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(path)
+        .map_err(|error| anyhow::Error::from(error).context(NotOpened(path.to_path_buf())))?;
+    file.write_all(value.trim().as_bytes())
         .with_context(|| format!("failed to write {} to {}", value.trim(), path.display()))
 }

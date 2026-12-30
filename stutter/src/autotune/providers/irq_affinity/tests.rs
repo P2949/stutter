@@ -496,7 +496,10 @@ fn provider_without_procfs() -> IrqAffinityProvider {
 }
 
 /// What the provider proposes for the hot IRQ 146, named `name`, whose effective affinity reads `effective`.
-fn proposals_for(name: &str, effective: Option<&str>) -> usize {
+fn proposals_for(
+    name: &str,
+    effective: Option<&str>,
+) -> Vec<crate::autotune::providers::CandidateProposal> {
     let irq_root = tempfile::tempdir().unwrap();
     if let Some(effective) = effective {
         let irq = irq_root.path().join("146");
@@ -508,33 +511,38 @@ fn proposals_for(name: &str, effective: Option<&str>) -> usize {
     let mut system_context = system_context_with_irq_line(vec![10_000, 2, 20_000, 30_000]);
     system_context.inventory.irq_lines[0].name = name.to_owned();
     system_context.inventory.irq_default_smp_affinity = Some("f".to_owned());
-    provider
-        .propose(&CandidateProviderInput {
-            observation: &observation,
-            daemon_policy: &policy(),
-            capabilities: &observation.capabilities,
-            system_health: &observation.system_health,
-            system_context: &system_context,
-            controller_state: &ControllerRuntimeState::default(),
-            profiles: &[],
-        })
-        .len()
+    provider.propose(&CandidateProviderInput {
+        observation: &observation,
+        daemon_policy: &policy(),
+        capabilities: &observation.capabilities,
+        system_health: &observation.system_health,
+        system_context: &system_context,
+        controller_state: &ControllerRuntimeState::default(),
+        profiles: &[],
+    })
 }
 
 #[test]
 fn a_queue_interrupt_the_kernel_manages_is_never_proposed() {
     for name in ["nvme0q1", "PCI-MSIX-0000:01:00.0 3-edge nvme12q3"] {
-        assert_eq!(proposals_for(name, None), 0, "{name}");
+        assert_eq!(proposals_for(name, None).len(), 0, "{name}");
     }
     // The admin queue is not managed, and neither is a device merely named alike.
     for name in ["nvme0q0", "nvmeq1", "amdgpu"] {
-        assert_eq!(proposals_for(name, None), 1, "{name}");
+        assert_eq!(proposals_for(name, None).len(), 1, "{name}");
     }
+}
+
+#[test]
+fn a_proposal_says_when_the_effective_mask_could_not_be_read() {
+    let said = |effective| format!("{:?}", proposals_for("amdgpu", effective)[0].candidate);
+    assert!(said(None).contains("effective affinity unknown"));
+    assert!(!said(Some("00000001\n")).contains("effective affinity unknown"));
 }
 
 #[test]
 fn an_interrupt_already_effective_on_the_target_is_not_proposed() {
     // CPU 1 is the quietest column, so mask 2 is the target.
-    assert_eq!(proposals_for("amdgpu", Some("00000002\n")), 0);
-    assert_eq!(proposals_for("amdgpu", Some("00000001\n")), 1);
+    assert_eq!(proposals_for("amdgpu", Some("00000002\n")).len(), 0);
+    assert_eq!(proposals_for("amdgpu", Some("00000001\n")).len(), 1);
 }

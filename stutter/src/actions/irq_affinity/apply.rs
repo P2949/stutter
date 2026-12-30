@@ -5,7 +5,8 @@ use anyhow::Context;
 use super::{
     model::{IrqAffinityAction, IrqAffinityPolicy, IrqAffinityRisk, IrqAffinitySnapshot},
     sysfs::{
-        ensure_writable_file, normalize_affinity, read_irq_device_hint, read_trimmed, write_trimmed,
+        NotOpened, ensure_writable_file, normalize_affinity, read_irq_device_hint, read_trimmed,
+        write_trimmed,
     },
     validate::{validate_affinity_value, validate_irq_identity, validate_policy_and_request},
 };
@@ -126,15 +127,38 @@ impl RollbackHandler for IrqAffinityRollbackHandler {
     }
 }
 
-/// Whether a failed write is the kernel's own answer that it places this interrupt: a managed interrupt, or one whose
-/// controller cannot move it. There is no readable flag for it (that needs IRQ debugfs); the refusal, `EPERM` or `EIO`
-/// on a file that opened for writing, is the signal, and it comes before anything changes.
-fn kernel_refuses_placement(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
+/// Where the kernel says what it manages, when IRQ debugfs is built and readable.
+const IRQ_DEBUG_ROOT: &str = "/sys/kernel/debug/irq/irqs";
+
+/// Why a write did not happen. A refusal alone does not say the interrupt is managed: only the kernel's own flag does.
+fn write_refusal(error: &anyhow::Error, irq_debug: &Path) -> Option<(&'static str, &'static str)> {
+    if error.downcast_ref::<NotOpened>().is_some() {
+        return Some((
+            "IrqAffinityDenied",
+            "the file did not open for writing, so nothing is known about the interrupt",
+        ));
+    }
+    let refused = error.chain().any(|cause| {
         cause
             .downcast_ref::<std::io::Error>()
             .and_then(std::io::Error::raw_os_error)
             .is_some_and(|code| code == libc::EPERM || code == libc::EIO)
+    });
+    if !refused {
+        return None;
+    }
+    let managed =
+        std::fs::read_to_string(irq_debug).is_ok_and(|text| text.contains("IRQD_AFFINITY_MANAGED"));
+    Some(if managed {
+        (
+            "IrqAffinityKernelManaged",
+            "the kernel manages this interrupt's placement",
+        )
+    } else {
+        (
+            "IrqAffinityPlacementRefused",
+            "the kernel refused the placement; whether it manages the interrupt is not known",
+        )
     })
 }
 
@@ -155,24 +179,53 @@ impl IrqAffinityAction {
     }
 
     pub fn apply_with_policy(&self, policy: &IrqAffinityPolicy) -> anyhow::Result<RollbackToken> {
-        self.apply_through(policy, write_trimmed)
+        self.apply_through(policy, write_trimmed, Path::new(IRQ_DEBUG_ROOT))
+    }
+
+    /// The mask was written and cannot be shown to be what was asked for: put the old one back before saying so,
+    /// because no token leaves here to do it later.
+    fn undo_unverified(
+        &self,
+        write: fn(&Path, &str) -> anyhow::Result<()>,
+        original: &str,
+        found: &str,
+    ) -> anyhow::Error {
+        let path = self.smp_affinity_path();
+        let restored = write(&path, original).is_ok()
+            && read_trimmed(&path)
+                .is_ok_and(|now| normalize_affinity(&now) == normalize_affinity(original));
+        let outcome = if restored {
+            "the original mask is restored"
+        } else {
+            "the original mask could NOT be shown to be restored"
+        };
+        ActionBoundaryError::restore_failed(
+            "irq_affinity",
+            format!(
+                "IrqAffinityVerificationFailed: IRQ {} smp_affinity requested={} {found}; {outcome} (original={original})",
+                self.irq, self.smp_affinity
+            ),
+        )
+        .into()
     }
 
     pub(super) fn apply_through(
         &self,
         policy: &IrqAffinityPolicy,
         write: fn(&Path, &str) -> anyhow::Result<()>,
+        irq_debug_root: &Path,
     ) -> anyhow::Result<RollbackToken> {
         let snapshot = self.collect_snapshot(policy)?;
         let path = self.smp_affinity_path();
 
         if snapshot.smp_affinity.trim() != self.smp_affinity.trim() {
             if let Err(error) = write(&path, &self.smp_affinity) {
-                if kernel_refuses_placement(&error) {
+                let debug = irq_debug_root.join(self.irq.to_string());
+                if let Some((code, meaning)) = write_refusal(&error, &debug) {
                     return Err(ActionBoundaryError::InvalidRequest {
                         action_kind: "irq_affinity",
                         reason: format!(
-                            "IrqAffinityKernelManaged: the kernel does not let userspace place IRQ {} ({}); nothing was changed",
+                            "{code}: IRQ {} ({}): {meaning}; nothing was changed ({error:#})",
                             self.irq, self.device_hint
                         ),
                     }
@@ -181,18 +234,17 @@ impl IrqAffinityAction {
                 return Err(error.context(format!("failed to write IRQ {} smp_affinity", self.irq)));
             }
 
-            let after = read_trimmed(&path)
-                .with_context(|| format!("failed to verify IRQ {} smp_affinity write", self.irq))?;
-
-            if normalize_affinity(&after) != normalize_affinity(&self.smp_affinity) {
-                return Err(ActionBoundaryError::restore_failed(
-                    "irq_affinity",
-                    format!(
-                        "IRQ {} smp_affinity verification failed: requested={} actual={}",
-                        self.irq, self.smp_affinity, after
-                    ),
-                )
-                .into());
+            let found = match read_trimmed(&path) {
+                Ok(after)
+                    if normalize_affinity(&after) == normalize_affinity(&self.smp_affinity) =>
+                {
+                    None
+                }
+                Ok(after) => Some(format!("actual={after}")),
+                Err(error) => Some(format!("unreadable ({error:#})")),
+            };
+            if let Some(found) = found {
+                return Err(self.undo_unverified(write, &snapshot.smp_affinity, &found));
             }
         }
 
