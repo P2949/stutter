@@ -1150,7 +1150,7 @@ Beside the studies of a campaign, private to its owner; none is part of the reda
 - `diagnosis-confinement.json`: written before case D2 restricts the game: the boot, the attempt, the game scope and its
   invocation, the CPUs asked for and the masks its threads had; removed once the restriction is proved off, or its unit
   ended, so it remains only where a driver was killed or the settlement was uncertain.
-- `fault-probe-*.json`, `fault-obligation-outcomes.json`, `fault-matrix-indexed.json`, `deploy-receipt-indexed.json` and
+- `fault-probe-*.json`, `fault-obligation-outcomes.json`, `fault-matrix-indexed.json`, `deploy-receipt-indexed.json`, `deploy-review-indexed.json` and
   `evidence-index.json`: the fault matrix and the campaign's own copy of the receipts its verdict was judged from.
 
 ### Records beside a study or campaign

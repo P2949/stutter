@@ -58,7 +58,8 @@ pub(crate) fn whole_disks(class_block: &Path) -> anyhow::Result<Vec<(u32, u32)>>
         fs::read_dir(class_block).with_context(|| format!("listing {}", class_block.display()))?
     {
         let device = entry?.path();
-        if !device.join("partition").try_exists()? {
+        // A hidden device, such as one path of a multipath disk, has no number and takes no requests of its own.
+        if !device.join("partition").try_exists()? && device.join("dev").try_exists()? {
             let dev = kernel_dev(&device.join("dev"))?;
             pairs.push((dev, dev));
         }
@@ -117,6 +118,9 @@ mod tests {
             vec![((8 << 20) | 1, 8 << 20), ((259 << 20) | 5, 259 << 20)]
         );
 
+        let hidden = devices.join("nvme0c0n1");
+        fs::create_dir_all(&hidden).unwrap();
+        symlink(&hidden, class.join("nvme0c0n1")).unwrap();
         assert_eq!(
             whole_disks(&class).unwrap(),
             vec![(8 << 20, 8 << 20), (259 << 20, 259 << 20)]

@@ -162,3 +162,36 @@ fn an_unreadable_raw_record_refuses_finalization_and_only_a_missing_one_is_absen
     }));
     assert!(not_a_file.is_err());
 }
+
+/// The final gate is judged from the campaign's copies, so what G8 reads has to be among them.
+#[test]
+fn a_finalized_campaign_keeps_the_owners_review_and_the_validation_log_it_names() {
+    let root = tempfile::tempdir().unwrap();
+    private(root.path());
+    let digest = intent().digest().unwrap();
+    let uid = crate::syscall::geteuid();
+    let campaign_path = root.path().join(&digest[..16]);
+    private(&campaign_path);
+    put(
+        &campaign_path.join("intent.json"),
+        &serde_json::to_vec(&intent()).unwrap(),
+    );
+    let log = vec![b'v'; 512 * 1024];
+    let named = stutter_core::hash::sha256_hex(&log);
+    let log_name = format!("nix-validation-{named}.log");
+    put(&root.path().join(&log_name), &log);
+    let review = serde_json::json!({
+        "reviewed_unix": 5, "toplevel": "/nix/store/new", "nix_validation_receipt_sha256": named,
+        "nix_validation_exit_status": 0, "activation_scope_accepted": true,
+    });
+    put(
+        &root.path().join("deploy-review-5.json"),
+        &serde_json::to_vec(&review).unwrap(),
+    );
+    let campaign = File::from(crate::syscall::open_dir_no_symlinks(&campaign_path).unwrap());
+    record(root.path(), &campaign, uid, 10, None).unwrap();
+
+    let judged = judged(root.path(), &digest, uid, 20, None).unwrap();
+    assert_eq!(std::fs::read(judged.root.join(&log_name)).unwrap(), log);
+    assert!(judged.root.join(REVIEW_NAME).is_file());
+}

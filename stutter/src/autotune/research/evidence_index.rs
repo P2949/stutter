@@ -14,6 +14,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::autotune::research::{
+    deploy_qualification::DeployReview,
     deploy_receipt::DeployReceipt,
     fault_matrix::{self, FaultMatrixReceipt},
     newest_record::{Newest, newest_with_bytes},
@@ -24,7 +25,9 @@ const INDEX_FILE: &str = "evidence-index.json";
 const INDEXED_DIR: &str = "indexed";
 const FAULT_NAME: &str = "fault-matrix-indexed.json";
 const DEPLOY_NAME: &str = "deploy-receipt-indexed.json";
-const MAX_BYTES: u64 = 256 * 1024;
+const REVIEW_NAME: &str = "deploy-review-indexed.json";
+/// Wide enough for the validation log the owner's review names.
+const MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -171,6 +174,27 @@ pub fn record(
             &bytes,
             &mut files,
         )?;
+    }
+    // G8 reads the owner's review and the validation log it names from the same place as the receipt.
+    if let Newest::Found((review, bytes)) =
+        newest_with_bytes::<DeployReview>(root, "deploy-review-", |review| review.reviewed_unix)
+    {
+        keep(
+            &indexed,
+            uid,
+            REVIEW_NAME,
+            REVIEW_NAME.into(),
+            &bytes,
+            &mut files,
+        )?;
+        let digest = review.nix_validation_receipt_sha256;
+        if digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let name = format!("nix-validation-{digest}.log");
+            let source = crate::syscall::open_dir_no_symlinks(root).map(File::from)?;
+            if let Some(bytes) = read_in(&source, &name)? {
+                keep(&indexed, uid, &name, name.clone(), &bytes, &mut files)?;
+            }
+        }
     }
     let index = Index {
         schema: 1,
