@@ -68,6 +68,9 @@ pub struct DeployReceipt {
     /// The running system closure, when its own unit files name every unit's executable.
     #[serde(default)]
     pub toplevel: Option<String>,
+    /// The NixosConf commit that system says it was built from.
+    #[serde(default)]
+    pub configuration_revision: Option<String>,
     /// The closure of the generation before it, retained to go back to.
     #[serde(default)]
     pub rollback_toplevel: Option<String>,
@@ -229,6 +232,7 @@ pub fn receipt(
         units_active,
         smoke: None,
         toplevel: None,
+        configuration_revision: None,
         rollback_toplevel: None,
         retained_toplevels: Vec::new(),
     }
@@ -393,26 +397,29 @@ pub fn deployment_attested(
 
 /// The validation receipt the review names is in the study as `nix-validation-<sha256>.log`, hashes to that, and is a
 /// NixosConf validation receipt that passed the desktop system from a clean tree.
-fn holds_validation_receipt(study: &Path, sha256: &str) -> bool {
+fn holds_validation_receipt(study: &Path, sha256: &str) -> Option<String> {
     let name = format!("nix-validation-{sha256}.log");
-    crate::bounded_file::read_bounded(&study.join(name), 8 * 1024 * 1024).is_ok_and(|bytes| {
-        stutter_core::hash::sha256_hex(&bytes) == sha256 && passed_validation(&bytes)
-    })
+    crate::bounded_file::read_bounded(&study.join(name), 8 * 1024 * 1024)
+        .ok()
+        .filter(|bytes| stutter_core::hash::sha256_hex(bytes) == sha256)
+        .and_then(|bytes| passed_validation(&bytes))
 }
 
-fn passed_validation(bytes: &[u8]) -> bool {
-    let Ok(receipt) = serde_json::from_slice::<serde_json::Value>(bytes) else {
-        return false;
-    };
+/// The commit a passing validation receipt is about.
+fn passed_validation(bytes: &[u8]) -> Option<String> {
+    let receipt = serde_json::from_slice::<serde_json::Value>(bytes).ok()?;
     let stages = receipt["stages"].as_array();
-    receipt["result"] == "PASS"
+    let passed = receipt["result"] == "PASS"
         && receipt["clean_tree"] == true
         && receipt["desktop"] == true
         && matches!(receipt["mode"].as_str(), Some("affected" | "full" | "all"))
         && stages.is_some_and(|stages| {
             stages.iter().all(|stage| stage["result"] == "PASS")
                 && stages.iter().any(|stage| stage["name"] == "desktop")
-        })
+        });
+    passed
+        .then(|| receipt["commit"].as_str().map(str::to_owned))
+        .flatten()
 }
 
 /// G8's whole judgement: identity as above, and what the same receipt and the owner's review still lack.
@@ -435,8 +442,10 @@ pub fn deployment(
             }
             _ => None,
         };
+    let mut validated = None;
     let review = review.map(|mut review: DeployReview| {
-        if !holds_validation_receipt(study, &review.nix_validation_receipt_sha256) {
+        validated = holds_validation_receipt(study, &review.nix_validation_receipt_sha256);
+        if validated.is_none() {
             review.nix_validation_receipt_sha256.clear();
         }
         review
@@ -447,8 +456,14 @@ pub fn deployment(
         identity: receipt.as_ref().is_some_and(|receipt| {
             attested(receipt, own_binary_sha256, current_boot, now, campaign).is_ok()
         }),
-        missing: receipt
-            .map(|receipt| qualification::missing(&receipt, review.as_ref(), own_binary_sha256)),
+        missing: receipt.map(|receipt| {
+            let mut missing = qualification::missing(&receipt, review.as_ref(), own_binary_sha256);
+            // The validation is of the very configuration the running system was built from.
+            if validated.is_some() && validated != receipt.configuration_revision {
+                missing.push("NixValidationOfAnotherRevision");
+            }
+            missing
+        }),
     }
 }
 

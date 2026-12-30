@@ -1,6 +1,7 @@
 use std::{collections::BTreeSet, os::unix::fs::PermissionsExt};
 
 use super::*;
+use crate::autotune::research::report_store::write_new;
 
 fn row(slot: u32, try_number: u32, treatment: Treatment, units: u64) -> AttemptWork {
     AttemptWork {
@@ -196,16 +197,41 @@ fn progress_sampling_replaces_same_second_and_rejects_reversed_or_overbound_hist
     );
     observe_progress(&mut samples, &mut valid, 9, 3);
     assert!(!valid);
-    let mut bounded = vec![
-        ProgressSample {
-            at_unix: 0,
-            units: 0
-        };
-        MAX_PROGRESS_SAMPLES
-    ];
+    let mut bounded: Vec<ProgressSample> = (0..MAX_PROGRESS_SAMPLES as u64)
+        .map(|index| ProgressSample {
+            at_unix: index * 2 * PROGRESS_SPACING_SECONDS,
+            units: 0,
+        })
+        .collect();
     let mut valid = true;
-    observe_progress(&mut bounded, &mut valid, 1, 1);
+    let later = bounded.last().unwrap().at_unix + 2 * PROGRESS_SPACING_SECONDS;
+    observe_progress(&mut bounded, &mut valid, later, 1);
     assert!(!valid);
+}
+
+/// A52-03 review: an hour of observations every second overran the record's bound.
+#[test]
+fn an_hour_watched_every_second_keeps_a_small_history_ending_at_the_last_look() {
+    let (mut samples, mut valid) = (Vec::new(), true);
+    for now in 0..COMPILE_MAX_SECONDS {
+        observe_progress(&mut samples, &mut valid, now, now / 7);
+    }
+    assert!(valid);
+    assert!(samples.len() < MAX_PROGRESS_SAMPLES);
+    assert_eq!(samples.last().unwrap().at_unix, COMPILE_MAX_SECONDS - 1);
+    assert!(
+        samples
+            .windows(2)
+            .all(|pair| pair[1].at_unix - pair[0].at_unix <= PROGRESS_SPACING_SECONDS)
+    );
+    let rows = vec![row(0, 0, Treatment::On, 1); 32]
+        .into_iter()
+        .map(|mut row| {
+            row.progress = samples.clone();
+            row
+        })
+        .collect::<Vec<_>>();
+    assert!((serde_json::to_vec(&rows).unwrap().len() as u64) < MAX_RECORD_BYTES);
 }
 
 #[test]

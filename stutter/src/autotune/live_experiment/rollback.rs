@@ -15,7 +15,21 @@ pub(super) fn with_token_tasks(
     token: &RollbackToken,
 ) -> AutotuneObservation {
     let mut observation = observation.clone();
-    for (tid, process_pid) in super::restoration::token_tasks(token) {
+    let mut tasks = super::restoration::token_tasks(token);
+    // A thread made while the action held is in no token and may not be scored; its process's list has it.
+    let processes: std::collections::BTreeSet<_> = tasks
+        .iter()
+        .filter_map(|(_, process_pid)| *process_pid)
+        .collect();
+    for process in processes {
+        let listed = std::fs::read_dir(format!("/proc/{}/task", process.as_u32()));
+        for entry in listed.into_iter().flatten().flatten() {
+            if let Some(tid) = entry.file_name().to_str().and_then(|tid| tid.parse().ok()) {
+                tasks.push((stutter_core::ids::Tid::new(tid), Some(process)));
+            }
+        }
+    }
+    for (tid, process_pid) in tasks {
         if observation.active_tasks.iter().all(|task| task.tid != tid) {
             observation.active_tasks.push(ActiveTaskSnapshot {
                 tid,

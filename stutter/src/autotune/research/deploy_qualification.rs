@@ -324,9 +324,24 @@ pub fn previous_generation(profiles: &Path) -> Option<String> {
 }
 
 /// What the administrator's capture adds to the receipt about the units it has just read.
+/// What `nixos-version` of the system at `system` says it was built from. It is a file of that closure.
+fn configuration_revision(system: &Path) -> Option<String> {
+    let version = std::fs::canonicalize(system.join("sw/bin/nixos-version")).ok()?;
+    let output = std::process::Command::new(version)
+        .arg("--json")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|output| output.status.success() && output.stdout.len() <= 64 * 1024)?;
+    serde_json::from_slice::<Value>(&output.stdout).ok()?["configurationRevision"]
+        .as_str()
+        .map(str::to_owned)
+}
+
 pub fn gather(receipt: &mut DeployReceipt, smoke_dir: Option<&Path>) -> anyhow::Result<()> {
     receipt.smoke = smoke_dir.map(read_smoke).transpose()?;
     receipt.toplevel = bound_toplevel(Path::new("/run/current-system"), &receipt.units);
+    receipt.configuration_revision = configuration_revision(Path::new("/run/current-system"));
     receipt.rollback_toplevel = previous_generation(Path::new("/nix/var/nix/profiles"));
     receipt.retained_toplevels = retained_generations(Path::new("/nix/var/nix/profiles"));
     Ok(())

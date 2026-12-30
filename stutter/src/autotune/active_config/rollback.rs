@@ -533,12 +533,17 @@ fn format_debug_value<T: fmt::Debug>(value: &T) -> String {
 /// Whether the task is a live, runnable thread. A zombie still has a `/proc` entry but no state
 /// that rollback could restore or verify.
 pub(super) fn task_is_alive(tid: u32) -> bool {
-    let Ok(stat) = std::fs::read_to_string(
+    let stat = match std::fs::read_to_string(
         std::path::Path::new("/proc")
             .join(tid.to_string())
             .join("stat"),
-    ) else {
-        return false;
+    ) {
+        Ok(stat) => stat,
+        // Only a task the kernel no longer has is gone; one that cannot be read may be running.
+        Err(error) => {
+            return error.kind() != std::io::ErrorKind::NotFound
+                && error.raw_os_error() != Some(libc::ESRCH);
+        }
     };
     stat.rsplit_once(") ")
         .and_then(|(_, rest)| rest.chars().next())

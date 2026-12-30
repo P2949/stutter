@@ -382,16 +382,19 @@ fn a_present_malformed_deploy_receipt_attests_nothing_instead_of_falling_back_to
 fn a_validation_receipt_is_the_file_the_review_names_and_nothing_else() {
     let study = tempfile::tempdir().unwrap();
     let passing = serde_json::json!({
-        "result": "PASS", "clean_tree": true, "desktop": true, "mode": "affected",
+        "result": "PASS", "clean_tree": true, "desktop": true, "mode": "affected", "commit": "c0ffee",
         "stages": [{"name": "fast", "result": "PASS"}, {"name": "desktop", "result": "PASS"}],
     });
     let digest = stutter_core::hash::sha256_hex(passing.to_string().as_bytes());
     let file = study.path().join(format!("nix-validation-{digest}.log"));
-    assert!(!holds_validation_receipt(study.path(), &digest));
+    assert!(holds_validation_receipt(study.path(), &digest).is_none());
     std::fs::write(&file, b"validate: FAIL\n").unwrap();
-    assert!(!holds_validation_receipt(study.path(), &digest));
+    assert!(holds_validation_receipt(study.path(), &digest).is_none());
     std::fs::write(&file, passing.to_string()).unwrap();
-    assert!(holds_validation_receipt(study.path(), &digest));
+    assert_eq!(
+        holds_validation_receipt(study.path(), &digest).as_deref(),
+        Some("c0ffee")
+    );
 
     // A52-04 review: any file the owner's digest matched was accepted, whatever it said.
     for (key, value) in [
@@ -406,6 +409,9 @@ fn a_validation_receipt_is_the_file_the_review_names_and_nothing_else() {
     ] {
         let mut wrong = passing.clone();
         wrong[key] = value;
-        assert!(!passed_validation(wrong.to_string().as_bytes()), "{key}");
+        assert!(
+            passed_validation(wrong.to_string().as_bytes()).is_none(),
+            "{key}"
+        );
     }
 }

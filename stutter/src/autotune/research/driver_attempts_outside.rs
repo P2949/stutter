@@ -6,6 +6,13 @@
 
 use std::{fs::File, path::PathBuf};
 
+#[path = "driver_attempts_outside_progress.rs"]
+mod progress;
+
+pub(crate) use progress::ProgressSample;
+#[cfg(test)]
+use progress::{MAX_PROGRESS_SAMPLES, PROGRESS_SPACING_SECONDS};
+use progress::{observe_progress, progress_inside, sample};
 use serde::{Deserialize, Serialize};
 
 use crate::autotune::research::{
@@ -14,7 +21,7 @@ use crate::autotune::research::{
     driver_attempts::{DriverStudyAttempts, STUDIES_DIR, dir_name, open_dir},
     oracle_cases::diagnosis_case::compile_load,
     pressure_control::owned_load::{COMPILE_MAX_SECONDS, OwnedLoad},
-    report_store::{read_private, write_new},
+    report_store::{read_private, read_private_bounded, write_new_bounded},
 };
 
 pub(crate) const FILE: &str = "outside-work.json";
@@ -22,7 +29,8 @@ const DIR: &str = "outside-compile";
 /// One worker: enough to be real work, the least that disturbs what is being compared.
 const WORKERS: usize = 1;
 /// A campaign attempt cannot run longer than this load bound; allow endpoints as well.
-const MAX_PROGRESS_SAMPLES: usize = COMPILE_MAX_SECONDS as usize + 2;
+/// The bound of a study's whole record, every try of every attempt.
+const MAX_RECORD_BYTES: u64 = 2 * 1024 * 1024;
 /// The slack between a compile's own deadline and the last time it was seen running.
 const END_SLACK_SECONDS: u64 = 5;
 /// The name the report states the rule under.
@@ -57,14 +65,6 @@ fn compile_verdict(off: Option<f64>, on: Option<f64>) -> Option<&'static str> {
     } else {
         "Within"
     })
-}
-
-/// A cumulative completed-work observation in the same whole-second domain as action receipts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ProgressSample {
-    pub at_unix: u64,
-    pub units: u64,
 }
 
 /// One attempt's outside work.
@@ -119,75 +119,8 @@ struct Running {
     progress_valid: bool,
 }
 
-fn observe_progress(
-    progress: &mut Vec<ProgressSample>,
-    valid: &mut bool,
-    at_unix: u64,
-    units: u64,
-) {
-    if let Some(last) = progress.last_mut() {
-        if at_unix < last.at_unix || units < last.units {
-            *valid = false;
-            return;
-        }
-        if at_unix == last.at_unix {
-            last.units = units;
-            return;
-        }
-    }
-    if progress.len() >= MAX_PROGRESS_SAMPLES {
-        *valid = false;
-        return;
-    }
-    progress.push(ProgressSample { at_unix, units });
-}
-
-/// One look at the running load. Once it has been seen to have ended there is no more work to watch, however long the
-/// attempt goes on.
-fn sample(
-    progress: &mut Vec<ProgressSample>,
-    valid: &mut bool,
-    ended: &mut Option<u64>,
-    now: u64,
-    units: u64,
-    alive: bool,
-) {
-    if ended.is_some() {
-        return;
-    }
-    observe_progress(progress, valid, now, units);
-    if !alive {
-        *ended = Some(now);
-    }
-}
-
-/// Completed-work deltas whose full observation interval lies inside the supplied window.
-fn progress_inside(
-    progress: &[ProgressSample],
-    valid: bool,
-    from: u64,
-    until: u64,
-) -> Option<(u64, u64)> {
-    if !valid || from >= until || progress.len() < 2 {
-        return None;
-    }
-    let mut units = 0u64;
-    let mut seconds = 0u64;
-    for pair in progress.windows(2) {
-        let [before, after] = pair else { return None };
-        if after.at_unix <= before.at_unix || after.units < before.units {
-            return None;
-        }
-        if before.at_unix >= from && after.at_unix <= until {
-            units = units.checked_add(after.units - before.units)?;
-            seconds = seconds.checked_add(after.at_unix - before.at_unix)?;
-        }
-    }
-    (seconds > 0).then_some((units, seconds))
-}
-
 fn write_once(dir: &File, uid: u32, bytes: &[u8]) -> anyhow::Result<()> {
-    match write_new(dir, FILE, bytes) {
+    match write_new_bounded(dir, FILE, bytes, MAX_RECORD_BYTES) {
         Ok(()) => Ok(()),
         Err(error)
             if error
@@ -195,7 +128,7 @@ fn write_once(dir: &File, uid: u32, bytes: &[u8]) -> anyhow::Result<()> {
                 .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) =>
         {
             anyhow::ensure!(
-                read_private(dir, FILE, uid)? == bytes,
+                read_private_bounded(dir, FILE, uid, MAX_RECORD_BYTES)? == bytes,
                 "outside-work record differs from its existing write"
             );
             Ok(())
@@ -376,7 +309,12 @@ impl DriverStudyAttempts {
                 .refuse(sha, slot, try_number, treatment, "CompilerOrScratch");
             return;
         }
-        let seconds = u64::from(self.parent.max_attempt_seconds).clamp(1, COMPILE_MAX_SECONDS);
+        // The study's own time limit: a long study runs under the long window, not the campaign's short one.
+        let seconds = u64::from(crate::autotune::research::child_intent::attempt_seconds(
+            &self.parent,
+            study,
+        ))
+        .clamp(1, COMPILE_MAX_SECONDS);
         #[cfg(test)]
         let started = match self.pressure.worker {
             Some(worker) => OwnedLoad::start_bounded(
@@ -511,7 +449,7 @@ fn stated(
         journal::{AttemptOutcome, ResearchJournal},
     };
 
-    let bytes = match read_private(dir, FILE, uid) {
+    let bytes = match read_private_bounded(dir, FILE, uid, MAX_RECORD_BYTES) {
         Ok(bytes) => bytes,
         Err(error)
             if error

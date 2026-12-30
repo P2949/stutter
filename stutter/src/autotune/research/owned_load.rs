@@ -18,8 +18,8 @@ pub const MAX_WORKERS: usize = 4;
 /// The longest a control's load may run before its workers stop themselves.
 pub const MAX_SECONDS: u64 = 300;
 /// The longest the one-worker compile runs: it has to be beside the whole of an attempt, the held stretch of a
-/// session of twenty minutes included, or nothing was measured next to it.
-pub const COMPILE_MAX_SECONDS: u64 = 1_800;
+/// session of an hour included, or nothing was measured next to it.
+pub const COMPILE_MAX_SECONDS: u64 = 3_600;
 
 /// One worker process as the kernel showed it when it started.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
