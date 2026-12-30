@@ -83,11 +83,17 @@ fn a_partial_stale_or_foreign_smoke_and_an_unapproved_rollback_do_not_qualify() 
 #[test]
 fn only_a_whole_passing_run_with_unique_cases_is_clean() {
     let case = |name: &str, status: &str| serde_json::json!({ "name": name, "status": status });
-    let run = |cases: Vec<Value>, blocked: Vec<&str>| {
+    let run = |extra: Vec<Value>, blocked: Vec<&str>| {
+        let mut cases: Vec<Value> = REQUIRED_CASES.map(|name| case(name, "PASS")).to_vec();
+        cases.extend(extra);
         cases_clean(&serde_json::json!({ "cases": cases, "blocked_by": blocked }))
     };
+    // A run cut short is not whole, however well what it names went.
+    assert!(!cases_clean(
+        &serde_json::json!({ "cases": [case("a", "PASS")] })
+    ));
+    assert!(run(vec![], vec![]));
     assert!(run(vec![case("a", "PASS"), case("b", "PASS")], vec![]));
-    assert!(!run(vec![], vec![]));
     assert!(!run(vec![case("a", "PASS"), case("b", "FAIL")], vec![]));
     assert!(!run(vec![case("a", "PASS"), case("a", "PASS")], vec![]));
     assert!(!run(vec![case("a", "PASS")], vec!["busy host"]));

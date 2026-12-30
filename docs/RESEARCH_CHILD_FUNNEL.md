@@ -124,7 +124,9 @@ handed to the study's owner.
 
 The review record is `{"reviewed_unix", "toplevel", "nix_validation_receipt_sha256", "nix_validation_exit_status",
 "activation_scope_accepted", "rollback_toplevel"}`. It states that the owner read the activation preview (every unit changed, restarted or
-reloaded, not only Stutter's) and the NixOS validation receipt. Stutter never writes it. A flake pin or a built store
+reloaded, not only Stutter's) and the NixOS validation receipt, whose file the owner puts beside the record as
+`nix-validation-<its sha256>.log`. A record dated ahead of now is ignored, and a smoke run that lacks its opening
+inventory, settlement or fixture-containment cases is not whole. Stutter never writes it. A flake pin or a built store
 object is not a running service.
 
 **Admission** asks the same question before any launch (PLAN P11). The coordinator refuses a submitted campaign with

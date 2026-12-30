@@ -376,3 +376,16 @@ fn a_present_malformed_deploy_receipt_attests_nothing_instead_of_falling_back_to
     std::fs::write(dir.path().join("deploy-receipt-9.json"), b"{ no").unwrap();
     assert!(read_latest(dir.path()).is_none());
 }
+
+/// A52-04: a digest the owner typed is not a validation receipt; the file it names has to be there.
+#[test]
+fn a_validation_receipt_is_the_file_the_review_names_and_nothing_else() {
+    let study = tempfile::tempdir().unwrap();
+    let digest = stutter_core::hash::sha256_hex(b"validate: PASS\n");
+    let file = study.path().join(format!("nix-validation-{digest}.log"));
+    assert!(!holds_validation_receipt(study.path(), &digest));
+    std::fs::write(&file, b"validate: FAIL\n").unwrap();
+    assert!(!holds_validation_receipt(study.path(), &digest));
+    std::fs::write(&file, b"validate: PASS\n").unwrap();
+    assert!(holds_validation_receipt(study.path(), &digest));
+}

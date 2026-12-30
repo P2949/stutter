@@ -377,6 +377,13 @@ pub fn deployment_attested(
     })
 }
 
+/// The validation receipt the review names is in the study as `nix-validation-<sha256>.log` and hashes to that.
+fn holds_validation_receipt(study: &Path, sha256: &str) -> bool {
+    let name = format!("nix-validation-{sha256}.log");
+    crate::bounded_file::read_bounded(&study.join(name), 8 * 1024 * 1024)
+        .is_ok_and(|bytes| stutter_core::hash::sha256_hex(&bytes) == sha256)
+}
+
 /// G8's whole judgement: identity as above, and what the same receipt and the owner's review still lack.
 pub fn deployment(
     study: &Path,
@@ -389,9 +396,20 @@ pub fn deployment(
         match super::newest_record::newest(study, "deploy-review-", |review: &DeployReview| {
             review.reviewed_unix
         }) {
-            super::newest_record::Newest::Found(review) => Some(review),
+            // A review dated ahead of now was not written about anything that had happened.
+            super::newest_record::Newest::Found(review)
+                if review.reviewed_unix <= now.saturating_add(60) =>
+            {
+                Some(review)
+            }
             _ => None,
         };
+    let review = review.map(|mut review: DeployReview| {
+        if !holds_validation_receipt(study, &review.nix_validation_receipt_sha256) {
+            review.nix_validation_receipt_sha256.clear();
+        }
+        review
+    });
     // One receipt, read once: identity and qualification are about the same capture.
     let receipt = read_latest(study);
     Deployment {

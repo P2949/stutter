@@ -547,4 +547,19 @@ fn only_a_commissioning_campaign_is_admitted_on_an_unqualified_deployment() {
     );
     intent.commissioning = true;
     assert_eq!(coordinator.deployment_refusal(&intent, &digest), None);
+
+    // Through submission: refused with no lease written, so nothing can be launched from it.
+    let (intent, facts) = fixture();
+    let mut coordinator = ResearchCoordinator::new(
+        Some(campaign_dir.path().to_path_buf()),
+        Some(facts),
+        "Ready",
+    );
+    coordinator.launch_gate_enforced = true;
+    let submit = ResearchRequest::Submit {
+        intent: Box::new(intent),
+    };
+    assert!(send(&mut coordinator, submit, 100).contains("BlockedDeploymentUnqualified"));
+    assert!(!coordinator.owns_action_slot());
+    assert_eq!(std::fs::read_dir(campaign_dir.path()).unwrap().count(), 0);
 }

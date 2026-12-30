@@ -18,6 +18,17 @@ const MAX_SMOKE_RESULT_BYTES: u64 = 8 * 1024 * 1024;
 /// A smoke older than this at capture says too little about the host the receipt describes.
 const MAX_SMOKE_AGE_SECONDS: u64 = 7 * 24 * 60 * 60;
 
+/// Cases without which a run is not whole: the inventory before it, the settlement of everything it did, and that it
+/// touched only its own fixtures. A case that only some runs reach is not listed.
+const REQUIRED_CASES: [&str; 6] = [
+    "nothing_outstanding_before",
+    "tokens_settled_after_the_workload",
+    "service_remains_active_with_nothing_outstanding",
+    "controller_changed_only_the_disposable_fixtures",
+    "evidence_was_read_completely",
+    "validation_fence_released_only_after_settlement",
+];
+
 /// What a smoke run's own result says, with the digest of the file it was read from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmokeEvidence {
@@ -31,7 +42,7 @@ pub struct SmokeEvidence {
     /// passes on a host with none; a research deployment does not qualify on that.
     #[serde(default)]
     pub steam_tool_registered: bool,
-    /// The run named at least one case, each once, every one passed and nothing blocked it.
+    /// The run named each case once, every one passed, none of `REQUIRED_CASES` is absent and nothing blocked it.
     #[serde(default)]
     pub cases_clean: bool,
     /// The system closure that was running when the smoke ran.
@@ -182,10 +193,10 @@ fn cases_clean(result: &Value) -> bool {
     };
     let mut names = std::collections::BTreeSet::new();
     !blocked
-        && !cases.is_empty()
         && cases.iter().all(|case| {
             case["status"] == "PASS" && case["name"].as_str().is_some_and(|name| names.insert(name))
         })
+        && REQUIRED_CASES.iter().all(|name| names.contains(name))
 }
 
 /// Whether the unit file starts exactly `executable`, not merely mentions it.
