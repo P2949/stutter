@@ -1,6 +1,6 @@
 //! Raw live-acceptance output → canonical bundle: sanitize first, scan second,
 //! manifest last, then re-verify with the independent verifier before publishing.
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{fs, path::Path};
 
 use anyhow::{Context, bail, ensure};
 use serde_json::{Value, json};
@@ -59,17 +59,18 @@ fn is_log(relative: &str) -> bool {
         .any(|suffix| relative.ends_with(&format!(".{suffix}")))
 }
 
-fn local_redactor(root: &Path, raw: &Path, environment: &Value) -> anyhow::Result<Redactor> {
-    // Tokens that carry provenance must survive even if they equal a local name.
-    let protected = ["distribution", "kernel_release", "cpu_model", "rust"]
-        .iter()
-        .filter_map(|name| environment[*name].as_str())
-        .flat_map(|text| {
-            text.split(|c: char| !(c.is_ascii_alphanumeric() || "_-.".contains(c)))
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
-        })
-        .collect::<BTreeSet<_>>();
+/// Fields that describe the platform rather than this machine's owner, kept as they are when they read as one.
+const PROVENANCE_FIELDS: [&str; 4] = ["distribution", "kernel_release", "cpu_model", "rust"];
+
+fn reads_as_provenance(text: &str) -> bool {
+    text.len() <= 200
+        && !text.contains("/home")
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || " _-.()@+=#:~\"".contains(c))
+}
+
+fn local_redactor(root: &Path, raw: &Path) -> anyhow::Result<Redactor> {
     let identity = crate::sanitize_run::local_identity()
         .context("the local identity is unknown, so it cannot be redacted")?;
     let environment_home = std::env::var("HOME").ok();
@@ -83,8 +84,38 @@ fn local_redactor(root: &Path, raw: &Path, environment: &Value) -> anyhow::Resul
         &homes,
         &identity.users,
         Some(&identity.hostname),
-        &protected,
     ))
+}
+
+/// The portable environment: the listed fields only, each sanitized unless it is platform provenance.
+fn portable_environment(environment: &Value, redactor: &Redactor) -> anyhow::Result<String> {
+    let mut portable = serde_json::Map::new();
+    for name in ENVIRONMENT_FIELDS {
+        let Some(value) = environment.get(name) else {
+            continue;
+        };
+        let kept =
+            PROVENANCE_FIELDS.contains(&name) && value.as_str().is_some_and(reads_as_provenance);
+        let value = if kept {
+            value.clone()
+        } else {
+            serde_json::from_str(&redactor.sanitize(&serde_json::to_string(value)?))
+                .with_context(|| format!("environment field {name} did not survive sanitizing"))?
+        };
+        portable.insert(name.to_owned(), value);
+    }
+    Ok(serde_json::to_string_pretty(&portable)?)
+}
+
+/// A file name that may be published: ordinary characters and placeholders, and no hidden or relative part.
+fn publishable_name(name: &str) -> bool {
+    name.split('/').all(|part| {
+        !part.is_empty()
+            && !part.starts_with('.')
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_-.<>+=@:,".contains(c))
+    })
 }
 
 pub fn export_bundle(root: &Path, raw: &Path, out: &Path) -> anyhow::Result<()> {
@@ -108,7 +139,7 @@ pub fn export_bundle(root: &Path, raw: &Path, out: &Path) -> anyhow::Result<()> 
         }
     }
     let kind = EvidenceKind::parse(string_field(&environment, "evidence_kind")?)?;
-    let redactor = local_redactor(root, &raw, &environment)?;
+    let redactor = local_redactor(root, &raw)?;
     let partial = staging_dir(out)?;
     let built = (|| -> anyhow::Result<()> {
         fs::create_dir(partial.join("logs"))?;
@@ -135,6 +166,15 @@ pub fn export_bundle(root: &Path, raw: &Path, out: &Path) -> anyhow::Result<()> 
             let clean = redactor.sanitize(&text);
             // A file name can carry identity as well as its text can.
             let name = redactor.sanitize(&relative);
+            ensure!(
+                publishable_name(&name),
+                "refusing a file whose name cannot be published"
+            );
+            // What sanitizing again would still change is something it cannot settle.
+            ensure!(
+                redactor.sanitize(&clean) == clean && redactor.sanitize(&name) == name,
+                "{name} does not come out of sanitizing clean"
+            );
             let target = if is_log(&relative) {
                 logs += 1;
                 partial.join("logs").join(&name)
@@ -150,14 +190,10 @@ pub fn export_bundle(root: &Path, raw: &Path, out: &Path) -> anyhow::Result<()> 
             fs::write(target, clean)?;
         }
         // 2. Whitelisted, sanitized environment.
-        let mut portable = serde_json::Map::new();
-        for name in ENVIRONMENT_FIELDS {
-            if let Some(value) = environment.get(name) {
-                portable.insert(name.to_owned(), value.clone());
-            }
-        }
-        let environment_text = redactor.sanitize(&serde_json::to_string_pretty(&portable)?);
-        fs::write(partial.join("environment.json"), environment_text)?;
+        fs::write(
+            partial.join("environment.json"),
+            portable_environment(&environment, &redactor)?,
+        )?;
         // 3. Receipt.
         let cases = result["cases"]
             .as_array()
@@ -255,7 +291,7 @@ fn readme(receipt: &Value) -> String {
          - source commit: `{commit}`\n- binary sha256: `{binary}`\n\n\
          Verify with `cargo run -p xtask -- evidence-verify <this directory>`.\n\
          Local paths, account and host names are replaced by documented placeholders \
-         (see `receipt.json` → `sanitization`); provenance values are never redacted.\n\
+         (see `receipt.json` → `sanitization`); the platform fields of `environment.json` are kept.\n\
          See `not_claimed` in `receipt.json` for what this evidence does not establish.\n",
         suite = receipt["suite"].as_str().unwrap_or("?"),
         status = receipt["status"].as_str().unwrap_or("?"),

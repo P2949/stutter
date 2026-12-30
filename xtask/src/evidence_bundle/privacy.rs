@@ -1,8 +1,9 @@
 //! Fail-closed privacy handling for publishable evidence.
 //! Order is: sanitize (explicit, documented placeholders), then scan; any finding
-//! after sanitization is an error. Values that carry scientific provenance
-//! (kernel, distribution, CPU, commit and digests) are never redacted.
-use std::{collections::BTreeSet, sync::LazyLock};
+//! after sanitization is an error. The provenance fields of `environment.json`
+//! (kernel, distribution, CPU and compiler) keep their values because of where
+//! they are, not what they spell: the same word anywhere else is redacted.
+use std::{borrow::Cow, collections::BTreeSet, sync::LazyLock};
 
 use fancy_regex::Regex;
 
@@ -10,8 +11,9 @@ use super::sha256::sha256_hex;
 use crate::sanitize_run::redact_identifiers;
 
 /// Placeholders and what they replace; recorded in every receipt.
-pub(crate) const PLACEHOLDERS: [(&str, &str); 8] = [
+pub(crate) const PLACEHOLDERS: [(&str, &str); 9] = [
     ("<MOUNT>", "path under /mnt, /media or /run/media"),
+    ("<RUNTIME>", "per-user runtime directory under /run/user"),
     ("sanitized-secret", "token, ticket or client secret"),
     ("<EVIDENCE_DIR>", "absolute directory of the raw evidence"),
     ("<CHECKOUT>", "absolute repository checkout path"),
@@ -26,6 +28,42 @@ static MOUNT_PATH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?<![A-Za-z0-9._>-])/(?:run/media|mnt|media)/[^\s"']+"#)
         .expect("a fixed pattern compiles")
 });
+
+static RUNTIME_DIR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"/run/user/[0-9]+").expect("a fixed pattern compiles"));
+
+/// A secret given to a named option or key, in one word or in the next: `--auth-token X`,
+/// `["--auth-token","X"]`, `"api_key": "X"`, escaped or not. Group 1 is what stays.
+static SECRET_VALUE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)((?:--(?:token|secret|password|passwd|cookie|key)",
+        r"|(?:auth|access|refresh|client|api|session|bearer)[-_]?(?:token|secret|key|ticket|cookie))",
+        r#"(?![-_a-z0-9])[\\"' \t=:,]+)"#,
+        r#"(?!sanitized-secret|null\b|true\b|false\b|[-{\[<])([^\s\\"',\]}]{4,})"#,
+    ))
+    .expect("a fixed pattern compiles")
+});
+
+/// The text as a reader would decode it, so that an escaped separator or letter cannot hide a marker.
+fn decoded(line: &str) -> Cow<'_, str> {
+    if !line.contains('\\') && !line.contains('%') {
+        return Cow::Borrowed(line);
+    }
+    let mut text = line
+        .replace("\\/", "/")
+        .replace("%2F", "/")
+        .replace("%2f", "/");
+    while let Some(at) = text.find("\\u00") {
+        let Some(character) = text
+            .get(at + 4..at + 6)
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+        else {
+            break;
+        };
+        text.replace_range(at..at + 6, char::from(character).to_string().as_str());
+    }
+    Cow::Owned(text)
+}
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Redactor {
@@ -89,7 +127,6 @@ impl Redactor {
         homes: &[&str],
         users: &[String],
         host: Option<&str>,
-        protected: &BTreeSet<String>,
     ) -> Self {
         let mut paths = vec![
             (raw_dir.to_owned(), "<EVIDENCE_DIR>"),
@@ -99,12 +136,8 @@ impl Redactor {
             paths.push(((*home).to_owned(), "<HOME>"));
         }
         paths.sort_by_key(|(path, _)| std::cmp::Reverse(path.len()));
-        // A hostname equal to provenance (e.g. a distribution id) cannot be told apart.
         // `local_identity` refuses names too short to redact, so none is dropped for its length here.
-        let keep = |value: &str| {
-            (value != "root" && !value.is_empty() && !protected.contains(value))
-                .then(|| value.to_owned())
-        };
+        let keep = |value: &str| (value != "root" && !value.is_empty()).then(|| value.to_owned());
         let mut users: Vec<String> = users.iter().filter_map(|user| keep(user)).collect();
         users.sort_by_key(|user| std::cmp::Reverse(user.len()));
         users.dedup();
@@ -122,6 +155,10 @@ impl Redactor {
         }
         text = text.replace("/tmp/", "<TMP>/");
         text = redact_identifiers(&text);
+        text = SECRET_VALUE
+            .replace_all(&text, "${1}sanitized-secret")
+            .into_owned();
+        text = RUNTIME_DIR.replace_all(&text, "<RUNTIME>").into_owned();
         text = MOUNT_PATH.replace_all(&text, "<MOUNT>").into_owned();
         for user in &self.users {
             text = replace_name(&text, user, "<USER>");
@@ -198,6 +235,7 @@ pub(crate) fn scan(text: &str, literal_hashes: &BTreeSet<String>) -> Vec<Finding
     let mut findings = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let line_number = index + 1;
+        let line = &*decoded(line);
         let lower = line.to_ascii_lowercase();
         let mut push = |kind| {
             findings.push(Finding {
@@ -233,6 +271,12 @@ pub(crate) fn scan(text: &str, literal_hashes: &BTreeSet<String>) -> Vec<Finding
         if redact_identifiers(line) != line {
             push("account-identifier-or-secret");
         }
+        if SECRET_VALUE.is_match(line).unwrap_or(true) {
+            push("credential");
+        }
+        if RUNTIME_DIR.is_match(line).unwrap_or(true) {
+            push("runtime-path");
+        }
         if MOUNT_PATH.is_match(line).unwrap_or(true) {
             push("mount-path");
         }
@@ -264,7 +308,6 @@ mod tests {
             &["/home/alice"],
             &["alice".to_owned()],
             Some("workstation"),
-            &BTreeSet::from(["nixos".to_owned()]),
         )
     }
 
@@ -281,18 +324,60 @@ mod tests {
         assert!(scan(&clean, &BTreeSet::new()).is_empty());
     }
 
+    /// A52-06: a name that is also a distribution or CPU word is still a name everywhere outside provenance.
     #[test]
-    fn provenance_tokens_are_never_treated_as_the_hostname() {
-        let redactor = Redactor::for_machine(
-            "/r",
-            "/c",
-            &[],
-            &[],
-            Some("nixos"),
-            &BTreeSet::from(["nixos".to_owned()]),
+    fn a_name_equal_to_a_provenance_word_is_redacted_wherever_it_appears() {
+        let redactor = Redactor::for_machine("/r", "/c", &[], &["nixos".to_owned()], Some("nixos"));
+        assert_eq!(
+            redactor.sanitize("owner=nixos nixos_notes.txt NixOS"),
+            "owner=<USER> <USER>_notes.txt <USER>"
         );
-        assert_eq!(redactor.sanitize("ID=nixos"), "ID=nixos");
-        assert!(redactor.host.is_none());
+    }
+
+    #[test]
+    fn split_quoted_and_escaped_secrets_and_runtime_paths_do_not_survive() {
+        for text in [
+            r#"["--auth-token","DUMMYVALUE123"]"#,
+            "game --auth-token DUMMYVALUE123 --fast",
+            "--token=DUMMYVALUE123",
+            r#"{"argv":"[\"--auth-token\",\"DUMMYVALUE123\"]"}"#,
+            r#""Api-Key": "DUMMYVALUE123""#,
+            "SESSION_TICKET='DUMMYVALUE123'",
+        ] {
+            assert!(!scan(text, &BTreeSet::new()).is_empty(), "{text}");
+            let clean = redactor().sanitize(text);
+            assert!(!clean.contains("DUMMYVALUE123"), "{clean}");
+            assert!(scan(&clean, &BTreeSet::new()).is_empty(), "{clean}");
+        }
+        let path = "/run/user/1234/private/session file:///run/user/1234/x";
+        assert!(!scan(path, &BTreeSet::new()).is_empty());
+        assert_eq!(
+            redactor().sanitize(path),
+            "<RUNTIME>/private/session file://<RUNTIME>/x"
+        );
+        // Forms the redactor does not rewrite are refused, not published.
+        for text in [
+            r"\/home\/bob\/x",
+            "file:%2F%2F%2Fhome%2Fbob",
+            r"\u002fhome\u002fbob",
+        ] {
+            assert!(
+                !scan(&redactor().sanitize(text), &BTreeSet::new()).is_empty(),
+                "{text}"
+            );
+        }
+        assert!(
+            !redactor()
+                .sanitize(r"\u002d-auth-token DUMMYVALUE123")
+                .contains("DUMMY")
+        );
+        for text in [
+            "auth_key_present: false",
+            "the session token expired",
+            r#""token": {"kind":"cpu-affinity-restore-file"}"#,
+        ] {
+            assert!(scan(text, &BTreeSet::new()).is_empty(), "{text}");
+        }
     }
 
     #[test]
