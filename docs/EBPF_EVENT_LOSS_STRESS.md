@@ -97,8 +97,9 @@ sudo stutter record --duration 10 --target-pid "$PID" --cpu-freq --ebpf-ringbuf-
 sudo stutter record --duration 10 --target-pid "$PID" --no-cpu-freq --ebpf-ringbuf-size-kb 64
 ```
 
-The run is only a test of this if `cpu_freq_samples.json` is not empty. A driver that lets the hardware pick the
-frequency (`intel_pstate` in active mode, on the host this was tried on) emitted no event at all.
+The run is only a test of this if `cpu_freq_samples.json` is not empty. On the host this was tried on
+(`intel_pstate`), active mode emitted no event, and neither did passive mode under `schedutil`; passive mode under
+the `ondemand` governor did (about 1200 a second, none dropped at 64 KiB). Restore the CPU settings afterwards.
 
 Expected result: any extra loss in the `--cpu-freq` run appears as
 `DROP_RINGBUF_RESERVE_FAILED` or degraded data quality.
