@@ -547,6 +547,11 @@ fn only_a_commissioning_campaign_is_admitted_on_an_unqualified_deployment() {
     );
     intent.commissioning = true;
     assert_eq!(coordinator.deployment_refusal(&intent, &digest), None);
+    intent.long_attempt_seconds = Some(1_200);
+    assert_eq!(
+        coordinator.deployment_refusal(&intent, &digest),
+        Some("BlockedCommissioningScope")
+    );
 
     // Through submission: refused with no lease written, so nothing can be launched from it.
     let (intent, facts) = fixture();

@@ -381,11 +381,31 @@ fn a_present_malformed_deploy_receipt_attests_nothing_instead_of_falling_back_to
 #[test]
 fn a_validation_receipt_is_the_file_the_review_names_and_nothing_else() {
     let study = tempfile::tempdir().unwrap();
-    let digest = stutter_core::hash::sha256_hex(b"validate: PASS\n");
+    let passing = serde_json::json!({
+        "result": "PASS", "clean_tree": true, "desktop": true, "mode": "affected",
+        "stages": [{"name": "fast", "result": "PASS"}, {"name": "desktop", "result": "PASS"}],
+    });
+    let digest = stutter_core::hash::sha256_hex(passing.to_string().as_bytes());
     let file = study.path().join(format!("nix-validation-{digest}.log"));
     assert!(!holds_validation_receipt(study.path(), &digest));
     std::fs::write(&file, b"validate: FAIL\n").unwrap();
     assert!(!holds_validation_receipt(study.path(), &digest));
-    std::fs::write(&file, b"validate: PASS\n").unwrap();
+    std::fs::write(&file, passing.to_string()).unwrap();
     assert!(holds_validation_receipt(study.path(), &digest));
+
+    // A52-04 review: any file the owner's digest matched was accepted, whatever it said.
+    for (key, value) in [
+        ("result", serde_json::json!("FAIL")),
+        ("clean_tree", serde_json::json!(false)),
+        ("desktop", serde_json::json!(false)),
+        ("mode", serde_json::json!("fast")),
+        (
+            "stages",
+            serde_json::json!([{"name": "fast", "result": "PASS"}]),
+        ),
+    ] {
+        let mut wrong = passing.clone();
+        wrong[key] = value;
+        assert!(!passed_validation(wrong.to_string().as_bytes()), "{key}");
+    }
 }

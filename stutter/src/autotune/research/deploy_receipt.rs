@@ -26,6 +26,9 @@ pub struct UnitReceipt {
     pub exec_path: String,
     /// SHA-256 of that configured binary.
     pub binary_sha256: String,
+    /// Drop-ins of the unit that are not files of the store: settings no system closure holds.
+    #[serde(default)]
+    pub undeclared_drop_ins: Vec<String>,
     /// The unit's main process (`MainPID`); zero when it has none.
     #[serde(default)]
     pub main_pid: u32,
@@ -180,6 +183,15 @@ pub fn unit_receipt(
             .to_owned(),
         binary_sha256: binary_sha256(Path::new(&exec), store_root)?,
         exec_path: exec,
+        // A drop-in that cannot be followed is not one the store holds.
+        undeclared_drop_ins: property(show, "DropInPaths")
+            .unwrap_or_default()
+            .split_whitespace()
+            .filter(|drop_in| {
+                !std::fs::canonicalize(drop_in).is_ok_and(|file| file.starts_with(store_root))
+            })
+            .map(str::to_owned)
+            .collect(),
         main_pid,
         running_binary_sha256: running_binary_sha256(main_pid, proc_root),
         running_argv0: running_argv0(main_pid, proc_root),
@@ -254,6 +266,8 @@ pub fn show(systemctl: &Path, unit: &str) -> anyhow::Result<String> {
             "ExecStart",
             "-p",
             "MainPID",
+            "-p",
+            "DropInPaths",
             unit,
         ])
         .stdin(Stdio::null())
@@ -377,11 +391,28 @@ pub fn deployment_attested(
     })
 }
 
-/// The validation receipt the review names is in the study as `nix-validation-<sha256>.log` and hashes to that.
+/// The validation receipt the review names is in the study as `nix-validation-<sha256>.log`, hashes to that, and is a
+/// NixosConf validation receipt that passed the desktop system from a clean tree.
 fn holds_validation_receipt(study: &Path, sha256: &str) -> bool {
     let name = format!("nix-validation-{sha256}.log");
-    crate::bounded_file::read_bounded(&study.join(name), 8 * 1024 * 1024)
-        .is_ok_and(|bytes| stutter_core::hash::sha256_hex(&bytes) == sha256)
+    crate::bounded_file::read_bounded(&study.join(name), 8 * 1024 * 1024).is_ok_and(|bytes| {
+        stutter_core::hash::sha256_hex(&bytes) == sha256 && passed_validation(&bytes)
+    })
+}
+
+fn passed_validation(bytes: &[u8]) -> bool {
+    let Ok(receipt) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return false;
+    };
+    let stages = receipt["stages"].as_array();
+    receipt["result"] == "PASS"
+        && receipt["clean_tree"] == true
+        && receipt["desktop"] == true
+        && matches!(receipt["mode"].as_str(), Some("affected" | "full" | "all"))
+        && stages.is_some_and(|stages| {
+            stages.iter().all(|stage| stage["result"] == "PASS")
+                && stages.iter().any(|stage| stage["name"] == "desktop")
+        })
 }
 
 /// G8's whole judgement: identity as above, and what the same receipt and the owner's review still lack.

@@ -2,7 +2,7 @@
 //! exact condition that would unblock it (PLAN 10). A reason not listed is stated as such, never given a guess.
 
 /// `(this build's code, the plan's name, what must be true before trying again)`.
-const CODES: [(&str, Option<&str>, &str); 86] = [
+const CODES: [(&str, Option<&str>, &str); 87] = [
     (
         "NotObservable",
         Some("HDRProtocolMissing"),
@@ -296,6 +296,11 @@ const CODES: [(&str, Option<&str>, &str); 86] = [
         "BlockedDeploymentUnqualified",
         None,
         "a fresh deployment receipt, a whole passing smoke on the running system and the owner's review of it",
+    ),
+    (
+        "BlockedCommissioningScope",
+        None,
+        "a commissioning intent without a long window or work unit, or a qualified deployment",
     ),
     (
         "BlockedConfinementUnsettled",

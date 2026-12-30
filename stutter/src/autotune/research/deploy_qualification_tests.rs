@@ -4,6 +4,7 @@ use super::*;
 
 fn unit(name: &str, exec: &str) -> UnitReceipt {
     UnitReceipt {
+        undeclared_drop_ins: Vec::new(),
         unit: name.to_owned(),
         active_state: "active".to_owned(),
         exec_path: exec.to_owned(),
@@ -109,6 +110,21 @@ fn only_a_whole_passing_run_with_unique_cases_is_clean() {
 
 #[test]
 fn identity_alone_qualifies_nothing_and_each_missing_part_is_named() {
+    let (mut receipt, review) = complete();
+    let mut dropped = unit("stutter.service", "/nix/store/x/bin/stutter");
+    dropped
+        .undeclared_drop_ins
+        .push("/run/systemd/system/x.service.d/override.conf".into());
+    receipt.units.push(dropped);
+    assert_eq!(
+        missing(&receipt, Some(&review), &"b".repeat(64)),
+        ["UnitDropInNotDeclared"]
+    );
+    let (receipt, mut review) = complete();
+    review.reviewed_unix = 0;
+    let mut late = receipt;
+    late.captured_unix = MAX_SMOKE_AGE_SECONDS + 1;
+    assert!(missing(&late, Some(&review), &"b".repeat(64)).contains(&"DeploymentReviewStale"));
     let own = "b".repeat(64);
     let (receipt, review) = complete();
     assert!(missing(&receipt, Some(&review), &own).is_empty());

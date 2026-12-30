@@ -18,12 +18,51 @@ const MAX_SMOKE_RESULT_BYTES: u64 = 8 * 1024 * 1024;
 /// A smoke older than this at capture says too little about the host the receipt describes.
 const MAX_SMOKE_AGE_SECONDS: u64 = 7 * 24 * 60 * 60;
 
-/// Cases without which a run is not whole: the inventory before it, the settlement of everything it did, and that it
-/// touched only its own fixtures. A case that only some runs reach is not listed.
-const REQUIRED_CASES: [&str; 6] = [
+/// Cases without which a run is not whole: every case each run of the suite reaches. The revert case, which only a
+/// reverted candidate reaches, is not listed, and the Steam case is judged on its own.
+const REQUIRED_CASES: [&str; 45] = [
+    "root_ledger_readable_through_sudo",
+    "controller_running",
+    "controller_declared_by_the_host",
+    "controller_account",
+    "controller_binary_is_immutable",
+    "controller_binary_is_the_pinned_build",
+    "controller_running_executable_is_the_pinned_build",
+    "controller_process_identity",
+    "controller_capabilities",
+    "controller_no_new_privileges",
+    "worker_running",
+    "worker_declared_by_the_host",
+    "worker_account",
+    "worker_binary_is_immutable",
+    "worker_binary_is_the_pinned_build",
+    "worker_running_executable_is_the_pinned_build",
+    "worker_process_identity",
+    "worker_capabilities",
+    "worker_acknowledges_the_deny_all_fence",
     "nothing_outstanding_before",
+    "idle_controller_cpu_is_bounded",
+    "idle_controller_memory_is_bounded",
+    "an_idle_controller_changes_nothing",
+    "no_stale_temporary_files_in_the_state_directory",
+    "history_stays_bounded",
+    "exit_interrupted_an_outstanding_applied_transaction",
+    "exit_while_applied_had_a_physical_mutation",
+    "exit_while_applied_settles_the_token",
+    "no_action_is_started_on_an_exited_workload",
+    "restart_stop_and_start_leave_a_clean_service",
+    "controller_kill_interrupted_an_outstanding_applied_transaction",
+    "controller_killed_while_applied_had_a_physical_mutation",
+    "controller_restarts_as_a_new_process_after_a_kill",
+    "controller_killed_while_applied_settles_the_token",
+    "controller_killed_while_applied_restores_the_placement",
+    "workload_discovered_and_mutated_through_the_worker",
+    "the_mutation_was_physically_applied",
+    "the_experiment_resolved",
     "tokens_settled_after_the_workload",
     "service_remains_active_with_nothing_outstanding",
+    "controller_after_restarts_running_executable_is_the_pinned_build",
+    "worker_after_restarts_running_executable_is_the_pinned_build",
     "controller_changed_only_the_disposable_fixtures",
     "evidence_was_read_completely",
     "validation_fence_released_only_after_settlement",
@@ -124,6 +163,13 @@ pub fn missing(
     if receipt.toplevel.is_none() {
         missing.push("SystemClosureNotBound");
     }
+    if receipt
+        .units
+        .iter()
+        .any(|unit| !unit.undeclared_drop_ins.is_empty())
+    {
+        missing.push("UnitDropInNotDeclared");
+    }
     // The closure to go back to is the one the owner approved, not merely the generation before this one.
     let approved = review.map(|review| review.rollback_toplevel.as_str());
     let retained = |closure: &str| {
@@ -144,6 +190,12 @@ pub fn missing(
         None => missing.push("NixValidationAndActivationNotReviewed"),
         Some(review) if Some(&review.toplevel) != receipt.toplevel.as_ref() => {
             missing.push("DeploymentReviewOfAnotherSystem");
+        }
+        Some(review)
+            if receipt.captured_unix.saturating_sub(review.reviewed_unix)
+                > MAX_SMOKE_AGE_SECONDS =>
+        {
+            missing.push("DeploymentReviewStale");
         }
         Some(review)
             if review.nix_validation_exit_status != 0

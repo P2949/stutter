@@ -59,6 +59,12 @@ impl ResearchCoordinator {
         digest: &str,
     ) -> Option<&'static str> {
         use crate::autotune::research::deploy_receipt;
+        // Commissioning runs before the deployment is qualified, so it is not given the long real sessions.
+        if intent.commissioning
+            && (intent.long_work_unit.is_some() || intent.long_attempt_seconds.is_some())
+        {
+            return Some("BlockedCommissioningScope");
+        }
         if intent.commissioning || !self.launch_gate_enforced {
             return None;
         }
