@@ -39,6 +39,36 @@ fn gone(error: &std::io::Error) -> bool {
     error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
 }
 
+/// The threads a token names, with the process each belonged to where the token says.
+pub(crate) fn token_tasks(
+    token: &RollbackToken,
+) -> Vec<(stutter_core::ids::Tid, Option<stutter_core::ids::Pid>)> {
+    let of = |tid, identity: &Option<TaskRestoreIdentity>| {
+        (
+            tid,
+            identity.as_ref().and_then(|identity| identity.process_pid),
+        )
+    };
+    match token {
+        RollbackToken::NiceRestore { records } => {
+            records.iter().map(|r| of(r.tid, &r.identity)).collect()
+        }
+        RollbackToken::IoPrioRestore { records } => {
+            records.iter().map(|r| of(r.tid, &r.identity)).collect()
+        }
+        RollbackToken::UclampRestore { records } => {
+            records.iter().map(|r| of(r.tid, &r.identity)).collect()
+        }
+        RollbackToken::CgroupRestore { records, .. } => {
+            records.iter().map(|r| of(r.tid, &r.identity)).collect()
+        }
+        RollbackToken::CpuAffinityRestoreFile { applied, .. } => {
+            applied.iter().map(|a| (a.tid, a.process_pid)).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// Which of the token's tasks are proved gone. A token of a host-wide setting names no task and is never "gone".
 pub(crate) fn token_exits(proc_root: &Path, token: &RollbackToken) -> Exits {
     // One entry per task the token names: its id and whether it is proved gone.

@@ -1,8 +1,35 @@
 use super::{restoration::Exits, *};
-use crate::autotune::{
-    active_config::{RollbackVerification, verify_rollback_restored_excluding},
-    observation::{ActiveConfigSnapshot, AutotuneObservation},
+use crate::{
+    actions::token::RollbackToken,
+    autotune::{
+        active_config::{
+            RollbackVerification, verify_applied_affinity, verify_rollback_restored_excluding,
+        },
+        observation::{ActiveConfigSnapshot, ActiveTaskSnapshot, AutotuneObservation},
+    },
 };
+
+/// `observation` with a task for every thread the token names that it does not hold, so that the read-back covers them.
+pub(super) fn with_token_tasks(
+    observation: &AutotuneObservation,
+    token: &RollbackToken,
+) -> AutotuneObservation {
+    let mut observation = observation.clone();
+    for (tid, process_pid) in super::restoration::token_tasks(token) {
+        if observation.active_tasks.iter().all(|task| task.tid != tid) {
+            observation.active_tasks.push(ActiveTaskSnapshot {
+                tid,
+                process_pid: process_pid.unwrap_or_else(|| tid.as_u32().into()),
+                comm: String::new(),
+                class: crate::process_tree::TaskClass::Unknown,
+                process_starttime_ticks: None,
+                task_starttime_ticks: None,
+                cgroup_path: None,
+            });
+        }
+    }
+    observation
+}
 
 /// Whether an acknowledged rollback left the action restored.
 pub(super) enum Restoration {
@@ -23,8 +50,19 @@ pub(super) fn restoration(
     if exits.all {
         return Restoration::Exited;
     }
-    let verification =
-        rollback_verification(experiment, post_rollback_active_config, observation, exits);
+    let verification = match (
+        &experiment.rollback,
+        experiment.baseline_active_config.as_ref(),
+        post_rollback_active_config,
+    ) {
+        // The threads to read back are the ones the token says were changed, whether or not they are still scored.
+        (RollbackToken::CpuAffinityRestoreFile { applied, .. }, Some(baseline), Some(post))
+            if !applied.is_empty() =>
+        {
+            verify_applied_affinity(applied, baseline, post, &exits.exited)
+        }
+        _ => rollback_verification(experiment, post_rollback_active_config, observation, exits),
+    };
     if verification.verified {
         Restoration::Verified(verification)
     } else {

@@ -75,7 +75,23 @@ pub fn restore_known_autotune_actions(
         .then(|| record.rollback_token().cloned())
         .flatten()
     });
-    let journal_outcome = match restore_controller_journal(input.clone()) {
+    let journal_never_proved = !input.dry_run
+        && journal_token.as_ref().is_some_and(|token| {
+            crate::autotune::kept_ledger::read_kept_ledger(
+                &crate::autotune::kept_ledger::kept_ledger_path(&journal_path),
+            )
+            .is_ok_and(|ledger| {
+                ledger.entries.iter().any(|entry| {
+                    entry.rollback_token == *token && kept::restore_never_proved(entry)
+                })
+            })
+        });
+    let journal_restore = if journal_never_proved {
+        Err(anyhow::anyhow!(kept::NEVER_PROVED))
+    } else {
+        restore_controller_journal(input.clone())
+    };
+    let journal_outcome = match journal_restore {
         Ok(outcome) => outcome,
         Err(error) => AutotuneRestoreOutcome {
             status: AutotuneRestoreStatus::Faulted,

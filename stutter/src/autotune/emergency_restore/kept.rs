@@ -147,6 +147,18 @@ pub(super) fn restore_kept_action_ledger(
             continue;
         }
 
+        if restore_never_proved(&entry) {
+            handled_tokens.insert(digest, false);
+            note_kept_failure(
+                &mut outcome,
+                format!(
+                    "kept emergency restore refused experiment_id={}: {NEVER_PROVED}",
+                    entry.experiment_id
+                ),
+            );
+            continue;
+        }
+
         let summary = match restore_kept_token(&registry, &entry) {
             Ok(summary) => {
                 outcome.restored_records += summary.restored_items;
@@ -300,6 +312,20 @@ fn audit_kept_resolution(
         rollback_performed: success,
         reason: message.to_owned(),
     })
+}
+
+pub(super) const NEVER_PROVED: &str = "the worker acknowledged this restore and it was never read back as done; \
+     it answers a second request without touching anything, so check the tasks and restore them by hand";
+
+/// A single-use token whose restore was acknowledged and not proved, with a task it names still there.
+pub(super) fn restore_never_proved(entry: &KeptLedgerEntry) -> bool {
+    entry.restore_acknowledged
+        && kept_entry_is_worker_managed(entry)
+        && !crate::autotune::live_experiment::restoration::token_exits(
+            Path::new("/proc"),
+            &entry.rollback_token,
+        )
+        .all
 }
 
 pub(super) fn kept_entry_is_worker_managed(entry: &KeptLedgerEntry) -> bool {

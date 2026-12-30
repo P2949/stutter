@@ -502,3 +502,51 @@ fn sysfs_restore_failure_keeps_journal_and_writes_fault_logs() {
 
     fs::remove_dir_all(dir).ok();
 }
+
+/// A52-02: a worker answers a second request for a settled token without touching anything, so an acknowledged and
+/// unproved restore is never sent again and never retired while the thread it names is there.
+#[test]
+fn an_acknowledged_and_unproved_worker_restore_is_neither_resent_nor_retired() {
+    let dir = temp_dir("never-proved");
+    let input = command_input_for_dir(&dir, false);
+    let journal_path = input.journal_path.clone().unwrap();
+    write_controller_journal_clean(&journal_path).unwrap();
+    record_kept(
+        &kept_ledger_path(&journal_path),
+        KeptLedgerEntry {
+            boot_id: stutter_core::boot::current_boot_id().ok(),
+            experiment_id: ExperimentId::try_new("never-proved").unwrap(),
+            action_id: ActionId::try_new("nice:set:1:targets:0").unwrap(),
+            candidate: "kept".to_owned(),
+            rollback_token: RollbackToken::NiceRestore {
+                records: vec![crate::actions::model::NiceRestoreRecord {
+                    tid: std::process::id().into(),
+                    original_nice: 0,
+                    identity: None,
+                }],
+            },
+            mode: Some(DaemonMode::ApplyLowRisk),
+            safety_class: Some(SafetyClass::ReversibleLowRisk),
+            worker_managed: Some(true),
+            worker_plan_json: None,
+            kept_unix_nanos: crate::audit::unix_nanos_now(),
+            restore_acknowledged: true,
+        },
+    )
+    .unwrap();
+
+    let outcome = restore_known_autotune_actions(input).unwrap();
+
+    assert_eq!(outcome.status, AutotuneRestoreStatus::Faulted);
+    assert!(
+        outcome
+            .messages
+            .iter()
+            .any(|message| message.contains("never read back")),
+        "{:?}",
+        outcome.messages
+    );
+    let ledger = read_kept_ledger(&kept_ledger_path(&journal_path)).unwrap();
+    assert_eq!(ledger.entries.len(), 1);
+    fs::remove_dir_all(dir).ok();
+}

@@ -141,7 +141,9 @@ pub fn verify_rollback_restored_excluding(
 
             for target in &plan.action.targets {
                 // A task that exited while the action was applied has nothing left to restore.
-                if !task_is_alive(target.identity.tid.as_u32()) {
+                if exited.contains(&target.identity.tid.as_u32())
+                    || !task_is_alive(target.identity.tid.as_u32())
+                {
                     continue;
                 }
                 if let Some(verification) = compare_required_text(
@@ -374,6 +376,68 @@ impl RollbackVerification {
             reason_code: "rollback_verification_unavailable".to_owned(),
         }
     }
+}
+
+/// Every thread the token says was changed reads its earlier mask or is proved gone, and no thread born since carries
+/// a mask that only the action gave out.
+pub fn verify_applied_affinity(
+    applied: &[crate::actions::token::AppliedAffinity],
+    baseline: &ActiveConfigSnapshot,
+    post_rollback: &ActiveConfigSnapshot,
+    exited: &std::collections::BTreeSet<u32>,
+) -> RollbackVerification {
+    for thread in applied {
+        let tid = thread.tid.as_u32();
+        if exited.contains(&tid) {
+            continue;
+        }
+        let Some(expected) = baseline.affinity.per_tid.get(&tid) else {
+            return RollbackVerification::unavailable(format!(
+                "tid={tid} baseline CPU affinity missing"
+            ));
+        };
+        let Some(actual) = post_rollback.affinity.per_tid.get(&tid) else {
+            if !task_is_alive(tid) {
+                continue;
+            }
+            return RollbackVerification::mismatch(
+                format!("tid={tid} cpu_affinity={expected}"),
+                format!("tid={tid} cpu_affinity=missing"),
+                "rollback_target_missing",
+            );
+        };
+        if !cpu_mask_strings_match(actual, expected) {
+            return RollbackVerification::mismatch(
+                format!("tid={tid} cpu_affinity={expected}"),
+                format!("tid={tid} cpu_affinity={actual}"),
+                "rollback_state_mismatch",
+            );
+        }
+    }
+    // A thread made while the action held inherits its creator's mask and has no baseline of its own.
+    let given_only_by_the_action = |mask: &str| {
+        applied
+            .iter()
+            .any(|thread| cpu_mask_strings_match(&thread.mask, mask))
+            && !baseline
+                .affinity
+                .per_tid
+                .values()
+                .any(|before| cpu_mask_strings_match(before, mask))
+    };
+    for (tid, actual) in &post_rollback.affinity.per_tid {
+        if !baseline.affinity.per_tid.contains_key(tid) && given_only_by_the_action(actual) {
+            return RollbackVerification::mismatch(
+                format!("tid={tid} born since the apply, without its mask"),
+                format!("tid={tid} cpu_affinity={actual}"),
+                "rollback_state_mismatch",
+            );
+        }
+    }
+    RollbackVerification::verified(format!(
+        "cpu_affinity rollback restored {} thread(s)",
+        applied.len()
+    ))
 }
 
 fn verify_cpu_affinity_rollback(

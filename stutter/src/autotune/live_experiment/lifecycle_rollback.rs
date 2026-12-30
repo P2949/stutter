@@ -7,7 +7,7 @@ use crate::autotune::{
     live_experiment::{
         kept_rollback::worker_managed,
         restoration::Exits,
-        rollback::{Restoration, restoration},
+        rollback::{Restoration, restoration, with_token_tasks},
     },
     objective::{
         FRAME_MINIMUM_SAMPLES, ObjectiveComparisonInput, ObjectiveKind, ObjectiveSignalQuality,
@@ -86,10 +86,11 @@ impl LiveExperimentManager {
         let (post_rollback_active_config, exits) = if input.simulate_action_effects {
             (None, Exits::default())
         } else {
+            let read_back = with_token_tasks(observation, &experiment.rollback);
             let snapshot = if acknowledged && worker_managed(input, &experiment) {
-                executor.observe_restored(observation)
+                executor.observe_restored(&read_back)
             } else {
-                match executor.rollback_candidate(input, &experiment, observation) {
+                match executor.rollback_candidate(input, &experiment, &read_back) {
                     Ok(snapshot) => snapshot,
                     Err(err) => {
                         self.current = Some(experiment);

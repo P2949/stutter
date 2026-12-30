@@ -87,3 +87,40 @@ fn an_unreadable_task_or_a_host_wide_token_never_counts_as_gone() {
     };
     assert_eq!(token_exits(root.path(), &host_wide), Exits::default());
 }
+
+/// A52-02: the threads read back are the token's. One left pinned while no longer scored, or born while the action
+/// held, keeps the restore unproved.
+#[test]
+fn the_tokens_threads_are_read_back_whether_or_not_they_are_still_scored() {
+    use crate::{
+        actions::token::AppliedAffinity,
+        autotune::{active_config::verify_applied_affinity, observation::ActiveConfigSnapshot},
+    };
+    let me: stutter_core::ids::Tid = std::process::id().into();
+    let applied = [AppliedAffinity {
+        tid: me,
+        mask: "3".to_owned(),
+        process_pid: None,
+        process_starttime_ticks: None,
+        task_starttime_ticks: None,
+    }];
+    let snapshot = |masks: &[(u32, &str)]| {
+        let mut snapshot = ActiveConfigSnapshot::default();
+        snapshot.affinity.per_tid = masks
+            .iter()
+            .map(|(tid, mask)| (*tid, (*mask).to_owned()))
+            .collect();
+        snapshot
+    };
+    let before = snapshot(&[(me.as_u32(), "0-3")]);
+    let judged = |post: &[(u32, &str)]| {
+        verify_applied_affinity(&applied, &before, &snapshot(post), &Default::default()).verified
+    };
+    assert!(judged(&[(me.as_u32(), "0-3")]));
+    assert!(!judged(&[(me.as_u32(), "3")]));
+    // Nothing read for a thread that is still there.
+    assert!(!judged(&[]));
+    // A thread born since, still carrying the mask only the action gave out.
+    assert!(!judged(&[(me.as_u32(), "0-3"), (7, "3")]));
+    assert!(judged(&[(me.as_u32(), "0-3"), (7, "0-3")]));
+}
