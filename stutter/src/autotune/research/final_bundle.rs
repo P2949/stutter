@@ -404,6 +404,11 @@ pub fn build(report: &Value, response: &Value) -> Vec<(&'static str, Vec<u8>)> {
                 "numeric_verdict": verdict,
                 "runnable_latency": latency,
                 // A numeric verdict of an unqualified, unreplayed or unverified study is not a result.
+                // Whether the action cost the compile run beside it more than the owner allows.
+                "outside_compile": match row.get("outside_work") {
+                    None => "NotNamed",
+                    Some(work) => work["verdict"].as_str().unwrap_or("Unknown"),
+                },
                 "study_qualified": row.get("study_result") == Some(&json!("qualified"))
                     && row.get("reconstruction") == Some(&json!(true))
                     && row.get("problem").is_none_or(Value::is_null),
@@ -411,9 +416,11 @@ pub fn build(report: &Value, response: &Value) -> Vec<(&'static str, Vec<u8>)> {
         })
         .collect();
     let benefit_demonstrated = !comparison.is_empty()
-        && comparison
-            .iter()
-            .all(|item| item["numeric_verdict"] == "improved" && item["study_qualified"] == true);
+        && comparison.iter().all(|item| {
+            item["numeric_verdict"] == "improved"
+                && item["study_qualified"] == true
+                && ["NotNamed", "Within"].contains(&item["outside_compile"].as_str().unwrap_or(""))
+        });
     let receipts: Vec<Value> = child_rows(response, false)
         .iter()
         .filter(|row| row.get("profile").and_then(Value::as_str) == Some("long"))

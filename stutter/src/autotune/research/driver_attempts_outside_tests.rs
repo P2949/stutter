@@ -141,7 +141,7 @@ fn overlap_alone_never_produces_an_exposure_rate() {
     let said = describe_rows(&[other], &completed, &receipts, None).unwrap();
     assert_eq!(said["exposure_overlap_seconds"], 0);
     assert_eq!(said["treated_attempts_without_exposure"], 1);
-    assert_eq!(said["safety_threshold"], "Unavailable");
+    assert_eq!(said["safety_threshold"], COMPILE_THRESHOLD);
     assert!(said["verdict"].is_null());
 }
 
@@ -257,6 +257,13 @@ fn matched_on_and_off_rates_use_only_successful_attempt_progress_inside_their_wi
     let said = describe_rows(&rows, &complete, &receipts, Some(&latency)).unwrap();
     assert_eq!(said["exposure_units_per_second_off"], 0.2);
     assert_eq!(said["exposure_units_per_second_on"], 0.2);
+    assert_eq!(said["verdict"], "Within");
+
+    // A quarter slower is still allowed; more than that starved the compile.
+    assert_eq!(compile_verdict(Some(1.0), Some(0.75)), Some("Within"));
+    assert_eq!(compile_verdict(Some(1.0), Some(0.74)), Some("Starved"));
+    assert_eq!(compile_verdict(Some(0.0), Some(1.0)), None);
+    assert_eq!(compile_verdict(Some(1.0), None), None);
 
     let mut incomplete = rows.clone();
     incomplete[0].progress_valid = false;

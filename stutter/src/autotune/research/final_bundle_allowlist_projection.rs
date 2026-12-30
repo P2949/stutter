@@ -245,8 +245,10 @@ pub(super) fn outside_work(value: &Value) -> bool {
         ]
         .iter()
         .all(|key| value[*key].is_u64())
-        && value["safety_threshold"] == "Unavailable"
-        && value["verdict"].is_null()
+        && value["safety_threshold"] == "CompileSlowdownAtMost25Percent"
+        && is_or_null(&value["verdict"], |v| {
+            ["Within", "Starved"].contains(&v.as_str().unwrap_or(""))
+        })
 }
 
 pub(super) fn observation(value: &Value) -> bool {
@@ -534,6 +536,7 @@ pub(super) fn action_comparisons(value: &Value) -> bool {
                     "numeric_verdict",
                     "runnable_latency",
                     "study_qualified",
+                    "outside_compile",
                 ],
                 &[],
             ) && row["study"].is_string()
@@ -554,6 +557,8 @@ pub(super) fn action_comparisons(value: &Value) -> bool {
                 && is_or_null(&row["runnable_latency"], action_latency)
                 && result_matches
                 && row["study_qualified"].is_boolean()
+                && ["NotNamed", "Within", "Starved", "Unknown"]
+                    .contains(&row["outside_compile"].as_str().unwrap_or(""))
         })
     })
 }

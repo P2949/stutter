@@ -288,7 +288,8 @@ fn nested_projection_types_are_checked_before_copying() {
             "pairs": "many",
             "numeric_verdict": null,
             "runnable_latency": null,
-            "study_qualified": false
+            "study_qualified": false,
+            "outside_compile": "NotNamed"
         }],
         "receipts": [],
         "status": "blocked",

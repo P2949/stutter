@@ -1,8 +1,8 @@
 //! Outside work measured beside an action experiment (PLAN G5's outside-work guardrail). When the intent names a
 //! compiler, every attempt of an action study runs one unpinned fixed-work compile of the campaign's own, untreated and
-//! treated alike, and keeps how many units it finished and for how long. No existing frozen policy says how much slower
-//! such outside work may become under a game action, so the comparison is reported with that threshold unavailable and
-//! never as a pass.
+//! treated alike, and keeps how many units it finished and for how long. The owner's rule (2026-12-30): a compile more
+//! than a quarter slower while the action was held was starved by it. A rate that could not be measured over the held
+//! interval gives no verdict, never a pass.
 
 use std::{fs::File, path::PathBuf};
 
@@ -23,6 +23,18 @@ const DIR: &str = "outside-compile";
 const WORKERS: usize = 1;
 /// A campaign attempt cannot run longer than this load bound; allow endpoints as well.
 const MAX_PROGRESS_SAMPLES: usize = MAX_SECONDS as usize + 2;
+/// The name the report states the rule under.
+pub(crate) const COMPILE_THRESHOLD: &str = "CompileSlowdownAtMost25Percent";
+const MAX_SLOWDOWN: f64 = 0.25;
+
+fn compile_verdict(off: Option<f64>, on: Option<f64>) -> Option<&'static str> {
+    let (off, on) = (off.filter(|rate| *rate > 0.0)?, on?);
+    Some(if on < off * (1.0 - MAX_SLOWDOWN) {
+        "Starved"
+    } else {
+        "Within"
+    })
+}
 
 /// A cumulative completed-work observation in the same whole-second domain as action receipts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -467,12 +479,16 @@ fn describe_rows(
         }
         (total_seconds > 0).then(|| total_units as f64 / total_seconds as f64)
     };
+    let (held_off, held_on) = (exposure_rate(Treatment::Off), exposure_rate(Treatment::On));
+    let verdict = (unbound == 0)
+        .then(|| compile_verdict(held_off, held_on))
+        .flatten();
     Some(serde_json::json!({
         "units_per_second_off": rate(Treatment::Off),
         "units_per_second_on": rate(Treatment::On),
         "rate_scope": "WholeLoad",
-        "exposure_units_per_second_off": exposure_rate(Treatment::Off),
-        "exposure_units_per_second_on": exposure_rate(Treatment::On),
+        "exposure_units_per_second_off": held_off,
+        "exposure_units_per_second_on": held_on,
         "attempts": accepted.len(),
         "failed_tries": rows.len() - accepted.len(),
         "treated_attempts_without_exposure": unbound,
@@ -484,8 +500,8 @@ fn describe_rows(
         "load_seconds": rows.iter().filter_map(|row| row.load_seconds).fold(0u64, u64::saturating_add),
         "attempt_seconds": rows.iter().map(|row| row.seconds).fold(0u64, u64::saturating_add),
         "early_exits": rows.iter().filter(|row| row.early_exit).count(),
-        "safety_threshold": "Unavailable",
-        "verdict": null,
+        "safety_threshold": COMPILE_THRESHOLD,
+        "verdict": verdict,
     }))
 }
 
