@@ -17,11 +17,29 @@ pub struct RollbackVerification {
     pub reason_code: String,
 }
 
+#[cfg(test)]
 pub fn verify_rollback_restored_baseline(
     candidate: &CandidateAction,
     baseline: &ActiveConfigSnapshot,
     post_rollback: &ActiveConfigSnapshot,
     active_tasks: &[ActiveTaskSnapshot],
+) -> RollbackVerification {
+    verify_rollback_restored_excluding(
+        candidate,
+        baseline,
+        post_rollback,
+        active_tasks,
+        &Default::default(),
+    )
+}
+
+/// As `verify_rollback_restored_baseline`, for tasks of which `exited` are proved gone and have nothing to read back.
+pub fn verify_rollback_restored_excluding(
+    candidate: &CandidateAction,
+    baseline: &ActiveConfigSnapshot,
+    post_rollback: &ActiveConfigSnapshot,
+    active_tasks: &[ActiveTaskSnapshot],
+    exited: &std::collections::BTreeSet<u32>,
 ) -> RollbackVerification {
     match candidate {
         CandidateAction::CpuAffinityProfile { plan } => {
@@ -33,6 +51,9 @@ pub fn verify_rollback_restored_baseline(
             }
 
             for target in &plan.action.targets {
+                if exited.contains(&target.tid.as_u32()) {
+                    continue;
+                }
                 if let Some(verification) = compare_required_text(
                     format!("tid={} nice", target.tid),
                     baseline
@@ -61,6 +82,9 @@ pub fn verify_rollback_restored_baseline(
             }
 
             for target in &plan.action.targets {
+                if exited.contains(&target.tid.as_u32()) {
+                    continue;
+                }
                 if let Some(verification) = compare_required_text(
                     format!("tid={} ionice", target.tid),
                     baseline.ionice.per_tid.get(&target.tid.as_u32()).cloned(),
@@ -85,6 +109,9 @@ pub fn verify_rollback_restored_baseline(
             }
 
             for target in &plan.action.targets {
+                if exited.contains(&target.tid.as_u32()) {
+                    continue;
+                }
                 if let Some(verification) = compare_required_text(
                     format!("tid={} uclamp", target.tid),
                     baseline

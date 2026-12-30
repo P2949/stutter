@@ -32,6 +32,7 @@ fn ledger_entry(kept: &KeptCandidateState) -> KeptLedgerEntry {
         worker_managed: None,
         worker_plan_json: None,
         kept_unix_nanos: 10,
+        restore_acknowledged: false,
     }
 }
 
@@ -131,7 +132,7 @@ fn releasing_kept_actions_restores_each_and_retires_its_ledger_entry() {
             },
         )
         .unwrap();
-    let mut executor = FakeLiveExecutor::default();
+    let mut executor = FakeLiveExecutor::proved_exit();
 
     let release = LiveExperimentManager::release_kept_actions_with_executor(
         &input(journal_path.clone()),
@@ -167,7 +168,7 @@ fn a_release_whose_ledger_entry_cannot_be_retired_is_reported_as_failed() {
         .unwrap();
     // A directory where the ledger file belongs: it can be neither read nor rewritten.
     std::fs::create_dir_all(kept_ledger_path(&journal_path)).unwrap();
-    let mut executor = FakeLiveExecutor::default();
+    let mut executor = FakeLiveExecutor::proved_exit();
 
     let release = LiveExperimentManager::release_kept_actions_with_executor(
         &input(journal_path.clone()),
@@ -312,7 +313,7 @@ fn releasing_a_kept_action_records_the_verified_restore_in_the_journal() {
         &mut profile,
         &observation(500, 400),
         "test",
-        &mut FakeLiveExecutor::default(),
+        &mut FakeLiveExecutor::proved_exit(),
     );
     set_journal_tap(None);
     assert_eq!((release.restored, release.failed), (1, 0));
@@ -352,11 +353,20 @@ fn a_kept_release_is_journaled_verified_only_after_a_matching_read_back() {
             "test",
             &mut executor,
         );
-        assert_eq!((release.restored, release.failed), (1, 0));
-        std::fs::read_to_string(input.audit_path.as_ref().unwrap()).unwrap()
+        (
+            (release.restored, release.failed),
+            profile.kept_action_count(),
+            std::fs::read_to_string(input.audit_path.as_ref().unwrap()).unwrap(),
+        )
     };
 
-    assert!(released(Some(active_nice_config(42, 0))).contains("(rollback_verified)"));
-    assert!(released(Some(active_nice_config(42, 5))).contains("(rollback_completed_unverified)"));
-    assert!(released(None).contains("(rollback_completed_unverified)"));
+    let (counts, held, audit) = released(Some(active_nice_config(42, 0)));
+    assert_eq!((counts, held), ((1, 0), 0));
+    assert!(audit.contains("(rollback_verified)"));
+    // A52-02: an acknowledged rollback whose read-back differs or is missing restores nothing.
+    for read_back in [Some(active_nice_config(42, 5)), None] {
+        let (counts, held, audit) = released(read_back);
+        assert_eq!((counts, held), ((0, 1), 1));
+        assert!(audit.contains("rollback_acknowledged_unverified"));
+    }
 }

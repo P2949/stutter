@@ -3,7 +3,10 @@ use std::time::Duration;
 use anyhow::Context;
 
 use super::{
-    journal::collect_post_rollback_active_config, scoring::policy_context_for_runtime_apply, *,
+    journal::collect_post_rollback_active_config,
+    restoration::{Exits, token_exits},
+    scoring::policy_context_for_runtime_apply,
+    *,
 };
 use crate::{
     actions::{RollbackToken, SafetyClass, TuningAction},
@@ -35,6 +38,20 @@ pub(crate) trait LiveExperimentActionExecutor {
         experiment: &LiveExperiment,
         observation: &AutotuneObservation,
     ) -> anyhow::Result<Option<ActiveConfigSnapshot>>;
+
+    /// Read the configuration back without sending anything: what is left to do once a single-use token has been
+    /// acknowledged and the read-back did not prove the restore.
+    fn observe_restored(
+        &mut self,
+        observation: &AutotuneObservation,
+    ) -> Option<ActiveConfigSnapshot> {
+        collect_post_rollback_active_config(observation)
+    }
+
+    /// Which of the token's tasks are proved gone.
+    fn exited_tasks(&mut self, token: &RollbackToken) -> Exits {
+        token_exits(std::path::Path::new("/proc"), token)
+    }
 }
 pub(crate) struct RuntimeLiveExperimentActionExecutor;
 

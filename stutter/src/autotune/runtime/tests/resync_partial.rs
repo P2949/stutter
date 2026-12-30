@@ -65,6 +65,7 @@ fn a_failed_token_does_not_leave_an_already_settled_one_to_be_replayed() {
                     worker_managed: Some(true),
                     worker_plan_json: Some("{}".to_owned()),
                     kept_unix_nanos: 1,
+                    restore_acknowledged: false,
                 },
             )
             .unwrap();

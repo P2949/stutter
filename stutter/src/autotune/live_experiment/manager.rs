@@ -34,6 +34,9 @@ pub struct LiveExperimentManager {
     /// Set while a rollback is for an outside cause (focus change, suspend, health stop, shutdown): whatever the
     /// last observation shows, such an abort says nothing about the candidate.
     pub(crate) external_abort: bool,
+    /// The experiment whose single-use token the worker has already answered without the read-back proving the
+    /// restore: it is read again, never sent again.
+    pub(crate) restore_acknowledged: Option<crate::autotune::experiment::ExperimentId>,
     /// Separate observation records, never read by the mutation/keep state machine.
     pub(super) observation_study: Option<super::observation_study::ObservationStudy>,
     #[cfg(test)]

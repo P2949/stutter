@@ -2,7 +2,7 @@
 //! as kept, and released (rolled back, then retired) when the workload or the controller ends.
 use super::{
     journal::{controller_journal_path, write_controller_journal_phase_for_live_experiment},
-    rollback::rollback_verification_for_experiment,
+    rollback::{Restoration, restoration},
     *,
 };
 use crate::{
@@ -17,6 +17,17 @@ use crate::{
         observation::AutotuneObservation,
     },
 };
+
+/// Whether the experiment's token was issued by the privileged worker, which answers it once.
+pub(super) fn worker_managed(
+    input: &LiveExperimentManagerInput<'_>,
+    experiment: &LiveExperiment,
+) -> bool {
+    !input.simulate_action_effects
+        && (input.worker_only_mutation
+            || (input.mode == crate::daemon::policy::DaemonMode::ApplyMediumRisk
+                && experiment.safety_class > crate::actions::SafetyClass::ReversibleLowRisk))
+}
 
 /// What a release did. A failed action stays kept, in memory and in the ledger.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -34,7 +45,7 @@ impl LiveExperimentManager {
         experiment: &LiveExperiment,
         observation: &AutotuneObservation,
     ) -> anyhow::Result<()> {
-        Self::record_kept_durably(input, experiment, observation.now_unix_nanos)?;
+        Self::record_kept_durably(input, experiment, observation.now_unix_nanos, false)?;
         write_controller_journal_phase_for_live_experiment(
             input,
             experiment,
@@ -47,18 +58,16 @@ impl LiveExperimentManager {
         })
     }
 
-    fn record_kept_durably(
+    pub(super) fn record_kept_durably(
         input: &LiveExperimentManagerInput<'_>,
         experiment: &LiveExperiment,
         kept_unix_nanos: u128,
+        restore_acknowledged: bool,
     ) -> anyhow::Result<()> {
         if input.simulate_action_effects && input.controller_journal_path.is_none() {
             return Ok(());
         }
-        let worker_managed = !input.simulate_action_effects
-            && (input.worker_only_mutation
-                || (input.mode == crate::daemon::policy::DaemonMode::ApplyMediumRisk
-                    && experiment.safety_class > crate::actions::SafetyClass::ReversibleLowRisk));
+        let worker_managed = worker_managed(input, experiment);
         let worker_plan_json = worker_managed
             .then(|| {
                 let request = crate::daemon::privilege::CandidatePlanRequest::from_candidate(
@@ -81,6 +90,7 @@ impl LiveExperimentManager {
                 worker_managed: Some(worker_managed),
                 worker_plan_json,
                 kept_unix_nanos,
+                restore_acknowledged,
             },
         )
     }
@@ -127,34 +137,53 @@ impl LiveExperimentManager {
                 measure_until_unix_nanos: kept.kept_unix_nanos,
                 rollback: kept.rollback.clone(),
             };
-            // Simulated effects never reached the host, so there is nothing to restore.
+            // Simulated effects never reached the host, so there is nothing to restore. A single-use token the worker
+            // has answered is not sent again; only the read-back is repeated.
             let result = if input.simulate_action_effects {
                 Ok(None)
+            } else if kept.restore_acknowledged && worker_managed(input, &experiment) {
+                Ok(executor.observe_restored(observation))
             } else {
                 executor.rollback_candidate(input, &experiment, observation)
             };
-            let success = result.is_ok();
-            // Only a read-back that matches the pre-apply configuration may be journaled as verified.
+            // An acknowledgement restores nothing by itself.
             let verify_result = match &result {
-                _ if input.simulate_action_effects => "rollback_simulated",
-                Ok(after)
-                    if rollback_verification_for_experiment(
+                Err(_) => None,
+                Ok(_) if input.simulate_action_effects => Some("rollback_simulated"),
+                Ok(after) => Some(
+                    match restoration(
                         &experiment,
                         after.as_ref(),
                         observation,
-                    )
-                    .is_some_and(|verification| verification.verified) =>
-                {
-                    "rollback_verified"
-                }
-                _ => "rollback_completed_unverified",
+                        &executor.exited_tasks(&experiment.rollback),
+                    ) {
+                        Restoration::Verified(_) => "rollback_verified",
+                        Restoration::Exited => "rollback_completed_target_exited",
+                        Restoration::Unresolved(_) => UNVERIFIED,
+                    },
+                ),
             };
-            let message = match &result {
-                Ok(_) => format!("kept action released ({verify_result}): {reason}"),
-                Err(error) => format!("kept action release failed: {reason}: {error:#}"),
+            let success = verify_result.is_some_and(|result| result != UNVERIFIED);
+            let message = match (&result, verify_result) {
+                (Err(error), _) => format!("kept action release failed: {reason}: {error:#}"),
+                (Ok(_), Some(verified)) if success => {
+                    format!("kept action released ({verified}): {reason}")
+                }
+                (Ok(_), _) => format!("kept action release not proved ({UNVERIFIED}): {reason}"),
             };
             write_release_audit(input, &experiment, success, message);
-            if success {
+            if verify_result == Some(UNVERIFIED) {
+                if let Some(held) = profile.kept_actions.get_mut(group) {
+                    held.restore_acknowledged = true;
+                }
+                if let Err(error) =
+                    Self::record_kept_durably(input, &experiment, kept.kept_unix_nanos, true)
+                {
+                    log::error!("unverified release not recorded in the ledger: {error:#}");
+                }
+                mark_journal_if_it_names(input, &experiment, observation);
+                release.failed += 1;
+            } else if let Some(verify_result) = verify_result {
                 // Restored, but a ledger entry that stays would be replayed at the next start: the release is not
                 // settled, the action stays held so that a later release retires it, and the caller hears it.
                 let retired = Self::retire_kept_durably(input, &kept.experiment_id);
@@ -173,6 +202,38 @@ impl LiveExperimentManager {
     }
 }
 
+const UNVERIFIED: &str = "rollback_acknowledged_unverified";
+
+/// The journal stops saying the action is kept and says that its restore is not proved.
+fn mark_journal_if_it_names(
+    input: &LiveExperimentManagerInput<'_>,
+    experiment: &LiveExperiment,
+    observation: &AutotuneObservation,
+) {
+    if !journal_names(input, experiment) {
+        return;
+    }
+    if let Err(error) = write_controller_journal_phase_for_live_experiment(
+        input,
+        experiment,
+        observation,
+        ControllerJournalState::Faulted,
+        UNVERIFIED,
+    ) {
+        log::warn!("controller_journal_faulted_failed after kept release: {error:#}");
+    }
+}
+
+/// Whether the journal still speaks of this experiment's applied action.
+fn journal_names(input: &LiveExperimentManagerInput<'_>, experiment: &LiveExperiment) -> bool {
+    read_controller_journal(&controller_journal_path(input)).is_ok_and(|record| {
+        matches!(
+            record.state(),
+            ControllerJournalState::Keeping | ControllerJournalState::Faulted
+        ) && record.rollback_token() == Some(&experiment.rollback)
+    })
+}
+
 /// The journal keeps a `Keeping` record for the latest kept action. Once that action is restored, the journal says so
 /// (the record every reader of an experiment's history ends on) and is then cleared, since a `Keeping` record would only
 /// make startup recovery restore it a second time. A journal that names another experiment is left as it is.
@@ -183,12 +244,7 @@ fn close_journal_if_it_names(
     verify_result: &str,
 ) {
     let path = controller_journal_path(input);
-    let Ok(record) = read_controller_journal(&path) else {
-        return;
-    };
-    if record.state() != ControllerJournalState::Keeping
-        || record.rollback_token() != Some(&experiment.rollback)
-    {
+    if !journal_names(input, experiment) {
         return;
     }
 

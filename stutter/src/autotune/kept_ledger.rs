@@ -41,6 +41,9 @@ pub struct KeptLedgerEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker_plan_json: Option<String>,
     pub kept_unix_nanos: u128,
+    /// The restore was acknowledged but never proved. A worker-issued token in this state is not sent again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restore_acknowledged: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +158,7 @@ mod tests {
             worker_managed: None,
             worker_plan_json: None,
             kept_unix_nanos: 1,
+            restore_acknowledged: false,
         }
     }
 

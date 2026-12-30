@@ -47,7 +47,7 @@ fn allowed(pid: u32) -> String {
         .to_owned()
 }
 
-fn observation(round_pid: u32, now_seconds: u128, p99_ns: u64) -> AutotuneObservation {
+pub(super) fn observation(round_pid: u32, now_seconds: u128, p99_ns: u64) -> AutotuneObservation {
     let mut observation = high_quality_game_observation_with_focus_confidence(0.95);
     observation.now_unix_nanos = now_seconds * 1_000_000_000;
     observation.target_root_pid = Some(round_pid);
@@ -143,6 +143,8 @@ impl Round {
         };
         assert!(round.runtime.research_gate_permits(&candidate));
         let before = observation(pid, 1, 4_000_000);
+        // As the tick does before it acts: a restore reads back the tasks of the latest observation.
+        round.runtime.last_observation = before.clone();
         let decision = decide_autotune_transition(
             &round.runtime.controller.policy,
             &round.runtime.controller.state,

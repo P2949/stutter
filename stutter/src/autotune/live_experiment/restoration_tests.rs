@@ -1,0 +1,64 @@
+use super::*;
+use crate::actions::model::NiceRestoreRecord;
+
+fn process(root: &Path, id: u32, start: u64) {
+    let dir = root.join(id.to_string());
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("stat"),
+        format!("{id} (x) S 1 {}{start} 0\n", "0 ".repeat(17)),
+    )
+    .unwrap();
+}
+
+fn token(tasks: &[(u32, u64)]) -> RollbackToken {
+    RollbackToken::NiceRestore {
+        records: tasks
+            .iter()
+            .map(|&(tid, start)| {
+                NiceRestoreRecord::new(
+                    TaskRestoreIdentity {
+                        tid: stutter_core::ids::Tid::new(tid),
+                        process_pid: None,
+                        starttime_ticks: Some(start),
+                        comm: None,
+                        exe: None,
+                        process_starttime_ticks: None,
+                    },
+                    0,
+                )
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn only_an_absent_or_replaced_task_has_exited() {
+    let root = tempfile::tempdir().unwrap();
+    process(root.path(), 10, 100);
+    process(root.path(), 11, 999);
+    // 10 is the same task, 11 is another task under a reused id, 12 is gone.
+    let exits = token_exits(root.path(), &token(&[(10, 100), (11, 100), (12, 100)]));
+    assert_eq!(exits.exited, BTreeSet::from([11, 12]));
+    assert!(!exits.all);
+    assert!(token_exits(root.path(), &token(&[(11, 100), (12, 100)])).all);
+}
+
+#[test]
+fn an_unreadable_task_or_a_host_wide_token_never_counts_as_gone() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("10/stat")).unwrap();
+    assert_eq!(
+        token_exits(root.path(), &token(&[(10, 100)])),
+        Exits::default()
+    );
+    assert_eq!(
+        token_exits(root.path(), &token(&[])),
+        Exits::default(),
+        "no task named"
+    );
+    let host_wide = RollbackToken::VmKnobRestore {
+        records: Vec::new(),
+    };
+    assert_eq!(token_exits(root.path(), &host_wide), Exits::default());
+}

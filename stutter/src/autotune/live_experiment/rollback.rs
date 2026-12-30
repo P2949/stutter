@@ -1,32 +1,58 @@
-use super::*;
+use super::{restoration::Exits, *};
 use crate::autotune::{
-    active_config::{RollbackVerification, verify_rollback_restored_baseline},
+    active_config::{RollbackVerification, verify_rollback_restored_excluding},
     observation::{ActiveConfigSnapshot, AutotuneObservation},
 };
 
-pub(super) fn rollback_verification_for_experiment(
+/// Whether an acknowledged rollback left the action restored.
+pub(super) enum Restoration {
+    /// The read-back matches what was there before the apply.
+    Verified(RollbackVerification),
+    /// Every task the token names is gone: there is nothing left to restore.
+    Exited,
+    Unresolved(RollbackVerification),
+}
+
+/// A session that no longer scores a task has not shown that the task exited, so presence plays no part here.
+pub(super) fn restoration(
     experiment: &LiveExperiment,
     post_rollback_active_config: Option<&ActiveConfigSnapshot>,
     observation: &AutotuneObservation,
-) -> Option<RollbackVerification> {
-    // A workload that is gone has no tasks left to verify; the restore itself succeeded.
-    if !observation.target_present {
-        return None;
+    exits: &Exits,
+) -> Restoration {
+    if exits.all {
+        return Restoration::Exited;
     }
+    let verification =
+        rollback_verification(experiment, post_rollback_active_config, observation, exits);
+    if verification.verified {
+        Restoration::Verified(verification)
+    } else {
+        Restoration::Unresolved(verification)
+    }
+}
+
+fn rollback_verification(
+    experiment: &LiveExperiment,
+    post_rollback_active_config: Option<&ActiveConfigSnapshot>,
+    observation: &AutotuneObservation,
+    exits: &Exits,
+) -> RollbackVerification {
     let Some(baseline) = experiment.baseline_active_config.as_ref() else {
-        return Some(RollbackVerification {
+        return RollbackVerification {
             verified: false,
             expected: "apply-time active config baseline".to_owned(),
             actual: "missing".to_owned(),
             reason_code: "rollback_baseline_unavailable".to_owned(),
-        });
+        };
     };
-    Some(match post_rollback_active_config {
-        Some(post_rollback) => verify_rollback_restored_baseline(
+    match post_rollback_active_config {
+        Some(post_rollback) => verify_rollback_restored_excluding(
             &experiment.candidate,
             baseline,
             post_rollback,
             &observation.active_tasks,
+            &exits.exited,
         ),
         None => RollbackVerification {
             verified: false,
@@ -34,7 +60,7 @@ pub(super) fn rollback_verification_for_experiment(
             actual: "missing".to_owned(),
             reason_code: "rollback_verification_unavailable".to_owned(),
         },
-    })
+    }
 }
 pub(super) fn log_rollback_verification(
     experiment: &LiveExperiment,

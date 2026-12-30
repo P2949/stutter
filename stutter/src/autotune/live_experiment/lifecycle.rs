@@ -12,7 +12,7 @@ use super::{
         LiveExperiment, LiveExperimentEvent, LiveExperimentHistoryContext,
         LiveExperimentManagerInput, LiveExperimentOutcome,
     },
-    rollback::{log_rollback_verification, rollback_verification_for_experiment},
+    rollback::log_rollback_verification,
     scoring::{
         experiment_data_quality, validate_window_score_for_apply, window_score_from_observation,
     },

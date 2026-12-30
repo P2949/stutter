@@ -45,6 +45,7 @@ fn entry(name: &str) -> KeptLedgerEntry {
         worker_managed: None,
         worker_plan_json: None,
         kept_unix_nanos: 1,
+        restore_acknowledged: false,
     }
 }
 
@@ -223,5 +224,29 @@ fn a_bookkeeping_failure_on_one_token_does_not_stop_the_others_being_restored() 
         "journal recovery also failed",
     ] {
         assert!(report.contains(named), "{named}: {report}");
+    }
+}
+
+/// A52-02: a worker answers a token once. A restart must not send it again, and must not forget it either.
+#[test]
+fn an_acknowledged_unproved_worker_rollback_is_never_sent_again() {
+    for (worker_managed, sent) in [(Some(true), 0), (None, 1)] {
+        let config = config("unproved-single-use");
+        let ledger = kept_ledger_path(&config.journal_path);
+        let mut unproved = entry("a");
+        unproved.worker_managed = worker_managed;
+        unproved.restore_acknowledged = true;
+        record_kept(&ledger, unproved).unwrap();
+        let mut executor = CountingExecutor::default();
+
+        let outcome = recover_controller_journal_with_executor(config, &mut executor).unwrap();
+
+        assert_eq!(executor.restored.borrow().len(), sent);
+        assert_eq!(outcome.is_faulted(), sent == 0, "{outcome:?}");
+        assert_eq!(
+            ledger.exists(),
+            sent == 0,
+            "the obligation stays until it is met"
+        );
     }
 }

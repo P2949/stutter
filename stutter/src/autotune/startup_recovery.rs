@@ -390,7 +390,16 @@ fn recover_applied_journal_record<E: StartupRecoveryRollbackExecutor + ?Sized>(
                 "boot_superseded: task-scoped rollback retired without touching reused PIDs/TIDs"
                     .to_owned(),
         }),
-        false => executor.rollback(&rollback_token),
+        false => match unproved_single_use(&config, &rollback_token)? {
+            Some(true) => Ok(StartupRecoveryRollbackSummary {
+                affected_tasks: 0,
+                message: "target_exited: every task of an unverified rollback is gone".to_owned(),
+            }),
+            Some(false) => Err(anyhow::anyhow!(
+                "the rollback was acknowledged but never proved; its single-use token is not sent again"
+            )),
+            None => executor.rollback(&rollback_token),
+        },
     }
             },
         );
@@ -687,3 +696,5 @@ mod privileged;
 mod tests;
 
 mod boot;
+mod single_use;
+use single_use::unproved_single_use;

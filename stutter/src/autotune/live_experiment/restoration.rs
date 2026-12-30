@@ -1,0 +1,94 @@
+//! What a rollback's answer proves. An executor that returns without an error has acknowledged the request; the action
+//! counts as restored only when the values read back match the ones from before the apply, or when every task the token
+//! names is proved to be gone. Anything else is unresolved: it is kept, recorded and, where the token is single-use,
+//! never sent again.
+
+use std::{collections::BTreeSet, path::Path};
+
+use crate::actions::{
+    model::TaskRestoreIdentity,
+    restore_identity::{RestoreIdentityStatus, verify_task_identity},
+    token::RollbackToken,
+};
+
+/// The tasks of a token that are proved gone.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Exits {
+    pub(crate) exited: BTreeSet<u32>,
+    /// Every task the token names is gone, and it names at least one.
+    pub(crate) all: bool,
+}
+
+/// Only a task that is not there, or whose id now names a task started at another time, has exited.
+fn exited(proc_root: &Path, identity: &TaskRestoreIdentity) -> bool {
+    match verify_task_identity(proc_root, identity) {
+        RestoreIdentityStatus::Missing => true,
+        RestoreIdentityStatus::Mismatch { reason } => {
+            reason.starts_with("starttime_ticks mismatch")
+        }
+        RestoreIdentityStatus::SameTask | RestoreIdentityStatus::UnknownLegacy => false,
+    }
+}
+
+fn start_ticks(proc_root: &Path, id: u32) -> std::io::Result<Option<u64>> {
+    let stat = std::fs::read_to_string(proc_root.join(id.to_string()).join("stat"))?;
+    Ok(crate::process::snapshot::parse_proc_stat_starttime(&stat))
+}
+
+fn gone(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
+}
+
+/// Which of the token's tasks are proved gone. A token of a host-wide setting names no task and is never "gone".
+pub(crate) fn token_exits(proc_root: &Path, token: &RollbackToken) -> Exits {
+    // One entry per task the token names: its id and whether it is proved gone.
+    let mut tasks: Vec<(u32, bool)> = Vec::new();
+    let mut identified = |tid: u32, identity: Option<&TaskRestoreIdentity>| {
+        tasks.push((
+            tid,
+            identity.is_some_and(|identity| exited(proc_root, identity)),
+        ));
+    };
+    match token {
+        RollbackToken::NiceRestore { records } => records
+            .iter()
+            .for_each(|r| identified(r.tid.as_u32(), r.identity.as_ref())),
+        RollbackToken::IoPrioRestore { records } => records
+            .iter()
+            .for_each(|r| identified(r.tid.as_u32(), r.identity.as_ref())),
+        RollbackToken::UclampRestore { records } => records
+            .iter()
+            .for_each(|r| identified(r.tid.as_u32(), r.identity.as_ref())),
+        RollbackToken::CgroupRestore { records, .. } => records
+            .iter()
+            .for_each(|r| identified(r.tid.as_u32(), r.identity.as_ref())),
+        RollbackToken::CpuAffinityRestoreFile { applied, .. } => {
+            for task in applied {
+                let tid = task.tid.as_u32();
+                // The thread is gone when its id is; its process when that id names another start or none.
+                let thread = matches!(start_ticks(proc_root, tid), Err(error) if gone(&error));
+                let process = task
+                    .process_pid
+                    .zip(task.process_starttime_ticks)
+                    .is_some_and(|(pid, then)| match start_ticks(proc_root, pid.as_u32()) {
+                        Ok(Some(now)) => now != then,
+                        Ok(None) => false,
+                        Err(error) => gone(&error),
+                    });
+                tasks.push((tid, thread || process));
+            }
+        }
+        _ => {}
+    }
+    Exits {
+        all: !tasks.is_empty() && tasks.iter().all(|(_, gone)| *gone),
+        exited: tasks
+            .into_iter()
+            .filter_map(|(tid, gone)| gone.then_some(tid))
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+#[path = "restoration_tests.rs"]
+mod tests;

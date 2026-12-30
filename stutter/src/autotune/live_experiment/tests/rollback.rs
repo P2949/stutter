@@ -396,18 +396,29 @@ fn live_experiment_journal_record_carries_phase_metadata_and_rollback() {
 }
 
 #[test]
-fn a_workload_that_is_gone_has_no_tasks_left_to_verify_a_rollback_against() {
-    use super::super::rollback::rollback_verification_for_experiment;
+fn only_a_proved_exit_leaves_no_task_to_verify_a_rollback_against() {
+    use super::super::{
+        restoration::Exits,
+        rollback::{Restoration, restoration},
+    };
     let experiment = nice_live_experiment_with_baseline_config();
     let mut gone = observation(1_000, 400);
     gone.target_present = false;
-    assert!(rollback_verification_for_experiment(&experiment, None, &gone).is_none());
-    let mut alive = observation(1_000, 400);
-    alive.target_present = true;
-    let verification = rollback_verification_for_experiment(&experiment, None, &alive).unwrap();
+    let proved = Exits {
+        all: true,
+        ..Exits::default()
+    };
+    assert!(matches!(
+        restoration(&experiment, None, &gone, &proved),
+        Restoration::Exited
+    ));
+    // A52-02: a session that no longer scores the task has not seen it exit.
     assert!(
-        !verification.verified,
-        "a live workload still needs its rollback verified"
+        matches!(
+            restoration(&experiment, None, &gone, &Exits::default()),
+            Restoration::Unresolved(_)
+        ),
+        "absence from the window is no proof"
     );
 }
 

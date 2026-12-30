@@ -6,6 +6,7 @@
 mod invariants;
 mod kept;
 mod lifecycle;
+mod restoration;
 mod rollback;
 mod runtime_executor;
 mod support;

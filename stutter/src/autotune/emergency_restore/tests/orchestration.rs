@@ -31,6 +31,7 @@ fn record_kept_entry(
             worker_managed: Some(false),
             worker_plan_json: None,
             kept_unix_nanos: crate::audit::unix_nanos_now(),
+            restore_acknowledged: false,
         },
     )
     .unwrap();
@@ -103,6 +104,7 @@ fn worker_kept_token_without_rollback_plan_faults_and_stays_in_ledger() {
             worker_managed: Some(true),
             worker_plan_json: None,
             kept_unix_nanos: crate::audit::unix_nanos_now(),
+            restore_acknowledged: false,
         },
     )
     .unwrap();

@@ -21,6 +21,8 @@ pub struct KeptCandidateState {
     pub reason: String,
     /// The configuration before the apply, which a later release reads back against.
     pub baseline_active_config: Option<ActiveConfigSnapshot>,
+    /// A release was acknowledged and the read-back did not prove it.
+    pub restore_acknowledged: bool,
 }
 
 impl KeptCandidateState {
@@ -45,6 +47,7 @@ impl KeptCandidateState {
             kept_unix_nanos,
             reason: reason.into(),
             baseline_active_config: None,
+            restore_acknowledged: false,
         }
     }
 
@@ -127,6 +130,13 @@ impl KeptActionSet {
     }
 
     /// Forget a kept action once its rollback succeeded.
+    pub(crate) fn get_mut(
+        &mut self,
+        group: ActionConflictGroup,
+    ) -> Option<&mut KeptCandidateState> {
+        self.actions.get_mut(&group)
+    }
+
     pub fn remove(&mut self, group: ActionConflictGroup) -> Option<KeptCandidateState> {
         self.actions.remove(&group)
     }

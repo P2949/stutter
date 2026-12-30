@@ -4,6 +4,11 @@ use crate::autotune::{
         DEFAULT_SCORE_COMPARISON_CONFIG, ExperimentDataQuality, ScoreComparisonInput,
         compare_scores_with_config,
     },
+    live_experiment::{
+        kept_rollback::worker_managed,
+        restoration::Exits,
+        rollback::{Restoration, restoration},
+    },
     objective::{
         FRAME_MINIMUM_SAMPLES, ObjectiveComparisonInput, ObjectiveKind, ObjectiveSignalQuality,
         explain_for_objective,
@@ -76,27 +81,46 @@ impl LiveExperimentManager {
             return Err(err);
         }
 
-        let post_rollback_active_config = if input.simulate_action_effects {
-            None
+        // A single-use token the worker has answered is not sent again; only the read-back is repeated.
+        let acknowledged = self.restore_acknowledged.as_ref() == Some(&experiment.experiment_id);
+        let (post_rollback_active_config, exits) = if input.simulate_action_effects {
+            (None, Exits::default())
         } else {
-            match executor.rollback_candidate(input, &experiment, observation) {
-                Ok(snapshot) => snapshot,
-                Err(err) => {
-                    self.current = Some(experiment);
-                    return Err(err);
+            let snapshot = if acknowledged && worker_managed(input, &experiment) {
+                executor.observe_restored(observation)
+            } else {
+                match executor.rollback_candidate(input, &experiment, observation) {
+                    Ok(snapshot) => snapshot,
+                    Err(err) => {
+                        self.current = Some(experiment);
+                        return Err(err);
+                    }
                 }
-            }
+            };
+            self.restore_acknowledged = Some(experiment.experiment_id.clone());
+            (snapshot, executor.exited_tasks(&experiment.rollback))
         };
 
-        if !input.simulate_action_effects
-            && let Some(verification) = rollback_verification_for_experiment(
+        let restored = (!input.simulate_action_effects).then(|| {
+            restoration(
                 &experiment,
                 post_rollback_active_config.as_ref(),
                 observation,
+                &exits,
             )
+        });
+        let exited = matches!(restored, Some(Restoration::Exited));
+        if let Some(Restoration::Verified(verification) | Restoration::Unresolved(verification)) =
+            &restored
         {
-            log_rollback_verification(&experiment, &verification);
+            log_rollback_verification(&experiment, verification);
             if !verification.verified {
+                // The obligation outlives this process: the ledger holds it until the restore is proved.
+                if let Err(error) =
+                    Self::record_kept_durably(input, &experiment, observation.now_unix_nanos, true)
+                {
+                    log::error!("unverified rollback not recorded in the ledger: {error:#}");
+                }
                 let verify_result = format!(
                     "{} expected={} actual={}",
                     verification.reason_code, verification.expected, verification.actual
@@ -175,46 +199,44 @@ impl LiveExperimentManager {
             }
         }
 
+        let verify_result = if input.simulate_action_effects {
+            "rollback_simulated"
+        } else if exited {
+            "rollback_completed_target_exited"
+        } else {
+            "rollback_verified"
+        };
+        let write_reverted = || {
+            write_controller_journal_phase_for_live_experiment(
+                input,
+                &experiment,
+                observation,
+                ControllerJournalState::Reverted,
+                verify_result,
+            )
+        };
         #[cfg(test)]
         let terminal_write = if self.fail_reverted_persistence_for_tests {
             Err(anyhow::anyhow!(
                 "injected final Reverted persistence failure"
             ))
         } else {
-            write_controller_journal_phase_for_live_experiment(
-                input,
-                &experiment,
-                observation,
-                ControllerJournalState::Reverted,
-                if input.simulate_action_effects {
-                    "rollback_simulated"
-                } else if !observation.target_present {
-                    "rollback_completed_target_disappeared_unverified"
-                } else {
-                    "rollback_verified"
-                },
-            )
+            write_reverted()
         };
         #[cfg(not(test))]
-        let terminal_write = write_controller_journal_phase_for_live_experiment(
-            input,
-            &experiment,
-            observation,
-            ControllerJournalState::Reverted,
-            if input.simulate_action_effects {
-                "rollback_simulated"
-            } else if !observation.target_present {
-                "rollback_completed_target_disappeared_unverified"
-            } else {
-                "rollback_verified"
-            },
-        );
+        let terminal_write = write_reverted();
         if let Err(error) = terminal_write {
             // The action may already be restored, but the durable terminal state is unknown.
             // Keep the rollback token and active journal authority so recovery can reconcile it.
             self.current = Some(experiment);
             return Err(error);
         }
+
+        // An obligation recorded by an earlier, unverified attempt is met.
+        if acknowledged {
+            Self::retire_kept_durably(input, &experiment.experiment_id);
+        }
+        self.restore_acknowledged = None;
 
         // Only a trial the session could actually measure says anything about the candidate: a focus change, suspend,
         // health stop or shutdown is no mark against it.
@@ -258,10 +280,12 @@ impl LiveExperimentManager {
             score_before: Some(experiment.baseline_score.clone()),
             score_after: Some(window_score_from_observation(observation)),
             rollback_performed: true,
-            rollback_policy: if observation.target_present {
-                "rollback-performed-verified".to_owned()
+            rollback_policy: if input.simulate_action_effects {
+                "rollback-simulated".to_owned()
+            } else if exited {
+                "rollback-performed-target-exited".to_owned()
             } else {
-                "rollback-performed-target-disappeared-unverified".to_owned()
+                "rollback-performed-verified".to_owned()
             },
             cooldown_until_unix_nanos: Some(cooldown_until_unix_nanos),
             manual_restore_command: Some(input.manual_restore_command.to_owned()),

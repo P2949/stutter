@@ -9,6 +9,7 @@ mod manager;
 mod observation_study;
 pub use observation_study::{KpiObservationStudyConfig, KpiObservationStudyEvidence};
 mod model;
+pub(crate) mod restoration;
 mod rollback;
 mod scoring;
 mod stale;

@@ -240,6 +240,7 @@ mod tests {
                 worker_managed: None,
                 worker_plan_json: None,
                 kept_unix_nanos: 1,
+                restore_acknowledged: false,
             },
         )
         .unwrap();

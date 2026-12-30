@@ -66,6 +66,7 @@ fn legacy_restore_records_with_unknown_worker_provenance_fail_closed() {
         worker_managed: None,
         worker_plan_json: None,
         kept_unix_nanos: 0,
+        restore_acknowledged: false,
     };
     assert!(super::kept::kept_entry_is_worker_managed(&entry));
 }
@@ -106,6 +107,7 @@ fn legacy_journal_and_kept_ledger_json_load_with_unknown_worker_provenance() {
         worker_managed: None,
         worker_plan_json: None,
         kept_unix_nanos: 0,
+        restore_acknowledged: false,
     };
     let mut entry_json = serde_json::to_value(&entry).unwrap();
     entry_json.as_object_mut().unwrap().remove("worker_managed");

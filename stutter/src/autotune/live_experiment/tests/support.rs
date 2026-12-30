@@ -37,9 +37,35 @@ pub(super) struct FakeLiveExecutor {
     pub(super) fail_rollback: bool,
     pub(super) verify_failure: Option<bool>,
     pub(super) post_rollback_active_config: Option<ActiveConfigSnapshot>,
+    /// What is proved of the token's tasks. Nothing unless a test says so: the fake's thread ids are not processes.
+    pub(super) exits: super::super::restoration::Exits,
+}
+
+impl FakeLiveExecutor {
+    /// A workload whose every task has exited: the one restore that needs no read-back.
+    pub(super) fn proved_exit() -> Self {
+        Self {
+            exits: super::super::restoration::Exits {
+                all: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
 }
 
 impl LiveExperimentActionExecutor for FakeLiveExecutor {
+    fn observe_restored(&mut self, _: &AutotuneObservation) -> Option<ActiveConfigSnapshot> {
+        self.post_rollback_active_config.clone()
+    }
+
+    fn exited_tasks(
+        &mut self,
+        _: &crate::actions::RollbackToken,
+    ) -> super::super::restoration::Exits {
+        self.exits.clone()
+    }
+
     fn apply_candidate(
         &mut self,
         input: &LiveExperimentManagerInput<'_>,

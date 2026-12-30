@@ -574,7 +574,10 @@ mod research_action_gate {
         ));
         runtime.set_research_action_gate(Some(shared.clone()));
         assert!(runtime.research_gate_permits(&cpu));
-        let observation = high_quality_game_observation_with_focus_confidence(0.95);
+        let observation =
+            crate::autotune::runtime::tests::research_settlement::observation(pid, 1, 4_000_000);
+        // As the tick does before it acts: a restore reads back the tasks of the latest observation.
+        runtime.last_observation = observation.clone();
         let decision = decide_autotune_transition(
             &runtime.controller.policy,
             &runtime.controller.state,

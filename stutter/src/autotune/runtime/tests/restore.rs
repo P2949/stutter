@@ -554,6 +554,7 @@ fn accepted_external_resync_settles_and_retires_each_worker_managed_kept_entry()
             worker_managed: Some(true),
             worker_plan_json: Some("{}".to_owned()),
             kept_unix_nanos: 1,
+            restore_acknowledged: false,
         },
     )
     .unwrap();
