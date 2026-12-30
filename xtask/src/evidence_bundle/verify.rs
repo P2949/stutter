@@ -133,7 +133,7 @@ fn check_receipt(receipt: &Value) -> anyhow::Result<String> {
     Ok(format!("suite={suite}"))
 }
 
-fn check_status(receipt: &Value, environment: &Value) -> anyhow::Result<String> {
+pub(super) fn check_status(receipt: &Value, environment: &Value) -> anyhow::Result<String> {
     let status = string_field(receipt, "status")?;
     let error = receipt.get("error").filter(|error| !error.is_null());
     let cases = field(receipt, "cases")?.as_array().context("cases")?;
@@ -153,11 +153,18 @@ fn check_status(receipt: &Value, environment: &Value) -> anyhow::Result<String> 
                     );
                 }
             }
+            // The service smoke tests the installed binary, which a harness of a later commit may do: the
+            // environment then names the binary's own commit, and it is another one.
+            let names_another_build = receipt["suite"]
+                == crate::evidence_metadata::SUITE_PACKAGED_SERVICE_SMOKE
+                && environment["binary_commit"]
+                    .as_str()
+                    .is_some_and(|built| is_hex(built, 40) && environment["commit"] != built);
             ensure!(
                 receipt["source"]["dirty"] == false
-                    && receipt["source"]["matches_binary"] == true
+                    && (receipt["source"]["matches_binary"] == true || names_another_build)
                     && environment["source_dirty"] == false,
-                "PASS requires a clean source whose binary matches"
+                "PASS requires a clean source and a binary it matches or names"
             );
         }
         _ => ensure!(

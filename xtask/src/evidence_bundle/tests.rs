@@ -439,3 +439,31 @@ fn the_binary_and_the_harness_each_name_their_own_commit() {
     assert!(with(Some(COMMIT), fedcba).is_err(), "names another");
     assert!(with(Some("fedcba9"), fedcba).is_err(), "not a whole commit");
 }
+
+/// A52-04 review: a real capture of another build reports that the source does not match it, so the service
+/// smoke of a deployed binary by a later harness could never be published as passed.
+#[test]
+fn a_service_smoke_of_another_named_build_can_pass_and_no_other_mismatch_can() {
+    let other = "fedcba9876543210fedcba9876543210fedcba98";
+    let passes = |suite: &str, binary_commit: Option<&str>| {
+        let mut environment = environment(suite);
+        environment["source_matches_binary"] = json!(false);
+        if let Some(commit) = binary_commit {
+            environment["binary_commit"] = json!(commit);
+        }
+        let receipt = json!({
+            "suite": suite, "status": "PASS",
+            "source": {"dirty": false, "matches_binary": false},
+            "cases": crate::evidence_bundle::verify::HARDENED_SMOKE_CASES
+                .iter()
+                .map(|name| json!({"name": name, "status": "PASS"}))
+                .collect::<Vec<_>>(),
+        });
+        crate::evidence_bundle::verify::check_status(&receipt, &environment).is_ok()
+    };
+    let smoke = crate::evidence_metadata::SUITE_PACKAGED_SERVICE_SMOKE;
+    assert!(passes(smoke, Some(other)));
+    assert!(!passes(smoke, None));
+    assert!(!passes(smoke, Some(COMMIT)));
+    assert!(!passes("live_recovery", Some(other)));
+}
