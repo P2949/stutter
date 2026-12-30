@@ -167,6 +167,7 @@ impl ResearchCoordinator {
     pub(in crate::autotune::runtime) fn finalization_due(&self) -> bool {
         self.storage_blocker != Some("UnsafeToResume")
             && (self.terminal_recheck_pending
+                || self.storage_blocker == Some("BlockedConfinementUnsettled")
                 || (self.driver.is_none()
                     && self
                         .active
@@ -174,7 +175,40 @@ impl ResearchCoordinator {
                         .is_some_and(|active| active.lease.phase() == ResearchPhase::Restoring)))
     }
 
+    /// Restore a D2 restriction recorded in the campaign's study, which a killed driver or a manager that did not
+    /// answer leaves behind, however the campaign ended. False while it stays unsettled, which is said and tried again.
+    pub(super) fn settle_confinement(&mut self) -> bool {
+        const UNSETTLED: &str = "BlockedConfinementUnsettled";
+        let settled = self.open_campaign_study_dir().map_or(Ok(()), |dir| {
+            crate::autotune::research::diagnosis_confine::settle_recorded(
+                &dir,
+                crate::autotune::research::session_host::unit_cpus_host,
+            )
+        });
+        match settled {
+            Ok(()) => {
+                if self.storage_blocker == Some(UNSETTLED) {
+                    self.storage_blocker = None;
+                }
+                true
+            }
+            Err(code) => {
+                log::error!("the game's D2 restriction is not settled: {code}");
+                if self.storage_blocker.is_none() {
+                    self.storage_blocker = Some(UNSETTLED);
+                }
+                false
+            }
+        }
+    }
+
     pub(in crate::autotune::runtime) fn drive_finalization(&mut self, now: u64) {
+        if self.storage_blocker == Some("BlockedConfinementUnsettled")
+            && (!self.settle_confinement()
+                || (self.active.is_none() && !self.terminal_recheck_pending))
+        {
+            return;
+        }
         if self.terminal_recheck_pending {
             self.recheck_recovered_terminal();
         } else {
@@ -338,15 +372,8 @@ impl ResearchCoordinator {
             self.storage_blocker = Some("UnsafeToResume");
             return;
         }
-        // A driver killed, or a manager that did not answer, can leave the game confined with only its record.
-        if let Some(dir) = self.open_campaign_study_dir()
-            && let Err(code) = crate::autotune::research::diagnosis_confine::settle_recorded(
-                &dir,
-                crate::autotune::research::session_host::unit_cpus_host,
-            )
-        {
-            log::error!("the game's D2 restriction is not settled: {code}");
-            self.storage_blocker = Some("BlockedConfinementUnsettled");
+        // A campaign does not finalize over a game still confined.
+        if !self.settle_confinement() {
             return;
         }
         if !resumed {

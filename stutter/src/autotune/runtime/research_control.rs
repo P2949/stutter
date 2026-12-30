@@ -351,6 +351,7 @@ impl ResearchCoordinator {
             });
             self.terminal_recheck_pending = lease.phase() == ResearchPhase::Completed
                 || (lease.phase() == ResearchPhase::Blocked && self.terminal_preparation_exists());
+            self.settle_confinement();
         } else {
             let deadline_unix_seconds = lease.deadline_unix_seconds();
             self.active = Some(ActiveCampaign {

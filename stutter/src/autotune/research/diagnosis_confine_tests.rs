@@ -207,3 +207,20 @@ fn a_recorded_restriction_holds_the_campaign_until_it_is_settled() {
     );
     assert!(dir.path().join(RECORD_FILE).exists());
 }
+
+#[test]
+fn an_earlier_boots_record_is_cleared_without_a_manager() {
+    let dir = tempfile::tempdir().unwrap();
+    let held = std::fs::File::open(dir.path()).unwrap();
+    let record = serde_json::json!({
+        "schema": RECORD_SCHEMA, "boot_id": "an earlier boot", "study_sha256": "s", "attempt": 1,
+        "unit": "app-steam-app1091500-1.scope", "invocation": "i", "applied": [0], "before": [],
+    });
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.path().join(RECORD_FILE);
+    std::fs::write(&path, record.to_string()).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let settled = settle_recorded(&held, |_| Err(anyhow::anyhow!("no manager")));
+    assert_eq!(settled, Ok(()));
+    assert!(!path.exists());
+}

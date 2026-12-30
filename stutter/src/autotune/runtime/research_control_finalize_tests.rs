@@ -76,3 +76,43 @@ fn a_recorded_scope_is_the_recovered_completion_code() {
     );
     assert_eq!(code(serde_json::Value::Null), "QualifiedScopeUnrecorded");
 }
+
+/// A52-01: a restriction that could not be taken off holds the campaign's end until it is, and then lets it go.
+#[test]
+fn an_unsettled_confinement_blocks_until_a_later_look_settles_it() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let digest = "a".repeat(64);
+    let studies = tempfile::tempdir().unwrap();
+    let study = studies.path().to_path_buf();
+    let campaign = study.join(&digest[..16]);
+    std::fs::create_dir_all(&campaign).unwrap();
+    let record = campaign.join(crate::autotune::research::diagnosis_confine::RECORD_FILE);
+    std::fs::write(&record, b"{}").unwrap();
+    let mut coordinator =
+        ResearchCoordinator::new(Some(root.path().to_path_buf()), None, "BlockedSteamLogin");
+    coordinator.study_dir = Some(study);
+    coordinator.terminal = Some(TerminalCampaign {
+        phase: ResearchPhase::Aborted,
+        intent_sha256: digest,
+        code: "Cancelled",
+        report_persisted: None,
+        finalization_verified: None,
+        primary_cause: None,
+    });
+    assert!(!coordinator.settle_confinement());
+    assert_eq!(
+        coordinator.storage_blocker,
+        Some("BlockedConfinementUnsettled")
+    );
+    assert!(coordinator.finalization_due());
+    coordinator.drive_finalization(1);
+    assert_eq!(
+        coordinator.storage_blocker,
+        Some("BlockedConfinementUnsettled")
+    );
+    std::fs::remove_file(record).unwrap();
+    coordinator.drive_finalization(2);
+    assert_eq!(coordinator.storage_blocker, None);
+    assert!(!coordinator.finalization_due());
+}

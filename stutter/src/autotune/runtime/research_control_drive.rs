@@ -518,6 +518,9 @@ impl ResearchCoordinator {
         code: &'static str,
         cause: Option<crate::autotune::research::driver::FailureClass>,
     ) {
+        // The driver restores what it holds as it goes; what it could not is taken up from the record.
+        self.driver = None;
+        self.settle_confinement();
         if let Some(active) = self.active.take() {
             self.terminal = Some(TerminalCampaign {
                 phase,
@@ -528,7 +531,6 @@ impl ResearchCoordinator {
                 primary_cause: cause.map(|class| class.terminal_code()),
             });
         }
-        self.driver = None;
     }
 }
 

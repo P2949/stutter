@@ -73,6 +73,7 @@ impl ResearchCoordinator {
                 });
                 self.terminal_recheck_pending = false;
                 self.historical = Some(receipt);
+                self.settle_confinement();
                 true
             }
             _ => false,

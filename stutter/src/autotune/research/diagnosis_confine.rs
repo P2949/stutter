@@ -299,6 +299,19 @@ pub(crate) fn settle_recorded(
         Err(_) => return Err("ConfinementRecordUnreadable"),
         Ok(_) => {}
     }
+    // A restriction does not outlive its boot, and no manager of an earlier boot can be asked about it.
+    let earlier_boot =
+        read_private_bounded(dir, RECORD_FILE, crate::syscall::geteuid(), MAX_RECORD)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Record>(&bytes).ok())
+            .filter(|record| record.schema == RECORD_SCHEMA)
+            .zip(crate::telemetry::identity::read_boot_id().ok())
+            .is_some_and(|(record, boot)| record.boot_id != boot);
+    if earlier_boot {
+        return crate::syscall::remove_file_at(dir.as_fd(), RECORD_FILE)
+            .and_then(|()| dir.sync_all())
+            .map_err(|_| "ConfinementRecordNotRemoved");
+    }
     let intent: crate::autotune::research::ResearchIntentV1 =
         read_private_bounded(dir, "intent.json", crate::syscall::geteuid(), MAX_RECORD)
             .ok()
