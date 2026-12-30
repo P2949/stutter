@@ -338,6 +338,17 @@ impl ResearchCoordinator {
             self.storage_blocker = Some("UnsafeToResume");
             return;
         }
+        // A driver killed, or a manager that did not answer, can leave the game confined with only its record.
+        if let Some(dir) = self.open_campaign_study_dir()
+            && let Err(code) = crate::autotune::research::diagnosis_confine::settle_recorded(
+                &dir,
+                crate::autotune::research::session_host::unit_cpus_host,
+            )
+        {
+            log::error!("the game's D2 restriction is not settled: {code}");
+            self.storage_blocker = Some("BlockedConfinementUnsettled");
+            return;
+        }
         if !resumed {
             match self.settle_owned_driver(now) {
                 Ok(None) => {}

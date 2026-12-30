@@ -2,7 +2,7 @@
 //! exact condition that would unblock it (PLAN 10). A reason not listed is stated as such, never given a guess.
 
 /// `(this build's code, the plan's name, what must be true before trying again)`.
-const CODES: [(&str, Option<&str>, &str); 85] = [
+const CODES: [(&str, Option<&str>, &str); 86] = [
     (
         "NotObservable",
         Some("HDRProtocolMissing"),
@@ -296,6 +296,11 @@ const CODES: [(&str, Option<&str>, &str); 85] = [
         "BlockedDeploymentUnqualified",
         None,
         "a fresh deployment receipt, a whole passing smoke on the running system and the owner's review of it",
+    ),
+    (
+        "BlockedConfinementUnsettled",
+        None,
+        "the game's D2 restriction proved off: end the game, or let the user manager answer",
     ),
     (
         "BlockedStudyStorage",

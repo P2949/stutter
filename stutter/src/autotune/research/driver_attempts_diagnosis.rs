@@ -43,8 +43,9 @@ pub(super) struct DiagnosisRun {
     confinement: Option<((String, u32), Confinement, String)>,
     /// The attempt whose confinement was asked for and settled one way or the other; it is not asked again.
     confine_tried: Option<(String, u32)>,
-    /// Every attempt that ran confined: a case's two arms are compared only when both did.
-    confined: Vec<(String, u32)>,
+    /// Every attempt that ran confined, with the CPUs it had and the CPUs it was confined to: a case's two arms are
+    /// compared only when both were confined, and alike.
+    confined: Vec<((String, u32), (String, String))>,
     /// The CPUs the game had before D2 confined it, for the running setup.
     confined_from: Option<String>,
     /// Whether this process has already looked for a record a killed driver left.
@@ -499,7 +500,10 @@ impl DriverStudyAttempts {
             .and_then(|_| Confinement::apply(&host, &self.campaign, &key.0, key.1, game, &kept));
         match applied {
             Ok(confinement) => {
-                self.pressure.diagnosis.confined.push(key.clone());
+                self.pressure
+                    .diagnosis
+                    .confined
+                    .push((key.clone(), (cpu_list(&cpus), cpu_list(&kept))));
                 self.pressure.diagnosis.confine_tried = Some(key.clone());
                 self.pressure.diagnosis.confinement = Some((key, confinement, cpu_list(&cpus)));
             }
@@ -562,12 +566,24 @@ impl DriverStudyAttempts {
                 .pop()
                 .ok_or_else(|| anyhow::anyhow!("the untreated attempt did not complete"))?;
             // A process that restarted between the arms no longer knows the first one ran confined: unmatched.
-            setup.arms_matched = [setup.attempt, untreated.slot].iter().all(|slot| {
+            let confinement_of = |slot: u32| {
+                let key = (study.study_sha256.clone(), slot);
                 self.pressure
                     .diagnosis
                     .confined
-                    .contains(&(study.study_sha256.clone(), *slot))
-            });
+                    .iter()
+                    .find(|(held, _)| *held == key)
+                    .map(|(_, cpus)| cpus)
+            };
+            let (with, without) = (
+                confinement_of(setup.attempt),
+                confinement_of(untreated.slot),
+            );
+            setup.arms_matched = with.is_some() && with == without;
+            // A confined control makes an unconfined treated arm just as incomparable.
+            if setup.confined_from.is_none() {
+                setup.confined_from = without.map(|(from, _)| from.clone());
+            }
             let held = diagnosis_campaign::seal(
                 study_dir,
                 self.parent.uid,

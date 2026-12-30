@@ -287,6 +287,27 @@ pub(crate) fn settle(host: &ConfineHost, dir: &File) -> Result<Settled, &'static
     Ok(settled)
 }
 
+/// Take off whatever restriction the campaign in `dir` still records, asking for a manager only when there is one.
+/// A campaign does not finish while the game may still be confined.
+pub(crate) fn settle_recorded(
+    dir: &File,
+    connect: impl FnOnce(&crate::autotune::research::ResearchIntentV1) -> anyhow::Result<ConfineHost>,
+) -> Result<(), &'static str> {
+    use std::os::fd::AsFd;
+    match crate::syscall::openat_nofollow(dir.as_fd(), RECORD_FILE) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err("ConfinementRecordUnreadable"),
+        Ok(_) => {}
+    }
+    let intent: crate::autotune::research::ResearchIntentV1 =
+        read_private_bounded(dir, "intent.json", crate::syscall::geteuid(), MAX_RECORD)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .ok_or("ConfinementIntentUnreadable")?;
+    let host = connect(&intent).map_err(|_| "ConfinementManagerUnreachable")?;
+    settle(&host, dir).map(|_| ())
+}
+
 /// One game confined; dropping it takes the restriction off.
 pub(crate) struct Confinement {
     host: ConfineHost,

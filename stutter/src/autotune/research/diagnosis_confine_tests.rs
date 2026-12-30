@@ -190,3 +190,20 @@ fn an_unreadable_tree_is_never_confined() {
     assert_eq!(rig.writes(), []);
     assert!(!rig.record_exists());
 }
+
+/// A52-01: a campaign does not finish past a restriction it cannot show to be off.
+#[test]
+fn a_recorded_restriction_holds_the_campaign_until_it_is_settled() {
+    let dir = tempfile::tempdir().unwrap();
+    let held = std::fs::File::open(dir.path()).unwrap();
+    let unreachable = |_: &crate::autotune::research::ResearchIntentV1| {
+        Err::<ConfineHost, _>(anyhow::anyhow!("no manager"))
+    };
+    assert_eq!(settle_recorded(&held, unreachable), Ok(()));
+    std::fs::write(dir.path().join(RECORD_FILE), b"{}").unwrap();
+    assert_eq!(
+        settle_recorded(&held, unreachable),
+        Err("ConfinementIntentUnreadable")
+    );
+    assert!(dir.path().join(RECORD_FILE).exists());
+}
