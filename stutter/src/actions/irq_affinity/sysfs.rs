@@ -18,12 +18,10 @@ pub(super) fn ensure_writable_file(path: &Path) -> anyhow::Result<()> {
         .into());
     }
 
-    OpenOptions::new().write(true).open(path).with_context(|| {
-        format!(
-            "required IRQ affinity file is not writable: {}",
-            path.display()
-        )
-    })?;
+    OpenOptions::new()
+        .write(true)
+        .open(path)
+        .map_err(|error| anyhow::Error::from(error).context(NotOpened(path.to_path_buf())))?;
 
     Ok(())
 }

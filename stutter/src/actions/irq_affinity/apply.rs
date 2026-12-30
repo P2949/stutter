@@ -215,13 +215,29 @@ impl IrqAffinityAction {
         write: fn(&Path, &str) -> anyhow::Result<()>,
         irq_debug_root: &Path,
     ) -> anyhow::Result<RollbackToken> {
-        let snapshot = self.collect_snapshot(policy)?;
+        let snapshot = self.collect_snapshot(policy).map_err(|error| {
+            // A file that does not open is found here, before any write is tried.
+            match write_refusal(&error, Path::new("")) {
+                Some((code, meaning)) if error.downcast_ref::<NotOpened>().is_some() => {
+                    error.context(format!("{code}: IRQ {}: {meaning}", self.irq))
+                }
+                _ => error,
+            }
+        })?;
         let path = self.smp_affinity_path();
 
         if snapshot.smp_affinity.trim() != self.smp_affinity.trim() {
             if let Err(error) = write(&path, &self.smp_affinity) {
                 let debug = irq_debug_root.join(self.irq.to_string());
                 if let Some((code, meaning)) = write_refusal(&error, &debug) {
+                    // "Nothing was changed" is said of a mask read back as it was, not inferred from the refusal.
+                    let unchanged = read_trimmed(&path).is_ok_and(|now| {
+                        normalize_affinity(&now) == normalize_affinity(&snapshot.smp_affinity)
+                    });
+                    if !unchanged {
+                        let found = format!("the write was refused ({code}) and the mask differs");
+                        return Err(self.undo_unverified(write, &snapshot.smp_affinity, &found));
+                    }
                     return Err(ActionBoundaryError::InvalidRequest {
                         action_kind: "irq_affinity",
                         reason: format!(

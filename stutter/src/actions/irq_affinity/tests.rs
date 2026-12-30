@@ -505,3 +505,39 @@ fn a_write_that_does_not_verify_is_undone_before_it_is_reported() {
     assert!(error.contains("could NOT be shown"), "{error}");
     let _ = fs::remove_dir_all(root);
 }
+
+/// A52-08 review: a file that did not open was found before any write and reported without its code, and a refusal
+/// was taken to have changed nothing without reading the mask back.
+#[test]
+fn an_unopenable_mask_is_denied_and_a_refusal_that_changed_the_mask_is_undone() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_irq_root("denied");
+    write_fake_irq(&root, 44, "amdgpu", "0001");
+    let action = action(&root);
+    let file = root.join("44").join("smp_affinity");
+
+    let changed_then_refused = |path: &Path, value: &str| -> anyhow::Result<()> {
+        fs::write(path, value)?;
+        if value.trim() == "0001" {
+            return Ok(());
+        }
+        Err(std::io::Error::from_raw_os_error(libc::EIO).into())
+    };
+    let error = action
+        .apply_through(&permissive_policy(), changed_then_refused, &root)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("the original mask is restored"), "{error}");
+    assert_eq!(fs::read_to_string(&file).unwrap().trim(), "0001");
+
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o400)).unwrap();
+    // Root opens a read-only file, so there is nothing to deny it.
+    if fs::OpenOptions::new().write(true).open(&file).is_err() {
+        let error = action
+            .apply_with_policy(&permissive_policy())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("IrqAffinityDenied"), "{error}");
+    }
+}
