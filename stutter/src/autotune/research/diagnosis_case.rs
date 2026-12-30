@@ -96,6 +96,9 @@ pub struct CaseSetup {
     /// The treated attempt that had the condition.
     pub attempt: u32,
     pub game_cpus: String,
+    /// The CPUs the game had before D2 confined it to `game_cpus`; absent when it was not confined.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confined_from: Option<String>,
     /// Whole-tree identity, affinity and physical topology sampled while the separated D2 case ran.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub d2_exposure: Vec<D2ExposureSample>,

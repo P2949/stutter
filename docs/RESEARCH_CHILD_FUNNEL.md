@@ -1045,12 +1045,18 @@ only rules the product already holds (`diagnosis_condition`):
 | P6-IO | writer and game on one filesystem device; block-I/O overlaps in the treated attempt and none untreated |
 
 A population that is too small or lossy leaves the case unscorable. D2 is planned again; where the game leaves no
-separate physical core it is `BlockedNoSeparateCores` and left out of the oracle on both sides. The campaign's oracle
+separate physical core it is `BlockedNoSeparateCores` and left out of the oracle on both sides. An intent with
+`d2_confine_game` (absent by default) instead confines the game, for that case's treated attempts only, to at least half
+of its physical cores and runs the competitors on the rest; the masks are recorded before the first thread moves and
+given back when the attempt ends, or by the next driver if this one was killed. The case record then keeps the CPUs the
+game had as `confined_from`. The campaign's oracle
 is rebuilt from the planned case studies against the one truth commitment; the capture file is no longer read.
 
 Action studies run one unpinned compile of the campaign's own in every attempt when the intent names a compiler, and
-report units per second untreated and treated. No existing policy says what slowdown of outside work is acceptable, so
-the threshold is `Unavailable` and no pass is claimed.
+report units per second untreated and treated. The owner's limit (2026-12-30) is 25 percent: the
+record says `Starved` when the rate over the held interval fell by more than that, `Within` otherwise, and nothing when
+that interval could not be rated. A long session claims no benefit from an action whose named compile was starved or
+unrated.
 
 ## The reboot handoff (PLAN P-05, Audit 50 A50-05)
 

@@ -2,17 +2,21 @@
 //! it has one) and reads it; when the study is sealed, the case record is derived from the attempt's archived window.
 //! Anything that ends the attempt or a health stop ends the load.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use crate::autotune::research::{
     child_study::{ChildStudy, Stage},
     child_verify_rules::processes_of,
+    diagnosis_confine::{self, Confinement},
     driver_attempts::{DriverStudyAttempts, STUDIES_DIR, dir_name, open_dir},
     oracle_cases::{
         diagnosis_campaign,
         diagnosis_case::{CaseSetup, CaseTopology, D2ExposureSample, DiagnosisCase, compile_load},
     },
-    pressure_control::owned_load::{MAX_SECONDS, OwnedLoad, placement},
+    pressure_control::owned_load::{MAX_SECONDS, MAX_WORKERS, OwnedLoad, placement},
     report::AttemptEvidenceV1,
 };
 
@@ -36,6 +40,12 @@ pub(super) struct DiagnosisRun {
     shared_device: Option<bool>,
     blocked: Option<String>,
     topology: Option<CaseTopology>,
+    /// The game confined for D2, given back when the case ends or this run is dropped.
+    confinement: Option<Confinement>,
+    /// The CPUs the game had before D2 confined it.
+    confined_from: Option<String>,
+    /// Whether this process has already looked for a record a killed driver left.
+    looked_for_confinement: bool,
     /// Stands in for the game's process tree, where there is no game process.
     #[cfg(test)]
     scripted_tree: Option<(Vec<u32>, String)>,
@@ -45,6 +55,13 @@ pub(super) struct DiagnosisRun {
 }
 
 impl DiagnosisRun {
+    /// As a killed driver leaves it: the game still confined, only the record left, and a driver that has not looked.
+    #[cfg(test)]
+    pub(super) fn abandon_confinement(&mut self) -> bool {
+        self.looked_for_confinement = false;
+        self.confinement.take().map(std::mem::forget).is_some()
+    }
+
     #[cfg(test)]
     pub(super) fn loading(&self) -> bool {
         self.load.is_some()
@@ -82,10 +99,13 @@ impl DiagnosisRun {
             let _ = std::fs::remove_dir_all(dir);
             units
         });
+        // Only after the load is gone, so the game never shares its narrow cores with it.
+        self.confinement = None;
         self.finished = Some((
             study,
             CaseSetup {
                 attempt,
+                confined_from: self.confined_from.take(),
                 game_cpus: std::mem::take(&mut self.game_cpus),
                 d2_exposure: std::mem::take(&mut self.d2_exposure),
                 d2_observations_complete: self.d2_observations_complete,
@@ -211,6 +231,18 @@ impl DriverStudyAttempts {
         now: u64,
         running: bool,
     ) {
+        if !self.pressure.diagnosis.looked_for_confinement {
+            self.pressure.diagnosis.looked_for_confinement = true;
+            if let Some(record) = self.confinement_record()
+                && !diagnosis_confine::restore(
+                    Path::new("/proc"),
+                    &record,
+                    diagnosis_confine::set_cpus,
+                )
+            {
+                log::warn!("a game confined by an earlier driver was not fully given back");
+            }
+        }
         let Stage::Diagnosis(case) = study.stage else {
             return;
         };
@@ -276,6 +308,9 @@ impl DriverStudyAttempts {
             );
             return;
         };
+        let (allowed, generation) = self
+            .confine_for_separation(case, game, &allowed)
+            .unwrap_or((allowed, generation));
         let seconds =
             u64::from(self.parent.max_owned_pressure_seconds_per_study).clamp(1, MAX_SECONDS);
         self.pressure.diagnosis.origin = Some(std::time::Instant::now());
@@ -391,6 +426,58 @@ impl DriverStudyAttempts {
             Ok(load) => self.pressure.diagnosis.load = Some(load),
             Err(code) => log::warn!("diagnosis case {} load refused: {code}", case.id()),
         }
+    }
+
+    fn confinement_record(&self) -> Option<PathBuf> {
+        use std::os::fd::AsRawFd;
+        std::fs::read_link(format!(
+            "/proc/{}/fd/{}",
+            std::process::id(),
+            self.campaign.as_raw_fd()
+        ))
+        .ok()
+        .map(|dir| dir.join(diagnosis_confine::RECORD_FILE))
+    }
+
+    /// Confine the game so that D2 has cores it may not use, where the campaign asks for that and there are none. The
+    /// game's CPUs and tree identity as they are afterwards; `None` when nothing was moved.
+    pub(super) fn confine_for_separation(
+        &mut self,
+        case: DiagnosisCase,
+        game: u32,
+        allowed: &str,
+    ) -> Option<(String, String)> {
+        if case != DiagnosisCase::Separated || !self.parent.d2_confine_game {
+            return None;
+        }
+        let cpus = crate::topology::parse_cpu_list(allowed).ok()?;
+        if !case_cpus(case, &cpus, &online_cpus(), &super::smt_siblings).is_empty() {
+            return None;
+        }
+        let (kept, _) = diagnosis_confine::split(&cpus, &super::smt_siblings, MAX_WORKERS)?;
+        let record = self.confinement_record()?;
+        let proc_root = Path::new("/proc");
+        let confinement = match Confinement::apply(
+            proc_root,
+            game,
+            &kept,
+            &record,
+            diagnosis_confine::set_cpus,
+        ) {
+            Ok(confinement) => confinement,
+            Err(code) => {
+                log::warn!("the game was not confined for D2: {code}");
+                return None;
+            }
+        };
+        let (now, generation) =
+            crate::autotune::research::diagnosis_affinity::tree_affinity_generation(
+                proc_root, game,
+            )?;
+        self.pressure.diagnosis.confinement = Some(confinement);
+        self.pressure.diagnosis.confined_from = Some(allowed.to_owned());
+        self.pressure.diagnosis.game_cpus = cpu_list(&now);
+        Some((cpu_list(&now), generation))
     }
 
     /// The study directory as another process can reach it: through this one's descriptor.

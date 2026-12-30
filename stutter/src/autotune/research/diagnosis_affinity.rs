@@ -189,6 +189,45 @@ fn snapshot(proc_root: &Path, game: u32) -> Option<AffinitySnapshot> {
         .then_some(AffinitySnapshot(tasks))
 }
 
+/// One thread and the CPUs it may run on.
+#[derive(Clone, Debug, serde::Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ThreadAffinity {
+    pub pid: stutter_core::ids::Pid,
+    pub tid: stutter_core::ids::Tid,
+    pub start_ticks: u64,
+    pub cpus: Vec<u32>,
+}
+
+/// Every thread of the game's tree, or `None` when the tree cannot be read whole.
+pub(crate) fn threads_of(proc_root: &Path, game: u32) -> Option<Vec<ThreadAffinity>> {
+    Some(
+        snapshot(proc_root, game)?
+            .0
+            .into_iter()
+            .map(|task| ThreadAffinity {
+                pid: stutter_core::ids::Pid::new(task.pid),
+                tid: stutter_core::ids::Tid::new(task.tid),
+                start_ticks: task.thread_start_ticks,
+                cpus: task.cpus,
+            })
+            .collect(),
+    )
+}
+
+/// When the thread started, or `None` when it is gone or cannot be read.
+pub(crate) fn thread_start_ticks(proc_root: &Path, pid: u32, tid: u32) -> Option<u64> {
+    let stat = proc_root
+        .join(pid.to_string())
+        .join("task")
+        .join(tid.to_string())
+        .join("stat");
+    match start_ticks(&stat) {
+        Read::Got(ticks) => Some(ticks),
+        Read::Gone | Read::Unknown => None,
+    }
+}
+
 #[cfg(test)]
 fn stat(pid: u32, parent: u32, start_ticks: u64) -> String {
     format!(

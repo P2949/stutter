@@ -136,3 +136,73 @@ fn interrupted_outside_work_does_not_start_again_for_the_same_try() {
     rig.attempts.tick_pressure(&study, 1_100, true);
     assert!(work.exists(), "another attempt is its own");
 }
+
+/// A real child stands for the game: D2 confines it only when the campaign asks, and a driver that was killed while it
+/// was confined leaves a record the next one gives back.
+#[test]
+fn d2_confines_the_game_only_when_asked_and_a_killed_drivers_confinement_is_given_back() {
+    use crate::autotune::research::{
+        diagnosis_affinity::threads_of, diagnosis_confine::split,
+        driver_attempts::pressure::smt_siblings, oracle_cases::diagnosis_case::DiagnosisCase,
+    };
+    struct Game(std::process::Child);
+    impl Drop for Game {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let game = Game(
+        std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap(),
+    );
+    let proc_root = std::path::Path::new("/proc");
+    let pid = game.0.id();
+    let cpus = || threads_of(proc_root, pid).unwrap()[0].cpus.clone();
+    let before = cpus();
+    // With one physical core there is nothing to split.
+    if split(&before, &smt_siblings, 4).is_none() {
+        return;
+    }
+    let allowed = before
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let online = std::fs::read_to_string("/sys/devices/system/cpu/online").unwrap();
+    let whole_machine = before == crate::topology::parse_cpu_list(online.trim()).unwrap();
+    let mut rig = rig();
+    assert!(
+        rig.attempts
+            .confine_for_separation(DiagnosisCase::Separated, pid, &allowed)
+            .is_none(),
+        "not asked"
+    );
+    assert_eq!(cpus(), before);
+    rig.attempts.parent.d2_confine_game = true;
+    let confined = rig
+        .attempts
+        .confine_for_separation(DiagnosisCase::Separated, pid, &allowed);
+    // A test run held to part of the machine already has cores the game may not use.
+    if !whole_machine {
+        assert!(confined.is_none());
+        return;
+    }
+    let (now, _) = confined.expect("the game leaves no core of its own machine");
+    assert_eq!(crate::topology::parse_cpu_list(&now).unwrap(), cpus());
+    assert!(cpus().len() < before.len());
+    let record = rig.root.path().join("diagnosis-confinement.json");
+    assert!(record.exists());
+
+    assert!(rig.attempts.pressure.diagnosis.abandon_confinement());
+    let study = plan(&parent())
+        .unwrap()
+        .into_iter()
+        .find(|study| study.stage == Stage::Diagnosis(DiagnosisCase::CleanIdle))
+        .unwrap();
+    rig.attempts.tick_pressure(&study, 1_000, false);
+    assert_eq!(cpus(), before);
+    assert!(!record.exists());
+}

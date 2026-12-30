@@ -94,6 +94,7 @@ pub use features::ResearchFactor;
 pub(crate) mod atomic_recovery;
 mod deferral_budget;
 pub(crate) mod diagnosis_affinity;
+pub(crate) mod diagnosis_confine;
 mod digest_cache;
 pub(crate) mod final_bundle;
 pub(crate) mod frame_stats;
@@ -527,6 +528,10 @@ pub struct ResearchIntentV1 {
     /// Plan the P6 diagnosis cases, which run the campaign's own load and writer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub diagnosis_cases: bool,
+    /// Let case D2 confine the game to part of its cores where it leaves no physical core for the competitors, for the
+    /// time of that case's treated attempts. Absent: D2 is blocked there, and existing digests are unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub d2_confine_game: bool,
     /// The compiler diagnosis case D3 may run; absent plans no D3.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compile_case: Option<oracle_cases::diagnosis_case::compile_load::CompileCase>,

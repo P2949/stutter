@@ -94,6 +94,7 @@ fn bare() -> CaseSetup {
     CaseSetup {
         attempt: 1,
         game_cpus: "0-7".into(),
+        confined_from: None,
         d2_exposure: Vec::new(),
         d2_observations_complete: false,
         load: None,
@@ -418,6 +419,7 @@ fn a_ruling_out_is_recomputed_from_the_topology_it_names() {
     use super::{CaseSetup, CaseTopology};
     let ruled = |game: &str, online: &str, cores: &[&str]| CaseSetup {
         game_cpus: game.into(),
+        confined_from: None,
         blocked: Some("BlockedNoSeparateCores".into()),
         topology: Some(CaseTopology {
             online: online.into(),
