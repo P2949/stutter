@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use stutter_common::tracepoint_offsets::{
-    BLOCK_RQ_NR_SECTOR_MIN_SIZE, BLOCK_RQ_REQUEST_POINTER_MIN_SIZE,
+    BLOCK_RQ_NR_SECTOR_MIN_SIZE, BLOCK_RQ_NR_SECTOR_OFFSET, BLOCK_RQ_REQUEST_POINTER_MIN_SIZE,
     BLOCK_RQ_REQUIRED_METADATA_FIELDS, BLOCK_RQ_RWBS_MIN_SIZE,
 };
 
@@ -19,6 +19,7 @@ pub(crate) struct BlockIoTracepointOffsets {
     pub(crate) block_rq_key_offset: Option<u32>,
     pub(crate) block_rq_issue_nr_sector_offset: Option<u32>,
     pub(crate) block_rq_issue_rwbs_offset: Option<u32>,
+    pub(crate) block_rq_requeue_rwbs_offset: Option<u32>,
     pub(crate) block_rq_complete_nr_sector_offset: Option<u32>,
     pub(crate) block_rq_complete_rwbs_offset: Option<u32>,
 }
@@ -28,10 +29,11 @@ pub(crate) fn validate_block_io_tracepoint_offsets(events_root: &Path) -> BlockI
     let complete_path = events_root.join("block/block_rq_complete/format");
 
     // Without a readable submitter no request is measured, so block I/O is unavailable as a whole.
-    // Without the merge and requeue records the submitter records drift from the requests pending.
-    if !["block_getrq", "block_rq_merge", "block_rq_requeue"]
+    // Without the front merge, merge and requeue records the submitter records drift from the requests pending.
+    if !["block_getrq", "block_bio_frontmerge", "block_rq_requeue"]
         .iter()
-        .all(|tracepoint| place_is_readable(events_root, tracepoint))
+        .all(|tracepoint| place_is_readable(events_root, tracepoint, true))
+        || !place_is_readable(events_root, "block_rq_merge", false)
     {
         return BlockIoTracepointOffsets::default();
     }
@@ -110,6 +112,26 @@ pub(crate) fn validate_block_io_tracepoint_offsets(events_root: &Path) -> BlockI
         "u64 rwbs bytes",
     );
 
+    let block_rq_requeue_rwbs_offset =
+        parse_tracepoint_format_at(&events_root.join("block/block_rq_requeue/format"))
+            .ok()
+            .and_then(|requeue| {
+                validated_tracepoint_field_offset(
+                    &requeue,
+                    "rwbs",
+                    BLOCK_RQ_RWBS_MIN_SIZE,
+                    "u64 rwbs bytes",
+                )
+            });
+    // A fallback key holds the flags, so a requeue must read them where the issue does.
+    if block_rq_key_offset.is_none()
+        && block_rq_issue_rwbs_offset.is_some()
+        && block_rq_requeue_rwbs_offset.is_none()
+    {
+        log::warn!("block_io_requeue_flags_unreadable fallback=disabled");
+        return BlockIoTracepointOffsets::default();
+    }
+
     BlockIoTracepointOffsets {
         block_rq: true,
         block_rq_has_rwbs: block_rq_issue_rwbs_offset.is_some()
@@ -117,14 +139,15 @@ pub(crate) fn validate_block_io_tracepoint_offsets(events_root: &Path) -> BlockI
         block_rq_key_offset,
         block_rq_issue_nr_sector_offset,
         block_rq_issue_rwbs_offset,
+        block_rq_requeue_rwbs_offset,
         block_rq_complete_nr_sector_offset,
         block_rq_complete_rwbs_offset,
     }
 }
 
 /// The programs attached to these tracepoints read the device and the sector at the offsets the
-/// request tracepoints have them.
-fn place_is_readable(events_root: &Path, tracepoint: &str) -> bool {
+/// request tracepoints have them, and with `sized` the length too.
+fn place_is_readable(events_root: &Path, tracepoint: &str, sized: bool) -> bool {
     let path = events_root.join(format!("block/{tracepoint}/format"));
     let readable = parse_tracepoint_format_at(&path).is_ok_and(|format| {
         BLOCK_RQ_REQUIRED_METADATA_FIELDS
@@ -138,6 +161,13 @@ fn place_is_readable(events_root: &Path, tracepoint: &str) -> bool {
                     *min_size,
                 )
             })
+            && (!sized
+                || tracepoint_field_has_offset_and_size(
+                    &format,
+                    "nr_sector",
+                    BLOCK_RQ_NR_SECTOR_OFFSET as u32,
+                    BLOCK_RQ_NR_SECTOR_MIN_SIZE,
+                ))
     });
     if !readable {
         log::warn!(

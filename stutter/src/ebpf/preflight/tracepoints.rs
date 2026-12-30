@@ -44,6 +44,7 @@ pub struct TracepointAvailability {
     pub block_rq_key_offset: Option<u32>,
     pub block_rq_issue_nr_sector_offset: Option<u32>,
     pub block_rq_issue_rwbs_offset: Option<u32>,
+    pub block_rq_requeue_rwbs_offset: Option<u32>,
     pub block_rq_complete_nr_sector_offset: Option<u32>,
     pub block_rq_complete_rwbs_offset: Option<u32>,
     pub kms: KmsTracepointAvailability,
@@ -406,6 +407,7 @@ pub(crate) fn validate_tracepoint_formats(
     let block_rq_key_offset = block_io.block_rq_key_offset;
     let block_rq_issue_nr_sector_offset = block_io.block_rq_issue_nr_sector_offset;
     let block_rq_issue_rwbs_offset = block_io.block_rq_issue_rwbs_offset;
+    let block_rq_requeue_rwbs_offset = block_io.block_rq_requeue_rwbs_offset;
     let block_rq_complete_nr_sector_offset = block_io.block_rq_complete_nr_sector_offset;
     let block_rq_complete_rwbs_offset = block_io.block_rq_complete_rwbs_offset;
 
@@ -469,6 +471,7 @@ pub(crate) fn validate_tracepoint_formats(
         block_rq_key_offset,
         block_rq_issue_nr_sector_offset,
         block_rq_issue_rwbs_offset,
+        block_rq_requeue_rwbs_offset,
         block_rq_complete_nr_sector_offset,
         block_rq_complete_rwbs_offset,
         kms,

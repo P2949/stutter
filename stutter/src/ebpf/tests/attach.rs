@@ -97,6 +97,7 @@ fn attach_test_tracepoints() -> TracepointAvailability {
         block_rq_key_offset: None,
         block_rq_issue_nr_sector_offset: None,
         block_rq_issue_rwbs_offset: None,
+        block_rq_requeue_rwbs_offset: None,
         block_rq_complete_nr_sector_offset: None,
         block_rq_complete_rwbs_offset: None,
         kms: crate::drm_tracepoints::KmsTracepointAvailability::unavailable(),
@@ -130,6 +131,7 @@ fn tracepoints_with_all_optional_attach_points() -> TracepointAvailability {
         block_rq_key_offset: Some(16),
         block_rq_issue_nr_sector_offset: Some(24),
         block_rq_issue_rwbs_offset: Some(32),
+        block_rq_requeue_rwbs_offset: Some(30),
         block_rq_complete_nr_sector_offset: Some(24),
         block_rq_complete_rwbs_offset: Some(32),
         kms: crate::drm_tracepoints::KmsTracepointAvailability::unavailable(),
@@ -258,9 +260,9 @@ fn optional_probe_tracepoint_failures_record_warnings_and_continue() {
         "sched_stat_wait",
         "irq_handler_entry",
         "irq_handler_exit",
-        "block_getrq",
         "block_rq_merge",
         "block_rq_requeue",
+        "block_bio_frontmerge",
         "block_rq_issue",
         "block_rq_complete",
     ] {
@@ -283,6 +285,42 @@ fn optional_probe_tracepoint_failures_record_warnings_and_continue() {
                 .iter()
                 .any(|warning| warning.message.contains(tracepoint)),
             "{tracepoint} warning was not recorded"
+        );
+    }
+}
+
+/// A52-05 review: attribution went on when a program that keeps the submitter records right did not attach.
+#[test]
+fn submitters_are_recorded_only_when_every_other_block_program_is_attached() {
+    let config = config_with_all_optional_attach_probes();
+    let tracepoints = tracepoints_with_all_optional_attach_points();
+    let block_programs = |fake: &FakeAttachOps| {
+        fake.tracepoint_calls
+            .iter()
+            .filter(|(program, _, _)| program.starts_with("block_"))
+            .map(|(program, _, _)| (*program).to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    let mut plan = ProbeActivationPlan::from_config(&config, &tracepoints).unwrap();
+    let mut fake = FakeAttachOps::fail_programs([]);
+    attach_optional_probe_tracepoints(&mut fake, &mut plan, &tracepoints);
+    assert_eq!(block_programs(&fake).len(), 6);
+    assert_eq!(block_programs(&fake).last().unwrap(), "block_getrq");
+
+    for failing in [
+        "block_rq_complete",
+        "block_rq_issue",
+        "block_rq_merge",
+        "block_rq_requeue",
+        "block_bio_frontmerge",
+    ] {
+        let mut plan = ProbeActivationPlan::from_config(&config, &tracepoints).unwrap();
+        let mut fake = FakeAttachOps::fail_program(failing);
+        attach_optional_probe_tracepoints(&mut fake, &mut plan, &tracepoints);
+        assert!(
+            !block_programs(&fake).contains(&"block_getrq".to_owned()),
+            "{failing}"
         );
     }
 }

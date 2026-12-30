@@ -138,6 +138,8 @@ pub const BLOCK_RQ_SECTOR_OFFSET: usize = 16;
 
 pub const BLOCK_RQ_DEV_MIN_SIZE: u32 = 4;
 pub const BLOCK_RQ_SECTOR_MIN_SIZE: u32 = 8;
+/// Where the bio, merge and request tracepoints put the length in sectors.
+pub const BLOCK_RQ_NR_SECTOR_OFFSET: usize = 24;
 pub const BLOCK_RQ_REQUEST_POINTER_MIN_SIZE: u32 = 8;
 pub const BLOCK_RQ_NR_SECTOR_MIN_SIZE: u32 = 4;
 pub const BLOCK_RQ_RWBS_MIN_SIZE: u32 = 8;

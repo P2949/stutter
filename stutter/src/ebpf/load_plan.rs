@@ -195,6 +195,9 @@ fn append_block_io_overrides(plan: &mut LoaderPlan, tracepoints: &TracepointAvai
     if let Some(offset) = tracepoints.block_rq_issue_rwbs_offset {
         push_global(plan, "BLOCK_RQ_ISSUE_RWBS_OFFSET", offset);
     }
+    if let Some(offset) = tracepoints.block_rq_requeue_rwbs_offset {
+        push_global(plan, "BLOCK_RQ_REQUEUE_RWBS_OFFSET", offset);
+    }
     if let Some(offset) = tracepoints.block_rq_complete_nr_sector_offset {
         push_global(plan, "BLOCK_RQ_COMPLETE_NR_SECTOR_OFFSET", offset);
     }

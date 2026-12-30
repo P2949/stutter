@@ -8,19 +8,22 @@ use aya_ebpf::{
 };
 use stutter_common::{
     DROP_BLOCK_START_INSERT_FAILED,
-    tracepoint_offsets::{BLOCK_RQ_DEV_OFFSET, BLOCK_RQ_SECTOR_OFFSET},
+    tracepoint_offsets::{BLOCK_RQ_DEV_OFFSET, BLOCK_RQ_NR_SECTOR_OFFSET, BLOCK_RQ_SECTOR_OFFSET},
 };
 
 use crate::{
     block_flight::InFlightMaps,
     counts_and_keys::{
         Contested, FOREIGN_QUEUER, Queued, QueuedKey, QueuedRequests, block_request_key,
-        queued_key, record_queued, record_unplaced, take_queued, terminated_rwbs,
+        front_merged, issued_queuer, queued_key, record_allocated, requeued, take_queued,
+        terminated_rwbs,
     },
     drop_counters::increment_drop_counter,
     map_limits::BLOCK_START_MAP_MAX_ENTRIES,
     target_filter::is_target_pid_or_current_cgroup,
-    trace_offsets::{BLOCK_RQ_ISSUE_RWBS_OFFSET, BLOCK_RQ_KEY_OFFSET},
+    trace_offsets::{
+        BLOCK_RQ_ISSUE_RWBS_OFFSET, BLOCK_RQ_KEY_OFFSET, BLOCK_RQ_REQUEUE_RWBS_OFFSET,
+    },
     trace_read::{read_u32, read_u64},
 };
 
@@ -29,10 +32,6 @@ use crate::{
 #[map]
 static BLOCK_QUEUED: HashMap<QueuedKey, u32> =
     HashMap::<QueuedKey, u32>::with_max_entries(BLOCK_START_MAP_MAX_ENTRIES, 0);
-
-/// The whole disk of each partition and of each disk, filled by user space before the programs are attached.
-#[map]
-static BLOCK_DISK: HashMap<u32, u32> = HashMap::<u32, u32>::with_max_entries(4096, 0);
 
 const BPF_NOEXIST: u64 = 1;
 
@@ -117,11 +116,11 @@ pub(crate) fn read_rwbs(ctx: &TracePointContext, offset: u32) -> [u8; 8] {
     terminated_rwbs(unsafe { ctx.read_at(offset as usize).unwrap_or([0; 8]) })
 }
 
-/// Takes what was recorded when the request starting at `sector` of the disk `dev` was
+/// Takes what was recorded when the request of `nr_sector` sectors starting at `sector` of the disk `dev` was
 /// allocated, if it was.
 #[inline(always)]
-pub(crate) fn take_queuer(dev: u32, sector: u64) -> Option<u32> {
-    take_queued(&mut QueuedMap, &queued_key(sector, dev, None))
+pub(crate) fn take_queuer(dev: u32, sector: u64, nr_sector: Option<u32>) -> Option<u32> {
+    issued_queuer(&mut QueuedMap, &queued_key(sector, dev), nr_sector)
 }
 
 /// Records which thread allocated a request, a foreign thread included, so that a target thread
@@ -129,7 +128,7 @@ pub(crate) fn take_queuer(dev: u32, sector: u64) -> Option<u32> {
 /// tracepoints do.
 #[inline(always)]
 pub(crate) fn try_block_getrq(ctx: TracePointContext) -> u32 {
-    let Some((dev, sector)) = read_place(&ctx) else {
+    let Some((dev, sector, nr_sector)) = read_extent(&ctx) else {
         return 1;
     };
     let tid = (bpf_get_current_pid_tgid() & 0xffff_ffff) as u32;
@@ -138,10 +137,20 @@ pub(crate) fn try_block_getrq(ctx: TracePointContext) -> u32 {
     } else {
         FOREIGN_QUEUER
     };
-    count_queued(match unsafe { BLOCK_DISK.get(&dev) }.copied() {
-        Some(disk) => record_queued(&mut QueuedMap, &queued_key(sector, dev, Some(disk)), queuer),
-        None => record_unplaced(&mut QueuedMap, sector),
-    });
+    let key = queued_key(sector, dev);
+    if let Some(outcome) = record_allocated(&mut QueuedMap, &key, nr_sector, queuer) {
+        count_queued(outcome);
+    }
+    0
+}
+
+/// A bio merged in front of a queued request lowers the request's start. `block_bio_frontmerge` names the bio.
+#[inline(always)]
+pub(crate) fn try_block_bio_frontmerge(ctx: TracePointContext) -> u32 {
+    let Some((dev, sector, nr_sector)) = read_extent(&ctx) else {
+        return 1;
+    };
+    count_queued(front_merged(&mut QueuedMap, dev, sector, nr_sector));
     0
 }
 
@@ -151,23 +160,42 @@ pub(crate) fn try_block_rq_merge(ctx: TracePointContext) -> u32 {
     let Some((dev, sector)) = read_place(&ctx) else {
         return 1;
     };
-    let _ = take_queuer(dev, sector);
+    let _ = take_queued(&mut QueuedMap, &queued_key(sector, dev));
     0
 }
 
 /// A requeued request issues again. It is pending at its place, with no submitter to measure, so
-/// that its second issue cannot take what a request allocated there since recorded.
+/// that its second issue cannot take what a request allocated there since recorded. Under a fallback
+/// key its first start is dropped, or its own second issue would meet it there and contest the key.
 #[inline(always)]
 pub(crate) fn try_block_rq_requeue(ctx: TracePointContext) -> u32 {
-    let Some((dev, sector)) = read_place(&ctx) else {
+    let Some((dev, sector, nr_sector)) = read_extent(&ctx) else {
         return 1;
     };
-    count_queued(record_queued(
+    let fallback_key = (unsafe { core::ptr::read_volatile(&raw const BLOCK_RQ_KEY_OFFSET) } == 0)
+        .then(|| {
+            let offset =
+                unsafe { core::ptr::read_volatile(&raw const BLOCK_RQ_REQUEUE_RWBS_OFFSET) };
+            block_request_key(sector, dev, 0, u64::from_ne_bytes(read_rwbs(&ctx, offset)))
+        });
+    let key = queued_key(sector, dev);
+    if let Some(outcome) = requeued(
         &mut QueuedMap,
-        &queued_key(sector, dev, None),
-        FOREIGN_QUEUER,
-    ));
+        &mut InFlightMaps,
+        &key,
+        nr_sector,
+        fallback_key,
+    ) {
+        count_queued(outcome);
+    }
     0
+}
+
+#[inline(always)]
+fn read_extent(ctx: &TracePointContext) -> Option<(u32, u64, u32)> {
+    let (dev, sector) = read_place(ctx)?;
+    let mut nr_sector: u32 = 0;
+    read_u32(ctx, BLOCK_RQ_NR_SECTOR_OFFSET, &mut nr_sector).then_some((dev, sector, nr_sector))
 }
 
 #[inline(always)]

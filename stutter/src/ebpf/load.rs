@@ -10,7 +10,7 @@ use crate::{
             AttachOps, AyaAttachOps, FaultPerfProbe, attach_drm_fence_tracepoints,
             attach_kms_tracepoints,
         },
-        block_disks::fill_partition_disks,
+        block_disks::request_based_dm,
         load_plan::{apply_loader_plan, build_loader_plan},
         map_init::{AyaMapInitOps, InitializedEbpfMaps, initialize_ebpf_maps},
         maps::map_sizing_for_config_after_memlock,
@@ -178,23 +178,23 @@ pub(crate) fn attach_optional_probe_tracepoints(
     }
 
     if activation_plan.has_probe(ProbeKey::BlockIo) {
-        // Without this no request has a known submitter, so none is measured.
-        if let Err(err) = ops.attach_tracepoint("block_getrq", "block", "block_getrq") {
-            activation_plan.push_tracepoint_attach_warning(
-                ProbeKey::BlockIo,
-                "block_getrq",
-                "block",
-                "block_getrq",
-                err.source(),
-            );
-            log::warn!(
-                "optional_probe_attach_failed key={:?} program=block_getrq tracepoint=block/block_getrq err={err:#}",
-                ProbeKey::BlockIo
-            );
-        }
-        // Without these a request merged away or requeued leaves the submitter record wrong.
-        for program in ["block_rq_merge", "block_rq_requeue"] {
+        // What ends and moves a submitter record is attached first. `block_getrq`, which makes the records, is
+        // attached last and only if all of those were: without it no request has a submitter, so none is measured.
+        let mut complete_set = true;
+        for program in [
+            "block_rq_complete",
+            "block_rq_issue",
+            "block_rq_merge",
+            "block_rq_requeue",
+            "block_bio_frontmerge",
+            "block_getrq",
+        ] {
+            if program == "block_getrq" && !complete_set {
+                log::warn!("block_io_unattributable reason=required_program_not_attached");
+                break;
+            }
             if let Err(err) = ops.attach_tracepoint(program, "block", program) {
+                complete_set = false;
                 activation_plan.push_tracepoint_attach_warning(
                     ProbeKey::BlockIo,
                     program,
@@ -207,32 +207,6 @@ pub(crate) fn attach_optional_probe_tracepoints(
                     ProbeKey::BlockIo
                 );
             }
-        }
-        if let Err(err) = ops.attach_tracepoint("block_rq_issue", "block", "block_rq_issue") {
-            activation_plan.push_tracepoint_attach_warning(
-                ProbeKey::BlockIo,
-                "block_rq_issue",
-                "block",
-                "block_rq_issue",
-                err.source(),
-            );
-            log::warn!(
-                "optional_probe_attach_failed key={:?} program=block_rq_issue tracepoint=block/block_rq_issue err={err:#}",
-                ProbeKey::BlockIo
-            );
-        }
-        if let Err(err) = ops.attach_tracepoint("block_rq_complete", "block", "block_rq_complete") {
-            activation_plan.push_tracepoint_attach_warning(
-                ProbeKey::BlockIo,
-                "block_rq_complete",
-                "block",
-                "block_rq_complete",
-                err.source(),
-            );
-            log::warn!(
-                "optional_probe_attach_failed key={:?} program=block_rq_complete tracepoint=block/block_rq_complete err={err:#}",
-                ProbeKey::BlockIo
-            );
         }
 
         if let Some(offset) = tracepoints.block_rq_key_offset {
@@ -326,8 +300,17 @@ pub fn load_and_attach(
         map_sizing.events_ringbuf_bytes,
         map_sizing.wakeup_data_entries,
     );
-    let tracepoints = validate_tracepoint_formats(Path::new("/sys/kernel/tracing/events"), config)
-        .context("tracepoint offset mismatch")?;
+    let mut tracepoints =
+        validate_tracepoint_formats(Path::new("/sys/kernel/tracing/events"), config)
+            .context("tracepoint offset mismatch")?;
+    // A request-based device-mapper disk issues clones no tracepoint attributes, which could take the submitter
+    // recorded at their sector for another request.
+    if tracepoints.block_rq
+        && let Some(device) = request_based_dm(Path::new("/sys/class/block"))?
+    {
+        log::warn!("block_io_unattributable device={device} reason=request_based_device_mapper");
+        tracepoints.block_rq = false;
+    }
 
     let loader_plan = build_loader_plan(&tracepoints, map_sizing);
     let block_io_correlation_basis = loader_plan.block_io_correlation_basis;
@@ -349,11 +332,6 @@ pub fn load_and_attach(
             warning.key,
             warning.message
         );
-    }
-
-    // Filled before `block_getrq` is attached, so no record is keyed without its disk.
-    if activation_plan.has_probe(ProbeKey::BlockIo) {
-        fill_partition_disks(&mut ebpf, Path::new("/sys/class/block"))?;
     }
 
     {

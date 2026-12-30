@@ -67,7 +67,6 @@ because BPF map capacities are fixed when the object is loaded.
 | `PREV_FAULTS` | `target_pids_entries * 128` | `ebpf_sizing.prev_faults_factor` | none | Page-fault delta tracking loses state under target churn. | More locked memory in a hash map keyed by TID. |
 | `IRQ_START_TIMES` | `1_024` | `ebpf_sizing.irq_start_entries` | none | IRQ entry/exit pairing drops during high IRQ concurrency. | Extra locked memory for short-lived IRQ correlation records. |
 | `BLOCK_QUEUED` | `16_384` | `ebpf_sizing.block_start_entries` | `--ebpf-block-start-entries` | New submitters are not stored and their sector is not measured again; if that cannot be stored either, block requests stop being measured until reload. Nothing is evicted. | More locked memory; entries for requests that never issue retain slots until reload. |
-| `BLOCK_DISK` | `4_096` | none (compile-time) | none | Never evicts; a load on a host with more partitions fails. A partition added after the load is not in it, and requests queued there are not measured. | One `u32` pair per partition. |
 | `BLOCK_SHARED` | `16_384` | `ebpf_sizing.block_start_entries` | `--ebpf-block-start-entries` | Holds the places and fallback keys where two requests have met; none is measured again. When full, the next such meeting stops all block measurement until reload. | More locked memory; marks are kept for the whole session. |
 | `BLOCK_START` | `16_384` | `ebpf_sizing.block_start_entries` | `--ebpf-block-start-entries` | New starts are not stored and their key is marked. Nothing is evicted. | More locked memory; starts whose completion is never seen retain slots until reload. |
 | `TARGET_PENDING_WAKEUPS`, `CPU_RUNNABLE_DEPTH` | `BPF_MAX_TRACKED_CPUS` slots each | none (compile-time) | none | Never at run time; CPUs past the bound are counted with `DROP_CPU_ACCOUNTING_UNTRACKED`. | One `u32` per slot per array. |
@@ -75,6 +74,8 @@ because BPF map capacities are fixed when the object is loaded.
 | `FENCE_WAIT_STARTS` | `4_096` | `ebpf_sizing.drm_fence_wait_start_entries` | `--ebpf-drm-fence-wait-start-entries` | The oldest pending waits are evicted and report no duration. | More locked memory for fence wait correlation. |
 | `FENCE_WAITERS` | `4_096` (shares `FENCE_WAIT_STARTS`) | `ebpf_sizing.drm_fence_wait_start_entries` | `--ebpf-drm-fence-wait-start-entries` | Per-fence waiter counts; an evicted count makes the fence's later waits ambiguous (`DROP_DRM_FENCE_AMBIGUOUS_WAITER`) and its signal unrecorded. | Same sizing knob as `FENCE_WAIT_STARTS`. |
 | `FENCE_SIGNAL_TIMES` | `4_096` | `ebpf_sizing.drm_fence_signal_entries` | `--ebpf-drm-fence-signal-entries` | The oldest signal records are evicted; only fences with a pending wait are recorded. | More locked memory for recent fence signal history. |
+
+Block latency is attributed only while every block program is attached: `block_getrq`, which records the submitter, is attached last and only after the issue, complete, merge, requeue and front merge programs. It is not attributed at all on a host that has a request-based device-mapper disk (multipath) when the programs are loaded, because its clones are issued without an allocation record; one that appears later in the session is not detected.
 
 Example:
 

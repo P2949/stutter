@@ -189,6 +189,13 @@ pub fn block_getrq(ctx: TracePointContext) -> u32 {
     block_queue::try_block_getrq(ctx)
 }
 
+/// Tracepoint entry for block_bio_frontmerge.
+/// Moves the submitter of a request to the start a bio merged in front of it gave it.
+#[tracepoint]
+pub fn block_bio_frontmerge(ctx: TracePointContext) -> u32 {
+    block_queue::try_block_bio_frontmerge(ctx)
+}
+
 /// Tracepoint entry for block_rq_merge.
 /// Forgets the submitter of a request merged into another.
 #[tracepoint]

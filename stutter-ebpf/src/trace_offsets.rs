@@ -8,6 +8,9 @@ pub(crate) static mut BLOCK_RQ_ISSUE_NR_SECTOR_OFFSET: u32 = 0;
 pub(crate) static mut BLOCK_RQ_ISSUE_RWBS_OFFSET: u32 = 0;
 
 #[unsafe(no_mangle)]
+pub(crate) static mut BLOCK_RQ_REQUEUE_RWBS_OFFSET: u32 = 0;
+
+#[unsafe(no_mangle)]
 pub(crate) static mut BLOCK_RQ_COMPLETE_NR_SECTOR_OFFSET: u32 = 0;
 
 #[unsafe(no_mangle)]

@@ -69,8 +69,12 @@ vmTools.runInLinuxVM (
       flags="--block-io --stat-wait --faults --cpu-freq --kms-timing --drm-fence-latency --irq-latency --irq 1"
       # More spinners than CPUs, so tasks wait on the run queue. One long-lived reader in the same tree reads the
       # disk past the page cache, held back by a slow consumer of its pipe.
+      # A partition of it: every block tracepoint must name the whole disk, or no request from it is attributed.
       test -b /dev/vda
-      ${pkgs.bash}/bin/bash -c '(dd if=/dev/vda bs=64k iflag=direct | while head -c 65536 >/dev/null; do sleep 0.25; done) & while true; do pids=; for i in 1 2 3 4; do (j=0; while [ $j -lt 200000 ]; do j=$((j+1)); done) & pids="$pids $!"; done; wait $pids; done' >/dev/null 2>&1 &
+      echo ',,' | sfdisk --quiet /dev/vda
+      test -b /dev/vda1
+      cat /sys/kernel/tracing/events/block/block_bio_frontmerge/format > $out/block_bio_frontmerge.format
+      ${pkgs.bash}/bin/bash -c '(dd if=/dev/vda1 bs=64k iflag=direct | while head -c 65536 >/dev/null; do sleep 0.25; done) & while true; do pids=; for i in 1 2 3 4; do (j=0; while [ $j -lt 200000 ]; do j=$((j+1)); done) & pids="$pids $!"; done; wait $pids; done' >/dev/null 2>&1 &
       churn=$!
       echo 1 > /proc/sys/kernel/sched_schedstats
       (cd /tmp && RUST_LOG=info timeout -s INT 60 $repo/target/debug/stutter record --tree-pid $churn --duration 20 --out-dir /tmp/all $flags) > $out/all.log 2>&1 \

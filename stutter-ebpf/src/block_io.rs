@@ -34,8 +34,11 @@ pub(crate) fn try_block_rq_issue(ctx: TracePointContext) -> u32 {
     if !read_u64(&ctx, BLOCK_RQ_SECTOR_OFFSET, &mut sector) {
         return 1;
     }
+    let nr_sector_offset =
+        unsafe { core::ptr::read_volatile(&raw const BLOCK_RQ_ISSUE_NR_SECTOR_OFFSET) };
+    let nr_sector = read_u32_or_zero(&ctx, nr_sector_offset);
     // Only a request a target thread submitted is measured, whoever issues it.
-    let queuer = take_queuer(dev, sector);
+    let queuer = take_queuer(dev, sector, (nr_sector_offset != 0).then_some(nr_sector));
     if queuer == Some(AMBIGUOUS_QUEUER) {
         increment_drop_counter(DROP_BLOCK_SUBMITTER_AMBIGUOUS);
     }
@@ -47,12 +50,10 @@ pub(crate) fn try_block_rq_issue(ctx: TracePointContext) -> u32 {
         increment_drop_counter(DROP_BLOCK_ZERO_KEY);
         return 0;
     }
-    let nr_sector_offset =
-        unsafe { core::ptr::read_volatile(&raw const BLOCK_RQ_ISSUE_NR_SECTOR_OFFSET) };
     let start = IoStart {
         ts: unsafe { bpf_ktime_get_ns() },
         tid: tid.unwrap_or(FOREIGN_QUEUER),
-        nr_sector: read_u32_or_zero(&ctx, nr_sector_offset),
+        nr_sector,
     };
 
     if using_fallback_key {

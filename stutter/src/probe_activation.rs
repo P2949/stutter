@@ -333,8 +333,12 @@ fn program_available(
         "cpu_frequency" => tracepoints.cpu_frequency,
         "sched_stat_wait" => config.probes.stat_wait && tracepoints.sched_stat_wait,
         "irq_handler_entry" | "irq_handler_exit" => tracepoints.irq_handler,
-        "block_getrq" | "block_rq_issue" | "block_rq_complete" | "block_rq_merge"
-        | "block_rq_requeue" => tracepoints.block_rq,
+        "block_getrq"
+        | "block_rq_issue"
+        | "block_rq_complete"
+        | "block_rq_merge"
+        | "block_rq_requeue"
+        | "block_bio_frontmerge" => tracepoints.block_rq,
         "i915_flip_request" | "i915_flip_done" => {
             tracepoints.kms.provider == crate::drm_tracepoints::KmsTracepointProvider::I915
                 && tracepoints.kms.selected_provider_has_required_fields()
@@ -410,6 +414,7 @@ mod tests {
             block_rq_key_offset: Some(16),
             block_rq_issue_nr_sector_offset: Some(24),
             block_rq_issue_rwbs_offset: Some(32),
+            block_rq_requeue_rwbs_offset: Some(30),
             block_rq_complete_nr_sector_offset: Some(24),
             block_rq_complete_rwbs_offset: Some(32),
             kms: crate::drm_tracepoints::KmsTracepointAvailability::unavailable(),

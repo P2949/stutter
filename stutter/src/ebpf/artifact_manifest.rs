@@ -15,7 +15,6 @@ pub(crate) const EBPF_EVENT_ABI_VERSION: u32 = 1;
 
 pub(crate) const EBPF_MAP_NAMES: &[&str] = &[
     "BLOCK_QUEUED",
-    "BLOCK_DISK",
     "BLOCK_SHARED",
     "BLOCK_START",
     "CPU_RUNNABLE_DEPTH",
@@ -41,6 +40,7 @@ pub(crate) const EBPF_PROGRAM_NAMES: &[&str] = &[
     "amdgpu_flip_done",
     "amdgpu_flip_request",
     "amdgpu_vblank_event",
+    "block_bio_frontmerge",
     "block_rq_complete",
     "block_getrq",
     "block_rq_issue",

@@ -113,9 +113,6 @@ pub(crate) const FOREIGN_QUEUER: u32 = 0;
 /// Returned for a request whose submitter cannot be told from that of another.
 pub(crate) const AMBIGUOUS_QUEUER: u32 = u32::MAX;
 
-/// The disk of a place whose whole disk is not known: it stands for that sector on every disk.
-const ANY_DISK: u32 = u32::MAX;
-
 /// Places and fallback keys where two requests have been, or may have been, at once. A kernel tracepoint names a
 /// place and not a request, so nothing there can be credited to a thread again. Entries are never removed or evicted.
 pub(crate) trait Contested {
@@ -142,7 +139,7 @@ fn contested<M: Contested>(requests: &M, key: u64) -> bool {
 }
 
 /// Where a queued request starts. Two disks number their sectors independently, so the sector
-/// alone does not name a request.
+/// alone does not name a request. Every block tracepoint names the whole disk and the sector on it.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct QueuedKey {
@@ -152,16 +149,11 @@ pub(crate) struct QueuedKey {
     pub pad: u32,
 }
 
-/// The key of the request on `dev`. `block_getrq` names a partition, the request tracepoints name
-/// its whole disk, which is `disk`.
 #[inline(always)]
-pub(crate) fn queued_key(sector: u64, dev: u32, disk: Option<u32>) -> QueuedKey {
+pub(crate) fn queued_key(sector: u64, disk: u32) -> QueuedKey {
     QueuedKey {
         sector,
-        disk: match disk {
-            Some(disk) => disk,
-            None => dev,
-        },
+        disk,
         pad: 0,
     }
 }
@@ -208,14 +200,65 @@ pub(crate) fn record_queued<M: QueuedRequests>(
     }
 }
 
-/// A request on a device whose disk is not known cannot be placed, so its sector is contested on every disk.
+/// A request allocated for a bio. One without sectors only carries a flush, which the flush machinery issues as a
+/// request of its own: a record for it would stay, and stand in the way of the next request at its sector.
 #[inline(always)]
-pub(crate) fn record_unplaced<M: Contested>(requests: &mut M, sector: u64) -> Queued {
-    if contest(requests, place(sector, ANY_DISK)) {
-        Queued::Ambiguous
-    } else {
-        Queued::Failed
+pub(crate) fn record_allocated<M: QueuedRequests>(
+    requests: &mut M,
+    key: &QueuedKey,
+    nr_sector: u32,
+    queuer: u32,
+) -> Option<Queued> {
+    (nr_sector != 0).then(|| record_queued(requests, key, queuer))
+}
+
+/// A bio of `nr_sector` sectors merged in front of a request: the request now starts at the bio's `sector`, and what
+/// was recorded at its old start moves there. Without a record the new place is taken for no thread, so that the
+/// request cannot take one that was left there.
+#[inline(always)]
+pub(crate) fn front_merged<M: QueuedRequests>(
+    requests: &mut M,
+    disk: u32,
+    sector: u64,
+    nr_sector: u32,
+) -> Queued {
+    let old = queued_key(sector.wrapping_add(u64::from(nr_sector)), disk);
+    let queuer = match take_queued(requests, &old) {
+        Some(queuer) => queuer,
+        None => FOREIGN_QUEUER,
+    };
+    record_queued(requests, &queued_key(sector, disk), queuer)
+}
+
+/// A request put back to issue again. It is pending at its place with no submitter to measure, so that its second
+/// issue cannot take what a request allocated there since recorded. The start its first issue left under a fallback
+/// key is dropped, or the second would meet it there and contest the key.
+#[inline(always)]
+pub(crate) fn requeued<Q: QueuedRequests, F: InFlight>(
+    queued: &mut Q,
+    flight: &mut F,
+    key: &QueuedKey,
+    nr_sector: u32,
+    fallback_key: Option<u64>,
+) -> Option<Queued> {
+    if let Some(fallback_key) = fallback_key {
+        flight.drop_start(fallback_key);
     }
+    record_allocated(queued, key, nr_sector, FOREIGN_QUEUER)
+}
+
+/// The submitter of a request being issued. A request without sectors, such as a flush, has none, and takes no
+/// record from the request whose sector it names.
+#[inline(always)]
+pub(crate) fn issued_queuer<M: QueuedRequests>(
+    requests: &mut M,
+    key: &QueuedKey,
+    nr_sector: Option<u32>,
+) -> Option<u32> {
+    if matches!(nr_sector, Some(0)) {
+        return None;
+    }
+    take_queued(requests, key)
 }
 
 /// One request leaves its place, issued or merged away.
@@ -223,9 +266,7 @@ pub(crate) fn record_unplaced<M: Contested>(requests: &mut M, sector: u64) -> Qu
 pub(crate) fn take_queued<M: QueuedRequests>(requests: &mut M, key: &QueuedKey) -> Option<u32> {
     let queuer = requests.get(key)?;
     requests.remove(key);
-    if contested(requests, place(key.sector, key.disk))
-        || requests.marked(place(key.sector, ANY_DISK))
-    {
+    if contested(requests, place(key.sector, key.disk)) {
         return Some(AMBIGUOUS_QUEUER);
     }
     Some(queuer)

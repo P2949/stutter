@@ -8,8 +8,9 @@ mod counts_and_keys;
 use counts_and_keys::{
     AMBIGUOUS_QUEUER, Completed, FOREIGN_QUEUER, IoStart, KmsFlipKey, Queued, QueuedKey,
     QueuedRequests, WaitDone, WaitStart, add_to_count, clamped_count, complete_in_flight,
-    fill_display_identity, issue_in_flight, measured_thread, queued_key, record_queued,
-    record_unplaced, take_queued, terminated_rwbs, wait_done, wait_started,
+    fill_display_identity, front_merged, issue_in_flight, issued_queuer, measured_thread,
+    queued_key, record_allocated, record_queued, requeued, take_queued, terminated_rwbs, wait_done,
+    wait_started,
 };
 
 #[path = "block_model.rs"]
@@ -19,25 +20,21 @@ use block_model::{FlightModel, QueuedModel};
 
 impl QueuedModel {
     fn take(&mut self, dev: u32, sector: u64) -> Option<u32> {
-        take_queued(self, &queued_key(sector, dev, None))
+        take_queued(self, &queued_key(sector, dev))
     }
 }
 
 #[test]
 fn equal_sectors_of_two_disks_keep_their_own_submitters() {
     let (first_disk, second_disk) = (8 << 20, (8 << 20) | 16);
-    let (first_partition, second_partition) = (first_disk | 1, second_disk | 1);
     let mut queued = QueuedModel::default();
     // A target thread on one disk, a foreign one on the other, at the same sector.
-    for (partition, disk, queuer) in [
-        (first_partition, first_disk, 41),
-        (second_partition, second_disk, FOREIGN_QUEUER),
-    ] {
-        let key = queued_key(2_048, partition, Some(disk));
+    for (disk, queuer) in [(first_disk, 41), (second_disk, FOREIGN_QUEUER)] {
+        let key = queued_key(2_048, disk);
         assert_eq!(record_queued(&mut queued, &key, queuer), Queued::Recorded);
     }
 
-    // Issued in the other order, under the whole disks the request tracepoints name.
+    // Issued in the other order.
     assert_eq!(measured_thread(queued.take(second_disk, 2_048)), None);
     assert_eq!(measured_thread(queued.take(first_disk, 2_048)), Some(41));
 }
@@ -209,7 +206,7 @@ fn a_request_is_measured_for_the_thread_that_submitted_it_whoever_issues_it() {
                     } else {
                         FOREIGN_QUEUER
                     };
-                    let key = queued_key(sector, 8 << 20, None);
+                    let key = queued_key(sector, 8 << 20);
                     assert_eq!(record_queued(&mut queued, &key, queuer), Queued::Recorded);
                 }
                 "rq_issue" => {
@@ -259,19 +256,77 @@ fn bytes_left_after_the_flags_terminator_do_not_change_a_request_key() {
 }
 
 #[test]
-fn a_request_whose_start_moved_after_it_was_queued_is_not_measured() {
-    // A front merge lowers a request's start sector, so its issue finds no record where it now starts.
-    let disk = 8 << 20;
+fn a_front_merge_moves_the_submitter_to_the_new_start() {
     let mut queued = QueuedModel::default();
-    record_queued(&mut queued, &queued_key(72, disk, None), 41);
+    record_queued(&mut queued, &queued_key(72, DISK), 41);
+    // A bio of eight sectors merges in front.
+    assert_eq!(front_merged(&mut queued, DISK, 64, 8), Queued::Recorded);
+    assert_eq!(measured_thread(queued.take(DISK, 64)), Some(41));
+    // Nothing is left at the old start for a request that is allocated nowhere, such as a clone.
+    assert_eq!(queued.take(DISK, 72), None);
+}
 
-    assert_eq!(measured_thread(queued.take(disk, 64)), None);
+/// A52-05 review: the counterexample. The record left at the old start was taken by the next request issued there.
+#[test]
+fn a_record_left_by_a_front_merge_never_credits_a_later_request() {
+    let mut queued = QueuedModel::default();
+    record_queued(&mut queued, &queued_key(72, DISK), 41);
+    front_merged(&mut queued, DISK, 64, 8);
+    // A foreign request is allocated where the merged one used to start.
+    assert_eq!(
+        record_queued(&mut queued, &queued_key(72, DISK), FOREIGN_QUEUER),
+        Queued::Recorded
+    );
+    assert_eq!(measured_thread(queued.take(DISK, 72)), None);
+}
+
+#[test]
+fn a_front_merged_request_without_a_record_takes_none_that_was_left_there() {
+    let mut queued = QueuedModel::default();
+    record_queued(&mut queued, &queued_key(64, DISK), 41);
+    // The merged request was allocated before the programs were attached.
+    assert_eq!(front_merged(&mut queued, DISK, 64, 8), Queued::Ambiguous);
+    assert_eq!(measured_thread(queued.take(DISK, 64)), None);
+
+    let mut queued = QueuedModel::default();
+    assert_eq!(front_merged(&mut queued, DISK, 64, 8), Queued::Recorded);
+    assert_eq!(measured_thread(queued.take(DISK, 64)), None);
+}
+
+#[test]
+fn a_requeued_request_does_not_meet_its_own_first_issue() {
+    let (mut queued, mut flight) = (QueuedModel::default(), FlightModel::default());
+    assert!(issue_in_flight(&mut flight, 9, start(41, 8)));
+    let place = queued_key(64, DISK);
+    assert_eq!(
+        requeued(&mut queued, &mut flight, &place, 8, Some(9)),
+        Some(Queued::Recorded)
+    );
+    assert_eq!(measured_thread(queued.take(DISK, 64)), None);
+    assert!(issue_in_flight(&mut flight, 9, start(FOREIGN_QUEUER, 8)));
+    assert!(flight.shared.marks.is_empty());
+}
+
+#[test]
+fn a_request_without_sectors_records_nothing_and_takes_nothing() {
+    let mut queued = QueuedModel::default();
+    let key = queued_key(0, DISK);
+    assert_eq!(record_allocated(&mut queued, &key, 0, 41), None);
+    assert!(queued.records.is_empty());
+
+    assert_eq!(
+        record_allocated(&mut queued, &key, 8, 41),
+        Some(Queued::Recorded)
+    );
+    // A flush is issued naming the same sector.
+    assert_eq!(issued_queuer(&mut queued, &key, Some(0)), None);
+    assert_eq!(issued_queuer(&mut queued, &key, Some(8)), Some(41));
 }
 
 const DISK: u32 = 8 << 20;
 
 fn queue(queued: &mut QueuedModel, queuer: u32) -> Queued {
-    record_queued(queued, &queued_key(64, DISK, None), queuer)
+    record_queued(queued, &queued_key(64, DISK), queuer)
 }
 
 fn issued(queued: &mut QueuedModel) -> Option<u32> {
@@ -290,7 +345,7 @@ fn a_place_two_requests_have_met_at_is_never_measured_again() {
         assert_eq!(queue(&mut queued, 43), Queued::Recorded);
         assert_eq!(issued(&mut queued), None);
         // Another place is not affected.
-        let other = queued_key(128, DISK, None);
+        let other = queued_key(128, DISK);
         assert_eq!(record_queued(&mut queued, &other, 43), Queued::Recorded);
         assert_eq!(measured_thread(queued.take(DISK, 128)), Some(43));
     }
@@ -304,7 +359,7 @@ fn a_record_refused_by_a_full_map_never_takes_a_later_owner() {
         capacity: 1,
         ..Default::default()
     };
-    let elsewhere = queued_key(8, DISK, None);
+    let elsewhere = queued_key(8, DISK);
     assert_eq!(record_queued(&mut queued, &elsewhere, 7), Queued::Recorded);
     assert_eq!(queue(&mut queued, FOREIGN_QUEUER), Queued::Failed);
     assert_eq!(measured_thread(queued.take(DISK, 8)), Some(7));
@@ -323,7 +378,7 @@ fn a_mark_that_cannot_be_stored_stops_all_measurement() {
     queued.shared.capacity = 0;
     assert_eq!(queue(&mut queued, FOREIGN_QUEUER), Queued::Failed);
     queued.capacity = usize::MAX;
-    let elsewhere = queued_key(4_096, DISK, None);
+    let elsewhere = queued_key(4_096, DISK);
     assert_eq!(
         record_queued(&mut queued, &elsewhere, 213),
         Queued::Recorded
@@ -337,7 +392,7 @@ fn an_issue_between_the_refused_insert_and_its_mark_takes_only_its_own_record() 
     // first issues. The first is credited with itself, and the second cannot issue before its mark.
     let mut queued = QueuedModel::default();
     queue(&mut queued, 213);
-    let key = queued_key(64, DISK, None);
+    let key = queued_key(64, DISK);
     assert!(!block_model_insert(&mut queued, &key));
     assert_eq!(issued(&mut queued), Some(213));
     assert_eq!(record_queued(&mut queued, &key, 214), Queued::Recorded);
@@ -360,14 +415,6 @@ fn a_merged_request_leaves_nothing_and_a_requeued_one_cannot_take_a_later_owner(
     assert_eq!(queue(&mut queued, FOREIGN_QUEUER), Queued::Recorded);
     assert_eq!(queue(&mut queued, 213), Queued::Ambiguous);
     assert_eq!(issued(&mut queued), None);
-    assert_eq!(issued(&mut queued), None);
-}
-
-#[test]
-fn a_request_on_a_device_with_no_known_disk_contests_its_sector_on_every_disk() {
-    let mut queued = QueuedModel::default();
-    assert_eq!(record_unplaced(&mut queued, 64), Queued::Ambiguous);
-    assert_eq!(queue(&mut queued, 213), Queued::Recorded);
     assert_eq!(issued(&mut queued), None);
 }
 
