@@ -136,6 +136,11 @@ pub fn child_intent(
     child.confirmation_rule = rule.cloned();
     child.treatment = study.treatment_spec();
     child.initialization = study.stage == Stage::Init;
+    // The compile runs beside an action study only: a study that never runs it does not name it, so that its record's
+    // absence is not read as a compile that went missing.
+    if !matches!(study.stage, Stage::Action(_)) {
+        child.compile_case = None;
+    }
     child.validate()?;
     Ok(child)
 }

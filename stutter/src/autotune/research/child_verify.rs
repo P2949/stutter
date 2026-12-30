@@ -207,12 +207,19 @@ pub(crate) fn derived_from(
     rebuilt.confirmation_rule = None;
     rebuilt.treatment = None;
     rebuilt.initialization = false;
+    let compile_ok = if matches!(study.stage, super::child_study::Stage::Action(_)) {
+        child.compile_case == parent.compile_case
+    } else {
+        child.compile_case.is_none()
+    };
+    rebuilt.compile_case = parent.compile_case.clone();
     // The treatment is exactly the planned study's own, and only a within-source study has one.
     let treatment_ok = child.treatment == study.treatment_spec();
     bound
         && arms_ok
         && rule_ok
         && treatment_ok
+        && compile_ok
         && attempt_seconds_ok
         && active_budget_ok
         && evidence_budget_ok

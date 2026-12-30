@@ -224,6 +224,29 @@ fn a_study_that_does_not_fill_its_blocks_exceeds_the_budget_or_is_nested_is_refu
 
 #[test]
 fn a_feature_or_action_study_needs_the_campaigns_own_authorization_for_that_factor_or_action() {
+    // A52-03 review: studies that never compile named the compiler, and their missing record read as lost.
+    let mut compiling = parent();
+    compiling.compile_case = Some(
+        crate::autotune::research::oracle_cases::diagnosis_case::compile_load::CompileCase {
+            compiler: "/usr/bin/cc".into(),
+            compiler_sha256: "a".repeat(64),
+        },
+    );
+    for study in &crate::autotune::research::child_study::plan(&compiling).unwrap() {
+        let arms: &[ProtonSource] = match study.stage {
+            Stage::Screen => &SIX,
+            Stage::Feature(_) | Stage::Action(_) => &[ProtonSource::ValveStable],
+            _ => continue,
+        };
+        let child = build(&compiling, study, arms).unwrap();
+        assert_eq!(
+            child.compile_case.is_some(),
+            matches!(study.stage, Stage::Action(_)),
+            "{:?}",
+            study.stage
+        );
+    }
+
     let parent = parent();
     let plan = plan(&parent).unwrap();
     let feature = plan
