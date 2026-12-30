@@ -14,7 +14,7 @@ pub(super) fn recorded_thread_is_gone(
     let tasks = std::path::Path::new("/proc")
         .join(process_pid.to_string())
         .join("task");
-    if !tasks.join(tid.to_string()).exists() {
+    if matches!(tasks.join(tid.to_string()).try_exists(), Ok(false)) {
         return true;
     }
     crate::process_tree::process_starttime_at(&tasks, tid)
@@ -43,17 +43,24 @@ pub(super) fn recorded_task(
         return RecordedTask::Present;
     };
     let process_path = std::path::Path::new("/proc").join(process_pid.to_string());
-    if !process_path.exists() {
-        return RecordedTask::Gone;
+    match process_path.try_exists() {
+        Ok(true) => {}
+        Ok(false) => return RecordedTask::Gone,
+        Err(_) => return RecordedTask::Unknown,
     }
     let Some(actual_start) =
         crate::process_tree::process_starttime_at(std::path::Path::new("/proc"), process_pid)
     else {
-        return RecordedTask::Present;
+        return RecordedTask::Unknown;
     };
     let tasks = process_path.join("task");
-    if actual_start != expected_process_start || !tasks.join(tid.to_string()).exists() {
+    if actual_start != expected_process_start {
         return RecordedTask::Gone;
+    }
+    match tasks.join(tid.to_string()).try_exists() {
+        Ok(true) => {}
+        Ok(false) => return RecordedTask::Gone,
+        Err(_) => return RecordedTask::Unknown,
     }
     match expected_thread_start {
         Some(expected) => match crate::process_tree::process_starttime_at(&tasks, tid) {
