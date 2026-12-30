@@ -18,6 +18,7 @@ fn a_restored_action_is_not_a_demonstrated_benefit() {
             "children": [{
                 "study": "abababababababab", "reconstruction": true, "raw_files_verified": true,
                 "action_receipts": receipt,
+                "described": { "outside_work": { "state": "NotNamed" } },
                 "report": { "arms": [{ "status": "native_context_consistent_unqualified",
                                        "pairs": pairs, "numeric_verdict": verdict }] }
             }],
@@ -39,6 +40,8 @@ fn a_restored_action_is_not_a_demonstrated_benefit() {
     // Nor does a gain bought by starving the compile beside it, or one whose compile could not be rated.
     for (compile, told, benefit) in [
         (json!("Within"), "Within", true),
+        (json!("NotNamed"), "NotNamed", true),
+        (json!("Missing"), "Unknown", false),
         (json!("Starved"), "Starved", false),
         (Value::Null, "Unknown", false),
     ] {
@@ -47,7 +50,7 @@ fn a_restored_action_is_not_a_demonstrated_benefit() {
             "children": [{
                 "study": "abababababababab", "reconstruction": true, "raw_files_verified": true,
                 "action_receipts": receipt,
-                "described": { "outside_work": { "verdict": compile } },
+                "described": { "outside_work": { "state": compile } },
                 "report": { "arms": [{ "status": "native_context_consistent_unqualified",
                                        "pairs": 4, "numeric_verdict": "improved" }] }
             }],

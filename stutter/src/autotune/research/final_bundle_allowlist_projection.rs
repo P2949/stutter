@@ -209,6 +209,7 @@ pub(super) fn planner(value: &Value) -> bool {
 
 pub(super) fn outside_work(value: &Value) -> bool {
     const KEYS: &[&str] = &[
+        "state",
         "units_per_second_off",
         "units_per_second_on",
         "rate_scope",
@@ -233,6 +234,8 @@ pub(super) fn outside_work(value: &Value) -> bool {
         ]
         .iter()
         .all(|key| is_or_null(&value[*key], Value::is_number))
+        && crate::autotune::research::driver_attempts::OUTSIDE_STATES
+            .contains(&value["state"].as_str().unwrap_or(""))
         && value["rate_scope"] == "WholeLoad"
         && [
             "attempts",

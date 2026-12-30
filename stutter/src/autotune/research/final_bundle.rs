@@ -405,10 +405,12 @@ pub fn build(report: &Value, response: &Value) -> Vec<(&'static str, Vec<u8>)> {
                 "runnable_latency": latency,
                 // A numeric verdict of an unqualified, unreplayed or unverified study is not a result.
                 // Whether the action cost the compile run beside it more than the owner allows.
-                "outside_compile": match row.get("outside_work") {
-                    None => "NotNamed",
-                    Some(work) => work["verdict"].as_str().unwrap_or("Unknown"),
-                },
+                // Only the study's own statement that none was named says so: a missing statement is unknown.
+                "outside_compile": row
+                    .pointer("/outside_work/state")
+                    .and_then(Value::as_str)
+                    .filter(|state| ["NotNamed", "Within", "Starved"].contains(state))
+                    .unwrap_or("Unknown"),
                 "study_qualified": row.get("study_result") == Some(&json!("qualified"))
                     && row.get("reconstruction") == Some(&json!(true))
                     && row.get("problem").is_none_or(Value::is_null),

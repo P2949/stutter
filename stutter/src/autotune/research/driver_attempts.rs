@@ -686,7 +686,7 @@ mod persistence;
 mod pressure;
 #[path = "driver_attempts_resident.rs"]
 mod resident;
-pub(crate) use pressure::outside::described as outside_work;
+pub(crate) use pressure::outside::{STATES as OUTSIDE_STATES, described as outside_work};
 pub(crate) use resident::UNSEALED_FILE;
 #[path = "driver_attempts_slot.rs"]
 mod slot;

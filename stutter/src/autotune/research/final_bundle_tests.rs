@@ -566,6 +566,7 @@ fn a_long_action_studys_measured_runnable_latency_result_reaches_the_bundle() {
             "children": [{
                 "study": "abababababababab", "reconstruction": true, "raw_files_verified": true,
                 "action_receipts": receipt, "action_latency_result": latency,
+                "described": { "outside_work": { "state": "NotNamed" } },
                 "report": { "arms": [{ "status": "ActionMetricUnavailable", "pairs": 0 }] }
             }],
             "missing": []

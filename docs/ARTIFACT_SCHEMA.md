@@ -1140,7 +1140,12 @@ Beside the studies of a campaign, private to its owner; none is part of the reda
   It is no acknowledgement and releases nothing without one.
 - `worker-transactions.json`, or `worker-transactions-unavailable.json` with the reason; `worker-export-start.json` and
   `worker-export-end.json` bound the copied part of the worker's export.
-- `outside-work.json`: the fixed-work compile measured beside an action study.
+- `outside-work.json`: the fixed-work compile measured beside an action study, one row per try, a refused start included;
+  written, empty if need be, whenever the intent names a compiler. The report states `NotNamed` only from the intent, and
+  otherwise `Missing`, `Corrupt`, `Refused`, `Incomplete`, `Within` or `Starved`. The elected measure is completed units
+  per second while the action was held, watched at least 30 s on each side of every pair and never past the load's own
+  end: `Starved` when the On rate is below 0.75 of the Off rate (a 25 percent throughput loss, not 25 percent more time).
+  It is a report-time gate on a benefit claim; it does not veto a keep while the campaign runs.
 - `diagnosis-case.json`, `oracle-truth-campaign.json`, `oracle-capture-campaign.json`: diagnosis cases.
 - `diagnosis-confinement.json`: written before case D2 restricts the game: the boot, the attempt, the game scope and its
   invocation, the CPUs asked for and the masks its threads had; removed once the restriction is proved off, or its unit

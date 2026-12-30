@@ -15,6 +15,7 @@ fn row(slot: u32, try_number: u32, treatment: Treatment, units: u64) -> AttemptW
         target: None,
         progress: Vec::new(),
         progress_valid: false,
+        refused: None,
     }
 }
 
@@ -30,8 +31,7 @@ fn whole_load_rate_excludes_time_after_the_load_ended() {
         &BTreeSet::from([(0, 0)]),
         &[],
         None,
-    )
-    .unwrap();
+    );
     assert_eq!(said["units_per_second_off"], 0.5);
     assert_eq!(said["early_exits"], 1);
     assert_eq!(said["attempt_seconds"], 100);
@@ -40,7 +40,7 @@ fn whole_load_rate_excludes_time_after_the_load_ended() {
         load_seconds: None,
         ..early
     };
-    let said = describe_rows(&[old], &BTreeSet::from([(0, 0)]), &[], None).unwrap();
+    let said = describe_rows(&[old], &BTreeSet::from([(0, 0)]), &[], None);
     assert!(said["units_per_second_off"].is_null());
 }
 
@@ -65,6 +65,12 @@ fn only_a_journalled_success_is_rated_even_if_the_last_try_has_work() {
         source: ProtonSource::ValveStable,
         identity_sha256: "b".repeat(64),
     });
+    intent.compile_case = Some(
+        crate::autotune::research::oracle_cases::diagnosis_case::compile_load::CompileCase {
+            compiler: "/nonexistent/c++".into(),
+            compiler_sha256: "c".repeat(64),
+        },
+    );
     write_new(&dir, "intent.json", &serde_json::to_vec(&intent).unwrap()).unwrap();
     let mut journal = ResearchJournal::open(
         File::open(journal_path).unwrap().into(),
@@ -112,7 +118,7 @@ fn only_a_journalled_success_is_rated_even_if_the_last_try_has_work() {
         .unwrap(),
     )
     .unwrap();
-    let said = described(&dir, uid).unwrap();
+    let said = described(&dir, uid);
     assert_eq!(said["units_per_second_off"], 0.1);
     assert_eq!(said["attempts"], 1);
     assert_eq!(said["failed_tries"], 2);
@@ -130,7 +136,7 @@ fn overlap_alone_never_produces_an_exposure_rate() {
         ..row(1, 0, Treatment::On, 30)
     };
     let completed = BTreeSet::from([(1, 0)]);
-    let said = describe_rows(std::slice::from_ref(&treated), &completed, &receipts, None).unwrap();
+    let said = describe_rows(std::slice::from_ref(&treated), &completed, &receipts, None);
     assert_eq!(said["units_per_second_on"], 0.3);
     assert_eq!(said["exposure_overlap_seconds"], 60);
     assert!(said["exposure_units_per_second_on"].is_null());
@@ -138,7 +144,7 @@ fn overlap_alone_never_produces_an_exposure_rate() {
         target: Some((8, 80)),
         ..treated
     };
-    let said = describe_rows(&[other], &completed, &receipts, None).unwrap();
+    let said = describe_rows(&[other], &completed, &receipts, None);
     assert_eq!(said["exposure_overlap_seconds"], 0);
     assert_eq!(said["treated_attempts_without_exposure"], 1);
     assert_eq!(said["safety_threshold"], COMPILE_THRESHOLD);
@@ -215,7 +221,7 @@ fn existing_outside_work_record_is_accepted_only_when_identical() {
 
 #[test]
 fn matched_on_and_off_rates_use_only_successful_attempt_progress_inside_their_windows() {
-    let progress = (0..=5)
+    let progress = (0..=10)
         .map(|index| ProgressSample {
             at_unix: 100 + index * 10,
             units: index * 2,
@@ -234,11 +240,11 @@ fn matched_on_and_off_rates_use_only_successful_attempt_progress_inside_their_wi
     let rows = [off, on];
     let complete = BTreeSet::from([(0, 0), (1, 0)]);
     let receipts = [serde_json::json!({
-        "pid": 7, "start_ticks": 70, "applied_unix": 110, "settled_unix": 150,
-        "measure_from_unix": 110, "measure_until_unix": 150
+        "pid": 7, "start_ticks": 70, "applied_unix": 110, "settled_unix": 190,
+        "measure_from_unix": 110, "measure_until_unix": 190
     })];
     let window = serde_json::json!({
-        "start_unix": 110, "end_unix": 150, "lost": 0, "same_target": true,
+        "start_unix": 110, "end_unix": 190, "lost": 0, "same_target": true,
         "histogram": [], "max_ns": 0, "foreground_p99_ms": 1.0,
         "foreground_samples": 1, "foreground_over_5ms": 0,
         "thermal_degraded": false, "thermal_throttle_count": 0,
@@ -254,7 +260,7 @@ fn matched_on_and_off_rates_use_only_successful_attempt_progress_inside_their_wi
             }]
         }))
         .unwrap();
-    let said = describe_rows(&rows, &complete, &receipts, Some(&latency)).unwrap();
+    let said = describe_rows(&rows, &complete, &receipts, Some(&latency));
     assert_eq!(said["exposure_units_per_second_off"], 0.2);
     assert_eq!(said["exposure_units_per_second_on"], 0.2);
     assert_eq!(said["verdict"], "Within");
@@ -267,7 +273,64 @@ fn matched_on_and_off_rates_use_only_successful_attempt_progress_inside_their_wi
 
     let mut incomplete = rows.clone();
     incomplete[0].progress_valid = false;
-    let said = describe_rows(&incomplete, &complete, &receipts, Some(&latency)).unwrap();
+    let said = describe_rows(&incomplete, &complete, &receipts, Some(&latency));
     assert!(said["exposure_units_per_second_off"].is_null());
     assert_eq!(said["exposure_units_per_second_on"], 0.2);
+}
+
+/// A52-03: an attempt of twenty minutes watched once a second beside a load bounded at five: the history stops when
+/// the load does, and stays usable.
+#[test]
+fn a_long_attempt_stops_sampling_when_the_load_ends_and_keeps_its_history() {
+    let (mut progress, mut valid, mut ended) = (Vec::new(), true, None);
+    for now in 0..1_200u64 {
+        let units = now.min(MAX_SECONDS);
+        sample(
+            &mut progress,
+            &mut valid,
+            &mut ended,
+            now,
+            units,
+            now < MAX_SECONDS,
+        );
+    }
+    assert!(valid);
+    assert_eq!(ended, Some(MAX_SECONDS));
+    assert_eq!(progress.last().unwrap().at_unix, MAX_SECONDS);
+}
+
+/// A52-03: a compile that was named and did not run, did not finish, or was not watched is said to be that.
+#[test]
+fn a_named_compile_that_is_not_there_is_never_read_as_none_named() {
+    let completed = BTreeSet::from([(0, 0), (1, 0)]);
+    let told = |rows: &[AttemptWork]| describe_rows(rows, &completed, &[], None)["state"].clone();
+    let off = row(0, 0, Treatment::Off, 10);
+    let on = row(1, 0, Treatment::On, 10);
+    assert_eq!(told(&[]), "Incomplete");
+    assert_eq!(told(std::slice::from_ref(&off)), "Incomplete");
+    assert_eq!(
+        told(&[off.clone(), on.clone()]),
+        "Incomplete",
+        "nothing held"
+    );
+    assert_eq!(
+        told(&[off.clone(), off.clone()]),
+        "Corrupt",
+        "one try twice"
+    );
+    let refused = AttemptWork {
+        refused: Some("NoCgroup".to_owned()),
+        load_seconds: None,
+        ..on
+    };
+    assert_eq!(told(&[off, refused]), "Refused");
+    assert_eq!(
+        described(&empty_dir(), crate::syscall::geteuid())["state"],
+        "Unknown"
+    );
+}
+
+fn empty_dir() -> File {
+    let dir = tempfile::tempdir().unwrap();
+    File::open(dir.path()).unwrap()
 }

@@ -26,6 +26,20 @@ const MAX_PROGRESS_SAMPLES: usize = MAX_SECONDS as usize + 2;
 /// The name the report states the rule under.
 pub(crate) const COMPILE_THRESHOLD: &str = "CompileSlowdownAtMost25Percent";
 const MAX_SLOWDOWN: f64 = 0.25;
+/// The least held time each side of a pair must have been watched for its rate to stand for the pair.
+pub(crate) const MIN_EXPOSURE_SECONDS: u64 = 30;
+/// What the report can say of the compile beside a study. The intent not naming one is said in so many words: a record
+/// that is simply not there is never read as that.
+pub(crate) const STATES: [&str; 8] = [
+    "NotNamed",
+    "Missing",
+    "Corrupt",
+    "Refused",
+    "Incomplete",
+    "Unknown",
+    "Within",
+    "Starved",
+];
 
 fn compile_verdict(off: Option<f64>, on: Option<f64>) -> Option<&'static str> {
     let (off, on) = (off.filter(|rate| *rate > 0.0)?, on?);
@@ -74,6 +88,9 @@ pub(crate) struct AttemptWork {
     pub progress: Vec<ProgressSample>,
     #[serde(default)]
     pub progress_valid: bool,
+    /// Why no compile ran beside this attempt, where one was named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
 }
 
 struct Running {
@@ -112,6 +129,25 @@ fn observe_progress(
         return;
     }
     progress.push(ProgressSample { at_unix, units });
+}
+
+/// One look at the running load. Once it has been seen to have ended there is no more work to watch, however long the
+/// attempt goes on.
+fn sample(
+    progress: &mut Vec<ProgressSample>,
+    valid: &mut bool,
+    ended: &mut Option<u64>,
+    now: u64,
+    units: u64,
+    alive: bool,
+) {
+    if ended.is_some() {
+        return;
+    }
+    observe_progress(progress, valid, now, units);
+    if !alive {
+        *ended = Some(now);
+    }
 }
 
 /// Completed-work deltas whose full observation interval lies inside the supplied window.
@@ -182,25 +218,67 @@ impl OutsideRun {
         let units = compile_load::finished_units(&running.dir);
         let mut progress = running.progress;
         let mut progress_valid = running.progress_valid;
-        observe_progress(&mut progress, &mut progress_valid, now, units);
+        observe_progress(
+            &mut progress,
+            &mut progress_valid,
+            running.ended.unwrap_or(now),
+            units,
+        );
         let _ = std::fs::remove_dir_all(&running.dir);
-        if self.study != running.study {
-            self.study = running.study;
+        self.push(
+            running.study,
+            AttemptWork {
+                slot: running.slot,
+                try_number: running.try_number,
+                treatment: running.treatment,
+                units,
+                seconds: now.saturating_sub(running.started),
+                load_seconds: Some(running.ended.unwrap_or(now).saturating_sub(running.started)),
+                early_exit: running.ended.is_some(),
+                started_unix: Some(running.started),
+                target: running.target,
+                progress,
+                progress_valid,
+                refused: None,
+            },
+        );
+    }
+
+    fn push(&mut self, study: String, row: AttemptWork) {
+        if self.study != study {
+            self.study = study;
             self.rows.clear();
         }
-        self.rows.push(AttemptWork {
-            slot: running.slot,
-            try_number: running.try_number,
-            treatment: running.treatment,
-            units,
-            seconds: now.saturating_sub(running.started),
-            load_seconds: Some(running.ended.unwrap_or(now).saturating_sub(running.started)),
-            early_exit: running.ended.is_some(),
-            started_unix: Some(running.started),
-            target: running.target,
-            progress,
-            progress_valid,
-        });
+        self.rows.push(row);
+    }
+
+    /// The named compile did not run beside this try: that is kept, not left out.
+    fn refuse(
+        &mut self,
+        study: String,
+        slot: u32,
+        try_number: u32,
+        treatment: Treatment,
+        code: &str,
+    ) {
+        log::warn!("outside work refused: {code}");
+        self.push(
+            study,
+            AttemptWork {
+                slot,
+                try_number,
+                treatment,
+                units: 0,
+                seconds: 0,
+                load_seconds: None,
+                early_exit: false,
+                started_unix: None,
+                target: None,
+                progress: Vec::new(),
+                progress_valid: false,
+                refused: Some(code.to_owned()),
+            },
+        );
     }
 }
 
@@ -243,15 +321,16 @@ impl DriverStudyAttempts {
         });
         if same {
             if let Some(run) = self.pressure.outside.running.as_mut() {
-                observe_progress(
+                let units = compile_load::finished_units(&run.dir);
+                let alive = run.ended.is_none() && run.load.alive() > 0;
+                sample(
                     &mut run.progress,
                     &mut run.progress_valid,
+                    &mut run.ended,
                     now.max(run.started),
-                    compile_load::finished_units(&run.dir),
+                    units,
+                    alive,
                 );
-                if run.ended.is_none() && run.load.alive() == 0 {
-                    run.ended = Some(now.max(run.started));
-                }
             }
             return;
         }
@@ -275,7 +354,10 @@ impl DriverStudyAttempts {
         };
         let dir = dir.join(DIR);
         if !compile.matches() || compile_load::scratch(&dir).is_err() {
-            log::info!("outside work cannot be compiled here");
+            let sha = study.study_sha256.clone();
+            self.pressure
+                .outside
+                .refuse(sha, slot, try_number, treatment, "CompilerOrScratch");
             return;
         }
         let seconds = u64::from(self.parent.max_attempt_seconds).clamp(1, MAX_SECONDS);
@@ -307,7 +389,10 @@ impl DriverStudyAttempts {
             }
             Err(code) => {
                 let _ = std::fs::remove_dir_all(&dir);
-                log::warn!("outside work refused: {code}");
+                let sha = study.study_sha256.clone();
+                self.pressure
+                    .outside
+                    .refuse(sha, slot, try_number, treatment, code);
             }
         }
     }
@@ -331,12 +416,18 @@ impl DriverStudyAttempts {
         study: &ChildStudy,
         study_dir: &File,
     ) -> anyhow::Result<()> {
-        let run = &self.pressure.outside;
-        if run.study != study.study_sha256 || run.rows.is_empty() {
+        if !matches!(study.stage, Stage::Action(_)) || self.parent.compile_case.is_none() {
             return Ok(());
         }
+        let run = &self.pressure.outside;
+        // A named compile that left no row is recorded as that: an empty list.
+        let rows: &[AttemptWork] = if run.study == study.study_sha256 {
+            &run.rows
+        } else {
+            &[]
+        };
         let studies = open_dir(&self.campaign, STUDIES_DIR)?;
-        let bytes = serde_json::to_vec(&run.rows)?;
+        let bytes = serde_json::to_vec(rows)?;
         crate::autotune::research::campaign_budget::ensure_room(
             &studies,
             study_dir,
@@ -347,30 +438,81 @@ impl DriverStudyAttempts {
     }
 }
 
-/// The record as the final report states it. Only a journalled successful try is eligible for a rate.
-pub(crate) fn described(dir: &File, uid: u32) -> Option<serde_json::Value> {
+/// A statement of a compile that carries no rates.
+fn unrated(state: &str) -> serde_json::Value {
+    serde_json::json!({
+        "state": state,
+        "units_per_second_off": null,
+        "units_per_second_on": null,
+        "rate_scope": "WholeLoad",
+        "exposure_units_per_second_off": null,
+        "exposure_units_per_second_on": null,
+        "attempts": 0,
+        "failed_tries": 0,
+        "treated_attempts_without_exposure": 0,
+        "exposure_overlap_seconds": 0,
+        "load_seconds": 0,
+        "attempt_seconds": 0,
+        "early_exits": 0,
+        "safety_threshold": COMPILE_THRESHOLD,
+        "verdict": null,
+    })
+}
+
+/// The record as the final report states it. Only a journalled successful try is eligible for a rate. Whether a compile
+/// was asked for is read from the study's intent, never from what was or was not recorded.
+pub(crate) fn described(dir: &File, uid: u32) -> serde_json::Value {
+    let intent = read_private(dir, "intent.json", uid)
+        .ok()
+        .and_then(|bytes| {
+            serde_json::from_slice::<crate::autotune::research::ResearchIntentV1>(&bytes).ok()
+        });
+    let Some(intent) = intent else {
+        return unrated("Unknown");
+    };
+    if intent.compile_case.is_none() {
+        return unrated("NotNamed");
+    }
+    stated(dir, uid, &intent)
+}
+
+fn stated(
+    dir: &File,
+    uid: u32,
+    intent: &crate::autotune::research::ResearchIntentV1,
+) -> serde_json::Value {
     use std::os::fd::AsFd;
 
     use crate::autotune::research::{
-        ResearchIntentV1,
         driver::build_schedule,
         journal::{AttemptOutcome, ResearchJournal},
     };
 
-    let rows =
-        serde_json::from_slice::<Vec<AttemptWork>>(&read_private(dir, FILE, uid).ok()?).ok()?;
-    let intent =
-        serde_json::from_slice::<ResearchIntentV1>(&read_private(dir, "intent.json", uid).ok()?)
-            .ok()?;
-    let journal = ResearchJournal::open(
-        crate::syscall::openat_dir_nofollow(dir.as_fd(), "journal").ok()?,
-        uid,
-        build_schedule(&intent).ok()?,
-    )
-    .ok()?;
-    let completed = journal
-        .verify()
-        .ok()?
+    let bytes = match read_private(dir, FILE, uid) {
+        Ok(bytes) => bytes,
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            return unrated("Missing");
+        }
+        Err(_) => return unrated("Corrupt"),
+    };
+    let Ok(rows) = serde_json::from_slice::<Vec<AttemptWork>>(&bytes) else {
+        return unrated("Corrupt");
+    };
+    let records = build_schedule(intent).ok().and_then(|schedule| {
+        let journal = crate::syscall::openat_dir_nofollow(dir.as_fd(), "journal").ok()?;
+        ResearchJournal::open(journal, uid, schedule)
+            .ok()?
+            .verify()
+            .ok()
+    });
+    let Some(records) = records else {
+        return unrated("Unknown");
+    };
+    let completed = records
         .into_iter()
         .filter_map(|record| {
             matches!(record.outcome, AttemptOutcome::Completed { .. })
@@ -393,11 +535,11 @@ fn describe_rows(
     completed: &std::collections::BTreeSet<(u32, u32)>,
     receipts: &[serde_json::Value],
     latency: Option<&crate::autotune::research::action_latency::LatencyRecord>,
-) -> Option<serde_json::Value> {
+) -> serde_json::Value {
     let identities: std::collections::BTreeSet<_> =
         rows.iter().map(|row| (row.slot, row.try_number)).collect();
     if identities.len() != rows.len() {
-        return None;
+        return unrated("Corrupt");
     }
     let accepted: Vec<_> = rows
         .iter()
@@ -473,17 +615,36 @@ fn describe_rows(
             let from = range.0.checked_add(uncertainty_seconds)?;
             let until = range.1.checked_sub(uncertainty_seconds)?;
             let row = if side == Treatment::On { on } else { off };
-            let (units, seconds) = progress_inside(&row.progress, row.progress_valid, from, until)?;
+            // Nothing is watched after the load ended.
+            let loaded_until = row.started_unix?.checked_add(row.load_seconds?)?;
+            let (units, seconds) = progress_inside(
+                &row.progress,
+                row.progress_valid,
+                from,
+                until.min(loaded_until),
+            )?;
+            if seconds < MIN_EXPOSURE_SECONDS {
+                return None;
+            }
             total_units = total_units.checked_add(units)?;
             total_seconds = total_seconds.checked_add(seconds)?;
         }
         (total_seconds > 0).then(|| total_units as f64 / total_seconds as f64)
     };
     let (held_off, held_on) = (exposure_rate(Treatment::Off), exposure_rate(Treatment::On));
-    let verdict = (unbound == 0)
+    // Every journalled success was to have the compile beside it.
+    let covered = !completed.is_empty() && completed.iter().all(|key| identities.contains(key));
+    let refused = accepted.iter().any(|row| row.refused.is_some());
+    let verdict = (unbound == 0 && covered && !refused)
         .then(|| compile_verdict(held_off, held_on))
         .flatten();
-    Some(serde_json::json!({
+    let state = match verdict {
+        Some(verdict) => verdict,
+        None if refused => "Refused",
+        None => "Incomplete",
+    };
+    serde_json::json!({
+        "state": state,
         "units_per_second_off": rate(Treatment::Off),
         "units_per_second_on": rate(Treatment::On),
         "rate_scope": "WholeLoad",
@@ -502,7 +663,7 @@ fn describe_rows(
         "early_exits": rows.iter().filter(|row| row.early_exit).count(),
         "safety_threshold": COMPILE_THRESHOLD,
         "verdict": verdict,
-    }))
+    })
 }
 
 #[cfg(test)]
