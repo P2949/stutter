@@ -461,6 +461,7 @@ pub async fn run(input: ResearchClientInput) -> anyhow::Result<()> {
         let inventory = serde_json::json!({
             "schema_version": 1,
             "cyberpunk": game,
+            "later_games": crate::autotune::research::later_games(&libraries)?,
             "proton": proton,
             "proton_eligible_count": proton.as_ref().map_or(0, |value| value.tools().len()),
         });

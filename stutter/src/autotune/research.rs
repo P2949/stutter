@@ -234,6 +234,7 @@ pub mod thermal_admission;
 pub(crate) mod treatment;
 pub(crate) mod worker_provenance;
 pub use treatment::{Treatment, TreatmentSpec};
+mod later_games;
 #[cfg_attr(
     not(test),
     expect(
@@ -285,6 +286,7 @@ pub(crate) mod settlement;
     )
 )]
 pub(crate) mod steam_host;
+pub(crate) use later_games::later_games;
 mod steam_inventory;
 #[cfg_attr(
     not(test),
