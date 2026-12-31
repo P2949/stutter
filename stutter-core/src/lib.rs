@@ -8,6 +8,7 @@ pub mod boot;
 pub mod clock;
 pub mod hash;
 pub mod ids;
+pub mod library_search_path;
 pub mod paths;
 pub mod reason;
 pub mod units;

@@ -9,7 +9,7 @@ use std::{
     process::Command,
 };
 
-use stutter_core::hash::sha256_hex;
+use stutter_core::{hash::sha256_hex, library_search_path::require_immutable_libraries};
 
 use crate::model::Authorization;
 
@@ -263,6 +263,7 @@ pub fn plan_install(
     if sha256_hex(&runner_bytes) != authorization.runner_sha256 {
         return Err("the runner binary does not match the authorized digest".to_owned());
     }
+    require_immutable_libraries(&runner_bytes).map_err(|reason| format!("runner: {reason}"))?;
     let mut authorization = authorization;
     let mode = layout.install_mode(&canonical);
     let persistent_units = mode.persistent();

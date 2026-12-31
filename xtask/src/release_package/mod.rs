@@ -17,7 +17,6 @@ mod acceptance;
 pub(crate) mod install_smoke;
 mod publish;
 mod sbom;
-mod search_path;
 mod verify;
 
 #[cfg(test)]
@@ -124,6 +123,13 @@ pub(crate) fn run(root: &Path, program: &str, args: &[&str]) -> anyhow::Result<S
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
 }
 
+/// The released binary runs as root in the privileged worker.
+fn require_immutable_libraries(binary: &Path) -> anyhow::Result<()> {
+    let bytes = fs::read(binary).with_context(|| format!("read {}", binary.display()))?;
+    stutter_core::library_search_path::require_immutable_libraries(&bytes)
+        .map_err(|reason| anyhow::anyhow!("{}: {reason}", binary.display()))
+}
+
 /// Whether `binary` holds `object` byte for byte. The binary embeds the object it was built with, so a packaged object that
 /// is not inside it came from another build directory, whatever digest a manifest records for it.
 pub(crate) fn binary_embeds(binary: &Path, object: &[u8]) -> anyhow::Result<bool> {
@@ -189,7 +195,7 @@ pub fn package_release(root: &Path, args: &PackageArgs) -> anyhow::Result<()> {
         run(root, "git", &["status", "--porcelain"])?.is_empty(),
         "release packaging requires a clean committed tree"
     );
-    search_path::require_immutable_search_path(&args.binary)?;
+    require_immutable_libraries(&args.binary)?;
     let commit = run(root, "git", &["rev-parse", "HEAD"])?;
     let commit_time = run(root, "git", &["log", "-1", "--format=%ct"])?;
     let (version, git_short) =

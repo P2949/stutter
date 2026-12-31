@@ -19,6 +19,7 @@ pub mod resume;
 pub mod secure_output;
 pub mod server;
 pub mod service;
+mod service_source;
 pub mod state;
 mod suspend;
 #[path = "syscall.rs"]

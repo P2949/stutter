@@ -222,7 +222,7 @@ pub fn verify_release(args: &VerifyArgs) -> anyhow::Result<()> {
         file_sha256(&binary)? == manifest["binary_sha256"].as_str().unwrap_or(""),
         "binary digest differs from the manifest"
     );
-    super::search_path::require_immutable_search_path(&binary)?;
+    super::require_immutable_libraries(&binary)?;
     let (binary_version, git_short) = parse_binary_version(&run(
         &package_root,
         &binary.to_string_lossy(),
