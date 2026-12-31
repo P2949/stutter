@@ -59,9 +59,10 @@ pub(super) struct Watch {
 }
 
 impl Watch {
-    pub(super) fn start() -> Self {
-        Self::with(&FOUND, Duration::from_secs(2), || {
-            inspect(Path::new("/proc"), std::process::id())
+    /// `suite_pid` is the process whose own workload is not a game.
+    pub(super) fn start(suite_pid: u32) -> Self {
+        Self::with(&FOUND, Duration::from_secs(2), move || {
+            inspect(Path::new("/proc"), suite_pid)
         })
     }
 

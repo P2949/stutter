@@ -15,6 +15,7 @@ pub(crate) mod host;
 mod journal;
 mod manifest;
 mod run;
+pub(crate) use run::run_watched;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

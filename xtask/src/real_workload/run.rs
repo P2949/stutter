@@ -5,6 +5,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::AtomicBool,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -19,7 +20,8 @@ use super::{
 };
 use crate::{
     evidence_bundle::sha256::sha256_hex,
-    process::supervisor::{ExecutionPolicy, Outcome, run as supervised},
+    owned_study::{host::HostState, run_watched},
+    process::supervisor::{ExecutionPolicy, Outcome},
 };
 
 /// A treatment this runner knows how to apply to an owned process, without privilege.
@@ -170,6 +172,7 @@ fn execute_one(
     slot: u32,
     candidate: &Candidate,
     gpu_faults: GpuLog<'_>,
+    host_idle: &dyn Fn() -> anyhow::Result<()>,
 ) -> anyhow::Result<(Execution, Option<FrameMetrics>)> {
     let arm = manifest.arm_at(slot);
     let capture_root = out.join("captures").join(format!("slot-{slot:03}"));
@@ -206,7 +209,16 @@ fn execute_one(
     });
     policy.tee = false;
     let started = now_unix();
-    let run = supervised(command, &policy).context("supervised execution")?;
+    // A game that starts while the slot runs ends it; the slot then counts as started and is not run again.
+    let look = || match host_idle() {
+        Ok(()) => HostState::Safe,
+        Err(error) => HostState::Busy(format!("{error:#}")),
+    };
+    let (run, stopped) = run_watched(command, policy, &look, &AtomicBool::new(false));
+    if let Some(why) = stopped {
+        anyhow::bail!("BLOCKED: stopped while slot {slot} was running: {why}");
+    }
+    let run = run.context("supervised execution")?;
     let exit = match &run.outcome {
         Outcome::Exited(status) => format!("exited:{}", status.code().unwrap_or(-1)),
         Outcome::TimedOut if manifest.time_boxed => "ended_by_deadline".to_owned(),
@@ -401,7 +413,22 @@ pub fn run_with_gpu_log(
         if slot > 0 && manifest.cooldown_seconds > 0 {
             pause(Duration::from_secs(manifest.cooldown_seconds));
         }
-        let (execution, _) = execute_one(&manifest, stutter_bin, out, slot, &candidate, gpu_log)?;
+        // Written before anything runs: a host that dies mid-slot leaves it without a result.
+        let started_path = out.join(format!("slot-{slot:03}.started"));
+        ensure!(
+            !started_path.try_exists()?,
+            "slot {slot} was started and left no result; this study cannot be resumed"
+        );
+        publish(&started_path, "")?;
+        let (execution, _) = execute_one(
+            &manifest,
+            stutter_bin,
+            out,
+            slot,
+            &candidate,
+            gpu_log,
+            host_idle,
+        )?;
         publish(&result_path, &serde_json::to_string_pretty(&execution)?)?;
         let fault = !execution.gpu_faults.is_empty();
         executions.push(execution);

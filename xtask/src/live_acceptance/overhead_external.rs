@@ -152,7 +152,7 @@ impl ExternalWorkload {
                 "workload exceeded its {} s limit",
                 self.limit.as_secs()
             );
-            std::thread::sleep(Duration::from_millis(50));
+            super::watch::pause(Duration::from_millis(50))?;
         }
     }
 

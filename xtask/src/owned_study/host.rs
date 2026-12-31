@@ -91,6 +91,37 @@ pub fn require_idle_host() -> anyhow::Result<()> {
     idle_verdict(inspect(Path::new("/proc"), std::process::id()))
 }
 
+/// The same for a part of a suite run as a child of it: what the suite itself started is not a game.
+pub fn require_idle_host_beside(suite_pid: u32) -> anyhow::Result<()> {
+    idle_verdict(inspect(Path::new("/proc"), suite_pid))
+}
+
+/// Whether `pid` was started, directly or not, by `ancestor`. Unreadable parentage is not.
+fn descends(proc_root: &Path, mut pid: u32, ancestor: u32) -> bool {
+    // Everything descends from init, which starts no suite.
+    if ancestor <= 1 {
+        return false;
+    }
+    for _ in 0..64 {
+        let parent = fs::read_to_string(proc_root.join(pid.to_string()).join("stat"))
+            .ok()
+            .and_then(|stat| {
+                stat.rsplit_once(") ")?
+                    .1
+                    .split_whitespace()
+                    .nth(1)?
+                    .parse::<u32>()
+                    .ok()
+            });
+        match parent {
+            Some(parent) if parent == ancestor => return true,
+            Some(parent) if parent > 1 => pid = parent,
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// A busy or unreadable host is BLOCKED (not a failure of the thing under test, and never a pass).
 pub(super) fn idle_verdict(state: HostState) -> anyhow::Result<()> {
     match state {
@@ -134,6 +165,8 @@ pub fn inspect(proc_root: &Path, own_pid: u32) -> HostState {
             continue;
         }
         match inspect_process(&entry.path()) {
+            // A study's own disposable workload is named like a game.
+            Ok(Seen::Game(_)) if descends(proc_root, pid, own_pid) => {}
             Ok(Seen::Game(what)) => return HostState::Busy(format!("pid {pid} {what}")),
             Ok(Seen::Vanished | Seen::Plain) => {}
             Err(error) => {

@@ -310,3 +310,33 @@ fn evidence_from_a_dirty_or_mismatched_source_is_refused() {
         assert!(require_clean(&record).is_err(), "{field} missing");
     }
 }
+
+/// XT-16: a suite's own disposable workload is not a game; anything else that looks like one still is.
+#[test]
+fn what_the_inspecting_process_started_is_not_a_game() {
+    let proc_root = scratch("host-own-tree");
+    let process = |pid: u32, parent: u32, command: &str| {
+        let dir = proc_root.join(pid.to_string());
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(
+            dir.join("stat"),
+            format!("{pid} (x y) S {parent}{}", " 7".repeat(20)),
+        )
+        .unwrap();
+        std::fs::write(dir.join("comm"), "workload\n").unwrap();
+        std::fs::write(dir.join("cmdline"), command).unwrap();
+    };
+    process(100, 1, "xtask");
+    process(101, 100, "helper");
+    process(102, 101, "/out/steamapps/common/Disposable/run");
+    assert_eq!(super::host::inspect(&proc_root, 100), HostState::Safe);
+    assert!(matches!(
+        super::host::inspect(&proc_root, 999),
+        HostState::Busy(_)
+    ));
+    process(200, 1, "/library/steamapps/common/Other/game");
+    assert!(matches!(
+        super::host::inspect(&proc_root, 100),
+        HostState::Busy(_)
+    ));
+}

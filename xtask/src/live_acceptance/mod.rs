@@ -215,9 +215,15 @@ fn allowed_cpu() -> anyhow::Result<u32> {
 
 pub fn run(root: &Path, suite: Suite) -> anyhow::Result<()> {
     // Every suite starts load or changes live state, so none starts beside a game.
-    crate::owned_study::host::require_idle_host()?;
+    // The benefit controller is a child of its suite, whose workload is its sibling.
+    let suite_pid = if matches!(suite, Suite::AffinityBenefitController { .. }) {
+        std::os::unix::process::parent_id()
+    } else {
+        std::process::id()
+    };
+    crate::owned_study::host::require_idle_host_beside(suite_pid)?;
     // And none keeps its load up beside one that starts later.
-    let _watch = watch::Watch::start();
+    let _watch = watch::Watch::start(suite_pid);
     let (out, stutter_bin, seconds) = match suite {
         Suite::Observation {
             out,
