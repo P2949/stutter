@@ -340,6 +340,40 @@ pub(super) fn record_decision(
     study.append_decision(decision)
 }
 
+/// Puts into the corpus every accepted mixed capture that is not there yet.
+pub(super) fn promote_missing_mixed(
+    study: &StudyDir,
+    study_id: &str,
+    config: &StudyConfig,
+    runs: &[RunRecord],
+    decisions: &[Decision],
+) -> anyhow::Result<()> {
+    let corpus = study.calibration().join("fixtures");
+    for run in runs.iter().filter(|r| {
+        r.accepted
+            && r.role == Role::Mixed
+            && r.fixture
+                .as_deref()
+                .is_some_and(|name| !corpus.join(name).exists())
+    }) {
+        let digests = config
+            .mixed
+            .iter()
+            .find(|m| m.id == run.scenario)
+            .map(|m| {
+                m.covers
+                    .iter()
+                    .filter_map(|f| decisions.iter().rev().find(|d| d.family == *f))
+                    .map(|d| d.report_sha256.clone())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
+            .unwrap_or_default();
+        promote(study, study_id, run, &group_of(run), &digests)?;
+    }
+    Ok(())
+}
+
 pub(super) fn promote_family(
     study: &StudyDir,
     study_id: &str,
@@ -536,6 +570,8 @@ fn continue_study(
     let mut taken = 0_usize;
     loop {
         let (runs, decisions) = (study.runs()?, study.decisions()?);
+        // A run is recorded before its fixture reaches the corpus: one whose promotion failed is promoted now.
+        promote_missing_mixed(&study, &header.study_id, &config, &runs, &decisions)?;
         match next_action(&config, &runs, &decisions) {
             Action::Capture(slot) => {
                 if max_captures.is_some_and(|max| taken >= max) {
@@ -571,28 +607,13 @@ fn continue_study(
                         .first()
                         .map_or_else(String::new, |r| format!(" ({r})"))
                 );
-                if record.accepted && record.role == Role::Mixed {
-                    let digests = config
-                        .mixed
-                        .iter()
-                        .find(|m| m.id == record.scenario)
-                        .map(|m| {
-                            m.covers
-                                .iter()
-                                .filter_map(|f| decisions.iter().rev().find(|d| d.family == *f))
-                                .map(|d| d.report_sha256.clone())
-                                .collect::<Vec<_>>()
-                                .join(",")
-                        })
-                        .unwrap_or_default();
-                    promote(
-                        &study,
-                        &header.study_id,
-                        &record,
-                        &group_of(&record),
-                        &digests,
-                    )?;
-                }
+                promote_missing_mixed(
+                    &study,
+                    &header.study_id,
+                    &config,
+                    std::slice::from_ref(&record),
+                    &decisions,
+                )?;
             }
             Action::Evaluate { family, pairs } => {
                 let def = config.family(family).context("family definition")?;
