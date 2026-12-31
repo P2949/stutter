@@ -119,7 +119,12 @@ impl AutotuneRuntime {
                 data_quality: data_quality_label(&observation.data_quality),
             },
             decision: AutotuneDecisionSummary {
-                decision: decision_label(decision),
+                // A candidate given up before its first write never ran, whatever was decided about it.
+                decision: if context.as_ref().is_some_and(abandoned_before_mutation) {
+                    "candidate_abandoned".to_owned()
+                } else {
+                    decision_label(decision)
+                },
                 candidate_name,
                 action_kind,
                 safety_class,
@@ -182,7 +187,9 @@ impl AutotuneRuntime {
         reason: &str,
         context: Option<&RuntimeHistoryContext>,
     ) -> anyhow::Result<()> {
-        if let (AutotuneDecision::StartExperiment { .. }, Some(context)) = (decision, context) {
+        if let (AutotuneDecision::StartExperiment { .. }, Some(context)) = (decision, context)
+            && !abandoned_before_mutation(context)
+        {
             let applied = self.lifecycle_history_event(LifecycleHistoryEventInput {
                 observation,
                 context,
@@ -291,4 +298,9 @@ impl AutotuneRuntime {
                 root_starttimes: focus.root_starttimes.clone(),
             })
     }
+}
+
+/// Whether this outcome is a candidate abandoned before anything was written.
+fn abandoned_before_mutation(context: &RuntimeHistoryContext) -> bool {
+    context.rollback_policy == "aborted-before-mutation"
 }

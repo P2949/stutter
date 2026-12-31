@@ -54,13 +54,12 @@ impl AutotuneTuiPanelSnapshot {
 pub fn load_default_autotune_tui_panel_snapshot() -> AutotuneTuiPanelSnapshot {
     let history_path = default_autotune_history_path();
     let journal_path = default_controller_journal_path();
-    load_autotune_tui_panel_snapshot(&history_path, &journal_path, crate::audit::unix_nanos_now())
+    load_autotune_tui_panel_snapshot(&history_path, &journal_path)
 }
 
 pub fn load_autotune_tui_panel_snapshot(
     history_path: &Path,
     journal_path: &Path,
-    now_unix_nanos: u128,
 ) -> AutotuneTuiPanelSnapshot {
     let mut warning = None;
 
@@ -109,7 +108,7 @@ pub fn load_autotune_tui_panel_snapshot(
             .or_else(|| current_profile_from_journal(journal_record.as_ref())),
         baseline_score: latest_baseline_score(&history_events),
         candidate_score: latest_candidate_score(&history_events),
-        decision_in_seconds: decision_in_seconds_from_event(last, now_unix_nanos),
+        decision_in_seconds: decision_in_seconds_from_event(last),
         rollback_available: rollback_available_from_events(&history_events)
             || journal_record_has_active_rollback(journal_record.as_ref()),
         history_path: history_path.to_path_buf(),
@@ -365,16 +364,14 @@ mod tests {
 
     #[test]
     fn a_decision_with_no_recorded_deadline_has_none_and_a_recorded_one_is_exact() {
-        let (mut event, now) = (measuring_event(), 5_000_000_000);
+        let mut event = measuring_event();
         (event.score_before, event.reason) = (None, "not complete".to_owned());
-        assert_eq!(decision_in_seconds_from_event(&event, now), None);
+        assert_eq!(decision_in_seconds_from_event(&event), None);
         event.reason = "elapsed_ms=18001 required_ms=30000".to_owned();
-        assert_eq!(decision_in_seconds_from_event(&event, now), Some(12));
-        let scored = measuring_event();
-        assert_eq!(
-            decision_in_seconds_from_event(&scored, 200_000_000_000),
-            Some(0)
-        );
+        assert_eq!(decision_in_seconds_from_event(&event), Some(12));
+        // A score alone records no deadline.
+        event.reason = String::new();
+        assert_eq!(decision_in_seconds_from_event(&event), None);
     }
 
     #[test]
@@ -385,8 +382,7 @@ mod tests {
 
         append_autotune_history_event(&history_path, &measuring_event()).unwrap();
 
-        let snapshot =
-            load_autotune_tui_panel_snapshot(&history_path, &journal_path, 118_000_000_000);
+        let snapshot = load_autotune_tui_panel_snapshot(&history_path, &journal_path);
 
         assert_eq!(snapshot.mode, "ApplyLowRisk");
         assert_eq!(snapshot.phase, "Measuring");
@@ -421,8 +417,7 @@ mod tests {
         )
         .unwrap();
 
-        let snapshot =
-            load_autotune_tui_panel_snapshot(&history_path, &journal_path, 118_000_000_000);
+        let snapshot = load_autotune_tui_panel_snapshot(&history_path, &journal_path);
 
         assert_eq!(
             (snapshot.mode.as_str(), snapshot.phase.as_str()),
@@ -460,8 +455,7 @@ mod tests {
         append_autotune_history_event(&history_path, &measuring_event()).unwrap();
         append_autotune_history_event(&history_path, &reverted).unwrap();
 
-        let snapshot =
-            load_autotune_tui_panel_snapshot(&history_path, &journal_path, 140_000_000_000);
+        let snapshot = load_autotune_tui_panel_snapshot(&history_path, &journal_path);
 
         assert_eq!(snapshot.current_profile, None);
         assert!(!snapshot.rollback_available);
@@ -510,8 +504,7 @@ mod tests {
             for event in &events {
                 append_autotune_history_event(&history_path, event).unwrap();
             }
-            let panel =
-                load_autotune_tui_panel_snapshot(&history_path, &journal_path, 140_000_000_000);
+            let panel = load_autotune_tui_panel_snapshot(&history_path, &journal_path);
             let status =
                 crate::autotune::status::status_from_history_events(history_path.clone(), &events);
             assert_eq!(panel.rollback_available, applied, "{name}");
@@ -591,8 +584,7 @@ mod tests {
 
         append_autotune_history_event(&history_path, &event).unwrap();
 
-        let snapshot =
-            load_autotune_tui_panel_snapshot(&history_path, &journal_path, 118_000_000_000);
+        let snapshot = load_autotune_tui_panel_snapshot(&history_path, &journal_path);
 
         assert_eq!(
             snapshot.planner_selected.as_deref(),
@@ -631,8 +623,7 @@ mod tests {
         let mut file = fs::File::create(&history_path).unwrap();
         file.write_all(b"{not-json}\n").unwrap();
 
-        let snapshot =
-            load_autotune_tui_panel_snapshot(&history_path, &journal_path, 118_000_000_000);
+        let snapshot = load_autotune_tui_panel_snapshot(&history_path, &journal_path);
 
         assert_eq!(snapshot.phase, "Unknown");
         assert!(
