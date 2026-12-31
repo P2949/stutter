@@ -377,7 +377,10 @@ fn recover_applied_journal_record<E: StartupRecoveryRollbackExecutor + ?Sized>(
             Some(false) => Err(anyhow::anyhow!(
                 "the rollback was acknowledged but never proved; its single-use token is not sent again"
             )),
-            None => executor.rollback(&rollback_token),
+            None => executor.rollback(&rollback_token).and_then(|summary| {
+                crate::autotune::live_experiment::inherited::none_held(&rollback_token)?;
+                Ok(summary)
+            }),
         },
     }
             },

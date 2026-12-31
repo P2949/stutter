@@ -79,12 +79,15 @@ pub(crate) fn token_exits(proc_root: &Path, token: &RollbackToken) -> Exits {
     let mut process_lives = false;
     let mut identified = |tid: u32, identity: Option<&TaskRestoreIdentity>| {
         let gone_thread = identity.is_some_and(|identity| exited(proc_root, identity));
+        // Where the token names no process, the thread is all there is to go by.
         let process_gone = identity
             .and_then(|identity| Some((identity.process_pid?, identity.process_starttime_ticks)))
-            .is_some_and(|(pid, then)| match start_ticks(proc_root, pid.as_u32()) {
-                Ok(Some(now)) => then.is_some_and(|then| now != then),
-                Ok(None) => false,
-                Err(error) => gone(&error),
+            .map_or(gone_thread, |(pid, then)| {
+                match start_ticks(proc_root, pid.as_u32()) {
+                    Ok(Some(now)) => then.is_some_and(|then| now != then),
+                    Ok(None) => false,
+                    Err(error) => gone(&error),
+                }
             });
         process_lives |= !process_gone;
         tasks.push((tid, gone_thread));

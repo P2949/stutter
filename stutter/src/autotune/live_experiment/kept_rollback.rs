@@ -20,7 +20,7 @@ use crate::{
 
 /// Whether the experiment's token was issued by the privileged worker, which answers it once.
 /// An affinity token whose restore file is gone has nothing left to send: only its read-back can be repeated.
-fn restore_file_gone(token: &crate::actions::RollbackToken) -> bool {
+pub(super) fn restore_file_gone(token: &crate::actions::RollbackToken) -> bool {
     matches!(
         token,
         crate::actions::RollbackToken::CpuAffinityRestoreFile { path, .. } if !path.exists()

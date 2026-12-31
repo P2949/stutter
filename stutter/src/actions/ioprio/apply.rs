@@ -64,7 +64,9 @@ impl TuningAction for IoPrioAction {
                     )
                     .with_process_starttime(snapshot.process_starttime_ticks);
 
-                    IoPrioRestoreRecord::new(identity, snapshot.current_ioprio)
+                    let mut record = IoPrioRestoreRecord::new(identity, snapshot.current_ioprio);
+                    record.applied_ioprio = Some(requested);
+                    record
                 })
                 .collect::<Vec<_>>();
 

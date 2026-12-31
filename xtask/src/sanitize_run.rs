@@ -14,8 +14,10 @@ use fancy_regex::{Captures, Regex};
 use serde_json::{Map, Value};
 
 mod leaks;
+mod paths;
 pub(crate) use leaks::redact_identifiers;
 use leaks::{find_obvious_leaks, identifier_key};
+use paths::{basename_for_redacted_path, redact_run, with_base};
 
 /// Shorter names cannot be told from ordinary text, so none is redacted and none is accepted as an identity.
 const MIN_NAME: usize = 3;
@@ -107,6 +109,8 @@ struct Patterns {
     session_scope: Regex,
     hex_window: Regex,
     abs_path: Regex,
+    /// A path written against its flag, which no separator marks.
+    flag_path: Regex,
     windows_path: Regex,
     steam_path: Regex,
 }
@@ -130,6 +134,9 @@ impl Patterns {
             abs_path: re(
                 r#"(?<![A-Za-z0-9*._-])/(?:[^/\s"\\<>|][^/"\n\\<>]{0,80}/)+(?:(?!\\+["nr])[^"\n\\<>])*"#,
             ),
+            flag_path: re(
+                r#"(?m)((?:^|[\s"'=\[(])-[A-Za-z][A-Za-z_-]{0,32})(/(?:[^/\s"\\<>|][^/"\n\\<>]{0,80}/)+(?:(?!\\+["nr])[^"\n\\<>])*)"#,
+            ),
             windows_path: re(r#"(?i)\b[A-Z]:\\(?:[^/:*?"<>|\r\n]+\\)*[^/:*?"<>|\r\n]*"#),
             steam_path: re(
                 r#"(?i)(?:[A-Za-z]:[\\/])?(?:[^\s"']*(?:SteamLibrary|steamapps[/]+common|.local[/]+share[/]+Steam)[^\s"']*)"#,
@@ -143,86 +150,6 @@ pub(crate) struct Sanitizer {
     users: Vec<String>,
     hostname: String,
     patterns: Patterns,
-}
-
-/// One match of the path pattern runs to the end of its quoted string, so it can hold several paths. Each is judged
-/// by its own start: a safe first path says nothing about the next.
-fn redact_run(run: &str) -> String {
-    let mut out = String::new();
-    let mut rest = run;
-    loop {
-        let kept = rest.starts_with("/home/sanitized-user")
-            || rest.starts_with("/Users/sanitized-user")
-            || rest.starts_with("/run/user/UID")
-            || rest.starts_with("/redacted/")
-            || SAFE_PREFIXES.iter().any(|prefix| rest.starts_with(prefix));
-        if !kept {
-            out.push_str(&with_base(
-                "/redacted/path/",
-                basename_for_redacted_path(rest),
-            ));
-            return out;
-        }
-        let Some(next) = next_path_start(rest) else {
-            out.push_str(rest);
-            return out;
-        };
-        out.push_str(&rest[..next]);
-        rest = &rest[next..];
-    }
-}
-
-/// Where another absolute path begins inside a run: a slash that opens a name and follows a separator, or a
-/// command-line flag such as `-I`.
-fn next_path_start(run: &str) -> Option<usize> {
-    run.char_indices().skip(1).find_map(|(index, found)| {
-        if found != '/' {
-            return None;
-        }
-        let opens = run[index + 1..]
-            .chars()
-            .next()
-            .is_some_and(|next| !next.is_whitespace());
-        let before = &run[..index];
-        let separated = before.chars().next_back().is_some_and(|previous| {
-            !(previous.is_ascii_alphanumeric() || "*._-+/".contains(previous))
-        });
-        // A flag written against its path, such as `-I` or `-isystem`.
-        let flag = before
-            .rsplit(char::is_whitespace)
-            .next()
-            .is_some_and(|word| word.starts_with('-') && !word.contains('/'));
-        (opens && (separated || flag)).then_some(index)
-    })
-}
-
-fn basename_for_redacted_path(text: &str) -> String {
-    let cleaned = text.trim().trim_end_matches(['/', '\\']);
-    let base = cleaned.replace('\\', "/");
-    let base = base.rsplit('/').next().unwrap_or("");
-    let base: String = base
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if matches!(base.as_str(), "" | "." | "..") {
-        String::new()
-    } else {
-        base
-    }
-}
-
-fn with_base(prefix: &str, base: String) -> String {
-    if base.is_empty() {
-        prefix.trim_end_matches('/').to_owned()
-    } else {
-        format!("{prefix}{base}")
-    }
 }
 
 impl Sanitizer {
@@ -425,6 +352,12 @@ impl Sanitizer {
             || lower.contains("steamapps")
             || lower.contains("steamlibrary");
         if pathish {
+            text = p
+                .flag_path
+                .replace_all(&text, |caps: &Captures| {
+                    format!("{}{}", &caps[1], redact_run(&caps[2]))
+                })
+                .into_owned();
             text = p
                 .abs_path
                 .replace_all(&text, |caps: &Captures| redact_run(&caps[0]))

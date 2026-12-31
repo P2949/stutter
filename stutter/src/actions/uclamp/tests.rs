@@ -410,6 +410,7 @@ fn prepared_hook_sees_every_original_value_with_full_identity_before_any_write()
         (records[0].original_util_min, records[0].original_util_max),
         (0, 1024)
     );
+    assert_eq!(records[0].applied_util, Some((512, 1024)));
     assert_eq!(records[0].restore_identity().starttime_ticks, Some(12345));
 }
 

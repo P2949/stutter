@@ -8,6 +8,7 @@ mod lifecycle;
 mod manager;
 mod observation_study;
 pub use observation_study::{KpiObservationStudyConfig, KpiObservationStudyEvidence};
+pub(crate) mod inherited;
 mod model;
 pub(crate) mod restoration;
 mod rollback;

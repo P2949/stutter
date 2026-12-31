@@ -181,6 +181,9 @@ fn a_private_path_after_a_safe_one_is_still_taken_out() {
         "/proc/self/exe (/mnt/Taxes/y)",
         "/usr/bin/gcc -isystem/srv/client/Taxes/include",
         "/usr/bin/x //srv/client/Taxes/q",
+        "gcc -isystem/srv/client/Taxes/include",
+        "-I/srv/client/Taxes/include",
+        "/usr/bin/x +/srv/client/Taxes/q",
     ] {
         let clean = text(line, None);
         assert!(

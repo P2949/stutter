@@ -222,6 +222,9 @@ pub struct NiceRestoreRecord {
     pub original_nice: i32,
     #[serde(default)]
     pub identity: Option<TaskRestoreIdentity>,
+    /// What the action set, so that threads born while it held can be recognized.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_nice: Option<i32>,
 }
 
 impl NiceRestoreRecord {
@@ -230,6 +233,7 @@ impl NiceRestoreRecord {
             tid: identity.tid,
             original_nice,
             identity: Some(identity),
+            applied_nice: None,
         }
     }
 
@@ -254,6 +258,9 @@ pub struct UclampRestoreRecord {
     pub original_util_max: u32,
     #[serde(default)]
     pub identity: Option<TaskRestoreIdentity>,
+    /// The minimum and maximum the action set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_util: Option<(u32, u32)>,
 }
 
 impl UclampRestoreRecord {
@@ -267,6 +274,7 @@ impl UclampRestoreRecord {
             original_util_min,
             original_util_max,
             identity: Some(identity),
+            applied_util: None,
         }
     }
 
@@ -297,6 +305,9 @@ pub struct IoPrioRestoreRecord {
     pub original_ioprio: i32,
     #[serde(default)]
     pub identity: Option<TaskRestoreIdentity>,
+    /// What the action set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_ioprio: Option<i32>,
 }
 
 impl IoPrioRestoreRecord {
@@ -305,6 +316,7 @@ impl IoPrioRestoreRecord {
             tid: identity.tid,
             original_ioprio,
             identity: Some(identity),
+            applied_ioprio: None,
         }
     }
 

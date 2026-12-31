@@ -5,7 +5,7 @@ use crate::autotune::{
         compare_scores_with_config,
     },
     live_experiment::{
-        kept_rollback::worker_managed,
+        kept_rollback::{restore_file_gone, worker_managed},
         restoration::Exits,
         rollback::{Restoration, covering, restoration, with_token_tasks},
     },
@@ -89,7 +89,9 @@ impl LiveExperimentManager {
         } else {
             let (read_back, listed) = with_token_tasks(observation, &experiment.rollback);
             all_listed = listed;
-            let snapshot = if acknowledged && worker_managed(input, &experiment) {
+            let snapshot = if acknowledged
+                && (worker_managed(input, &experiment) || restore_file_gone(&experiment.rollback))
+            {
                 executor.observe_restored(&read_back)
             } else {
                 match executor.rollback_candidate(input, &experiment, &read_back) {

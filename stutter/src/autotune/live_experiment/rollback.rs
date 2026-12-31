@@ -1,4 +1,4 @@
-use super::{restoration::Exits, *};
+use super::{inherited::Inherited, restoration::Exits, *};
 use crate::{
     actions::token::RollbackToken,
     autotune::{
@@ -98,7 +98,7 @@ pub(super) fn still_inherited(
     if exits.nothing_left {
         return None;
     }
-    // The process lives and what its other threads hold was not read, or cannot be for this kind of change.
+    // The process lives and what its other threads hold has to be read.
     let unproved = || {
         Some(RollbackVerification {
             verified: false,
@@ -109,11 +109,13 @@ pub(super) fn still_inherited(
     };
     let applied = match token {
         RollbackToken::CpuAffinityRestoreFile { applied, .. } => applied,
-        RollbackToken::NiceRestore { .. }
-        | RollbackToken::IoPrioRestore { .. }
-        | RollbackToken::UclampRestore { .. }
-        | RollbackToken::CgroupRestore { .. } => return unproved(),
-        _ => return None,
+        other => {
+            return match super::inherited::inherited(other) {
+                Inherited::Nothing => None,
+                Inherited::Held(tid) => Some(held(tid)),
+                Inherited::Unknown => unproved(),
+            };
+        }
     };
     let (Some(baseline), Some(post)) = (baseline, post) else {
         return unproved();
@@ -125,6 +127,15 @@ pub(super) fn still_inherited(
         &exits.exited,
     ))
     .filter(|verification| !verification.verified)
+}
+
+fn held(tid: u32) -> RollbackVerification {
+    RollbackVerification {
+        verified: false,
+        expected: "no thread born while the change held still has it".to_owned(),
+        actual: format!("tid={tid} has it"),
+        reason_code: "rollback_state_mismatch".to_owned(),
+    }
 }
 
 /// A session that no longer scores a task has not shown that the task exited, so presence plays no part here.
@@ -157,10 +168,13 @@ pub(super) fn restoration(
         }
         _ => rollback_verification(experiment, post_rollback_active_config, observation, exits),
     };
-    if verification.verified {
-        Restoration::Verified(verification)
-    } else {
-        Restoration::Unresolved(verification)
+    if !verification.verified {
+        return Restoration::Unresolved(verification);
+    }
+    // The named threads are back; one born while the change held is in no record.
+    match super::inherited::inherited(&experiment.rollback) {
+        Inherited::Held(tid) => Restoration::Unresolved(held(tid)),
+        _ => Restoration::Verified(verification),
     }
 }
 

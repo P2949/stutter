@@ -285,6 +285,7 @@ fn prepared_apply_declares_itself_and_hands_the_hook_every_original_nice_with_id
     let records = token.as_nice_restore().expect("nice token");
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].original_nice, 0);
+    assert_eq!(records[0].applied_nice, Some(10));
     assert_eq!(records[0].restore_identity().starttime_ticks, Some(12345));
 }
 

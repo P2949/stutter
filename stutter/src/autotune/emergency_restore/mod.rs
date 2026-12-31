@@ -327,7 +327,10 @@ fn restore_applied_journal_record(
             .restore_token(rollback_token)
             .map(|result| rollback_restore_summary_from_registry_result(rollback_token, result))
     };
-    match restored {
+    match restored.and_then(|summary| {
+        crate::autotune::live_experiment::inherited::none_held(rollback_token)?;
+        Ok(summary)
+    }) {
         Ok(summary) => {
             if summary.failed_items > 0 {
                 write_emergency_restore_audit_event(

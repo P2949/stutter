@@ -115,14 +115,13 @@ impl UclampAction {
                 sched_util_min: self.values.requested_min_or(snapshot.current),
                 sched_util_max: self.values.requested_max_or(snapshot.current),
             };
-            plan.push((
-                UclampRestoreRecord::new(
-                    identity,
-                    snapshot.current.sched_util_min,
-                    snapshot.current.sched_util_max,
-                ),
-                requested,
-            ));
+            let mut record = UclampRestoreRecord::new(
+                identity,
+                snapshot.current.sched_util_min,
+                snapshot.current.sched_util_max,
+            );
+            record.applied_util = Some((requested.sched_util_min, requested.sched_util_max));
+            plan.push((record, requested));
         }
         Ok(plan)
     }

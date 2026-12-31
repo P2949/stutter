@@ -159,7 +159,10 @@ pub(super) fn restore_kept_action_ledger(
             continue;
         }
 
-        let summary = match restore_kept_token(&registry, &entry) {
+        let summary = match restore_kept_token(&registry, &entry).and_then(|summary| {
+            crate::autotune::live_experiment::inherited::none_held(&entry.rollback_token)?;
+            Ok(summary)
+        }) {
             Ok(summary) => {
                 outcome.restored_records += summary.restored_items;
                 outcome.skipped_missing += summary.skipped_missing;

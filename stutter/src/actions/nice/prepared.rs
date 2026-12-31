@@ -27,7 +27,7 @@ impl NiceAction {
             if snapshot.current_nice == self.nice {
                 continue;
             }
-            plan.push(NiceRestoreRecord::new(
+            let mut record = NiceRestoreRecord::new(
                 TaskRestoreIdentity::observed(
                     snapshot.tid,
                     snapshot.process_pid,
@@ -37,7 +37,9 @@ impl NiceAction {
                 )
                 .with_process_starttime(snapshot.process_starttime_ticks),
                 snapshot.current_nice,
-            ));
+            );
+            record.applied_nice = Some(self.nice);
+            plan.push(record);
         }
         Ok(plan)
     }
