@@ -145,6 +145,56 @@ pub(crate) struct Sanitizer {
     patterns: Patterns,
 }
 
+/// One match of the path pattern runs to the end of its quoted string, so it can hold several paths. Each is judged
+/// by its own start: a safe first path says nothing about the next.
+fn redact_run(run: &str) -> String {
+    let mut out = String::new();
+    let mut rest = run;
+    loop {
+        let kept = rest.starts_with("/home/sanitized-user")
+            || rest.starts_with("/Users/sanitized-user")
+            || rest.starts_with("/run/user/UID")
+            || rest.starts_with("/redacted/")
+            || SAFE_PREFIXES.iter().any(|prefix| rest.starts_with(prefix));
+        if !kept {
+            out.push_str(&with_base(
+                "/redacted/path/",
+                basename_for_redacted_path(rest),
+            ));
+            return out;
+        }
+        let Some(next) = next_path_start(rest) else {
+            out.push_str(rest);
+            return out;
+        };
+        out.push_str(&rest[..next]);
+        rest = &rest[next..];
+    }
+}
+
+/// Where another absolute path begins inside a run: a slash that opens a name and follows a separator, or a
+/// command-line flag such as `-I`.
+fn next_path_start(run: &str) -> Option<usize> {
+    run.char_indices().skip(1).find_map(|(index, found)| {
+        if found != '/' {
+            return None;
+        }
+        let opens = run[index + 1..]
+            .chars()
+            .next()
+            .is_some_and(|next| !next.is_whitespace() && next != '/');
+        let before = &run[..index];
+        let separated = before.chars().next_back().is_some_and(|previous| {
+            !(previous.is_ascii_alphanumeric() || "*._-/".contains(previous))
+        });
+        let flag = before
+            .rsplit(char::is_whitespace)
+            .next()
+            .is_some_and(|word| word.len() <= 3 && word.starts_with('-'));
+        (opens && (separated || flag)).then_some(index)
+    })
+}
+
 fn basename_for_redacted_path(text: &str) -> String {
     let cleaned = text.trim().trim_end_matches(['/', '\\']);
     let base = cleaned.replace('\\', "/");
@@ -376,19 +426,7 @@ impl Sanitizer {
         if pathish {
             text = p
                 .abs_path
-                .replace_all(&text, |caps: &Captures| {
-                    let found = &caps[0];
-                    let kept = found.starts_with("/home/sanitized-user")
-                        || found.starts_with("/Users/sanitized-user")
-                        || found.starts_with("/run/user/UID")
-                        || found.starts_with("/redacted/")
-                        || SAFE_PREFIXES.iter().any(|prefix| found.starts_with(prefix));
-                    if kept {
-                        found.to_owned()
-                    } else {
-                        with_base("/redacted/path/", basename_for_redacted_path(found))
-                    }
-                })
+                .replace_all(&text, |caps: &Captures| redact_run(&caps[0]))
                 .into_owned();
         }
         Some(text)

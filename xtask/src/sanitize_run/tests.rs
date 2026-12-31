@@ -169,6 +169,30 @@ fn leftover_private_data_is_a_finding_and_the_output_is_removed() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// A match of the path pattern runs on past a safe path, so a later private path must be judged on its own.
+#[test]
+fn a_private_path_after_a_safe_one_is_still_taken_out() {
+    for line in [
+        "/usr/bin/wine /mnt/Family Stuff/Taxes/x.exe",
+        "/usr/bin/x --file=/srv/client/Taxes/q",
+        "/usr/bin/gcc -I/srv/client/Taxes/include",
+        "PATH=/usr/bin:/mnt/Taxes/bin",
+        "/home/sanitized-user/a --file /srv/client/Taxes/q",
+        "/proc/self/exe (/mnt/Taxes/y)",
+    ] {
+        let clean = text(line, None);
+        assert!(
+            !["client", "Family", "srv", "mnt"]
+                .iter()
+                .any(|part| clean.contains(part)),
+            "{line}: {clean}"
+        );
+        assert!(!clean.contains("Taxes/"), "{line}: {clean}");
+    }
+    let safe = "/usr/bin/env /usr/lib/x86_64-linux-gnu/libc.so.6";
+    assert_eq!(text(safe, None), safe);
+}
+
 /// Review of A52-06: what a private path or a Steam account left behind.
 #[test]
 fn bracketed_paths_and_every_form_of_a_steam_account_are_taken_out() {
