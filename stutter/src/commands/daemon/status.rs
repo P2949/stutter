@@ -19,6 +19,9 @@ use crate::{
 pub struct DaemonStatusOutput {
     pub state_path: String,
     pub state_loaded: bool,
+    /// Why the snapshot read no longer describes a running daemon.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stale: Option<String>,
     pub state: DaemonState,
     pub capabilities: DaemonCapabilities,
     pub current_health: SystemHealthSnapshot,
@@ -85,6 +88,10 @@ fn build_status_output_at(
     DaemonStatusOutput {
         state_path: state_path.display().to_string(),
         state_loaded,
+        stale: state_loaded
+            .then(|| crate::autotune::status::snapshot_staleness(&state_path))
+            .flatten()
+            .map(str::to_owned),
         state,
         capabilities: CapabilityProbe::default().probe(),
         current_health,
@@ -165,6 +172,9 @@ pub fn render_status_text(output: &DaemonStatusOutput) -> String {
         ));
     } else {
         text.push_str("mode: unknown\nphase: unknown\n");
+    }
+    if let Some(stale) = &output.stale {
+        text.push_str(&format!("stale: {stale}\n"));
     }
     text.push_str(&format!(
         "manual_restore_command: {}\n",

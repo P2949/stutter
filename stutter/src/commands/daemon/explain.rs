@@ -104,11 +104,24 @@ pub fn build_explain_output(recent_decision_limit: usize) -> DaemonExplainOutput
     );
     let policy_explanation =
         DaemonPolicyExplanation::from_policy_with_context(&policy, &policy_context);
-    let status_explanation = DaemonStatusExplanation::from_state_health_watchdog(
+    let mut status_explanation = DaemonStatusExplanation::from_state_health_watchdog(
         &status.state,
         &status.current_health,
         &status.watchdog,
     );
+    // With no snapshot, or a stale one, nothing is known about what a running daemon decided.
+    let unknown = if !status.state_loaded {
+        Some("no daemon state snapshot was read".to_owned())
+    } else {
+        status
+            .stale
+            .as_ref()
+            .map(|stale| format!("the daemon state snapshot is stale: {stale}"))
+    };
+    if let Some(unknown) = unknown {
+        status_explanation.why_no_optimize = vec![unknown.clone()];
+        status_explanation.what_changed = vec![unknown];
+    }
 
     DaemonExplainOutput {
         status,

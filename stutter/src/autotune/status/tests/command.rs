@@ -221,3 +221,40 @@ fn a_released_action_remembered_by_the_snapshot_is_not_reported_as_in_place() {
 
     fs::remove_dir_all(dir).ok();
 }
+
+/// Without a snapshot the history still has to say what is kept, and that it is from an earlier boot.
+#[test]
+fn a_history_fallback_shows_the_ledger_and_says_when_it_is_from_an_earlier_boot() {
+    let dir = temp_dir("fallback-ledger");
+    let history_path = dir.join("history.jsonl");
+    fs::write(&history_path, b"").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&history_path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1))
+        .unwrap();
+    crate::autotune::kept_ledger::record_kept(
+        &dir.join("kept-actions.json"),
+        serde_json::from_value(serde_json::json!({
+            "boot_id": stutter_core::boot::current_boot_id().unwrap(),
+            "experiment_id": "experiment-1",
+            "action_id": "cpu-affinity-profile:game",
+            "candidate": "game-ccx",
+            "rollback_token": { "kind": "cpu-affinity-restore-file", "restore_path": "/tmp/restore.json", "affected_tasks": 1 },
+            "kept_unix_nanos": 7
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let status = load_autotune_status(&history_path).unwrap();
+
+    assert_eq!(status.kept_actions.len(), 1);
+    assert!(
+        status.phase.ends_with("(stale: written before this boot)"),
+        "{}",
+        status.phase
+    );
+    fs::remove_dir_all(dir).ok();
+}

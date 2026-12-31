@@ -55,27 +55,43 @@ pub fn load_autotune_status(history_path: &Path) -> anyhow::Result<AutotuneStatu
                     daemon_state_path.display(),
                     status.last_decision
                 );
+                mark_stale(&mut status, history_path);
+                status.kept_actions = kept_actions_from_ledger(&kept_ledger_path(history_path))?;
                 return Ok(status);
             }
         };
-        let stale = written_before_this_boot(&daemon_state_path);
-        let exited = snapshot_writer(&daemon_state_path)
-            .is_some_and(|writer| writer.has_exited(Path::new("/proc")));
+        let stale = snapshot_staleness(&daemon_state_path);
         let mut status = status_from_daemon_state(daemon_state_path, &state);
         status.kept_actions = kept_actions_from_ledger(&kept_ledger_path(history_path))?;
-        if stale {
-            status.phase = format!("{} (stale: written before this boot)", status.phase);
-        } else if exited {
-            status.phase = format!("{} (stale: its writer has exited)", status.phase);
+        if let Some(stale) = stale {
+            status.phase = format!("{} (stale: {stale})", status.phase);
         }
         return Ok(status);
     }
 
     let events = read_autotune_history_events(history_path)?;
-    Ok(status_from_history_events(
-        history_path.to_path_buf(),
-        &events,
-    ))
+    let mut status = status_from_history_events(history_path.to_path_buf(), &events);
+    mark_stale(&mut status, history_path);
+    status.kept_actions = kept_actions_from_ledger(&kept_ledger_path(history_path))?;
+    Ok(status)
+}
+
+/// A history last written before this boot says what an earlier daemon did.
+fn mark_stale(status: &mut AutotuneStatus, history_path: &Path) {
+    if written_before_this_boot(history_path) {
+        status.phase = format!("{} (stale: written before this boot)", status.phase);
+    }
+}
+
+/// Why a state snapshot no longer describes a running daemon, if it does not.
+pub(crate) fn snapshot_staleness(path: &Path) -> Option<&'static str> {
+    if written_before_this_boot(path) {
+        Some("written before this boot")
+    } else if snapshot_writer(path).is_some_and(|writer| writer.has_exited(Path::new("/proc"))) {
+        Some("its writer has exited")
+    } else {
+        None
+    }
 }
 
 /// What is in place now is what the ledger holds: the snapshot's candidate memory also lists
