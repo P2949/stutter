@@ -16,6 +16,28 @@ fn a_trial_aborted_from_outside_is_not_counted_against_the_candidate() {
 }
 
 #[test]
+fn a_revert_for_a_focus_change_or_an_outside_edit_is_not_counted_either() {
+    for reason in [
+        "focus policy blocks active experiment: another window",
+        "external_mutation_detected: active experiment drifted",
+    ] {
+        let mut runtime = measuring_runtime("decision-abort", ObjectiveKind::DesktopInteractivity);
+        let observation = runtime.last_observation.clone();
+        let decision = AutotuneDecision::Revert {
+            experiment_id: runtime.live_experiments.current_experiment_id().unwrap(),
+            reason: reason.to_owned(),
+        };
+        runtime
+            .apply_decision_side_effects(&observation, &decision, reason)
+            .unwrap();
+        assert!(
+            runtime.controller.state.unsuccessful_trials.is_empty(),
+            "{reason}"
+        );
+    }
+}
+
+#[test]
 fn a_frame_pacing_trial_without_frames_is_not_counted_against_the_candidate() {
     let counted = |objective| {
         let mut runtime = measuring_runtime("frameless-trial", objective);

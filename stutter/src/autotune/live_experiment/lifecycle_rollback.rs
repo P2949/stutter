@@ -247,6 +247,7 @@ impl LiveExperimentManager {
         // Only a trial the session could actually measure says anything about the candidate: a focus change, suspend,
         // health stop or shutdown is no mark against it.
         let measured = !self.external_abort
+            && !crate::autotune::controller::aborted_from_outside(reason)
             && observation.target_present
             && observation.system_health.ok_for_apply
             && !matches!(observation.data_quality, OnlineDataQuality::Low { .. })

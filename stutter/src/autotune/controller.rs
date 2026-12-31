@@ -27,6 +27,19 @@ use crate::{
 
 pub(crate) const DEFAULT_MIN_FOCUS_CONFIDENCE: f32 = super::DEFAULT_MIN_FOCUS_CONFIDENCE;
 
+/// How a revert that says nothing about the candidate begins: the focus moved, or something else changed the
+/// state the trial was measuring.
+const FOCUS_ABORT: &str = "focus policy blocks active experiment";
+pub(crate) fn aborted_from_outside(reason: &str) -> bool {
+    [
+        FOCUS_ABORT,
+        "external_mutation_detected:",
+        "active_config_unknown:",
+    ]
+    .iter()
+    .any(|start| reason.starts_with(start))
+}
+
 #[derive(Clone, Debug)]
 pub struct ControllerPolicy {
     pub mode: DaemonMode,
@@ -299,7 +312,7 @@ pub fn decide_autotune_transition(
         if let Some(reason) = focus_policy_block_reason(observation, &active.candidate) {
             return AutotuneDecision::Revert {
                 experiment_id: active.experiment_id.clone(),
-                reason: format!("focus policy blocks active experiment: {reason}"),
+                reason: format!("{FOCUS_ABORT}: {reason}"),
             };
         }
 
