@@ -35,6 +35,8 @@ pub struct LongAttemptHost<H: AttemptHost, D: LongSessionDriver> {
     /// One monotonic clock shared by the scene witness and route driver.
     monotonic_ms: Box<dyn FnMut() -> Option<u64> + Send>,
     began: Option<u64>,
+    /// The display the session must still be on when it ends.
+    display_at_launch: Option<String>,
 }
 
 /// What the attempt reports once its game is proven gone.
@@ -65,6 +67,7 @@ impl<H: AttemptHost, D: LongSessionDriver> LongAttemptHost<H, D> {
                     .map(|ns| ns / 1_000_000)
             }),
             began: None,
+            display_at_launch: None,
         }
     }
 
@@ -170,6 +173,13 @@ impl<H: AttemptHost, D: LongSessionDriver> LongAttemptHost<H, D> {
                 // Only a proven settlement lets the host attest the record as settled before it is verified.
                 let mut record = record;
                 record.settled = true;
+                record.display_sha256 = self.inner.display_sha256();
+                if record.display_sha256 != self.display_at_launch {
+                    return Progress::Failed {
+                        class: FailureClass::Interrupted,
+                        code: "DisplayChanged".into(),
+                    };
+                }
                 let Some(settled_at_ms) = self.elapsed_ms() else {
                     return Progress::Failed {
                         class: FailureClass::Integrity,
@@ -350,6 +360,8 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
         } else {
             None
         };
+        let frozen = context.intent.display_sha256.clone();
+        self.display_at_launch = frozen.or_else(|| self.inner.display_sha256());
         self.inner.launch(slot, context)?;
         self.scene_seen.clear();
         self.scene_failure = None;

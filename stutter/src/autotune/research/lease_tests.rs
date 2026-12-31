@@ -80,6 +80,18 @@ fn one_lease_persists_only_ordered_transitions_and_recovers_a_boundary() {
 }
 
 #[test]
+fn a_display_changed_or_unreadable_since_admission_does_not_stop_recovery() {
+    let (dir, mut intent, mut facts) = setup();
+    intent.display_sha256 = Some("d".repeat(64));
+    facts.display_sha256 = intent.display_sha256.clone();
+    drop(CampaignLease::create(fd(&dir), intent, facts.clone(), 11, 123, 456).unwrap());
+    for now in [Some("e".repeat(64)), None] {
+        facts.display_sha256 = now;
+        assert!(CampaignLease::recover(fd(&dir), &facts, 12).is_ok());
+    }
+}
+
+#[test]
 fn recovery_removes_only_a_valid_no_effect_lease_event_temporary() {
     let (dir, intent, facts) = setup();
     let mut lease = CampaignLease::create(fd(&dir), intent, facts.clone(), 11, 123, 456).unwrap();

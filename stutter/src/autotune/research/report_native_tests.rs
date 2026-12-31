@@ -42,7 +42,7 @@ fn native_completion_must_match_the_frozen_attempt_before_sealing() {
         loaded_runtime: Some(matched_runtime()),
         runtime_binding: Some(crate::autotune::research::loaded_runtime::RuntimeBinding::Matched),
         managed_capture: None,
-        display_sha256: None,
+        display_sha256: Some("9".repeat(64)),
         files: vec![NativeBenchmarkFile {
             path: "result/summary.json".into(),
             size_bytes: 10,

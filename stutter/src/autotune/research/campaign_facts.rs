@@ -103,9 +103,12 @@ impl CampaignFacts {
         facts
     }
 
-    /// These facts as a record made before the filesystem was read would hold them.
+    /// These facts as `recorded` would hold them, for matching a campaign being recovered. A record made before the
+    /// filesystem was read has none. The display is taken as recorded: a monitor changed or unreadable since
+    /// admission must not stop recovery and restoration, and admission and every launch compare it.
     pub(super) fn canonical_as_recorded(&self, recorded: &Self) -> Self {
         let mut facts = self.canonical();
+        facts.display_sha256.clone_from(&recorded.display_sha256);
         if recorded.study_filesystem.is_none() {
             facts.study_filesystem = None;
         }

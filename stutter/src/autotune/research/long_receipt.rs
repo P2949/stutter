@@ -98,6 +98,9 @@ pub struct LongSessionRecord {
     pub input: Option<InputReceipt>,
     /// The game process tree is proven settled after the session.
     pub settled: bool,
+    /// The display the session ran on (`display_state`), the same at launch and at the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_sha256: Option<String>,
     /// What the game had mapped when the route completed, read before it was stopped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<super::loaded_runtime::RuntimeWitness>,

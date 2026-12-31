@@ -222,7 +222,7 @@ impl NativeHost {
             }),
             runtime_binding: Some(RuntimeBinding::Matched),
             managed_capture: None,
-            display_sha256: None,
+            display_sha256: Some("9".repeat(64)),
             files: vec![
                 file("frames.csv", csv.as_bytes()),
                 file("summary.json", summary.as_bytes()),

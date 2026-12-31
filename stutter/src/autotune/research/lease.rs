@@ -295,7 +295,7 @@ impl CampaignLease {
                 && header.facts == facts.canonical_as_recorded(&header.facts),
             "campaign header mismatch"
         );
-        facts.validate(&header.intent)?;
+        header.facts.validate(&header.intent)?;
         anyhow::ensure!(
             header.admitted_unix_seconds >= header.intent.issued_unix_seconds
                 && header.admitted_unix_seconds < header.intent.deadline_unix_seconds

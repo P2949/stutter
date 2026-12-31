@@ -165,7 +165,7 @@ fn native_completions_decide_consistent_or_drifted_context() {
                 loaded_runtime: Some(matched_runtime()),
                 runtime_binding: Some(super::super::loaded_runtime::RuntimeBinding::Matched),
                 managed_capture: None,
-                display_sha256: None,
+                display_sha256: Some("9".repeat(64)),
                 files: vec![NativeBenchmarkFile {
                     path: "result/summary.json".into(),
                     size_bytes: 10,
@@ -374,7 +374,7 @@ fn valid_native_evidence(intent: &ResearchIntentV1, slot: &AttemptSlot) -> Attem
             loaded_runtime: None,
             runtime_binding: None,
             managed_capture: None,
-            display_sha256: None,
+            display_sha256: Some("9".repeat(64)),
             files: vec![NativeBenchmarkFile {
                 path: "result/summary.json".into(),
                 size_bytes: 10,

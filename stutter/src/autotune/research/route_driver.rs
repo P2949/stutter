@@ -486,6 +486,7 @@ impl<I: RouteInput> LongSessionDriver for RouteDriver<I> {
             measurement_ended_ms,
             settlement_started_ms: Some(settlement_started_ms),
             settled_at_ms: None,
+            display_sha256: None,
             process,
             phases,
             max_poll_gap_seconds: Some(state.max_gap),

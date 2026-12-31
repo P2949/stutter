@@ -68,6 +68,7 @@ fn record() -> LongSessionRecord {
         max_poll_gap_seconds: Some(1),
         input: Some(fixture_input(3)),
         settled: true,
+        display_sha256: None,
         runtime: None,
         scene: None,
     };

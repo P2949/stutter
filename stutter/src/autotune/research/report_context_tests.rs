@@ -54,7 +54,7 @@ fn a_changed_or_missing_game_reported_context_is_not_a_consistent_comparison() {
             loaded_runtime: Some(matched_runtime()),
             runtime_binding: Some(super::super::super::loaded_runtime::RuntimeBinding::Matched),
             managed_capture: None,
-            display_sha256: None,
+            display_sha256: Some("9".repeat(64)),
             files: vec![],
         };
         (
@@ -128,6 +128,20 @@ fn a_changed_or_missing_game_reported_context_is_not_a_consistent_comparison() {
         with_binding(Some(RuntimeBinding::Mismatched), matched),
         ContextState::Drifted
     );
+    // Attempts on different displays are drift; one that recorded none is not shown to match.
+    let with_display = |second: Option<String>| {
+        let mut map = same.clone();
+        let native = map.get_mut(&1).unwrap().native_completion.as_mut().unwrap();
+        native.display_sha256 = second;
+        context_state(&map)
+    };
+    assert_eq!(with_display(Some("8".repeat(64))), ContextState::Drifted);
+    assert_eq!(with_display(None), ContextState::Drifted);
+    let mut unrecorded = same.clone();
+    for item in unrecorded.values_mut() {
+        item.native_completion.as_mut().unwrap().display_sha256 = None;
+    }
+    assert_eq!(context_state(&unrecorded), ContextState::Unproven);
     let drifted: BTreeMap<_, _> = [
         with(0, Some(context("RayTracingUltra"))),
         with(1, Some(context("Low"))),

@@ -25,6 +25,8 @@ struct Inner {
     abort_fails: bool,
     steps: VecDeque<crate::autotune::research::steam_host::StopStep>,
     target: Option<ChildTarget>,
+    /// What each successive read of the display answers; unreadable once exhausted.
+    displays: VecDeque<Option<String>>,
 }
 
 impl AttemptHost for Inner {
@@ -38,6 +40,9 @@ impl AttemptHost for Inner {
     }
     fn safe_window(&mut self) -> bool {
         true
+    }
+    fn display_sha256(&mut self) -> Option<String> {
+        self.displays.pop_front().flatten()
     }
     fn arm_spec(&mut self, _: &AttemptSlot) -> anyhow::Result<ArmSpec> {
         unreachable!("not armed in these tests")
@@ -145,6 +150,7 @@ fn record(definition: &str) -> LongSessionRecord {
         max_poll_gap_seconds: Some(1),
         input: Some(crate::autotune::research::long_receipt::fixture_input(1)),
         settled: true,
+        display_sha256: None,
         runtime: None,
         scene: None,
     }
@@ -196,6 +202,7 @@ fn host(
             poll: None,
             abort_fails,
             steps: VecDeque::new(),
+            displays: VecDeque::new(),
             target: Some(ChildTarget {
                 pid: stutter_core::ids::Pid::new(4242),
                 start_ticks: 9,
@@ -212,6 +219,29 @@ fn host(
         Some(if clock_reads == 1 { 0 } else { 1_205_000 })
     }));
     (host, calls)
+}
+
+#[test]
+fn a_session_whose_display_changed_is_not_a_result() {
+    let digest = |c: &str| Some(c.repeat(64));
+    for (at_end, valid) in [(digest("a"), true), (digest("b"), false), (None, false)] {
+        let done = LongProgress::Completed(Box::new(record(&"a".repeat(64))));
+        let (mut host, _) = host(vec![done], false);
+        host.inner.displays = VecDeque::from([digest("a"), at_end]);
+        host.launch(&slot(), &context(true, true)).unwrap();
+        match host.poll() {
+            Progress::Finished { evidence } => {
+                assert!(valid);
+                let record = evidence.long_session.unwrap();
+                assert_eq!(record.display_sha256, digest("a"));
+            }
+            Progress::Failed { code, .. } => {
+                assert!(!valid);
+                assert_eq!(code, "DisplayChanged");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
 }
 
 #[test]
@@ -284,6 +314,7 @@ fn without_a_driver_or_a_unit_a_long_attempt_is_refused_with_its_typed_reason() 
             poll: None,
             abort_fails: false,
             steps: VecDeque::new(),
+            displays: VecDeque::new(),
             target: None,
         },
         UnavailableDriver,
@@ -418,6 +449,7 @@ fn the_loaded_runtime_is_recorded_and_another_builds_files_refuse_the_session() 
                 poll: None,
                 abort_fails: false,
                 steps: VecDeque::new(),
+                displays: VecDeque::new(),
                 target: None,
             },
             Scripted {

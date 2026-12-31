@@ -339,6 +339,9 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
         self.port.observe_user_input_idle(input_idle_at);
     }
 
+    fn display_sha256(&mut self) -> Option<String> {
+        self.port.display_sha256()
+    }
     fn observe_compositor_lost(&mut self, lost: bool) {
         self.port.observe_compositor_lost(lost);
     }
@@ -525,7 +528,9 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
         self.warm_since = None;
         self.tool_dir = Some(tool_dir);
         self.suspend.arm();
-        self.display_at_launch = self.port.display_sha256();
+        // A frozen display is what the result is held to even if it cannot be read either time.
+        let frozen = context.intent.display_sha256.clone();
+        self.display_at_launch = frozen.or_else(|| self.port.display_sha256());
         if let Ok(mut last) = self.thermal_dispatch_read.lock() {
             *last = None;
         }
