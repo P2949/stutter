@@ -91,6 +91,46 @@ pub fn run_diff_summary_from_sessions(
 /// largest latency. `None` when a member has no complete histogram or the buckets differ, leaving the worst member's
 /// p99, which never understates it.
 fn pooled_p99(members: &[&crate::recorder::RecordedLatency]) -> Option<u64> {
+    pooled_rank(members, |samples| (samples * 99).div_ceil(100))
+}
+
+/// A 95 % sampling interval of a task's p99: the buckets of the ranks 1.96 binomial standard deviations either side
+/// of the 99th percentile. It takes the samples as independent, so it is no narrower than the truth warrants only
+/// for a workload without bursts. `None` without complete histograms.
+pub(crate) fn p99_interval_ns(
+    session: &SessionFile,
+    class: TaskClass,
+    process_comm: &str,
+    comm: &str,
+) -> Option<[u64; 2]> {
+    let members = session
+        .tasks
+        .iter()
+        .filter(|task| {
+            task.latency.samples > 0
+                && task.class == class
+                && task.process_comm == process_comm
+                && task.comm == comm
+        })
+        .map(|task| &task.latency)
+        .collect::<Vec<_>>();
+    let samples = members
+        .iter()
+        .map(|member| u128::from(member.samples))
+        .sum::<u128>();
+    // 1.96 * sqrt(n * 0.99 * 0.01), rounded up, in integers.
+    let half = (samples * 99 * 196 * 196).div_ceil(100_000_000).isqrt() + 1;
+    let centre = (samples * 99).div_ceil(100);
+    Some([
+        pooled_rank(&members, |_| centre.saturating_sub(half).max(1))?,
+        pooled_rank(&members, |_| (centre + half).min(samples))?,
+    ])
+}
+
+fn pooled_rank(
+    members: &[&crate::recorder::RecordedLatency],
+    rank: impl Fn(u128) -> u128,
+) -> Option<u64> {
     let bounds = |member: &crate::recorder::RecordedLatency| {
         member
             .histogram
@@ -116,7 +156,7 @@ fn pooled_p99(members: &[&crate::recorder::RecordedLatency]) -> Option<u64> {
         samples = samples.saturating_add(member.samples);
         max_ns = max_ns.max(member.max_ns);
     }
-    let rank = (u128::from(samples) * 99).div_ceil(100);
+    let rank = rank(u128::from(samples));
     let mut cumulative = 0_u128;
     for (bound, count) in first.iter().zip(counts) {
         cumulative += u128::from(count);
@@ -250,5 +290,38 @@ mod pooled_tests {
             None,
             "an incomplete histogram is not pooled"
         );
+    }
+
+    #[test]
+    fn a_p99_interval_is_wide_where_few_samples_decide_it() {
+        let session = |counts: [u64; 2]| {
+            let bucket = |bound: u64, count: u64| {
+                serde_json::from_value(serde_json::json!({"upper_bound_ns": bound, "count": count}))
+                    .unwrap()
+            };
+            SessionFile {
+                tasks: vec![crate::recorder::SessionTask {
+                    class: TaskClass::Game,
+                    process_comm: "game".into(),
+                    comm: "render".to_owned(),
+                    latency: crate::recorder::RecordedLatency {
+                        samples: counts.iter().sum(),
+                        histogram: vec![bucket(1_000, counts[0]), bucket(50_000, counts[1])],
+                        max_ns: 50_000,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }
+        };
+        let interval =
+            |counts| p99_interval_ns(&session(counts), TaskClass::Game, "game", "render");
+        // One slow sample in 100: the ranks either side of the 99th reach both buckets.
+        assert_eq!(interval([99, 1]), Some([1_000, 50_000]));
+        // A hundred in 100000: they do not.
+        assert_eq!(interval([99_900, 100]), Some([1_000, 1_000]));
+        assert_eq!(interval([0, 100]), Some([50_000, 50_000]));
+        assert_eq!(interval([0, 0]), None);
     }
 }

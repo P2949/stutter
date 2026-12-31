@@ -211,6 +211,23 @@ fn render_check_violations(
             format_latency(violation.threshold_ns as u64),
             violation.new_task
         ));
+        if let (Some(before), Some(after)) = (
+            violation.baseline_p99_interval_ns,
+            violation.current_p99_interval_ns,
+        ) {
+            writer.line(format!(
+                "  p99 95% interval: baseline {}..{}, current {}..{}{}",
+                format_latency(before[0]),
+                format_latency(before[1]),
+                format_latency(after[0]),
+                format_latency(after[1]),
+                if after[0] <= before[1] {
+                    " (they overlap: not resolved by these samples)"
+                } else {
+                    ""
+                }
+            ));
+        }
     }
 }
 

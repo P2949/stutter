@@ -283,5 +283,7 @@ pub(crate) fn violation_from_delta(
         delta_ns,
         threshold_ns,
         new_task: false,
+        baseline_p99_interval_ns: None,
+        current_p99_interval_ns: None,
     }
 }

@@ -24,6 +24,10 @@ pub struct RegressionViolation {
     pub delta_ns: i64,
     pub threshold_ns: i64,
     pub new_task: bool,
+    /// The sampling interval of each run's p99 for this task, for a p99 violation of complete histograms. Intervals
+    /// that overlap mean the runs' samples do not tell the two p99s apart.
+    pub baseline_p99_interval_ns: Option<[u64; 2]>,
+    pub current_p99_interval_ns: Option<[u64; 2]>,
 }
 
 /// Which tasks a check compares, and what it may overlook.
@@ -221,6 +225,8 @@ pub fn check_regression(
                 delta_ns: task.p99_ns as i64,
                 threshold_ns,
                 new_task: true,
+                baseline_p99_interval_ns: None,
+                current_p99_interval_ns: None,
             });
         }
     }
@@ -252,8 +258,28 @@ pub fn check_regression(
                 delta_ns: task.max_ns as i64,
                 threshold_ns,
                 new_task: true,
+                baseline_p99_interval_ns: None,
+                current_p99_interval_ns: None,
             });
         }
+    }
+
+    for violation in violations
+        .iter_mut()
+        .filter(|violation| matches!(violation.metric, RegressionMetric::P99))
+    {
+        let interval = |session: &SessionFile| {
+            diff::analysis::p99_interval_ns(
+                session,
+                violation.class,
+                &violation.process_comm,
+                &violation.comm,
+            )
+        };
+        (
+            violation.baseline_p99_interval_ns,
+            violation.current_p99_interval_ns,
+        ) = (interval(&baseline), interval(&current));
     }
 
     violations.sort_by_key(|violation| std::cmp::Reverse(violation.delta_ns));
