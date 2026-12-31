@@ -221,6 +221,14 @@ impl SensorHub {
         }
     }
 
+    pub(super) fn probes_over_budget(&self) -> Vec<String> {
+        self.registry
+            .over_budget()
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// Samples every running sensor now, then lets sustained pressure start a diagnostic sensor.
     pub(super) fn sample(&mut self) -> Vec<SensorReading> {
         let now_ns = self.started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
@@ -289,6 +297,62 @@ impl std::fmt::Debug for SensorHub {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::autotune::sensors::{
+        Availability, Sensor, SensorCost, SensorDescriptor, SensorHealth, SensorScope,
+    };
+
+    /// A sensor that spends three milliseconds of CPU on every sample.
+    struct Costly;
+
+    impl Sensor for Costly {
+        fn descriptor(&self) -> SensorDescriptor {
+            SensorDescriptor {
+                id: "costly",
+                cost: SensorCost::Cheap,
+                scope: SensorScope::System,
+                requires: "nothing",
+            }
+        }
+        fn probe(&self) -> Availability {
+            Availability::Available
+        }
+        fn start(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn sample(&mut self, monotonic_ns: u64) -> SensorReading {
+            let spent =
+                || crate::syscall::clock_gettime_ns(libc::CLOCK_THREAD_CPUTIME_ID).unwrap_or(0);
+            let begun = spent();
+            while spent() - begun < 3_000_000 {}
+            SensorReading {
+                sensor: "costly".to_owned(),
+                monotonic_ns,
+                scope: SensorScope::System,
+                quality: crate::autotune::objective::ObjectiveSignalQuality::Direct,
+                values: Default::default(),
+                lost: 0,
+                provenance: "fake".to_owned(),
+            }
+        }
+        fn health(&self) -> SensorHealth {
+            SensorHealth::Healthy
+        }
+        fn stop(&mut self) {}
+    }
+
+    #[test]
+    fn a_probe_stopped_for_its_cost_is_named() {
+        let root = tempfile::tempdir().unwrap();
+        let mut hub = SensorHub::with_cgroup_root(root.path(), root.path());
+        hub.registry.register(Box::new(Costly));
+        hub.registry.admit_by_cost(GUARDS);
+        hub.registry.activate("costly", 0).unwrap();
+        assert!(hub.probes_over_budget().is_empty());
+        for second in 0..=30 {
+            hub.registry.sample_all(second * 1_000_000_000);
+        }
+        assert_eq!(hub.probes_over_budget(), ["costly"]);
+    }
 
     #[test]
     fn session_oom_guard_uses_the_supplied_cgroup_root_and_emits_complete_deltas() {

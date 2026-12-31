@@ -132,6 +132,7 @@ fn daemon_state_snapshot_serializes_live_runtime_state() {
         reason: "rollback failed".to_owned(),
         frame_source: None,
         kpi_source: None,
+        probes_over_budget: Vec::new(),
     });
     let kept_candidate = CandidateAction::cpu_affinity_profile(low_risk_profile(), 1234);
     runtime.controller.state.record_candidate_result(

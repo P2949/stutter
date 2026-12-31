@@ -287,6 +287,7 @@ fn daemon_runtime_decision_event_updates_phase_target_and_last_decision() {
                 reason: "candidate evidence is strong".to_owned(),
                 frame_source: None,
                 kpi_source: None,
+                probes_over_budget: Vec::new(),
             },
         )))
         .unwrap();

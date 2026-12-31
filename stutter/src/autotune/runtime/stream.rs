@@ -49,6 +49,10 @@ pub struct AutotuneDecisionStreamEntry {
     pub data_quality_reason_codes: Vec<String>,
     pub decision: String,
     pub reason: String,
+    /// Sensors stopped this session for costing more than they were admitted with: what they would have said is
+    /// missing from every decision after that.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub probes_over_budget: Vec<String>,
     /// Read-only provenance/quality of an explicitly attached frame source. Older streams omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_source: Option<FrameSourceDiagnostic>,
@@ -148,6 +152,7 @@ impl AutotuneRuntime {
             reason,
             frame_source: self.frame_source_diagnostic(),
             kpi_source: self.kpi_observation.clone(),
+            probes_over_budget: self.sensor_hub.probes_over_budget(),
         }
     }
 
@@ -265,6 +270,7 @@ mod tests {
             reason: "test entry".to_owned(),
             frame_source: None,
             kpi_source: None,
+            probes_over_budget: Vec::new(),
         }
     }
 
