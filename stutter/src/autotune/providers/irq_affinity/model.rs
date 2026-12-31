@@ -485,9 +485,19 @@ fn is_reserved_class(class: TaskClass) -> bool {
     )
 }
 
+/// The mask naming one CPU, written as the kernel parses it: hex words of 32 bits, highest first, joined by commas.
 fn single_cpu_mask(cpu: u32) -> Option<String> {
-    1_u128.checked_shl(cpu).map(|mask| format!("{mask:x}"))
+    (cpu < MAX_CPUS).then(|| {
+        format!(
+            "{:x}{}",
+            1_u32 << (cpu % 32),
+            ",00000000".repeat((cpu / 32) as usize)
+        )
+    })
 }
+
+/// Beyond the largest CPU count an x86 kernel is built for.
+const MAX_CPUS: u32 = 8_192;
 
 /// The hot IRQ's aggregate time; a record without it only has the longest single run.
 fn hot_overlap_ns(signals: &ObjectiveSignals) -> u64 {
@@ -523,4 +533,19 @@ fn irq_confidence(input: &CandidateProviderInput<'_>, evidence: &IrqCandidateEvi
     );
 
     (input.observation.situation.confidence * completeness * signal_weight).clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod mask_tests {
+    #[test]
+    fn a_mask_for_a_high_cpu_is_written_in_words() {
+        assert_eq!(super::single_cpu_mask(3).as_deref(), Some("8"));
+        assert_eq!(super::single_cpu_mask(31).as_deref(), Some("80000000"));
+        assert_eq!(super::single_cpu_mask(32).as_deref(), Some("1,00000000"));
+        assert_eq!(
+            super::single_cpu_mask(200).as_deref(),
+            Some("100,00000000,00000000,00000000,00000000,00000000,00000000")
+        );
+        assert_eq!(super::single_cpu_mask(super::MAX_CPUS), None);
+    }
 }
