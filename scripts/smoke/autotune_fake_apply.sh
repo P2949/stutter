@@ -32,7 +32,8 @@ run_test() {
     fi
 }
 
-while (( SECONDS < DEADLINE )); do
+# At least one pass whatever the duration: a soak that ran nothing has not passed.
+while (( ITERATION == 0 || SECONDS < DEADLINE )); do
     ITERATION=$((ITERATION + 1))
 
     run_test fake_action_preflight_failure_blocks_apply_and_verify
