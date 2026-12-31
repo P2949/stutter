@@ -71,3 +71,14 @@ fn the_study_cpu_shares_no_core_with_housekeeping_or_the_interrupt() {
     assert_eq!(choose_study_cpu(&[0, 1, 2, 3, 4], &[0, 1, 2, 3]), Some(4));
     assert_eq!(choose_study_cpu(&[0, 1, 2, 3], &[0, 1, 2, 3]), None);
 }
+
+#[test]
+fn a_busy_study_cpu_is_not_measured_on() {
+    use super::facts::{cpu_jiffies, cpu_was_quiet};
+    let stat = "cpu  9 0 9 9 9 0 0 0\ncpu1 100 0 0 900 0 0 0 0\ncpu10 0 0 0 5 0 0 0 0\n";
+    assert_eq!(cpu_jiffies(stat, 1), Some((100, 1000)));
+    assert_eq!(cpu_jiffies(stat, 2), None);
+    assert!(cpu_was_quiet((100, 1000), (110, 1100)).is_ok());
+    assert!(cpu_was_quiet((100, 1000), (150, 1100)).is_err());
+    assert!(cpu_was_quiet((100, 1000), (100, 1000)).is_err());
+}

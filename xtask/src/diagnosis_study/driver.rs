@@ -590,6 +590,14 @@ fn continue_study(
                         "BLOCKED_RESOURCE: source or binaries changed",
                     );
                 }
+                if let Some(cpu) = header.frozen.study_cpu
+                    && let Err(reason) = super::facts::require_quiet_cpu(cpu)
+                {
+                    blocked(
+                        EXIT_BLOCKED_RESOURCE,
+                        &format!("BLOCKED_RESOURCE: {reason}"),
+                    );
+                }
                 let record = capture_once(&session, &mut host, &slot, seq, failed, &check)?;
                 study.append_run(&record)?;
                 taken += 1;

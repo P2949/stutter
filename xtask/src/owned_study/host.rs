@@ -6,7 +6,8 @@
 use std::{fs, io, path::Path};
 
 const MAX_ENTRIES: usize = 200_000;
-const MARKERS: [&str; 9] = [
+const MARKERS: [&str; 10] = [
+    "bin/lutris",
     "SteamLaunch AppId",
     "steamapps/common",
     "gamescope",

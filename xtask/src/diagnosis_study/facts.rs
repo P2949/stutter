@@ -169,6 +169,57 @@ pub fn freeze_study_cpu_only(frozen: &mut Frozen) -> Result<(), String> {
     Ok(())
 }
 
+/// More of one CPU than this, over a second, is not a quiet CPU to pin a measured target to.
+const MAX_STUDY_CPU_BUSY_PERCENT: u64 = 15;
+
+/// Busy and total jiffies of one CPU from the text of `/proc/stat`. Idle and I/O wait are not busy.
+pub fn cpu_jiffies(stat: &str, cpu: u32) -> Option<(u64, u64)> {
+    let name = format!("cpu{cpu}");
+    let line = stat
+        .lines()
+        .find(|line| line.split_whitespace().next() == Some(name.as_str()))?;
+    let fields = line
+        .split_whitespace()
+        .skip(1)
+        .take(8)
+        .map(|field| field.parse::<u64>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    let total = fields.iter().sum::<u64>();
+    let idle = fields.get(3)? + fields.get(4)?;
+    Some((total - idle, total))
+}
+
+/// Whether the CPU was doing little enough between two readings to be measured on.
+pub fn cpu_was_quiet(before: (u64, u64), after: (u64, u64)) -> Result<(), String> {
+    let (busy, total) = (
+        after.0.saturating_sub(before.0),
+        after.1.saturating_sub(before.1),
+    );
+    if total == 0 {
+        return Err("the study CPU's time did not advance".to_owned());
+    }
+    let percent = busy.saturating_mul(100) / total;
+    if percent > MAX_STUDY_CPU_BUSY_PERCENT {
+        return Err(format!(
+            "the study CPU is {percent}% busy (limit {MAX_STUDY_CPU_BUSY_PERCENT}%)"
+        ));
+    }
+    Ok(())
+}
+
+/// Watches the study CPU for a second before a capture is pinned to it.
+pub fn require_quiet_cpu(cpu: u32) -> Result<(), String> {
+    let read = || {
+        fs::read_to_string("/proc/stat")
+            .ok()
+            .and_then(|stat| cpu_jiffies(&stat, cpu))
+            .ok_or_else(|| format!("CPU {cpu}'s time cannot be read"))
+    };
+    let before = read()?;
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    cpu_was_quiet(before, read()?)
+}
+
 /// A permitted CPU outside CPU 0's core, where the desktop's housekeeping and interrupts tend to run.
 pub fn cpu_outside_housekeeping() -> Result<u32, String> {
     let allowed = allowed_cpus().ok_or("the permitted CPU list is unreadable")?;
