@@ -134,3 +134,27 @@ fn a_pass_is_recorded_only_once_its_fixtures_are_in_the_corpus() {
             .is_file()
     );
 }
+
+/// A mixed run is recorded as accepted before its fixture reaches the corpus, so a failed promotion is retried.
+#[test]
+fn an_accepted_mixed_run_missing_from_the_corpus_is_promoted_later() {
+    let guard = crate::evidence_bundle::tests::Dir::new("promote-mixed");
+    let study = study(&guard);
+    let original = study.fixtures().join("real_v2_x");
+    fs::create_dir_all(&original).expect("fixture dir");
+    fs::write(original.join("fixture.toml"), FIXTURE).expect("fixture.toml");
+    let mut mixed = run();
+    mixed.role = Role::Mixed;
+    let config = super::model::StudyConfig::parse(include_str!(
+        "../../../docs/validation/scenarios/diagnosis-v2.toml"
+    ))
+    .expect("config");
+    super::driver::promote_missing_mixed(&study, "v2-test", &config, &[mixed], &[])
+        .expect("promotion");
+    assert!(
+        study
+            .calibration()
+            .join("fixtures/real_v2_x/fixture.toml")
+            .is_file()
+    );
+}

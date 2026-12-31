@@ -334,19 +334,6 @@ mod promotion {
         promote(&study, "v2-test", &run, "scheduler-pair-0", &"b".repeat(64)).unwrap();
         promote(&study, "v2-test", &run, "scheduler-pair-0", &"b".repeat(64)).unwrap();
         let promoted = study.calibration().join("fixtures/real_v2_x");
-        // A mixed run recorded as accepted whose fixture never arrived is promoted on the next pass.
-        fs::remove_dir_all(&promoted).unwrap();
-        let mut mixed = run.clone();
-        mixed.role = Role::Mixed;
-        crate::diagnosis_study::driver::promote_missing_mixed(
-            &study,
-            "v2-test",
-            &super::config(),
-            &[mixed],
-            &[],
-        )
-        .unwrap();
-        assert!(promoted.join("fixture.toml").exists());
         assert!(
             fs::read_to_string(promoted.join("fixture.toml"))
                 .unwrap()

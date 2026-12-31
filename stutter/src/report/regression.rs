@@ -106,6 +106,11 @@ pub(super) fn ensure_comparable_sessions(
             &baseline.core.route_label,
             &current.core.route_label,
         ),
+        (
+            "scenario_hash",
+            &baseline.core.scenario_hash,
+            &current.core.scenario_hash,
+        ),
     ] {
         anyhow::ensure!(
             before == after,
@@ -139,6 +144,22 @@ fn ensure_population(diff: &RunDiffSummary, allow_removed_tasks: bool) -> anyhow
     Ok(())
 }
 
+/// Below this many wakeups measured, a run's 99th percentile is its worst sample or close to it.
+const MIN_CHECKED_SAMPLES: u64 = 100;
+
+fn ensure_enough_samples(name: &str, session: &SessionFile) -> anyhow::Result<()> {
+    let samples = session
+        .tasks
+        .iter()
+        .map(|task| task.latency.samples)
+        .fold(0_u64, u64::saturating_add);
+    anyhow::ensure!(
+        samples >= MIN_CHECKED_SAMPLES,
+        "regression_check_failed: the {name} run measured {samples} samples, fewer than {MIN_CHECKED_SAMPLES}"
+    );
+    Ok(())
+}
+
 pub fn check_regression(
     path_baseline: &Path,
     path_current: &Path,
@@ -161,6 +182,8 @@ pub fn check_regression(
     ensure_comparable_sessions(&baseline, &current)?;
     ensure_quality("baseline", path_baseline, &baseline)?;
     ensure_quality("current", path_current, &current)?;
+    ensure_enough_samples("baseline", &baseline)?;
+    ensure_enough_samples("current", &current)?;
     let diff = run_diff_summary_from_sessions(
         path_baseline,
         path_current,
@@ -326,6 +349,12 @@ mod population_tests {
             over_5ms: 0,
             scored,
         }
+    }
+
+    #[test]
+    fn a_run_with_too_few_samples_for_a_percentile_fails_the_check() {
+        let error = ensure_enough_samples("current", &SessionFile::default()).unwrap_err();
+        assert!(error.to_string().contains("fewer than 100"), "{error}");
     }
 
     #[test]
