@@ -12,8 +12,10 @@ use super::{
 };
 
 /// A unit just started may not report its invocation id yet (the job is queued, the id all zero, or one query failed).
-const INVOCATION_QUERIES: usize = 10;
-const INVOCATION_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
+/// Fifteen seconds in all: a start job can stay queued behind others for seconds, and the record is written once.
+const INVOCATION_QUERIES: usize = 60;
+const INVOCATION_PAUSE: std::time::Duration =
+    std::time::Duration::from_millis(if cfg!(test) { 1 } else { 250 });
 
 /// The started unit's invocation id, asked a bounded number of times: the record is written once, so a transient miss
 /// would otherwise leave the launch unbound for good. Nothing is ever sent again, and an id that never appears (a unit
