@@ -304,8 +304,8 @@ pub(super) fn inspect_tool_directory(spec: ToolSpec<'_>) -> anyhow::Result<Proto
 const MAX_TREE_ENTRIES: usize = 200_000;
 
 /// A digest of the names, sizes and modification times of a tool's `files/bin` and `files/lib`, of its links' targets,
-/// and of the Python files beside the `proton` script, which it imports. Contents are not read. `files/share` is left
-/// out: Proton writes there after an install. `None` when the tool has none of these.
+/// and of the Python files beside the `proton` script and in its packages, which it imports. Contents are not read.
+/// The rest of `files` is left out: Proton writes there after an install. `None` when the tool has none of these.
 fn files_tree_sha256(tool: &Path) -> anyhow::Result<Option<String>> {
     use std::os::unix::ffi::OsStrExt;
 
@@ -316,7 +316,9 @@ fn files_tree_sha256(tool: &Path) -> anyhow::Result<Option<String>> {
         .collect::<Vec<_>>();
     for entry in std::fs::read_dir(tool)? {
         let path = entry?.path();
-        if path.extension().is_some_and(|extension| extension == "py") {
+        let package = path.symlink_metadata()?.is_dir()
+            && path.file_name().is_some_and(|name| name != "files");
+        if package || path.extension().is_some_and(|extension| extension == "py") {
             pending.push(path);
         }
     }
@@ -338,6 +340,8 @@ fn files_tree_sha256(tool: &Path) -> anyhow::Result<Option<String>> {
                     "Proton program tree is too large"
                 );
             }
+        } else if !name.starts_with(b"files/") && path.extension().is_none_or(|ext| ext != "py") {
+            // Of the launcher's own folders only what it imports: not caches or logs written beside it.
         } else if metadata.is_symlink() {
             let target = std::fs::read_link(&path)?.into_os_string();
             entries.push((name, b'l', target.as_bytes().to_vec()));
@@ -466,6 +470,14 @@ mod tool_identity_tests {
         let linked = identity(spec(&tool));
         std::fs::write(tool.join("filelock.py"), "imported by proton\n").unwrap();
         assert_ne!(identity(spec(&tool)), linked);
+
+        // A package the launcher imports counts; a log written beside it does not.
+        let loose = identity(spec(&tool));
+        std::fs::create_dir(tool.join("protonfixes")).unwrap();
+        std::fs::write(tool.join("protonfixes/last.log"), "run\n").unwrap();
+        assert_eq!(identity(spec(&tool)), loose);
+        std::fs::write(tool.join("protonfixes/fix.py"), "patch\n").unwrap();
+        assert_ne!(identity(spec(&tool)), loose);
 
         std::fs::write(tool.join("user_settings.py"), "import os\n").unwrap();
         assert!(inspect_tool_directory(spec(&tool)).is_err());
