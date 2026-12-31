@@ -549,7 +549,40 @@ fn a_protected_processs_helpers_are_protected_and_what_it_launched_is_not() {
         task(14, 13, 2, TaskClass::Unknown),
     ]
     .into_iter()
+    .chain([{
+        // A worker thread of the compositor itself, classed as something else.
+        let mut thread = task(15, 1, 2, TaskClass::Game).1;
+        thread.process_pid = 10.into();
+        (thread.task_id(), thread)
+    }])
     .collect();
+
+    // A rule for that class moves the launched game and leaves the compositor's thread alone.
+    let profile = crate::profiles::Profile {
+        name: "test".to_owned(),
+        rules: vec![crate::profiles::ProfileRule {
+            affinity: Some(crate::affinity::CpuMask::parse("0").unwrap()),
+            nice: None,
+            ionice: None,
+            match_class: vec![TaskClass::Game],
+            match_comm: Vec::new(),
+        }],
+    };
+    let plan = crate::profiles::planned_profile_apply_with_readers(
+        &tasks,
+        &profile,
+        None,
+        |_| crate::affinity::CpuMask::parse("0-1").map_err(std::io::Error::other),
+        |_| Ok(0),
+        |_| Ok(0),
+    )
+    .unwrap();
+    let moved: Vec<u32> = plan
+        .affinity_changes
+        .iter()
+        .map(|change| change.record.tid.as_u32())
+        .collect();
+    assert_eq!(moved, vec![13]);
 
     let protected: Vec<u32> =
         crate::autotune::observation_builder::tasks::protected_tasks_from_active_tasks(&tasks)
@@ -557,5 +590,5 @@ fn a_protected_processs_helpers_are_protected_and_what_it_launched_is_not() {
             .map(|task| task.tid.as_u32())
             .collect();
 
-    assert_eq!(protected, vec![10, 11, 12]);
+    assert_eq!(protected, vec![10, 11, 12, 15]);
 }

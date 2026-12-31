@@ -101,8 +101,19 @@ where
     let mut plan = ProfileApplyPlan::default();
     let mut seen_cache_keys = BTreeSet::new();
     let mut pending_tids = BTreeSet::<Tid>::new();
+    // A rule matches one task's class. The other threads and helpers of a protected process carry
+    // other classes and are still that program.
+    let part_of_protected: BTreeSet<Tid> =
+        crate::autotune::observation_builder::tasks::protected_tasks_from_active_tasks(tasks)
+            .into_iter()
+            .filter(|task| !crate::autotune::observation::is_protected_task_class(task.class))
+            .map(|task| task.tid)
+            .collect();
 
     for task in tasks.values() {
+        if part_of_protected.contains(&task.task_id()) {
+            continue;
+        }
         let Some(rule) = matching_profile_rule(task, profile) else {
             continue;
         };

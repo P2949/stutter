@@ -73,10 +73,16 @@ pub(crate) fn protected_tasks_from_active_tasks(active_tasks: &TaskMap) -> Vec<P
     active_tasks
         .values()
         .filter_map(|task| {
+            let pid = task.process_id().as_u32();
             let reason = if is_protected_task_class(task.class) {
                 protected_task_reason(task.class).to_owned()
+            } else if let Some(class) = protected.get(&pid) {
+                format!(
+                    "thread of a protected process: {}",
+                    protected_task_reason(*class)
+                )
             } else {
-                let class = helper_of(task.process_id().as_u32(), &processes, &protected)?;
+                let class = helper_of(pid, &processes, &protected)?;
                 format!(
                     "helper of a protected process: {}",
                     protected_task_reason(class)
