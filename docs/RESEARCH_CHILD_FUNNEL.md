@@ -273,7 +273,7 @@ real 2026-11-15 lease it reports a valid chain that stopped in `Launching`.
   online CPUs, SMT state and every CPU's thread-sibling list, and each GPU's vendor, device and bound
   driver (`host_hardware`, read-only from `/proc` and `/sys`, no serials or paths). A host that cannot be
   read records nothing and builds no host. Verification compares and G0 names the first change
-  (`HostKernelChanged`, `HostCpuTopologyChanged`, `HostGpuChanged`, `HostHardwareNotRecorded`). On this
+  (`HostKernelChanged`, `HostCpuTopologyChanged`, `HostGpuChanged`, `HostGraphicsUserspaceUnresolved`, `HostHardwareNotRecorded`). On this
   machine: an i5-10600K whose threads pair 0/6 ... 5/11 (SMT siblings, not twelve cores), and an AMD GPU
   (0x1002:0x7550) on `amdgpu`.
 - **PLAN test crosswalk.** Every test named in PLAN's package test lists was searched for in the code.

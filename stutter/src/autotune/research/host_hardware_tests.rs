@@ -42,6 +42,11 @@ pub(in crate::autotune::research) fn fake() -> Fake {
     std::os::unix::fs::symlink(&drivers, card.join("driver")).unwrap();
     // A connector is not a card and is not read.
     write(&sys.join("class/drm/card1-DP-1/status"), "connected\n");
+    let library = base.join("store/abc123-mesa-26.3.2/lib/libvulkan_radeon.so");
+    write(&library, "driver");
+    let installed = base.join("graphics/lib/libvulkan_radeon.so");
+    std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(library, installed).unwrap();
     Fake {
         _root: root,
         roots: Roots {
@@ -73,7 +78,7 @@ fn the_kernel_cpu_topology_and_gpu_are_read_and_a_connector_is_not_a_gpu() {
             vbios: None,
             board: None,
             firmware: Default::default(),
-            userspace: None,
+            userspace: Some("mesa-26.3.2".into()),
         }]
     );
 }
@@ -318,5 +323,33 @@ fn drift_after_a_campaign_ended_is_reported_beside_its_status_and_not_as_it() {
     assert_eq!(
         drift_since_end(&f.roots, &study, uid, &campaign),
         Some("HostKernelChanged")
+    );
+}
+
+#[test]
+fn a_userspace_driver_that_cannot_be_named_is_not_left_out_of_the_record() {
+    let f = fake();
+    std::fs::remove_file(f.roots.graphics.join("lib/libvulkan_radeon.so")).unwrap();
+    assert_eq!(capture(&f.roots), Err("HostGraphicsUserspaceUnresolved"));
+}
+
+/// An end record that could not be taken is not "the campaign has not ended" (PLAN G0).
+#[test]
+fn a_failed_end_capture_is_not_replaced_by_the_host_as_it_is_later() {
+    let f = fake();
+    let dir = tempfile::tempdir().unwrap();
+    let study = std::fs::File::open(dir.path()).unwrap();
+    let uid = crate::syscall::geteuid();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    record_baseline(&f.roots, &study, uid, &"a".repeat(64)).unwrap();
+    let library = f.roots.graphics.join("lib/libvulkan_radeon.so");
+    let installed = std::fs::read_link(&library).unwrap();
+    std::fs::remove_file(&library).unwrap();
+    assert!(record_final(&f.roots, &study, uid, &"a".repeat(64)).is_err());
+    std::os::unix::fs::symlink(installed, &library).unwrap();
+
+    assert_eq!(
+        status(&f.roots, &study, uid, &"a".repeat(64)),
+        Err("HostHardwareNotRecorded")
     );
 }

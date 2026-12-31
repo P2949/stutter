@@ -181,6 +181,16 @@ fn gpus(sys: &Path, graphics: &Path) -> Result<Vec<Gpu>, &'static str> {
             userspace: userspace(sys, graphics, &driver),
             driver,
         };
+        // A driver whose userspace is known to exist and cannot be named is not an inventory without one:
+        // two records lacking it would compare equal whatever had been installed between them.
+        if gpu.userspace.is_none()
+            && matches!(
+                gpu.driver.as_str(),
+                "amdgpu" | "i915" | "xe" | "nouveau" | "nvidia"
+            )
+        {
+            return Err("HostGraphicsUserspaceUnresolved");
+        }
         cards.push((name, gpu));
     }
     // A PCI display controller the kernel exposes no DRM card for is a GPU the inventory would silently lack.
@@ -248,8 +258,18 @@ pub fn record_baseline(
         serde_json::from_slice::<Hardware>(&bytes)?;
         return Ok(());
     }
-    let hardware = capture(roots).map_err(|reason| anyhow::anyhow!(reason))?;
-    write_new(study_dir, &file, &serde_json::to_vec_pretty(&hardware)?)
+    match capture(roots) {
+        Ok(hardware) => write_new(study_dir, &file, &serde_json::to_vec_pretty(&hardware)?),
+        Err(unrecorded) => {
+            // Said in the record itself: a later report must not take the host it finds for the one that ran.
+            write_new(
+                study_dir,
+                &file,
+                &serde_json::to_vec(&Unrecorded { unrecorded })?,
+            )?;
+            anyhow::bail!(unrecorded)
+        }
+    }
 }
 
 /// Seal the identity the campaign ended on, once, when it has a baseline to be compared with: a
@@ -266,8 +286,24 @@ pub fn record_final(
     {
         return Ok(());
     }
-    let hardware = capture(roots).map_err(|reason| anyhow::anyhow!(reason))?;
-    write_new(study_dir, &file, &serde_json::to_vec_pretty(&hardware)?)
+    match capture(roots) {
+        Ok(hardware) => write_new(study_dir, &file, &serde_json::to_vec_pretty(&hardware)?),
+        Err(unrecorded) => {
+            // Said in the record itself: a later report must not take the host it finds for the one that ran.
+            write_new(
+                study_dir,
+                &file,
+                &serde_json::to_vec(&Unrecorded { unrecorded })?,
+            )?;
+            anyhow::bail!(unrecorded)
+        }
+    }
+}
+
+/// What is left in place of an end record that could not be taken. It does not read as one.
+#[derive(Serialize)]
+struct Unrecorded {
+    unrecorded: &'static str,
 }
 
 /// The recorded baseline against the hardware the campaign ended on, or against the hardware now
