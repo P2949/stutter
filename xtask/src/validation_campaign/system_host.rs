@@ -38,6 +38,7 @@ use super::{
 };
 
 mod study;
+use study::wait_for_gpu_saturation;
 pub use study::{TrafficPlan, host_is_quiet, meminfo_kb, psi_some_avg10};
 
 pub const BURST_MS: u64 = 4;
@@ -90,6 +91,7 @@ pub struct SystemCaptureHost {
     placement_result: Option<Result<(), String>>,
     irq_cpu_before: Option<std::collections::BTreeMap<u32, Vec<u64>>>,
     observed: serde_json::Map<String, Value>,
+    load: super::load_watch::LoadWatch,
 }
 
 impl SystemCaptureHost {
@@ -107,6 +109,7 @@ impl SystemCaptureHost {
             placement_result: None,
             irq_cpu_before: None,
             observed: serde_json::Map::new(),
+            load: super::load_watch::LoadWatch::real(),
         }
     }
 
@@ -155,6 +158,7 @@ impl SystemCaptureHost {
             .map_err(|e| format!("could not start {}: {e}", spec.program))?;
         let pid = child.id();
         self.children.push(child);
+        self.load.own(pid)?;
         Ok(pid)
     }
 
@@ -199,23 +203,6 @@ pub fn last_cpu(stat: &str) -> Option<u32> {
 
 fn read_proc(pid: u32, file: &str) -> Option<String> {
     fs::read_to_string(format!("/proc/{pid}/{file}")).ok()
-}
-
-/// A second render window needs a few seconds to reach full load; recording (and the busy
-/// sampler) start only once the GPU has stayed saturated for two samples, or after 20 s.
-fn wait_for_gpu_saturation() {
-    let mut consecutive = 0;
-    for _ in 0..20 {
-        consecutive = if gpu_busy_percent().is_some_and(|busy| busy >= MIN_GPU_BUSY_PCT) {
-            consecutive + 1
-        } else {
-            0
-        };
-        if consecutive >= 2 {
-            return;
-        }
-        std::thread::sleep(Duration::from_secs(1));
-    }
 }
 
 fn gpu_busy_percent() -> Option<u32> {
@@ -404,7 +391,7 @@ impl CaptureHost for SystemCaptureHost {
         if spec.interventions.contains(&InterventionKind::GpuStressor) {
             wait_for_gpu_saturation();
         }
-        Ok(())
+        self.load.check()
     }
 
     fn record(
@@ -431,7 +418,7 @@ impl CaptureHost for SystemCaptureHost {
         let probes = RecordProbes::Corpus {
             irq: self.settings.irq,
         };
-        let watch = (!cfg!(test)).then(|| super::load_watch::guard(&self.children));
+
         let response = self.send(Request::ExecuteRecording {
             attempt: self.settings.task_attempt,
             capture: self.settings.capture,
@@ -444,7 +431,7 @@ impl CaptureHost for SystemCaptureHost {
         self.gpu_samples = sampler
             .and_then(|handle| handle.join().ok())
             .unwrap_or_default();
-        super::load_watch::finish(watch)?;
+        self.load.check()?;
         let data = response?;
         if data["exit_code"].as_i64() != Some(0) {
             // The runner keeps the recorder's output next to the attempt; its tail says why.
@@ -469,6 +456,7 @@ impl CaptureHost for SystemCaptureHost {
             let _ = self.check_placement(spec);
         }
         self.wait_fixed_work(spec)?;
+        self.load.check()?;
         summarize_recording(raw)
     }
 
@@ -523,6 +511,7 @@ impl CaptureHost for SystemCaptureHost {
     }
 
     fn stop_all(&mut self) {
+        self.load.release();
         for child in &mut self.children {
             let _ = child.kill();
             let _ = child.wait();

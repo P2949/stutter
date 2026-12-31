@@ -143,6 +143,7 @@ impl SystemCaptureHost {
         self.irq_cpu_before = read_per_cpu().ok();
         for socket in sockets {
             let (pps, payload, cpus) = (plan.pps_per_thread, plan.payload, plan.cpus.clone());
+            let stop = self.load.cancel_flag();
             self.traffic.push(std::thread::spawn(move || {
                 pin_current_thread(&cpus);
                 let pump = if pps > 8_000 {
@@ -150,7 +151,15 @@ impl SystemCaptureHost {
                 } else {
                     network_irq::pump
                 };
-                pump(&socket, pps, payload, Duration::from_secs(seconds));
+                // In slices, so that a game starting ends the load within one.
+                let end = std::time::Instant::now() + Duration::from_secs(seconds);
+                while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    let left = end.saturating_duration_since(std::time::Instant::now());
+                    if left.is_zero() {
+                        break;
+                    }
+                    pump(&socket, pps, payload, left.min(Duration::from_secs(1)));
+                }
             }));
         }
         Ok(())
@@ -272,12 +281,22 @@ impl SystemCaptureHost {
         }
         let deadline = std::time::Instant::now() + Duration::from_secs(FIXED_WORK_WAIT_SECONDS);
         loop {
-            let finished = self
+            self.load.check()?;
+            let target = self
                 .children
                 .first_mut()
-                .ok_or("the fixed-work target is gone")?
-                .try_wait()
-                .map_err(|e| e.to_string())?;
+                .ok_or("the fixed-work target is gone")?;
+            let mut failed = None;
+            let finished = self.load.reap(target.id(), || match target.try_wait() {
+                Ok(status) => status,
+                Err(error) => {
+                    failed = Some(error.to_string());
+                    None
+                }
+            });
+            if let Some(error) = failed {
+                return Err(error);
+            }
             if finished.is_some() {
                 break;
             }
@@ -351,5 +370,75 @@ impl SystemCaptureHost {
             ));
         }
         Ok(())
+    }
+}
+
+/// A second render window needs a few seconds to reach full load; recording (and the busy
+/// sampler) start only once the GPU has stayed saturated for two samples, or after 20 s.
+pub(super) fn wait_for_gpu_saturation() {
+    let mut consecutive = 0;
+    for _ in 0..20 {
+        consecutive = if gpu_busy_percent().is_some_and(|busy| busy >= MIN_GPU_BUSY_PCT) {
+            consecutive + 1
+        } else {
+            0
+        };
+        if consecutive >= 2 {
+            return;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+#[cfg(test)]
+mod load_tests {
+    use super::*;
+    use crate::{
+        owned_study::host::HostState,
+        validation_campaign::{load_watch::LoadWatch, workloads::CommandSpec},
+    };
+
+    /// XT-16: every process a capture starts is watched from its start, not only while it records.
+    #[test]
+    fn a_process_the_capture_starts_is_killed_when_a_game_starts() {
+        let scratch = crate::validation_campaign::tests::Scratch::new("load-watch");
+        let dir = scratch.path().to_path_buf();
+        let mut host = SystemCaptureHost::new(HostSettings {
+            socket: dir.join("socket"),
+            campaign_id: "test".to_owned(),
+            manifest_sha256: String::new(),
+            task: "corpus",
+            task_attempt: 0,
+            capture: 0,
+            scratch: dir.clone(),
+            vkmark: crate::validation_campaign::scenarios::model::VkmarkParams {
+                light_scene: String::new(),
+                light_size: String::new(),
+                heavy_scene: String::new(),
+                heavy_size: String::new(),
+                present_mode: String::new(),
+                heavy_present_mode: String::new(),
+            },
+            nic: None,
+            irq: None,
+            workload_version: "test".to_owned(),
+            burst_ms: 1,
+            burst_period_ms: 2,
+            study_cpu: None,
+            irq_cpu: None,
+            fixed_work_ios: None,
+            gpu_stressors: 1,
+            traffic: TrafficPlan::v0_1(),
+        });
+        host.load = LoadWatch::with(Duration::from_millis(5), || {
+            HostState::Busy("steam".to_owned())
+        });
+        let started = std::time::Instant::now();
+        let spawned = host.spawn(&CommandSpec::new("sleep", &["60"]), &dir.join("log"), false);
+        let status = host.children[0].wait().unwrap();
+        assert!(!status.success(), "{status}");
+        assert!(started.elapsed() < Duration::from_secs(30));
+        assert!(spawned.is_err() || host.load.check().is_err());
+        host.stop_all();
     }
 }

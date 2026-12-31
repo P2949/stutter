@@ -283,15 +283,24 @@ fn a_game_that_starts_mid_capture_kills_the_captures_load() {
         .arg("60")
         .spawn()
         .unwrap();
-    let watch = crate::validation_campaign::load_watch::kill_owned_when_busy(
-        vec![load.id()],
+    let mut watch = crate::validation_campaign::load_watch::LoadWatch::with(
         std::time::Duration::from_millis(5),
         || HostState::Busy("steam".to_owned()),
     );
     let started = std::time::Instant::now();
+    // The process may be found busy before `own` returns; either way it is taken down and the capture refused.
+    let _ = watch.own(load.id());
     assert!(!load.wait().unwrap().success());
     assert!(started.elapsed() < std::time::Duration::from_secs(30));
-    assert!(watch.verdict(Ok(())).is_err());
+    let why = watch.check().unwrap_err();
+    assert!(why.contains("steam"), "{why}");
+    // What is started after that is taken down at once.
+    let mut late = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    assert!(watch.own(late.id()).is_err());
+    assert!(!late.wait().unwrap().success());
 }
 
 /// Everything that starts live work asks for an idle host first; a new entry point belongs in this list.
