@@ -293,7 +293,12 @@ pub(crate) trait InFlight: Contested {
 
 #[inline(always)]
 pub(crate) fn issue_in_flight<M: InFlight>(requests: &mut M, key: u64, start: IoStart) -> bool {
-    requests.put_new_start(key, start) || contest(requests, key)
+    if requests.put_new_start(key, start) {
+        return true;
+    }
+    // Refused because one is there is a collision the mark records; refused by a full map is a request lost.
+    let held = requests.start(key).is_some();
+    contest(requests, key) && held
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -302,6 +307,8 @@ pub(crate) enum Completed {
     /// A measured request whose completion cannot be told from another's.
     Refused,
     Nothing,
+    /// The rest of a partial completion could not be kept.
+    Lost,
 }
 
 /// A completion of `nr_sector` sectors under `key`. What a partial completion leaves starts further on,
@@ -337,8 +344,11 @@ pub(crate) fn complete_in_flight<M: InFlight>(
     }
     if nr_sector < start.nr_sector {
         start.nr_sector -= nr_sector;
-        let _ = issue_in_flight(requests, rest_key, start);
-        return Completed::Nothing;
+        return if issue_in_flight(requests, rest_key, start) {
+            Completed::Nothing
+        } else {
+            Completed::Lost
+        };
     }
     if measured {
         Completed::Measured(start)

@@ -535,7 +535,8 @@ fn a_refused_start_marks_its_key_so_that_its_completion_takes_no_other() {
         full: true,
         ..Default::default()
     };
-    assert!(issue_in_flight(&mut flight, 7, start(FOREIGN_QUEUER, 8)));
+    // Marked, and reported as not kept: the loss is counted.
+    assert!(!issue_in_flight(&mut flight, 7, start(FOREIGN_QUEUER, 8)));
     flight.full = false;
     issue_in_flight(&mut flight, 7, start(213, 8));
     assert_eq!(

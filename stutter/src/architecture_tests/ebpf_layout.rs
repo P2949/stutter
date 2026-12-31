@@ -187,6 +187,14 @@ fn the_capacity_guide_names_every_map_and_says_which_ones_evict() {
             maps.push((name.to_owned(), kind.trim().starts_with("Lru")));
         }
     }
+    let slots = format!("| `{}` |", stutter_common::DROP_COUNTERS_MAX);
+    assert!(
+        guide
+            .lines()
+            .any(|line| line.starts_with("| `DROP_COUNTERS_MAX`") && line.contains(&slots)),
+        "the guide's DROP_COUNTERS_MAX is not {}",
+        stutter_common::DROP_COUNTERS_MAX
+    );
     assert!(maps.len() > 10, "{maps:?}");
     for (name, lru) in maps {
         // The counter array is documented by the constant that sizes it.

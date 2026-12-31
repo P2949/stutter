@@ -115,6 +115,10 @@ pub(crate) fn try_block_rq_complete(ctx: TracePointContext) -> u32 {
                 None
             }
             Completed::Nothing => None,
+            Completed::Lost => {
+                increment_drop_counter(DROP_BLOCK_START_INSERT_FAILED);
+                None
+            }
         }
     } else {
         let started = InFlightMaps.start(key);
