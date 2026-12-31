@@ -7,7 +7,7 @@ use crate::autotune::{
     live_experiment::{
         kept_rollback::worker_managed,
         restoration::Exits,
-        rollback::{Restoration, restoration, with_token_tasks},
+        rollback::{Restoration, covering, restoration, with_token_tasks},
     },
     objective::{
         FRAME_MINIMUM_SAMPLES, ObjectiveComparisonInput, ObjectiveKind, ObjectiveSignalQuality,
@@ -83,10 +83,12 @@ impl LiveExperimentManager {
 
         // A single-use token the worker has answered is not sent again; only the read-back is repeated.
         let acknowledged = self.restore_acknowledged.as_ref() == Some(&experiment.experiment_id);
+        let mut all_listed = true;
         let (post_rollback_active_config, exits) = if input.simulate_action_effects {
             (None, Exits::default())
         } else {
-            let read_back = with_token_tasks(observation, &experiment.rollback);
+            let (read_back, listed) = with_token_tasks(observation, &experiment.rollback);
+            all_listed = listed;
             let snapshot = if acknowledged && worker_managed(input, &experiment) {
                 executor.observe_restored(&read_back)
             } else {
@@ -103,11 +105,14 @@ impl LiveExperimentManager {
         };
 
         let restored = (!input.simulate_action_effects).then(|| {
-            restoration(
-                &experiment,
-                post_rollback_active_config.as_ref(),
-                observation,
-                &exits,
+            covering(
+                restoration(
+                    &experiment,
+                    post_rollback_active_config.as_ref(),
+                    observation,
+                    &exits,
+                ),
+                all_listed,
             )
         });
         let exited = matches!(restored, Some(Restoration::Exited));

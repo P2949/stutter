@@ -272,7 +272,11 @@ pub fn export_bundle(root: &Path, raw: &Path, out: &Path) -> anyhow::Result<()> 
             redactor.sanitize(&serde_json::to_string_pretty(&receipt)?),
         )?;
         // 4. Pre-manifest validation record, README, then the manifest last.
-        fs::write(partial.join("README.md"), readme(&receipt))?;
+        // The README says nothing the sanitized receipt does not.
+        let published: Value =
+            serde_json::from_str(&redactor.sanitize(&serde_json::to_string_pretty(&receipt)?))
+                .context("the receipt did not survive sanitizing")?;
+        fs::write(partial.join("README.md"), readme(&published))?;
         let pre = run_checks(&partial)?
             .into_iter()
             .filter(|(name, _, _)| name != "required_files" && name != "manifest")

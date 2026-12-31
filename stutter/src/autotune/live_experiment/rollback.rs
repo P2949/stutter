@@ -9,11 +9,13 @@ use crate::{
     },
 };
 
-/// `observation` with a task for every thread the token names that it does not hold, so that the read-back covers them.
+/// `observation` with a task for every thread the token names that it does not hold, so that the read-back covers them,
+/// and whether every live process of the token had its threads listed.
 pub(super) fn with_token_tasks(
     observation: &AutotuneObservation,
     token: &RollbackToken,
-) -> AutotuneObservation {
+) -> (AutotuneObservation, bool) {
+    let mut all_listed = true;
     let mut observation = observation.clone();
     let mut tasks = super::restoration::token_tasks(token);
     // A thread made while the action held is in no token and may not be scored; its process's list has it.
@@ -22,8 +24,25 @@ pub(super) fn with_token_tasks(
         .filter_map(|(_, process_pid)| *process_pid)
         .collect();
     for process in processes {
-        let listed = std::fs::read_dir(format!("/proc/{}/task", process.as_u32()));
-        for entry in listed.into_iter().flatten().flatten() {
+        let gone = |error: &std::io::Error| {
+            error.kind() == std::io::ErrorKind::NotFound
+                || error.raw_os_error() == Some(libc::ESRCH)
+        };
+        let listed = match std::fs::read_dir(format!("/proc/{}/task", process.as_u32())) {
+            Ok(listed) => listed,
+            Err(error) => {
+                all_listed &= gone(&error);
+                continue;
+            }
+        };
+        for entry in listed {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    all_listed &= gone(&error);
+                    continue;
+                }
+            };
             if let Some(tid) = entry.file_name().to_str().and_then(|tid| tid.parse().ok()) {
                 tasks.push((stutter_core::ids::Tid::new(tid), Some(process)));
             }
@@ -42,7 +61,20 @@ pub(super) fn with_token_tasks(
             });
         }
     }
-    observation
+    (observation, all_listed)
+}
+
+/// A read-back that could not cover every thread verifies nothing.
+pub(super) fn covering(restored: Restoration, all_listed: bool) -> Restoration {
+    match restored {
+        Restoration::Verified(_) if !all_listed => Restoration::Unresolved(RollbackVerification {
+            verified: false,
+            expected: "every thread of the target read back".to_owned(),
+            actual: "a live process's threads could not be listed".to_owned(),
+            reason_code: "rollback_threads_unlisted".to_owned(),
+        }),
+        other => other,
+    }
 }
 
 /// Whether an acknowledged rollback left the action restored.

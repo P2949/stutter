@@ -2,7 +2,7 @@
 //! as kept, and released (rolled back, then retired) when the workload or the controller ends.
 use super::{
     journal::{controller_journal_path, write_controller_journal_phase_for_live_experiment},
-    rollback::{Restoration, restoration, with_token_tasks},
+    rollback::{Restoration, covering, restoration, with_token_tasks},
     *,
 };
 use crate::{
@@ -139,7 +139,7 @@ impl LiveExperimentManager {
             };
             // Simulated effects never reached the host, so there is nothing to restore. A single-use token the worker
             // has answered is not sent again; only the read-back is repeated.
-            let read_back = with_token_tasks(observation, &experiment.rollback);
+            let (read_back, all_listed) = with_token_tasks(observation, &experiment.rollback);
             let result = if input.simulate_action_effects {
                 Ok(None)
             } else if kept.restore_acknowledged && worker_managed(input, &experiment) {
@@ -152,11 +152,14 @@ impl LiveExperimentManager {
                 Err(_) => None,
                 Ok(_) if input.simulate_action_effects => Some("rollback_simulated"),
                 Ok(after) => Some(
-                    match restoration(
-                        &experiment,
-                        after.as_ref(),
-                        observation,
-                        &executor.exited_tasks(&experiment.rollback),
+                    match covering(
+                        restoration(
+                            &experiment,
+                            after.as_ref(),
+                            observation,
+                            &executor.exited_tasks(&experiment.rollback),
+                        ),
+                        all_listed,
                     ) {
                         Restoration::Verified(_) => "rollback_verified",
                         Restoration::Exited => "rollback_completed_target_exited",

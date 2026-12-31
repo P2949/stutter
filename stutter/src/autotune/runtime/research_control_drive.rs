@@ -683,18 +683,4 @@ impl ResearchCoordinator {
         }
         result.is_ok()
     }
-
-    /// Locate the campaign's private study directory for Report/Verify.
-    pub(super) fn open_campaign_study_dir(&self) -> Option<File> {
-        let digest = self
-            .active
-            .as_ref()
-            .map(|active| active.intent_sha256.as_str())
-            .or_else(|| self.terminal.as_ref().map(|t| t.intent_sha256.as_str()))?;
-        let study =
-            File::from(crate::syscall::open_dir_no_symlinks(self.study_dir.as_deref()?).ok()?);
-        use std::os::fd::AsFd;
-        let dir = crate::syscall::openat_dir_nofollow(study.as_fd(), digest.get(..16)?).ok()?;
-        Some(File::from(dir))
-    }
 }

@@ -33,9 +33,10 @@ pub(super) fn observe_progress(
             return;
         }
     }
-    // The newest observation is replaced until it stands far enough from the one before it.
+    // The newest observation is replaced until it stands far enough from the one before it, so that all kept ones
+    // but the newest are at least the spacing apart, whatever the cadence of looking.
     if let [.., previous, last] = progress.as_mut_slice()
-        && at_unix - previous.at_unix <= PROGRESS_SPACING_SECONDS
+        && last.at_unix - previous.at_unix < PROGRESS_SPACING_SECONDS
     {
         *last = ProgressSample { at_unix, units };
         return;

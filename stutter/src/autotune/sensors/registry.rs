@@ -170,6 +170,11 @@ impl SensorRegistry {
 
     pub fn register(&mut self, sensor: Box<dyn Sensor>) {
         let descriptor = sensor.descriptor();
+        // What a sensor has cost, and its rejection, outlast a change of what it watches.
+        let (account, rejected) = self
+            .entries
+            .get(descriptor.id)
+            .map_or_else(Default::default, |entry| (entry.account, entry.rejected));
         self.entries.insert(
             descriptor.id,
             Entry {
@@ -181,8 +186,8 @@ impl SensorRegistry {
                 cost_ns: 0,
                 min_interval_ns: 0,
                 last_sample_ns: None,
-                account: CostAccount::default(),
-                rejected: false,
+                account,
+                rejected,
             },
         );
     }
@@ -283,6 +288,8 @@ impl SensorRegistry {
         }
         sensor.start().map_err(AdmissionDenied::StartFailed)?;
         entry.running_since = Some(now_ns);
+        // However it last stopped, the time since is not its own.
+        entry.account.pause();
         Ok(())
     }
 

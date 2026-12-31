@@ -212,4 +212,10 @@ fn a_sensor_over_its_admitted_cost_is_rejected_and_a_guard_is_not() {
         registry.activate("costly", 32_000_000_000),
         Err(AdmissionDenied::OverBudget)
     );
+    // Registered again for another target, it is still rejected.
+    registry.register(Box::new(Costly("costly")));
+    assert_eq!(
+        registry.activate("costly", 33_000_000_000),
+        Err(AdmissionDenied::OverBudget)
+    );
 }

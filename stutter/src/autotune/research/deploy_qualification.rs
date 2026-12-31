@@ -341,7 +341,11 @@ fn configuration_revision(system: &Path) -> Option<String> {
 pub fn gather(receipt: &mut DeployReceipt, smoke_dir: Option<&Path>) -> anyhow::Result<()> {
     receipt.smoke = smoke_dir.map(read_smoke).transpose()?;
     receipt.toplevel = bound_toplevel(Path::new("/run/current-system"), &receipt.units);
-    receipt.configuration_revision = configuration_revision(Path::new("/run/current-system"));
+    // Of the closure just bound, not of whatever is current by now.
+    receipt.configuration_revision = receipt
+        .toplevel
+        .as_deref()
+        .and_then(|toplevel| configuration_revision(Path::new(toplevel)));
     receipt.rollback_toplevel = previous_generation(Path::new("/nix/var/nix/profiles"));
     receipt.retained_toplevels = retained_generations(Path::new("/nix/var/nix/profiles"));
     Ok(())

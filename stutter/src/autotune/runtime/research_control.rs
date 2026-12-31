@@ -25,6 +25,8 @@ use super::research_recovery::{RecoveredCampaign, RecoveryJob};
 mod admission;
 #[path = "research_control_commands.rs"]
 mod commands;
+#[path = "research_control_confinement.rs"]
+mod confinement;
 #[path = "research_control_drive.rs"]
 mod drive;
 #[path = "research_control_finalize.rs"]
@@ -148,6 +150,8 @@ impl ResearchCoordinator {
         self.active.is_some()
             || self.terminal_recheck_pending
             || self.storage_blocker == Some("UnsafeToResume")
+            // A game that may still be confined is nobody else's to act on.
+            || self.storage_blocker == Some("BlockedConfinementUnsettled")
     }
 
     pub(super) fn host_refresh_complete(&self) -> bool {

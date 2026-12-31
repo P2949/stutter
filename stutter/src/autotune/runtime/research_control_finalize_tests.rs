@@ -106,6 +106,7 @@ fn an_unsettled_confinement_blocks_until_a_later_look_settles_it() {
         Some("BlockedConfinementUnsettled")
     );
     assert!(coordinator.finalization_due());
+    assert!(coordinator.owns_action_slot());
     coordinator.drive_finalization(1);
     assert_eq!(
         coordinator.storage_blocker,

@@ -33,8 +33,8 @@ const EMAIL_PLACEHOLDER: &str = "<EMAIL>";
 /// end of string or line, or the end of the line. What follows it on the line may be lost, never published.
 static MOUNT_PATH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r"(?:(?<![A-Za-z0-9._>-])|(?<=-[IL]))/(?:run/media|mnt|media|srv|data)/",
-        r#"(?:(?!\\["nr])[^"\n])+"#,
+        r"(?:(?<![A-Za-z0-9._\-])(?<![A-Z_]>)|(?<=-[IL]))/(?:run/media|mnt|media|srv|data)/",
+        r#"(?:(?!\\+["nr])[^"\n])+"#,
     ))
     .expect("a fixed pattern compiles")
 });
@@ -42,19 +42,38 @@ static MOUNT_PATH: LazyLock<Regex> = LazyLock::new(|| {
 /// An absolute path under no root that describes the system rather than its owner: what is published is listed, and
 /// everything else is taken out to the end of its quotes or line.
 static UNLISTED_PATH: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-        r"(?:(?<![A-Za-z0-9._>}\-/<])|(?<=file://))/",
-        r"(?!(?:nix|proc|sys|dev|usr|etc|bin|sbin|boot|build|org|var/lib/stutter|run/current-system",
-        r"|run/booted-system|run/wrappers|run/stutter|system\.slice|user\.slice|init\.scope)(?![A-Za-z0-9_.\-]))",
-        r#"[A-Za-z0-9._~\-]+/(?:(?!\\["nr])[^"\n])*"#,
+    let start = concat!(
+        r"(?:(?<![A-Za-z0-9._}\-/<])(?<![A-Z_]>)|(?<=file://)|(?<=-[IL]))",
+        r"(?:(?<![A-Za-z]:)//+|/)",
+    );
+    let listed = concat!(
+        r"(?!(?:nix|proc|sys|dev|usr|etc|bin|sbin|lib|lib64|boot|build|org|var/lib/stutter",
+        r"|run/current-system|run/booted-system|run/wrappers|run/stutter|system\.slice|user\.slice",
+        r"|init\.scope)(?![A-Za-z0-9_.\-]))",
+    );
+    // A path of two or more parts runs to the end of its quotes or line; one of a single part only where a value
+    // starts.
+    Regex::new(&format!(
+        r#"{start}{listed}[^/\s"\\<>|][^/"\n\\<>]{{0,80}}/(?:(?!\\+["nr])[^"\n])*|(?<=[="'])/{listed}[^/\s"'\\<>]+(?=["'\s]|$)"#
+    ))
+    .expect("a fixed pattern compiles")
+});
+
+/// A secret whose name and value stand on different lines, as a pretty-printed argument list or a shell
+/// continuation puts them.
+static SECRET_SPLIT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r#"(?i)({SECRET_NAME}[\\"' \t=:,]*\r?\n[\\"' \t=:,\r\n]*)(?!sanitized-secret|null\b|true\b|false\b|--|[{{}}\[\]<])((?:[^\s\\"',\]}}]|,(?![\s"'}}\]])){{4,}})"#
     ))
     .expect("a fixed pattern compiles")
 });
 
 /// A drive letter and what follows it, such as a Wine path to the host's files.
 static WINDOWS_PATH: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?<![A-Za-z0-9])[A-Za-z]:(?:\\{1,4}(?![nrt](?![A-Za-z]))|/(?!/))[^"\n]+"#)
-        .expect("a fixed pattern compiles")
+    Regex::new(
+        r#"(?<![A-Za-z0-9])[A-Za-z]:(?:\\{1,4}(?![nrt](?![A-Za-z]))|/(?!/))(?:(?!\\+")[^"\n])+"#,
+    )
+    .expect("a fixed pattern compiles")
 });
 
 static RUNTIME_DIR: LazyLock<Regex> =
@@ -72,7 +91,7 @@ const SECRET_NAME: &str = concat!(
 /// A quoted secret, which may hold spaces. Group 1 is what stays.
 static SECRET_QUOTED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r#"(?i)({SECRET_NAME}(?:\\*["'])?[ \t]*[=:, ][ \t]*\\*["'])(?!sanitized-secret|--|[{{\[<])([^"'\\\n]{{4,}})(?=\\*["'])"#
+        r#"(?i)({SECRET_NAME}(?:\\*["'])?[ \t]*[=:, ][ \t]*\\*["'])(?!sanitized-secret|--|[{{\[<])(?:(?<=")[^"\\\n]{{4,}}(?=\\*")|(?<=')[^'\\\n]{{4,}}(?=\\*'))"#
     ))
     .expect("a fixed pattern compiles")
 });
@@ -81,7 +100,7 @@ static SECRET_QUOTED: LazyLock<Regex> = LazyLock::new(|| {
 /// `["--auth-token","X"]`, `"api_key": "X"`, escaped or not. Group 1 is what stays.
 static SECRET_VALUE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r#"(?i)({SECRET_NAME}[\\"' \t=:,]+)(?!sanitized-secret|null\b|true\b|false\b|--|[{{\[<])((?:[^\s\\"',\]}}]|,(?![\s"'}}\]])){{4,}})"#
+        r#"(?i)({SECRET_NAME}[\\"' \t=:,]+)(?!sanitized-secret|null\b|true\b|false\b|--|[{{\[<])((?:[^\s\\"',\]}}]|,(?![\s"'}}\]])|'(?![\s,;)\]}}"']|$)){{4,}})"#
     ))
     .expect("a fixed pattern compiles")
 });
@@ -91,7 +110,7 @@ static SECRET_ASSIGNED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r#"(?i)((?:token|secret|password|passwd)\\*["']?[ \t]*[=:][ \t]*\\*["']?)"#,
         r#"(?!sanitized-secret|null\b|true\b|false\b|[{\[<\\"'])"#,
-        r#"((?:[^\s\\"',\]}]|,(?![\s"'}\]])){4,})"#,
+        r#"((?:[^\s\\"',\]}]|,(?![\s"'}\]])|'(?![\s,;)\]}"']|$)){4,})"#,
     ))
     .expect("a fixed pattern compiles")
 });
@@ -109,7 +128,7 @@ static COOKIE: LazyLock<Regex> = LazyLock::new(|| {
 static AUTHORIZATION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r#"(?i)(authorization\\*["']?[ \t]*[:=][ \t]*\\*["']?(?:(?:basic|bearer|token)[ \t]+)?)"#,
-        r#"(?!sanitized-secret|basic\b|bearer\b|token\b|null\b|[{\[<\\"'])([^\s\\"',]{4,})"#,
+        r#"(?!sanitized-secret|basic\b|bearer\b|token\b|null\b|[{\[<\\"'])((?:[^\s\\"',]|'(?![\s,;)\]}"']|$)){4,})"#,
     ))
     .expect("a fixed pattern compiles")
 });
@@ -172,7 +191,9 @@ fn replace_name(text: &str, needle: &str, replacement: &str) -> String {
         let joined_before =
             start > 0 && bytes[start - 1].is_ascii_alphanumeric() && !after_escape(bytes, start);
         let joined_after = end < bytes.len() && bytes[end].is_ascii_alphanumeric();
-        if !joined_before && !joined_after {
+        // A placeholder that spells the name is not the name.
+        let placeholder = start > 0 && text.get(start - 1..=end) == Some(replacement);
+        if !joined_before && !joined_after && !placeholder {
             out.push_str(&text[copied..start]);
             out.push_str(replacement);
             copied = end;
@@ -249,7 +270,13 @@ impl Redactor {
             .replace_all(&text, "${1}sanitized-secret")
             .into_owned();
         text = redact_identifiers(&text);
-        for secret in [&SECRET_QUOTED, &SECRET_VALUE, &SECRET_ASSIGNED, &COOKIE] {
+        for secret in [
+            &SECRET_QUOTED,
+            &SECRET_VALUE,
+            &SECRET_SPLIT,
+            &SECRET_ASSIGNED,
+            &COOKIE,
+        ] {
             text = secret
                 .replace_all(&text, "${1}sanitized-secret")
                 .into_owned();
@@ -394,6 +421,9 @@ pub(crate) fn scan(text: &str, literal_hashes: &BTreeSet<String>) -> Vec<Finding
         if MOUNT_PATH.is_match(line).unwrap_or(true) {
             push("mount-path");
         }
+        if UNLISTED_PATH.is_match(line).unwrap_or(true) {
+            push("unlisted-path");
+        }
         if contains_email(line) {
             push("email");
         }
@@ -405,6 +435,13 @@ pub(crate) fn scan(text: &str, literal_hashes: &BTreeSet<String>) -> Vec<Finding
         {
             push("local-identity");
         }
+    }
+    // Line by line cannot see a name and its value on two lines.
+    for found in SECRET_SPLIT.find_iter(text) {
+        findings.push(Finding {
+            kind: "credential",
+            line: found.map_or(0, |found| text[..found.start()].lines().count().max(1)),
+        });
     }
     findings.sort_by_key(|finding| (finding.line, finding.kind));
     findings.dedup();
@@ -592,6 +629,39 @@ mod tests {
         ] {
             assert_eq!(redactor().sanitize(text), text);
         }
+    }
+
+    /// The third review's forms that came through unchanged.
+    #[test]
+    fn split_lines_apostrophes_and_odd_path_forms_do_not_survive() {
+        for (text, leaked) in [
+            ("\"--auth-token\",\n  \"DUMMYVALUE123\"", "DUMMYVALUE"),
+            ("game --auth-token \\\n  DUMMYVALUE123", "DUMMYVALUE"),
+            (r#"{"token":"abc'defghij"}"#, "defghij"),
+            (r#"GITHUB_TOKEN="ab'cdefghij""#, "cdefghij"),
+            (r#"{"client_secret":"abcd'EFGHIJKL"}"#, "EFGHIJKL"),
+            ("cwd /Games SSD/holiday/save", "holiday"),
+            ("/Bob's Stuff/diary", "diary"),
+            ("//opt/private/x", "private"),
+            ("cwd=/vault", "vault"),
+            ("cc -L/opt/private/lib", "private"),
+            ("x 2>/opt/private/log", "private"),
+            ("x 2>/mnt/private/log", "private"),
+        ] {
+            let clean = redactor().sanitize(text);
+            assert!(!clean.contains(leaked), "{text} -> {clean}");
+            assert!(scan(&clean, &BTreeSet::new()).is_empty(), "{clean}");
+            assert_eq!(redactor().sanitize(&clean), clean);
+        }
+        for text in [r"\/opt\/private\/x", "%2Fopt%2Fprivate"] {
+            assert!(!scan(text, &BTreeSet::new()).is_empty(), "{text}");
+        }
+        let command = r#"{"cmd": "wine \"Z:\\games\\x.exe\" -v"}"#;
+        let clean = redactor().sanitize(command);
+        assert_eq!(clean, r#"{"cmd": "wine \"<WINDOWS_PATH>\" -v"}"#);
+        let named_user = Redactor::for_machine("/r", "/c", &[], &["user".to_owned()], Some("host"));
+        let once = named_user.sanitize("user@x /user.slice/a host");
+        assert_eq!(named_user.sanitize(&once), once);
     }
 
     #[test]
