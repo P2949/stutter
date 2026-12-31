@@ -376,6 +376,7 @@ mod tests {
             cpu_sensor: None,
             gpu_sensor: None,
             cpu_policy: None,
+            tuning_owners: None,
             cpu_limit_mc: None,
             gpu_limit_mc: None,
         }
@@ -431,6 +432,7 @@ mod tests {
         let legacy = rule_with(band());
         let limited = |cpu: Option<i32>, gpu: Option<i32>| {
             rule_with(super::super::thermal::ThermalBand {
+                tuning_owners: None,
                 cpu_limit_mc: cpu,
                 gpu_limit_mc: gpu,
                 ..band()

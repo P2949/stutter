@@ -23,6 +23,7 @@ fn no_attempt_starts_until_the_machine_is_inside_the_frozen_band_and_steady() {
         cpu_sensor: None,
         gpu_sensor: None,
         cpu_policy: None,
+        tuning_owners: None,
         cpu_limit_mc: None,
         gpu_limit_mc: None,
     };
@@ -77,6 +78,7 @@ fn a_thermal_wait_that_never_settles_is_terminal_with_its_typed_reason() {
         cpu_sensor: None,
         gpu_sensor: None,
         cpu_policy: None,
+        tuning_owners: None,
         cpu_limit_mc: None,
         gpu_limit_mc: None,
     };
@@ -152,6 +154,7 @@ fn the_port_is_handed_a_thermal_read_that_refuses_once_the_machine_leaves_the_ba
         cpu_sensor: None,
         gpu_sensor: None,
         cpu_policy: None,
+        tuning_owners: None,
         cpu_limit_mc: None,
         gpu_limit_mc: None,
     };
@@ -191,6 +194,7 @@ fn every_persistent_thermal_refusal_ends_in_its_typed_terminal_answer() {
         cpu_sensor: None,
         gpu_sensor: None,
         cpu_policy: None,
+        tuning_owners: None,
         cpu_limit_mc: Some(95_000),
         gpu_limit_mc: Some(100_000),
     };

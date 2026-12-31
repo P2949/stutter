@@ -20,6 +20,7 @@ fn band() -> ThermalBand {
         cpu_sensor: None,
         gpu_sensor: None,
         cpu_policy: None,
+        tuning_owners: None,
         cpu_limit_mc: None,
         gpu_limit_mc: None,
     }
@@ -40,6 +41,7 @@ const NO_LIMITS: ThermalReading = ThermalReading {
     tuning_owners: None,
     cpu_busy_ticks: None,
     cpu_total_ticks: None,
+    game_cpu_ticks: None,
 };
 
 fn at(seconds: u64) -> Duration {
@@ -256,6 +258,7 @@ fn the_dispatch_recheck_refuses_a_cold_machine_and_changed_limits_like_the_admis
         cpu_sensor: None,
         gpu_sensor: None,
         cpu_policy: None,
+        tuning_owners: None,
         cpu_limit_mc: Some(95_000),
         gpu_limit_mc: Some(100_000),
     };

@@ -370,11 +370,12 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
             .ok()
             .and_then(|mut last| last.take())
             .unwrap_or((early, early_limit));
-        Some(super::thermal::ThermalContext {
-            start,
-            limit,
-            end: super::thermal::read(&self.hwmon_root),
-        })
+        let mut end = super::thermal::read(&self.hwmon_root);
+        end.game_cpu_ticks = self.port.game_process().and_then(|game| {
+            let proc_root = std::path::Path::new("/proc");
+            super::thermal::process_cpu_ticks(proc_root, game.pid.as_u32(), game.start_ticks)
+        });
+        Some(super::thermal::ThermalContext { start, limit, end })
     }
 
     fn set_thermal_band(&mut self, band: Option<super::thermal::ThermalBand>) {

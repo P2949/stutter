@@ -25,6 +25,45 @@ fn a_reading_records_the_tuning_owners_and_the_hosts_cpu_time() {
     write("proc/2/comm", "ananicy-cpp\n");
     let tuned = read(&hwmon);
     assert_ne!(tuned.tuning_owners, quiet.tuning_owners);
+    // A tool that stays running and changes the GPU's cap, level or profile is a change too.
+    write("sys/class/hwmon/hwmon0/name", "amdgpu\n");
+    for (file, before, after) in [
+        ("power1_cap", "300000000", "250000000"),
+        ("device/power_dpm_force_performance_level", "auto", "high"),
+        ("device/pp_power_profile_mode", "0 BOOTUP *", "1 3D *"),
+    ] {
+        let path = format!("sys/class/hwmon/hwmon0/{file}");
+        write(&path, before);
+        let was = read(&hwmon).tuning_owners;
+        assert!(was.is_some());
+        write(&path, after);
+        assert_ne!(read(&hwmon).tuning_owners, was, "{file}");
+    }
+    // The game's own CPU time is read only for the very process that was attested.
+    let stat = "7 (a) b) R 1 1 1 0 -1 0 0 0 0 0 30 12 0 0 20 0 1 0 555 0 0";
+    write("proc/7/stat", stat);
+    let proc_root = root.path().join("proc");
+    assert_eq!(process_cpu_ticks(&proc_root, 7, 555), Some(42));
+    assert_eq!(process_cpu_ticks(&proc_root, 7, 556), None);
+    assert_eq!(process_cpu_ticks(&proc_root, 8, 555), None);
+
+    // A confirmation is held to the owners its pilot ran under.
+    let under = |owners: Option<u64>| {
+        let at = ThermalReading {
+            tuning_owners: owners,
+            ..reading(55_000, 48_000)
+        };
+        Some(ThermalContext {
+            start: at,
+            end: at,
+            limit: ThermalReading::default(),
+        })
+    };
+    let frozen = band([under(Some(1)), under(Some(1))]).unwrap();
+    assert!(frozen.admits(under(Some(1))));
+    assert!(!frozen.admits(under(Some(2))));
+    assert!(!frozen.admits(under(None)));
+    assert!(band([under(Some(1)), under(Some(2))]).is_none());
 
     let attempt = |owners: Option<u64>| {
         let at = ThermalReading {

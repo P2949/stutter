@@ -45,6 +45,10 @@ pub struct ThermalReading {
     pub cpu_busy_ticks: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu_total_ticks: Option<u64>,
+    /// CPU time the game process had used when the result arrived (on the end reading only): the host's busy time over
+    /// the attempt less this is the load beside the game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_cpu_ticks: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,14 +86,43 @@ pub fn read(hwmon_root: &Path) -> ThermalReading {
         .flatten();
     reading.oom_kills = root.and_then(|root| oom_kills(&root.join("proc/vmstat")));
     reading.tuning_owners =
-        root.and_then(|root| tuning_owners(&root.join("proc"), &root.join("sys")));
+        root.and_then(|root| tuning_owners(&root.join("proc"), &root.join("sys"), hwmon_root));
     if let Some((busy, total)) = root.and_then(|root| cpu_ticks(&root.join("proc/stat"))) {
         (reading.cpu_busy_ticks, reading.cpu_total_ticks) = (Some(busy), Some(total));
     }
     reading
 }
 
-fn tuning_owners(proc_root: &Path, sys_root: &Path) -> Option<u64> {
+/// The GPU's power settings a tool can change while staying running: the power cap, the forced performance level and
+/// the power profile. A file that is absent is recorded as absent; one that cannot be read leaves the state unknown.
+fn gpu_power_settings(hwmon_root: &Path) -> Option<String> {
+    let mut devices = Vec::new();
+    for entry in std::fs::read_dir(hwmon_root).ok()? {
+        let dir = entry.ok()?.path();
+        if std::fs::read_to_string(dir.join("name")).is_ok_and(|name| name.trim() == "amdgpu") {
+            devices.push(dir);
+        }
+    }
+    devices.sort_unstable();
+    let mut settings = String::new();
+    for dir in devices {
+        for file in [
+            "power1_cap",
+            "device/power_dpm_force_performance_level",
+            "device/pp_power_profile_mode",
+        ] {
+            match std::fs::read_to_string(dir.join(file)) {
+                Ok(text) => settings.push_str(text.trim()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return None,
+            }
+            settings.push('\0');
+        }
+    }
+    Some(settings)
+}
+
+fn tuning_owners(proc_root: &Path, sys_root: &Path, hwmon_root: &Path) -> Option<u64> {
     use crate::integrations::{Daemon, SchedExt};
     let report = crate::integrations::probe(proc_root, sys_root);
     if report.sched_ext == SchedExt::Unknown
@@ -101,7 +134,23 @@ fn tuning_owners(proc_root: &Path, sys_root: &Path) -> Option<u64> {
         return None;
     }
     let text = format!("{:?}{:?}", report.sched_ext, report.daemons);
-    Some(digest([text.as_str()]))
+    let gpu = gpu_power_settings(hwmon_root)?;
+    Some(digest([text.as_str(), gpu.as_str()]))
+}
+
+/// CPU time the process has used, all its threads included, in the ticks of `/proc/stat`; `None` once it is gone or is
+/// another process.
+pub fn process_cpu_ticks(proc_root: &Path, pid: u32, start_ticks: u64) -> Option<u64> {
+    let stat = std::fs::read_to_string(proc_root.join(pid.to_string()).join("stat")).ok()?;
+    // The name may hold spaces and parentheses; the fields start after the last one.
+    let fields = stat
+        .rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    let number = |index: usize| fields.get(index)?.parse::<u64>().ok();
+    (number(19)? == start_ticks).then_some(())?;
+    number(11)?.checked_add(number(12)?)
 }
 
 /// The aggregate line of `stat`: busy time is everything but idle and I/O wait; guest time is already in user time.
@@ -394,6 +443,9 @@ pub struct ThermalBand {
     /// The CPU frequency policy the pilot's attempts launched under. Absent from a band frozen before it was bound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu_policy: Option<u64>,
+    /// The tools that tuned the machine while the pilot launched (`ThermalReading::tuning_owners`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tuning_owners: Option<u64>,
     /// The sensors' own critical temperatures the pilot ran under: a confirmation under a different limit is not the same
     /// experiment (A45-10). Absent from a band frozen before they were bound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -427,12 +479,15 @@ pub fn band(contexts: impl IntoIterator<Item = Option<ThermalContext>>) -> Optio
             cpu_sensor: start.cpu_sensor,
             gpu_sensor: start.gpu_sensor,
             cpu_policy: start.cpu_policy,
+            tuning_owners: start.tuning_owners,
             cpu_limit_mc: limit.cpu_mc,
             gpu_limit_mc: limit.gpu_mc,
         });
         // Pilot attempts read from different sensors, or under different critical limits, are not one comparison: there is
         // no band, never one that quietly forgets which sensor or limit it was (A47-03, A48-04).
-        if !first && band.cpu_policy != start.cpu_policy {
+        if !first
+            && (band.cpu_policy != start.cpu_policy || band.tuning_owners != start.tuning_owners)
+        {
             return None;
         }
         if !first && (band.cpu_sensor != start.cpu_sensor || band.gpu_sensor != start.gpu_sensor) {
@@ -517,6 +572,9 @@ impl ThermalBand {
                 && self
                     .cpu_policy
                     .is_none_or(|policy| context.start.cpu_policy == Some(policy))
+                && self
+                    .tuning_owners
+                    .is_none_or(|owners| context.start.tuning_owners == Some(owners))
                 && inside(context.start.cpu_mc, self.cpu_low_mc, self.cpu_high_mc)
                 && inside(context.start.gpu_mc, self.gpu_low_mc, self.gpu_high_mc)
         })
