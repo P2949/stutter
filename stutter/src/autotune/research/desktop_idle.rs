@@ -46,19 +46,18 @@ impl DesktopIdleMonitor {
                             _ = &mut observer => break,
                             value = rx.recv() => match value {
                                 Some(value) => if let Ok(mut last) = latest.lock() {
-                                    *last = Some((std::time::Instant::now(), value));
+                                    record(&mut last, value);
                                 } else { return; },
                                 None => break,
                             },
                         }
                     }
-                    // What the observer sent as it ended is still queued.
-                    let mut ending = None;
-                    while let Ok(value) = rx.try_recv() {
-                        ending = Some(value);
-                    }
                     if let Ok(mut last) = latest.lock() {
-                        *last = withdrawn(ending);
+                        // What the observer sent as it ended is still queued.
+                        while let Ok(value) = rx.try_recv() {
+                            record(&mut last, value);
+                        }
+                        withdraw(&mut last);
                     } else {
                         return;
                     }
@@ -123,13 +122,48 @@ pub(crate) enum DesktopIdleObservation {
     CompositorLost,
 }
 
-/// What stays on record after an observer ends: only a lost compositor, never an old idle reading.
-fn withdrawn(
-    ending: Option<DesktopIdleObservation>,
-) -> Option<(std::time::Instant, DesktopIdleObservation)> {
-    ending
-        .filter(|value| *value == DesktopIdleObservation::CompositorLost)
-        .map(|value| (std::time::Instant::now(), value))
+type Reading = Option<(std::time::Instant, DesktopIdleObservation)>;
+
+/// A connection that broke while someone was at the keyboard is their own logout or shutdown, or an interruption
+/// already: only a loss seen while no one had touched the machine is the compositor's own failure.
+fn record(last: &mut Reading, value: DesktopIdleObservation) {
+    use DesktopIdleObservation::{CompositorLost, Monitoring, Unknown};
+    let unattended = matches!(
+        last,
+        Some((
+            _,
+            Monitoring {
+                input_idle: true,
+                ..
+            } | CompositorLost
+        ))
+    );
+    let value = if value == CompositorLost && !unattended {
+        Unknown
+    } else {
+        value
+    };
+    *last = Some((std::time::Instant::now(), value));
+}
+
+/// What stays on record after an observer ends: only a lost compositor, never an old idle reading. A later attempt to
+/// reconnect that observes nothing leaves it in place.
+fn withdraw(last: &mut Reading) {
+    if !matches!(last, Some((_, DesktopIdleObservation::CompositorLost))) {
+        *last = None;
+    }
+}
+
+/// Whether the error is the socket to the compositor failing (end of file, broken pipe), not the protocol's content.
+fn connection_broke(error: &anyhow::Error) -> bool {
+    use wayland_client::{DispatchError, backend::WaylandError};
+    matches!(
+        error.downcast_ref::<WaylandError>(),
+        Some(WaylandError::Io(_))
+    ) || matches!(
+        error.downcast_ref::<DispatchError>(),
+        Some(DispatchError::Backend(WaylandError::Io(_)))
+    )
 }
 
 /// Observe one independently authenticated compositor in the active local graphical session.
@@ -154,9 +188,9 @@ pub(crate) async fn observe(
     interval.tick().await;
     let (ended, connection_broke) = loop {
         tokio::select! {
-            // Once connected, the protocol ends in an error only when the connection or the compositor fails it.
             result = &mut observer => {
-                let broke = result.is_err();
+                // A seat that loses its devices or an unexpected event also ends the protocol, with the compositor fine.
+                let broke = result.as_ref().is_err_and(connection_broke);
                 break (result, broke);
             }
             _ = interval.tick() => {
@@ -179,14 +213,32 @@ mod tests {
 
     #[test]
     fn a_lost_compositor_is_kept_and_does_not_age_away_while_idle_readings_are_withdrawn() {
-        use DesktopIdleObservation::{CompositorLost, Monitoring};
-        let idle = Monitoring {
+        use DesktopIdleObservation::{CompositorLost, Monitoring, Unknown};
+        let reading = |input_idle| Monitoring {
             inhibitor_idle: true,
-            input_idle: true,
+            input_idle,
         };
-        assert!(withdrawn(Some(idle)).is_none() && withdrawn(None).is_none());
-        let kept = withdrawn(Some(CompositorLost));
-        assert!(kept.is_some());
+        let after = |before: Option<DesktopIdleObservation>| {
+            let mut last = before.map(|value| (std::time::Instant::now(), value));
+            record(&mut last, CompositorLost);
+            withdraw(&mut last);
+            // A reconnection that fails without a reading erases nothing.
+            withdraw(&mut last);
+            last.map(|(_, value)| value)
+        };
+        assert_eq!(after(Some(reading(true))), Some(CompositorLost));
+        // With someone at the machine, or before anything was observed, it is not called a crash.
+        assert_eq!(after(Some(reading(false))), None);
+        assert_eq!(after(Some(Unknown)), None);
+        assert_eq!(after(None), None);
+        let mut idle = Some((std::time::Instant::now(), reading(true)));
+        withdraw(&mut idle);
+        assert!(idle.is_none());
+        assert!(!connection_broke(&anyhow::anyhow!("idle seat unavailable")));
+        let pipe = std::io::Error::from(std::io::ErrorKind::BrokenPipe);
+        assert!(connection_broke(
+            &wayland_client::backend::WaylandError::Io(pipe).into()
+        ));
         let monitor = DesktopIdleMonitor::new();
         let old = std::time::Instant::now() - std::time::Duration::from_secs(60);
         *monitor.latest.lock().unwrap() = Some((old, CompositorLost));

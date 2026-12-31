@@ -226,7 +226,8 @@ fn launch_refuses_unless_idle_and_free_and_the_command_is_the_one_owned_app() {
     port.observe_compositor_lost(true);
     assert_eq!(port.state(), GameState::CompositorLost);
     port.observe_compositor_lost(false);
-    assert_eq!(port.state(), GameState::DesktopInterrupted);
+    assert_eq!(port.state(), GameState::CompositorLost);
+    assert!(port.health_blocked());
     port.observe_desktop_idle(Some(Instant::now()));
     assert_eq!(port.tool_dir(&slot).unwrap(), PathBuf::from("/t/ge"));
     let mut other = slot.clone();

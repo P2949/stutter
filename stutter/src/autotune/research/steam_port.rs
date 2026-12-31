@@ -486,13 +486,16 @@ impl<R: ResultProbe> SteamPort for ProductionSteamPort<R> {
     }
 
     fn observe_compositor_lost(&mut self, lost: bool) {
-        self.compositor_lost = lost;
+        // Latched for the campaign: it also stops the gaps between attempts and the dedicated slots.
+        self.compositor_lost |= lost;
     }
 
     fn health_blocked(&mut self) -> bool {
-        self.gpu
-            .as_ref()
-            .map_or(self.gpu_required, GpuGuard::blocked)
+        self.compositor_lost
+            || self
+                .gpu
+                .as_ref()
+                .map_or(self.gpu_required, GpuGuard::blocked)
             || !crate::daemon::health::SystemHealthMonitor::new(
                 crate::daemon::health::SystemHealthProbeRoot {
                     proc_root: self.proc_root.clone(),

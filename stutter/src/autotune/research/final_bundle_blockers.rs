@@ -71,7 +71,7 @@ const CODES: [(&str, Option<&str>, &str); 122] = [
     (
         "BlockedGpuStability",
         Some("GPUReset"),
-        "the operator acknowledging the recorded GPU incident",
+        "the health stop resolved: a recorded GPU incident acknowledged by the operator, or the failure the sealed attempt names",
     ),
     (
         "BlockedGpuConfigurationDrifted",
