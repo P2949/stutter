@@ -422,6 +422,11 @@ fn passed_validation(bytes: &[u8]) -> Option<String> {
         .flatten()
 }
 
+/// Whether these are the features a release is built with (`--features wayland-probe`), no more and no fewer.
+fn release_features(labels: &[&str]) -> bool {
+    labels == ["wayland-probe"]
+}
+
 /// G8's whole judgement: identity as above, and what the same receipt and the owner's review still lack.
 pub fn deployment(
     study: &Path,
@@ -461,6 +466,10 @@ pub fn deployment(
             // The validation is of the very configuration the running system was built from.
             if validated.is_some() && validated != receipt.configuration_revision {
                 missing.push("NixValidationOfAnotherRevision");
+            }
+            // The process judging is the attested binary, so what it was built with is what was deployed.
+            if !release_features(&crate::metadata::build_feature_labels()) {
+                missing.push("BinaryNotBuiltWithTheReleaseFeatures");
             }
             missing
         }),

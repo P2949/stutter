@@ -415,3 +415,11 @@ fn a_validation_receipt_is_the_file_the_review_names_and_nothing_else() {
         );
     }
 }
+
+#[test]
+fn only_the_release_feature_set_is_a_release_build() {
+    assert!(release_features(&["wayland-probe"]));
+    for other in [&["default"][..], &["otel", "wayland-probe"], &["otel"], &[]] {
+        assert!(!release_features(other), "{other:?}");
+    }
+}
