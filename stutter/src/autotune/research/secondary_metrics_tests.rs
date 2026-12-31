@@ -57,6 +57,7 @@ fn long_like(index: u32) -> AttemptEvidenceV1 {
             scene: None,
         })),
         thermal: None,
+        identity: None,
     }
 }
 

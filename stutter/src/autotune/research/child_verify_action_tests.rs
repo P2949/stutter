@@ -96,6 +96,7 @@ fn check(receipts: &[serde_json::Value], drop_completion_of: Option<u32>) -> any
     let evidence = File::open(dir.join("evidence")).unwrap();
     for index in 0..study.min_attempts {
         let item = AttemptEvidenceV1 {
+            identity: None,
             thermal: None,
             long_session: None,
             schema_version: 1,
@@ -296,6 +297,7 @@ fn independent_screen_replay_accepts_compatibility_failures_but_not_integrity_fa
                     sha256: "d".repeat(64),
                 }];
                 let item = AttemptEvidenceV1 {
+                    identity: None,
                     thermal: None,
                     long_session: None,
                     schema_version: 1,

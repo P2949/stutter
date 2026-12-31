@@ -476,6 +476,7 @@ fn long_sessions_are_one_comparison_only_in_a_recorded_consistent_thermal_contex
                         ..record(&"a".repeat(64))
                     })),
                     thermal,
+                    identity: None,
                 };
                 (slot as u32, item)
             })

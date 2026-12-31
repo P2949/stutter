@@ -24,6 +24,7 @@ struct Fake {
 
 fn ev(slot_index: u32) -> AttemptEvidenceV1 {
     AttemptEvidenceV1 {
+        identity: None,
         thermal: None,
         long_session: None,
         schema_version: 1,
@@ -201,6 +202,8 @@ fn setup_at(
         source: super::super::ProtonSource::ValveStable,
         identity_sha256: "b".repeat(64),
     });
+    // Room for every attempt's evidence with its identifiers.
+    intent.max_evidence_bytes = 64 * 1024;
     intent.max_attempts = max_attempts;
     intent.max_attempt_seconds = 100;
     if let Some(budget) = active_budget {
@@ -265,7 +268,11 @@ fn waits_for_a_safe_window_then_runs_each_attempt_once_to_done() {
     for t in 0..40 {
         match driver.tick(&mut host, now + t).unwrap() {
             Step::Sealed(record) => {
-                assert!(matches!(record.outcome, AttemptOutcome::Completed { .. }));
+                assert!(
+                    matches!(record.outcome, AttemptOutcome::Completed { .. }),
+                    "{:?}",
+                    record.outcome
+                );
                 sealed += 1;
             }
             Step::Done => break,

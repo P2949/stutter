@@ -185,6 +185,7 @@ impl<H: AttemptHost, D: LongSessionDriver> LongAttemptHost<H, D> {
                 }
                 Progress::Finished {
                     evidence: Box::new(AttemptEvidenceV1 {
+                        identity: None,
                         thermal: thermal.map(|context| *context),
                         schema_version: 1,
                         slot_index: index,

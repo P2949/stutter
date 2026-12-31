@@ -358,14 +358,14 @@ impl DriverStudyAttempts {
             .long_work_unit
             .as_ref()
             .map(|unit| (unit, driver.intent().max_attempt_seconds));
-        let raw = super::raw_verify::verify_raw_evidence_for(
+        let records = driver.records()?;
+        let raw = super::report::identity::verify_joined(
             &evidence_dir,
-            self.parent.uid,
-            &driver.records()?,
+            &records,
+            driver.intent(),
             &|source| super::raw_archive::arm_root(&study_dir, source),
             long_unit,
-        )?;
-        // Native and long attempts alike must have shown the arm's own runtime.
+        )?; // Native and long attempts alike must have shown the arm's own runtime.
         let captures_verified =
             super::raw_archive::captures_verified(&study_dir, &evidence_dir, self.parent.uid);
         let runtime_matched = !evidence.is_empty()

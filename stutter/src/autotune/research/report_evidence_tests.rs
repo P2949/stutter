@@ -5,6 +5,7 @@ fn evidence_written_before_a_failed_seal_is_classified_and_budgeted() {
     let (intent, schedule) = super::study(2);
     let slot = schedule[0].clone();
     let item = AttemptEvidenceV1 {
+        identity: None,
         thermal: None,
         long_session: None,
         schema_version: 1,
@@ -46,6 +47,7 @@ fn tampered_evidence_and_schedule_drift_are_rejected() {
     evidence.insert(
         0,
         AttemptEvidenceV1 {
+            identity: None,
             thermal: None,
             long_session: None,
             schema_version: 1,

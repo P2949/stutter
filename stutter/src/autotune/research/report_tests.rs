@@ -22,6 +22,7 @@ fn run(
         let outcome = match fps(slot) {
             Some(average_fps) => {
                 let item = AttemptEvidenceV1 {
+                    identity: None,
                     thermal: None,
                     long_session: None,
                     schema_version: 1,
@@ -146,6 +147,7 @@ fn native_completion_must_match_the_frozen_attempt_before_sealing() {
         }],
     };
     let mut evidence = AttemptEvidenceV1 {
+        identity: None,
         thermal: None,
         long_session: None,
         schema_version: 1,
@@ -181,6 +183,7 @@ fn native_completions_decide_consistent_or_drifted_context() {
     let make = |slot: &AttemptSlot| {
         let tool = intent.tools.iter().find(|t| t.source == slot.arm).unwrap();
         AttemptEvidenceV1 {
+            identity: None,
             thermal: crate::autotune::research::thermal::ThermalContext::steady_fixture(),
             long_session: None,
             schema_version: 1,
@@ -400,6 +403,7 @@ fn valid_native_evidence(intent: &ResearchIntentV1, slot: &AttemptSlot) -> Attem
         .find(|tool| tool.source == slot.arm)
         .unwrap();
     AttemptEvidenceV1 {
+        identity: None,
         thermal: None,
         long_session: None,
         schema_version: 1,

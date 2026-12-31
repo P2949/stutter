@@ -31,6 +31,7 @@ impl<P: SteamPort> SteamAttemptHost<P> {
         self.warm_since = None;
         let outcome = Progress::Finished {
             evidence: Box::new(AttemptEvidenceV1 {
+                identity: None,
                 thermal: None,
                 long_session: None,
                 schema_version: 1,

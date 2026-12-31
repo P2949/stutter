@@ -610,6 +610,7 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
                 } else {
                     Progress::Finished {
                         evidence: Box::new(AttemptEvidenceV1 {
+                            identity: None,
                             thermal: self.take_thermal(),
                             long_session: None,
                             schema_version: 1,

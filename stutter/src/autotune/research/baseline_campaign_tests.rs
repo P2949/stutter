@@ -1,6 +1,5 @@
-//! One production-composed synthetic campaign: the real funnel, journals, child studies, executor, selection,
-//! raw-evidence replay and reports, over a host that only injects the world and writes real native result
-//! files for every attempt. Nothing here is measured on hardware.
+//! One production-composed synthetic campaign: the real funnel, journals, child studies, executor, selection, replay
+//! and reports, over a host that injects the world and writes real native result files. Nothing is measured here.
 
 use std::{os::unix::fs::PermissionsExt, path::PathBuf};
 
@@ -329,6 +328,7 @@ impl AttemptHost for NativeHost {
             self.initialized = self.warms_prefix;
             return Progress::Finished {
                 evidence: Box::new(AttemptEvidenceV1 {
+                    identity: None,
                     thermal: crate::autotune::research::thermal::ThermalContext::steady_fixture(),
                     long_session: None,
                     schema_version: 1,
@@ -341,6 +341,7 @@ impl AttemptHost for NativeHost {
         let native = self.write_result(&slot);
         Progress::Finished {
             evidence: Box::new(AttemptEvidenceV1 {
+                identity: None,
                 thermal: crate::autotune::research::thermal::ThermalContext::steady_fixture(),
                 long_session: None,
                 schema_version: 1,

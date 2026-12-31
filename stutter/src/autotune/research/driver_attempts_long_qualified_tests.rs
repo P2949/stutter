@@ -121,6 +121,7 @@ fn the_sealed_resident_observation_is_derived_only_when_every_attempt_verifies()
                 native_completion: None,
                 long_session: Some(Box::new(record)),
                 thermal: crate::autotune::research::thermal::ThermalContext::steady_fixture(),
+                identity: None,
             };
             (slot, item)
         })

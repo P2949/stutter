@@ -35,6 +35,7 @@ fn the_replayed_action_evidence_needs_a_valid_receipt_on_every_treated_attempt_o
                 native_completion: None,
                 long_session: Some(Box::new(record)),
                 thermal: crate::autotune::research::thermal::ThermalContext::steady_fixture(),
+                identity: None,
             };
             (slot, item)
         })

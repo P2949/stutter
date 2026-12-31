@@ -81,6 +81,7 @@ impl AttemptHost for Fake {
                 let slot_index = script.current;
                 return Progress::Finished {
                     evidence: Box::new(AttemptEvidenceV1 {
+                        identity: None,
                         thermal: None,
                         long_session: None,
                         schema_version: 1,

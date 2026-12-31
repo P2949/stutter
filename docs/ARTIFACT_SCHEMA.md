@@ -1126,6 +1126,12 @@ when it cannot be made safely it holds only `refused.json`, which names files an
 field from the named children's sealed windows and rejects the whole record if any row differs. Verdict and
 qualification wording is described in `docs/RESEARCH_CHILD_FUNNEL.md`.
 
+Each attempt's evidence file carries an `AttemptIdentity` under `identity`: `study_digest`, `attempt_id` (study, position
+and try), `block_id`, `arm_id`, `game_session_id` (boot, process and start time), `frame_source_id`, `boot_id`,
+`recorded_unix_nanos` and `recorded_boottime_ns`. A replay recomputes the identifiers from the sealed slot and the
+evidence and refuses a completed attempt whose evidence has none or differs. PLAN.md's `action_tx_id` is the
+`transaction` of the attempt's action receipt.
+
 ## Other research campaign records
 
 Beside the studies of a campaign, private to its owner; none is part of the redacted export unless listed above:

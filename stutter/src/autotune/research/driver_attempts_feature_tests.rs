@@ -411,6 +411,7 @@ fn a_feature_study_qualifies_only_on_the_kernels_witness_of_its_backend() {
                     native_completion: None,
                     long_session: Some(Box::new(record)),
                     thermal: crate::autotune::research::thermal::ThermalContext::steady_fixture(),
+                    identity: None,
                 };
                 (slot, item)
             })

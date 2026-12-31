@@ -288,7 +288,7 @@ pub(crate) fn verify_child(
         !has_native || super::raw_archive::exists(dir),
         "RawArchiveMissing: a study with native results has no archive of them"
     );
-    let raw = if super::raw_archive::exists(dir) {
+    let mut raw = if super::raw_archive::exists(dir) {
         super::raw_verify::verify_raw_evidence_for(
             &evidence,
             uid,
@@ -298,9 +298,15 @@ pub(crate) fn verify_child(
         )?
     } else {
         super::raw_verify::verify_raw_evidence_for(&evidence, uid, &records, results_for, long)?
-    }
-    .passed()
-        && super::raw_archive::captures_verified(dir, &evidence, uid)
+    };
+    super::report::identity::require(
+        &mut raw,
+        &evidence,
+        uid,
+        &records,
+        super::report::identity::arms_per_block(&child),
+    )?;
+    let raw = raw.passed() && super::raw_archive::captures_verified(dir, &evidence, uid)
         || nothing_measured;
     let bindings: Vec<_> = super::report_store::read_evidence(&evidence, uid)?
         .values()

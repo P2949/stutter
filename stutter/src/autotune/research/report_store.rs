@@ -312,6 +312,7 @@ mod budget_tests {
 
     fn item(index: u32) -> AttemptEvidenceV1 {
         AttemptEvidenceV1 {
+            identity: None,
             thermal: None,
             long_session: None,
             schema_version: 1,

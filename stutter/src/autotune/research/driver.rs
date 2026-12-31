@@ -485,7 +485,8 @@ impl Driver {
             }
             return match progress {
                 Progress::Running => Ok(Step::Running(slot.index)),
-                Progress::Finished { evidence } => {
+                Progress::Finished { mut evidence } => {
+                    evidence.stamp(&slot, &self.intent);
                     let checked = evidence
                         .validate_for(&slot, &self.intent)
                         .map_err(|_| (FailureClass::Integrity, "EvidenceRejected"))
