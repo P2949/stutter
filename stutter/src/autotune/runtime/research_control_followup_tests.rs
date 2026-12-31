@@ -255,3 +255,40 @@ fn an_update_seen_at_admission_is_refused_by_its_own_name() {
         assert!(refused.contains(code), "{refused}");
     }
 }
+
+#[cfg(feature = "wayland-probe")]
+#[test]
+fn a_compositor_lost_while_paused_is_still_known_after_it_reconnects() {
+    use crate::autotune::research::desktop_idle::DesktopIdleObservation;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let (intent, facts) = fixture();
+    let mut coordinator = ResearchCoordinator::new(
+        Some(dir.path().to_path_buf()),
+        Some(facts),
+        "BlockedHostIdentity",
+    );
+    let observe = |coordinator: &mut ResearchCoordinator, value| {
+        let recheck = std::sync::Arc::new(|| false);
+        coordinator.set_desktop_idle((std::time::Instant::now(), value), recheck);
+        coordinator.desktop_idle.compositor_lost
+    };
+    // Without a campaign there is nothing to stop.
+    assert!(!observe(
+        &mut coordinator,
+        DesktopIdleObservation::CompositorLost
+    ));
+    let admitted = send(
+        &mut coordinator,
+        ResearchRequest::Submit {
+            intent: Box::new(intent),
+        },
+        100,
+    );
+    assert!(admitted.contains("await_safe_window"), "{admitted}");
+    assert!(observe(
+        &mut coordinator,
+        DesktopIdleObservation::CompositorLost
+    ));
+    assert!(observe(&mut coordinator, DesktopIdleObservation::Unknown));
+}

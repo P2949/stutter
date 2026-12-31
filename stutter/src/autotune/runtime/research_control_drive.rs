@@ -177,8 +177,7 @@ impl ResearchCoordinator {
         #[cfg(not(feature = "wayland-probe"))]
         let (idle_at, input_idle_at) = (None, None);
         #[cfg(feature = "wayland-probe")]
-        let compositor_lost = self.desktop_idle.observation.1
-            == crate::autotune::research::desktop_idle::DesktopIdleObservation::CompositorLost;
+        let compositor_lost = self.desktop_idle.compositor_lost;
         #[cfg(not(feature = "wayland-probe"))]
         let compositor_lost = false;
         #[cfg(feature = "wayland-probe")]

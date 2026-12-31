@@ -6,6 +6,9 @@ use crate::autotune::research::{desktop_idle::DesktopIdleObservation, driver::Id
 pub(in crate::autotune::runtime) struct DesktopIdleState {
     pub observation: (std::time::Instant, DesktopIdleObservation),
     pub recheck: Option<IdleRecheck>,
+    /// A compositor loss seen during the campaign. Kept here because a paused campaign is not driven, and a
+    /// reconnection would replace the reading before it was.
+    pub compositor_lost: bool,
 }
 
 impl Default for DesktopIdleState {
@@ -13,6 +16,7 @@ impl Default for DesktopIdleState {
         Self {
             observation: (std::time::Instant::now(), DesktopIdleObservation::Unknown),
             recheck: None,
+            compositor_lost: false,
         }
     }
 }
@@ -35,9 +39,13 @@ impl ResearchCoordinator {
         observation: (std::time::Instant, DesktopIdleObservation),
         recheck: IdleRecheck,
     ) {
+        let compositor_lost = self.active.is_some()
+            && (self.desktop_idle.compositor_lost
+                || observation.1 == DesktopIdleObservation::CompositorLost);
         self.desktop_idle = DesktopIdleState {
             observation,
             recheck: Some(recheck),
+            compositor_lost,
         };
     }
 }
