@@ -24,6 +24,7 @@ pub(crate) struct NdjsonTail {
     discarding: bool,
     /// Records dropped for being over the limit.
     oversize: u64,
+    taken: u64,
 }
 
 impl NdjsonTail {
@@ -35,6 +36,7 @@ impl NdjsonTail {
             pending: Vec::new(),
             discarding: false,
             oversize: 0,
+            taken: 0,
         }
     }
 
@@ -48,6 +50,13 @@ impl NdjsonTail {
             tail.identity = Some((meta.dev(), meta.ino()));
         }
         tail
+    }
+
+    /// Records dropped for being over the limit since this was last asked.
+    pub(crate) fn take_oversize(&mut self) -> u64 {
+        let new = self.oversize - self.taken;
+        self.taken = self.oversize;
+        new
     }
 
     pub(crate) fn path(&self) -> &Path {

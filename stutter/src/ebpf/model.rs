@@ -199,8 +199,8 @@ pub struct DropCountersSnapshot {
     /// objective built on them cannot read their absence as fewer of them.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub consumer_lost_events: u64,
-    /// Not a kernel counter: rows of the frame log that were rejected, too long or never read, so their frames are
-    /// missing from the evidence (PLAN T-03).
+    /// Not a kernel counter: rows of the frame log, or records of a presentation or buffer log, that were rejected,
+    /// too long or never read, so what they said is missing from the evidence (PLAN T-03).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub frame_rows_lost: u64,
 }

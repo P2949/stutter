@@ -76,7 +76,12 @@ impl MonitorSession {
 
     pub(crate) async fn handle_wayland_presentation_log_tick(&mut self) -> anyhow::Result<()> {
         let events = if let Some(reader) = &mut self.wayland_presentation_reader {
-            reader.read_new_events()?
+            let events = reader.read_new_events()?;
+            // What could not be read is missing evidence, like a frame row that could not.
+            self.runtime
+                .frame_rows_lost
+                .fetch_add(reader.take_lost(), std::sync::atomic::Ordering::Relaxed);
+            events
         } else {
             Vec::new()
         };
@@ -92,7 +97,11 @@ impl MonitorSession {
 
     pub(crate) async fn handle_dmabuf_log_tick(&mut self) -> anyhow::Result<()> {
         let events = if let Some(reader) = &mut self.dmabuf_reader {
-            reader.read_new_events()?
+            let events = reader.read_new_events()?;
+            self.runtime
+                .frame_rows_lost
+                .fetch_add(reader.take_lost(), std::sync::atomic::Ordering::Relaxed);
+            events
         } else {
             Vec::new()
         };

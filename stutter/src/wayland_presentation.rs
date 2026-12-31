@@ -11,28 +11,39 @@ use crate::{
 #[derive(Debug)]
 pub struct WaylandPresentationLogReader {
     tail: NdjsonTail,
+    invalid: u64,
 }
 
 impl WaylandPresentationLogReader {
     pub fn open(path: &Path) -> Result<Self> {
         Ok(Self {
             tail: NdjsonTail::from_start(path),
+            invalid: 0,
         })
     }
 
     pub fn open_tail(path: &Path) -> Result<Self> {
         Ok(Self {
             tail: NdjsonTail::from_end(path),
+            invalid: 0,
         })
     }
 
     pub fn read_new_events(&mut self) -> Result<Vec<WaylandPresentationEventRecord>> {
         let records = self.tail.read_records()?;
-        Ok(parse_records(
+        let total = records.len();
+        let events = parse_records(
             self.tail.path(),
             records,
             parse_wayland_presentation_log_line,
-        ))
+        );
+        self.invalid += (total - events.len()) as u64;
+        Ok(events)
+    }
+
+    /// Records that were invalid or too long since this was last asked.
+    pub fn take_lost(&mut self) -> u64 {
+        std::mem::take(&mut self.invalid) + self.tail.take_oversize()
     }
 }
 

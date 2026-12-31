@@ -16,28 +16,35 @@ use crate::{
 #[derive(Debug)]
 pub struct DmaBufLogReader {
     tail: NdjsonTail,
+    invalid: u64,
 }
 
 impl DmaBufLogReader {
     pub fn open(path: &Path) -> Result<Self> {
         Ok(Self {
             tail: NdjsonTail::from_start(path),
+            invalid: 0,
         })
     }
 
     pub fn open_tail(path: &Path) -> Result<Self> {
         Ok(Self {
             tail: NdjsonTail::from_end(path),
+            invalid: 0,
         })
     }
 
     pub fn read_new_events(&mut self) -> Result<Vec<DmaBufEventRecord>> {
         let records = self.tail.read_records()?;
-        Ok(parse_records(
-            self.tail.path(),
-            records,
-            parse_dmabuf_log_line,
-        ))
+        let total = records.len();
+        let events = parse_records(self.tail.path(), records, parse_dmabuf_log_line);
+        self.invalid += (total - events.len()) as u64;
+        Ok(events)
+    }
+
+    /// Records that were invalid or too long since this was last asked.
+    pub fn take_lost(&mut self) -> u64 {
+        std::mem::take(&mut self.invalid) + self.tail.take_oversize()
     }
 }
 
@@ -176,5 +183,22 @@ mod tests {
 
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].format.as_deref(), Some("XRGB8888"));
+    }
+
+    #[test]
+    fn records_that_are_invalid_or_too_long_are_reported_as_lost_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("dmabuf.ndjson");
+        let long = "x".repeat(2 << 20);
+        fs::write(&path, format!("not json\n{long}\n")).unwrap();
+
+        let mut reader = DmaBufLogReader::open(&path).unwrap();
+        let mut lost = 0;
+        for _ in 0..64 {
+            assert!(reader.read_new_events().unwrap().is_empty());
+            lost += reader.take_lost();
+        }
+
+        assert_eq!(lost, 2);
     }
 }
