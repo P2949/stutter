@@ -71,6 +71,19 @@ mod tests {
         assert_eq!(index_of(JOINED, "VR"), None);
     }
 
+    /// Read from a Radeon RX 7000 card: the header, two clock rows under every profile, and trailing blanks.
+    const CAPTURED: &str =
+        include_str!("../../../tests/fixtures/gpu_power/smu13_pp_power_profile_mode.txt");
+
+    #[test]
+    fn a_table_captured_from_a_card_gives_its_active_row_and_indexes() {
+        assert_eq!(active_profile(CAPTURED).as_deref(), Some("BOOTUP_DEFAULT"));
+        assert_eq!(active_index(CAPTURED).as_deref(), Some("0"));
+        assert_eq!(index_of(CAPTURED, "3D_FULL_SCREEN").as_deref(), Some("1"));
+        assert_eq!(index_of(CAPTURED, "WINDOW_3D").as_deref(), Some("7"));
+        assert_eq!(rows(CAPTURED).count(), 8);
+    }
+
     #[test]
     fn text_that_is_not_a_table_has_no_active_profile() {
         assert_eq!(active_profile("3D_FULL_SCREEN\n"), None);
