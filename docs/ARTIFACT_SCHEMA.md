@@ -1234,3 +1234,8 @@ display that differs between launch and result fails the attempt with `DisplayCh
 displays are a drifted comparison context. Long sessions carry the same field in their session record and are
 consistent only with one recorded display. The digest is of the desktop compositor's outputs: a private compositor
 that an isolated session's own file starts is not read.
+
+An attempt's thermal context also carries, at launch and at the result, `tuning_owners` (a digest of the sched_ext
+state and which known tuning daemons ran) and `cpu_busy_ticks`/`cpu_total_ticks` (the whole host's CPU time from
+`/proc/stat`, the game included). A change of tuning owners between attempts is a drifted context, and an owner state
+known for only some is unproven. CPU time is recorded for reading the load beside the game and is not judged.

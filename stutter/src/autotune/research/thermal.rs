@@ -35,6 +35,16 @@ pub struct ThermalReading {
     /// The system's cumulative OOM kills (`/proc/vmstat`). Absent from older records.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oom_kills: Option<u64>,
+    /// A digest of which other tools tuned the machine: the sched_ext state and the known tuning daemons that ran.
+    /// Absent from older records and where any of them could not be told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tuning_owners: Option<u64>,
+    /// Busy and total CPU time of the whole host since boot (`/proc/stat`), so the load beside the game over an
+    /// attempt is on record. It includes the game and is not judged: PLAN says outside use is recorded, not stopped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_busy_ticks: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_total_ticks: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,11 +75,53 @@ pub fn read(hwmon_root: &Path) -> ThermalReading {
         .parent()
         .and_then(Path::parent)
         .and_then(|sys| cpu_policy(&sys.join("devices/system/cpu")));
-    reading.oom_kills = hwmon_root
-        .ancestors()
-        .nth(3)
-        .and_then(|root| oom_kills(&root.join("proc/vmstat")));
+    // Only a `<root>/sys/class/hwmon` layout says where the host's `proc` is; anything else is not guessed at.
+    let root = hwmon_root
+        .ends_with("sys/class/hwmon")
+        .then(|| hwmon_root.ancestors().nth(3))
+        .flatten();
+    reading.oom_kills = root.and_then(|root| oom_kills(&root.join("proc/vmstat")));
+    reading.tuning_owners =
+        root.and_then(|root| tuning_owners(&root.join("proc"), &root.join("sys")));
+    if let Some((busy, total)) = root.and_then(|root| cpu_ticks(&root.join("proc/stat"))) {
+        (reading.cpu_busy_ticks, reading.cpu_total_ticks) = (Some(busy), Some(total));
+    }
     reading
+}
+
+fn tuning_owners(proc_root: &Path, sys_root: &Path) -> Option<u64> {
+    use crate::integrations::{Daemon, SchedExt};
+    let report = crate::integrations::probe(proc_root, sys_root);
+    if report.sched_ext == SchedExt::Unknown
+        || report
+            .daemons
+            .values()
+            .any(|state| *state == Daemon::Unknown)
+    {
+        return None;
+    }
+    let text = format!("{:?}{:?}", report.sched_ext, report.daemons);
+    Some(digest([text.as_str()]))
+}
+
+/// The aggregate line of `stat`: busy time is everything but idle and I/O wait; guest time is already in user time.
+fn cpu_ticks(stat: &Path) -> Option<(u64, u64)> {
+    let text = std::fs::read_to_string(stat).ok()?;
+    let fields = text
+        .lines()
+        .next()?
+        .strip_prefix("cpu ")?
+        .split_whitespace()
+        .take(8)
+        .map(|field| field.parse::<u64>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    if fields.len() < 8 {
+        return None;
+    }
+    let total = fields
+        .iter()
+        .try_fold(0_u64, |sum, &v| sum.checked_add(v))?;
+    Some((total - fields[3] - fields[4], total))
 }
 
 /// The same sensors' own critical temperatures.
@@ -263,20 +315,25 @@ pub fn state(contexts: &[Option<ThermalContext>]) -> ThermalState {
     let (cpu, gpu) = (spread(|r| r.cpu_mc), spread(|r| r.gpu_mc));
     // Every attempt launched under one CPU frequency policy and ended under one. The two may differ: a tool that
     // switches policy while a game runs does so in every attempt alike.
-    let policies = |end: bool| {
-        all.iter()
-            .map(move |c| if end { c.end } else { c.start }.cpu_policy)
+    // The same for which other tools were tuning the machine (PLAN P7: drift of owner state).
+    let compare = |field: fn(&ThermalReading) -> Option<u64>| {
+        let values = |end: bool| {
+            all.iter()
+                .map(move |c| field(if end { &c.end } else { &c.start }))
+        };
+        let changed = [false, true].into_iter().any(|end| {
+            let mut known = values(end).flatten();
+            known
+                .next()
+                .is_some_and(|first| known.any(|other| other != first))
+        });
+        let partly_unknown = [false, true]
+            .into_iter()
+            .any(|end| values(end).any(|v| v.is_some()) && values(end).any(|v| v.is_none()));
+        (changed, partly_unknown)
     };
-    let differs = |end: bool| {
-        let mut known = policies(end).flatten();
-        known
-            .next()
-            .is_some_and(|first| known.any(|other| other != first))
-    };
-    let policy_changed = differs(false) || differs(true);
-    let policy_partly_unknown = [false, true]
-        .into_iter()
-        .any(|end| policies(end).any(|p| p.is_some()) && policies(end).any(|p| p.is_none()));
+    let (policy_changed, policy_partly_unknown) = compare(|reading| reading.cpu_policy);
+    let (owners_changed, owners_partly_unknown) = compare(|reading| reading.tuning_owners);
     // A process killed for memory while an attempt ran makes that attempt another condition. Swapping is not judged.
     let oom_killed = all
         .iter()
@@ -291,6 +348,7 @@ pub fn state(contexts: &[Option<ThermalContext>]) -> ThermalState {
     let drifted = ended_limited
         || sensors_changed
         || policy_changed
+        || owners_changed
         || oom_killed
         || [cpu, gpu]
             .into_iter()
@@ -301,6 +359,7 @@ pub fn state(contexts: &[Option<ThermalContext>]) -> ThermalState {
     } else if cpu.is_none()
         || gpu.is_none()
         || policy_partly_unknown
+        || owners_partly_unknown
         || oom_partly_unknown
         || all
             .iter()

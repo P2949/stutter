@@ -1,5 +1,48 @@
 use super::*;
 
+#[test]
+fn a_reading_records_the_tuning_owners_and_the_hosts_cpu_time() {
+    let root = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| {
+        let path = root.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let hwmon = root.path().join("sys/class/hwmon");
+    std::fs::create_dir_all(&hwmon).unwrap();
+    write(
+        "proc/stat",
+        "cpu  100 2 30 800 8 4 6 0 0 0\ncpu0 1 1 1 1 1 1 1 1\n",
+    );
+    write("proc/1/comm", "systemd\n");
+    write("sys/kernel/sched_ext/state", "disabled\n");
+    let quiet = read(&hwmon);
+    assert_eq!(
+        (quiet.cpu_busy_ticks, quiet.cpu_total_ticks),
+        (Some(142), Some(950))
+    );
+    assert!(quiet.tuning_owners.is_some());
+    write("proc/2/comm", "ananicy-cpp\n");
+    let tuned = read(&hwmon);
+    assert_ne!(tuned.tuning_owners, quiet.tuning_owners);
+
+    let attempt = |owners: Option<u64>| {
+        let at = ThermalReading {
+            tuning_owners: owners,
+            ..reading(55_000, 48_000)
+        };
+        Some(ThermalContext {
+            start: at,
+            end: at,
+            limit: ThermalReading::default(),
+        })
+    };
+    let (a, b) = (quiet.tuning_owners, tuned.tuning_owners);
+    assert_eq!(state(&[attempt(a), attempt(a)]), ThermalState::Consistent);
+    assert_eq!(state(&[attempt(a), attempt(b)]), ThermalState::Drifted);
+    assert_eq!(state(&[attempt(a), attempt(None)]), ThermalState::Unproven);
+}
+
 fn reading(cpu: i32, gpu: i32) -> ThermalReading {
     ThermalReading {
         cpu_mc: Some(cpu),
@@ -236,6 +279,7 @@ fn a_band_binds_the_pilots_sensors_and_rejects_a_different_sensor() {
             gpu_sensor: Some(gpu_id),
             cpu_policy: None,
             oom_kills: None,
+            ..Default::default()
         };
         Some(ThermalContext {
             start,
