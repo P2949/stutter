@@ -192,6 +192,17 @@ fn d2_confines_both_arms_only_when_asked_and_a_killed_drivers_confinement_is_set
     }
     // Two requests and two removals: nothing else was ever written.
     assert_eq!(unit.writes().len(), 4);
+    // Both arms ran confined.
+    assert!(rig.attempts.ran_confined(3) && rig.attempts.ran_confined(4));
+
+    // A health stop mid-attempt lifts the restriction: that attempt did not run confined.
+    tick(&mut rig, 6, Treatment::Off, 1_001, true);
+    assert!(rig.attempts.ran_confined(6));
+    rig.seen.lock().unwrap().health_blocked = true;
+    tick(&mut rig, 6, Treatment::Off, 1_002, true);
+    assert!(!rig.attempts.ran_confined(6) && rig.attempts.ran_confined(3));
+    rig.seen.lock().unwrap().health_blocked = false;
+    assert_eq!(unit.mask(100), online);
 
     tick(&mut rig, 5, Treatment::Off, 1_002, true);
     assert!(rig.attempts.pressure.diagnosis.abandon_confinement());

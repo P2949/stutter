@@ -36,6 +36,17 @@ fn the_game_is_confined_through_its_scope_and_given_back_without_a_thread_being_
     assert_eq!(rig.settle(), Ok(Settled::Nothing));
 }
 
+/// Review of A52-01: a thread that cannot be read is not a thread that is gone.
+#[test]
+fn a_live_thread_whose_stat_cannot_be_read_is_not_taken_for_gone() {
+    let rig = Rig::new();
+    std::mem::forget(rig.apply().unwrap());
+    rig.fake.lock().unwrap().keeps_masks = true;
+    rig.make_stat_unreadable(100);
+    assert!(rig.settle().is_err());
+    assert!(rig.record_exists());
+}
+
 #[test]
 fn a_killed_drivers_record_alone_settles_the_unit() {
     let rig = Rig::new();

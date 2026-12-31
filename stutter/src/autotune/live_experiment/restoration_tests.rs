@@ -94,7 +94,10 @@ fn an_unreadable_task_or_a_host_wide_token_never_counts_as_gone() {
 fn the_tokens_threads_are_read_back_whether_or_not_they_are_still_scored() {
     use crate::{
         actions::token::AppliedAffinity,
-        autotune::{active_config::verify_applied_affinity, observation::ActiveConfigSnapshot},
+        autotune::{
+            active_config::verify_applied_affinity, live_experiment::rollback::still_inherited,
+            observation::ActiveConfigSnapshot,
+        },
     };
     let me: stutter_core::ids::Tid = std::process::id().into();
     let applied = [AppliedAffinity {
@@ -123,4 +126,20 @@ fn the_tokens_threads_are_read_back_whether_or_not_they_are_still_scored() {
     // A thread born since, still carrying the mask only the action gave out.
     assert!(!judged(&[(me.as_u32(), "0-3"), (7, "3")]));
     assert!(judged(&[(me.as_u32(), "0-3"), (7, "0-3")]));
+
+    // Every thread the token names has exited, and one born from them still carries the mask.
+    let token = RollbackToken::CpuAffinityRestoreFile {
+        path: "/nonexistent".into(),
+        affected_tasks: 1,
+        applied: applied.to_vec(),
+    };
+    let gone = Exits {
+        all: true,
+        exited: [me.as_u32()].into(),
+    };
+    let inherited =
+        |post: &[(u32, &str)]| still_inherited(&token, Some(&before), Some(&snapshot(post)), &gone);
+    assert!(inherited(&[(7, "3")]).is_some());
+    assert!(inherited(&[(7, "0-3")]).is_none());
+    assert!(inherited(&[]).is_none());
 }

@@ -86,6 +86,25 @@ pub(super) enum Restoration {
     Unresolved(RollbackVerification),
 }
 
+/// What a thread born with the applied mask still shows, after every thread the token names is gone.
+pub(super) fn still_inherited(
+    token: &RollbackToken,
+    baseline: Option<&ActiveConfigSnapshot>,
+    post: Option<&ActiveConfigSnapshot>,
+    exits: &Exits,
+) -> Option<RollbackVerification> {
+    let RollbackToken::CpuAffinityRestoreFile { applied, .. } = token else {
+        return None;
+    };
+    Some(verify_applied_affinity(
+        applied,
+        baseline?,
+        post?,
+        &exits.exited,
+    ))
+    .filter(|verification| !verification.verified)
+}
+
 /// A session that no longer scores a task has not shown that the task exited, so presence plays no part here.
 pub(super) fn restoration(
     experiment: &LiveExperiment,
@@ -93,8 +112,15 @@ pub(super) fn restoration(
     observation: &AutotuneObservation,
     exits: &Exits,
 ) -> Restoration {
+    // Every changed thread can be gone while its process lives on in threads born with the applied mask.
     if exits.all {
-        return Restoration::Exited;
+        return still_inherited(
+            &experiment.rollback,
+            experiment.baseline_active_config.as_ref(),
+            post_rollback_active_config,
+            exits,
+        )
+        .map_or(Restoration::Exited, Restoration::Unresolved);
     }
     let verification = match (
         &experiment.rollback,

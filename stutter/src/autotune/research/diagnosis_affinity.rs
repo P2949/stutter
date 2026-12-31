@@ -228,6 +228,21 @@ pub(crate) fn thread_start_ticks(proc_root: &Path, pid: u32, tid: u32) -> Option
     }
 }
 
+/// Whether the thread that started at `start_ticks` is proved not to be there: its id is gone or names another
+/// thread. One that cannot be read is not proved gone.
+pub(crate) fn thread_replaced_or_gone(proc_root: &Path, pid: u32, tid: u32, start: u64) -> bool {
+    let stat = proc_root
+        .join(pid.to_string())
+        .join("task")
+        .join(tid.to_string())
+        .join("stat");
+    match start_ticks(&stat) {
+        Read::Got(ticks) => ticks != start,
+        Read::Gone => true,
+        Read::Unknown => false,
+    }
+}
+
 #[cfg(test)]
 fn stat(pid: u32, parent: u32, start_ticks: u64) -> String {
     format!(

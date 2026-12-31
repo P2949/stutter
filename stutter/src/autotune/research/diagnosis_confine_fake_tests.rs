@@ -177,6 +177,12 @@ impl Rig {
         std::fs::create_dir(status).unwrap();
     }
 
+    pub(crate) fn make_stat_unreadable(&self, tid: u32) {
+        let stat = self.root.path().join(format!("proc/100/task/{tid}/stat"));
+        std::fs::remove_file(&stat).unwrap();
+        std::fs::create_dir(stat).unwrap();
+    }
+
     fn record(&self) -> std::path::PathBuf {
         self.root.path().join("campaign").join(RECORD_FILE)
     }

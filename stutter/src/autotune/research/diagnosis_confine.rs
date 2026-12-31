@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     action_child::ChildTarget,
-    diagnosis_affinity::{ThreadAffinity, thread_start_ticks, threads_of},
+    diagnosis_affinity::{ThreadAffinity, thread_replaced_or_gone, thread_start_ticks, threads_of},
     report_store::{read_private_bounded, write_new_bounded},
 };
 
@@ -214,7 +214,7 @@ fn still_held(host: &ConfineHost, record: &Record) -> bool {
     record.before.iter().any(|thread| {
         let (pid, tid) = (thread.pid.as_u32(), thread.tid.as_u32());
         if within(&thread.cpus, &record.applied)
-            || thread_start_ticks(&host.proc_root, pid, tid) != Some(thread.start_ticks)
+            || thread_replaced_or_gone(&host.proc_root, pid, tid, thread.start_ticks)
         {
             return false;
         }

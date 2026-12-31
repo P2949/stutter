@@ -462,6 +462,14 @@ impl DriverStudyAttempts {
         if let Some((held, ..)) = self.pressure.diagnosis.confinement.as_ref()
             && (stopped || key.as_ref() != Some(held))
         {
+            if stopped {
+                // Lifted before the attempt ran out: that attempt did not run confined, and matches no other arm.
+                let held = held.clone();
+                self.pressure
+                    .diagnosis
+                    .confined
+                    .retain(|(attempt, _)| *attempt != held);
+            }
             self.pressure.diagnosis.finish(now);
             self.pressure.diagnosis.confinement = None;
         }
@@ -475,6 +483,12 @@ impl DriverStudyAttempts {
         if let Some(game) = self.host.game_process() {
             self.confine_for_separation(key, &game);
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn ran_confined(&self, attempt: u32) -> bool {
+        let confined = &self.pressure.diagnosis.confined;
+        confined.iter().any(|((_, index), _)| *index == attempt)
     }
 
     /// Confine the game so that D2 has cores it may not use, where it leaves none.
