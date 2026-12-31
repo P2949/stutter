@@ -28,7 +28,14 @@ pub(super) fn fingerprint(
     while let Some((directory, depth)) = pending.pop() {
         anyhow::ensure!(depth <= MAX_DEPTH, "game installation is nested too deeply");
         for entry in std::fs::read_dir(&directory)? {
-            let path = entry?.path();
+            let entry = entry?;
+            // A runtime cache may be renamed away mid-walk, so it is passed over before it is looked at.
+            if entry.file_type().is_ok_and(|kind| kind.is_file())
+                && written_at_runtime(&entry.file_name().to_string_lossy())
+            {
+                continue;
+            }
+            let path = entry.path();
             let metadata = std::fs::symlink_metadata(&path)?;
             anyhow::ensure!(
                 !metadata.file_type().is_symlink(),
@@ -39,12 +46,6 @@ pub(super) fn fingerprint(
                 continue;
             }
             let relative = path.strip_prefix(installation)?;
-            if relative
-                .file_name()
-                .is_some_and(|name| written_at_runtime(&name.to_string_lossy()))
-            {
-                continue;
-            }
             lines.push(format!(
                 "file\0{}\0{}\0{}\0{}",
                 relative.display(),

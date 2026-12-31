@@ -327,6 +327,8 @@ pub(super) fn attempt_ref(
             && child.source_sha256 == parent.source_sha256
             && child.policy_sha256 == parent.policy_sha256
             && child.game_executable_sha256 == parent.game_executable_sha256
+            && child.launcher_executable_sha256 == parent.launcher_executable_sha256
+            && child.game_content_sha256 == parent.game_content_sha256
             && child.issued_unix_seconds == parent.issued_unix_seconds
             && child.deadline_unix_seconds == parent.deadline_unix_seconds
             && study_path

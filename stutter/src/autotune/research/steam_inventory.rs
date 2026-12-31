@@ -111,16 +111,21 @@ pub(crate) fn discover_cyberpunk_installation(
     libraries: &[PathBuf],
     owner_uid: u32,
 ) -> anyhow::Result<(PathBuf, CyberpunkInstallation)> {
+    let steamapps = discover_cyberpunk_library(libraries)?;
+    let installation = inspect_cyberpunk_installation(&steamapps, owner_uid)?;
+    Ok((steamapps, installation))
+}
+
+/// Which registered library holds the game, without reading the game itself: what protects the player's saves must not
+/// depend on the state of the installation.
+pub(crate) fn discover_cyberpunk_library(libraries: &[PathBuf]) -> anyhow::Result<PathBuf> {
     let mut found = None;
     for steamapps in libraries {
         let dir = crate::syscall::open_dir_no_symlinks(steamapps)?;
         match crate::syscall::openat_nofollow(dir.as_fd(), "appmanifest_1091500.acf") {
             Ok(_) => {
                 anyhow::ensure!(found.is_none(), "ambiguous Cyberpunk installations");
-                found = Some((
-                    steamapps.clone(),
-                    inspect_cyberpunk_installation(steamapps, owner_uid)?,
-                ));
+                found = Some(steamapps.clone());
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),

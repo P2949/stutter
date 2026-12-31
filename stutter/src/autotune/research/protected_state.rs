@@ -60,9 +60,8 @@ fn prefix_print(primary_steamapps: &Path) -> Result<RootPrint, &'static str> {
     let uid = crate::syscall::geteuid();
     let libraries = super::steam_inventory::discover_steam_libraries(primary_steamapps, uid)
         .map_err(|_| "ProtectedStateUnreadable")?;
-    let (game_steamapps, _) =
-        super::steam_inventory::discover_cyberpunk_installation(&libraries, uid)
-            .map_err(|_| "ProtectedStateUnreadable")?;
+    let game_steamapps = super::steam_inventory::discover_cyberpunk_library(&libraries)
+        .map_err(|_| "ProtectedStateUnreadable")?;
     let prefix = player_prefix(&game_steamapps);
     let identity = match std::fs::symlink_metadata(&prefix) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -93,9 +92,8 @@ fn roots(primary_steamapps: &Path) -> Result<Vec<(String, PathBuf)>, &'static st
     let uid = crate::syscall::geteuid();
     let libraries = super::steam_inventory::discover_steam_libraries(primary_steamapps, uid)
         .map_err(|_| "ProtectedStateUnreadable")?;
-    let (game_steamapps, _) =
-        super::steam_inventory::discover_cyberpunk_installation(&libraries, uid)
-            .map_err(|_| "ProtectedStateUnreadable")?;
+    let game_steamapps = super::steam_inventory::discover_cyberpunk_library(&libraries)
+        .map_err(|_| "ProtectedStateUnreadable")?;
     let user = player_prefix(&game_steamapps).join("pfx/drive_c/users/steamuser");
     let mut roots = vec![
         (
