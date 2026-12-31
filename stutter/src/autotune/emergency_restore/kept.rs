@@ -320,7 +320,11 @@ pub(super) const NEVER_PROVED: &str = "the worker acknowledged this restore and 
 /// A single-use token whose restore was acknowledged and not proved, with a task it names still there.
 pub(super) fn restore_never_proved(entry: &KeptLedgerEntry) -> bool {
     entry.restore_acknowledged
-        && kept_entry_is_worker_managed(entry)
+        && (kept_entry_is_worker_managed(entry)
+            || matches!(
+                &entry.rollback_token,
+                crate::actions::RollbackToken::CpuAffinityRestoreFile { path, .. } if !path.exists()
+            ))
         && !crate::autotune::live_experiment::restoration::token_exits(
             Path::new("/proc"),
             &entry.rollback_token,

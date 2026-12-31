@@ -20,11 +20,15 @@ pub(crate) fn restore_saved_with_validation(
     path: &Path,
     validate: impl FnOnce(&ProfileRestoreState) -> anyhow::Result<()>,
 ) -> anyhow::Result<ProfileRestoreSummary> {
-    let state = load_restore_state(path)?;
+    let mut state = load_restore_state(path)?;
     validate(&state)?;
     let (summary, errors) = restore_all(&state);
 
     if !errors.is_empty() {
+        if !summary.left.is_empty() {
+            crate::affinity::own_left_masks(state.affinity_records.iter_mut(), &summary.left);
+            super::save::save_restore_state(path, &state)?;
+        }
         anyhow::bail!(
             "failed to restore {} profile record(s); restore file kept at {}",
             errors.len(),
@@ -75,7 +79,12 @@ pub(crate) fn settle_and_forget(path: &Path, tasks: &[(Tid, Option<u64>)]) -> an
         .retain(|record| !owned(record.tid, record.task_starttime_ticks));
     kept.ionice_records
         .retain(|record| !owned(record.tid, record.task_starttime_ticks));
-    let (_, errors) = restore_all(&settled);
+    let (summary, errors) = restore_all(&settled);
+    if !summary.left.is_empty() {
+        let mut whole = load_restore_state(path)?;
+        crate::affinity::own_left_masks(whole.affinity_records.iter_mut(), &summary.left);
+        super::save::save_restore_state(path, &whole)?;
+    }
     anyhow::ensure!(
         errors.is_empty(),
         "failed to settle {} record(s); restore file kept at {}",
@@ -203,7 +212,13 @@ where
         }
 
         let restored = set_affinity(record.tid, &record.original_mask).and_then(|()| {
-            crate::affinity::read_back(record.tid, &record.original_mask, &mut current_mask)
+            crate::affinity::read_back(record.tid, &record.original_mask, |tid| {
+                let live = current_mask(tid)?;
+                if live != record.original_mask {
+                    summary.left.push((tid, live.clone()));
+                }
+                Ok(live)
+            })
         });
         match restored {
             Ok(()) => {

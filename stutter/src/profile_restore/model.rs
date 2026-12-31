@@ -57,6 +57,8 @@ pub struct ProfileRestoreSummary {
     pub skipped_externally_changed: usize,
     pub legacy_unverified: usize,
     pub errors: usize,
+    /// What each write that did not read back left the task with: the record now owns that mask.
+    pub left: Vec<(stutter_core::ids::Tid, crate::affinity::CpuMask)>,
 }
 
 impl ProfileRestoreSummary {

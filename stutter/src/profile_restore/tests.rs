@@ -373,6 +373,54 @@ fn an_affinity_changed_by_someone_else_is_preserved_not_overwritten() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The retry of a restore a cpuset narrowed: what the first try left is Stutter's, not another's change.
+#[test]
+fn a_narrowed_restore_is_retried_and_not_taken_for_an_external_change() {
+    use crate::affinity::CpuMask;
+    let dir = std::env::temp_dir().join(format!("stutter-narrowed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("42/task/42")).unwrap();
+    let stat = "42 (game) S 1 1 1 0 0 0 0 0 0 0 0 0 0 0 20 0 1 0 100 0 0 0\n";
+    std::fs::write(dir.join("42/stat"), stat).unwrap();
+    std::fs::write(dir.join("42/task/42/stat"), stat).unwrap();
+    let mask = |text: &str| CpuMask::parse(text).unwrap();
+    let mut state = ProfileRestoreState {
+        affinity_records: vec![crate::affinity::AffinityRecord {
+            tid: 42_u32.into(),
+            process_pid: Some(42_u32.into()),
+            process_starttime_ticks: Some(100),
+            task_starttime_ticks: Some(100),
+            original_mask: mask("0-3"),
+            applied_mask: mask("3"),
+        }],
+        ..ProfileRestoreState::default()
+    };
+    // A cpuset of CPUs 0 and 1 takes the write and narrows it.
+    let restore = |state: &ProfileRestoreState| {
+        let live = std::cell::RefCell::new(state.affinity_records[0].applied_mask.clone());
+        restore_all_at_with_ops(
+            &dir,
+            state,
+            |_, _| {
+                *live.borrow_mut() = CpuMask::parse("0-1").unwrap();
+                Ok(())
+            },
+            |_| Ok(live.borrow().clone()),
+            |_, _| Ok(()),
+            |_, _| Ok(()),
+        )
+    };
+    let (first, _) = restore(&state);
+    assert_eq!(first.errors, 1);
+    crate::affinity::own_left_masks(state.affinity_records.iter_mut(), &first.left);
+    assert_eq!(state.affinity_records[0].applied_mask, mask("0-1"));
+
+    let (second, errors) = restore(&state);
+    assert_eq!(second.skipped_externally_changed, 0);
+    assert_eq!((second.errors, errors.len()), (1, 1));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn an_affinity_whose_owner_cannot_be_established_is_never_written() {
     use crate::affinity::CpuMask;

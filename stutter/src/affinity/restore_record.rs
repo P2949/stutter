@@ -36,6 +36,21 @@ pub struct RestoreSummary {
     pub skipped_externally_changed: usize,
     pub legacy_unverified: usize,
     pub errors: usize,
+    /// What each write that did not read back left the task with: the record now owns that mask.
+    pub left: Vec<(Tid, crate::affinity::CpuMask)>,
+}
+
+/// Makes each record own what a write that did not take left behind. Without this a retry would take the leftover
+/// for another's change, leave it and report the task settled.
+pub(crate) fn own_left_masks<'a>(
+    records: impl Iterator<Item = &'a mut AffinityRecord>,
+    left: &[(Tid, crate::affinity::CpuMask)],
+) {
+    for record in records {
+        if let Some((_, mask)) = left.iter().find(|(tid, _)| *tid == record.tid) {
+            record.applied_mask = mask.clone();
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -178,11 +193,13 @@ fn restore_all_at(
         }
 
         let restored = set_affinity(record.tid, &record.original_mask).and_then(|()| {
-            read_back(
-                record.tid,
-                &record.original_mask,
-                super::syscall::read_allowed_mask,
-            )
+            read_back(record.tid, &record.original_mask, |tid| {
+                let live = super::syscall::read_allowed_mask(tid)?;
+                if live != record.original_mask {
+                    summary.left.push((tid, live.clone()));
+                }
+                Ok(live)
+            })
         });
         match restored {
             Ok(()) => {

@@ -139,11 +139,18 @@ pub(crate) fn restore_saved_with_validation(
     path: &Path,
     validate: impl FnOnce(&RestoreState) -> anyhow::Result<()>,
 ) -> anyhow::Result<RestoreSummary> {
-    let state = load_restore_state(path)?;
+    let mut state = load_restore_state(path)?;
     validate(&state)?;
     let (summary, errors) = restore_all(&state.records);
 
     if !errors.is_empty() {
+        if !summary.left.is_empty() {
+            super::restore_record::own_left_masks(state.records.iter_mut(), &summary.left);
+            // Written back in the version it was read as; only the masks it now owns differ.
+            let tmp_path = path.with_extension("json.tmp");
+            fs::write(&tmp_path, serde_json::to_vec_pretty(&state)?)?;
+            fs::rename(&tmp_path, path)?;
+        }
         anyhow::bail!(
             "failed to restore {} affinity record(s); restore file kept at {}",
             errors.len(),

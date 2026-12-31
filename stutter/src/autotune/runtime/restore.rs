@@ -277,6 +277,12 @@ impl AutotuneRuntime {
         } else {
             settle_in_process_token(&experiment.rollback)?;
         }
+        // An unproved rollback left a ledger entry; kept, the next start would act on the accepted token again.
+        crate::autotune::kept_ledger::retire_kept(
+            &crate::autotune::kept_ledger::kept_ledger_path(journal),
+            &experiment.experiment_id,
+        )
+        .context("token settled but its durable kept ledger entry remains")?;
         controller_journal::write_controller_journal_clean(journal)
             .context("failed to durably clear retired active controller journal")
             .map(|_| ())

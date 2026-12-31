@@ -227,13 +227,27 @@ fn a_bookkeeping_failure_on_one_token_does_not_stop_the_others_being_restored() 
     }
 }
 
-/// A52-02: a worker answers a token once. A restart must not send it again, and must not forget it either.
+/// A52-02: a worker answers a token once. A restart must not send it again, and must not forget it either. Nor may
+/// one whose restore file is gone be taken for restored: sending it would restore nothing.
 #[test]
 fn an_acknowledged_unproved_worker_rollback_is_never_sent_again() {
-    for (worker_managed, sent) in [(Some(true), 0), (None, 1)] {
+    for (name, worker_managed, restore_file, sent) in [
+        ("single-use-worker", Some(true), true, 0),
+        ("single-use-resend", None, true, 1),
+        ("single-use-no-file", Some(false), false, 0),
+    ] {
         let config = config("unproved-single-use");
         let ledger = kept_ledger_path(&config.journal_path);
-        let mut unproved = entry("a");
+        let mut unproved = entry(name);
+        let RollbackToken::CpuAffinityRestoreFile { path, .. } = &unproved.rollback_token else {
+            unreachable!("the fixture token is an affinity token");
+        };
+        let path = path.clone();
+        if restore_file {
+            std::fs::write(&path, "{}").unwrap();
+        } else {
+            let _ = std::fs::remove_file(&path);
+        }
         unproved.worker_managed = worker_managed;
         unproved.restore_acknowledged = true;
         record_kept(&ledger, unproved).unwrap();
@@ -248,5 +262,6 @@ fn an_acknowledged_unproved_worker_rollback_is_never_sent_again() {
             sent == 0,
             "the obligation stays until it is met"
         );
+        let _ = std::fs::remove_file(path);
     }
 }
