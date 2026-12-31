@@ -252,6 +252,19 @@ fn desktop_interruption_requests_settlement_before_any_seal() {
     assert_eq!(host.port.stops, 1);
 }
 
+#[test]
+fn a_lost_compositor_is_a_health_stop_not_a_retried_interruption() {
+    let mut host = host(vec![GameState::CompositorLost]);
+    launch(&mut host);
+    assert_eq!(
+        host.poll(),
+        Progress::Failed {
+            class: crate::autotune::research::driver::FailureClass::Health,
+            code: "CompositorCrash".into()
+        }
+    );
+}
+
 fn host_with_mismatch() -> SteamAttemptHost<Port> {
     host(vec![GameState::IdentityMismatch])
 }

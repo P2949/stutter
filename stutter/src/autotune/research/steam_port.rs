@@ -160,6 +160,7 @@ pub trait ResultProbe {
 pub struct ProductionSteamPort<R: ResultProbe> {
     idle_at: Option<Instant>,
     input_idle_at: Option<Instant>,
+    compositor_lost: bool,
     idle_recheck: Option<IdleRecheck>,
     pub proc_root: PathBuf,
     pub study_compat_data: PathBuf,
@@ -207,6 +208,7 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
         Self {
             idle_at: None,
             input_idle_at: None,
+            compositor_lost: false,
             idle_recheck: None,
             proc_root: PathBuf::from("/proc"),
             wall_clock: std::time::SystemTime::now,
@@ -483,6 +485,10 @@ impl<R: ResultProbe> SteamPort for ProductionSteamPort<R> {
         self.input_idle_at = input_idle_at;
     }
 
+    fn observe_compositor_lost(&mut self, lost: bool) {
+        self.compositor_lost = lost;
+    }
+
     fn health_blocked(&mut self) -> bool {
         self.gpu
             .as_ref()
@@ -564,6 +570,9 @@ impl<R: ResultProbe> SteamPort for ProductionSteamPort<R> {
             .is_some_and(GpuGuard::reset_during_attempt)
         {
             return GameState::GpuReset;
+        }
+        if self.compositor_lost {
+            return GameState::CompositorLost;
         }
         if !self.user_input_idle_is_fresh() {
             return GameState::DesktopInterrupted;

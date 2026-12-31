@@ -2,7 +2,7 @@
 //! exact condition that would unblock it (PLAN 10). A reason not listed is stated as such, never given a guess.
 
 /// `(this build's code, the plan's name, what must be true before trying again)`.
-const CODES: [(&str, Option<&str>, &str); 121] = [
+const CODES: [(&str, Option<&str>, &str); 122] = [
     (
         "NotObservable",
         Some("HDRProtocolMissing"),
@@ -345,6 +345,11 @@ const CODES: [(&str, Option<&str>, &str); 121] = [
         "AdmissionPersistenceFailed",
         None,
         "campaign state the service can persist",
+    ),
+    (
+        "CompositorCrash",
+        None,
+        "a compositor that stays up for the whole attempt",
     ),
     (
         "ProfileViolated",

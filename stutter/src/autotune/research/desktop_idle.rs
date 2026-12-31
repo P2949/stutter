@@ -52,8 +52,13 @@ impl DesktopIdleMonitor {
                             },
                         }
                     }
+                    // What the observer sent as it ended is still queued.
+                    let mut ending = None;
+                    while let Ok(value) = rx.try_recv() {
+                        ending = Some(value);
+                    }
                     if let Ok(mut last) = latest.lock() {
-                        *last = None;
+                        *last = withdrawn(ending);
                     } else {
                         return;
                     }
@@ -89,7 +94,11 @@ impl DesktopIdleMonitor {
             .lock()
             .ok()
             .and_then(|last| *last)
-            .filter(|(time, _)| time.elapsed() <= std::time::Duration::from_secs(3))
+            // A lost compositor does not age into mere silence: it holds until a new one is observed.
+            .filter(|(time, seen)| {
+                *seen == DesktopIdleObservation::CompositorLost
+                    || time.elapsed() <= std::time::Duration::from_secs(3)
+            })
             .unwrap_or_else(|| (std::time::Instant::now(), DesktopIdleObservation::Unknown))
     }
 }
@@ -110,6 +119,17 @@ pub(crate) enum DesktopIdleObservation {
         inhibitor_idle: bool,
         input_idle: bool,
     },
+    /// The observed compositor's connection broke or its process went away: a crash, not the user.
+    CompositorLost,
+}
+
+/// What stays on record after an observer ends: only a lost compositor, never an old idle reading.
+fn withdrawn(
+    ending: Option<DesktopIdleObservation>,
+) -> Option<(std::time::Instant, DesktopIdleObservation)> {
+    ending
+        .filter(|value| *value == DesktopIdleObservation::CompositorLost)
+        .map(|value| (std::time::Instant::now(), value))
 }
 
 /// Observe one independently authenticated compositor in the active local graphical session.
@@ -127,24 +147,52 @@ pub(crate) async fn observe(
     );
     let compositor = connect::active_compositor(uid, &session).await?;
     let stream = compositor.stream.try_clone()?;
-    let observer = protocol::observe(stream, idle_millis, updates, stop);
+    let observer = protocol::observe(stream, idle_millis, updates.clone(), stop);
     tokio::pin!(observer);
     let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     interval.tick().await;
-    loop {
+    let (ended, connection_broke) = loop {
         tokio::select! {
-            result = &mut observer => return result,
+            // Once connected, the protocol ends in an error only when the connection or the compositor fails it.
+            result = &mut observer => {
+                let broke = result.is_err();
+                break (result, broke);
+            }
             _ = interval.tick() => {
-                tokio::time::timeout(std::time::Duration::from_secs(3), compositor.revalidate(uid, &session)).await??;
+                let checked = tokio::time::timeout(std::time::Duration::from_secs(3), compositor.revalidate(uid, &session)).await;
+                if let Err(error) = checked.map_err(anyhow::Error::from).and_then(|result| result) {
+                    break (Err(error), false);
+                }
             }
         }
+    };
+    if connection_broke || !compositor.alive() {
+        let _ = updates.send(DesktopIdleObservation::CompositorLost).await;
     }
+    ended
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lost_compositor_is_kept_and_does_not_age_away_while_idle_readings_are_withdrawn() {
+        use DesktopIdleObservation::{CompositorLost, Monitoring};
+        let idle = Monitoring {
+            inhibitor_idle: true,
+            input_idle: true,
+        };
+        assert!(withdrawn(Some(idle)).is_none() && withdrawn(None).is_none());
+        let kept = withdrawn(Some(CompositorLost));
+        assert!(kept.is_some());
+        let monitor = DesktopIdleMonitor::new();
+        let old = std::time::Instant::now() - std::time::Duration::from_secs(60);
+        *monitor.latest.lock().unwrap() = Some((old, CompositorLost));
+        assert_eq!(monitor.observation().1, CompositorLost);
+        assert!(!(monitor.recheck())());
+    }
 
     #[test]
     fn missing_and_stale_observations_are_unknown() {

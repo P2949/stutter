@@ -151,6 +151,12 @@ pub(super) struct ActiveCompositor {
 }
 
 impl ActiveCompositor {
+    /// Whether the very process observed is still running.
+    pub fn alive(&self) -> bool {
+        crate::telemetry::proc_view::live_process(Path::new("/proc"), self.pid)
+            .is_some_and(|process| process.start_ticks == self.ticks)
+    }
+
     pub async fn revalidate(&self, uid: u32, session: &str) -> anyhow::Result<()> {
         active_session(uid, session).await?;
         anyhow::ensure!(

@@ -177,6 +177,11 @@ impl ResearchCoordinator {
         #[cfg(not(feature = "wayland-probe"))]
         let (idle_at, input_idle_at) = (None, None);
         #[cfg(feature = "wayland-probe")]
+        let compositor_lost = self.desktop_idle.observation.1
+            == crate::autotune::research::desktop_idle::DesktopIdleObservation::CompositorLost;
+        #[cfg(not(feature = "wayland-probe"))]
+        let compositor_lost = false;
+        #[cfg(feature = "wayland-probe")]
         let idle_recheck = self.desktop_idle.recheck.clone();
         #[cfg(not(feature = "wayland-probe"))]
         let idle_recheck = None;
@@ -201,11 +206,13 @@ impl ResearchCoordinator {
             funnel.host_mut().observe_idle_recheck(idle_recheck.clone());
             funnel.host_mut().observe_desktop_idle(idle_at);
             funnel.host_mut().observe_user_input_idle(input_idle_at);
+            funnel.host_mut().observe_compositor_lost(compositor_lost);
             funnel.tick_at(now, &mut fence)
         } else {
             state.host.observe_idle_recheck(idle_recheck);
             state.host.observe_desktop_idle(idle_at);
             state.host.observe_user_input_idle(input_idle_at);
+            state.host.observe_compositor_lost(compositor_lost);
             state
                 .driver
                 .tick_with_launch_fence(state.host.as_mut(), now, fence)

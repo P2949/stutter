@@ -217,6 +217,9 @@ impl<H: AttemptHost, D: LongSessionDriver> AttemptHost for LongAttemptHost<H, D>
     fn observe_user_input_idle(&mut self, input_idle_at: Option<std::time::Instant>) {
         self.inner.observe_user_input_idle(input_idle_at);
     }
+    fn observe_compositor_lost(&mut self, lost: bool) {
+        self.inner.observe_compositor_lost(lost);
+    }
     fn health_blocked(&mut self) -> bool {
         self.inner.health_blocked()
     }

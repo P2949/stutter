@@ -29,6 +29,8 @@ pub enum GameState {
     DesktopInterrupted,
     /// The GPU hung or was reset during the attempt: the result is void and the device is suspect.
     GpuReset,
+    /// The compositor went away during the attempt.
+    CompositorLost,
     /// The game process tree ended without a fresh native result.
     ExitedWithoutResult,
     /// Something contradicted the launch identity (wrong game, wrong tool, second game).
@@ -54,6 +56,7 @@ pub trait SteamPort {
     fn observe_idle_recheck(&mut self, _recheck: Option<IdleRecheck>) {}
     fn observe_desktop_idle(&mut self, idle_at: Option<std::time::Instant>);
     fn observe_user_input_idle(&mut self, input_idle_at: Option<std::time::Instant>);
+    fn observe_compositor_lost(&mut self, _lost: bool) {}
     /// Objectively free of unrelated user or game work; never forced.
     fn safe_window(&mut self) -> bool;
     /// A durable health stop is on record.
@@ -325,6 +328,10 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
 
     fn observe_user_input_idle(&mut self, input_idle_at: Option<std::time::Instant>) {
         self.port.observe_user_input_idle(input_idle_at);
+    }
+
+    fn observe_compositor_lost(&mut self, lost: bool) {
+        self.port.observe_compositor_lost(lost);
     }
 
     fn health_blocked(&mut self) -> bool {
@@ -633,10 +640,13 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
                     code: "DesktopInterrupted".into(),
                 };
             }
-            GameState::GpuReset => {
+            stopped @ (GameState::GpuReset | GameState::CompositorLost) => {
                 return Progress::Failed {
                     class: crate::autotune::research::driver::FailureClass::Health,
-                    code: "GpuReset".into(),
+                    code: match stopped {
+                        GameState::GpuReset => "GpuReset".into(),
+                        _ => "CompositorCrash".into(),
+                    },
                 };
             }
             GameState::ExitedWithoutResult => Progress::Failed {
