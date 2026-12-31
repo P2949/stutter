@@ -18,7 +18,9 @@ const SETTINGS: &str = r#"{
     {"group_name": "/video/display", "options": [
       {"name": "Resolution", "type": "string_list", "value": "3440x1440", "index": 23},
       {"name": "WindowMode", "type": "string_list", "value": "BorderlessWindowed", "index": 1},
-      {"name": "MaximumFPS_Value", "type": "int", "value": 30}
+      {"name": "MaximumFPS_Value", "type": "int", "value": 30},
+      {"name": "VSync", "type": "string_list", "value": "UI-Settings-Video-QualitySetting-Off", "index": 0},
+      {"name": "MaximumFPS_OnOff", "type": "bool", "value": true}
     ]}
   ]
 }"#;

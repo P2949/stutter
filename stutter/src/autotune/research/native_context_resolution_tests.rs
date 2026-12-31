@@ -1,18 +1,19 @@
 use super::*;
 
+fn frames_csv() -> Vec<u8> {
+    let mut text = String::from("Frame index, Frame time (ms)\n");
+    for index in 0..100 {
+        text.push_str(&format!("{index}, {:.4}\n", 1000.0 / 71.0));
+    }
+    text.into_bytes()
+}
+
 #[test]
 fn the_rendered_resolution_and_dynamic_scaling_are_read_and_judged_against_the_profile() {
-    let frames_csv = || {
-        let mut text = String::from("Frame index, Frame time (ms)\n");
-        for index in 0..100 {
-            text.push_str(&format!("{index}, {:.4}\n", 1000.0 / 71.0));
-        }
-        text.into_bytes()
-    };
     use crate::autotune::research::child_study::{Profile, Stage};
     let summary = |w: u32, h: u32, drs: bool| {
         format!(
-            r#"{{"RootType":"worldBenchmarkSummary","Data":{{"averageFps":71.0,"frameNumber":100,"gameVersion":"2.5","presetName":"P","gpuName":"G","upscalingType":0,"rayTracingEnabled":false,"frameGenerationType":0,"renderWidth":{w},"renderHeight":{h},"DRSEnabled":{drs}}}}}"#
+            r#"{{"RootType":"worldBenchmarkSummary","Data":{{"averageFps":71.0,"frameNumber":100,"gameVersion":"2.5","presetName":"P","gpuName":"G","upscalingType":0,"rayTracingEnabled":false,"frameGenerationType":0,"verticalSync":false,"fpsClamp":154,"renderWidth":{w},"renderHeight":{h},"DRSEnabled":{drs}}}}}"#
         )
     };
     let context = |w, h, drs| verify_frames(summary(w, h, drs).as_bytes(), &frames_csv()).unwrap();
@@ -97,6 +98,7 @@ fn a_result_rendered_on_a_software_rasteriser_violates_every_profile_whatever_el
         render_width: Some(1920),
         render_height: Some(1080),
         dynamic_resolution: Some(false),
+        pacing: Some(crate::autotune::research::native_pacing::FramePacing::UNPACED),
         frame_count: 100,
         frame_stats: None,
     };
@@ -118,4 +120,33 @@ fn a_result_rendered_on_a_software_rasteriser_violates_every_profile_whatever_el
             ProfileConformance::Violates
         );
     }
+}
+
+#[test]
+fn a_paced_result_never_conforms_to_a_study_profile_and_an_unreported_one_is_unproven() {
+    use crate::autotune::research::{child_study::Profile, native_context::ProfileConformance};
+    let summary = |pacing: &str| {
+        format!(
+            r#"{{"RootType":"worldBenchmarkSummary","Data":{{"averageFps":71.0,"frameNumber":100,"gameVersion":"2.5","presetName":"P","gpuName":"G","upscalingType":0,"rayTracingEnabled":false,"frameGenerationType":0,"renderWidth":1920,"renderHeight":1080,"DRSEnabled":false{pacing}}}}}"#
+        )
+    };
+    let judged = |pacing: &str| {
+        verify_frames(summary(pacing).as_bytes(), &frames_csv())
+            .unwrap()
+            .conformance(Profile::Cpu)
+    };
+    assert_eq!(
+        judged(r#","verticalSync":false,"fpsClamp":154"#),
+        ProfileConformance::Conforms
+    );
+    assert_eq!(
+        judged(r#","verticalSync":true,"fpsClamp":0"#),
+        ProfileConformance::Violates
+    );
+    // The frames run at about 71 FPS, so a 60 FPS cap would have held them.
+    assert_eq!(
+        judged(r#","verticalSync":false,"fpsClamp":60"#),
+        ProfileConformance::Violates
+    );
+    assert_eq!(judged(""), ProfileConformance::Unproven);
 }

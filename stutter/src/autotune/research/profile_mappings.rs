@@ -23,7 +23,8 @@ use super::{
 };
 
 /// The list options the study profiles edit.
-pub const TRACKED: [(&str, &str); 6] = [
+pub const TRACKED: [(&str, &str); 7] = [
+    ("/video/display", "VSync"),
     ("/graphics/presets", "FSR2"),
     ("/graphics/presets", "FSR3"),
     ("/graphics/presets", "FSR4"),

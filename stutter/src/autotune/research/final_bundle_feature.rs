@@ -134,6 +134,16 @@ pub(super) mod allowlist;
 /// The final report's seven questions, answered beside the summary.
 #[path = "final_bundle_answers.rs"]
 pub(super) mod answers;
+
+/// Whether the code is one the report has an unblock condition for.
+pub(super) fn is_listed_code(code: &str) -> bool {
+    answers::blockers::lookup(code).is_some()
+}
+
+/// PLAN.md's own name for a failure or blocker code, if the plan has one.
+pub(super) fn plan_failure_code(code: &str) -> Option<&'static str> {
+    answers::blockers::lookup(code).and_then(|(name, _)| name)
+}
 #[cfg(test)]
 pub(in crate::autotune::research) use answers::ranking_front;
 /// The private redacted copy written beside each bundle.

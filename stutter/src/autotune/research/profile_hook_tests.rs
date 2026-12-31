@@ -10,7 +10,7 @@ const SETTINGS: &str = r#"{"version":1,"data":[{"group_name":"/graphics/raytraci
 {"name":"RayTracedLocalShadows","type":"bool","value":true},
 {"name":"RayTracedPathTracing","type":"bool","value":false}]},
 {"group_name":"/video/display","options":[
-{"name":"Resolution","type":"string_list","value":"3440x1440","index":23}]}]}"#;
+{"name":"Resolution","type":"string_list","value":"3440x1440","index":23},{"name":"VSync","type":"string_list","value":"UI-Settings-Video-QualitySetting-Off","index":0},{"name":"MaximumFPS_OnOff","type":"bool","value":true}]}]}"#;
 
 struct Arms {
     _root: tempfile::TempDir,
@@ -333,7 +333,7 @@ const FULL: &str = r#"{"version":1,"data":[{"group_name":"/graphics/raytracing",
 {"name":"RayTracedLocalShadows","type":"bool","value":true},
 {"name":"RayTracedPathTracing","type":"bool","value":false}]},
 {"group_name":"/video/display","options":[
-{"name":"Resolution","type":"string_list","value":"3440x1440","index":23}]},
+{"name":"Resolution","type":"string_list","value":"3440x1440","index":23},{"name":"VSync","type":"string_list","value":"UI-Settings-Video-QualitySetting-Off","index":0},{"name":"MaximumFPS_OnOff","type":"bool","value":true}]},
 {"group_name":"/graphics/presets","options":[
 {"name":"ResolutionScaling","type":"string_list","value":"FSR2","index":1},
 {"name":"FrameGeneration","type":"string_list","value":"Off","index":0}]}]}"#;

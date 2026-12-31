@@ -38,6 +38,9 @@ pub struct NativeContext {
     pub render_height: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dynamic_resolution: Option<bool>,
+    /// VSync and the FPS cap; absent for results sealed before they were read, or that do not report them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pacing: Option<super::native_pacing::FramePacing>,
     pub frame_count: u64,
     /// Tail statistics of the verified frame times; absent for results recorded before they existed
     /// and for runs too short for a tail.
@@ -60,6 +63,9 @@ impl NativeContext {
         let mut without = replayed.clone();
         if self.frame_stats.is_none() {
             without.frame_stats = None;
+        }
+        if self.pacing.is_none() {
+            without.pacing = None;
         }
         // Results sealed before the rendered resolution was read are compared without it.
         if self.render_width.is_none()
@@ -200,6 +206,7 @@ pub fn verify_frames(summary: &[u8], frames_csv: &[u8]) -> anyhow::Result<Native
             .and_then(|value| u32::try_from(value).ok())
             .filter(|value| (1..=16_384).contains(value)),
         dynamic_resolution: data.get("DRSEnabled").and_then(serde_json::Value::as_bool),
+        pacing: super::native_pacing::FramePacing::of(data, &times),
         frame_count: count,
         frame_stats: super::frame_stats::FrameStats::of(&times),
     })
@@ -327,7 +334,9 @@ impl NativeContext {
                 let ray_tracing = self.ray_tracing_enabled;
                 let off = |value: Option<i64>| value.is_some_and(|value| value != 0);
                 // Dynamic resolution changes the work from frame to frame: no study's own factor.
-                if ray_tracing == Some(true)
+                // VSync or a cap the frames reach measures the limiter, not the build.
+                if self.pacing.is_some_and(|pacing| pacing.limits_the_result())
+                    || ray_tracing == Some(true)
                     || self.dynamic_resolution == Some(true)
                     || self.software_renderer()
                     || (!upscaled
@@ -336,7 +345,8 @@ impl NativeContext {
                     || (!free_upscaler && off(self.upscaling_type))
                 {
                     ProfileConformance::Violates
-                } else if ray_tracing == Some(false)
+                } else if self.pacing.is_some()
+                    && ray_tracing == Some(false)
                     && self.dynamic_resolution == Some(false)
                     // A factor free to differ must still be reported: silence shows neither side.
                     && (self.frame_generation_type == Some(0)
@@ -475,6 +485,7 @@ mod tests {
             render_width: None,
             render_height: None,
             dynamic_resolution: None,
+            pacing: None,
             frame_count: 10,
             frame_stats: None,
         };
@@ -489,6 +500,7 @@ mod tests {
                 shown.render_height,
                 shown.dynamic_resolution,
             ) = (Some(width), Some(height), Some(false));
+            shown.pacing = Some(crate::autotune::research::native_pacing::FramePacing::UNPACED);
             assert_eq!(shown.conformance(profile), ProfileConformance::Conforms);
             // The very run that hung the GPU: ray tracing on is not the raster profile.
             assert_eq!(
@@ -535,6 +547,7 @@ mod stage_tests {
         context.render_width = Some(width);
         context.render_height = Some(height);
         context.dynamic_resolution = Some(false);
+        context.pacing = Some(crate::autotune::research::native_pacing::FramePacing::UNPACED);
         context
     }
 
@@ -549,6 +562,7 @@ mod stage_tests {
             render_width: None,
             render_height: None,
             dynamic_resolution: None,
+            pacing: None,
             frame_count: 10,
             frame_stats: None,
         }
@@ -631,6 +645,7 @@ mod scene_tests {
             render_width: None,
             render_height: None,
             dynamic_resolution: None,
+            pacing: None,
             frame_count: frames,
             frame_stats: None,
         };

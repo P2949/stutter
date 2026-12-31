@@ -217,6 +217,7 @@ fn the_report_schema_is_the_report_structs_own_keys() {
         attempts_sealed: 0,
         attempts_completed: 0,
         unqualified_evidence: Vec::new(),
+        failures: Vec::new(),
         control: crate::autotune::research::ProtonSource::ValveStable,
         arms: Vec::new(),
         treatment: None,
@@ -236,7 +237,12 @@ fn the_report_schema_is_the_report_structs_own_keys() {
     absent.sort_unstable();
     assert_eq!(
         absent,
-        [&"primary_metric", &"treatment", &"unqualified_evidence"]
+        [
+            &"failures",
+            &"primary_metric",
+            &"treatment",
+            &"unqualified_evidence"
+        ]
     );
 }
 

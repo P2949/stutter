@@ -85,7 +85,7 @@ pub fn schema_keys(name: &str) -> Option<&'static [&'static str]> {
             "status",
             "studies",
         ],
-        "excluded-and-blocked.json" => &["studies"],
+        "excluded-and-blocked.json" => &["failure_codes", "studies"],
         "source-integrity.json" => &[
             "child_reports",
             "children_missing",
@@ -102,6 +102,7 @@ pub fn schema_keys(name: &str) -> Option<&'static [&'static str]> {
             "attempts_scheduled",
             "attempts_sealed",
             "control",
+            "failures",
             "intent_sha256",
             "primary_metric",
             "schema_version",
@@ -422,7 +423,11 @@ pub(super) fn typed_projection_holds_with_local(
                 })
                 && field("studies").is_some_and(study_summaries)
         }
-        "excluded-and-blocked.json" => field("studies").is_some_and(study_summaries),
+        "excluded-and-blocked.json" => {
+            field("studies").is_some_and(study_summaries)
+                && field("failure_codes")
+                    .is_some_and(crate::autotune::research::report::failures::codes_are_typed)
+        }
         "source-integrity.json" => {
             let intent = field("intent_sha256").is_some_and(|value| {
                 is_or_null(value, |sha| {
@@ -537,8 +542,12 @@ pub fn report_is_typed(value: &Value) -> bool {
         Refused::NonPositiveCandidate,
         Refused::UnequalPairing,
     ];
-    matches!(report.schema_version, 1 | 2)
+    matches!(report.schema_version, 1..=3)
         && digest(&report.intent_sha256)
+        && report.failures.iter().all(|failure| {
+            use crate::autotune::research::report::failures::{is_code, plan_code};
+            is_code(&failure.code) && failure.failure_code == plan_code(&failure.code)
+        })
         && report.primary_metric.as_deref().is_none_or(|metric| {
             metric
                 == super::super::super::analysis::NativeMetric::P99FrameMs

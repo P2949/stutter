@@ -11,6 +11,7 @@ fn context(frame_generation: Option<i64>, upscaler: Option<i64>) -> NativeContex
         render_width: None,
         render_height: None,
         dynamic_resolution: None,
+        pacing: None,
         frame_count: 10,
         frame_stats: None,
     }

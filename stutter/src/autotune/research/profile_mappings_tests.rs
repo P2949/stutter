@@ -13,7 +13,7 @@ fn settings(
 ) -> Vec<u8> {
     let list = |name: &str, (value, index): (&str, u32)| json!({ "name": name, "type": "string_list", "value": value, "index": index });
     serde_json::to_vec(&json!({ "data": [
-        { "group_name": "/video/display", "options": [list("Resolution", resolution)] },
+        { "group_name": "/video/display", "options": [list("Resolution", resolution), list("VSync", ("UI-Settings-Video-QualitySetting-Off", 0)), { "name": "MaximumFPS_OnOff", "type": "bool", "value": true }] },
         { "group_name": "/graphics/presets", "options": [
             list("ResolutionScaling", scaling), list("FrameGeneration", frame_generation),
             { "name": "RayTracing", "type": "bool", "value": true } ] },

@@ -32,7 +32,7 @@ fn shipped(with_frame_generation: bool) -> Vec<u8> {
     }
     let off = |name: &str| json!({ "name": name, "type": "bool", "value": true });
     serde_json::to_vec(&json!({ "version": 1, "data": [
-        { "group_name": "/video/display", "options": [list("Resolution", "3440x1440", 23)] },
+        { "group_name": "/video/display", "options": [list("Resolution", "3440x1440", 23), list("VSync", "UI-Settings-Video-QualitySetting-Off", 0), json!({ "name": "MaximumFPS_OnOff", "type": "bool", "value": true })] },
         { "group_name": "/graphics/presets", "options": presets },
         { "group_name": "/graphics/raytracing", "options": [
             off("RayTracing"), off("RayTracedReflections"), off("RayTracedSunShadows"),
@@ -45,7 +45,7 @@ fn shipped(with_frame_generation: bool) -> Vec<u8> {
 fn observed(include_1080p: bool) -> Mappings {
     let doc = |resolution: (&str, u32), scaling: (&str, u32)| {
         serde_json::to_vec(&json!({ "data": [
-            { "group_name": "/video/display", "options": [list("Resolution", resolution.0, resolution.1)] },
+            { "group_name": "/video/display", "options": [list("Resolution", resolution.0, resolution.1), list("VSync", "UI-Settings-Video-QualitySetting-Off", 0), json!({ "name": "MaximumFPS_OnOff", "type": "bool", "value": true })] },
             { "group_name": "/graphics/presets", "options": [
                 list("ResolutionScaling", scaling.0, scaling.1), list("FrameGeneration", "Off", 0)] },
         ]}))

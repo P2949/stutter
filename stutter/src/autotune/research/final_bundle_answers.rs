@@ -12,7 +12,7 @@ use super::super::{
 };
 
 #[path = "final_bundle_blockers.rs"]
-mod blockers;
+pub(super) mod blockers;
 #[path = "final_bundle_ranking.rs"]
 mod ranking;
 #[cfg(test)]

@@ -2,7 +2,7 @@
 //! exact condition that would unblock it (PLAN 10). A reason not listed is stated as such, never given a guess.
 
 /// `(this build's code, the plan's name, what must be true before trying again)`.
-const CODES: [(&str, Option<&str>, &str); 87] = [
+const CODES: [(&str, Option<&str>, &str); 90] = [
     (
         "NotObservable",
         Some("HDRProtocolMissing"),
@@ -258,6 +258,21 @@ const CODES: [(&str, Option<&str>, &str); 87] = [
     ),
     (
         "BlockedSourceIdentity",
+        None,
+        "the Stutter binary and source identity matching the frozen ones",
+    ),
+    (
+        "GameBuildChanged",
+        Some("GameUpdated"),
+        "a campaign frozen on the installed game build",
+    ),
+    (
+        "GameExecutableChanged",
+        Some("GameUpdated"),
+        "a campaign frozen on the installed game executable",
+    ),
+    (
+        "ProtonIdentityChanged",
         Some("ProtonUpdated"),
         "the Proton builds matching the frozen identities",
     ),

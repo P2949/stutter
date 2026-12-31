@@ -51,6 +51,7 @@ pub(crate) fn item(index: u32, stats: Option<FrameStats>, fps: f64) -> AttemptEv
                 render_width: Some(1920),
                 render_height: Some(1080),
                 dynamic_resolution: Some(false),
+                pacing: Some(crate::autotune::research::native_pacing::FramePacing::UNPACED),
                 frame_count: 2000,
                 frame_stats: stats,
             }),

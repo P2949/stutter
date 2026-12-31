@@ -164,6 +164,7 @@ pub(crate) mod metric_plan;
 pub(crate) mod monitor_switch;
 mod mounts;
 pub(crate) mod native_context;
+pub(crate) mod native_pacing;
 #[cfg_attr(
     not(test),
     expect(
@@ -374,8 +375,7 @@ pub enum ProtonSource {
 }
 
 impl ProtonSource {
-    /// The private per-arm directory name (the serialized name): every arm gets its own compatibility
-    /// prefix, so no arm inherits another arm's prefix state, settings or results.
+    /// The private per-arm directory name (the serialized name): its own prefix, so nothing is inherited between arms.
     pub fn dir_name(self) -> &'static str {
         match self {
             Self::ValveStable => "valve_stable",

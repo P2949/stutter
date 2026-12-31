@@ -61,7 +61,7 @@ fn numeric_gain_is_reconstructed_but_not_qualified() {
     });
     let report = build_report(&intent, &records, &evidence).unwrap();
     assert_eq!(report.control, ProtonSource::ValveStable);
-    assert_eq!(report.schema_version, 2);
+    assert_eq!(report.schema_version, 3);
     assert_eq!(report.arms.len(), 1);
     assert_eq!(report.arms[0].status, "unqualified_provenance");
     assert_eq!(report.arms[0].numeric_verdict.as_deref(), Some("improved"));
@@ -223,6 +223,7 @@ fn native_completions_decide_consistent_or_drifted_context() {
                     render_width: Some(1920),
                     render_height: Some(1080),
                     dynamic_resolution: Some(false),
+                    pacing: Some(crate::autotune::research::native_pacing::FramePacing::UNPACED),
                     frame_count: 100,
                     frame_stats: None,
                 }),

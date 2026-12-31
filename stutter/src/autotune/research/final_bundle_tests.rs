@@ -27,6 +27,7 @@ const NAMES: [&str; 12] = [
 /// A campaign report as the bundle carries it.
 pub(super) fn typed_report() -> Value {
     serde_json::to_value(crate::autotune::research::report::ResearchReportV1 {
+        failures: Vec::new(),
         schema_version: 1,
         intent_sha256: "ab".repeat(32),
         attempts_scheduled: 0,

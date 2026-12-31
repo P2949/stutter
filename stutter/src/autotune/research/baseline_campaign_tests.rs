@@ -148,7 +148,7 @@ impl NativeHost {
             u8::from(std::fs::read_to_string(path).unwrap().contains("FSR4")) * 7
         });
         let summary = format!(
-            r#"{{"RootType":"worldBenchmarkSummary","Data":{{"averageFps":{fps},"frameNumber":{frames},"gameVersion":"2.5","presetName":"P","gpuName":"G","upscalingType":{upscaling},"rayTracingEnabled":false,"frameGenerationType":0{resolution}}}}}"#
+            r#"{{"RootType":"worldBenchmarkSummary","Data":{{"averageFps":{fps},"frameNumber":{frames},"gameVersion":"2.5","presetName":"P","gpuName":"G","upscalingType":{upscaling},"rayTracingEnabled":false,"frameGenerationType":0,"verticalSync":false,"fpsClamp":0{resolution}}}}}"#
         );
         let mut csv = String::from("Frame index, Frame time (ms)\n");
         for index in 0..frames {

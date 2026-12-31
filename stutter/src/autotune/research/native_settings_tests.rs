@@ -44,7 +44,7 @@ const SETTINGS: &str = r#"{"data":[
 {"name":"RayTracedLocalShadows","type":"bool","value":true},
 {"name":"RayTracedPathTracing","type":"bool","value":false}]},
 {"group_name":"/video/display","options":[
-{"name":"Resolution","type":"string_list","value":"1920x1080","index":3}]},
+{"name":"Resolution","type":"string_list","value":"1920x1080","index":3},{"name":"VSync","type":"string_list","value":"UI-Settings-Video-QualitySetting-Off","index":0},{"name":"MaximumFPS_OnOff","type":"bool","value":true}]},
 {"group_name":"/graphics/presets","options":[
 {"name":"ResolutionScaling","type":"string_list","value":"Off","index":0},
 {"name":"FrameGeneration","type":"string_list","value":"Off","index":0}]}]}"#;

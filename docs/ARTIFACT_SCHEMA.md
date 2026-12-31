@@ -1120,6 +1120,12 @@ each with its digest in the manifest: `campaign-summary.md`, `report.json`, `cro
 beside it, `export-<id>`, holds the same files with private values replaced, `redacted-index.json` and `sha256sums`;
 when it cannot be made safely it holds only `refused.json`, which names files and kinds of finding, never content.
 
+`report.json` (`ResearchReportV1`, schema 3) lists each attempt that did not complete as a `FailedAttemptV1`
+(`slot_index`, `attempt`, `code`, `failure_code`), where `failure_code` is PLAN.md's name for the code or null when
+the plan has none. A report sealed at schema 2 has no list and still reconstructs. `excluded-and-blocked.json` holds the
+studies that did not qualify and `failure_codes`, the distinct codes of the sealed attempts, study reasons and gate
+blockers, each with the same `failure_code`.
+
 `crosswalk-observations.json` is `{"rows": [{"id", "evidence_sha256"}]}`. Each row names
 `crosswalk-evidence-<sha256>.json`: `schema` (1), `dossier`, `campaign_sha256`, `provider`, `source_quality`
 (`direct` or `inventory`), `start_unix`, `end_unix` and `sources` (`child`, `sha256`). A reader recomputes every

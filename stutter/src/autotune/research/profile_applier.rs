@@ -103,7 +103,27 @@ pub fn cpu_profile() -> ProfileSpec {
         choice("/graphics/presets", "ResolutionScaling", "Off"),
         choice("/graphics/presets", "FrameGeneration", "Off"),
     ]);
+    spec.edits.extend(unpaced());
     spec
+}
+
+/// VSync and the FPS cap off (PLAN CP-CPU/CP-GPU): a paced run measures the limiter, not the build.
+fn unpaced() -> [ProfileEdit; 2] {
+    [
+        ProfileEdit {
+            group: "/video/display",
+            name: "VSync",
+            to: Setting::Choice {
+                value: Cow::Borrowed("UI-Settings-Video-QualitySetting-Off"),
+                index: None,
+            },
+        },
+        ProfileEdit {
+            group: "/video/display",
+            name: "MaximumFPS_OnOff",
+            to: Setting::Bool(false),
+        },
+    ]
 }
 
 /// The provisional GPU-sensitive profile (PLAN CP-GPU): the native 3440x1440 resolution, heavy
@@ -127,6 +147,7 @@ pub fn gpu_profile() -> ProfileSpec {
         choice("/graphics/presets", "ResolutionScaling", "Off"),
         choice("/graphics/presets", "FrameGeneration", "Off"),
     ]);
+    spec.edits.extend(unpaced());
     spec
 }
 

@@ -85,6 +85,7 @@ mod tests {
             attempts_sealed: 12,
             attempts_completed: 11,
             unqualified_evidence: Vec::new(),
+            failures: Vec::new(),
             control: ProtonSource::ValveStable,
             arms: vec![ArmResult {
                 source: ProtonSource::Ge,

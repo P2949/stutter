@@ -79,17 +79,22 @@ fn qualify(intent: &ResearchIntentV1, inputs: &ProductionHostInputs) -> anyhow::
     intent.validate()?;
     let installation = &inputs.installation;
     anyhow::ensure!(
-        intent.uid == crate::syscall::geteuid()
-            && installation.app_id == intent.app_id
-            && installation.build_id == intent.build_id
-            && installation.game_executable_sha256.as_deref()
-                == Some(intent.game_executable_sha256.as_str()),
-        "BlockedHostIdentity: the installed game differs from the frozen intent"
+        intent.uid == crate::syscall::geteuid() && installation.app_id == intent.app_id,
+        "BlockedHostIdentity: the frozen intent is for another user or game"
     );
     anyhow::ensure!(
-        installation.entitlement_verified
-            && installation.manifest_update_status == SteamUpdateStatus::NoPendingUpdateIndicated,
-        "BlockedHostIdentity: entitlement or update state is not frozen"
+        installation.build_id == intent.build_id
+            && installation.game_executable_sha256.as_deref()
+                == Some(intent.game_executable_sha256.as_str()),
+        "BlockedGameUpdate: the installed game differs from the frozen intent"
+    );
+    anyhow::ensure!(
+        installation.entitlement_verified,
+        "BlockedHostIdentity: entitlement is not verified"
+    );
+    anyhow::ensure!(
+        installation.manifest_update_status == SteamUpdateStatus::NoPendingUpdateIndicated,
+        "BlockedGameUpdate: a game update is pending or its state is unknown"
     );
     anyhow::ensure!(
         inputs.observed_steam_client.as_ref() == Some(&intent.steam_client)
@@ -109,7 +114,7 @@ fn qualify(intent: &ResearchIntentV1, inputs: &ProductionHostInputs) -> anyhow::
         // drifted mapping is refused here and again at dispatch.
         anyhow::ensure!(
             (inputs.installed_tool_path)(tool).as_ref() == Some(supplied),
-            "BlockedHostIdentity: an installed tool differs from its frozen identity or location"
+            "ProtonIdentityChanged: an installed tool differs from its frozen identity or location"
         );
     }
     anyhow::ensure!(
@@ -426,17 +431,25 @@ mod tests {
             },
             |i| i.tools.push((ProtonSource::Em, "/t".into())),
         ];
+        let mut seen = std::collections::BTreeSet::new();
         for mutate in cases {
             let mut broken = inputs(&base);
             mutate(&mut broken);
             let error = build_guarded_host(&base, broken, trusted_probe())
                 .err()
-                .expect("must refuse");
-            assert!(
-                error.to_string().contains("BlockedHostIdentity"),
-                "{error:#}"
-            );
+                .expect("must refuse")
+                .to_string();
+            seen.insert(error.split(':').next().unwrap_or_default().to_owned());
         }
+        // Drift is named for what moved, so the report can say GameUpdated or ProtonUpdated (PLAN.md 10).
+        assert_eq!(
+            seen.into_iter().collect::<Vec<_>>(),
+            [
+                "BlockedGameUpdate",
+                "BlockedHostIdentity",
+                "ProtonIdentityChanged"
+            ]
+        );
         let mut other_owner = base.clone();
         other_owner.uid = crate::syscall::geteuid() + 1;
         assert!(build_guarded_host(&other_owner, inputs(&other_owner), trusted_probe()).is_err());

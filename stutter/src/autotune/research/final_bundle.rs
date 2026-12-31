@@ -348,6 +348,14 @@ fn child_rows(response: &Value, with_report: bool) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+pub(super) fn is_listed_code(code: &str) -> bool {
+    feature::is_listed_code(code)
+}
+
+pub(super) fn plan_failure_code(code: &str) -> Option<&'static str> {
+    feature::plan_failure_code(code)
+}
+
 /// Every bundle file (name, bytes) for one verified campaign, the manifest last.
 pub fn build(report: &Value, response: &Value) -> Vec<(&'static str, Vec<u8>)> {
     let verdict = response.get("verdict").cloned().unwrap_or(Value::Null);
@@ -488,7 +496,15 @@ pub fn build(report: &Value, response: &Value) -> Vec<(&'static str, Vec<u8>)> {
         ),
         (
             "excluded-and-blocked.json",
-            pretty(&json!({ "studies": blocked })),
+            pretty(&json!({
+                "studies": blocked,
+                "failure_codes": super::report::failures::bundle_codes(
+                    report,
+                    &child_rows(response, true),
+                    &all,
+                    &verdict,
+                ),
+            })),
         ),
         (
             "source-integrity.json",

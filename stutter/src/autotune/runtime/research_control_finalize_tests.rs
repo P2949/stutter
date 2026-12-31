@@ -16,6 +16,7 @@ fn a_completed_receipt_requires_its_prepared_decision_report_and_bundle() {
         attempts_sealed: 0,
         attempts_completed: 0,
         unqualified_evidence: Vec::new(),
+        failures: Vec::new(),
         control: ProtonSource::ValveStable,
         arms: Vec::new(),
         primary_metric: None,

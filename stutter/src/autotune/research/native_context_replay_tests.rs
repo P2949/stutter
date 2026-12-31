@@ -11,6 +11,7 @@ fn context(stats: Option<super::super::frame_stats::FrameStats>) -> NativeContex
         render_width: None,
         render_height: None,
         dynamic_resolution: None,
+        pacing: None,
         frame_count: 2000,
         frame_stats: stats,
     }

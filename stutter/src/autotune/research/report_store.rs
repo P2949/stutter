@@ -223,7 +223,10 @@ pub fn load_and_verify(campaign: &File, uid: u32) -> anyhow::Result<ResearchRepo
         "evidence",
     )?);
     let evidence = read_evidence(&evidence_dir, uid)?;
-    let rebuilt = build_report(&intent, &records, &evidence)?;
+    let rebuilt = super::report::failures::as_sealed(
+        build_report(&intent, &records, &evidence)?,
+        stored.schema_version,
+    );
     anyhow::ensure!(
         serde_json::to_vec(&rebuilt)? == stored_bytes,
         "report does not match deterministic reconstruction"

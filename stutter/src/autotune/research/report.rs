@@ -17,6 +17,8 @@ use crate::autotune::{
     research::procedure::{EQUIVALENCE_MARGIN_PERCENT, FAMILY_ALPHA, MIN_EFFECT_PERCENT},
 };
 
+#[path = "report_failures.rs"]
+pub(crate) mod failures;
 #[path = "attempt_identity.rs"]
 pub(crate) mod identity;
 
@@ -69,6 +71,8 @@ pub struct ResearchReportV1 {
     /// attributable, but never contributes to a scientific verdict.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unqualified_evidence: Vec<UnqualifiedEvidenceV1>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failures: Vec<failures::FailedAttemptV1>,
     pub control: ProtonSource,
     pub arms: Vec<ArmResult>,
     /// Present only for a within-source study: the one arm result is that build measured with this
@@ -214,12 +218,13 @@ pub fn build_report(
     // An initialization study compares nothing: its report only accounts for the attempts.
     if intent.initialization {
         return Ok(ResearchReportV1 {
-            schema_version: 2,
+            schema_version: failures::SCHEMA_VERSION,
             intent_sha256: intent.digest()?,
             attempts_scheduled: schedule.len(),
             attempts_sealed: records.len(),
             attempts_completed: fps.len(),
             unqualified_evidence,
+            failures: failures::failed(records),
             control,
             arms: Vec::new(),
             primary_metric: None,
@@ -238,12 +243,13 @@ pub fn build_report(
     if let Some(treatments) = super::treatment::treatments_of(intent)? {
         let result = treatment_result(intent, &schedule, &fps, evidence, &treatments, metric)?;
         return Ok(ResearchReportV1 {
-            schema_version: 2,
+            schema_version: failures::SCHEMA_VERSION,
             intent_sha256: intent.digest()?,
             attempts_scheduled: schedule.len(),
             attempts_sealed: records.len(),
             attempts_completed: fps.len(),
             unqualified_evidence,
+            failures: failures::failed(records),
             control,
             arms: vec![result],
             primary_metric: metric_label(metric),
@@ -329,12 +335,13 @@ pub fn build_report(
         );
     }
     Ok(ResearchReportV1 {
-        schema_version: 2,
+        schema_version: failures::SCHEMA_VERSION,
         intent_sha256: intent.digest()?,
         attempts_scheduled: schedule.len(),
         attempts_sealed: records.len(),
         attempts_completed: fps.len(),
         unqualified_evidence,
+        failures: failures::failed(records),
         control,
         arms: results,
         primary_metric: metric_label(metric),
@@ -445,7 +452,10 @@ pub fn verify_report(
     evidence: &BTreeMap<u32, AttemptEvidenceV1>,
     report: &ResearchReportV1,
 ) -> anyhow::Result<()> {
-    let rebuilt = build_report(intent, records, evidence)?;
+    let rebuilt = failures::as_sealed(
+        build_report(intent, records, evidence)?,
+        report.schema_version,
+    );
     anyhow::ensure!(
         serde_json::to_vec(&rebuilt)? == serde_json::to_vec(report)?,
         "report does not match an independent rebuild"
@@ -552,6 +562,10 @@ fn context_state_with_treatment(
                     Some(super::ResearchFactor::Fsr4 | super::ResearchFactor::NativeUpscaler)
                 ) && differs(&a.upscaling_type, &b.upscaling_type))
                 || differs(&a.ray_tracing_enabled, &b.ray_tracing_enabled)
+                || differs(
+                    &a.pacing.map(|p| (p.vertical_sync, p.fps_cap)),
+                    &b.pacing.map(|p| (p.vertical_sync, p.fps_cap)),
+                )
                 || (!matches!(
                     factor,
                     Some(
