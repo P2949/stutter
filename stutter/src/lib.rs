@@ -135,10 +135,23 @@ async fn run_parsed_cli(command: anyhow::Result<commands::AppCommand>) -> Result
             cli::print_clap_display_error(err)?;
             return Ok(());
         }
-        Err(err) => return Err(StutterError::Command(err)),
+        Err(err) => return Err(StutterError::Command(as_usage_error(err))),
     };
 
     commands::dispatch(command).await
+}
+
+/// Arguments refused while they were being read are a usage error, whichever check refused them. A file that
+/// could not be read is a failure of the command.
+fn as_usage_error(error: anyhow::Error) -> anyhow::Error {
+    if error.is::<clap::Error>() || error.chain().any(|cause| cause.is::<std::io::Error>()) {
+        return error;
+    }
+    clap::Error::raw(
+        clap::error::ErrorKind::ValueValidation,
+        format!("{error:#}\n"),
+    )
+    .into()
 }
 
 #[cfg(test)]
@@ -200,6 +213,11 @@ mod cli_exit_tests {
             .await
             .unwrap_err();
         assert_eq!(report_cli_error(&usage), 2);
+        let refused = run_cli_from(["stutter", "agent", "--max-targets", "0"])
+            .await
+            .unwrap_err();
+        assert!(refused.to_string().contains("--max-targets"), "{refused}");
+        assert_eq!(report_cli_error(&refused), 2);
         let failed = StutterError::Command(anyhow::anyhow!("it failed"));
         assert_eq!(report_cli_error(&failed), 1);
     }
