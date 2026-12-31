@@ -1,6 +1,9 @@
 use super::{
     ObjectiveComparisonInput,
-    common::{improved_count_with_generic_guard, improved_with_generic_guard, objective_regressed},
+    common::{
+        fell_beyond_noise, improved_count_with_generic_guard, improved_with_generic_guard,
+        objective_regressed,
+    },
 };
 use crate::autotune::comparison::ExperimentResult;
 
@@ -21,6 +24,11 @@ pub(super) fn compare(
         // Leaving the degraded state is a whole improvement; otherwise the throttle count says how much.
         if baseline_degraded && !candidate_degraded {
             return improved_with_generic_guard(generic_score_result, 1.0, 0.0);
+        }
+        if !fell_beyond_noise((baseline_throttles, candidate_throttles)) {
+            return ExperimentResult::Inconclusive {
+                reason: "thermal throttle count fell within its noise".to_owned(),
+            };
         }
         return improved_count_with_generic_guard(
             generic_score_result,

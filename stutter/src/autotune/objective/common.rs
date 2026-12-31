@@ -147,6 +147,12 @@ pub(super) fn frame_p99_comparison(
     }
 }
 
+/// Whether a count of events fell by more than two standard errors of the two counts.
+pub(super) fn fell_beyond_noise((baseline, candidate): (u64, u64)) -> bool {
+    baseline.saturating_sub(candidate) as f64
+        > 2.0 * (baseline.saturating_add(candidate) as f64).sqrt()
+}
+
 pub(super) fn compare_interactivity_objective(
     input: ObjectiveComparisonInput<'_>,
     generic_score_result: ExperimentResult,

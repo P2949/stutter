@@ -54,7 +54,7 @@ fn signals(
         // Counts large enough that halving or doubling them is outside their noise.
         ObjectiveKind::IoLatency => io_signals(score, value * 10, 2_000_000),
         ObjectiveKind::IrqOverlapReduction => irq_signals(score, value * 10, 2_000_000),
-        ObjectiveKind::ThermalRecovery => thermal_signals(score, false, value),
+        ObjectiveKind::ThermalRecovery => thermal_signals(score, false, value * 10),
     };
     signals.thermal_degraded = Some(false);
     signals.cpu_power_limited = Some(false);

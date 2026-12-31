@@ -85,3 +85,23 @@ fn irq_objective_improves_when_overlap_drops_even_if_generic_score_is_flat() {
     );
     assert!(matches!(result, ExperimentResult::Inconclusive { .. }));
 }
+
+#[test]
+fn a_thermal_throttle_count_that_fell_within_its_noise_earns_nothing() {
+    let baseline = score(1_000, 12.0, 1);
+    let candidate = score(1_000, 12.0, 1);
+    let judged = |before, after| {
+        compare(
+            ObjectiveKind::ThermalRecovery,
+            &baseline,
+            &candidate,
+            &thermal_signals(&baseline, false, before),
+            &thermal_signals(&candidate, false, after),
+        )
+    };
+    assert!(matches!(
+        judged(3, 2),
+        ExperimentResult::Inconclusive { .. }
+    ));
+    assert!(matches!(judged(40, 10), ExperimentResult::Improved { .. }));
+}

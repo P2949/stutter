@@ -215,7 +215,7 @@ pub async fn run_monitor(
         .dispatch_monitor_event(MonitorEvent::Started)
         .await?;
     let stop_reason = session.run(stop_rx).await?;
-    session.drain_external_logs().await?;
+    session.drain_external_logs().await;
     session
         .dispatch_monitor_event(MonitorEvent::Finished {
             reason: stop_reason.clone(),

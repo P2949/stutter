@@ -10,8 +10,8 @@
 use super::{
     ObjectiveComparisonInput,
     common::{
-        MINIMUM_PRIMARY_CHANGE_PERCENT, MINIMUM_PRIMARY_COUNT, improved_beyond_with_generic_guard,
-        improved_count_with_generic_guard, objective_regressed,
+        MINIMUM_PRIMARY_CHANGE_PERCENT, MINIMUM_PRIMARY_COUNT, fell_beyond_noise,
+        improved_beyond_with_generic_guard, improved_count_with_generic_guard, objective_regressed,
     },
     relative_change::{RelativeChange, classify_relative_change},
 };
@@ -38,12 +38,6 @@ fn rose((baseline, candidate): (u64, u64), percent: f64) -> bool {
                 classify_relative_change(baseline as f64, candidate as f64, percent),
                 RelativeChange::Regressed(_)
             ))
-}
-
-/// Whether a count of events fell by more than two standard errors of the two counts.
-fn fell_beyond_noise((baseline, candidate): (u64, u64)) -> bool {
-    baseline.saturating_sub(candidate) as f64
-        > 2.0 * (baseline.saturating_add(candidate) as f64).sqrt()
 }
 
 pub(super) fn compare(

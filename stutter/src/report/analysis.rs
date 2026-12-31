@@ -285,5 +285,6 @@ pub(crate) fn violation_from_delta(
         new_task: false,
         baseline_p99_interval_ns: None,
         current_p99_interval_ns: None,
+        too_few_samples: false,
     }
 }

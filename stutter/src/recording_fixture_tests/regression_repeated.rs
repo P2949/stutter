@@ -161,3 +161,32 @@ fn only_judged_samples_count_towards_the_sample_floor() {
         assert!(why.contains("judged samples"), "{why}");
     }
 }
+
+/// A p99 of three samples is its worst one: it fails the check as inconclusive, not as a regression.
+#[test]
+fn a_thin_tasks_p99_past_the_threshold_is_inconclusive() {
+    let root = tempfile::tempdir().unwrap();
+    let ms = 1_000_000;
+    let base = runs(root.path(), "base", &[2 * ms]);
+    let current = runs(root.path(), "current", &[2 * ms]);
+    for (dir, p99) in [(&base[0], 2 * ms), (&current[0], 8 * ms)] {
+        let path = dir.join("session.json");
+        let mut session: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        session["tasks"][0]["latency"]["samples"] = 1_000.into();
+        let mut thin = session["tasks"][0].clone();
+        thin["comm"] = "seldom".into();
+        thin["tid"] = 999_999.into();
+        thin["latency"]["samples"] = 3.into();
+        thin["latency"]["p99_ns"] = p99.into();
+        session["tasks"].as_array_mut().unwrap().push(thin);
+        fs::write(&path, serde_json::to_vec(&session).unwrap()).unwrap();
+    }
+    let why = crate::report::check_percentile_regression(&base[0], &current[0], 1.0)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        why.starts_with("regression_check_inconclusive") && why.contains("seldom"),
+        "{why}"
+    );
+}

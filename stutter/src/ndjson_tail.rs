@@ -65,10 +65,16 @@ impl NdjsonTail {
         tail
     }
 
-    /// Whether the log holds more than has been read.
+    /// Whether something written has not been given as a record: more in the log, in a log since removed or renamed,
+    /// or a last line never finished.
     pub(crate) fn has_unread(&self) -> bool {
-        std::fs::symlink_metadata(&self.path)
-            .is_ok_and(|meta| meta.is_file() && meta.len() > self.offset)
+        let more = |meta: std::fs::Metadata| meta.is_file() && meta.len() > self.offset;
+        (!self.pending.is_empty() && !self.discarding)
+            || std::fs::symlink_metadata(&self.path).is_ok_and(more)
+            || self
+                .held
+                .as_ref()
+                .is_some_and(|held| held.metadata().is_ok_and(more))
     }
 
     /// Records dropped for being over the limit since this was last asked.
@@ -267,6 +273,18 @@ mod tests {
         assert_eq!(tail.read_records().unwrap(), ["two", "three"]);
         assert_eq!(tail.take_oversize(), 1);
         assert!(!tail.has_unread());
+
+        // An unfinished last line, and records left in a log that was removed, are both unread.
+        std::fs::write(&next, "four\nfive").unwrap();
+        std::fs::rename(&next, &path).unwrap();
+        assert_eq!(tail.read_records().unwrap(), ["four"]);
+        assert!(tail.has_unread(), "a line never finished");
+        let mut log = std::fs::File::options().append(true).open(&path).unwrap();
+        log.write_all(b"\n").unwrap();
+        assert_eq!(tail.read_records().unwrap(), ["five"]);
+        log.write_all(b"six\n").unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(tail.has_unread(), "written to a log since removed");
     }
 
     #[test]

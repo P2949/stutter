@@ -449,8 +449,8 @@ fn thermal_objective_improves_when_candidate_clears_degraded_state() {
 fn thermal_objective_improves_when_throttle_count_drops() {
     let baseline = score(1_000, 12.0, 1);
     let candidate = score(1_000, 12.0, 1);
-    let baseline_signals = thermal_signals(&baseline, false, 3);
-    let candidate_signals = thermal_signals(&candidate, false, 1);
+    let baseline_signals = thermal_signals(&baseline, false, 30);
+    let candidate_signals = thermal_signals(&candidate, false, 10);
 
     let result = compare(
         ObjectiveKind::ThermalRecovery,

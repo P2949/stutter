@@ -211,6 +211,9 @@ fn render_check_violations(
             format_latency(violation.threshold_ns as u64),
             violation.new_task
         ));
+        if violation.too_few_samples {
+            writer.line("  too few samples for a p99: inconclusive, not shown to have regressed");
+        }
         if let (Some(before), Some(after)) = (
             violation.baseline_p99_interval_ns,
             violation.current_p99_interval_ns,

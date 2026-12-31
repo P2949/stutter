@@ -28,6 +28,10 @@ pub struct RegressionViolation {
     /// that overlap mean the runs' samples do not tell the two p99s apart.
     pub baseline_p99_interval_ns: Option<[u64; 2]>,
     pub current_p99_interval_ns: Option<[u64; 2]>,
+    /// A p99 of fewer samples than the floor in either run: it is close to the worst sample, so the check fails as
+    /// inconclusive rather than calling the task regressed.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub too_few_samples: bool,
 }
 
 /// Which tasks a check compares, and what it may overlook.
@@ -256,6 +260,7 @@ pub fn check_regression(
                 new_task: true,
                 baseline_p99_interval_ns: None,
                 current_p99_interval_ns: None,
+                too_few_samples: false,
             });
         }
     }
@@ -289,10 +294,21 @@ pub fn check_regression(
                 new_task: true,
                 baseline_p99_interval_ns: None,
                 current_p99_interval_ns: None,
+                too_few_samples: false,
             });
         }
     }
 
+    let thin = |session: &SessionFile, violation: &RegressionViolation| {
+        diff::aggregate_tasks(session, scope.filter_class)
+            .iter()
+            .any(|(identity, task)| {
+                identity.class == violation.class
+                    && identity.process_comm == violation.process_comm
+                    && identity.comm == violation.comm
+                    && task.samples < MIN_CHECKED_SAMPLES
+            })
+    };
     for violation in violations
         .iter_mut()
         .filter(|violation| matches!(violation.metric, RegressionMetric::P99))
@@ -309,9 +325,15 @@ pub fn check_regression(
             violation.baseline_p99_interval_ns,
             violation.current_p99_interval_ns,
         ) = (interval(&baseline), interval(&current));
+        violation.too_few_samples = thin(&current, violation) || thin(&baseline, violation);
     }
 
-    violations.sort_by_key(|violation| std::cmp::Reverse(violation.delta_ns));
+    violations.sort_by_key(|violation| {
+        (
+            violation.too_few_samples,
+            std::cmp::Reverse(violation.delta_ns),
+        )
+    });
     let passed = violations.is_empty();
     let output = RegressionCheckSummary {
         schema_version: REGRESSION_CHECK_SCHEMA_VERSION,
@@ -332,6 +354,12 @@ pub fn check_regression(
 
     if !output.passed {
         if let Some(first) = output.violations.first() {
+            anyhow::ensure!(
+                !first.too_few_samples,
+                "regression_check_inconclusive: only tasks measured fewer than {MIN_CHECKED_SAMPLES} times passed the threshold, such as comm={} process={}",
+                first.comm,
+                first.process_comm
+            );
             anyhow::bail!(
                 "regression_check_failed metric={:?} regressed_by={} comm={} process={} max_allowed={}",
                 first.metric,

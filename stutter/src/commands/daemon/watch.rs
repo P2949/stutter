@@ -12,6 +12,18 @@ pub struct DaemonWatchSignature {
     pub rollback_action_id: Option<ActionId>,
     pub rollback_available: bool,
     pub fault_reason: Option<String>,
+    pub stale: Option<String>,
+}
+
+fn render_stale_notification(
+    previous: &DaemonWatchSignature,
+    current: &DaemonWatchSignature,
+) -> Option<String> {
+    current
+        .stale
+        .as_ref()
+        .filter(|_| previous.stale.is_none())
+        .map(|reason| format!("daemon state is stale: {reason}"))
 }
 
 pub fn run_watch_command(
@@ -27,13 +39,14 @@ pub fn run_watch_command(
         if index == 0 || input.verbose {
             print!("{}", render_watch_line(&output));
         }
-        // A stale snapshot reports nothing happening now.
-        if let Some(notification) = previous
-            .as_ref()
-            .filter(|_| output.stale.is_none())
-            .and_then(|old| render_watch_notification(old, &signature))
-        {
-            println!("notification: {notification}");
+        // What changed is reported even if the daemon has since exited: it wrote it.
+        if let Some(old) = previous.as_ref() {
+            if let Some(notification) = render_watch_notification(old, &signature) {
+                println!("notification: {notification}");
+            }
+            if let Some(notification) = render_stale_notification(old, &signature) {
+                println!("notification: {notification}");
+            }
         }
         if input.verbose {
             print!("{}", render_status_text(&output));
@@ -72,6 +85,7 @@ impl DaemonWatchSignature {
                 .faulted
                 .as_ref()
                 .map(|fault| fault.reason.clone()),
+            stale: output.stale.clone(),
         }
     }
 }
@@ -226,6 +240,13 @@ mod tests {
 
         let signature = DaemonWatchSignature::from_output(&output);
         let mut next = signature.clone();
+        let mut gone = signature.clone();
+        gone.stale = Some("its writer has exited".to_owned());
+        assert_eq!(
+            render_stale_notification(&signature, &gone),
+            Some("daemon state is stale: its writer has exited".to_owned())
+        );
+        assert_eq!(render_stale_notification(&gone, &gone), None);
 
         assert_eq!(render_watch_notification(&signature, &next), None);
 
