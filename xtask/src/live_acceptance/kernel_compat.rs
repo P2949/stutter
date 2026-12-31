@@ -512,6 +512,15 @@ mod tests {
     }
 
     #[test]
+    fn unreadable_formats_and_a_busy_host_say_nothing_about_the_kernel() {
+        assert_eq!(state(&all("unavailable"), Ok(())), Compatibility::Untested);
+        assert!(blocked_not_rejected(
+            "BLOCKED: stopped while the suite's load was running: a game or launcher is running",
+            ""
+        ));
+    }
+
+    #[test]
     fn privilege_and_deadline_failures_are_not_kernel_rejections() {
         assert!(blocked_not_rejected("record exceeded its deadline", ""));
         assert!(blocked_not_rejected(
