@@ -23,11 +23,22 @@ pub struct ProfileTaskPlan {
 pub fn evaluate_profile_for_tasks(input: ProfileEvaluationInput<'_>) -> Vec<ProfileTaskPlan> {
     let _topology = input.topology;
 
+    // A rule may name the process: its name is the main thread's, as the apply reads it.
+    let processes: std::collections::BTreeMap<u32, &str> = input
+        .active_tasks
+        .iter()
+        .filter(|task| task.tid.as_u32() == task.process_pid.as_u32())
+        .map(|task| (task.tid.as_u32(), task.comm.as_str()))
+        .collect();
+
     input
         .active_tasks
         .iter()
         .filter_map(|task| {
-            let info = task_info_from_active_snapshot(task);
+            let mut info = task_info_from_active_snapshot(task);
+            if let Some(name) = processes.get(&task.process_pid.as_u32()) {
+                info.process_comm = (*name).to_owned();
+            }
             let (rule_index, rule) = matching_profile_rule_with_index(&info, input.profile)?;
             let requested_mask = rule.affinity.as_ref()?.to_range_string();
 

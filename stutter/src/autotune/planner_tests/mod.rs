@@ -10,4 +10,5 @@ mod policy_denials_followup;
 mod ranking;
 mod summary;
 mod support;
+mod user_restrictions;
 mod workload_policy;

@@ -14,6 +14,38 @@ fn setup(name: &str) -> (PathBuf, PathBuf, CgroupPlacementAction) {
 }
 
 #[test]
+fn a_move_that_would_widen_a_restricted_tasks_cpus_is_refused_before_anything_is_written() {
+    let (proc_root, cgroup_root, action) = setup("prepared-widen");
+    let procs = cgroup_root.join("stutter/game.slice/cgroup.procs");
+    // The group inherits its parent's effective set.
+    fs::write(cgroup_root.join("cpuset.cpus.effective"), "0-7\n").unwrap();
+    let status = proc_root.join("4242/status");
+    let policy = CgroupPlacementPolicy::default();
+
+    fs::write(&status, "Name:\tgame\nCpus_allowed_list:\t0-5\n").unwrap();
+    let err = action
+        .apply_prepared_at(&proc_root, &policy, &mut |_| {
+            panic!("refused before the journal")
+        })
+        .unwrap_err();
+    assert!(
+        format!("{:#}", err.source).contains("never widened"),
+        "{:#}",
+        err.source
+    );
+    assert_eq!(fs::read_to_string(&procs).unwrap(), "");
+
+    // A task that may already use every CPU the group allows is moved.
+    fs::write(&status, "Name:\tgame\nCpus_allowed_list:\t0-7\n").unwrap();
+    let mut planned = false;
+    let _ = action.apply_prepared_at(&proc_root, &policy, &mut |_| {
+        planned = true;
+        anyhow::bail!("stop at the journal")
+    });
+    assert!(planned);
+}
+
+#[test]
 fn the_hook_sees_the_original_cgroup_and_its_identity_before_any_file_is_written() {
     let (proc_root, cgroup_root, action) = setup("prepared-hook");
     let procs = cgroup_root.join("stutter/game.slice/cgroup.procs");

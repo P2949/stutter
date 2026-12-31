@@ -80,6 +80,48 @@ pub(super) fn validate_target_class(class: TaskClass) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A move hands a task its new group's CPUs: somebody who restricted the task (a cpuset or an affinity mask) is not
+/// overridden. With no effective cpuset anywhere up the tree the cpuset controller is off and a move changes no CPUs.
+pub(super) fn refuse_cpu_widening(
+    action: &CgroupPlacementAction,
+    proc_root: &Path,
+    tid: u32,
+) -> anyhow::Result<()> {
+    let Ok(status) = std::fs::read_to_string(proc_root.join(tid.to_string()).join("status")) else {
+        return Ok(());
+    };
+    let Some(current) = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
+    else {
+        return Ok(());
+    };
+    let target = action.target_cgroup_abs()?;
+    let allowed = action.cpuset_cpus.clone().or_else(|| {
+        target
+            .ancestors()
+            .take_while(|dir| dir.starts_with(&action.cgroup_root))
+            .find_map(|dir| {
+                let set = std::fs::read_to_string(dir.join("cpuset.cpus.effective")).ok()?;
+                Some(set.trim().to_owned()).filter(|set| !set.is_empty())
+            })
+    });
+    let Some(allowed) = allowed else {
+        return Ok(());
+    };
+    let current = std::collections::BTreeMap::from([(tid, current.trim().to_owned())]);
+    anyhow::ensure!(
+        crate::integrations::user_intent::affinity_widening_conflict(
+            &current,
+            [(tid, allowed.as_str())]
+        )
+        .is_none(),
+        "tid={tid} is restricted to CPUs {} and the target cgroup allows {allowed}; a restriction is never widened",
+        current[&tid]
+    );
+    Ok(())
+}
+
 pub(super) fn preflight_cgroup_files(
     action: &CgroupPlacementAction,
     policy: &CgroupPlacementPolicy,

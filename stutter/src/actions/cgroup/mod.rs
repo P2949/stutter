@@ -197,6 +197,7 @@ impl CgroupPlacementAction {
                         target.identity.tid
                     )
                 })?;
+            refuse_cpu_widening(self, proc_root, snapshot.tid)?;
             let warnings = identity_warnings(&target.identity, &snapshot);
             snapshots.push((snapshot, warnings));
         }

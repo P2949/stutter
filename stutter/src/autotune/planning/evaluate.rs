@@ -310,7 +310,7 @@ pub(crate) fn evaluate_proposal_static(
             Op::Uclamp => intent::explicit_uclamp_conflict(&snapshot.uclamp.per_tid, &targets)
                 .map(|tid| (tid, "a non-default utilization clamp")),
             Op::CpuAffinityProfile => widened_affinity(&proposal.candidate, input.observation)
-                .map(|tid| (tid, "a CPU set narrower than the one proposed")),
+                .map(|tid| (tid, "a restricted CPU set")),
             _ => None,
         };
         if let Some((tid, what)) = conflict {

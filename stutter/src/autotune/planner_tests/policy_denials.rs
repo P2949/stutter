@@ -100,33 +100,6 @@ mod tests {
     }
 
     #[test]
-    fn affinity_that_would_widen_a_users_restriction_is_denied_and_narrowing_is_not() {
-        // The candidate asks for CPU 0.
-        for (current, widens) in [("2-3", true), ("unreadable", true), ("0-7", false)] {
-            let observation = observation_with_cpu_affinity(current);
-            let mut dry_runner = CountingDryRunner::default();
-
-            let evaluation = evaluate_candidate_with_runner(
-                &policy(DaemonMode::ApplyLowRisk),
-                &observation,
-                &observation.capabilities,
-                &ControllerRuntimeState::default(),
-                cpu_affinity_candidate("respects-restriction"),
-                1.0,
-                &mut dry_runner,
-            );
-
-            assert_eq!(
-                evaluation
-                    .deny_reasons
-                    .contains(&CandidateDenyReason::UserExplicitSetting),
-                widens,
-                "{current}"
-            );
-        }
-    }
-
-    #[test]
     fn missing_external_owner_report_denies_mutation_before_dry_run() {
         let candidate = cpu_affinity_candidate("unknown-owner-state");
         let mut observation = observation_for_situation(
