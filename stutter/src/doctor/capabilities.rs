@@ -96,15 +96,13 @@ pub(crate) fn daemon_capabilities_check_from_snapshot(
 /// identity. An owner (or an unreadable state) is a warning, never a failure: the autotuner
 /// simply denies the matching domain.
 pub(crate) fn external_owners_check() -> DoctorCheck {
-    external_owners_check_at(std::path::Path::new("/proc"), std::path::Path::new("/sys"))
+    let mut report =
+        crate::integrations::probe(std::path::Path::new("/proc"), std::path::Path::new("/sys"));
+    crate::integrations::exact::refine_from_host(&mut report);
+    external_owners_check_from(report)
 }
 
-pub(crate) fn external_owners_check_at(
-    proc_root: &std::path::Path,
-    sys_root: &std::path::Path,
-) -> DoctorCheck {
-    use crate::integrations::probe;
-    let report = probe(proc_root, sys_root);
+fn external_owners_check_from(report: crate::integrations::OwnerReport) -> DoctorCheck {
     let mut details = BTreeMap::new();
     details.insert("sched_ext".to_owned(), format!("{:?}", report.sched_ext));
     for adapter in crate::integrations::adapters::adapter_reports(&report) {
@@ -303,5 +301,32 @@ pub(crate) fn exact_owner_states_check() -> DoctorCheck {
         status: DoctorStatus::Pass,
         message: "owner state through each tool's own D-Bus interface".to_owned(),
         details,
+    }
+}
+
+#[cfg(test)]
+mod owner_tests {
+    use super::*;
+    use crate::integrations::{exact, probe};
+
+    #[test]
+    fn a_gamemode_serving_nobody_is_not_reported_as_an_owner() {
+        let root = tempfile::tempdir().unwrap();
+        let (proc_root, sys_root) = (root.path().join("proc"), root.path().join("sys"));
+        std::fs::create_dir_all(proc_root.join("1")).unwrap();
+        std::fs::write(proc_root.join("1/comm"), "gamemoded\n").unwrap();
+        let mut report = probe(&proc_root, &sys_root);
+        assert!(
+            external_owners_check_from(report.clone())
+                .message
+                .contains("CpuPlacement")
+        );
+
+        exact::refine_gamemode(&mut report, &exact::Exact::Present(0));
+        assert!(
+            !external_owners_check_from(report)
+                .message
+                .contains("GameMode")
+        );
     }
 }

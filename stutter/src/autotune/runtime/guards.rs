@@ -7,27 +7,7 @@ impl AutotuneRuntime {
     pub(super) fn current_external_owners(&self) -> Option<crate::integrations::OwnerReport> {
         let mut report =
             crate::integrations::probe(std::path::Path::new("/proc"), std::path::Path::new("/sys"));
-        // GameMode only acts for registered clients: its own interface can say it serves nobody.
-        if report.daemon(crate::integrations::KnownOwner::GameMode)
-            == crate::integrations::Daemon::Running
-        {
-            let (clients, _games) = crate::integrations::exact::read_gamemode();
-            crate::integrations::exact::refine_gamemode(&mut report, &clients);
-        }
-        // TuneD only owns what its active profile manages: read the profile to say which.
-        if report.daemon(crate::integrations::KnownOwner::Tuned)
-            == crate::integrations::Daemon::Running
-        {
-            crate::integrations::tuned::refine_tuned(
-                &mut report,
-                crate::integrations::tuned::current_managed_attributes().as_ref(),
-            );
-        }
-        // Tools with no long-running process (TLP) are visible only as an active systemd unit.
-        crate::integrations::units::refine_with_units(
-            &mut report,
-            &crate::integrations::units::read_system_unit_states(),
-        );
+        crate::integrations::exact::refine_from_host(&mut report);
         Some(report)
     }
 }

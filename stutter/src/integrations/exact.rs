@@ -152,6 +152,23 @@ mod tests {
     }
 }
 
+/// Refines a process-name report with what the running tools and systemd say themselves, on this host. The runtime
+/// and `doctor` both go through this, so they report the same owners.
+pub fn refine_from_host(report: &mut super::OwnerReport) {
+    use super::{Daemon, KnownOwner};
+    // GameMode only acts for registered clients: its own interface can say it serves nobody.
+    if report.daemon(KnownOwner::GameMode) == Daemon::Running {
+        let (clients, _games) = read_gamemode();
+        refine_gamemode(report, &clients);
+    }
+    // TuneD only owns what its active profile manages: read the profile to say which.
+    if report.daemon(KnownOwner::Tuned) == Daemon::Running {
+        super::tuned::refine_tuned(report, super::tuned::current_managed_attributes().as_ref());
+    }
+    // Tools with no long-running process (TLP) are visible only as an active systemd unit.
+    super::units::refine_with_units(report, &super::units::read_system_unit_states());
+}
+
 /// GameMode's exact state alone, reading only the session bus and only when asked, so the runtime
 /// does not connect to a bus for tools that are not running.
 pub fn read_gamemode() -> (Exact<i64>, Exact<Vec<u32>>) {
