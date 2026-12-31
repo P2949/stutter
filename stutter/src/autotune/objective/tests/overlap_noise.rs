@@ -42,7 +42,25 @@ fn an_overlap_rise_inside_the_measured_noise_is_not_a_regression_and_earns_nothi
 fn irq_objective_improves_when_overlap_drops_even_if_generic_score_is_flat() {
     let baseline = score(1_000, 12.0, 1);
     let candidate = score(1_000, 12.0, 1);
-    let baseline_signals = irq_signals(&baseline, 3, 5_000_000);
+    // 3 events falling to 1 is within their noise.
+    let few = compare(
+        ObjectiveKind::IrqOverlapReduction,
+        &baseline,
+        &candidate,
+        &irq_signals(&baseline, 3, 5_000_000),
+        &irq_signals(&candidate, 1, 5_000_000),
+    );
+    assert!(matches!(few, ExperimentResult::Inconclusive { .. }));
+    // So is the worst case of a single event.
+    let single = compare(
+        ObjectiveKind::IrqOverlapReduction,
+        &baseline,
+        &candidate,
+        &irq_signals(&baseline, 1, 8_000_000),
+        &irq_signals(&candidate, 1, 5_000_000),
+    );
+    assert!(matches!(single, ExperimentResult::Inconclusive { .. }));
+    let baseline_signals = irq_signals(&baseline, 20, 5_000_000);
     let candidate_signals = irq_signals(&candidate, 1, 5_000_000);
 
     let result = compare(

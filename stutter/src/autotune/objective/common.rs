@@ -164,10 +164,10 @@ pub(super) fn compare_interactivity_objective(
     if baseline.0 >= MINIMUM_PRIMARY_COUNT && significantly_higher(baseline, candidate) {
         return improved_with_generic_guard(generic_score_result, rate(baseline), rate(candidate));
     }
-    // A difference the counts cannot tell from noise earns nothing, whatever the score says.
-    let differs = rate(candidate) != rate(baseline);
+    // Late events that did not fall by more than their noise earn nothing, whatever the score says, and an unchanged
+    // rate is no fall at all.
     match generic_score_result {
-        ExperimentResult::Improved { .. } if differs => ExperimentResult::Inconclusive {
+        ExperimentResult::Improved { .. } => ExperimentResult::Inconclusive {
             reason: format!(
                 "foreground late events went from {} in {} samples to {} in {}, within their noise",
                 baseline.0, baseline.1, candidate.0, candidate.1

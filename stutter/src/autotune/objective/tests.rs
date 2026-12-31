@@ -341,7 +341,7 @@ fn io_objective_is_inconclusive_when_io_signal_does_not_improve() {
 fn io_objective_improves_when_io_overlap_drops_even_if_generic_score_is_flat() {
     let baseline = score(1_000, 12.0, 1);
     let candidate = score(1_000, 12.0, 1);
-    let baseline_signals = io_signals(&baseline, 3, 2_000_000);
+    let baseline_signals = io_signals(&baseline, 20, 2_000_000);
     let candidate_signals = io_signals(&candidate, 1, 2_000_000);
 
     let result = compare(

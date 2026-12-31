@@ -51,8 +51,9 @@ fn signals(
             value * 1_000_000_000,
             if candidate { "candidate" } else { "baseline" },
         ),
-        ObjectiveKind::IoLatency => io_signals(score, value, 2_000_000),
-        ObjectiveKind::IrqOverlapReduction => irq_signals(score, value, 2_000_000),
+        // Counts large enough that halving or doubling them is outside their noise.
+        ObjectiveKind::IoLatency => io_signals(score, value * 10, 2_000_000),
+        ObjectiveKind::IrqOverlapReduction => irq_signals(score, value * 10, 2_000_000),
         ObjectiveKind::ThermalRecovery => thermal_signals(score, false, value),
     };
     signals.thermal_degraded = Some(false);

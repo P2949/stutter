@@ -324,7 +324,11 @@ pub(super) fn nice_live_experiment_with_baseline_config() -> LiveExperiment {
         safety_class: SafetyClass::ReversibleMediumRisk,
         mode: DaemonMode::ApplyMediumRisk,
         baseline_score: score(1_000),
-        baseline_signals: ObjectiveSignals::from_window_score(&score(1_000)),
+        // Late events that fall well beyond their noise, so the candidate has something to be kept for.
+        baseline_signals: ObjectiveSignals {
+            foreground_over_5ms: Some(20),
+            ..ObjectiveSignals::from_window_score(&score(1_000))
+        },
         baseline_active_config: Some(active_nice_config(42, 0)),
         applied_unix_nanos: 100,
         washout_until_unix_nanos: 200,

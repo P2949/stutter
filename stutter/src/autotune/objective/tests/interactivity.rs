@@ -39,10 +39,10 @@ fn a_difference_within_the_counts_noise_earns_nothing() {
             "{baseline:?} {candidate:?}: {result:?}"
         );
     }
-    // Equal rates over unequal durations leave the score to speak.
+    // An unchanged rate is no improvement, however much better the score looks.
     assert!(matches!(
         judged((2, 100), (20, 1_000)),
-        ExperimentResult::Improved { .. }
+        ExperimentResult::Inconclusive { .. }
     ));
     assert!(matches!(
         judged((0, 1_000), (1, 1_000)),
