@@ -616,3 +616,25 @@ fn a_baseline_from_another_kernel_supports_no_recommendation() {
         fs::remove_dir_all(dir).ok();
     }
 }
+
+/// A tuned run recorded under a directory that has since moved is found beside its summary.
+#[test]
+fn a_tuned_run_named_from_elsewhere_is_read_beside_the_summary() {
+    let baselines = write_repeated_baselines("moved-baseline", &[2, 2, 2, 2]);
+    let tune = temp_dir("moved-tune");
+    write_tune(&tune, RankingConfidence::High, 100);
+    let path = tune.join("tuning_summary.json");
+    let mut summary: TuneSummary = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for run in &mut summary.candidates {
+        run.run_dir = Path::new("out").join(run.run_dir.file_name().unwrap());
+    }
+    fs::write(&path, serde_json::to_vec(&summary).unwrap()).unwrap();
+
+    let rec = build_baseline_tune_recommendation_for_baselines(&baselines, &tune).unwrap();
+
+    assert_eq!(rec.verdict, TuneRecommendationVerdict::Recommended);
+    for baseline in baselines {
+        fs::remove_dir_all(baseline).ok();
+    }
+    fs::remove_dir_all(tune).ok();
+}
