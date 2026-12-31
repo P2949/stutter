@@ -242,6 +242,10 @@ pub(crate) fn requeued<Q: QueuedRequests, F: InFlight>(
     fallback_key: Option<u64>,
 ) -> Option<Queued> {
     if let Some(fallback_key) = fallback_key {
+        // With no start there it was put back before it was ever issued, and the record at its place is its own.
+        if flight.start(fallback_key).is_none() && queued.get(key).is_some() {
+            return None;
+        }
         flight.drop_start(fallback_key);
     }
     record_allocated(queued, key, nr_sector, FOREIGN_QUEUER)
@@ -315,8 +319,9 @@ pub(crate) enum Completed {
 /// under `rest_key`, and its next completion is looked for there. A `failed` completion is never measured: a
 /// request can fail without having been issued, and would then name another's start.
 ///
-/// Where the start cannot be followed, what may be left of the request at `rest_key` is contested, so that its
-/// later completion cannot take the start of a request issued there.
+/// Where the start cannot be followed, what is left of the request at `rest_key` is contested, so that its later
+/// completion cannot take the start of a request issued there. A request done in full leaves nothing there: marking
+/// it anyway would refuse the next request of a sequential stream, and that one the next.
 #[inline(always)]
 pub(crate) fn complete_in_flight<M: InFlight>(
     requests: &mut M,
@@ -326,16 +331,20 @@ pub(crate) fn complete_in_flight<M: InFlight>(
     failed: bool,
 ) -> Completed {
     let Some(mut start) = requests.start(key) else {
-        let _ = contest(requests, rest_key);
+        // A completion of no sectors, as a flush's, leaves what there was where it was.
+        if nr_sector != 0 {
+            let _ = contest(requests, rest_key);
+        }
         return Completed::Nothing;
     };
     requests.drop_start(key);
     let measured = start.tid != FOREIGN_QUEUER;
     if failed || contested(requests, key) || nr_sector > start.nr_sector {
-        if !failed {
-            let _ = contest(requests, key);
+        // A failed request may never have been issued, and the start taken here another's, still in flight.
+        let _ = contest(requests, key);
+        if nr_sector < start.nr_sector {
+            let _ = contest(requests, rest_key);
         }
-        let _ = contest(requests, rest_key);
         return if measured {
             Completed::Refused
         } else {

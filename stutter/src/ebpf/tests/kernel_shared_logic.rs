@@ -308,6 +308,16 @@ fn a_requeued_request_does_not_meet_its_own_first_issue() {
 }
 
 #[test]
+fn a_request_put_back_before_it_issued_keeps_its_own_record() {
+    let (mut queued, mut flight) = (QueuedModel::default(), FlightModel::default());
+    let place = queued_key(64, DISK);
+    assert_eq!(queue(&mut queued, 213), Queued::Recorded);
+    assert_eq!(requeued(&mut queued, &mut flight, &place, 8, Some(9)), None);
+    assert!(queued.shared.marks.is_empty());
+    assert_eq!(issued(&mut queued), Some(213));
+}
+
+#[test]
 fn a_request_without_sectors_records_nothing_and_takes_nothing() {
     let mut queued = QueuedModel::default();
     let key = queued_key(0, DISK);
@@ -525,6 +535,43 @@ fn the_rest_of_a_request_that_cannot_be_followed_takes_no_later_start() {
     issue_in_flight(&mut flight, 1, start(213, 8));
     assert_eq!(
         complete_in_flight(&mut flight, 1, 8, 2, true),
+        Completed::Refused
+    );
+}
+
+/// Review of A52-05: one collision marked the next sector, whose refusal marked the one after, down the whole stream.
+#[test]
+fn a_refusal_does_not_spread_to_the_requests_that_follow() {
+    let mut flight = FlightModel::default();
+    issue_in_flight(&mut flight, 1, start(214, 8));
+    issue_in_flight(&mut flight, 1, start(FOREIGN_QUEUER, 8));
+    assert_eq!(
+        complete_in_flight(&mut flight, 1, 8, 2, false),
+        Completed::Refused
+    );
+    for key in 2..6 {
+        issue_in_flight(&mut flight, key, start(213, 8));
+        assert_eq!(
+            complete_in_flight(&mut flight, key, 8, key + 1, false),
+            Completed::Measured(start(213, 8)),
+            "{key}"
+        );
+    }
+    // A flush's second completion, of nothing, marks nothing.
+    let marks = flight.shared.marks.len();
+    complete_in_flight(&mut flight, 7, 0, 7, false);
+    assert_eq!(flight.shared.marks.len(), marks);
+}
+
+/// A request that failed without being issued takes another's start: that key is not trusted again.
+#[test]
+fn a_failed_completion_contests_its_own_key() {
+    let mut flight = FlightModel::default();
+    issue_in_flight(&mut flight, 1, start(214, 8));
+    complete_in_flight(&mut flight, 1, 8, 2, true);
+    issue_in_flight(&mut flight, 1, start(213, 8));
+    assert_eq!(
+        complete_in_flight(&mut flight, 1, 8, 2, false),
         Completed::Refused
     );
 }
