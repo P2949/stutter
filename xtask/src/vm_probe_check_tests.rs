@@ -16,7 +16,8 @@ fn session(stat_waits: u64, kms_requested: bool) -> String {
     format!(
         r#"{{"config":{{"stat_wait":true,"faults":true,"block_io":true,"kms_timing":{kms_requested},
         "drm_fence_latency":true,"irq_latency":true}},"stop_reason":"max_duration_reached",
-        "tasks":[{{"task":424,"stat_wait_count":{stat_waits}}}],
+        "tasks":[{{"task":424,"stat_wait_count":{stat_waits},"sched_policy":"SCHED_NORMAL",
+        "latency":{{"samples":6}}}}],
         "cpu_freq_sample_count":0,"block_io_event_count":3,"kms_flip_event_count":0,
         "drm_fence_event_count":0,"irq_event_count":0}}"#
     )
@@ -105,6 +106,22 @@ fn a_run_that_shows_too_little_fails() {
     ] {
         let (passed, output) = check(name, &log, &session);
         assert!(!passed, "{name}: {output}");
+    }
+}
+
+/// E-07: a wakeup of a task already on a CPU makes a latency sample that no stat-wait matches.
+#[test]
+fn more_latency_samples_than_stat_waits_fails_the_run() {
+    for (name, from, to) in [
+        ("excess", r#""samples":6"#, r#""samples":9"#),
+        ("no-samples", r#""samples":6"#, r#""other":6"#),
+        ("no-fair-task", "SCHED_NORMAL", "SCHED_FIFO"),
+    ] {
+        let good = session(7, true);
+        assert!(good.contains(from), "{name}");
+        let (passed, output) = check(name, SESSION_LINE, &good.replace(from, to));
+        assert!(!passed, "{name}: {output}");
+        assert!(output.contains("runnable-latency"), "{name}: {output}");
     }
 }
 

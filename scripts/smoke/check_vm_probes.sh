@@ -72,5 +72,12 @@ report irq-latency irq_latency "$(count '.irq_event_count')"
 case $stat_waits in
   0 | missing | invalid) fail "sched_stat_wait recorded nothing that can be counted" ;;
 esac
+# A runnable-latency sample is a wait on a run queue, which sched_stat_wait reports too. A wakeup of a task that
+# was already on a CPU is not one, so more samples than stat-waits means such wakeups were counted. Only the fair
+# class has stat-waits; one sample is allowed for the order in which the two programs attach.
+jq -e '[.tasks[] | select(.sched_policy == "SCHED_NORMAL" or .sched_policy == "SCHED_BATCH")] as $fair
+  | ($fair | length) > 0 and all($fair[]; (.latency.samples | type) == "number"
+    and .latency.samples <= .stat_wait_count + 1)' "$session" >/dev/null 2>&1 ||
+  fail "a task has more runnable-latency samples than sched_stat_wait events, or none can be compared"
 
 exit "$failed"
