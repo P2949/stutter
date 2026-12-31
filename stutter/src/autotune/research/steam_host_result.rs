@@ -4,6 +4,26 @@ use super::{AttemptEvidenceV1, AttemptHost, Progress, SteamAttemptHost, SteamPor
 use crate::autotune::research::{cyberpunk::CyberpunkBenchmarkCompletion, driver::FailureClass};
 
 impl<P: SteamPort> SteamAttemptHost<P> {
+    /// Keeps the game's CPU time while it can still be read.
+    pub(super) fn sample_game_cpu(&mut self) {
+        let Some(game) = self.port.game_process() else {
+            return;
+        };
+        // The `proc` beside the sensors' `sys`, as `thermal::read` finds it.
+        let proc_root = self
+            .hwmon_root
+            .ends_with("sys/class/hwmon")
+            .then(|| self.hwmon_root.ancestors().nth(3))
+            .flatten()
+            .map_or_else(|| "/proc".into(), |root| root.join("proc"));
+        let ticks = crate::autotune::research::thermal::process_cpu_ticks(
+            &proc_root,
+            game.pid.as_u32(),
+            game.start_ticks,
+        );
+        self.game_cpu_ticks = ticks.or(self.game_cpu_ticks);
+    }
+
     pub(super) fn finish_result(
         &mut self,
         index: u32,

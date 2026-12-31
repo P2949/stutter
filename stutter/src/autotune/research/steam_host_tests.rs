@@ -12,6 +12,7 @@ struct Port {
     recheck: Option<DispatchRecheck>,
     /// What each successive read of the display answers; unreadable once exhausted.
     displays: Vec<Option<String>>,
+    game: Option<super::super::action_child::ChildTarget>,
 }
 
 impl SteamPort for Port {
@@ -29,6 +30,9 @@ impl SteamPort for Port {
     }
     fn study_compat_data(&self) -> PathBuf {
         "/study/compatdata".into()
+    }
+    fn game_process(&mut self) -> Option<super::super::action_child::ChildTarget> {
+        self.game
     }
     fn display_sha256(&mut self) -> Option<String> {
         (!self.displays.is_empty())
@@ -79,6 +83,7 @@ fn host(states: Vec<GameState>) -> SteamAttemptHost<Port> {
         pending: 0,
         recheck: None,
         displays: Vec::new(),
+        game: None,
     })
 }
 
@@ -507,6 +512,7 @@ fn a_settlement_that_cannot_be_proven_fails_the_attempt_as_unresolved_ownership(
         pending: 0,
         recheck: None,
         displays: Vec::new(),
+        game: None,
     }));
     let spec = host.arm_spec(&slot()).unwrap();
     let context = DispatchContextV1 {

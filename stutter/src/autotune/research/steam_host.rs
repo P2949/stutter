@@ -139,6 +139,8 @@ pub struct SteamAttemptHost<P: SteamPort> {
     suspend: suspend_watch::SuspendWatch,
     /// The display when the attempt was launched; it must still be that when the result arrives.
     display_at_launch: Option<String>,
+    /// The game process's CPU time as last read while it lived; a result can arrive after it has exited.
+    game_cpu_ticks: Option<u64>,
     /// The running study's declared managed capture, the attempt's own capture, and whether it is bound to the game.
     instrumentation: Option<super::managed_capture::InstrumentationContractV1>,
     capture: Option<super::managed_capture::AttemptCaptureV1>,
@@ -285,6 +287,7 @@ impl<P: SteamPort> SteamAttemptHost<P> {
             thermal_dispatch_read: std::sync::Arc::default(),
             suspend: Default::default(),
             display_at_launch: None,
+            game_cpu_ticks: None,
             instrumentation: None,
             capture: None,
             capture_bound: false,
@@ -371,10 +374,8 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
             .and_then(|mut last| last.take())
             .unwrap_or((early, early_limit));
         let mut end = super::thermal::read(&self.hwmon_root);
-        end.game_cpu_ticks = self.port.game_process().and_then(|game| {
-            let proc_root = std::path::Path::new("/proc");
-            super::thermal::process_cpu_ticks(proc_root, game.pid.as_u32(), game.start_ticks)
-        });
+        self.sample_game_cpu();
+        end.game_cpu_ticks = self.game_cpu_ticks;
         Some(super::thermal::ThermalContext { start, limit, end })
     }
 
@@ -529,6 +530,7 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
         self.warm_since = None;
         self.tool_dir = Some(tool_dir);
         self.suspend.arm();
+        self.game_cpu_ticks = None;
         // A frozen display is what the result is held to even if it cannot be read either time.
         let frozen = context.intent.display_sha256.clone();
         self.display_at_launch = frozen.or_else(|| self.port.display_sha256());
@@ -590,6 +592,7 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
         let outcome = match state {
             GameState::Running => {
                 self.bind_capture();
+                self.sample_game_cpu();
                 return Progress::Running;
             }
             GameState::Starting => return Progress::Running,

@@ -240,3 +240,34 @@ fn every_persistent_thermal_refusal_ends_in_its_typed_terminal_answer() {
         Some("ThermalBelowBand")
     );
 }
+
+#[test]
+fn the_games_cpu_time_is_kept_from_while_it_ran() {
+    let root = tempfile::tempdir().unwrap();
+    let hwmon = root.path().join("sys/class/hwmon");
+    let process = root.path().join("proc/4242");
+    std::fs::create_dir_all(&hwmon).unwrap();
+    std::fs::create_dir_all(&process).unwrap();
+    let stat = "4242 (game) R 1 1 1 0 -1 0 0 0 0 0 30 12 0 0 20 0 1 0 9 0 0";
+    std::fs::write(process.join("stat"), stat).unwrap();
+    let mut host = host(vec![
+        GameState::Running,
+        GameState::Result {
+            completion: Box::new(completion()),
+        },
+    ]);
+    host.hwmon_root = hwmon;
+    host.port.game = Some(crate::autotune::research::action_child::ChildTarget {
+        pid: stutter_core::ids::Pid::new(4242),
+        start_ticks: 9,
+        uid: 1000,
+    });
+    launch(&mut host);
+    assert_eq!(host.poll(), Progress::Running);
+    // The result arrives after the game is gone, as a benchmark's does.
+    std::fs::remove_dir_all(&process).unwrap();
+    let Progress::Finished { evidence } = host.poll() else {
+        panic!("expected a result")
+    };
+    assert_eq!(evidence.thermal.unwrap().end.game_cpu_ticks, Some(42));
+}

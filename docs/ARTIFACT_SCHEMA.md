@@ -1236,6 +1236,9 @@ consistent only with one recorded display. The digest is of the desktop composit
 that an isolated session's own file starts is not read.
 
 An attempt's thermal context also carries, at launch and at the result, `tuning_owners` (a digest of the sched_ext
-state and which known tuning daemons ran) and `cpu_busy_ticks`/`cpu_total_ticks` (the whole host's CPU time from
-`/proc/stat`, the game included). A change of tuning owners between attempts is a drifted context, and an owner state
-known for only some is unproven. CPU time is recorded for reading the load beside the game and is not judged.
+state, which known tuning daemons ran, and the GPU's power cap, forced performance level and power profile) and
+`cpu_busy_ticks`/`cpu_total_ticks` (the whole host's CPU time from `/proc/stat`). The result reading also carries
+`game_cpu_ticks`, the game process's own CPU time as last read while it lived, so the host's busy time over the attempt
+less it is the load beside the game process (which includes its Wine helpers and the time around the run). A change of
+tuning owners between attempts is a drifted context, an owner state known for only some is unproven, and a
+confirmation is held to its pilot's owners. CPU time is recorded and is not judged.

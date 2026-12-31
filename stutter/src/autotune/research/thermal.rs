@@ -114,7 +114,8 @@ fn gpu_power_settings(hwmon_root: &Path) -> Option<String> {
             match std::fs::read_to_string(dir.join(file)) {
                 Ok(text) => settings.push_str(text.trim()),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => return None,
+                // A file that cannot be read is its own state: it must not blank the daemons and sched_ext with it.
+                Err(_) => settings.push_str("unreadable"),
             }
             settings.push('\0');
         }

@@ -85,8 +85,13 @@ impl FrozenConfirmationRule {
                 (None, None) => String::new(),
                 (cpu, gpu) => format!(":limits:{cpu:?}:{gpu:?}"),
             };
+            // So are the CPU policy and the tuning owners: removing either would turn its check off.
+            let conditions = match (band.cpu_policy, band.tuning_owners) {
+                (None, None) => String::new(),
+                (policy, owners) => format!(":conditions:{policy:?}:{owners:?}"),
+            };
             format!(
-                ":thermal:{}:{}:{}:{}{tolerance}{sensors}{limits}",
+                ":thermal:{}:{}:{}:{}{tolerance}{sensors}{limits}{conditions}",
                 band.cpu_low_mc, band.cpu_high_mc, band.gpu_low_mc, band.gpu_high_mc
             )
         });
