@@ -99,6 +99,12 @@ fn an_unproved_experiment_rollback_stays_current_and_a_worker_token_is_not_sent_
     assert!(read_kept_ledger(&ledger).unwrap().entries[0].restore_acknowledged);
     assert_eq!(roll_back(&mut manager, &mut executor), (true, 1));
     executor.exits.all = true;
+    assert_eq!(
+        roll_back(&mut manager, &mut executor),
+        (true, 1),
+        "the threads are gone but not their process"
+    );
+    executor.exits.nothing_left = true;
     assert_eq!(roll_back(&mut manager, &mut executor), (false, 1));
     assert!(read_kept_ledger(&ledger).unwrap().entries.is_empty());
 }
@@ -129,6 +135,7 @@ fn a_met_obligation_that_cannot_leave_the_ledger_keeps_the_experiment_current() 
     let recorded = std::fs::read(&ledger).unwrap();
     std::fs::write(&ledger, b"not a ledger").unwrap();
     executor.exits.all = true;
+    executor.exits.nothing_left = true;
     assert!(roll_back(&mut manager, &mut executor).is_err());
     assert!(manager.current.is_some());
     std::fs::write(&ledger, recorded).unwrap();

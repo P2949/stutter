@@ -105,3 +105,28 @@ fn a_thermal_throttle_count_that_fell_within_its_noise_earns_nothing() {
     ));
     assert!(matches!(judged(40, 10), ExperimentResult::Improved { .. }));
 }
+
+/// Noise in a count never softens a score that says the candidate did harm.
+#[test]
+fn a_count_within_its_noise_does_not_swallow_a_regressed_score() {
+    let baseline = score(1_000, 12.0, 1);
+    let candidate = score(1_300, 12.0, 1);
+    for (kind, before, after) in [
+        (
+            ObjectiveKind::ThermalRecovery,
+            thermal_signals(&baseline, false, 3),
+            thermal_signals(&candidate, false, 2),
+        ),
+        (
+            ObjectiveKind::IrqOverlapReduction,
+            irq_signals(&baseline, 3, 2_000_000),
+            irq_signals(&candidate, 2, 2_000_000),
+        ),
+    ] {
+        let result = compare(kind, &baseline, &candidate, &before, &after);
+        assert!(
+            matches!(result, ExperimentResult::Regressed { .. }),
+            "{kind:?}: {result:?}"
+        );
+    }
+}

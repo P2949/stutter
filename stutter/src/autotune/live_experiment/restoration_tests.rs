@@ -155,3 +155,47 @@ fn the_tokens_threads_are_read_back_whether_or_not_they_are_still_scored() {
     assert!(still_inherited(&token, Some(&before), None, &gone).is_some());
     assert!(still_inherited(&token, None, None, &gone).is_some());
 }
+
+/// A process whose threads could not be listed has not been shown to have exited, unless nothing of it is left.
+#[test]
+fn an_exit_is_not_taken_while_threads_of_a_live_process_cannot_be_listed() {
+    use super::super::rollback::{Restoration, covering};
+
+    assert!(matches!(
+        covering(Restoration::Exited, false),
+        Restoration::Unresolved(_)
+    ));
+    assert!(matches!(
+        covering(Restoration::Exited, true),
+        Restoration::Exited
+    ));
+}
+
+/// Priorities are inherited and a cgroup move takes the whole process: named threads being gone is not an exit.
+#[test]
+fn a_nice_tokens_exit_needs_its_process_gone() {
+    let root = tempfile::tempdir().unwrap();
+    process(root.path(), 10, 100);
+    let mut workers = token(&[(11, 100), (12, 100)]);
+    if let RollbackToken::NiceRestore { records } = &mut workers {
+        for record in records {
+            record.identity = record.identity.take().map(|identity| TaskRestoreIdentity {
+                process_pid: Some(stutter_core::ids::Pid::new(10)),
+                process_starttime_ticks: Some(100),
+                ..identity
+            });
+        }
+    }
+    let exits = token_exits(root.path(), &workers);
+    assert!(exits.all);
+    assert!(!exits.nothing_left, "process 10 lives");
+    assert!(still_unproved(&workers, &exits));
+    std::fs::remove_dir_all(root.path().join("10")).unwrap();
+    let exits = token_exits(root.path(), &workers);
+    assert!(exits.nothing_left);
+    assert!(!still_unproved(&workers, &exits));
+}
+
+fn still_unproved(token: &RollbackToken, exits: &super::Exits) -> bool {
+    super::super::rollback::still_inherited(token, None, None, exits).is_some()
+}

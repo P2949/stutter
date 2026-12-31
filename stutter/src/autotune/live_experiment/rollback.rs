@@ -95,20 +95,28 @@ pub(super) fn still_inherited(
     post: Option<&ActiveConfigSnapshot>,
     exits: &Exits,
 ) -> Option<RollbackVerification> {
-    let RollbackToken::CpuAffinityRestoreFile { applied, .. } = token else {
-        return None;
-    };
     if exits.nothing_left {
         return None;
     }
-    let (Some(baseline), Some(post)) = (baseline, post) else {
-        // The process lives and its threads were not read: that they carry no applied mask is not shown.
-        return Some(RollbackVerification {
+    // The process lives and what its other threads hold was not read, or cannot be for this kind of change.
+    let unproved = || {
+        Some(RollbackVerification {
             verified: false,
-            expected: "no live thread holding the applied mask".to_owned(),
+            expected: "nothing left holding what was applied".to_owned(),
             actual: "not read".to_owned(),
             reason_code: "rollback_exit_unproved".to_owned(),
-        });
+        })
+    };
+    let applied = match token {
+        RollbackToken::CpuAffinityRestoreFile { applied, .. } => applied,
+        RollbackToken::NiceRestore { .. }
+        | RollbackToken::IoPrioRestore { .. }
+        | RollbackToken::UclampRestore { .. }
+        | RollbackToken::CgroupRestore { .. } => return unproved(),
+        _ => return None,
+    };
+    let (Some(baseline), Some(post)) = (baseline, post) else {
+        return unproved();
     };
     Some(verify_applied_affinity(
         applied,

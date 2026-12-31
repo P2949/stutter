@@ -182,15 +182,16 @@ fn next_path_start(run: &str) -> Option<usize> {
         let opens = run[index + 1..]
             .chars()
             .next()
-            .is_some_and(|next| !next.is_whitespace() && next != '/');
+            .is_some_and(|next| !next.is_whitespace());
         let before = &run[..index];
         let separated = before.chars().next_back().is_some_and(|previous| {
-            !(previous.is_ascii_alphanumeric() || "*._-/".contains(previous))
+            !(previous.is_ascii_alphanumeric() || "*._-+/".contains(previous))
         });
+        // A flag written against its path, such as `-I` or `-isystem`.
         let flag = before
             .rsplit(char::is_whitespace)
             .next()
-            .is_some_and(|word| word.len() <= 3 && word.starts_with('-'));
+            .is_some_and(|word| word.starts_with('-') && !word.contains('/'));
         (opens && (separated || flag)).then_some(index)
     })
 }

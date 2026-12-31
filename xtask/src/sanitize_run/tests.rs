@@ -179,6 +179,8 @@ fn a_private_path_after_a_safe_one_is_still_taken_out() {
         "PATH=/usr/bin:/mnt/Taxes/bin",
         "/home/sanitized-user/a --file /srv/client/Taxes/q",
         "/proc/self/exe (/mnt/Taxes/y)",
+        "/usr/bin/gcc -isystem/srv/client/Taxes/include",
+        "/usr/bin/x //srv/client/Taxes/q",
     ] {
         let clean = text(line, None);
         assert!(
@@ -189,7 +191,7 @@ fn a_private_path_after_a_safe_one_is_still_taken_out() {
         );
         assert!(!clean.contains("Taxes/"), "{line}: {clean}");
     }
-    let safe = "/usr/bin/env /usr/lib/x86_64-linux-gnu/libc.so.6";
+    let safe = "/usr/bin/env /usr/lib/x86_64-linux-gnu/libc.so.6 /usr/lib/gtk+/modules";
     assert_eq!(text(safe, None), safe);
 }
 

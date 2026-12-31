@@ -19,6 +19,14 @@ use crate::{
 };
 
 /// Whether the experiment's token was issued by the privileged worker, which answers it once.
+/// An affinity token whose restore file is gone has nothing left to send: only its read-back can be repeated.
+fn restore_file_gone(token: &crate::actions::RollbackToken) -> bool {
+    matches!(
+        token,
+        crate::actions::RollbackToken::CpuAffinityRestoreFile { path, .. } if !path.exists()
+    )
+}
+
 pub(super) fn worker_managed(
     input: &LiveExperimentManagerInput<'_>,
     experiment: &LiveExperiment,
@@ -142,7 +150,9 @@ impl LiveExperimentManager {
             let (read_back, all_listed) = with_token_tasks(observation, &experiment.rollback);
             let result = if input.simulate_action_effects {
                 Ok(None)
-            } else if kept.restore_acknowledged && worker_managed(input, &experiment) {
+            } else if kept.restore_acknowledged
+                && (worker_managed(input, &experiment) || restore_file_gone(&experiment.rollback))
+            {
                 Ok(executor.observe_restored(&read_back))
             } else {
                 executor.rollback_candidate(input, &experiment, &read_back)

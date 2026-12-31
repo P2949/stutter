@@ -54,6 +54,14 @@ pub(super) fn compare(
         return objective_regressed(input);
     }
 
+    // A score that says harm stands, whatever keeps the overlap from earning anything.
+    if matches!(
+        generic_score_result,
+        ExperimentResult::Regressed { .. } | ExperimentResult::Invalid { .. }
+    ) {
+        return generic_score_result;
+    }
+
     let inconclusive = |what: &str| ExperimentResult::Inconclusive {
         reason: format!("{} {what}", overlap.name),
     };

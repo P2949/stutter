@@ -25,7 +25,12 @@ pub(super) fn compare(
         if baseline_degraded && !candidate_degraded {
             return improved_with_generic_guard(generic_score_result, 1.0, 0.0);
         }
-        if !fell_beyond_noise((baseline_throttles, candidate_throttles)) {
+        // A score that says harm stands whatever the count's noise.
+        if !matches!(
+            generic_score_result,
+            ExperimentResult::Regressed { .. } | ExperimentResult::Invalid { .. }
+        ) && !fell_beyond_noise((baseline_throttles, candidate_throttles))
+        {
             return ExperimentResult::Inconclusive {
                 reason: "thermal throttle count fell within its noise".to_owned(),
             };

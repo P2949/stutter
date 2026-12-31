@@ -17,8 +17,8 @@ pub(crate) struct Exits {
     pub(crate) exited: BTreeSet<u32>,
     /// Every task the token names is gone, and it names at least one.
     pub(crate) all: bool,
-    /// Nothing can still hold what was applied. A CPU mask is inherited, so the named threads being gone is not
-    /// enough while a process they belonged to lives.
+    /// Nothing can still hold what was applied. Priorities and CPU masks are inherited by new threads, and a cgroup
+    /// move takes the whole process, so the named threads being gone is not enough while their process lives.
     pub(crate) nothing_left: bool,
 }
 
@@ -78,10 +78,16 @@ pub(crate) fn token_exits(proc_root: &Path, token: &RollbackToken) -> Exits {
     let mut tasks: Vec<(u32, bool)> = Vec::new();
     let mut process_lives = false;
     let mut identified = |tid: u32, identity: Option<&TaskRestoreIdentity>| {
-        tasks.push((
-            tid,
-            identity.is_some_and(|identity| exited(proc_root, identity)),
-        ));
+        let gone_thread = identity.is_some_and(|identity| exited(proc_root, identity));
+        let process_gone = identity
+            .and_then(|identity| Some((identity.process_pid?, identity.process_starttime_ticks)))
+            .is_some_and(|(pid, then)| match start_ticks(proc_root, pid.as_u32()) {
+                Ok(Some(now)) => then.is_some_and(|then| now != then),
+                Ok(None) => false,
+                Err(error) => gone(&error),
+            });
+        process_lives |= !process_gone;
+        tasks.push((tid, gone_thread));
     };
     match token {
         RollbackToken::NiceRestore { records } => records
