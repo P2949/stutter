@@ -65,10 +65,10 @@ impl FrozenConfirmationRule {
     /// The digest of the current encoding. A rule with a thermal band is `v2`, which also binds the band's tolerance;
     /// a rule without one has nothing more to bind and keeps the `v1` encoding.
     fn digest(&self) -> String {
-        self.digest_encoded(self.thermal_band.is_some())
+        self.digest_encoded(self.thermal_band.is_some(), true)
     }
 
-    fn digest_encoded(&self, with_tolerance: bool) -> String {
+    fn digest_encoded(&self, with_tolerance: bool, with_conditions: bool) -> String {
         let band = self.thermal_band.map_or_else(String::new, |band| {
             let tolerance = if with_tolerance {
                 format!(":tolerance:{}", band.tolerance_mc)
@@ -87,6 +87,7 @@ impl FrozenConfirmationRule {
             };
             // So are the CPU policy and the tuning owners: removing either would turn its check off.
             let conditions = match (band.cpu_policy, band.tuning_owners) {
+                _ if !with_conditions => String::new(),
                 (None, None) => String::new(),
                 (policy, owners) => format!(":conditions:{policy:?}:{owners:?}"),
             };
@@ -109,13 +110,22 @@ impl FrozenConfirmationRule {
         )
     }
 
-    /// The digest matches the current encoding, or the legacy one for a band frozen before its tolerance was bound.
-    /// A legacy band can only carry the ceiling tolerance it was frozen with.
+    /// The digest matches the current encoding, or an earlier one: a band frozen before its conditions were bound has
+    /// no tuning owners, and one frozen before its tolerance was bound can only carry the ceiling tolerance.
     fn digest_matches(&self) -> bool {
         if self.rule_sha256 == self.digest() {
             return self.thermal_band.is_none_or(|band| band.is_derived());
         }
-        self.rule_sha256 == self.digest_encoded(false)
+        if self
+            .thermal_band
+            .is_some_and(|band| band.tuning_owners.is_some())
+        {
+            return false;
+        }
+        if self.thermal_band.is_some() && self.rule_sha256 == self.digest_encoded(true, false) {
+            return self.thermal_band.is_none_or(|band| band.is_derived());
+        }
+        self.rule_sha256 == self.digest_encoded(false, false)
             && self.thermal_band.is_none_or(|band| band.is_legacy())
     }
 
@@ -475,12 +485,32 @@ mod tests {
             ..band()
         };
         let mut rule = rule_with(legacy);
-        rule.rule_sha256 = rule.digest_encoded(false);
+        rule.rule_sha256 = rule.digest_encoded(false, false);
         assert!(rule.is_consistent());
         assert_ne!(rule.rule_sha256, rule.digest());
         // The legacy digest cannot vouch for a tolerance it never bound.
         let mut forged = rule_with(band());
-        forged.rule_sha256 = forged.digest_encoded(false);
+        forged.rule_sha256 = forged.digest_encoded(false, false);
+        assert!(!forged.is_consistent());
+    }
+
+    #[test]
+    fn a_band_frozen_before_its_conditions_were_bound_still_verifies() {
+        let frozen = super::super::thermal::ThermalBand {
+            cpu_policy: Some(7),
+            tuning_owners: None,
+            ..band()
+        };
+        let mut rule = rule_with(frozen);
+        rule.rule_sha256 = rule.digest_encoded(true, false);
+        assert_ne!(rule.rule_sha256, rule.digest());
+        assert!(rule.is_consistent());
+        // Tuning owners were never recorded without being bound, so they cannot ride on the earlier encoding.
+        let mut forged = rule_with(super::super::thermal::ThermalBand {
+            tuning_owners: Some(9),
+            ..frozen
+        });
+        forged.rule_sha256 = forged.digest_encoded(true, false);
         assert!(!forged.is_consistent());
     }
 
