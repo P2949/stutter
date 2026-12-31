@@ -1222,3 +1222,9 @@ installation (relative path, size, modification time; runtime-written caches and
 with its manifest. `stutter research inventory` prints it as the installation's `content_sha256`. Admission, host
 construction and every launch compare it and refuse with `BlockedGameUpdate` when it differs; a symbolic link inside the
 installation is refused.
+
+`display_sha256` in a research intent freezes the display: a SHA-256 over every output the compositor manages
+(connector, make, model, enabled state, mode, refresh, adaptive sync, position, transform, scale; no serial number),
+read through `zwlr_output_manager_v1` version 4. `stutter research inventory` prints it with the outputs as `display`
+and `display_sha256`; both are null when the display cannot be read. Admission and every launch compare a frozen value
+and refuse with `BlockedDisplayChanged` when the display differs or cannot be read.

@@ -261,6 +261,9 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
         if !installation_is_the_frozen_one(&installation, intent) {
             return Err("BlockedGameUpdate");
         }
+        if !display_is_the_frozen_one(intent, || super::super::display_state::current(uid)) {
+            return Err("BlockedDisplayChanged");
+        }
         let played = self.steamapps.parent().is_some_and(|steam_root| {
             entitlement::authenticated_account_has_played(
                 &self.proc_root,
@@ -351,6 +354,19 @@ pub(super) fn gpu_envelope(
         max_attempt_seconds: intent.max_attempt_seconds,
         long_session: super::super::long_session::runs_long_attempts(intent),
     }
+}
+
+/// Whether the display is still the one the study froze; a display that cannot be read is not.
+/// A study that froze none does not read it.
+fn display_is_the_frozen_one(
+    intent: &crate::autotune::research::ResearchIntentV1,
+    read: impl FnOnce() -> anyhow::Result<super::super::display_state::DisplaySnapshot>,
+) -> bool {
+    intent.display_sha256.as_ref().is_none_or(|expected| {
+        read()
+            .and_then(|display| display.sha256())
+            .is_ok_and(|observed| &observed == expected)
+    })
 }
 
 /// Whether the installation read just now is the one the study froze: the same app and build, no pending update, and the

@@ -151,6 +151,7 @@ fn facts_of(intent: &ResearchIntentV1) -> CampaignFacts {
         game_executable_sha256: intent.game_executable_sha256.clone(),
         launcher_executable_sha256: intent.launcher_executable_sha256.clone(),
         game_content_sha256: intent.game_content_sha256.clone(),
+        display_sha256: intent.display_sha256.clone(),
         build_id: intent.build_id,
         tools,
         validation_override_present: false,

@@ -65,6 +65,7 @@ pub(crate) mod desktop_idle;
 pub(crate) mod dispatch_context;
 pub(crate) mod dispatch_select;
 pub(crate) mod dispatcher;
+pub(crate) mod display_state;
 pub(crate) mod driver;
 #[cfg_attr(not(test), expect(dead_code, reason = "staged"))]
 pub(crate) mod driver_attempts;
@@ -92,6 +93,7 @@ pub(crate) mod feature_proof;
 pub(crate) mod features;
 pub use features::ResearchFactor;
 pub(crate) mod atomic_recovery;
+mod campaign_facts;
 mod deferral_budget;
 pub(crate) mod diagnosis_affinity;
 pub(crate) mod diagnosis_confine;
@@ -146,6 +148,8 @@ pub(crate) mod launch_ticket;
 )]
 pub(crate) mod launch_txn;
 mod lease;
+mod phase;
+pub use phase::ResearchPhase;
 pub(crate) mod lease_inspect;
 pub(crate) mod loaded_runtime;
 pub(crate) mod long_host;
@@ -345,8 +349,9 @@ pub(crate) mod user_manager;
 pub(crate) mod user_manager_port;
 mod vdf;
 pub(crate) mod verdict;
+pub use campaign_facts::CampaignFacts;
 pub use journal::{AttemptOutcome, AttemptRecord, AttemptSlot, ResearchJournal};
-pub use lease::{CampaignBlockReason, CampaignFacts, CampaignLease};
+pub use lease::{CampaignBlockReason, CampaignLease};
 pub use protocol::{AuthenticatedRequest, ResearchRequest, receive_request};
 pub(crate) use protocol::{MAX_RESPONSE_BYTES, read_frame as read_control_frame, reply_deadline};
 pub(crate) use proton::{SteamClientIdentity, SteamProcessIdentity, inspect_proton_inventory};
@@ -395,60 +400,6 @@ pub enum ResearchAction {
     CpuAffinityProfile,
     CgroupPlacement,
 }
-
-/// Campaign progress only. State does not itself authorize any process or mutation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ResearchPhase {
-    Requested,
-    Preflight,
-    Prepared,
-    AwaitSafeWindow,
-    Paused,
-    Launching,
-    Attesting,
-    Warmup,
-    Measuring,
-    Sealing,
-    Analysing,
-    NextArm,
-    Diagnosing,
-    EligibleAction,
-    Confirming,
-    Restoring,
-    Completed,
-    Blocked,
-    Aborted,
-}
-
-impl ResearchPhase {
-    /// Check a transition; persistence and side effects are the resident controller's duty.
-    pub fn permits(self, next: Self) -> bool {
-        use ResearchPhase::*;
-        matches!(
-            (self, next),
-            (Requested, Preflight)
-                | (Preflight, Prepared)
-                | (Prepared, AwaitSafeWindow)
-                | (AwaitSafeWindow, Paused)
-                | (Paused, AwaitSafeWindow)
-                | (AwaitSafeWindow, Launching)
-                | (Launching, Attesting)
-                | (Attesting, Warmup)
-                | (Warmup, Measuring)
-                | (Launching | Attesting | Warmup | Measuring, Sealing)
-                | (Sealing, Analysing)
-                | (Analysing, NextArm)
-                | (NextArm, AwaitSafeWindow)
-                | (Analysing, Diagnosing)
-                | (Diagnosing, EligibleAction)
-                | (EligibleAction, Confirming)
-                | (Confirming, Sealing)
-                | (Restoring, Completed | Blocked | Aborted)
-        ) || (!matches!(self, Completed | Blocked | Aborted | Restoring) && next == Restoring)
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResearchTool {
@@ -478,6 +429,9 @@ pub struct ResearchIntentV1 {
     pub launcher_executable_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game_content_sha256: Option<String>,
+    /// The frozen display state (`display_state`): every output, its mode, refresh and VRR.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_sha256: Option<String>,
     pub build_id: u64,
     pub tools: Vec<ResearchTool>,
     pub factors: Vec<ResearchFactor>,

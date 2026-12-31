@@ -2,7 +2,12 @@
 //! exact condition that would unblock it (PLAN 10). A reason not listed is stated as such, never given a guess.
 
 /// `(this build's code, the plan's name, what must be true before trying again)`.
-const CODES: [(&str, Option<&str>, &str); 122] = [
+const CODES: [(&str, Option<&str>, &str); 123] = [
+    (
+        "BlockedDisplayChanged",
+        None,
+        "the frozen display connected in the frozen mode, refresh rate and VRR state, or a new intent",
+    ),
     (
         "NotObservable",
         Some("HDRProtocolMissing"),

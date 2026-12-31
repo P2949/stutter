@@ -26,6 +26,35 @@ fn frozen() -> (
 }
 
 #[test]
+fn a_changed_or_unreadable_display_refuses_the_launch_of_a_study_that_froze_one() {
+    use crate::autotune::research::display_state::{DisplaySnapshot, OutputState};
+    let display = |refresh| {
+        DisplaySnapshot::new(vec![OutputState {
+            connector: "DP-3".to_owned(),
+            make: "Maker".to_owned(),
+            model: "Panel".to_owned(),
+            enabled: true,
+            width: 3440,
+            height: 1440,
+            refresh_millihertz: refresh,
+            adaptive_sync: Some(true),
+            x: 0,
+            y: 0,
+            transform: 0,
+            scale_thousandths: 1000,
+        }])
+    };
+    let (_, mut intent) = frozen();
+    assert!(display_is_the_frozen_one(&intent, || unreachable!()));
+    intent.display_sha256 = Some(display(155_000).unwrap().sha256().unwrap());
+    assert!(display_is_the_frozen_one(&intent, || display(155_000)));
+    assert!(!display_is_the_frozen_one(&intent, || display(144_000)));
+    assert!(!display_is_the_frozen_one(&intent, || anyhow::bail!(
+        "no compositor"
+    )));
+}
+
+#[test]
 fn every_drift_of_the_frozen_installation_refuses_the_launch() {
     let (installation, intent) = frozen();
     assert!(installation_is_the_frozen_one(&installation, &intent));

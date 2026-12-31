@@ -3,6 +3,7 @@
 //! This signal is not launch authorization: foreground ownership, Steam, session and attempt
 //! safety still require independent checks. No input contents or window titles are collected.
 mod connect;
+pub(crate) mod outputs;
 mod protocol;
 
 use serde::Serialize;

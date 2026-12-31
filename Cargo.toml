@@ -63,6 +63,7 @@ tower = "0.5"
 url = "2"
 wayland-client = "0.31.14"
 wayland-protocols = "0.32.12"
+wayland-protocols-wlr = "0.3.12"
 which = { version = "6.0.0", default-features = false }
 regex = "1"
 

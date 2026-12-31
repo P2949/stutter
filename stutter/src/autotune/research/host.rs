@@ -357,6 +357,9 @@ pub fn collect_campaign_facts(
         game_executable_sha256,
         launcher_executable_sha256: game.launcher_executable_sha256,
         game_content_sha256: game.content_sha256,
+        display_sha256: super::display_state::current(uid)
+            .and_then(|display| display.sha256())
+            .ok(),
         build_id: game.build_id,
         tools,
         validation_override_present,

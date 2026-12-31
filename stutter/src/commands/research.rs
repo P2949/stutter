@@ -458,9 +458,14 @@ pub async fn run(input: ResearchClientInput) -> anyhow::Result<()> {
             crate::autotune::research::discover_steam_libraries(steamapps, uid)? == libraries,
             "Steam libraries changed during inventory"
         );
+        // Without a readable display the inventory is still useful; the intent then has none to freeze.
+        let display = crate::autotune::research::display_state::current(uid).ok();
+        let display_sha256 = display.as_ref().map(|value| value.sha256()).transpose()?;
         let inventory = serde_json::json!({
             "schema_version": 1,
             "cyberpunk": game,
+            "display": display,
+            "display_sha256": display_sha256,
             "later_games": crate::autotune::research::later_games(&libraries)?,
             "proton": proton,
             "proton_eligible_count": proton.as_ref().map_or(0, |value| value.tools().len()),
