@@ -217,7 +217,7 @@ fn session(definition: &str) -> LongSessionRecord {
         max_poll_gap_seconds: Some(1),
         input: Some(crate::autotune::research::long_receipt::fixture_input(3)),
         settled: true,
-        display_sha256: None,
+        display_sha256: Some("9".repeat(64)),
         runtime: None,
         scene: None,
     };

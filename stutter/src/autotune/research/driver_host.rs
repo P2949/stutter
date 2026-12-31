@@ -20,11 +20,11 @@ pub trait AttemptHost {
     /// When no user input has occurred recently (idle inhibitors aside); only this may interrupt a running attempt.
     fn observe_user_input_idle(&mut self, _input_idle_at: Option<std::time::Instant>) {}
     /// The session's compositor was lost: an attempt in flight ends the campaign (PLAN P7 stop conditions).
-    /// The digest of the display as it is now; `None` when it cannot be read.
+    fn observe_compositor_lost(&mut self, _lost: bool) {}
+    /// The digest of the desktop's display as it is now; `None` when it cannot be read.
     fn display_sha256(&mut self) -> Option<String> {
         None
     }
-    fn observe_compositor_lost(&mut self, _lost: bool) {}
     /// A durable health stop (a GPU reset) is on record: no further attempt may ever launch.
     fn health_blocked(&mut self) -> bool {
         false

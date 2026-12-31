@@ -1231,4 +1231,6 @@ and refuse with `BlockedDisplayChanged` when the display differs or cannot be re
 
 Every native completion carries the `display_sha256` the attempt ran on, whether or not the intent froze one. A
 display that differs between launch and result fails the attempt with `DisplayChanged`, and completions on different
-displays are a drifted comparison context.
+displays are a drifted comparison context. Long sessions carry the same field in their session record and are
+consistent only with one recorded display. The digest is of the desktop compositor's outputs: a private compositor
+that an isolated session's own file starts is not read.

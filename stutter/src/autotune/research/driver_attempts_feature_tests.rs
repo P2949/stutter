@@ -401,7 +401,7 @@ fn a_feature_study_qualifies_only_on_the_kernels_witness_of_its_backend() {
                     max_poll_gap_seconds: Some(1),
                     input: None,
                     settled: true,
-                    display_sha256: None,
+                    display_sha256: Some("9".repeat(64)),
                     runtime: None,
                     scene: None,
                 };

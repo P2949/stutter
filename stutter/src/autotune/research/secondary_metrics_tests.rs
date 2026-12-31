@@ -53,7 +53,7 @@ fn long_like(index: u32) -> AttemptEvidenceV1 {
             max_poll_gap_seconds: None,
             input: None,
             settled: true,
-            display_sha256: None,
+            display_sha256: Some("9".repeat(64)),
             runtime: None,
             scene: None,
         })),
