@@ -18,7 +18,6 @@ use crate::{
     },
 };
 
-/// Whether the experiment's token was issued by the privileged worker, which answers it once.
 /// An affinity token whose restore file is gone has nothing left to send: only its read-back can be repeated.
 pub(super) fn restore_file_gone(token: &crate::actions::RollbackToken) -> bool {
     matches!(
@@ -27,6 +26,7 @@ pub(super) fn restore_file_gone(token: &crate::actions::RollbackToken) -> bool {
     )
 }
 
+/// Whether the experiment's token was issued by the privileged worker, which answers it once.
 pub(super) fn worker_managed(
     input: &LiveExperimentManagerInput<'_>,
     experiment: &LiveExperiment,

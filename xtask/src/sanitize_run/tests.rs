@@ -183,6 +183,7 @@ fn a_private_path_after_a_safe_one_is_still_taken_out() {
         "/usr/bin/x //srv/client/Taxes/q",
         "gcc -isystem/srv/client/Taxes/include",
         "-I/srv/client/Taxes/include",
+        "gcc -Wl,-L/srv/client/Taxes/lib",
         "/usr/bin/x +/srv/client/Taxes/q",
     ] {
         let clean = text(line, None);

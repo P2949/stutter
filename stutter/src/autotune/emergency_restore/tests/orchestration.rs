@@ -524,6 +524,7 @@ fn an_acknowledged_and_unproved_worker_restore_is_neither_resent_nor_retired() {
                     original_nice: 0,
                     identity: None,
                     applied_nice: None,
+                    applied_at_ticks: None,
                 }],
             },
             mode: Some(DaemonMode::ApplyLowRisk),

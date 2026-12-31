@@ -328,11 +328,13 @@ pub(super) fn restore_never_proved(entry: &KeptLedgerEntry) -> bool {
                 &entry.rollback_token,
                 crate::actions::RollbackToken::CpuAffinityRestoreFile { path, .. } if !path.exists()
             ))
-        && !crate::autotune::live_experiment::restoration::token_exits(
-            Path::new("/proc"),
+        && !crate::autotune::live_experiment::inherited::nothing_holds(
             &entry.rollback_token,
+            &crate::autotune::live_experiment::restoration::token_exits(
+                Path::new("/proc"),
+                &entry.rollback_token,
+            ),
         )
-        .nothing_left
 }
 
 pub(super) fn kept_entry_is_worker_managed(entry: &KeptLedgerEntry) -> bool {

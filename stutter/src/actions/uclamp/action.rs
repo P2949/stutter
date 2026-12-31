@@ -132,7 +132,11 @@ impl UclampAction {
         policy: &UclampPolicy,
         before_mutation: &mut dyn FnMut(&RollbackToken) -> anyhow::Result<()>,
     ) -> ApplyResult {
-        let plan = self.plan_records(proc_root, policy, true)?;
+        // One time for the plan and its re-check, so that they compare equal.
+        let at = crate::actions::restore_identity::boot_ticks_now();
+        let mut plan = self.plan_records(proc_root, policy, true)?;
+        plan.iter_mut()
+            .for_each(|(record, _)| record.applied_at_ticks = at);
         let token = uclamp_token(&plan);
         // The identity-complete original values are durable before the first write.
         before_mutation(&token)?;
@@ -142,7 +146,10 @@ impl UclampAction {
         let tids: Vec<u32> = records.iter().map(UclampRestoreRecord::tid).collect();
         let current = self.plan_records(proc_root, policy, true).map(|plan| {
             plan.into_iter()
-                .map(|(record, _)| record)
+                .map(|(mut record, _)| {
+                    record.applied_at_ticks = at;
+                    record
+                })
                 .collect::<Vec<_>>()
         });
         crate::actions::precommit::unchanged(current, &records, "uclamp target", &tids, proc_root)?;
@@ -228,7 +235,10 @@ impl TuningAction for UclampAction {
     }
 
     fn apply(&self) -> ApplyResult {
-        let plan = self.plan_records(Path::new("/proc"), &UclampPolicy::default(), false)?;
+        let at = crate::actions::restore_identity::boot_ticks_now();
+        let mut plan = self.plan_records(Path::new("/proc"), &UclampPolicy::default(), false)?;
+        plan.iter_mut()
+            .for_each(|(record, _)| record.applied_at_ticks = at);
         self.apply_plan(plan)
     }
 

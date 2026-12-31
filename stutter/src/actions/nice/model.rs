@@ -306,7 +306,10 @@ impl TuningAction for NiceAction {
     }
 
     fn apply(&self) -> ApplyResult {
-        let plan = self.plan_records(Path::new("/proc"), false)?;
+        let at = crate::actions::restore_identity::boot_ticks_now();
+        let mut plan = self.plan_records(Path::new("/proc"), false)?;
+        plan.iter_mut()
+            .for_each(|record| record.applied_at_ticks = at);
         self.apply_plan(plan)
     }
 

@@ -161,6 +161,13 @@ fn warn_if_exe_changed(proc_root: &Path, identity: &TaskRestoreIdentity) {
     }
 }
 
+/// Clock ticks since boot, the unit and epoch of a task's start time in `/proc/<tid>/stat`.
+pub(crate) fn boot_ticks_now() -> Option<u64> {
+    let uptime = fs::read_to_string("/proc/uptime").ok()?;
+    let seconds: f64 = uptime.split_whitespace().next()?.parse().ok()?;
+    Some((seconds * crate::syscall::clock_ticks_per_second() as f64) as u64)
+}
+
 /// Start time of the process that owns `tid`, read at observation time so a later rollback
 /// can refuse a recycled pid. `None` when the owner is unknown or unreadable.
 pub(crate) fn process_starttime_at(

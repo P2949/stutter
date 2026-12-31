@@ -26,10 +26,10 @@ pub(super) fn unproved_single_use(
                     ))
         })
         .then(|| {
-            crate::autotune::live_experiment::restoration::token_exits(
+            let exits = crate::autotune::live_experiment::restoration::token_exits(
                 std::path::Path::new("/proc"),
                 token,
-            )
-            .nothing_left
+            );
+            crate::autotune::live_experiment::inherited::nothing_holds(token, &exits)
         }))
 }

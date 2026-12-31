@@ -97,7 +97,15 @@ impl CgroupPlacementAction {
         policy: &CgroupPlacementPolicy,
         before_mutation: &mut dyn FnMut(&RollbackToken) -> anyhow::Result<()>,
     ) -> ApplyResult {
-        let plan = self.plan_moves(proc_root, policy)?;
+        // One time for the plan and its re-check, so that they compare equal.
+        let at = crate::actions::restore_identity::boot_ticks_now();
+        let stamped = |mut plan: CgroupPlan| {
+            plan.records
+                .iter_mut()
+                .for_each(|record| record.applied_at_ticks = at);
+            plan
+        };
+        let plan = stamped(self.plan_moves(proc_root, policy)?);
         let token = plan.token();
         // The identity-complete original placement is durable before the first write.
         before_mutation(&token)?;
@@ -109,7 +117,7 @@ impl CgroupPlacementAction {
             .map(CgroupRestoreRecord::tid)
             .collect::<Vec<_>>();
         crate::actions::precommit::unchanged(
-            self.plan_moves(proc_root, policy),
+            self.plan_moves(proc_root, policy).map(stamped),
             &plan,
             "cgroup target",
             &tids,

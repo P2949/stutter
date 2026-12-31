@@ -635,6 +635,7 @@ mod prepared_tests {
             original_cgroup_id: None,
             applied_cgroup: None,
             applied_cgroup_id: None,
+            applied_at_ticks: None,
         };
         assert!(
             refusal(&RollbackToken::CgroupRestore {

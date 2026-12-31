@@ -29,6 +29,8 @@ struct Named<'a> {
     tid: u32,
     original: Setting,
     applied: Option<Setting>,
+    /// When the change was made, in clock ticks since boot.
+    applied_at: Option<u64>,
 }
 
 fn named(token: &RollbackToken) -> Option<Vec<Named<'_>>> {
@@ -40,6 +42,7 @@ fn named(token: &RollbackToken) -> Option<Vec<Named<'_>>> {
                 tid: r.tid(),
                 original: Setting::Nice(r.original_nice),
                 applied: r.applied_nice.map(Setting::Nice),
+                applied_at: r.applied_at_ticks,
             })
             .collect(),
         RollbackToken::IoPrioRestore { records } => records
@@ -49,6 +52,7 @@ fn named(token: &RollbackToken) -> Option<Vec<Named<'_>>> {
                 tid: r.tid(),
                 original: Setting::IoPrio(r.original_ioprio),
                 applied: r.applied_ioprio.map(Setting::IoPrio),
+                applied_at: r.applied_at_ticks,
             })
             .collect(),
         RollbackToken::UclampRestore { records } => records
@@ -58,6 +62,7 @@ fn named(token: &RollbackToken) -> Option<Vec<Named<'_>>> {
                 tid: r.tid(),
                 original: Setting::Uclamp(r.original_util_min, r.original_util_max),
                 applied: r.applied_util.map(|(min, max)| Setting::Uclamp(min, max)),
+                applied_at: r.applied_at_ticks,
             })
             .collect(),
         RollbackToken::CgroupRestore { records, .. } => records
@@ -67,6 +72,7 @@ fn named(token: &RollbackToken) -> Option<Vec<Named<'_>>> {
                 tid: r.tid(),
                 original: Setting::Cgroup(r.original_cgroup.clone()),
                 applied: r.applied_cgroup.clone().map(Setting::Cgroup),
+                applied_at: r.applied_at_ticks,
             })
             .collect(),
         _ => return None,
@@ -106,6 +112,61 @@ pub(crate) fn inherited(token: &RollbackToken) -> Inherited {
     inherited_with(Path::new("/proc"), token, read_setting)
 }
 
+/// The parent and start time in a `stat` line. The command name before them may hold anything.
+fn parent_and_start(stat: &str) -> Option<(u32, u64)> {
+    let parent = stat.rsplit_once(')')?.1.split_whitespace().nth(1)?;
+    Some((
+        parent.parse().ok()?,
+        crate::process::snapshot::parse_proc_stat_starttime(stat)?,
+    ))
+}
+
+/// Processes born under the change that descend from a changed one through processes also born under it.
+fn children_born_after(
+    proc_root: &Path,
+    parents: &[(u32, u64)],
+    born_under: u64,
+    unread: &mut bool,
+) -> Vec<u32> {
+    if parents.is_empty() {
+        return Vec::new();
+    }
+    let Ok(listed) = std::fs::read_dir(proc_root) else {
+        *unread = true;
+        return Vec::new();
+    };
+    let born: Vec<(u32, u32)> = listed
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<u32>().ok())
+        .filter_map(|pid| {
+            let stat =
+                std::fs::read_to_string(proc_root.join(pid.to_string()).join("stat")).ok()?;
+            let (parent, started) = parent_and_start(&stat)?;
+            (started >= born_under).then_some((pid, parent))
+        })
+        .collect();
+    let mut known: std::collections::BTreeSet<u32> = parents.iter().map(|(pid, _)| *pid).collect();
+    let mut found = Vec::new();
+    loop {
+        let next: Vec<u32> = born
+            .iter()
+            .filter(|(pid, parent)| known.contains(parent) && !known.contains(pid))
+            .map(|(pid, _)| *pid)
+            .collect();
+        if next.is_empty() {
+            return found;
+        }
+        known.extend(&next);
+        found.extend(next);
+    }
+}
+
+/// Whether nothing still holds what a token applied: nothing of the changed processes is left, or, for a kind that
+/// can be looked for, every named thread is gone and no other one has it.
+pub(crate) fn nothing_holds(token: &RollbackToken, exits: &super::restoration::Exits) -> bool {
+    exits.nothing_left
+        || (exits.all && named(token).is_some() && inherited(token) == Inherited::Nothing)
+}
+
 /// For recovery: a restore that left the change in a thread born under it has not restored it. A token that does not
 /// say what was applied is not refused here.
 pub(crate) fn none_held(token: &RollbackToken) -> anyhow::Result<()> {
@@ -131,7 +192,12 @@ pub(crate) fn inherited_with(
     let mut processes = std::collections::BTreeSet::new();
     let mut applied = Vec::new();
     let mut newest_named = 0;
+    // The earliest of the records' apply times; `None` when any record lacks one.
+    let mut applied_at = Some(u64::MAX);
     for task in &named {
+        applied_at = applied_at
+            .zip(task.applied_at)
+            .map(|(earliest, at)| earliest.min(at));
         let Some(identity) = task.identity else {
             return Inherited::Unknown;
         };
@@ -148,26 +214,31 @@ pub(crate) fn inherited_with(
     let Some(like) = applied.first().cloned() else {
         return Inherited::Nothing;
     };
-    // Priorities pass to threads as they are born, so only a thread no older than the named ones can have taken one.
-    // Moving one thread into a cgroup moves its whole process, so there every thread counts.
-    let born_after = if matches!(like, Setting::Cgroup(_)) {
-        0
-    } else {
-        newest_named
-    };
+    // A value passes to a thread or a child as it is born, so only one born under the change can have taken it. A
+    // record that does not say when that was leaves only the age of the threads it names to go by.
+    let born_under = applied_at.unwrap_or(newest_named);
     let mut unread = false;
+    let mut live = Vec::new();
     for (pid, started) in processes {
-        let process = proc_root.join(pid.to_string());
-        match start_ticks(&process) {
+        match start_ticks(&proc_root.join(pid.to_string())) {
             // The id names another process now, and the one that was changed is gone.
-            Ok(now) if started.zip(now).is_some_and(|(then, now)| then != now) => continue,
-            Ok(_) => {}
-            Err(error) => {
-                unread |= !gone(&error);
-                continue;
-            }
+            Ok(now) if started.zip(now).is_some_and(|(then, now)| then != now) => {}
+            // Moving one thread into a cgroup moves its whole process, so there every thread of it counts.
+            Ok(_) => live.push((
+                pid,
+                if matches!(like, Setting::Cgroup(_)) {
+                    0
+                } else {
+                    born_under
+                },
+            )),
+            Err(error) => unread |= !gone(&error),
         }
-        let tasks = match std::fs::read_dir(process.join("task")) {
+    }
+    let children = children_born_after(proc_root, &live, born_under, &mut unread);
+    live.extend(children.into_iter().map(|pid| (pid, born_under)));
+    for (pid, born_after) in live {
+        let tasks = match std::fs::read_dir(proc_root.join(pid.to_string()).join("task")) {
             Ok(tasks) => tasks,
             Err(error) => {
                 unread |= !gone(&error);

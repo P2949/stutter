@@ -46,6 +46,7 @@ impl TuningAction for IoPrioAction {
     fn apply(&self) -> ApplyResult {
         (|| {
             let snapshots = self.collect_target_snapshots_at(Path::new("/proc"), &self.policy)?;
+            let at = crate::actions::restore_identity::boot_ticks_now();
             let requested = self.ioprio.encode()?;
             let filtered_snapshots: Vec<_> = snapshots
                 .into_iter()
@@ -66,6 +67,7 @@ impl TuningAction for IoPrioAction {
 
                     let mut record = IoPrioRestoreRecord::new(identity, snapshot.current_ioprio);
                     record.applied_ioprio = Some(requested);
+                    record.applied_at_ticks = at;
                     record
                 })
                 .collect::<Vec<_>>();

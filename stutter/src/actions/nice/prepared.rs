@@ -60,7 +60,14 @@ impl NiceAction {
         proc_root: &Path,
         before_mutation: &mut dyn FnMut(&RollbackToken) -> anyhow::Result<()>,
     ) -> ApplyResult {
-        let plan = self.plan_records(proc_root, true)?;
+        // One time for the plan and its re-check, so that they compare equal.
+        let at = crate::actions::restore_identity::boot_ticks_now();
+        let stamped = |mut plan: Vec<NiceRestoreRecord>| {
+            plan.iter_mut()
+                .for_each(|record| record.applied_at_ticks = at);
+            plan
+        };
+        let plan = stamped(self.plan_records(proc_root, true)?);
         // The identity-complete original values are durable before the first write.
         before_mutation(&RollbackToken::NiceRestore {
             records: plan.clone(),
@@ -69,7 +76,7 @@ impl NiceAction {
         // describes the host; abort with zero writes rather than restore a stale value.
         let tids = plan.iter().map(NiceRestoreRecord::tid).collect::<Vec<_>>();
         crate::actions::precommit::unchanged(
-            self.plan_records(proc_root, true),
+            self.plan_records(proc_root, true).map(stamped),
             &plan,
             "nice target",
             &tids,

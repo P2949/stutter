@@ -225,6 +225,9 @@ pub struct NiceRestoreRecord {
     /// What the action set, so that threads born while it held can be recognized.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub applied_nice: Option<i32>,
+    /// When it was set, in clock ticks since boot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_at_ticks: Option<u64>,
 }
 
 impl NiceRestoreRecord {
@@ -234,6 +237,7 @@ impl NiceRestoreRecord {
             original_nice,
             identity: Some(identity),
             applied_nice: None,
+            applied_at_ticks: None,
         }
     }
 
@@ -261,6 +265,9 @@ pub struct UclampRestoreRecord {
     /// The minimum and maximum the action set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub applied_util: Option<(u32, u32)>,
+    /// When it was set, in clock ticks since boot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_at_ticks: Option<u64>,
 }
 
 impl UclampRestoreRecord {
@@ -275,6 +282,7 @@ impl UclampRestoreRecord {
             original_util_max,
             identity: Some(identity),
             applied_util: None,
+            applied_at_ticks: None,
         }
     }
 
@@ -308,6 +316,9 @@ pub struct IoPrioRestoreRecord {
     /// What the action set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub applied_ioprio: Option<i32>,
+    /// When it was set, in clock ticks since boot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_at_ticks: Option<u64>,
 }
 
 impl IoPrioRestoreRecord {
@@ -317,6 +328,7 @@ impl IoPrioRestoreRecord {
             original_ioprio,
             identity: Some(identity),
             applied_ioprio: None,
+            applied_at_ticks: None,
         }
     }
 
@@ -386,6 +398,9 @@ pub struct CgroupRestoreRecord {
     pub applied_cgroup: Option<PathBuf>,
     #[serde(default)]
     pub applied_cgroup_id: Option<u64>,
+    /// When the task was moved, in clock ticks since boot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_at_ticks: Option<u64>,
 }
 
 impl CgroupRestoreRecord {
@@ -397,6 +412,7 @@ impl CgroupRestoreRecord {
             original_cgroup_id: None,
             applied_cgroup: None,
             applied_cgroup_id: None,
+            applied_at_ticks: None,
         }
     }
 

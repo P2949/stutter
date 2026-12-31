@@ -130,3 +130,68 @@ fn a_real_thread_born_later_is_read_as_holding_the_value() {
     drop(stop);
     let _ = later.join();
 }
+
+#[test]
+fn only_a_thread_born_under_the_change_counts_and_so_does_a_child() {
+    let mut token = token(Some(-5));
+    if let RollbackToken::NiceRestore { records } = &mut token {
+        records[0].applied_at_ticks = Some(500);
+    }
+    // Thread 12 had the value of its own accord before the change was made.
+    let before = process(&[(12, 300)]);
+    assert_eq!(
+        inherited_with(before.path(), &token, reads(-5)),
+        Inherited::Nothing
+    );
+    let after = process(&[(12, 600)]);
+    assert_eq!(
+        inherited_with(after.path(), &token, reads(-5)),
+        Inherited::Held(12)
+    );
+    // A process the changed one started under the change takes the value with it.
+    let forked = process(&[]);
+    child(forked.path(), 20, 10, 600);
+    child(forked.path(), 30, 20, 700);
+    child(forked.path(), 40, 99, 700);
+    assert_eq!(
+        inherited_with(forked.path(), &token, |_, tid, _| Some(Setting::Nice(
+            if tid == 30 { -5 } else { 0 }
+        ))),
+        Inherited::Held(30)
+    );
+}
+
+fn child(root: &Path, pid: u32, parent: u32, born: u64) {
+    let line = format!("{pid} (x y) S {parent} {}{born} 0\n", "0 ".repeat(17));
+    for dir in [
+        root.join(pid.to_string()),
+        root.join(pid.to_string())
+            .join("task")
+            .join(pid.to_string()),
+    ] {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("stat"), &line).unwrap();
+    }
+}
+
+/// Recovery of a single-use token: named threads gone and no other holding the value is as good as the process gone.
+/// A CPU mask cannot be looked for this way, so there only the process being gone will do.
+#[test]
+fn threads_gone_and_nothing_inherited_leaves_nothing_to_hold_a_priority() {
+    let mut token = token(Some(-5));
+    if let RollbackToken::NiceRestore { records } = &mut token {
+        let identity = records[0].identity.as_mut().unwrap();
+        identity.process_pid = Some(Pid::new(u32::MAX - 1));
+    }
+    let exits = crate::autotune::live_experiment::restoration::Exits {
+        all: true,
+        ..Default::default()
+    };
+    assert!(nothing_holds(&token, &exits));
+    let affinity = RollbackToken::CpuAffinityRestoreFile {
+        path: PathBuf::from("/nonexistent"),
+        affected_tasks: 1,
+        applied: Vec::new(),
+    };
+    assert!(!nothing_holds(&affinity, &exits));
+}
