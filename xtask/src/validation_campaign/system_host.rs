@@ -177,6 +177,23 @@ impl SystemCaptureHost {
     }
 }
 
+/// Watches the host and, when it becomes busy or unreadable, kills the processes this capture started.
+pub(crate) fn kill_owned_when_busy(
+    owned: Vec<u32>,
+    every: Duration,
+    look: impl Fn() -> crate::owned_study::host::HostState + Send + 'static,
+) -> crate::owned_study::host::HostWatch {
+    crate::owned_study::host::HostWatch::with(every, move || {
+        let state = look();
+        if state != crate::owned_study::host::HostState::Safe {
+            for pid in &owned {
+                crate::ffi::signal_process(*pid, libc::SIGKILL);
+            }
+        }
+        state
+    })
+}
+
 /// Start time (clock ticks since boot) from `/proc/<pid>/stat`, tolerant of odd command names.
 pub fn starttime_ticks(stat: &str) -> Option<u64> {
     stat.rsplit_once(')')?
@@ -431,6 +448,15 @@ impl CaptureHost for SystemCaptureHost {
         let probes = RecordProbes::Corpus {
             irq: self.settings.irq,
         };
+        // XT-16: a game that starts while the load runs takes the load down, and the capture with it. The children
+        // are not waited on before `stop_all`, so none of their ids can be another process's here.
+        let owned = self.children.iter().map(Child::id).collect::<Vec<_>>();
+        let watch = (!cfg!(test)).then(|| {
+            let suite = std::process::id();
+            kill_owned_when_busy(owned, Duration::from_secs(1), move || {
+                crate::owned_study::host::inspect(Path::new("/proc"), suite)
+            })
+        });
         let response = self.send(Request::ExecuteRecording {
             attempt: self.settings.task_attempt,
             capture: self.settings.capture,
@@ -443,6 +469,11 @@ impl CaptureHost for SystemCaptureHost {
         self.gpu_samples = sampler
             .and_then(|handle| handle.join().ok())
             .unwrap_or_default();
+        if let Some(watch) = watch {
+            watch
+                .verdict(Ok(()))
+                .map_err(|error| format!("{error:#}"))?;
+        }
         let data = response?;
         if data["exit_code"].as_i64() != Some(0) {
             // The runner keeps the recorder's output next to the attempt; its tail says why.

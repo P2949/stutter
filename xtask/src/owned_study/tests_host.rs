@@ -277,6 +277,24 @@ fn a_game_that_starts_mid_stage_cancels_it_and_blocks_the_run() {
     }
 }
 
+/// XT-16: a game that starts during a diagnosis capture takes the capture's own load down.
+#[test]
+fn a_game_that_starts_mid_capture_kills_the_captures_load() {
+    let mut load = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let watch = crate::validation_campaign::system_host::kill_owned_when_busy(
+        vec![load.id()],
+        std::time::Duration::from_millis(5),
+        || HostState::Busy("steam".to_owned()),
+    );
+    let started = std::time::Instant::now();
+    assert!(!load.wait().unwrap().success());
+    assert!(started.elapsed() < std::time::Duration::from_secs(30));
+    assert!(watch.verdict(Ok(())).is_err());
+}
+
 /// Everything that starts live work asks for an idle host first; a new entry point belongs in this list.
 #[test]
 fn every_live_entry_point_asks_for_an_idle_host_before_it_starts() {
