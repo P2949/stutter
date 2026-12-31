@@ -116,15 +116,31 @@ fn after_failed_request(
     while matches!(controller.0.try_wait(), Ok(None)) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
+    // A controller still running is killed when this returns: what it had not restored stays so, and the
+    // record has to say that it did not end by itself.
+    let forced = if matches!(controller.0.try_wait(), Ok(None)) {
+        "; the controller was still running and was killed"
+    } else {
+        ""
+    };
     match restored() {
-        Ok(true) => "the suspend request failed; the original state was read back".to_owned(),
+        Ok(true) => format!("the suspend case failed; the original state was read back{forced}"),
         Ok(false) => {
-            "the suspend request failed and the original state was NOT restored".to_owned()
+            format!("the suspend case failed and the original state was NOT restored{forced}")
         }
-        Err(error) => {
-            format!("the suspend request failed and the state could not be read back: {error:#}")
-        }
+        Err(error) => format!(
+            "the suspend case failed and the state could not be read back: {error:#}{forced}"
+        ),
     }
+}
+
+/// How often the kernel says a suspend failed, when it says.
+fn suspend_failures() -> Option<u64> {
+    fs::read_to_string("/sys/power/suspend_stats/fail")
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
 }
 
 /// Cleans up whatever the case did, then reports the case. A case that passed but left an owned task running is not a
@@ -281,7 +297,9 @@ fn case(
         write_json(&out.join("at-suspend.json"), &procfs::value(&at_ready))?;
         let suspends_before =
             suspend_successes().context("suspend_stats became unreadable before suspend")?;
-        let pre = json!({"unix_ms":unix_ms().to_string(),"suspend_stats_success":suspends_before,"controller":ready});
+        let failures_before =
+            suspend_failures().context("/sys/power/suspend_stats/fail is unreadable")?;
+        let pre = json!({"unix_ms":unix_ms().to_string(),"suspend_stats_success":suspends_before,"suspend_stats_fail":failures_before,"controller":ready});
         write_json(&out.join("pre-suspend-receipt.json"), &pre)?;
         if let Some(seconds) = options.rtcwake_seconds {
             let arm = args(&["-m", "no", "-s", &seconds.to_string()]);
@@ -329,63 +347,78 @@ fn case(
             });
             return Err(error.context(state));
         }
-        let handled = wait_file(&out.join("resume-handled.json"), &mut controller, 120)?;
-        let status = controller.0.wait()?;
-        ensure!(status.success(), "controller exited with {status}");
-        let slept_ms: u128 = handled["slept_ms"]
-            .as_str()
-            .and_then(|value| value.parse().ok())
-            .context("slept_ms missing")?;
-        ensure!(
-            slept_ms >= 5_000,
-            "suspended interval too short: {slept_ms}"
-        );
-        let actions = handled["actions"]
-            .as_array()
-            .context("actions missing")?
-            .iter()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>();
-        for required in [
-            "clear_measurement_windows",
-            "wait_stabilization",
-            "refresh_target_identity",
-        ] {
-            ensure!(
-                actions.contains(&required),
-                "resume policy lacks {required}"
-            );
-        }
-        ensure!(
-            handled["window_intervals"] == 0 && handled["active_experiment"] == false,
-            "pre-suspend measurement or candidate survived resume: {handled}"
-        );
-        ensure!(
-            matches!(
-                handled["journal_state"].as_str(),
-                Some("reverted" | "clean")
-            ),
-            "journal did not reach a terminal state: {handled}"
-        );
-        ensure!(
-            handled["cooldown_remaining_ms"]
+        // The machine has suspended: however resume handling goes from here, what it left behind is read back.
+        let resumed = (|| -> anyhow::Result<Value> {
+            let handled = wait_file(&out.join("resume-handled.json"), &mut controller, 120)?;
+            let status = controller.0.wait()?;
+            ensure!(status.success(), "controller exited with {status}");
+            let slept_ms: u128 = handled["slept_ms"]
                 .as_str()
-                .and_then(|value| value.parse::<u128>().ok())
-                .is_some_and(|ms| ms > 0),
-            "no stabilization cooldown after resume"
-        );
-        let restored = procfs::snapshot(mutation, root, root_ticks)?;
-        ensure!(
-            restored == before,
-            "independent readback differs after resume"
-        );
-        write_json(&out.join("restored.json"), &procfs::value(&restored))?;
-        let suspends_after = counted_after(suspends_before, suspend_successes())?;
-        Ok(
-            json!({"status":"PASS","processes":3,"tasks":5,"pre_suspend":pre,"resume":handled,
-            "kernel_suspend_stats":{"before":suspends_before,"after":suspends_after},
+                .and_then(|value| value.parse().ok())
+                .context("slept_ms missing")?;
+            ensure!(
+                slept_ms >= 5_000,
+                "suspended interval too short: {slept_ms}"
+            );
+            let actions = handled["actions"]
+                .as_array()
+                .context("actions missing")?
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>();
+            for required in [
+                "clear_measurement_windows",
+                "wait_stabilization",
+                "refresh_target_identity",
+            ] {
+                ensure!(
+                    actions.contains(&required),
+                    "resume policy lacks {required}"
+                );
+            }
+            ensure!(
+                handled["window_intervals"] == 0 && handled["active_experiment"] == false,
+                "pre-suspend measurement or candidate survived resume: {handled}"
+            );
+            ensure!(
+                matches!(
+                    handled["journal_state"].as_str(),
+                    Some("reverted" | "clean")
+                ),
+                "journal did not reach a terminal state: {handled}"
+            );
+            ensure!(
+                handled["cooldown_remaining_ms"]
+                    .as_str()
+                    .and_then(|value| value.parse::<u128>().ok())
+                    .is_some_and(|ms| ms > 0),
+                "no stabilization cooldown after resume"
+            );
+            let restored = procfs::snapshot(mutation, root, root_ticks)?;
+            ensure!(
+                restored == before,
+                "independent readback differs after resume"
+            );
+            write_json(&out.join("restored.json"), &procfs::value(&restored))?;
+            let suspends_after = counted_after(suspends_before, suspend_successes())?;
+            let failures_after =
+                suspend_failures().context("suspend_stats/fail became unreadable")?;
+            ensure!(
+                failures_after == failures_before,
+                "the kernel counted a failed suspend: {failures_before} then {failures_after}"
+            );
+            Ok(
+                json!({"status":"PASS","processes":3,"tasks":5,"pre_suspend":pre,"resume":handled,
+            "kernel_suspend_stats":{"before":suspends_before,"after":suspends_after,"fail":failures_after},
             "independent_restoration":true}),
-        )
+            )
+        })();
+        resumed.map_err(|error| {
+            let state = after_failed_request(&mut controller, Duration::from_secs(30), || {
+                Ok(procfs::snapshot(mutation, root, root_ticks)? == before)
+            });
+            error.context(state)
+        })
     })();
     after_cleanup(result, || {
         let _ = workload.0.kill();
