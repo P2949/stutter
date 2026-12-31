@@ -173,15 +173,21 @@ fn ensure_population(diff: &RunDiffSummary, allow_removed_tasks: bool) -> anyhow
 /// Below this many wakeups measured, a run's 99th percentile is its worst sample or close to it.
 const MIN_CHECKED_SAMPLES: u64 = 100;
 
-fn ensure_enough_samples(name: &str, session: &SessionFile) -> anyhow::Result<()> {
-    let samples = session
-        .tasks
-        .iter()
-        .map(|task| task.latency.samples)
+/// Only the samples the check judges count: those of the chosen class, or else of the tasks that are scored. A busy
+/// background task says nothing about how well the game was measured.
+pub(super) fn ensure_enough_samples(
+    name: &str,
+    session: &SessionFile,
+    filter_class: Option<TaskClass>,
+) -> anyhow::Result<()> {
+    let samples = diff::aggregate_tasks(session, filter_class)
+        .values()
+        .filter(|task| filter_class.is_some() || task.scored)
+        .map(|task| task.samples)
         .fold(0_u64, u64::saturating_add);
     anyhow::ensure!(
         samples >= MIN_CHECKED_SAMPLES,
-        "regression_check_failed: the {name} run measured {samples} samples, fewer than {MIN_CHECKED_SAMPLES}"
+        "regression_check_failed: the {name} run measured {samples} judged samples, fewer than {MIN_CHECKED_SAMPLES}"
     );
     Ok(())
 }
@@ -209,8 +215,8 @@ pub fn check_regression(
     ensure_identified(&baseline, scope)?;
     ensure_quality("baseline", path_baseline, &baseline)?;
     ensure_quality("current", path_current, &current)?;
-    ensure_enough_samples("baseline", &baseline)?;
-    ensure_enough_samples("current", &current)?;
+    ensure_enough_samples("baseline", &baseline, scope.filter_class)?;
+    ensure_enough_samples("current", &current, scope.filter_class)?;
     let diff = run_diff_summary_from_sessions(
         path_baseline,
         path_current,
@@ -405,7 +411,7 @@ mod population_tests {
 
     #[test]
     fn a_run_with_too_few_samples_for_a_percentile_fails_the_check() {
-        let error = ensure_enough_samples("current", &SessionFile::default()).unwrap_err();
+        let error = ensure_enough_samples("current", &SessionFile::default(), None).unwrap_err();
         assert!(error.to_string().contains("fewer than 100"), "{error}");
     }
 

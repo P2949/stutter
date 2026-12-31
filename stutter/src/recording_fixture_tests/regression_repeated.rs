@@ -133,3 +133,31 @@ fn a_task_in_only_some_current_runs_is_inconclusive_when_it_is_over_the_threshol
     assert!(!result.passed);
     assert_eq!((result.violations.len(), result.inconclusive.len()), (0, 1));
 }
+
+/// A busy background task must not carry a run whose scored tasks were hardly measured over the sample floor.
+#[test]
+fn only_judged_samples_count_towards_the_sample_floor() {
+    let root = tempfile::tempdir().unwrap();
+    let base = runs(root.path(), "base", &[2_000_000; 4]);
+    let current = runs(root.path(), "current", &[2_000_000; 4]);
+    let path = current[0].join("session.json");
+    let mut session: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut noise = session["tasks"][0].clone();
+    noise["class"] = "BrowserBackground".into();
+    noise["comm"] = "noise".into();
+    noise["tid"] = 999_999.into();
+    noise["latency"]["samples"] = 100_000.into();
+    session["tasks"][0]["latency"]["samples"] = 3.into();
+    session["tasks"].as_array_mut().unwrap().push(noise);
+    fs::write(&path, serde_json::to_vec(&session).unwrap()).unwrap();
+
+    let single = crate::report::check_percentile_regression(&base[0], &current[0], 9.0)
+        .unwrap_err()
+        .to_string();
+    let repeated = compare_repeated(&base, &current, Some(9.0), None, ComparisonScope::default())
+        .unwrap_err()
+        .to_string();
+    for why in [single, repeated] {
+        assert!(why.contains("judged samples"), "{why}");
+    }
+}
