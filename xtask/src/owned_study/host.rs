@@ -3,7 +3,16 @@
 //! A game or launcher means Busy. Anything this process cannot inspect (an unreadable `/proc`, an
 //! entry it may not read, an over-large process table) means Incomplete, never "no game". A process
 //! that vanishes while being read, or whose PID is reused between two reads, is skipped.
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::Path,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::Duration,
+};
 
 const MAX_ENTRIES: usize = 200_000;
 const MARKERS: [&str; 10] = [
@@ -95,6 +104,74 @@ pub fn require_idle_host() -> anyhow::Result<()> {
 /// The same for a part of a suite run as a child of it: what the suite itself started is not a game.
 pub fn require_idle_host_beside(suite_pid: u32) -> anyhow::Result<()> {
     idle_verdict(inspect(Path::new("/proc"), suite_pid))
+}
+
+/// Looks at the host while a stage's load runs, until dropped. A busy or unreadable host sets the flag that cancels
+/// the running stage.
+pub(crate) struct HostWatch {
+    busy: Arc<AtomicBool>,
+    finding: Arc<Mutex<Option<HostState>>>,
+    stop: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl HostWatch {
+    pub(crate) fn beside(suite_pid: u32) -> Self {
+        Self::with(Duration::from_secs(1), move || {
+            inspect(Path::new("/proc"), suite_pid)
+        })
+    }
+
+    pub(crate) fn with(every: Duration, look: impl Fn() -> HostState + Send + 'static) -> Self {
+        let busy = Arc::new(AtomicBool::new(false));
+        let finding = Arc::new(Mutex::new(None));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (flag, found, stopped) = (busy.clone(), finding.clone(), stop.clone());
+        let thread = thread::spawn(move || {
+            while !stopped.load(Ordering::Acquire) {
+                let state = look();
+                if state != HostState::Safe {
+                    *found.lock().unwrap_or_else(PoisonError::into_inner) = Some(state);
+                    flag.store(true, Ordering::SeqCst);
+                    return;
+                }
+                thread::park_timeout(every);
+            }
+        });
+        Self {
+            busy,
+            finding,
+            stop,
+            thread: Some(thread),
+        }
+    }
+
+    pub(crate) fn cancel_flag(&self) -> Arc<AtomicBool> {
+        self.busy.clone()
+    }
+
+    /// The stages' result, unless the host became busy while they ran: that is BLOCKED, whatever they reported.
+    pub(crate) fn verdict(&self, stages: anyhow::Result<()>) -> anyhow::Result<()> {
+        let finding = self
+            .finding
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        match finding {
+            Some(state) => idle_verdict(state),
+            None => stages,
+        }
+    }
+}
+
+impl Drop for HostWatch {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            thread.thread().unpark();
+            let _ = thread.join();
+        }
+    }
 }
 
 /// Whether `pid` was started, directly or not, by `ancestor`. Unreadable parentage is not.

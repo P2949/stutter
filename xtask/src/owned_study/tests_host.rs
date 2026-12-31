@@ -243,6 +243,40 @@ fn a_forced_termination_or_an_early_exit_is_recorded_as_why_the_arm_does_not_cou
     );
 }
 
+/// XT-16: a game that starts while a stage runs cancels it, and the run is BLOCKED even if the stage said it passed.
+#[test]
+fn a_game_that_starts_mid_stage_cancels_it_and_blocks_the_run() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let looks = std::sync::Arc::new(AtomicUsize::new(0));
+    let counted = looks.clone();
+    let watch = super::host::HostWatch::with(std::time::Duration::from_millis(5), move || {
+        if counted.fetch_add(1, Ordering::SeqCst) < 3 {
+            HostState::Safe
+        } else {
+            HostState::Busy("steam".to_owned())
+        }
+    });
+    let mut policy = crate::process::stage_policy();
+    policy.cancel = Some(watch.cancel_flag());
+    let started = std::time::Instant::now();
+    let stage = crate::process::run_process_with_policy(
+        std::path::Path::new("/"),
+        "sleep",
+        &["60"],
+        &[],
+        &policy,
+    );
+    assert!(stage.unwrap_err().to_string().contains("cancelled"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(30));
+    for stages in [Ok(()), Err(anyhow::anyhow!("stage failed"))] {
+        let why = watch.verdict(stages).unwrap_err().to_string();
+        assert!(
+            why.starts_with("BLOCKED:") && why.contains("steam"),
+            "{why}"
+        );
+    }
+}
+
 /// Everything that starts live work asks for an idle host first; a new entry point belongs in this list.
 #[test]
 fn every_live_entry_point_asks_for_an_idle_host_before_it_starts() {

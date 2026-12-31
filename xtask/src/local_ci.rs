@@ -381,7 +381,11 @@ fn current_ids() -> anyhow::Result<(u32, u32)> {
 
 /// Run a finished script as the same user with just the capabilities a live smoke needs, through
 /// non-interactive sudo. Cargo and xtask never run as root; a skipped smoke is a failure.
-fn run_live_script(root: &Path, script: &str) -> anyhow::Result<()> {
+fn run_live_script(
+    root: &Path,
+    script: &str,
+    stage: &crate::process::supervisor::ExecutionPolicy,
+) -> anyhow::Result<()> {
     let (uid, gid) = current_ids()?;
     println!("--- STAGE: live smoke {script} ---");
     let mut command = Command::new("sudo");
@@ -406,7 +410,7 @@ fn run_live_script(root: &Path, script: &str) -> anyhow::Result<()> {
         .args(["bash", script])
         .current_dir(root);
     // Supervised: an owned process group with a deadline, so a hung smoke cannot be orphaned.
-    let mut policy = crate::process::stage_policy();
+    let mut policy = stage.clone();
     policy.tee = false;
     let run = crate::process::supervisor::run(command, &policy).context(
         "sudo -n setpriv is required for the live smokes (non-interactive privilege only)",
@@ -429,36 +433,40 @@ fn run_live_script(root: &Path, script: &str) -> anyhow::Result<()> {
 pub fn ci_live(root: &Path) -> anyhow::Result<()> {
     ensure!(cfg!(target_os = "linux"), "the live smokes require Linux");
     crate::owned_study::host::require_idle_host()?;
-    run_process(root, "cargo", &["build", "-p", "stutter"])?;
-    run_process(
-        root,
-        "cargo",
-        &["run", "-q", "-p", "xtask", "--", "privileged-ebpf-smoke"],
-    )?;
-    run_live_script(root, "scripts/smoke/sleep_tree_churn.sh")?;
-    run_live_script(root, "scripts/smoke/record_minimal.sh")?;
+    let watch = crate::owned_study::host::HostWatch::beside(std::process::id());
+    let mut policy = crate::process::stage_policy();
+    policy.cancel = Some(watch.cancel_flag());
+    watch.verdict(ci_live_stages(root, &policy))?;
+    println!("ci-live: PASS");
+    Ok(())
+}
+
+fn ci_live_stages(
+    root: &Path,
+    policy: &crate::process::supervisor::ExecutionPolicy,
+) -> anyhow::Result<()> {
+    let cargo =
+        |args: &[&str]| crate::process::run_process_with_policy(root, "cargo", args, &[], policy);
+    cargo(&["build", "-p", "stutter"])?;
+    cargo(&["run", "-q", "-p", "xtask", "--", "privileged-ebpf-smoke"])?;
+    run_live_script(root, "scripts/smoke/sleep_tree_churn.sh", policy)?;
+    run_live_script(root, "scripts/smoke/record_minimal.sh", policy)?;
     // The real-controller shutdown gate (#178): SIGINT in the middle of an applied experiment.
     // The stress delegates its cgroup subtree with non-interactive sudo and drops back to this
     // user; the controller and cargo never run as root.
-    run_process(
-        root,
-        "cargo",
-        &[
-            "run",
-            "-q",
-            "-p",
-            "xtask",
-            "--",
-            "soak",
-            "controller-stop-stress",
-            "--iterations",
-            "12",
-            "--stutter-bin",
-            "target/debug/stutter",
-        ],
-    )?;
-    println!("ci-live: PASS");
-    Ok(())
+    cargo(&[
+        "run",
+        "-q",
+        "-p",
+        "xtask",
+        "--",
+        "soak",
+        "controller-stop-stress",
+        "--iterations",
+        "12",
+        "--stutter-bin",
+        "target/debug/stutter",
+    ])
 }
 
 /// The crate version, from the workspace metadata.
