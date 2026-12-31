@@ -202,7 +202,10 @@ where
             }
         }
 
-        match set_affinity(record.tid, &record.original_mask) {
+        let restored = set_affinity(record.tid, &record.original_mask).and_then(|()| {
+            crate::affinity::read_back(record.tid, &record.original_mask, &mut current_mask)
+        });
+        match restored {
             Ok(()) => {
                 summary.affinity += 1;
                 RollbackDisposition::record(|d| d.restored += 1);

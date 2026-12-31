@@ -177,7 +177,14 @@ fn restore_all_at(
             }
         }
 
-        match set_affinity(record.tid, &record.original_mask) {
+        let restored = set_affinity(record.tid, &record.original_mask).and_then(|()| {
+            read_back(
+                record.tid,
+                &record.original_mask,
+                super::syscall::read_allowed_mask,
+            )
+        });
+        match restored {
             Ok(()) => {
                 summary.restored += 1;
                 RollbackDisposition::record(|d| d.restored += 1);
@@ -194,6 +201,24 @@ fn restore_all_at(
     }
 
     (summary, errors)
+}
+
+/// A write the kernel accepts may still leave another mask: a cpuset narrows it without an error. Nothing is
+/// restored until the task's mask reads as the original. A task gone by then reads as `ESRCH`.
+pub(crate) fn read_back(
+    tid: Tid,
+    original: &crate::affinity::CpuMask,
+    mut current: impl FnMut(Tid) -> io::Result<crate::affinity::CpuMask>,
+) -> io::Result<()> {
+    let live = current(tid)?;
+    if live == *original {
+        return Ok(());
+    }
+    Err(io::Error::other(format!(
+        "the mask reads {} after writing {}",
+        live.to_range_string(),
+        original.to_range_string()
+    )))
 }
 
 pub(super) fn restore_record_status_at(

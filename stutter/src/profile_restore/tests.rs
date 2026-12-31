@@ -342,19 +342,34 @@ fn an_affinity_changed_by_someone_else_is_preserved_not_overwritten() {
     assert_eq!(summary.skipped_externally_changed, 1);
 
     // Still the value Stutter applied: it owns it, so the original comes back.
-    let (summary, _) = restore_all_at_with_ops(
+    let live = std::cell::RefCell::new(CpuMask::parse("1").unwrap());
+    let (summary, errors) = restore_all_at_with_ops(
         &dir,
         &state,
         |tid, mask| {
             written.push((tid, mask.clone()));
+            *live.borrow_mut() = mask.clone();
             Ok(())
         },
+        |_| Ok(live.borrow().clone()),
+        |_, _| Ok(()),
+        |_, _| Ok(()),
+    );
+    assert!(errors.is_empty());
+    assert_eq!(summary.affinity, 1);
+    assert_eq!(written.len(), 1);
+
+    // A write the kernel takes and narrows restores nothing.
+    let (summary, errors) = restore_all_at_with_ops(
+        &dir,
+        &state,
+        |_, _| Ok(()),
         |_| Ok(CpuMask::parse("1").unwrap()),
         |_, _| Ok(()),
         |_, _| Ok(()),
     );
-    assert_eq!(summary.affinity, 1);
-    assert_eq!(written.len(), 1);
+    assert_eq!((summary.affinity, summary.errors, errors.len()), (0, 1, 1));
+    assert!(errors[0].to_string().contains("reads 1 after writing 0"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
