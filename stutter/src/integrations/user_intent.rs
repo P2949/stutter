@@ -125,6 +125,22 @@ pub fn user_receipts(
 #[path = "user_intent_tests.rs"]
 mod tests;
 
+/// The first of `planned` tasks whose new CPU set holds a CPU the task may not use now: somebody restricted it, and
+/// a placement candidate may narrow that set but never widen it. An unreadable list counts as restricted.
+pub fn affinity_widening_conflict<'a>(
+    per_tid: &std::collections::BTreeMap<u32, String>,
+    planned: impl IntoIterator<Item = (u32, &'a str)>,
+) -> Option<u32> {
+    planned.into_iter().find_map(|(tid, requested)| {
+        let current = per_tid.get(&tid)?;
+        let narrows = match (parse_cpu_list(current), parse_cpu_list(requested)) {
+            (Ok(current), Ok(requested)) => requested.iter().all(|cpu| current.contains(cpu)),
+            _ => false,
+        };
+        (!narrows).then_some(tid)
+    })
+}
+
 /// The first of `targets` whose nice value is not the default: someone set it, and a Nice
 /// candidate must not override that decision.
 pub fn explicit_nice_conflict(

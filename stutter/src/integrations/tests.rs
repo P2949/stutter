@@ -46,17 +46,25 @@ fn each_known_owner_claims_exactly_its_own_domains() {
         (
             "gamemoded",
             D::TaskPriority,
-            &[D::TaskPriority, D::CpuPower],
+            &[D::TaskPriority, D::CpuPower, D::CpuPlacement],
         ),
         ("lactd", D::GpuPower, &[D::GpuPower]),
-        ("ananicy-cpp", D::TaskPriority, &[D::TaskPriority]),
+        (
+            "ananicy-cpp",
+            D::TaskPriority,
+            &[D::TaskPriority, D::CpuPlacement],
+        ),
         ("system76-scheduler", D::TaskPriority, &[D::TaskPriority]),
         ("tuned", D::VmKnobs, &[D::CpuPower, D::VmKnobs]),
         ("auto-cpufreq", D::CpuPower, &[D::CpuPower]),
         ("power-profiles-daemon", D::CpuPower, &[D::CpuPower]),
         ("irqbalance", D::IrqAffinity, &[D::IrqAffinity]),
         ("bpftune", D::Network, &[D::Network, D::VmKnobs]),
-        ("numad", D::MemoryPlacement, &[D::MemoryPlacement]),
+        (
+            "numad",
+            D::MemoryPlacement,
+            &[D::MemoryPlacement, D::CpuPlacement],
+        ),
         ("scx_loader", D::Scheduler, &[D::Scheduler]),
     ];
     for (comm, sample, claimed) in cases {
@@ -199,9 +207,15 @@ fn an_owned_domain_denies_only_the_operations_that_change_it() {
     ] {
         assert!(owner_denial(Some(&owned), op).is_some(), "{op:?}");
     }
-    // The Supported tuples are never blocked by another owner.
+    // GameMode pins and parks cores for its clients, so it owns CPU placement until its own interface says it serves
+    // nobody.
     for op in [Op::CpuAffinityProfile, Op::CgroupPlacement] {
-        assert_eq!(owner_denial(Some(&owned), op), None, "{op:?}");
+        assert!(owner_denial(Some(&owned), op).is_some(), "{op:?}");
+    }
+    let mut idle = owned.clone();
+    super::exact::refine_gamemode(&mut idle, &super::exact::Exact::Present(0));
+    for op in [Op::CpuAffinityProfile, Op::CgroupPlacement] {
+        assert_eq!(owner_denial(Some(&idle), op), None, "{op:?}");
     }
     assert_eq!(owner_denial(None, Op::Nice), None);
     fs::remove_dir_all(&base).unwrap();
@@ -521,10 +535,10 @@ fn an_owner_that_appears_during_an_experiment_is_noticed_only_for_the_domain_it_
     process(&proc_root, 1, "gamemoded");
     let busy = probe(&proc_root, &sys);
     assert!(claimed_domains(&busy).contains(&D::TaskPriority));
-    // GameMode appeared: a Nice or governor experiment is invalidated, an affinity one is not.
+    // GameMode appeared: a Nice, governor or affinity experiment is invalidated, a GPU one is not.
     assert!(owner_appeared_for(&before, &busy, Op::Nice));
     assert!(owner_appeared_for(&before, &busy, Op::CpuPowerGovernor));
-    assert!(!owner_appeared_for(&before, &busy, Op::CpuAffinityProfile));
+    assert!(owner_appeared_for(&before, &busy, Op::CpuAffinityProfile));
     assert!(!owner_appeared_for(&before, &busy, Op::GpuPowerProfile));
     // Already claimed at the start of the experiment: not an appearance.
     assert!(!owner_appeared_for(

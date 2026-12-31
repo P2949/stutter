@@ -160,13 +160,21 @@ fn builder_uses_configured_online_data_quality_policy() {
 fn observation_from_game_window_with_high_cpu_latency() {
     let (_root, proc_root, sys_root) = temp_proc_sys_roots("observation-builder-game-cpu-pressure");
     let mut window = RollingWindow::new(Duration::from_secs(30));
+    let mut histogram = crate::metrics::LatencyHistogram::new();
+    for _ in 0..2_000 {
+        histogram.record(7_500_000);
+    }
     window.push_interval(IntervalRecord {
         elapsed_ms: 1_000,
         task: 4_242,
-        samples: 120,
-        over_1ms: 30,
-        over_2ms: 18,
-        over_5ms: 9,
+        process_pid: Some(4_242),
+        process_start_ticks: Some(42),
+        class: TaskClass::Game,
+        samples: 2_000,
+        histogram: histogram.snapshot(),
+        over_1ms: 2_000,
+        over_2ms: 2_000,
+        over_5ms: 2_000,
         max_ns: 7_500_000,
         ..IntervalRecord::default()
     });
@@ -214,7 +222,7 @@ fn observation_from_game_window_with_high_cpu_latency() {
         observation.primary_situation,
         SituationKind::GameCpuSchedulerPressure
     );
-    assert_eq!(observation.score.over_5ms, 9);
+    assert_eq!(observation.score.over_5ms, 2_000);
 }
 
 #[test]

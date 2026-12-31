@@ -144,6 +144,11 @@ pub fn classify_situation(
         {
             continue;
         }
+        // Game scheduler pressure is what makes CPU placement eligible, so one spike or a system-wide CPU stall
+        // cannot name it: only the game's own measured runnable delay can, below.
+        if kind == SituationKind::GameCpuSchedulerPressure {
+            continue;
+        }
         promote_kind(&mut classification, kind, weight);
     }
 
@@ -456,12 +461,39 @@ mod tests {
     }
 
     #[test]
-    fn game_focus_with_scheduler_spikes_classifies_game_cpu_scheduler_pressure() {
-        let observation = observation(
+    fn a_scheduler_diagnosis_over_a_quiet_runnable_tail_is_not_scheduler_pressure() {
+        for cause in [
+            StutterCause::GameThreadSchedulerDelay,
+            StutterCause::CpuPressureCandidate,
+        ] {
+            let mut observation =
+                observation(FocusGroupKind::Game, cause, TaskClass::GameRenderThread);
+            observation.objective_signals.runnable_latency_p99_ns = Some(500_000);
+            observation.objective_signals.runnable_samples = Some(10_000);
+
+            let classification = classify_situation(&observation);
+
+            assert_eq!(
+                classification.primary,
+                SituationKind::GameFocused,
+                "{cause:?}"
+            );
+            assert!(
+                !classification.evidence.is_empty(),
+                "the diagnosis stays on record"
+            );
+        }
+    }
+
+    #[test]
+    fn game_focus_with_a_slow_runnable_tail_classifies_game_cpu_scheduler_pressure() {
+        let mut observation = observation(
             FocusGroupKind::Game,
             StutterCause::GameThreadSchedulerDelay,
             TaskClass::GameRenderThread,
         );
+        observation.objective_signals.runnable_latency_p99_ns = Some(3_000_000);
+        observation.objective_signals.runnable_samples = Some(10_000);
 
         let classification = classify_situation(&observation);
 

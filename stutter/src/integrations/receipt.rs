@@ -253,7 +253,8 @@ pub fn receipt_from_hint(
 pub fn operation_needs_receipt(
     operation: crate::autotune::operation::MutationOperationKind,
 ) -> bool {
-    super::operation_domain(operation).is_some()
+    super::operation_domain(operation)
+        .is_some_and(|domain| domain != super::ResourceDomain::CpuPlacement)
 }
 
 /// What a rollback may do with a resource it applied a value to.

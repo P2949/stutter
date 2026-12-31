@@ -35,6 +35,8 @@ pub enum ResourceDomain {
     /// Memory placement and NUMA migration.
     MemoryPlacement,
     Network,
+    /// Which CPUs a task may run on: affinity, cpusets and the cgroup it is placed in.
+    CpuPlacement,
 }
 
 /// Tools that can hold resources. Each is detected by process identity, never required.
@@ -74,7 +76,7 @@ const OWNERS: &[OwnerSpec] = &[
     OwnerSpec {
         owner: KnownOwner::GameMode,
         comms: &["gamemoded"],
-        domains: &[D::TaskPriority, D::CpuPower],
+        domains: &[D::TaskPriority, D::CpuPower, D::CpuPlacement],
     },
     OwnerSpec {
         owner: KnownOwner::Lact,
@@ -89,7 +91,7 @@ const OWNERS: &[OwnerSpec] = &[
     OwnerSpec {
         owner: KnownOwner::AnanicyCpp,
         comms: &["ananicy-cpp", "ananicy"],
-        domains: &[D::TaskPriority],
+        domains: &[D::TaskPriority, D::CpuPlacement],
     },
     OwnerSpec {
         owner: KnownOwner::System76Scheduler,
@@ -124,7 +126,7 @@ const OWNERS: &[OwnerSpec] = &[
     OwnerSpec {
         owner: KnownOwner::Numad,
         comms: &["numad"],
-        domains: &[D::MemoryPlacement],
+        domains: &[D::MemoryPlacement, D::CpuPlacement],
     },
     OwnerSpec {
         owner: KnownOwner::SystemdOomd,
@@ -366,15 +368,15 @@ pub fn operation_domain(operation: MutationOperationKind) -> Option<ResourceDoma
             Some(ResourceDomain::VmKnobs)
         }
         Op::IrqKnownDevice | Op::IrqStorageOrUnknown => Some(ResourceDomain::IrqAffinity),
-        Op::CpuAffinityProfile
-        | Op::Uclamp
-        | Op::CgroupPlacement
+        Op::CpuAffinityProfile | Op::CgroupPlacement | Op::CgroupCpusetCpus => {
+            Some(ResourceDomain::CpuPlacement)
+        }
+        Op::Uclamp
         | Op::ResctrlCacheAllocation
         | Op::DamosScheme
         | Op::CgroupCpuWeight
         | Op::CgroupCpuIdle
         | Op::CgroupCpuMax
-        | Op::CgroupCpusetCpus
         | Op::CgroupCpusetMems
         | Op::CgroupMemoryMin
         | Op::CgroupMemoryLow
@@ -400,7 +402,7 @@ pub fn owner_denial(
 }
 
 /// Every resource domain, for reporting.
-pub const ALL_DOMAINS: [ResourceDomain; 8] = [
+pub const ALL_DOMAINS: [ResourceDomain; 9] = [
     D::Scheduler,
     D::GpuPower,
     D::TaskPriority,
@@ -409,6 +411,7 @@ pub const ALL_DOMAINS: [ResourceDomain; 8] = [
     D::IrqAffinity,
     D::MemoryPlacement,
     D::Network,
+    D::CpuPlacement,
 ];
 
 pub mod receipt;

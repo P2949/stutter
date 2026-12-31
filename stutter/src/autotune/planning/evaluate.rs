@@ -309,6 +309,8 @@ pub(crate) fn evaluate_proposal_static(
                 .map(|tid| (tid, "an explicit I/O priority")),
             Op::Uclamp => intent::explicit_uclamp_conflict(&snapshot.uclamp.per_tid, &targets)
                 .map(|tid| (tid, "a non-default utilization clamp")),
+            Op::CpuAffinityProfile => widened_affinity(&proposal.candidate, input.observation)
+                .map(|tid| (tid, "a CPU set narrower than the one proposed")),
             _ => None,
         };
         if let Some((tid, what)) = conflict {
@@ -484,6 +486,28 @@ pub(crate) fn evaluate_proposal_static(
         )),
         candidate: proposal.candidate,
     }
+}
+
+fn widened_affinity(
+    candidate: &CandidateAction,
+    observation: &crate::autotune::observation::AutotuneObservation,
+) -> Option<u32> {
+    let CandidateAction::CpuAffinityProfile { plan } = candidate else {
+        return None;
+    };
+    let snapshot = observation.active_config_snapshot.as_ref()?;
+    let planned =
+        crate::profiles::evaluate_profile_for_tasks(crate::profiles::ProfileEvaluationInput {
+            profile: &plan.profile,
+            active_tasks: &observation.active_tasks,
+            topology: None,
+        });
+    crate::integrations::user_intent::affinity_widening_conflict(
+        &snapshot.affinity.per_tid,
+        planned
+            .iter()
+            .map(|task| (task.tid.as_u32(), task.requested_mask.as_str())),
+    )
 }
 
 pub(crate) fn dry_run_candidate_if_still_eligible<R: CandidateDryRunner>(

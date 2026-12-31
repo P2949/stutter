@@ -159,9 +159,21 @@ pub fn system_bus_path() -> PathBuf {
     PathBuf::from("/run/dbus/system_bus_socket")
 }
 
-/// The session bus socket from `DBUS_SESSION_BUS_ADDRESS` (`unix:path=...`), when set.
+/// The session bus socket from `DBUS_SESSION_BUS_ADDRESS` (`unix:path=...`). A service unit has no such variable, so
+/// without one it is the user manager's socket, `/run/user/<uid>/bus`.
 pub fn session_bus_path() -> Option<PathBuf> {
-    let address = std::env::var("DBUS_SESSION_BUS_ADDRESS").ok()?;
+    session_bus_from(
+        std::env::var("DBUS_SESSION_BUS_ADDRESS").ok().as_deref(),
+        Path::new("/run/user"),
+        crate::syscall::geteuid(),
+    )
+}
+
+fn session_bus_from(address: Option<&str>, runtime_root: &Path, uid: u32) -> Option<PathBuf> {
+    let Some(address) = address else {
+        let socket = runtime_root.join(uid.to_string()).join("bus");
+        return socket.exists().then_some(socket);
+    };
     address
         .split(',')
         .next()?
@@ -443,6 +455,21 @@ fn complete_type(signature: &str) -> Result<&str, WireError> {
 
 #[cfg(test)]
 mod deadline_tests {
+
+    #[test]
+    fn a_unit_without_a_session_address_uses_the_users_bus_socket() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(super::session_bus_from(None, root.path(), 7), None);
+        std::fs::create_dir_all(root.path().join("7")).unwrap();
+        let socket = root.path().join("7/bus");
+        std::fs::write(&socket, "").unwrap();
+        assert_eq!(super::session_bus_from(None, root.path(), 7), Some(socket));
+        // An address that is set is taken as given, never replaced by the fallback.
+        assert_eq!(
+            super::session_bus_from(Some("tcp:host=x"), root.path(), 7),
+            None
+        );
+    }
     use super::*;
 
     #[test]

@@ -55,16 +55,23 @@ fn game_second(
     for _ in 0..2_000 {
         histogram.record(delay_ns);
     }
+    // The tail counters the monitor keeps beside its histogram: the signal refuses a population where they disagree.
+    let tail = |threshold: u64| if delay_ns > threshold { 2_000 } else { 0 };
     runtime.on_event(MonitorEvent::Interval {
         elapsed_ms: second * 1_000,
         records: vec![IntervalRecord {
             psi_read: true,
             elapsed_ms: second * 1_000,
             process_pid: Some(pid),
+            // As the monitor records it: the runnable signal counts only this very process.
+            process_start_ticks: process_identity(pid).map(|process| process.start_ticks),
             class: TaskClass::Game,
             samples: 2_000,
             max_ns: delay_ns,
             histogram: histogram.snapshot(),
+            over_1ms: tail(1_000_000),
+            over_2ms: tail(2_000_000),
+            over_5ms: tail(5_000_000),
             ..Default::default()
         }],
         drop_counters: DropCountersSnapshot::default(),
