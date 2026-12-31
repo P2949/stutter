@@ -348,6 +348,7 @@ fn child_rows(response: &Value, with_report: bool) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+#[cfg(test)]
 pub(super) fn is_listed_code(code: &str) -> bool {
     feature::is_listed_code(code)
 }

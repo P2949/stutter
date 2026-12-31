@@ -76,11 +76,14 @@ impl CampaignFacts {
                 && self.study_root == intent.study_root
                 && self.steam_client == intent.steam_client
                 && self.source_sha256 == intent.source_sha256
-                && self.policy_sha256 == intent.policy_sha256
-                && self.game_executable_sha256 == intent.game_executable_sha256
+                && self.policy_sha256 == intent.policy_sha256,
+            "campaign context mismatch"
+        );
+        anyhow::ensure!(
+            self.game_executable_sha256 == intent.game_executable_sha256
                 && self.launcher_executable_sha256 == intent.launcher_executable_sha256
                 && self.build_id == intent.build_id,
-            "campaign context mismatch"
+            "BlockedGameUpdate: campaign context mismatch"
         );
         anyhow::ensure!(self.tools.len() <= 6, "tool inventory exceeds six sources");
         let requested: BTreeSet<_> = intent
@@ -109,7 +112,7 @@ impl CampaignFacts {
             }) && sources.len() == self.tools.len()
                 && identities.len() == self.tools.len()
                 && requested.is_subset(&observed),
-            "tool inventory mismatch"
+            "ProtonIdentityChanged: tool inventory mismatch"
         );
         Ok(())
     }

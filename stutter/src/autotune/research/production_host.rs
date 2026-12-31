@@ -108,7 +108,9 @@ fn qualify(intent: &ResearchIntentV1, inputs: &ProductionHostInputs) -> anyhow::
             .find(|(source, _)| *source == tool.source)
             .map(|(_, path)| path)
             .ok_or_else(|| {
-                anyhow::anyhow!("BlockedHostIdentity: a frozen tool has no installation")
+                // The inventory lists a tool only when its identity still matches, so a changed build is
+                // an absent one here.
+                anyhow::anyhow!("ProtonIdentityChanged: a frozen tool has no eligible installation")
             })?;
         // The exact frozen identity must live at exactly the supplied directory; a swapped or
         // drifted mapping is refused here and again at dispatch.

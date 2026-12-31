@@ -47,7 +47,7 @@ pub(crate) fn failed(records: &[AttemptRecord]) -> Vec<FailedAttemptV1> {
 
 /// Every failure and blocker code a campaign bundle accounts for, with PLAN.md's name for it: the sealed attempts of
 /// the flat report and of each child report, each study's stated reason, and the gate blockers of the verdict. A
-/// reason is free text, so only its leading code is taken and only when it is one this program knows.
+/// reason may carry free text after its code, so only a leading token shaped like one of this program's codes is taken.
 pub(crate) fn bundle_codes(
     report: &Value,
     child_rows: &[Value],
@@ -70,7 +70,7 @@ pub(crate) fn bundle_codes(
         let leading = study["reason"]
             .as_str()
             .and_then(|reason| reason.split(':').next());
-        codes.extend(leading.filter(|code| super::super::final_bundle::is_listed_code(code)));
+        codes.extend(leading.filter(|code| is_program_code(code)));
     }
     codes
         .into_iter()
@@ -82,6 +82,14 @@ pub(crate) fn is_code(code: &str) -> bool {
     !code.is_empty()
         && code.len() <= 80
         && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// Shaped as the program spells its codes (`ProfileViolated`): a lone word such as a user or host name is not one.
+fn is_program_code(token: &str) -> bool {
+    is_code(token)
+        && token.starts_with(|first: char| first.is_ascii_uppercase())
+        && token.chars().skip(1).any(|c| c.is_ascii_uppercase())
+        && token.chars().any(|c| c.is_ascii_lowercase())
 }
 
 /// Whether an exported `failure_codes` list is exactly codes with the names this program gives them.

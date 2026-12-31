@@ -247,11 +247,12 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
         else {
             return Err("ScheduledToolUnavailable");
         };
-        if crate::autotune::research::dispatch_context::verify_installed_tool(context, tool, uid)
-            .is_err()
-        {
-            return Err("ProtonIdentityChanged");
-        }
+        // Only the tool's own mismatch is a Proton update; a restarted client or an unreadable inventory is not.
+        crate::autotune::research::dispatch_context::verify_installed_tool(context, tool, uid)
+            .map_err(|error| {
+                crate::autotune::research::final_bundle::leading_code(&error.to_string())
+                    .unwrap_or("BlockedProtonInventory")
+            })?;
         let libraries = discover_steam_libraries(&self.steamapps, uid)
             .map_err(|_| "BlockedGameInstallation")?;
         let (_, installation) = discover_cyberpunk_installation(&libraries, uid)

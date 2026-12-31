@@ -2,7 +2,7 @@
 //! exact condition that would unblock it (PLAN 10). A reason not listed is stated as such, never given a guess.
 
 /// `(this build's code, the plan's name, what must be true before trying again)`.
-const CODES: [(&str, Option<&str>, &str); 108] = [
+const CODES: [(&str, Option<&str>, &str); 121] = [
     (
         "NotObservable",
         Some("HDRProtocolMissing"),
@@ -345,6 +345,71 @@ const CODES: [(&str, Option<&str>, &str); 108] = [
         "AdmissionPersistenceFailed",
         None,
         "campaign state the service can persist",
+    ),
+    (
+        "ProfileViolated",
+        None,
+        "every attempt run with the study's frozen graphics and pacing settings",
+    ),
+    (
+        "UnprovenContext",
+        None,
+        "native results that report every setting the profile is judged on",
+    ),
+    (
+        "IncompleteAttempts",
+        None,
+        "every scheduled attempt completed",
+    ),
+    (
+        "ComparisonRefused",
+        None,
+        "enough comparable pairs under the frozen rule",
+    ),
+    (
+        "ProfileSettingMismatch",
+        None,
+        "a settings file with the options and types the profile edits",
+    ),
+    (
+        "ReadbackMismatch",
+        None,
+        "a settings file that keeps what was written to it",
+    ),
+    (
+        "ProfileApplyFailed",
+        None,
+        "a study profile that can be applied to every arm",
+    ),
+    (
+        "SettingsFileUnavailable",
+        None,
+        "a readable settings file in every arm's study prefix",
+    ),
+    (
+        "NativeProbeAdmissionUnverified",
+        None,
+        "native probe admission verified for the attempt",
+    ),
+    (
+        "StudyCacheIdentityUnverified",
+        None,
+        "the study's own caches verified before launch",
+    ),
+    (
+        "InterruptedAfterDispatch",
+        None,
+        "a new attempt after the dispatched one was retired",
+    ),
+    (
+        "EvidencePersistenceFailed",
+        None,
+        "evidence the study directory can persist",
+    ),
+    (
+        "EvidenceBudgetUnreadable",
+        None,
+        "readable evidence accounting for the study",
     ),
     (
         "BlockedSourceIdentity",

@@ -618,7 +618,7 @@ pub fn verify_installed_tool(
     verify_frozen_steam_client(context, inventory.steam_client.as_ref())?;
     anyhow::ensure!(
         inventory.eligible_path(tool) == Some(context.spec.tool_dir.as_path()),
-        "installed Proton differs from the frozen tool identity or location"
+        "ProtonIdentityChanged: installed Proton differs from the frozen tool identity or location"
     );
     Ok(())
 }
@@ -632,7 +632,7 @@ fn verify_frozen_steam_client(
             && observed
                 .and_then(|client| client.process.as_ref())
                 .is_some(),
-        "running Steam client differs from the frozen identity"
+        "SafeWindowClosed: running Steam client differs from the frozen identity"
     );
     Ok(())
 }

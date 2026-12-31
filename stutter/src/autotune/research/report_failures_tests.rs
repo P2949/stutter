@@ -62,19 +62,18 @@ fn a_bundle_lists_codes_from_attempts_reasons_and_gates_once_and_no_free_text() 
     let children = [json!({ "report": { "failures": [{ "code": "BlockedGameUpdate" }] } })];
     let study = json!({ "reason": "BlockedHostIdentity: /home/someone/secret" });
     let prose = json!({ "reason": "something went wrong: /home/someone" });
+    let name = json!({ "reason": "Alice: left" });
+    let unlisted = json!({ "reason": "UnprovenContext" });
     let verdict = json!({ "gates": [{ "blockers": ["GameExecutableChanged", "/home/x"] }] });
-    let codes = Value::Array(bundle_codes(
-        &report,
-        &children,
-        &[&study, &prose],
-        &verdict,
-    ));
+    let studies = [&study, &prose, &name, &unlisted];
+    let codes = Value::Array(bundle_codes(&report, &children, &studies, &verdict));
     assert_eq!(
         codes,
         json!([
             { "code": "BlockedGameUpdate", "failure_code": "GameUpdated" },
             { "code": "BlockedHostIdentity", "failure_code": null },
             { "code": "GameExecutableChanged", "failure_code": "GameUpdated" },
+            { "code": "UnprovenContext", "failure_code": null },
         ])
     );
     assert!(codes_are_typed(&codes));

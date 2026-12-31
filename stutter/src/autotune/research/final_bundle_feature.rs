@@ -136,6 +136,7 @@ pub(super) mod allowlist;
 pub(super) mod answers;
 
 /// Whether the code is one the report has an unblock condition for.
+#[cfg(test)]
 pub(super) fn is_listed_code(code: &str) -> bool {
     answers::blockers::lookup(code).is_some()
 }
