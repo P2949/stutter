@@ -178,12 +178,14 @@ pub(super) fn run(
         if suspend_successes().is_none() {
             return Err(blocked("/sys/power/suspend_stats/success is unreadable"));
         }
+        // A tree or binary that may not be tested is a precondition not met, not a failed suspend.
         evidence::metadata(
             root,
             &out,
             &root.join(binary),
             LiveAcceptanceSuite::SuspendResume,
-        )?;
+        )
+        .map_err(|error| blocked(format!("{error:#}")))?;
         let target = super::target_for(mutation)?;
         cases.push(case(&std::env::current_exe()?, &out, target, options)?);
         Ok(())
@@ -191,7 +193,7 @@ pub(super) fn run(
     let blocked_error = result
         .as_ref()
         .err()
-        .is_some_and(|error| format!("{error:#}").starts_with("BLOCKED:"));
+        .is_some_and(|error| format!("{error:#}").contains("BLOCKED:"));
     let status = match (&result, blocked_error) {
         (Ok(()), _) => "PASS",
         (Err(_), true) => "BLOCKED",

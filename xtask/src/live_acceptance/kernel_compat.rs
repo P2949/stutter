@@ -178,6 +178,19 @@ pub(super) fn classify(observed: &Observed) -> (Compatibility, Value) {
     let state = if observed.sections.is_empty() {
         reasons.push("no tracepoint evidence collected".to_owned());
         Compatibility::Untested
+    } else if !missing_required.is_empty()
+        && missing_required.iter().all(|name| {
+            observed
+                .sections
+                .iter()
+                .find(|section| section.tracepoint == **name)
+                .is_some_and(|section| section.validation == "unavailable")
+        })
+    {
+        reasons.push(format!(
+            "required tracepoint formats could not be read: {missing_required:?}"
+        ));
+        Compatibility::Untested
     } else if !missing_required.is_empty() {
         reasons.push(format!(
             "required scheduler tracepoints not compatible: {missing_required:?}"
@@ -374,7 +387,8 @@ fn loader_workload(out: &Path) -> anyhow::Result<(u32, u64, OwnedChild)> {
 /// `EPERM` is missing privilege. The verifier rejects with `EACCES` or `EINVAL`, which stay
 /// a rejection by this kernel.
 fn blocked_not_rejected(error: &str, stderr: &str) -> bool {
-    error.contains("exceeded its deadline")
+    error.contains("BLOCKED:")
+        || error.contains("exceeded its deadline")
         || error.starts_with("record output invalid")
         || error.starts_with("start record")
         || stderr.contains("Operation not permitted")

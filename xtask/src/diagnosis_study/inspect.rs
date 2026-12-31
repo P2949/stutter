@@ -101,8 +101,15 @@ pub fn status(
 /// Every inconsistency found; empty means the study verifies.
 pub fn verify(study: &StudyDir, header: &StudyHeader, config: &StudyConfig) -> Vec<String> {
     let mut problems = Vec::new();
-    let runs = study.runs().unwrap_or_default();
-    let decisions = study.decisions().unwrap_or_default();
+    // A log that does not read back is the finding, not an empty one.
+    let runs = study.runs().unwrap_or_else(|error| {
+        problems.push(format!("the run log cannot be read: {error:#}"));
+        Vec::new()
+    });
+    let decisions = study.decisions().unwrap_or_else(|error| {
+        problems.push(format!("the decision log cannot be read: {error:#}"));
+        Vec::new()
+    });
     if sha256_hex(&fs::read(study.0.join("config.toml")).unwrap_or_default())
         != header.config_sha256
     {
