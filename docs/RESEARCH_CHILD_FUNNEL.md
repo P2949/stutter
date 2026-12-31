@@ -30,9 +30,10 @@ planned `Observed` rows included, stands for a physical test.
 ## Remaining action-child integration (CP-LONG)
 
 The normal controller has a per-candidate research gate and retains the existing worker lifecycle.
-An authorized long work unit, its execution and evidence lifecycle, runnable-delay objective, and
-complete independent action/restoration verification still need integration. A real route and
-physical action remain unqualified; no second applier or forced candidate is authorized.
+The authorized long work unit, its execution and evidence lifecycle and its offline verification are
+built (see "CP-LONG: the production route driver" below); what is missing is the input backend that
+sends the route to the game. A real route and physical action remain unqualified; no second applier
+or forced candidate is authorized.
 
 ## CPU power-limit evidence (Audit 50, A50-03)
 

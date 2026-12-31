@@ -81,7 +81,8 @@ src_install() {
 	if use openrc; then
 		newinitd packaging/openrc/stutter-agent stutter-agent
 		newinitd packaging/openrc/stutter-autotune-observe stutter-autotune-observe
-		newinitd packaging/openrc/stutter-autotune-low-risk stutter-autotune-low-risk
+		# The low-risk controller applies as root, so it is not installed as a service: its template is under
+		# /usr/share/stutter/openrc for an operator who chooses it.
 	fi
 
 	keepdir /etc/stutter
