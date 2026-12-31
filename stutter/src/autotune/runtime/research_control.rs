@@ -481,7 +481,9 @@ impl ResearchCoordinator {
             && let Err(error) = self.attach_driver(intent, &digest)
         {
             log::error!("research driver could not be attached: {error:#}");
-            return self.block_after_admission(now, "DriverStorageFailed");
+            // A host refusal names what is wrong, such as an updated game; anything else is storage.
+            let code = crate::autotune::research::final_bundle::leading_code(&error.to_string());
+            return self.block_after_admission(now, code.unwrap_or("DriverStorageFailed"));
         }
         self.status()
     }

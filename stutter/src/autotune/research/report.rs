@@ -508,7 +508,13 @@ fn context_state_with_treatment(
         native
             .context
             .as_ref()
-            .is_some_and(super::native_context::NativeContext::is_complete)
+            // A run held by VSync or a cap, or not shown free of them, is not comparable evidence.
+            .is_some_and(|context| {
+                context.is_complete()
+                    && context
+                        .pacing
+                        .is_some_and(|pacing| !pacing.limits_the_result())
+            })
     };
     // Every completion must carry a fully reported graphics context, the first one included.
     let mut unproven = !complete(first);

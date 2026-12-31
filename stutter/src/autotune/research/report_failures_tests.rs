@@ -87,6 +87,47 @@ fn a_bundle_lists_codes_from_attempts_reasons_and_gates_once_and_no_free_text() 
 }
 
 #[test]
+fn every_code_an_attempt_or_launch_can_be_sealed_with_has_an_unblock_condition() {
+    for code in [
+        "AbortedIntegrity",
+        "AuthorizationExpiredBeforeLaunch",
+        "BlockedGameInstallation",
+        "BlockedGameUpdate",
+        "BlockedGpuConfigurationDrifted",
+        "DesktopIdleExpired",
+        "DispatchIdentityUnverified",
+        "EvidenceBudgetExceeded",
+        "EvidenceRejected",
+        "HistoricalSettled",
+        "InstallationNotSettled",
+        "InterruptedBeforeDispatch",
+        "LaunchRefused",
+        "LongSessionClockUnavailable",
+        "NoLaunchedAttempt",
+        "ProtonIdentityChanged",
+        "ResourceExhausted",
+        "SafeWindowClosed",
+        "ScheduledToolUnavailable",
+        "UndeclaredInstrumentation",
+    ] {
+        assert!(
+            super::super::super::final_bundle::is_listed_code(code),
+            "{code}"
+        );
+    }
+    assert_eq!(
+        crate::autotune::research::final_bundle::leading_code(
+            "ProtonIdentityChanged: an installed tool differs"
+        ),
+        Some("ProtonIdentityChanged")
+    );
+    assert_eq!(
+        crate::autotune::research::final_bundle::leading_code("io error: x"),
+        None
+    );
+}
+
+#[test]
 fn a_report_sealed_before_the_list_existed_still_reconstructs() {
     let report = ResearchReportV1 {
         schema_version: SCHEMA_VERSION,

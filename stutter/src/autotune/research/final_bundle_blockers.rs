@@ -2,7 +2,7 @@
 //! exact condition that would unblock it (PLAN 10). A reason not listed is stated as such, never given a guess.
 
 /// `(this build's code, the plan's name, what must be true before trying again)`.
-const CODES: [(&str, Option<&str>, &str); 90] = [
+const CODES: [(&str, Option<&str>, &str); 108] = [
     (
         "NotObservable",
         Some("HDRProtocolMissing"),
@@ -257,6 +257,96 @@ const CODES: [(&str, Option<&str>, &str); 90] = [
         "a screen with a viable arm",
     ),
     (
+        "DesktopIdleExpired",
+        Some("OccupiedSession"),
+        "an idle desktop for the whole attempt",
+    ),
+    (
+        "SafeWindowClosed",
+        Some("OccupiedSession"),
+        "an idle, clear session when the attempt launches",
+    ),
+    (
+        "EvidenceBudgetExceeded",
+        Some("BudgetExhausted"),
+        "a new intent authorizing more evidence bytes",
+    ),
+    (
+        "AuthorizationExpiredBeforeLaunch",
+        Some("BudgetExhausted"),
+        "a new intent with time left to launch in",
+    ),
+    (
+        "ResourceExhausted",
+        Some("BudgetExhausted"),
+        "a new intent with the resources the study needs",
+    ),
+    (
+        "LongSessionClockUnavailable",
+        Some("ClockUncertain"),
+        "a session clock the long work unit can be timed by",
+    ),
+    (
+        "InstallationNotSettled",
+        Some("GameUpdated"),
+        "no pending game update",
+    ),
+    (
+        "LaunchRefused",
+        None,
+        "a launch the host accepts; the service journal has the refusal",
+    ),
+    (
+        "ScheduledToolUnavailable",
+        None,
+        "the scheduled Proton build installed and frozen in the intent",
+    ),
+    (
+        "DispatchIdentityUnverified",
+        None,
+        "a dispatcher and dispatch directory matching their sealed identity",
+    ),
+    (
+        "UndeclaredInstrumentation",
+        None,
+        "a game process carrying only the instrumentation the intent declares",
+    ),
+    (
+        "NoLaunchedAttempt",
+        None,
+        "a long work unit whose attempt launched",
+    ),
+    (
+        "InterruptedBeforeDispatch",
+        None,
+        "a new attempt after the interrupted one was retired",
+    ),
+    (
+        "HistoricalSettled",
+        None,
+        "nothing: the record was settled without being run",
+    ),
+    (
+        "EvidenceRejected",
+        None,
+        "evidence that validates for its scheduled attempt",
+    ),
+    (
+        "AbortedIntegrity",
+        None,
+        "the integrity failure named by the sealed attempt resolved",
+    ),
+    (
+        "DriverStorageFailed",
+        None,
+        "a study directory the service can create its records in",
+    ),
+    (
+        "AdmissionPersistenceFailed",
+        None,
+        "campaign state the service can persist",
+    ),
+    (
         "BlockedSourceIdentity",
         None,
         "the Stutter binary and source identity matching the frozen ones",
@@ -432,6 +522,14 @@ const CODES: [(&str, Option<&str>, &str); 90] = [
 ];
 
 /// The plan's name and the unblock condition for a recorded reason.
+/// The code as this table spells it, for a caller that must keep it beyond the message it came from.
+pub fn listed(code: &str) -> Option<&'static str> {
+    CODES
+        .iter()
+        .find(|entry| entry.0 == code)
+        .map(|entry| entry.0)
+}
+
 pub fn lookup(code: &str) -> Option<(Option<&'static str>, &'static str)> {
     CODES
         .iter()

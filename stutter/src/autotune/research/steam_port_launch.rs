@@ -57,10 +57,10 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             Class::Resource,
             "AuthorizationExpiredBeforeLaunch",
         )?;
+        LaunchFailure::require(self.idle_is_fresh(), Class::Environment, "SafeWindowClosed")?;
+        self.require_frozen_installation(context)?;
         LaunchFailure::require(
-            self.idle_is_fresh()
-                && self.frozen_installation_matches(context)
-                && self.steam_and_prefilter_clear(),
+            self.steam_and_prefilter_clear(),
             Class::Environment,
             "SafeWindowClosed",
         )?;
@@ -152,11 +152,7 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             Class::Resource,
             "AuthorizationExpiredBeforeLaunch",
         )?;
-        LaunchFailure::require(
-            self.frozen_installation_matches(context),
-            Class::Environment,
-            "SafeWindowClosed",
-        )?;
+        self.require_frozen_installation(context)?;
         self.final_fence()?;
         LaunchFailure::require(
             self.gpu
@@ -219,7 +215,18 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
         Ok(())
     }
 
-    fn frozen_installation_matches(&self, context: &DispatchContextV1) -> bool {
+    /// Refuses with what moved, so an attempt stopped by an update is named for it (PLAN.md 10).
+    fn require_frozen_installation(&self, context: &DispatchContextV1) -> anyhow::Result<()> {
+        self.frozen_installation(context).map_err(|code| {
+            LaunchFailure {
+                class: Class::Environment,
+                code,
+            }
+            .into()
+        })
+    }
+
+    fn frozen_installation(&self, context: &DispatchContextV1) -> Result<(), &'static str> {
         let uid = crate::syscall::geteuid();
         if crate::autotune::research::prefix::verify_study_compatdata(
             &self.steamapps,
@@ -230,7 +237,7 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
         )
         .is_err()
         {
-            return false;
+            return Err("SafeWindowClosed");
         }
         let Some(tool) = context
             .intent
@@ -238,29 +245,30 @@ impl<R: ResultProbe> ProductionSteamPort<R> {
             .iter()
             .find(|tool| tool.source == context.slot.arm)
         else {
-            return false;
+            return Err("ScheduledToolUnavailable");
         };
         if crate::autotune::research::dispatch_context::verify_installed_tool(context, tool, uid)
             .is_err()
         {
-            return false;
+            return Err("ProtonIdentityChanged");
         }
-        let Ok(libraries) = discover_steam_libraries(&self.steamapps, uid) else {
-            return false;
-        };
-        let Ok((_, installation)) = discover_cyberpunk_installation(&libraries, uid) else {
-            return false;
-        };
+        let libraries = discover_steam_libraries(&self.steamapps, uid)
+            .map_err(|_| "BlockedGameInstallation")?;
+        let (_, installation) = discover_cyberpunk_installation(&libraries, uid)
+            .map_err(|_| "BlockedGameInstallation")?;
         let intent = &context.intent;
-        installation_is_the_frozen_one(&installation, intent)
-            && self.steamapps.parent().is_some_and(|steam_root| {
-                entitlement::authenticated_account_has_played(
-                    &self.proc_root,
-                    steam_root,
-                    &self.expected_client,
-                    intent.app_id,
-                )
-            })
+        if !installation_is_the_frozen_one(&installation, intent) {
+            return Err("BlockedGameUpdate");
+        }
+        let played = self.steamapps.parent().is_some_and(|steam_root| {
+            entitlement::authenticated_account_has_played(
+                &self.proc_root,
+                steam_root,
+                &self.expected_client,
+                intent.app_id,
+            )
+        });
+        played.then_some(()).ok_or("SafeWindowClosed")
     }
 
     pub(super) fn ensure_arm_cache_tree(

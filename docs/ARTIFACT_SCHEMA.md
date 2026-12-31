@@ -1126,6 +1126,10 @@ the plan has none. A report sealed at schema 2 has no list and still reconstruct
 studies that did not qualify and `failure_codes`, the distinct codes of the sealed attempts, study reasons and gate
 blockers, each with the same `failure_code`.
 
+A sealed native context records `pacing` (`vertical_sync`, `fps_cap` with 0 for none, `cap_clips`). A study judged
+without it, or with VSync on or a cap its frames reached, is not qualified: a study sealed before the field existed
+does not replay as qualified.
+
 `crosswalk-observations.json` is `{"rows": [{"id", "evidence_sha256"}]}`. Each row names
 `crosswalk-evidence-<sha256>.json`: `schema` (1), `dossier`, `campaign_sha256`, `provider`, `source_quality`
 (`direct` or `inventory`), `start_unix`, `end_unix` and `sources` (`child`, `sha256`). A reader recomputes every

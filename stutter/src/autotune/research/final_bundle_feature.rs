@@ -140,6 +140,11 @@ pub(super) fn is_listed_code(code: &str) -> bool {
     answers::blockers::lookup(code).is_some()
 }
 
+/// The listed code a refusal message starts with, if it names one.
+pub(super) fn leading_code(message: &str) -> Option<&'static str> {
+    answers::blockers::listed(message.split(':').next()?)
+}
+
 /// PLAN.md's own name for a failure or blocker code, if the plan has one.
 pub(super) fn plan_failure_code(code: &str) -> Option<&'static str> {
     answers::blockers::lookup(code).and_then(|(name, _)| name)

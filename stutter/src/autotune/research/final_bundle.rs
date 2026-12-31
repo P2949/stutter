@@ -352,6 +352,10 @@ pub(super) fn is_listed_code(code: &str) -> bool {
     feature::is_listed_code(code)
 }
 
+pub(crate) fn leading_code(message: &str) -> Option<&'static str> {
+    feature::leading_code(message)
+}
+
 pub(super) fn plan_failure_code(code: &str) -> Option<&'static str> {
     feature::plan_failure_code(code)
 }
