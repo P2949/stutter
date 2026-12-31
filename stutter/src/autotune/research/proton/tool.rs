@@ -303,9 +303,9 @@ pub(super) fn inspect_tool_directory(spec: ToolSpec<'_>) -> anyhow::Result<Proto
 /// Entries of a tool's program folders; an installed Proton holds under ten thousand.
 const MAX_TREE_ENTRIES: usize = 200_000;
 
-/// A digest of the names, sizes and modification times of a tool's `files/bin` and `files/lib`, and of its links'
-/// targets. Contents are not read. `files/share` is left out: Proton writes there after an install. `None` when the
-/// tool has neither folder.
+/// A digest of the names, sizes and modification times of a tool's `files/bin` and `files/lib`, of its links' targets,
+/// and of the Python files beside the `proton` script, which it imports. Contents are not read. `files/share` is left
+/// out: Proton writes there after an install. `None` when the tool has none of these.
 fn files_tree_sha256(tool: &Path) -> anyhow::Result<Option<String>> {
     use std::os::unix::ffi::OsStrExt;
 
@@ -314,6 +314,12 @@ fn files_tree_sha256(tool: &Path) -> anyhow::Result<Option<String>> {
         .into_iter()
         .filter(|folder| folder.symlink_metadata().is_ok())
         .collect::<Vec<_>>();
+    for entry in std::fs::read_dir(tool)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|extension| extension == "py") {
+            pending.push(path);
+        }
+    }
     if pending.is_empty() {
         return Ok(None);
     }
@@ -457,6 +463,9 @@ mod tool_identity_tests {
         std::fs::remove_file(tool.join("files/bin/wine64")).unwrap();
         std::os::unix::fs::symlink("/elsewhere", tool.join("files/bin/wine64")).unwrap();
         assert_ne!(identity(spec(&tool)), replaced);
+        let linked = identity(spec(&tool));
+        std::fs::write(tool.join("filelock.py"), "imported by proton\n").unwrap();
+        assert_ne!(identity(spec(&tool)), linked);
 
         std::fs::write(tool.join("user_settings.py"), "import os\n").unwrap();
         assert!(inspect_tool_directory(spec(&tool)).is_err());

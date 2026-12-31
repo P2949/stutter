@@ -238,6 +238,20 @@ fn scanner_rejects_every_forbidden_class() {
     }
 }
 
+/// Review of A52-06: a unit is not an email address, and a path whose first part is the account keeps nothing.
+#[test]
+fn unit_names_survive_and_a_path_behind_an_account_name_does_not() {
+    let redactor = Redactor::for_machine("/raw", "/checkout", &[], &["alice".to_owned()], None);
+    let unit = "/user.slice/user-1000.slice/user@1000.service/app.slice/stutter@1000.service";
+    assert_eq!(redactor.sanitize(unit), unit);
+    let clean = redactor.sanitize("opened /alice/private/taxes.txt");
+    assert!(
+        !clean.contains("taxes") && !clean.contains("alice"),
+        "{clean}"
+    );
+    assert!(scan(&clean, &BTreeSet::new()).is_empty(), "{clean}");
+}
+
 #[test]
 fn scanner_accepts_ordinary_evidence_text() {
     let text = "rollback_token present\nPATH_MAX\n\"token\": {\"kind\":\"cpu-affinity-restore-file\"}\n\

@@ -45,9 +45,15 @@ pub(super) fn account_name(passwd: &str, uid: u32) -> Option<&str> {
 pub(super) fn steam_account_dirs(text: &str) -> Vec<(usize, usize)> {
     let lower = text.to_ascii_lowercase();
     let mut found = Vec::new();
-    let keyed = "=: \t\"'";
+    let keyed = "=:, \t\"'";
     for (prefix, separators) in [
         ("userdata/", ""),
+        ("[u:1:", ""),
+        ("steam_0:0:", ""),
+        ("steam_0:1:", ""),
+        ("steam_1:0:", ""),
+        ("steam_1:1:", ""),
+        ("account-id", keyed),
         ("accountid", keyed),
         ("account_id", keyed),
         ("steamid", keyed),

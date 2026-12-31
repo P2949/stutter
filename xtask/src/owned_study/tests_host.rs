@@ -284,7 +284,7 @@ fn a_game_that_starts_mid_capture_kills_the_captures_load() {
         .arg("60")
         .spawn()
         .unwrap();
-    let watch = crate::validation_campaign::system_host::kill_owned_when_busy(
+    let watch = crate::validation_campaign::load_watch::kill_owned_when_busy(
         vec![load.id()],
         std::time::Duration::from_millis(5),
         || HostState::Busy("steam".to_owned()),

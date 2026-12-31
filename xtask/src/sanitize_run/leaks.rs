@@ -6,7 +6,11 @@ use super::*;
 const STEAM_ID64: &str = r"(?<!\d)7656119\d{10}(?!\d)";
 /// A non-zero value given to an account or Steam identifier: assigned, passed as the next argument (`-accountid N`),
 /// or naming a Steam `userdata` directory.
-const ASSIGNED_ID: &str = r#"(?i)((?<![A-Za-z])(?:(?:account|steam)_?id(?:32|64)?(?:["']?\s*[=:,]\s*["']?|["']?\s+["']?)|userdata[/\\]+))[1-9]\d*"#;
+const ASSIGNED_ID: &str = r#"(?i)((?<![A-Za-z])(?:(?:account|steam)[_-]?id(?:32|64)?(?:["']?\s*[=:,]\s*["']?|["']?\s+["']?)|userdata[/\\]+|\[U:1:|STEAM_[0-5]:[01]:))[1-9]\d*"#;
+/// The account's login name, which the client gives to what it starts.
+const STEAM_LOGIN: &str =
+    r#"(?i)((?<![A-Za-z])Steam(?:App)?User["']?\s*[=:]\s*["']?)(?!sanitized-user)[^\s"',<}\]]+"#;
+static STEAM_LOGIN_RE: LazyLock<Regex> = LazyLock::new(|| re(STEAM_LOGIN));
 /// A token, ticket or client secret given a value. Rollback `"token": {..}` objects are not one.
 const ASSIGNED_SECRET: &str = r#"(?i)((?<![A-Za-z])(?:(?:access|auth|refresh|session|login|api|bearer)[_-]?token|(?:(?:auth|session|app|ownership|encrypted)[_-]?)?ticket|(?:client[_-]?)?secret)["']?\s*[=:]\s*["']?)(?!sanitized-secret)[^\s"',<{}\[\]]{8,}"#;
 static ASSIGNED_ID_RE: LazyLock<Regex> = LazyLock::new(|| re(ASSIGNED_ID));
@@ -55,6 +59,9 @@ pub(crate) fn redact_identifiers(text: &str) -> String {
         .replace_all(text, "${1}sanitized-secret")
         .into_owned();
     let text = ASSIGNED_ID_RE.replace_all(&text, "${1}0").into_owned();
+    let text = STEAM_LOGIN_RE
+        .replace_all(&text, "${1}sanitized-user")
+        .into_owned();
     STEAM_ID64_RE
         .replace_all(&text, "SANITIZED-STEAM64")
         .into_owned()
@@ -88,6 +95,7 @@ pub(crate) fn find_obvious_leaks(root: &Path, sanitizer: &Sanitizer) -> Vec<Stri
         ),
         ("unredacted SteamID64", re(STEAM_ID64)),
         ("unredacted account identifier", re(ASSIGNED_ID)),
+        ("unredacted Steam login name", re(STEAM_LOGIN)),
         ("unredacted token or ticket", re(ASSIGNED_SECRET)),
     ];
     let mut leaks = Vec::new();

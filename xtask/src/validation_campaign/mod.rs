@@ -15,6 +15,7 @@ pub mod integration;
 pub mod kernels;
 pub mod landing;
 pub mod landing_task;
+pub(crate) mod load_watch;
 pub mod manifest;
 pub mod model;
 pub mod overhead_real;

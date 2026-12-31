@@ -252,7 +252,14 @@ fn replace_emails(text: &str) -> String {
             .find(|c: char| !(c.is_ascii_alphanumeric() || ".-".contains(c)))
             .unwrap_or(domain.len());
         let domain_part = domain[..domain_len].trim_end_matches('.');
-        if local_start < at && domain_part.contains('.') && !domain_part.starts_with('.') {
+        // `stutter@1000.service` names a unit: no top-level domain is a unit type.
+        let unit = domain_part.rsplit_once('.').is_some_and(|(_, kind)| {
+            [
+                "service", "socket", "slice", "scope", "timer", "target", "mount",
+            ]
+            .contains(&kind)
+        });
+        if local_start < at && !unit && domain_part.contains('.') && !domain_part.starts_with('.') {
             out.push_str(&rest[..local_start]);
             out.push_str(EMAIL_PLACEHOLDER);
             rest = &rest[at + 1 + domain_part.len()..];
@@ -323,13 +330,14 @@ impl Redactor {
         text = WINDOWS_PATH
             .replace_all(&text, "<WINDOWS_PATH>")
             .into_owned();
+        // Before the names: a path whose first part is one would otherwise keep the rest behind the placeholder.
+        text = UNLISTED_PATH.replace_all(&text, "<PATH>").into_owned();
         for user in &self.users {
             text = replace_name(&text, user, "<USER>");
         }
         if let Some(host) = &self.host {
             text = replace_name(&text, host, "<HOST>");
         }
-        text = UNLISTED_PATH.replace_all(&text, "<PATH>").into_owned();
         replace_emails(&text)
     }
 }

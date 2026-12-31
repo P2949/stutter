@@ -169,6 +169,34 @@ fn leftover_private_data_is_a_finding_and_the_output_is_removed() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// Review of A52-06: what a private path or a Steam account left behind.
+#[test]
+fn bracketed_paths_and_every_form_of_a_steam_account_are_taken_out() {
+    for private in [
+        "/mnt/Bob's Disk/Taxes (2025)/x.exe",
+        "/srv/Family & Friends/list [old]/y",
+    ] {
+        let clean = text(private, None);
+        assert!(
+            !["Bob", "Taxes", "Family", "old"]
+                .iter()
+                .any(|part| clean.contains(part)),
+            "{clean}"
+        );
+    }
+    for (form, secret) in [
+        ("[U:1:123456789]", "123456789"),
+        ("STEAM_0:1:61728394", "61728394"),
+        ("account-id=123456789", "123456789"),
+        ("SteamUser=mylogin", "mylogin"),
+        ("SteamAppUser=mylogin", "mylogin"),
+    ] {
+        let clean = redact_identifiers(form);
+        assert!(!clean.contains(secret), "{form}: {clean}");
+        assert_eq!(redact_identifiers(&clean), clean, "{form}");
+    }
+}
+
 #[test]
 fn an_identity_too_short_to_redact_is_refused_not_silently_dropped() {
     assert!(check_identity("alice", "workstation").is_ok());
