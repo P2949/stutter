@@ -36,6 +36,28 @@ pub struct ComparisonScope {
     pub filter_class: Option<TaskClass>,
     /// A scored baseline task absent from the current run is otherwise a failure: it was not measured.
     pub allow_removed_tasks: bool,
+    /// Runs that name no workload, scenario or route are otherwise a failure: nothing shows they ran the same thing.
+    pub allow_unlabeled: bool,
+}
+
+pub(super) fn ensure_identified(
+    session: &SessionFile,
+    scope: ComparisonScope,
+) -> anyhow::Result<()> {
+    let core = &session.core;
+    anyhow::ensure!(
+        scope.allow_unlabeled
+            || [
+                &core.workload_label,
+                &core.scenario_name,
+                &core.scenario_hash,
+                &core.route_label,
+            ]
+            .iter()
+            .any(|label| label.is_some()),
+        "regression_check_failed: the runs name no workload, scenario or route (see --allow-unlabeled)"
+    );
+    Ok(())
 }
 
 fn ensure_distinct(baseline: &Path, current: &Path) -> anyhow::Result<()> {
@@ -184,6 +206,7 @@ pub fn check_regression(
     let current = session_io::load_session(path_current)?;
     ensure_distinct(path_baseline, path_current)?;
     ensure_comparable_sessions(&baseline, &current)?;
+    ensure_identified(&baseline, scope)?;
     ensure_quality("baseline", path_baseline, &baseline)?;
     ensure_quality("current", path_current, &current)?;
     ensure_enough_samples("baseline", &baseline)?;
@@ -331,7 +354,10 @@ pub fn check_percentile_regression(
         None,
         false,
         10,
-        ComparisonScope::default(),
+        ComparisonScope {
+            allow_unlabeled: true,
+            ..Default::default()
+        },
     )
 }
 

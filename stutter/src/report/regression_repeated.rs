@@ -3,7 +3,7 @@
 //! worse than every baseline run, which for runs of one unchanged system happens with probability 1/C(n+m, m).
 
 use super::{
-    regression::{ComparisonScope, ensure_comparable_sessions, ensure_quality},
+    regression::{ComparisonScope, ensure_comparable_sessions, ensure_identified, ensure_quality},
     *,
 };
 use crate::summary::{AggregatedTaskSummary, TaskIdentitySummary};
@@ -61,6 +61,7 @@ fn load_side(
             if let Some(first) = first.as_ref() {
                 ensure_comparable_sessions(first, &session)?;
             }
+            ensure_identified(&session, scope)?;
             ensure_quality("repeated", path, &session)?;
             let tasks = crate::report::diff::aggregate_tasks(&session, scope.filter_class);
             first.get_or_insert(session);

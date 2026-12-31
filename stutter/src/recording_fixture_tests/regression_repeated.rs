@@ -12,10 +12,35 @@ fn runs(root: &Path, name: &str, p99: &[u64]) -> Vec<PathBuf> {
             let mut session: serde_json::Value =
                 serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
             session["tasks"][0]["latency"]["p99_ns"] = (*p99).into();
+            session["workload_label"] = "fixture".into();
             fs::write(&path, serde_json::to_vec(&session).unwrap()).unwrap();
             dir
         })
         .collect()
+}
+
+#[test]
+fn runs_that_name_no_workload_are_not_compared() {
+    let root = tempfile::tempdir().unwrap();
+    let base = runs(root.path(), "base", &[2_000_000; 4]);
+    let current = runs(root.path(), "current", &[2_000_000; 4]);
+    for dir in base.iter().chain(&current) {
+        let path = dir.join("session.json");
+        let mut session: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        session["workload_label"] = serde_json::Value::Null;
+        fs::write(&path, serde_json::to_vec(&session).unwrap()).unwrap();
+    }
+    let compare = |allow_unlabeled| {
+        let scope = ComparisonScope {
+            allow_unlabeled,
+            ..Default::default()
+        };
+        compare_repeated(&base, &current, Some(1.0), None, scope)
+    };
+    let why = compare(false).unwrap_err().to_string();
+    assert!(why.contains("--allow-unlabeled"), "{why}");
+    assert!(compare(true).unwrap().passed);
 }
 
 #[test]

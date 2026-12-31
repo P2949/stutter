@@ -239,6 +239,7 @@ pub struct CheckCommandInput {
     pub top: usize,
     pub filter_class: Option<TaskClass>,
     pub allow_removed_tasks: bool,
+    pub allow_unlabeled: bool,
     pub repeat_baseline: Vec<PathBuf>,
     pub repeat_current: Vec<PathBuf>,
 }

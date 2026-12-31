@@ -304,6 +304,7 @@ pub(super) fn parse_check_command(args: CheckArgs) -> anyhow::Result<AppCommand>
         top: args.top,
         filter_class: parse_optional_task_class(args.filter_class.as_deref())?,
         allow_removed_tasks: args.allow_removed_tasks,
+        allow_unlabeled: args.allow_unlabeled,
         repeat_baseline: args.repeat_baseline,
         repeat_current: args.repeat_current,
     }))

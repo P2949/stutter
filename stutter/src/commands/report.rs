@@ -89,6 +89,7 @@ pub fn run_check_command(input: CheckCommandInput) -> anyhow::Result<()> {
     let scope = report::ComparisonScope {
         filter_class: input.filter_class,
         allow_removed_tasks: input.allow_removed_tasks,
+        allow_unlabeled: input.allow_unlabeled,
     };
     if !input.repeat_baseline.is_empty() || !input.repeat_current.is_empty() {
         let side = |first: PathBuf, more: Vec<PathBuf>| [vec![first], more].concat();
