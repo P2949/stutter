@@ -62,6 +62,8 @@ pub(in crate::autotune) struct SimHost {
     pub(super) mutations: usize,
     /// The (operation, objective, situation) of every apply that reached the host.
     pub(super) applied_tuples: Vec<String>,
+    /// Where the restore files the tokens name are written.
+    restore_files: Option<tempfile::TempDir>,
 }
 
 pub(super) type SharedHost = Rc<RefCell<SimHost>>;
@@ -132,9 +134,20 @@ impl SimHost {
         );
         self.next_value += 1;
         let written = self.next_value;
+        // The restore file stays: a simulated restore changes nothing when sent again, so its token can be. A token
+        // whose file is gone is single-use, which the ledger tests cover.
+        if self.restore_files.is_none() {
+            self.restore_files = Some(tempfile::tempdir()?);
+        }
+        let dir = self
+            .restore_files
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("no restore file directory"))?;
+        let path = dir.path().join(format!("{resource}-{written}.json"));
+        std::fs::write(&path, "{}")?;
         Ok(PreparedWrite {
             group,
-            path: PathBuf::from(format!("/tmp/stutter-sim/{resource}-{written}.json")),
+            path,
             resource,
             written,
         })
