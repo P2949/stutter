@@ -77,6 +77,10 @@ pub trait SteamPort {
     }
     /// Resolve the exact installed tool directory for the arm, or fail closed.
     fn tool_dir(&mut self, slot: &AttemptSlot) -> anyhow::Result<PathBuf>;
+    /// The digest of the display as it is now (`display_state`); `None` when it cannot be read.
+    fn display_sha256(&mut self) -> Option<String> {
+        None
+    }
     fn study_compat_data(&self) -> PathBuf;
     fn library_paths(&self) -> (PathBuf, PathBuf);
     fn launch(&mut self, slot: &AttemptSlot, context: &DispatchContextV1) -> anyhow::Result<()>;
@@ -133,6 +137,8 @@ pub struct SteamAttemptHost<P: SteamPort> {
     thermal_dispatch_read: std::sync::Arc<std::sync::Mutex<Option<ThermalPair>>>,
     /// Whether the machine slept since the attempt was launched.
     suspend: suspend_watch::SuspendWatch,
+    /// The display when the attempt was launched; it must still be that when the result arrives.
+    display_at_launch: Option<String>,
     /// The running study's declared managed capture, the attempt's own capture, and whether it is bound to the game.
     instrumentation: Option<super::managed_capture::InstrumentationContractV1>,
     capture: Option<super::managed_capture::AttemptCaptureV1>,
@@ -147,6 +153,8 @@ pub struct SteamAttemptHost<P: SteamPort> {
 
 #[path = "steam_host_init.rs"]
 mod init;
+#[path = "steam_host_result.rs"]
+mod result;
 /// Whether the machine slept during an attempt.
 #[path = "suspend_watch.rs"]
 pub(crate) mod suspend_watch;
@@ -276,6 +284,7 @@ impl<P: SteamPort> SteamAttemptHost<P> {
             thermal_start: None,
             thermal_dispatch_read: std::sync::Arc::default(),
             suspend: Default::default(),
+            display_at_launch: None,
             instrumentation: None,
             capture: None,
             capture_bound: false,
@@ -516,6 +525,7 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
         self.warm_since = None;
         self.tool_dir = Some(tool_dir);
         self.suspend.arm();
+        self.display_at_launch = self.port.display_sha256();
         if let Ok(mut last) = self.thermal_dispatch_read.lock() {
             *last = None;
         }
@@ -577,57 +587,7 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
                 return Progress::Running;
             }
             GameState::Starting => return Progress::Running,
-            GameState::Result { mut completion } => {
-                // What the game had mapped is compared with the arm's own installation; a runtime
-                // that was never observed stays unknown rather than matching.
-                completion.runtime_binding = completion.loaded_runtime.as_ref().map(|runtime| {
-                    self.tool_dir
-                        .as_deref()
-                        .map_or(super::loaded_runtime::RuntimeBinding::Unknown, |dir| {
-                            runtime.bind_to(dir)
-                        })
-                });
-                if completion.runtime_binding
-                    == Some(super::loaded_runtime::RuntimeBinding::Mismatched)
-                {
-                    Progress::Failed {
-                        class: super::driver::FailureClass::Integrity,
-                        code: "RuntimeIdentityMismatch".into(),
-                    }
-                } else if let Err(code) = super::managed_capture::settle(
-                    self.capture.take(),
-                    self.capture_bound,
-                    &mut completion,
-                ) {
-                    Progress::Failed {
-                        class: super::driver::FailureClass::Integrity,
-                        code: code.into(),
-                    }
-                } else if completion.managed_capture.is_none()
-                    && completion.loaded_runtime.as_ref().is_some_and(|runtime| {
-                        runtime.instrumentation_state()
-                            == super::loaded_runtime::InstrumentationObservation::Observed
-                    })
-                {
-                    // An instrumentation layer the arm never declared ran inside the game (Audit 36 section 8).
-                    Progress::Failed {
-                        class: super::driver::FailureClass::Integrity,
-                        code: "UndeclaredInstrumentation".into(),
-                    }
-                } else {
-                    Progress::Finished {
-                        evidence: Box::new(AttemptEvidenceV1 {
-                            identity: None,
-                            thermal: self.take_thermal(),
-                            long_session: None,
-                            schema_version: 1,
-                            slot_index: index,
-                            average_fps: completion.metrics.average_fps,
-                            native_completion: Some(completion),
-                        }),
-                    }
-                }
-            }
+            GameState::Result { completion } => self.finish_result(index, completion),
             GameState::InvalidNativeResult => {
                 return Progress::Failed {
                     class: crate::autotune::research::driver::FailureClass::Integrity,

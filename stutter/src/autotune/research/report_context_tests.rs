@@ -54,6 +54,7 @@ fn a_changed_or_missing_game_reported_context_is_not_a_consistent_comparison() {
             loaded_runtime: Some(matched_runtime()),
             runtime_binding: Some(super::super::super::loaded_runtime::RuntimeBinding::Matched),
             managed_capture: None,
+            display_sha256: None,
             files: vec![],
         };
         (

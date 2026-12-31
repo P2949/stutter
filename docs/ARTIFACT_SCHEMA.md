@@ -1228,3 +1228,7 @@ installation is refused.
 read through `zwlr_output_manager_v1` version 4. `stutter research inventory` prints it with the outputs as `display`
 and `display_sha256`; both are null when the display cannot be read. Admission and every launch compare a frozen value
 and refuse with `BlockedDisplayChanged` when the display differs or cannot be read.
+
+Every native completion carries the `display_sha256` the attempt ran on, whether or not the intent froze one. A
+display that differs between launch and result fails the attempt with `DisplayChanged`, and completions on different
+displays are a drifted comparison context.

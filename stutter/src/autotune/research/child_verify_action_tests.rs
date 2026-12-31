@@ -47,6 +47,7 @@ fn completion(slot: u32) -> CyberpunkBenchmarkCompletion {
         loaded_runtime: None,
         runtime_binding: None,
         managed_capture: None,
+        display_sha256: None,
         files: vec![],
     }
 }

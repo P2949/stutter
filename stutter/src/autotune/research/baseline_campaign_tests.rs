@@ -34,7 +34,6 @@ pub(crate) fn hold_seconds() -> u64 {
         300
     }
 }
-
 thread_local! {
     /// The profile the study now running applied, so the stand-in game reports the resolution that profile asks for.
     pub(super) static PROFILE_NOW: std::cell::Cell<Option<crate::autotune::research::child_study::Profile>> =
@@ -223,6 +222,7 @@ impl NativeHost {
             }),
             runtime_binding: Some(RuntimeBinding::Matched),
             managed_capture: None,
+            display_sha256: None,
             files: vec![
                 file("frames.csv", csv.as_bytes()),
                 file("summary.json", summary.as_bytes()),

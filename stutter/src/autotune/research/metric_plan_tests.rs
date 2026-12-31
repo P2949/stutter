@@ -58,6 +58,7 @@ pub(crate) fn item(index: u32, stats: Option<FrameStats>, fps: f64) -> AttemptEv
             loaded_runtime: None,
             runtime_binding: None,
             managed_capture: None,
+            display_sha256: None,
             files: Vec::new(),
         })),
     }

@@ -548,6 +548,10 @@ impl<R: ResultProbe> SteamPort for ProductionSteamPort<R> {
         Some(self.study_root.join("cache"))
     }
 
+    fn display_sha256(&mut self) -> Option<String> {
+        let display = super::display_state::current(crate::syscall::geteuid()).ok()?;
+        display.sha256().ok()
+    }
     fn study_compat_data(&self) -> PathBuf {
         self.study_compat_data.clone()
     }

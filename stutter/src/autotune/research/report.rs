@@ -541,6 +541,7 @@ fn context_state_with_treatment(
             continue;
         };
         if native.build_id != first.build_id
+            || native.display_sha256 != first.display_sha256
             || native.scene != first.scene
             || (!switched && native.settings_sha256 != first.settings_sha256)
             || native.process.executable_sha256 != first.process.executable_sha256

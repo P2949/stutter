@@ -135,6 +135,9 @@ pub struct CyberpunkBenchmarkCompletion {
     /// The authenticated producer of the attempt's frames when its intent declared a managed capture (Audit 37 section 3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub managed_capture: Option<super::managed_capture::ManagedCaptureRecordV1>,
+    /// The display the attempt ran on (`display_state`), the same at launch and at the result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_sha256: Option<String>,
     pub files: Vec<NativeBenchmarkFile>,
 }
 
@@ -585,6 +588,7 @@ pub fn verify_benchmark_completion(
         loaded_runtime: attempt.loaded_runtime.clone(),
         runtime_binding: None,
         managed_capture: None,
+        display_sha256: None,
         files: files.into_iter().map(|file| file.evidence).collect(),
     })
 }

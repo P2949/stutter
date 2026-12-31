@@ -375,6 +375,7 @@ fn a_sealed_capture_record_must_match_its_own_attempt_and_the_declared_contract(
             loaded_runtime: None,
             runtime_binding: None,
             managed_capture: capture,
+            display_sha256: None,
             files: Vec::new(),
         }
     };

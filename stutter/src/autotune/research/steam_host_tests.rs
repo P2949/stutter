@@ -10,6 +10,8 @@ struct Port {
     /// Settlement steps that still report `Pending` before the tree is proven gone.
     pending: u32,
     recheck: Option<DispatchRecheck>,
+    /// What each successive read of the display answers; unreadable once exhausted.
+    displays: Vec<Option<String>>,
 }
 
 impl SteamPort for Port {
@@ -27,6 +29,11 @@ impl SteamPort for Port {
     }
     fn study_compat_data(&self) -> PathBuf {
         "/study/compatdata".into()
+    }
+    fn display_sha256(&mut self) -> Option<String> {
+        (!self.displays.is_empty())
+            .then(|| self.displays.remove(0))
+            .flatten()
     }
     fn library_paths(&self) -> (PathBuf, PathBuf) {
         ("/steam/steamapps".into(), "/manifest.json".into())
@@ -71,6 +78,7 @@ fn host(states: Vec<GameState>) -> SteamAttemptHost<Port> {
         tool_missing: false,
         pending: 0,
         recheck: None,
+        displays: Vec::new(),
     })
 }
 
@@ -152,7 +160,32 @@ fn completion() -> super::super::cyberpunk::CyberpunkBenchmarkCompletion {
         loaded_runtime: None,
         runtime_binding: None,
         managed_capture: None,
+        display_sha256: None,
         files: vec![],
+    }
+}
+
+#[test]
+fn a_display_that_changed_while_the_game_ran_invalidates_the_result() {
+    let digest = |c: &str| Some(c.repeat(64));
+    for (at_result, valid) in [(digest("a"), true), (digest("b"), false), (None, false)] {
+        let mut host = host(vec![GameState::Result {
+            completion: Box::new(completion()),
+        }]);
+        host.port.displays = vec![digest("a"), at_result];
+        launch(&mut host);
+        match host.poll() {
+            Progress::Finished { evidence } => {
+                assert!(valid);
+                let sealed = evidence.native_completion.unwrap().display_sha256;
+                assert_eq!(sealed, digest("a"));
+            }
+            Progress::Failed { code, .. } => {
+                assert!(!valid);
+                assert_eq!(code, "DisplayChanged");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
     }
 }
 
@@ -473,6 +506,7 @@ fn a_settlement_that_cannot_be_proven_fails_the_attempt_as_unresolved_ownership(
         tool_missing: false,
         pending: 0,
         recheck: None,
+        displays: Vec::new(),
     }));
     let spec = host.arm_spec(&slot()).unwrap();
     let context = DispatchContextV1 {
