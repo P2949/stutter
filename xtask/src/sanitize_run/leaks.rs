@@ -38,7 +38,8 @@ pub(super) fn identifier_key(key: &str) -> bool {
 
 /// A JSON key whose string value is a credential.
 pub(super) fn secret_key(key: &str) -> bool {
-    key.ends_with("ticket")
+    ["token", "password", "passwd", "cookie"].contains(&key)
+        || key.ends_with("ticket")
         || key.ends_with("secret")
         || [
             "access", "auth", "refresh", "session", "login", "api", "bearer",
@@ -105,6 +106,9 @@ pub(crate) fn find_obvious_leaks(root: &Path, sanitizer: &Sanitizer) -> Vec<Stri
             Ok(found) => (found, false),
             Err(_) => (true, true),
         };
+        if crate::evidence_bundle::privacy::holds_secret(&text) {
+            leaks.push(format!("{}: unredacted secret", path.display()));
+        }
         for (label, pattern) in &forbidden {
             let (found, errored) = matches(pattern);
             if found {

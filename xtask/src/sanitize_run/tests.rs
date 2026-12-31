@@ -61,7 +61,7 @@ fn keys_decide_titles_hosts_and_users_and_paths_keep_only_a_safe_basename() {
     assert_eq!(
         s.string("/opt/games/Cool Game/run.sh", Some("exe"))
             .as_deref(),
-        Some("/redacted/path/Cool Game/run.sh")
+        Some("/redacted/path/run.sh")
     );
     assert_eq!(
         text("/usr/lib/libfoo.so", Some("library")),
@@ -346,4 +346,19 @@ fn account_identifiers_and_keys_are_redacted_as_well_as_values() {
         assert!(!find_obvious_leaks(&root, &s).is_empty(), "{leftover}");
     }
     let _ = fs::remove_dir_all(&root);
+}
+
+/// The second reading: forms this sanitizer let through while the evidence exporter caught them.
+#[test]
+fn bare_secret_keys_split_arguments_and_underscored_paths_do_not_survive() {
+    for (input, leaked) in [
+        (r#"{"token":"abc123def456"}"#, "abc123"),
+        (r#"{"password":"abc123def456"}"#, "abc123"),
+        ("game --auth-token abc123def456", "abc123"),
+        ("log /mnt/my_games/holiday/save.dat", "holiday"),
+        ("log /data/My Saves/holiday/save.dat", "holiday"),
+    ] {
+        let out = text(input, None);
+        assert!(!out.contains(leaked), "{input} -> {out}");
+    }
 }

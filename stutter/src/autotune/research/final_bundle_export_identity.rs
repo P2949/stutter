@@ -50,7 +50,8 @@ pub(super) fn steam_account_dirs(text: &str) -> Vec<(usize, usize)> {
         ("userdata/", ""),
         ("accountid", keyed),
         ("account_id", keyed),
-        ("steamid=", keyed),
+        ("steamid", keyed),
+        ("steam_id", keyed),
     ] {
         for (at, _) in lower.match_indices(prefix) {
             let mut start = at + prefix.len();
@@ -76,15 +77,19 @@ fn in_name(byte: u8) -> bool {
 /// Where `name` stands as a whole word in `text`.
 pub(super) fn words<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = usize> + 'a {
     let bytes = text.as_bytes();
-    (name.len() >= MIN_NAME)
-        .then(|| text.match_indices(name))
-        .into_iter()
-        .flatten()
-        .filter_map(move |(at, _)| {
-            let end = at + name.len();
-            ((at == 0 || !in_name(bytes[at - 1])) && (end == bytes.len() || !in_name(bytes[end])))
-                .then_some(at)
-        })
+    // A host or account written in another case is the same one; lowering ASCII keeps every offset.
+    let found: Vec<usize> = if name.len() >= MIN_NAME {
+        text.to_ascii_lowercase()
+            .match_indices(&name.to_ascii_lowercase())
+            .map(|(at, _)| at)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    found.into_iter().filter(move |&at| {
+        let end = at + name.len();
+        (at == 0 || !in_name(bytes[at - 1])) && (end == bytes.len() || !in_name(bytes[end]))
+    })
 }
 
 /// A SteamID64: seventeen digits in the individual-account range, standing alone.

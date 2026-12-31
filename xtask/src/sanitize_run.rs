@@ -125,7 +125,10 @@ impl Patterns {
             user_service: re(r"user@\d+\.service"),
             session_scope: re(r"session-\d+\.scope"),
             hex_window: re(r"\b0x[0-9a-fA-F]{6,}\b"),
-            abs_path: re(r"(?<![A-Za-z0-9*.-])/(?:[A-Za-z0-9.*+@=:-]+/)+[A-Za-z0-9.*+@=:-]*"),
+            // Directory names hold underscores and single spaces; a narrower class left the rest of the path.
+            abs_path: re(
+                r"(?<![A-Za-z0-9*._-])/(?:[A-Za-z0-9.*+@=:_-]+(?: [A-Za-z0-9.*+@=:_-]+)*/)+[A-Za-z0-9.*+@=:_-]*",
+            ),
             windows_path: re(r#"(?i)\b[A-Z]:\\(?:[^/:*?"<>|\r\n]+\\)*[^/:*?"<>|\r\n]*"#),
             steam_path: re(
                 r#"(?i)(?:[A-Za-z]:[\\/])?(?:[^\s"']*(?:SteamLibrary|steamapps[/]+common|.local[/]+share[/]+Steam)[^\s"']*)"#,
@@ -326,6 +329,7 @@ impl Sanitizer {
                 .replace(&self.hostname.to_uppercase(), "SANITIZED-HOST");
         }
         text = redact_identifiers(&text);
+        text = crate::evidence_bundle::privacy::redact_secrets(&text);
         for user in &self.users {
             let token = re(&format!(
                 "(?i)(?<![A-Za-z0-9]){}(?![A-Za-z0-9])",
