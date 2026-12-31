@@ -17,6 +17,7 @@ mod acceptance;
 pub(crate) mod install_smoke;
 mod publish;
 mod sbom;
+mod search_path;
 mod verify;
 
 #[cfg(test)]
@@ -188,6 +189,7 @@ pub fn package_release(root: &Path, args: &PackageArgs) -> anyhow::Result<()> {
         run(root, "git", &["status", "--porcelain"])?.is_empty(),
         "release packaging requires a clean committed tree"
     );
+    search_path::require_immutable_search_path(&args.binary)?;
     let commit = run(root, "git", &["rev-parse", "HEAD"])?;
     let commit_time = run(root, "git", &["log", "-1", "--format=%ct"])?;
     let (version, git_short) =

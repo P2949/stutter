@@ -73,6 +73,10 @@
         pkgs.util-linux
       ];
 
+      # A binary built here runs as root: it must not search the checkout for libraries, which the
+      # default `-rpath $out/lib` would make it do.
+      NIX_NO_SELF_RPATH = "1";
+
       shellHook = ''
         export RUSTUP_TOOLCHAIN=nightly-2026-06-06
 
@@ -104,12 +108,12 @@
       devShells.${system} = {
         default = pkgs.mkShell {
           packages = developmentPackages;
-          inherit shellHook;
+          inherit shellHook NIX_NO_SELF_RPATH;
         };
 
         publish = pkgs.mkShell {
           packages = developmentPackages ++ [ pkgs.gh ];
-          inherit shellHook;
+          inherit shellHook NIX_NO_SELF_RPATH;
         };
       };
     };
