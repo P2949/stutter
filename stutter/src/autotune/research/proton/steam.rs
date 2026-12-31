@@ -106,6 +106,17 @@ fn read_steam_appmanifest(
     }))
 }
 
+/// The Steam Linux Runtime the Valve tools run inside (their manifests require it). It is updated on its own,
+/// so its build is part of what a tool's identity names.
+const RUNTIME_APP_ID: u32 = 4_183_110;
+
+fn runtime_build_id(steamapps: &Path, owner_uid: u32) -> anyhow::Result<Option<u64>> {
+    Ok(
+        read_steam_appmanifest(steamapps, owner_uid, RUNTIME_APP_ID)?
+            .map(|runtime| runtime.build_id),
+    )
+}
+
 fn installed_steam_app_ids(steamapps: &Path, owner_uid: u32) -> anyhow::Result<Vec<u32>> {
     let dir = crate::syscall::open_dir_no_symlinks(steamapps)?;
     let metadata = File::from(dir.try_clone()?).metadata()?;
@@ -180,6 +191,7 @@ pub(super) fn inspect_valve_stable(
             "app_id": manifest.app_id,
             "build_id": manifest.build_id,
             "app_manifest_sha256": manifest.sha256,
+            "runtime_build_id": runtime_build_id(steamapps, owner_uid)?,
         });
         let candidate = inspect_tool_directory(ToolSpec {
             source: ProtonSource::ValveStable,
@@ -249,6 +261,7 @@ fn inspect_experimental(steamapps: &Path, owner_uid: u32) -> anyhow::Result<Prot
             let provenance = serde_json::json!({
                 "app_id": EXPERIMENTAL_APP_ID,
                 "build_id": manifest.build_id,
+                "runtime_build_id": runtime_build_id(steamapps, owner_uid)?,
             });
             let mut candidate = inspect_tool_directory(ToolSpec {
                 source: ProtonSource::ValveExperimental,
@@ -473,5 +486,29 @@ mod update_tests {
         let mut absent = fields(Some(4), Some(build), 5, 5);
         absent.download = (None, None);
         assert_eq!(classify_update(build, absent), Unknown);
+    }
+}
+
+#[cfg(test)]
+mod runtime_tests {
+    #[test]
+    fn a_runtime_update_changes_the_build_a_tool_identity_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let uid = crate::syscall::geteuid();
+        let steamapps = dir.path().canonicalize().unwrap();
+        assert_eq!(super::runtime_build_id(&steamapps, uid).unwrap(), None);
+        for build in [7_u64, 8] {
+            std::fs::write(
+                steamapps.join("appmanifest_4183110.acf"),
+                format!(
+                    r#""AppState" {{ "appid" "4183110" "buildid" "{build}" "StateFlags" "4" }}"#
+                ),
+            )
+            .unwrap();
+            assert_eq!(
+                super::runtime_build_id(&steamapps, uid).unwrap(),
+                Some(build)
+            );
+        }
     }
 }
