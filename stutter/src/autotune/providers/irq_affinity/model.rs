@@ -395,16 +395,27 @@ fn candidate_irq_cpus(
 }
 
 fn cpus_from_irq_hex_mask(mask: &str) -> Option<BTreeSet<u32>> {
-    let compact = mask
+    let digits = mask
         .split(',')
         .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .collect::<String>();
-    let bits = u128::from_str_radix(&compact, 16).ok()?;
+        .collect::<String>()
+        .chars()
+        .rev()
+        .map(|digit| digit.to_digit(16))
+        .collect::<Option<Vec<_>>>()?;
+    if digits.is_empty() {
+        return None;
+    }
+    // Digit by digit from the lowest CPUs: the kernel writes one digit per four CPUs, however many there are.
     Some(
-        (0..128)
-            .filter(|cpu| bits & (1_u128 << cpu) != 0)
-            .map(|cpu| cpu as u32)
+        digits
+            .into_iter()
+            .enumerate()
+            .flat_map(|(place, digit)| {
+                (0..4)
+                    .filter(move |bit| digit & (1 << bit) != 0)
+                    .map(move |bit| place as u32 * 4 + bit)
+            })
             .collect(),
     )
 }
@@ -547,5 +558,17 @@ mod mask_tests {
             Some("100,00000000,00000000,00000000,00000000,00000000,00000000")
         );
         assert_eq!(super::single_cpu_mask(super::MAX_CPUS), None);
+    }
+
+    #[test]
+    fn a_mask_wider_than_128_cpus_is_read_whole() {
+        let wide = "80000000,00000000,00000000,00000000,00000000,00000005";
+        assert_eq!(
+            super::cpus_from_irq_hex_mask(wide),
+            Some([0, 2, 191].into())
+        );
+        assert_eq!(super::cpus_from_irq_hex_mask("f"), Some((0..4).collect()));
+        assert_eq!(super::cpus_from_irq_hex_mask("0x3"), None);
+        assert_eq!(super::cpus_from_irq_hex_mask(""), None);
     }
 }

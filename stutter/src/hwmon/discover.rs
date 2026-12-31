@@ -41,8 +41,8 @@ pub fn probe_hwmon_with_options(
         }
         root
     } else {
+        // Only a DRM device's sensors are the GPU's: a lone CPU or disk sensor under /sys/class/hwmon is not.
         discover_hwmon_root(Path::new("/sys/class/drm"))
-            .or_else(|| discover_hwmon_root(Path::new("/sys/class/hwmon")))
     };
 
     let nvidia_fallback_available = match selected_root.as_deref() {
