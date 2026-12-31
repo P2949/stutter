@@ -45,6 +45,53 @@ pub(crate) fn restore_saved_with_validation(
     Ok(summary)
 }
 
+/// Settles one token's tasks, each named by id and start time: what is still as Stutter left it is put
+/// back, what something else changed is left alone, and their records are dropped so no later restore
+/// writes to them. Records of other tokens stay.
+pub(crate) fn settle_and_forget(path: &Path, tasks: &[(Tid, Option<u64>)]) -> anyhow::Result<()> {
+    if !path.exists() {
+        return Ok(());
+    }
+    anyhow::ensure!(
+        !tasks.is_empty(),
+        "the token names no task, so its records in {} cannot be told apart",
+        path.display()
+    );
+    let owned = |tid: Tid, started: Option<u64>| tasks.contains(&(tid, started));
+    let mut settled = load_restore_state(path)?;
+    let mut kept = settled.clone();
+    settled
+        .affinity_records
+        .retain(|record| owned(record.tid, record.task_starttime_ticks));
+    settled
+        .nice_records
+        .retain(|record| owned(record.tid, record.task_starttime_ticks));
+    settled
+        .ionice_records
+        .retain(|record| owned(record.tid, record.task_starttime_ticks));
+    kept.affinity_records
+        .retain(|record| !owned(record.tid, record.task_starttime_ticks));
+    kept.nice_records
+        .retain(|record| !owned(record.tid, record.task_starttime_ticks));
+    kept.ionice_records
+        .retain(|record| !owned(record.tid, record.task_starttime_ticks));
+    let (_, errors) = restore_all(&settled);
+    anyhow::ensure!(
+        errors.is_empty(),
+        "failed to settle {} record(s); restore file kept at {}",
+        errors.len(),
+        path.display()
+    );
+    if kept.affinity_records.is_empty()
+        && kept.nice_records.is_empty()
+        && kept.ionice_records.is_empty()
+    {
+        fs::remove_file(path)?;
+        return Ok(());
+    }
+    super::save::save_restore_state(path, &kept)
+}
+
 pub fn restore_all(state: &ProfileRestoreState) -> (ProfileRestoreSummary, Vec<anyhow::Error>) {
     restore_all_at(Path::new("/proc"), state)
 }

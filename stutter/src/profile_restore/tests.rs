@@ -423,3 +423,41 @@ fn a_record_that_cannot_be_read_whole_restores_nothing_and_blocks_a_new_apply() 
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn an_accepted_resync_drops_only_that_tokens_records() {
+    let dir = std::env::temp_dir().join(format!(
+        "stutter-settle-{}-{}",
+        std::process::id(),
+        crate::audit::unix_nanos_now()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("restore.json");
+    // Beyond any live task id, so nothing is written to anything.
+    let gone = |tid: u32| NiceRestoreRecordV2 {
+        tid: Tid::from(tid),
+        process_pid: None,
+        process_starttime_ticks: None,
+        task_starttime_ticks: Some(7),
+        comm: None,
+        original_nice: 0,
+        applied_nice: 5,
+    };
+    super::save_merged_restore_state(
+        &path,
+        &[],
+        &[gone(900_000_001), gone(900_000_002)],
+        &[],
+        true,
+    )
+    .unwrap();
+
+    assert!(super::settle_and_forget(&path, &[]).is_err());
+    super::settle_and_forget(&path, &[(Tid::from(900_000_001), Some(7))]).unwrap();
+    let kept = super::load_restore_state(&path).unwrap().nice_records;
+    assert_eq!(kept, vec![gone(900_000_002)]);
+
+    super::settle_and_forget(&path, &[(Tid::from(900_000_002), Some(7))]).unwrap();
+    assert!(!path.exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}

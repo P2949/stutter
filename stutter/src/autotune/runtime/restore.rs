@@ -184,11 +184,28 @@ impl AutotuneRuntime {
             );
             return Some(match decision {
                 ExternalMutationRecoveryDecision::AbandonKeptAction => {
+                    // Only what drifted is given up. A kept action still in force stays kept.
+                    let Some(snapshot) = self.last_observation.active_config_snapshot.as_ref()
+                    else {
+                        return Some(AutotuneDecision::Fault {
+                            reason: "kept_action_no_longer_active: no live state to tell which kept action drifted".to_owned(),
+                        });
+                    };
+                    let live = ActiveConfigMatchInput {
+                        snapshot,
+                        active_tasks: &self.last_observation.active_tasks,
+                    };
                     let kept: Vec<_> = self
                         .controller
                         .active_profile_state
                         .kept_actions()
                         .map(|(_, kept)| kept.clone())
+                        .filter(|kept| {
+                            matches!(
+                                kept.candidate.matches_applied_config(&kept.rollback, live),
+                                ActiveConfigMatch::Differs { .. }
+                            )
+                        })
                         .collect();
                     if let Err(error) = self.retire_kept_actions_for_resync(&kept) {
                         return Some(AutotuneDecision::Fault {
@@ -198,9 +215,6 @@ impl AutotuneRuntime {
                         });
                     }
                     let abandoned = kept.len();
-                    self.controller
-                        .active_profile_state
-                        .abandon_kept_actions_for_external_resync();
                     AutotuneDecision::Noop {
                         reason: format!(
                             "kept_action_no_longer_active: accepted external mutation and abandoned kept action state; recovery_decision={} abandoned_kept_actions={abandoned}",
@@ -260,6 +274,8 @@ impl AutotuneRuntime {
             .context("active mutation has no configured durable controller journal")?;
         if self.worker_managed_token(&experiment.safety_class) {
             self.settle_external_token(&experiment.candidate, &experiment.rollback)?;
+        } else {
+            settle_in_process_token(&experiment.rollback)?;
         }
         controller_journal::write_controller_journal_clean(journal)
             .context("failed to durably clear retired active controller journal")
@@ -299,10 +315,12 @@ impl AutotuneRuntime {
         action: &crate::autotune::kept::KeptCandidateState,
         journal: Option<&std::path::Path>,
     ) -> anyhow::Result<()> {
-        if action.candidate.is_mutation_provider()
-            && self.worker_managed_token(&action.candidate.safety_class())
-        {
-            self.settle_external_token(&action.candidate, &action.rollback)?;
+        if action.candidate.is_mutation_provider() {
+            if self.worker_managed_token(&action.candidate.safety_class()) {
+                self.settle_external_token(&action.candidate, &action.rollback)?;
+            } else {
+                settle_in_process_token(&action.rollback)?;
+            }
         }
         if let Some(journal) = journal {
             let ledger = crate::autotune::kept_ledger::kept_ledger_path(journal);
@@ -359,6 +377,19 @@ fn process_is_live(pid: u32) -> bool {
         })
         .flatten()
         .is_some_and(|state| state != 'Z' && state != 'X')
+}
+
+/// A token applied by this process. Only the affinity restore file outlives the journal and the kept ledger,
+/// so only its records can be replayed by a later restore.
+fn settle_in_process_token(token: &RollbackToken) -> anyhow::Result<()> {
+    let RollbackToken::CpuAffinityRestoreFile { path, applied, .. } = token else {
+        return Ok(());
+    };
+    let tasks: Vec<_> = applied
+        .iter()
+        .map(|task| (task.tid, task.task_starttime_ticks))
+        .collect();
+    crate::profile_restore::settle_and_forget(path, &tasks)
 }
 
 #[cfg(test)]

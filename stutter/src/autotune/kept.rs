@@ -225,12 +225,6 @@ impl ActiveProfileState {
             .actions
             .retain(|_, kept| &kept.experiment_id != experiment_id);
     }
-
-    pub fn abandon_kept_actions_for_external_resync(&mut self) -> usize {
-        let count = self.kept_actions.actions.len();
-        self.kept_actions.actions.clear();
-        count
-    }
 }
 
 #[cfg(test)]
