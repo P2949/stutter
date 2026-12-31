@@ -61,7 +61,15 @@ fn a_reused_thread_id_of_a_live_process_has_exited() {
             task_starttime_ticks: task_start,
         }],
     };
-    assert!(token_exits(root.path(), &applied(Some(500))).all);
+    let replaced = token_exits(root.path(), &applied(Some(500)));
+    assert!(replaced.all);
+    assert!(
+        !replaced.nothing_left,
+        "its live process may hold threads that inherited the mask"
+    );
+    std::fs::remove_dir_all(root.path().join("10")).unwrap();
+    assert!(token_exits(root.path(), &applied(Some(500))).nothing_left);
+    process(root.path(), 10, 100);
     assert!(!token_exits(root.path(), &applied(Some(999))).all);
     assert!(
         !token_exits(root.path(), &applied(None)).all,
@@ -136,10 +144,14 @@ fn the_tokens_threads_are_read_back_whether_or_not_they_are_still_scored() {
     let gone = Exits {
         all: true,
         exited: [me.as_u32()].into(),
+        nothing_left: false,
     };
     let inherited =
         |post: &[(u32, &str)]| still_inherited(&token, Some(&before), Some(&snapshot(post)), &gone);
     assert!(inherited(&[(7, "3")]).is_some());
     assert!(inherited(&[(7, "0-3")]).is_none());
     assert!(inherited(&[]).is_none());
+    // With the process alive and nothing read back, the exit of the named threads proves nothing.
+    assert!(still_inherited(&token, Some(&before), None, &gone).is_some());
+    assert!(still_inherited(&token, None, None, &gone).is_some());
 }

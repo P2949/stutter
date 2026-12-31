@@ -329,7 +329,7 @@ pub(super) fn restore_never_proved(entry: &KeptLedgerEntry) -> bool {
             Path::new("/proc"),
             &entry.rollback_token,
         )
-        .all
+        .nothing_left
 }
 
 pub(super) fn kept_entry_is_worker_managed(entry: &KeptLedgerEntry) -> bool {

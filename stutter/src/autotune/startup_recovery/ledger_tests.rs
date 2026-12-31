@@ -231,10 +231,12 @@ fn a_bookkeeping_failure_on_one_token_does_not_stop_the_others_being_restored() 
 /// one whose restore file is gone be taken for restored: sending it would restore nothing.
 #[test]
 fn an_acknowledged_unproved_worker_rollback_is_never_sent_again() {
+    // The last: every named thread is gone, but their process lives and may hold threads born with the mask.
     for (name, worker_managed, restore_file, sent) in [
         ("single-use-worker", Some(true), true, 0),
         ("single-use-resend", None, true, 1),
         ("single-use-no-file", Some(false), false, 0),
+        ("single-use-inherited", Some(true), true, 0),
     ] {
         let config = config("unproved-single-use");
         let ledger = kept_ledger_path(&config.journal_path);
@@ -247,6 +249,27 @@ fn an_acknowledged_unproved_worker_rollback_is_never_sent_again() {
             std::fs::write(&path, "{}").unwrap();
         } else {
             let _ = std::fs::remove_file(&path);
+        }
+        if let RollbackToken::CpuAffinityRestoreFile { applied, .. } = &mut unproved.rollback_token
+            && name == "single-use-inherited"
+        {
+            let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+            let started = stat
+                .rsplit_once(')')
+                .unwrap()
+                .1
+                .split_whitespace()
+                .nth(19)
+                .unwrap()
+                .parse()
+                .unwrap();
+            applied.push(crate::actions::AppliedAffinity {
+                tid: stutter_core::ids::Tid::new(u32::MAX - 1),
+                mask: "0".to_owned(),
+                process_pid: Some(stutter_core::ids::Pid::new(std::process::id())),
+                process_starttime_ticks: Some(started),
+                task_starttime_ticks: Some(1),
+            });
         }
         unproved.worker_managed = worker_managed;
         unproved.restore_acknowledged = true;

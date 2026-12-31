@@ -151,21 +151,15 @@ impl LiveExperimentManager {
             let verify_result = match &result {
                 Err(_) => None,
                 Ok(_) if input.simulate_action_effects => Some("rollback_simulated"),
-                Ok(after) => Some(
-                    match covering(
-                        restoration(
-                            &experiment,
-                            after.as_ref(),
-                            observation,
-                            &executor.exited_tasks(&experiment.rollback),
-                        ),
-                        all_listed,
-                    ) {
+                Ok(after) => Some({
+                    let exits = executor.exited_tasks(&experiment.rollback);
+                    let restored = restoration(&experiment, after.as_ref(), observation, &exits);
+                    match covering(restored, all_listed || exits.nothing_left) {
                         Restoration::Verified(_) => "rollback_verified",
                         Restoration::Exited => "rollback_completed_target_exited",
                         Restoration::Unresolved(_) => UNVERIFIED,
-                    },
-                ),
+                    }
+                }),
             };
             let success = verify_result.is_some_and(|result| result != UNVERIFIED);
             let message = match (&result, verify_result) {

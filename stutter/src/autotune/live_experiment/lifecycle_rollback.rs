@@ -112,7 +112,7 @@ impl LiveExperimentManager {
                     observation,
                     &exits,
                 ),
-                all_listed,
+                all_listed || exits.nothing_left,
             )
         });
         let exited = matches!(restored, Some(Restoration::Exited));

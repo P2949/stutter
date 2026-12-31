@@ -67,12 +67,14 @@ pub(super) fn with_token_tasks(
 /// A read-back that could not cover every thread verifies nothing.
 pub(super) fn covering(restored: Restoration, all_listed: bool) -> Restoration {
     match restored {
-        Restoration::Verified(_) if !all_listed => Restoration::Unresolved(RollbackVerification {
-            verified: false,
-            expected: "every thread of the target read back".to_owned(),
-            actual: "a live process's threads could not be listed".to_owned(),
-            reason_code: "rollback_threads_unlisted".to_owned(),
-        }),
+        Restoration::Verified(_) | Restoration::Exited if !all_listed => {
+            Restoration::Unresolved(RollbackVerification {
+                verified: false,
+                expected: "every thread of the target read back".to_owned(),
+                actual: "a live process's threads could not be listed".to_owned(),
+                reason_code: "rollback_threads_unlisted".to_owned(),
+            })
+        }
         other => other,
     }
 }
@@ -96,10 +98,22 @@ pub(super) fn still_inherited(
     let RollbackToken::CpuAffinityRestoreFile { applied, .. } = token else {
         return None;
     };
+    if exits.nothing_left {
+        return None;
+    }
+    let (Some(baseline), Some(post)) = (baseline, post) else {
+        // The process lives and its threads were not read: that they carry no applied mask is not shown.
+        return Some(RollbackVerification {
+            verified: false,
+            expected: "no live thread holding the applied mask".to_owned(),
+            actual: "not read".to_owned(),
+            reason_code: "rollback_exit_unproved".to_owned(),
+        });
+    };
     Some(verify_applied_affinity(
         applied,
-        baseline?,
-        post?,
+        baseline,
+        post,
         &exits.exited,
     ))
     .filter(|verification| !verification.verified)

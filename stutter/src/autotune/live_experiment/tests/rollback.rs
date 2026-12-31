@@ -406,6 +406,7 @@ fn only_a_proved_exit_leaves_no_task_to_verify_a_rollback_against() {
     gone.target_present = false;
     let proved = Exits {
         all: true,
+        nothing_left: true,
         ..Exits::default()
     };
     assert!(matches!(

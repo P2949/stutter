@@ -30,6 +30,6 @@ pub(super) fn unproved_single_use(
                 std::path::Path::new("/proc"),
                 token,
             )
-            .all
+            .nothing_left
         }))
 }

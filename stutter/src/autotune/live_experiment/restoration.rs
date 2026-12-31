@@ -17,6 +17,9 @@ pub(crate) struct Exits {
     pub(crate) exited: BTreeSet<u32>,
     /// Every task the token names is gone, and it names at least one.
     pub(crate) all: bool,
+    /// Nothing can still hold what was applied. A CPU mask is inherited, so the named threads being gone is not
+    /// enough while a process they belonged to lives.
+    pub(crate) nothing_left: bool,
 }
 
 /// Only a task that is not there, or whose id now names a task started at another time, has exited.
@@ -73,6 +76,7 @@ pub(crate) fn token_tasks(
 pub(crate) fn token_exits(proc_root: &Path, token: &RollbackToken) -> Exits {
     // One entry per task the token names: its id and whether it is proved gone.
     let mut tasks: Vec<(u32, bool)> = Vec::new();
+    let mut process_lives = false;
     let mut identified = |tid: u32, identity: Option<&TaskRestoreIdentity>| {
         tasks.push((
             tid,
@@ -112,13 +116,16 @@ pub(crate) fn token_exits(proc_root: &Path, token: &RollbackToken) -> Exits {
                         Ok(None) => false,
                         Err(error) => gone(&error),
                     });
+                process_lives |= !process;
                 tasks.push((tid, thread || process));
             }
         }
         _ => {}
     }
+    let all = !tasks.is_empty() && tasks.iter().all(|(_, gone)| *gone);
     Exits {
-        all: !tasks.is_empty() && tasks.iter().all(|(_, gone)| *gone),
+        all,
+        nothing_left: all && !process_lives,
         exited: tasks
             .into_iter()
             .filter_map(|(tid, gone)| gone.then_some(tid))

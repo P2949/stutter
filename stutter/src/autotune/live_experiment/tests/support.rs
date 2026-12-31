@@ -47,6 +47,7 @@ impl FakeLiveExecutor {
         Self {
             exits: super::super::restoration::Exits {
                 all: true,
+                nothing_left: true,
                 ..Default::default()
             },
             ..Default::default()
