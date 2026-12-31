@@ -198,11 +198,9 @@ fn linter_rejects_autonomous_system_wide_or_denied_families() {
     }));
 }
 
-/// PL-04: an empty objective list is today the explicit "any objective" rule, not a deny-all, and a non-empty list is
-/// exact. Pinned so the choice can only change on purpose (the design question of rejecting an empty list in config
-/// stays open on the reconciliation row).
+/// PL-04: no accidental wildcard. A rule that names no objective allows none, and a list is exact.
 #[test]
-fn an_empty_objective_list_allows_any_objective_and_a_listed_one_only_that_objective() {
+fn an_empty_objective_list_allows_nothing_and_a_listed_one_only_that_objective() {
     let rule = |objectives: &[ObjectiveKind]| WorkloadPolicyRule {
         situation: SituationKind::Unknown,
         allowed_families: BTreeSet::new(),
@@ -210,8 +208,8 @@ fn an_empty_objective_list_allows_any_objective_and_a_listed_one_only_that_objec
         autonomous_families: BTreeSet::new(),
     };
     let any = rule(&[]);
-    assert!(any.allows_objective(ObjectiveKind::ThermalRecovery));
-    assert!(any.allows_objective(ObjectiveKind::BrowserInteractivity));
+    assert!(!any.allows_objective(ObjectiveKind::ThermalRecovery));
+    assert!(!any.allows_objective(ObjectiveKind::BrowserInteractivity));
     let only = rule(&[ObjectiveKind::ThermalRecovery]);
     assert!(only.allows_objective(ObjectiveKind::ThermalRecovery));
     assert!(!only.allows_objective(ObjectiveKind::BrowserInteractivity));
@@ -296,7 +294,7 @@ fn a_rule_that_names_no_objective_is_warned_about_and_a_named_one_is_not() {
         };
         lint_workload_policy(&matrix, &policy)
             .iter()
-            .any(|lint| lint.kind == WorkloadPolicyLintKind::EmptyObjectivesAllowAll)
+            .any(|lint| lint.kind == WorkloadPolicyLintKind::EmptyObjectivesAllowNone)
     };
     assert!(warned(&[]));
     assert!(!warned(&[ObjectiveKind::BrowserInteractivity]));

@@ -15,7 +15,8 @@ impl WorkloadPolicyRule {
     }
 
     pub fn allows_objective(&self, objective: ObjectiveKind) -> bool {
-        self.allowed_objectives.is_empty() || self.allowed_objectives.contains(&objective)
+        // An omitted list is not a wildcard: a rule allows the objectives it names.
+        self.allowed_objectives.contains(&objective)
     }
 }
 

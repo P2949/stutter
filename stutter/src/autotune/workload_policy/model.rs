@@ -34,7 +34,7 @@ pub enum WorkloadPolicyLintKind {
     ApplyLowRiskAutonomousFamilyTooRisky,
     ObjectiveWithoutCapableFamily,
     /// Families are allowed and no objective is named, so every objective is.
-    EmptyObjectivesAllowAll,
+    EmptyObjectivesAllowNone,
     UnknownFamily,
     UnsupportedObjective,
     DuplicateRule,
@@ -51,7 +51,7 @@ impl WorkloadPolicyLintKind {
                 "apply_low_risk_autonomous_family_too_risky"
             }
             Self::ObjectiveWithoutCapableFamily => "objective_without_capable_family",
-            Self::EmptyObjectivesAllowAll => "empty_objectives_allow_all",
+            Self::EmptyObjectivesAllowNone => "empty_objectives_allow_none",
             Self::UnknownFamily => "unknown_family",
             Self::UnsupportedObjective => "unsupported_objective",
             Self::DuplicateRule => "duplicate_rule",

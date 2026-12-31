@@ -69,6 +69,14 @@ impl CandidateAction {
             None
         };
 
+        // No command without the reason for its absence.
+        let manual_only_reason = manual_only_reason.or_else(|| {
+            policy
+                .check_action(PolicyIntent::Apply, &descriptor)
+                .err()
+                .map(|denied| format!("policy does not allow applying it: {denied:?}"))
+        });
+
         CandidateManualCommands {
             dry_run_command,
             manual_apply_command,

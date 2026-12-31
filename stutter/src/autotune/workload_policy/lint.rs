@@ -125,9 +125,9 @@ fn lint_rule(
 
     if rule.allowed_objectives.is_empty() && !rule.allowed_families.is_empty() {
         lints.push(WorkloadPolicyLint::warning(
-            WorkloadPolicyLintKind::EmptyObjectivesAllowAll,
+            WorkloadPolicyLintKind::EmptyObjectivesAllowNone,
             format!(
-                "{:?} names no allowed objective, so every objective is allowed; name them if that is not meant",
+                "{:?} names no allowed objective, so no action is allowed in it; name the ones meant",
                 rule.situation
             ),
             Some(rule.situation),
@@ -224,9 +224,15 @@ fn family_supports_objective(family: &str, objective: ObjectiveKind) -> bool {
                 | GameRunnableLatency
         ),
         "irq_affinity" => matches!(objective, StutterScore | IrqOverlapReduction),
+        // The objectives the power providers give their candidates, beside those a rule may ask of them.
         "cpu_power" | "gpu_power" => matches!(
             objective,
-            StutterScore | ThermalRecovery | GameFramePacing | BrowserInteractivity
+            StutterScore
+                | ThermalRecovery
+                | GameFramePacing
+                | BrowserInteractivity
+                | CompileThroughputWithForegroundProtection
+                | GameRunnableLatency
         ),
         "vm_knob" => matches!(objective, StutterScore | IoLatency),
         _ => false,
