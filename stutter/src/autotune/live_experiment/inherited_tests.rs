@@ -195,3 +195,29 @@ fn threads_gone_and_nothing_inherited_leaves_nothing_to_hold_a_priority() {
     };
     assert!(!nothing_holds(&affinity, &exits));
 }
+
+#[test]
+fn an_unreaped_child_holds_nothing_and_a_name_that_is_not_utf8_hides_nothing() {
+    let mut token = token(Some(-5));
+    if let RollbackToken::NiceRestore { records } = &mut token {
+        records[0].applied_at_ticks = Some(500);
+    }
+    let root = process(&[]);
+    child(root.path(), 20, 10, 600);
+    let stat = root.path().join("20/task/20/stat");
+    let line = std::fs::read_to_string(&stat).unwrap();
+    std::fs::write(&stat, line.replace(") S ", ") Z ")).unwrap();
+    assert_eq!(
+        inherited_with(root.path(), &token, reads(-5)),
+        Inherited::Nothing
+    );
+    let mut cut = line.replace("(x y)", "(x\u{e9})").into_bytes();
+    let at = cut.iter().position(|byte| *byte == b')').unwrap();
+    cut.remove(at - 1);
+    std::fs::write(&stat, &cut).unwrap();
+    std::fs::write(root.path().join("20/stat"), &cut).unwrap();
+    assert_eq!(
+        inherited_with(root.path(), &token, reads(-5)),
+        Inherited::Held(20)
+    );
+}

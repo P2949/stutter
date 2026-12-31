@@ -83,9 +83,22 @@ fn gone(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
 }
 
+/// A command name may be cut inside a character, so the line is not held to be UTF-8.
+fn stat_line(dir: &Path) -> io::Result<String> {
+    let bytes = std::fs::read(dir.join("stat"))?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 fn start_ticks(dir: &Path) -> io::Result<Option<u64>> {
-    let stat = std::fs::read_to_string(dir.join("stat"))?;
-    Ok(crate::process::snapshot::parse_proc_stat_starttime(&stat))
+    Ok(crate::process::snapshot::parse_proc_stat_starttime(
+        &stat_line(dir)?,
+    ))
+}
+
+/// A task that has ended and only waits to be reaped runs with nothing, whatever it still reports.
+fn ended(stat: &str) -> bool {
+    stat.rsplit_once(')')
+        .is_some_and(|(_, rest)| matches!(rest.split_whitespace().next(), Some("Z" | "X")))
 }
 
 /// What a thread has now, of the same kind as `like`. `None` when it cannot be read.
@@ -138,8 +151,10 @@ fn children_born_after(
     let born: Vec<(u32, u32)> = listed
         .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<u32>().ok())
         .filter_map(|pid| {
-            let stat =
-                std::fs::read_to_string(proc_root.join(pid.to_string()).join("stat")).ok()?;
+            // A leader that has ended may still have threads and children, so it is kept here.
+            let stat = stat_line(&proc_root.join(pid.to_string()))
+                .inspect_err(|error| *unread |= !gone(error))
+                .ok()?;
             let (parent, started) = parent_and_start(&stat)?;
             (started >= born_under).then_some((pid, parent))
         })
@@ -261,8 +276,14 @@ pub(crate) fn inherited_with(
                 continue;
             }
             let dir = entry.path();
-            match start_ticks(&dir) {
-                Ok(Some(born)) if born < born_after => continue,
+            match stat_line(&dir) {
+                Ok(stat)
+                    if ended(&stat)
+                        || crate::process::snapshot::parse_proc_stat_starttime(&stat)
+                            .is_some_and(|born| born < born_after) =>
+                {
+                    continue;
+                }
                 Ok(_) => {}
                 Err(error) => {
                     unread |= !gone(&error);
