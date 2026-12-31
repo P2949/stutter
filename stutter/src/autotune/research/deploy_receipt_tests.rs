@@ -423,3 +423,49 @@ fn only_the_release_feature_set_is_a_release_build() {
         assert!(!release_features(other), "{other:?}");
     }
 }
+
+#[test]
+fn a_validation_of_another_configuration_revision_is_named_as_missing() {
+    let me = sha(b"verifier");
+    let (mut good, _store, _proc) = healthy(b"verifier");
+    let study = tempfile::tempdir().unwrap();
+    let write = |name: &str, value: &[u8]| {
+        let path = study.path().join(name);
+        std::fs::write(&path, value).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    let validation = serde_json::json!({
+        "result": "PASS", "clean_tree": true, "desktop": true, "mode": "affected", "commit": "c0ffee",
+        "stages": [{"name": "desktop", "result": "PASS"}],
+    })
+    .to_string();
+    let digest = sha(validation.as_bytes());
+    write(
+        &format!("nix-validation-{digest}.log"),
+        validation.as_bytes(),
+    );
+    let review = serde_json::json!({
+        "reviewed_unix": NOW, "toplevel": "/nix/store/x",
+        "nix_validation_receipt_sha256": digest,
+        "nix_validation_exit_status": 0, "activation_scope_accepted": true,
+    });
+    write("deploy-review-1.json", review.to_string().as_bytes());
+
+    for (revision, other) in [("c0ffee", false), ("deadbeef", true)] {
+        good.configuration_revision = Some(revision.to_owned());
+        write("deploy-receipt-1.json", &serde_json::to_vec(&good).unwrap());
+        let missing = deployment(study.path(), &me, Some("b1"), NOW, bound())
+            .missing
+            .unwrap();
+        assert_eq!(
+            missing.contains(&"NixValidationOfAnotherRevision"),
+            other,
+            "{revision}: {missing:?}"
+        );
+        assert_eq!(
+            missing.contains(&"BinaryNotBuiltWithTheReleaseFeatures"),
+            !release_features(&crate::metadata::build_feature_labels()),
+            "{missing:?}"
+        );
+    }
+}
