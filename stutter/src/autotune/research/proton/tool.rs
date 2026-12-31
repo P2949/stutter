@@ -270,7 +270,7 @@ pub(super) fn inspect_tool_directory(spec: ToolSpec<'_>) -> anyhow::Result<Proto
     let version = version_line(&version_file.bytes, expected_version).map_err(|error| {
         anyhow::anyhow!("{source:?} Proton version does not match pinned provenance: {error}")
     })?;
-    let identity_material = serde_json::json!({
+    let mut identity_material = serde_json::json!({
         "schema_version": 1,
         "source": source,
         "steam_tool_id": expected_id,
@@ -283,6 +283,10 @@ pub(super) fn inspect_tool_directory(spec: ToolSpec<'_>) -> anyhow::Result<Proto
         "user_settings_py_present": false,
         "app_manifest_sha256": app_manifest_sha256,
     });
+    // A Valve tool can be changed in place, and its app manifest would not say so.
+    if !immutable && let Some(digest) = files_tree_sha256(path)? {
+        identity_material["files_tree_sha256"] = digest.into();
+    }
     let identity_sha256 = stutter_core::hash::sha256_hex(&serde_json::to_vec(&identity_material)?);
     Ok(ProtonCandidate {
         source,
@@ -294,6 +298,57 @@ pub(super) fn inspect_tool_directory(spec: ToolSpec<'_>) -> anyhow::Result<Proto
         eligibility: ProtonEligibility::Eligible,
         path: Some(path.to_owned()),
     })
+}
+
+/// Entries of a tool's program folders; an installed Proton holds under ten thousand.
+const MAX_TREE_ENTRIES: usize = 200_000;
+
+/// A digest of the names, sizes and modification times of a tool's `files/bin` and `files/lib`, and of its links'
+/// targets. Contents are not read. `files/share` is left out: Proton writes there after an install. `None` when the
+/// tool has neither folder.
+fn files_tree_sha256(tool: &Path) -> anyhow::Result<Option<String>> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut pending = ["files/bin", "files/lib"]
+        .map(|folder| tool.join(folder))
+        .into_iter()
+        .filter(|folder| folder.symlink_metadata().is_ok())
+        .collect::<Vec<_>>();
+    if pending.is_empty() {
+        return Ok(None);
+    }
+    let mut entries = Vec::new();
+    let mut seen = 0usize;
+    while let Some(path) = pending.pop() {
+        seen += 1;
+        anyhow::ensure!(seen <= MAX_TREE_ENTRIES, "Proton program tree is too large");
+        let metadata = path.symlink_metadata()?;
+        let name = path.strip_prefix(tool)?.as_os_str().as_bytes().to_vec();
+        if metadata.is_dir() {
+            for entry in std::fs::read_dir(&path)? {
+                pending.push(entry?.path());
+                anyhow::ensure!(
+                    pending.len() <= MAX_TREE_ENTRIES,
+                    "Proton program tree is too large"
+                );
+            }
+        } else if metadata.is_symlink() {
+            let target = std::fs::read_link(&path)?.into_os_string();
+            entries.push((name, b'l', target.as_bytes().to_vec()));
+        } else {
+            let stamp = format!(
+                "{} {} {}",
+                metadata.len(),
+                metadata.mtime(),
+                metadata.mtime_nsec()
+            );
+            entries.push((name, b'f', stamp.into_bytes()));
+        }
+    }
+    entries.sort();
+    Ok(Some(stutter_core::hash::sha256_hex(&serde_json::to_vec(
+        &entries,
+    )?)))
 }
 
 #[cfg(test)]
@@ -384,6 +439,24 @@ mod tool_identity_tests {
             std::fs::write(tool.join(file), original).unwrap();
         }
         assert_eq!(identity(spec(&tool)), frozen);
+
+        // A program changed in place, or a link pointed elsewhere, is another tool; Proton's own writes under
+        // files/share are not.
+        for folder in ["files/bin", "files/share"] {
+            std::fs::create_dir_all(tool.join(folder)).unwrap();
+        }
+        std::fs::write(tool.join("files/bin/wine"), "one").unwrap();
+        std::os::unix::fs::symlink("wine", tool.join("files/bin/wine64")).unwrap();
+        let built = identity(spec(&tool));
+        assert_ne!(built, frozen);
+        std::fs::write(tool.join("files/share/default_pfx"), "written at first run").unwrap();
+        assert_eq!(identity(spec(&tool)), built);
+        std::fs::write(tool.join("files/bin/wine"), "other").unwrap();
+        let replaced = identity(spec(&tool));
+        assert_ne!(replaced, built);
+        std::fs::remove_file(tool.join("files/bin/wine64")).unwrap();
+        std::os::unix::fs::symlink("/elsewhere", tool.join("files/bin/wine64")).unwrap();
+        assert_ne!(identity(spec(&tool)), replaced);
 
         std::fs::write(tool.join("user_settings.py"), "import os\n").unwrap();
         assert!(inspect_tool_directory(spec(&tool)).is_err());
