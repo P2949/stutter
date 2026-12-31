@@ -150,6 +150,13 @@ impl HostWatch {
         self.busy.clone()
     }
 
+    /// The policy of a stage that this watch cancels.
+    pub(crate) fn stage_policy(&self) -> crate::process::supervisor::ExecutionPolicy {
+        let mut policy = crate::process::stage_policy();
+        policy.cancel = Some(self.cancel_flag());
+        policy
+    }
+
     /// The stages' result, unless the host became busy while they ran: that is BLOCKED, whatever they reported.
     pub(crate) fn verdict(&self, stages: anyhow::Result<()>) -> anyhow::Result<()> {
         let finding = self

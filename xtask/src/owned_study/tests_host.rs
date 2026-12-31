@@ -256,8 +256,7 @@ fn a_game_that_starts_mid_stage_cancels_it_and_blocks_the_run() {
             HostState::Busy("steam".to_owned())
         }
     });
-    let mut policy = crate::process::stage_policy();
-    policy.cancel = Some(watch.cancel_flag());
+    let policy = watch.stage_policy();
     let started = std::time::Instant::now();
     let stage = crate::process::run_process_with_policy(
         std::path::Path::new("/"),

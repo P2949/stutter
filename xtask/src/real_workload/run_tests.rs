@@ -633,3 +633,36 @@ fn a_rerun_after_a_recorded_gpu_fault_starts_nothing() {
     }
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// XT-16: a game that starts while a slot runs ends it. The slot stays marked as started and is never run again.
+#[test]
+fn a_game_that_starts_mid_slot_stops_it_and_the_slot_is_not_run_again() {
+    use super::run::run_guarded;
+    let dir = scratch("mid-slot");
+    let stutter = fake_stutter(&dir);
+    let hash = sha256_hex(&fs::read(&stutter).unwrap());
+    let manifest = tiny_manifest(hash, "taskset:0", vec!["sleep".into(), "60".into()]);
+    let manifest_path = manifest_file(&dir, &manifest);
+    let out = dir.join("out");
+    let looks = std::cell::Cell::new(0);
+    let started = std::time::Instant::now();
+    let why = run_guarded(&manifest_path, &out, &stutter, false, &|| {
+        looks.set(looks.get() + 1);
+        anyhow::ensure!(looks.get() < 3, "a game started");
+        Ok(())
+    })
+    .unwrap_err()
+    .to_string();
+    assert!(
+        why.contains("stopped while slot 0 was running") && why.contains("a game started"),
+        "{why}"
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(30));
+    assert!(out.join("slot-000.started").exists());
+    assert!(!out.join("slot-000.json").exists());
+    let again = run(&manifest_path, &out, &stutter, false)
+        .unwrap_err()
+        .to_string();
+    assert!(again.contains("cannot be resumed"), "{again}");
+    fs::remove_dir_all(&dir).unwrap();
+}

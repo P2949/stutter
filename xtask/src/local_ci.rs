@@ -434,9 +434,7 @@ pub fn ci_live(root: &Path) -> anyhow::Result<()> {
     ensure!(cfg!(target_os = "linux"), "the live smokes require Linux");
     crate::owned_study::host::require_idle_host()?;
     let watch = crate::owned_study::host::HostWatch::beside(std::process::id());
-    let mut policy = crate::process::stage_policy();
-    policy.cancel = Some(watch.cancel_flag());
-    watch.verdict(ci_live_stages(root, &policy))?;
+    watch.verdict(ci_live_stages(root, &watch.stage_policy()))?;
     println!("ci-live: PASS");
     Ok(())
 }
