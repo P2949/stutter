@@ -239,8 +239,11 @@ impl LiveExperimentManager {
         }
 
         // An obligation recorded by an earlier, unverified attempt is met.
-        if acknowledged {
-            Self::retire_kept_durably(input, &experiment.experiment_id);
+        // Left in the ledger, a met obligation would be replayed by the next start over whatever is set by then, so the
+        // experiment stays current until the entry is gone.
+        if acknowledged && !Self::retire_kept_durably(input, &experiment.experiment_id) {
+            self.current = Some(experiment);
+            anyhow::bail!("rollback verified, but its ledger entry could not be retired");
         }
         self.restore_acknowledged = None;
 

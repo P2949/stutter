@@ -102,3 +102,36 @@ fn an_unproved_experiment_rollback_stays_current_and_a_worker_token_is_not_sent_
     assert_eq!(roll_back(&mut manager, &mut executor), (false, 1));
     assert!(read_kept_ledger(&ledger).unwrap().entries.is_empty());
 }
+
+#[test]
+fn a_met_obligation_that_cannot_leave_the_ledger_keeps_the_experiment_current() {
+    let input = medium_input(temp_journal_path("unretired"), None);
+    let ledger = kept_ledger_path(input.controller_journal_path.as_ref().unwrap());
+    let mut manager = LiveExperimentManager::new();
+    manager.set_current_for_tests(nice_live_experiment_with_baseline_config());
+    let mut controller_state = ControllerRuntimeState::default();
+    let mut executor = FakeLiveExecutor::default();
+    let mut gone = observation(1_000, 400);
+    gone.target_present = false;
+    let mut roll_back = |manager: &mut LiveExperimentManager, executor: &mut FakeLiveExecutor| {
+        manager
+            .rollback_active_experiment_with_executor(
+                &input,
+                &mut controller_state,
+                &gone,
+                1_000,
+                "test",
+                executor,
+            )
+            .map(|_| manager.current.is_some())
+    };
+    assert!(roll_back(&mut manager, &mut executor).unwrap());
+    let recorded = std::fs::read(&ledger).unwrap();
+    std::fs::write(&ledger, b"not a ledger").unwrap();
+    executor.exits.all = true;
+    assert!(roll_back(&mut manager, &mut executor).is_err());
+    assert!(manager.current.is_some());
+    std::fs::write(&ledger, recorded).unwrap();
+    assert!(!roll_back(&mut manager, &mut executor).unwrap());
+    assert!(read_kept_ledger(&ledger).unwrap().entries.is_empty());
+}
