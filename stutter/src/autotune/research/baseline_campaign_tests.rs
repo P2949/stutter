@@ -39,7 +39,6 @@ thread_local! {
     pub(super) static PROFILE_NOW: std::cell::Cell<Option<crate::autotune::research::child_study::Profile>> =
         const { std::cell::Cell::new(None) };
 }
-
 thread_local! {
     /// Whether the stand-in game reports the rendered resolution in its summary (the real game does).
     pub(super) static REPORT_RESOLUTION: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
@@ -230,13 +229,14 @@ impl NativeHost {
         }
     }
 }
-
 thread_local! {
     /// A health stop the stand-in host reports.
     pub(super) static HEALTH_STOP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl AttemptHost for NativeHost {
+    #[rustfmt::skip]
+    fn display_sha256(&mut self) -> Option<String> { Some("9".repeat(64)) }
     fn health_blocked(&mut self) -> bool {
         HEALTH_STOP.with(std::cell::Cell::get)
     }
