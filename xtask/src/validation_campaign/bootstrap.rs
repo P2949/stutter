@@ -273,6 +273,11 @@ pub fn bootstrap_target(
         return Ok(BootstrapOutcome::BlockedPrivilege);
     }
     let runner = build_runner(&state.repository)?;
+    // The installer checks this too, but only after the loader has run it as root.
+    stutter_core::library_search_path::require_immutable_libraries(
+        &fs::read(&runner).with_context(|| format!("read {}", runner.display()))?,
+    )
+    .map_err(|reason| anyhow::anyhow!("{}: {reason}", runner.display()))?;
     let authorization = authorization_for(
         state,
         &file_sha256(&runner)?,
