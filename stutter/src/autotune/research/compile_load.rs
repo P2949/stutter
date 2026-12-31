@@ -21,7 +21,13 @@ pub struct CompileCase {
     pub compiler: PathBuf,
     /// The SHA-256 of that file; a different file starts no load.
     pub compiler_sha256: String,
+    /// The boundary the compile is judged by, stated in the frozen design: an action costs it too much when its
+    /// throughput beside the treated game is more than this percentage below that beside the control.
+    pub max_throughput_loss_percent: u8,
 }
+
+/// The owner's limit; an intent stating another figure is refused.
+pub(crate) const MAX_THROUGHPUT_LOSS_PERCENT: u8 = 25;
 
 impl CompileCase {
     pub(crate) fn validate(&self) -> anyhow::Result<()> {
@@ -30,6 +36,10 @@ impl CompileCase {
                 && self.compiler_sha256.len() == 64
                 && self.compiler_sha256.bytes().all(|b| b.is_ascii_hexdigit()),
             "a compile case names an absolute compiler and its SHA-256"
+        );
+        anyhow::ensure!(
+            self.max_throughput_loss_percent == MAX_THROUGHPUT_LOSS_PERCENT,
+            "a compile case states the {MAX_THROUGHPUT_LOSS_PERCENT} percent throughput loss limit"
         );
         Ok(())
     }
@@ -225,6 +235,7 @@ mod tests {
         let case = CompileCase {
             compiler: path.clone(),
             compiler_sha256: stutter_core::hash::sha256_hex(&std::fs::read(&path).unwrap()),
+            max_throughput_loss_percent: 25,
         };
         assert!(case.validate().is_ok() && case.matches());
         std::fs::write(&path, "#!/bin/sh\nexit 2\n").unwrap();

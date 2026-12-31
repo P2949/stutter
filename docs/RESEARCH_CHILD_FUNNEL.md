@@ -1028,7 +1028,7 @@ loop's own `select` is not driven by a test: the pause, restart and follow steps
 
 The oracle gate needs this case as well as D1, so a campaign that names no compiler cannot pass it. Planned with the diagnosis cases only when the intent names a compiler:
 
-    "compile_case": {"compiler": "/absolute/path/to/c++", "compiler_sha256": "<sha256 of that file>"}
+    "compile_case": {"compiler": "/absolute/path/to/c++", "compiler_sha256": "<sha256 of that file>", "max_throughput_loss_percent": 25}
 
 During the treated attempt the campaign's own workers, pinned to CPUs the game may use and kept in the load's own
 cgroup, compile one generated source file (no headers) again and again in a private directory of the study, which is

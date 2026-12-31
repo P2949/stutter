@@ -230,6 +230,7 @@ fn a_feature_or_action_study_needs_the_campaigns_own_authorization_for_that_fact
         crate::autotune::research::oracle_cases::diagnosis_case::compile_load::CompileCase {
             compiler: "/usr/bin/cc".into(),
             compiler_sha256: "a".repeat(64),
+            max_throughput_loss_percent: 25,
         },
     );
     for study in &crate::autotune::research::child_study::plan(&compiling).unwrap() {

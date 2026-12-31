@@ -70,6 +70,7 @@ fn only_a_journalled_success_is_rated_even_if_the_last_try_has_work() {
         crate::autotune::research::oracle_cases::diagnosis_case::compile_load::CompileCase {
             compiler: "/nonexistent/c++".into(),
             compiler_sha256: "c".repeat(64),
+            max_throughput_loss_percent: 25,
         },
     );
     write_new(&dir, "intent.json", &serde_json::to_vec(&intent).unwrap()).unwrap();

@@ -14,6 +14,7 @@ fn a_compile_case_compiles_only_while_its_attempt_runs_and_keeps_what_was_finish
     let compile = CompileCase {
         compiler,
         compiler_sha256: stutter_core::hash::sha256_hex(b"stand-in"),
+        max_throughput_loss_percent: 25,
     };
     let mut authorized = parent();
     authorized.compile_case = Some(compile.clone());
@@ -53,6 +54,7 @@ fn an_action_study_with_a_named_compiler_measures_outside_work_on_both_sides() {
     let compile = CompileCase {
         compiler,
         compiler_sha256: stutter_core::hash::sha256_hex(b"stand-in"),
+        max_throughput_loss_percent: 25,
     };
     rig.attempts.parent.compile_case = Some(compile);
     let study = plan(&parent())
@@ -111,6 +113,7 @@ fn interrupted_outside_work_does_not_start_again_for_the_same_try() {
     rig.attempts.parent.compile_case = Some(CompileCase {
         compiler,
         compiler_sha256: stutter_core::hash::sha256_hex(b"stand-in"),
+        max_throughput_loss_percent: 25,
     });
     let study = plan(&parent())
         .unwrap()

@@ -314,5 +314,6 @@ pub(in crate::autotune::research) fn stand_in_compiler(
     crate::autotune::research::oracle_cases::diagnosis_case::compile_load::CompileCase {
         compiler,
         compiler_sha256: stutter_core::hash::sha256_hex(b"stand-in"),
+        max_throughput_loss_percent: 25,
     }
 }

@@ -35,7 +35,10 @@ const MAX_RECORD_BYTES: u64 = 2 * 1024 * 1024;
 const END_SLACK_SECONDS: u64 = 5;
 /// The name the report states the rule under.
 pub(crate) const COMPILE_THRESHOLD: &str = "CompileSlowdownAtMost25Percent";
-const MAX_SLOWDOWN: f64 = 0.25;
+const MAX_SLOWDOWN: f64 =
+    crate::autotune::research::oracle_cases::diagnosis_case::compile_load::MAX_THROUGHPUT_LOSS_PERCENT
+        as f64
+        / 100.0;
 /// The least held time each side of a pair must have been watched for its rate to stand for the pair.
 pub(crate) const MIN_EXPOSURE_SECONDS: u64 = 30;
 /// What the report can say of the compile beside a study. The intent not naming one is said in so many words: a record
