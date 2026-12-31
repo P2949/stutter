@@ -409,7 +409,17 @@ fn load_baseline_samples(
         let (score, timed) = per_epoch(score, summary, &baseline.session.core, run_dir, warnings);
         let (_, scored_samples) = tune::tune_scored_record_counts(&baseline.intervals);
         let intervals_empty = baseline.intervals.is_empty();
-        let valid = timed && !intervals_empty && scored_samples >= BASELINE_MIN_SCORED_SAMPLES;
+        let lost = baseline.session.core.drop_counters.lost_scored_evidence();
+        let write_errors = baseline.session.core.event_stream_write_errors;
+        let complete = lost == 0 && write_errors == 0;
+        if !complete {
+            warnings.push(format!(
+                "baseline {} is incomplete: {lost} events lost, {write_errors} stream write errors",
+                run_dir.display()
+            ));
+        }
+        let valid =
+            timed && complete && !intervals_empty && scored_samples >= BASELINE_MIN_SCORED_SAMPLES;
         if intervals_empty {
             warnings.push(format!(
                 "baseline {} intervals are missing",

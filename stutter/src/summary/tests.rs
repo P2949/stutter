@@ -145,6 +145,19 @@ fn run_diff_summary_tracks_regressions_and_new_scored_tasks() {
 }
 
 #[test]
+fn a_run_from_a_newer_stutter_is_not_summarised() {
+    let dir = temp_dir("newer");
+    let mut session = test_session(Vec::new());
+    session.core.schema_version = serde_json::from_value(999.into()).unwrap();
+    write_session(&dir, &session);
+
+    let refused = build_compact_run_summary(&dir, 5, None);
+
+    assert!(refused.unwrap_err().to_string().contains("newer"));
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn batch_summary_collects_runs_and_structured_errors() {
     let root = temp_dir("batch");
     let run_a = root.join("a");

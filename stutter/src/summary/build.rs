@@ -21,6 +21,7 @@ pub fn build_compact_run_summary(
 ) -> anyhow::Result<CompactRunSummary> {
     let validation = session_io::validate_run_dir_shallow(path)?;
     let session = session_io::load_session(path)?;
+    crate::report::load::refuse_newer_schema(path, &session)?;
     Ok(compact_run_summary_from_session(
         path,
         &session,

@@ -210,6 +210,18 @@ fn is_zero(count: &u64) -> bool {
 }
 
 impl DropCountersSnapshot {
+    /// Losses that take measurements out of a score, so that the run looks better than it was. Stale or
+    /// replaced wakeup records are ordinary coalescing and are not counted.
+    pub fn lost_scored_evidence(&self) -> u64 {
+        self.wakeup_data_insert_failed
+            .saturating_add(self.wakeup_data_consumed_read_failed)
+            .saturating_add(self.ringbuf_reserve_failed)
+            .saturating_add(self.unreadable_counters)
+            .saturating_add(self.consumer_lost_frames)
+            .saturating_add(self.consumer_lost_events)
+            .saturating_add(self.frame_rows_lost)
+    }
+
     pub fn total(&self) -> u64 {
         self.wakeup_data_insert_failed
             .saturating_add(self.unreadable_counters)

@@ -549,3 +549,33 @@ fn frame_p99_metrics_are_captured_structured() {
     fs::remove_dir_all(baseline).ok();
     fs::remove_dir_all(tune).ok();
 }
+
+/// Events that never reached the score make a run look better than it was (PLAN R2-09).
+#[test]
+fn a_baseline_that_lost_events_or_stream_writes_is_not_valid() {
+    let baselines = write_repeated_baselines("lossy-baseline", &[2; 4]);
+    let tune = temp_dir("lossy-tune");
+    write_tune(&tune, RankingConfidence::High, 100);
+    for (idx, dir) in baselines.iter().enumerate() {
+        let mut session = minimal_session(1);
+        if idx % 2 == 0 {
+            session.core.drop_counters.ringbuf_reserve_failed = 1;
+        } else {
+            session.core.event_stream_write_errors = 1;
+        }
+        fs::write(
+            dir.join("session.json"),
+            serde_json::to_vec(&session).unwrap(),
+        )
+        .unwrap();
+    }
+
+    let rec = build_baseline_tune_recommendation_for_baselines(&baselines, &tune).unwrap();
+
+    assert_eq!(rec.baseline_valid_runs, 0);
+    assert_ne!(rec.verdict, TuneRecommendationVerdict::Recommended);
+    for baseline in baselines {
+        fs::remove_dir_all(baseline).ok();
+    }
+    fs::remove_dir_all(tune).ok();
+}
