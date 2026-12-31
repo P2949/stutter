@@ -1,6 +1,7 @@
 //! A bounded tail of an external NDJSON log that another program appends to (PLAN T-08). Each poll reads a bounded
 //! amount of a regular file, an over-long record is discarded to its newline and counted, and a replaced or truncated
-//! log restarts from its beginning without mixing the two.
+//! log restarts from its beginning without mixing the two. What a replaced log still held is read first; what could
+//! not be read is counted.
 
 use std::{
     io::{Read, Seek, SeekFrom},
@@ -20,9 +21,11 @@ pub(crate) struct NdjsonTail {
     path: PathBuf,
     offset: u64,
     identity: Option<(u64, u64)>,
+    /// The log last read, held so that its end can still be read once another takes its name.
+    held: Option<std::fs::File>,
     pending: Vec<u8>,
     discarding: bool,
-    /// Records dropped for being over the limit.
+    /// Records dropped for being over the limit, or left unread in a replaced log.
     oversize: u64,
     taken: u64,
 }
@@ -33,6 +36,7 @@ impl NdjsonTail {
             path: path.to_path_buf(),
             offset: 0,
             identity: None,
+            held: None,
             pending: Vec::new(),
             discarding: false,
             oversize: 0,
@@ -43,13 +47,28 @@ impl NdjsonTail {
     /// Starts after whatever the log already holds.
     pub(crate) fn from_end(path: &Path) -> Self {
         let mut tail = Self::from_start(path);
-        if let Ok(meta) = std::fs::symlink_metadata(path)
-            && meta.is_file()
+        if let Ok(mut file) = crate::mangohud::open_regular(path)
+            && let Ok(meta) = file.metadata()
         {
             tail.offset = meta.len();
             tail.identity = Some((meta.dev(), meta.ino()));
+            // A line half written when the tail starts is not a record; its rest is skipped, not counted invalid.
+            let mut last = *b"\n";
+            if meta.len() > 0
+                && file.seek(SeekFrom::Start(meta.len() - 1)).is_ok()
+                && file.read_exact(&mut last).is_ok()
+            {
+                tail.discarding = last[0] != b'\n';
+            }
+            tail.held = Some(file);
         }
         tail
+    }
+
+    /// Whether the log holds more than has been read.
+    pub(crate) fn has_unread(&self) -> bool {
+        std::fs::symlink_metadata(&self.path)
+            .is_ok_and(|meta| meta.is_file() && meta.len() > self.offset)
     }
 
     /// Records dropped for being over the limit since this was last asked.
@@ -74,7 +93,23 @@ impl NdjsonTail {
         };
         let meta = file.metadata()?;
         let identity = (meta.dev(), meta.ino());
-        if self.identity.is_some_and(|seen| seen != identity) || meta.len() < self.offset {
+        let replaced = self.identity.is_some_and(|seen| seen != identity);
+        let mut records = Vec::new();
+        if replaced || meta.len() < self.offset {
+            // A truncated log's end is gone; a replaced one's is still in the handle held.
+            if replaced && let Some(mut old) = self.held.take() {
+                old.seek(SeekFrom::Start(self.offset))?;
+                (&mut old)
+                    .take(MAX_POLL_BYTES)
+                    .read_to_end(&mut self.pending)?;
+                self.take_lines(&mut records);
+                if old.stream_position()? < old.metadata()?.len() {
+                    self.oversize += 1;
+                }
+            }
+            if !self.pending.is_empty() {
+                self.oversize += 1;
+            }
             self.offset = 0;
             self.pending.clear();
             self.discarding = false;
@@ -82,10 +117,26 @@ impl NdjsonTail {
         self.identity = Some(identity);
 
         file.seek(SeekFrom::Start(self.offset))?;
-        let read = file.take(MAX_POLL_BYTES).read_to_end(&mut self.pending)?;
+        let read = (&mut file)
+            .take(MAX_POLL_BYTES)
+            .read_to_end(&mut self.pending)?;
         self.offset += read as u64;
+        self.held = Some(file);
 
-        let mut records = Vec::new();
+        self.take_lines(&mut records);
+        if self.pending.len() > MAX_RECORD_BYTES {
+            if !self.discarding {
+                self.oversize += 1;
+                self.warn_oversize();
+            }
+            self.discarding = true;
+            self.pending.clear();
+        }
+        Ok(records)
+    }
+
+    /// Moves the complete lines of what is pending into `records`.
+    fn take_lines(&mut self, records: &mut Vec<String>) {
         let mut start = 0;
         while let Some(length) = self.pending[start..].iter().position(|byte| *byte == b'\n') {
             let line = &self.pending[start..start + length];
@@ -104,15 +155,6 @@ impl NdjsonTail {
             }
         }
         self.pending.drain(..start);
-        if self.pending.len() > MAX_RECORD_BYTES {
-            if !self.discarding {
-                self.oversize += 1;
-                self.warn_oversize();
-            }
-            self.discarding = true;
-            self.pending.clear();
-        }
-        Ok(records)
     }
 
     fn warn_oversize(&self) {
@@ -202,6 +244,29 @@ mod tests {
             started.elapsed() < std::time::Duration::from_secs(5),
             "no blocking open"
         );
+    }
+
+    #[test]
+    fn a_replaced_log_is_read_out_and_a_tail_starting_mid_line_skips_its_rest() {
+        use std::io::Write;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("log.ndjson");
+        std::fs::write(&path, "old\nhalf").unwrap();
+        let mut tail = NdjsonTail::from_end(&path);
+        let mut log = std::fs::File::options().append(true).open(&path).unwrap();
+        log.write_all(b"-written\none\n").unwrap();
+        assert_eq!(tail.read_records().unwrap(), ["one"]);
+
+        // Written after the last poll and before the replacement, with a last line never finished.
+        log.write_all(b"two\nunfinished").unwrap();
+        assert!(tail.has_unread());
+        let next = dir.path().join("next");
+        std::fs::write(&next, "three\n").unwrap();
+        std::fs::rename(&next, &path).unwrap();
+        assert_eq!(tail.read_records().unwrap(), ["two", "three"]);
+        assert_eq!(tail.take_oversize(), 1);
+        assert!(!tail.has_unread());
     }
 
     #[test]

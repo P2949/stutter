@@ -17,6 +17,27 @@ impl MonitorSession {
         }
         Ok(())
     }
+    /// What the external logs still hold when the run ends is read. More than one last poll can read is counted as
+    /// lost, like a row that could not be read.
+    pub(crate) async fn drain_external_logs(&mut self) -> anyhow::Result<()> {
+        self.handle_workload_progress_log_tick().await?;
+        self.handle_wayland_presentation_log_tick().await?;
+        self.handle_dmabuf_log_tick().await?;
+        let unread = u64::from(
+            self.wayland_presentation_reader
+                .as_ref()
+                .is_some_and(|reader| reader.has_unread()),
+        ) + u64::from(
+            self.dmabuf_reader
+                .as_ref()
+                .is_some_and(|reader| reader.has_unread()),
+        );
+        self.runtime
+            .frame_rows_lost
+            .fetch_add(unread, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+
     pub(crate) async fn handle_probe_drain(
         &mut self,
         _context: ProbeDrainContext,

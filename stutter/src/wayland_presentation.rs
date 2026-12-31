@@ -41,6 +41,11 @@ impl WaylandPresentationLogReader {
         Ok(events)
     }
 
+    /// Whether the log holds more than has been read.
+    pub fn has_unread(&self) -> bool {
+        self.tail.has_unread()
+    }
+
     /// Records that were invalid or too long since this was last asked.
     pub fn take_lost(&mut self) -> u64 {
         std::mem::take(&mut self.invalid) + self.tail.take_oversize()
