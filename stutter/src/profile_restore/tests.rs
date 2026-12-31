@@ -524,3 +524,49 @@ fn an_accepted_resync_drops_only_that_tokens_records() {
     assert!(!path.exists());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// The production restore itself keeps what a narrowed write left as Stutter's: a mask naming a CPU this machine does
+/// not have is narrowed by the kernel like a cpuset narrows one.
+#[test]
+fn a_narrowed_restore_writes_what_it_left_back_to_the_restore_file() {
+    let mut child = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let tid: stutter_core::ids::Tid = child.id().into();
+    let stat = std::fs::read_to_string(format!("/proc/{}/stat", child.id())).unwrap();
+    let started: u64 = stat
+        .rsplit_once(')')
+        .unwrap()
+        .1
+        .split_whitespace()
+        .nth(19)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let current = crate::affinity::read_allowed_mask(tid).unwrap();
+    let absent = crate::affinity::CpuMask::parse("0-1023").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("restore.json");
+    let state = ProfileRestoreState {
+        affinity_records: vec![crate::affinity::AffinityRecord {
+            tid,
+            process_pid: Some(child.id().into()),
+            process_starttime_ticks: Some(started),
+            task_starttime_ticks: Some(started),
+            original_mask: absent.clone(),
+            applied_mask: current,
+        }],
+        ..ProfileRestoreState::default()
+    };
+    super::save::save_restore_state(&path, &state).unwrap();
+
+    assert!(restore_saved(&path).is_err());
+    let kept = load_restore_state(&path).unwrap();
+    let left = crate::affinity::read_allowed_mask(tid).unwrap();
+    assert_ne!(left, absent);
+    assert_eq!(kept.affinity_records[0].applied_mask, left);
+    assert_eq!(kept.affinity_records[0].original_mask, absent);
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
