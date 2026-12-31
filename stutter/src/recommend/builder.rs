@@ -5,6 +5,7 @@ use anyhow::Context;
 use super::{
     baseline_sample::{BaselineSample, ensure_distinct_runs, per_epoch, read_tune_summary},
     frame_rate::{incomparable_evidence, rate_per_thousand},
+    hardware::differing_host,
     model::{
         BaselineTuneConfidenceMetadata, BaselineTuneRecommendation,
         BaselineTuneRecommendationOptions,
@@ -186,6 +187,18 @@ pub fn build_baseline_tune_recommendation_for_baselines_with_options(
     }
     let tail_regression_blocks_recommendation = !worse_tail_metrics.is_empty();
 
+    let host_blocks_recommendation = differing_host(
+        &mut warnings,
+        &valid_baselines
+            .iter()
+            .map(|sample| sample.run_dir.as_path())
+            .collect::<Vec<_>>(),
+        &best_candidates
+            .iter()
+            .map(|run| run.run_dir.as_path())
+            .collect::<Vec<_>>(),
+    );
+
     let evidence_blocks_recommendation = incomparable_evidence(
         &mut warnings,
         valid_baselines
@@ -258,6 +271,7 @@ pub fn build_baseline_tune_recommendation_for_baselines_with_options(
             || formal_score_blocks_recommendation
             || tail_regression_blocks_recommendation
             || evidence_blocks_recommendation
+            || host_blocks_recommendation
             || improvement < improvement_threshold
         {
             TuneRecommendationVerdict::NeedsRetest

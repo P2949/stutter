@@ -579,3 +579,40 @@ fn a_baseline_that_lost_events_or_stream_writes_is_not_valid() {
     }
     fs::remove_dir_all(tune).ok();
 }
+
+#[test]
+fn a_baseline_from_another_kernel_supports_no_recommendation() {
+    let baselines = write_repeated_baselines("other-kernel", &[2; 4]);
+    let tune = temp_dir("other-kernel-tune");
+    write_tune(&tune, RankingConfidence::High, 100);
+    let mut tuned = minimal_session(1);
+    tuned.core.metadata.kernel_osrelease = Some("6.18.1".to_owned());
+    let mut summary: serde_json::Value =
+        serde_json::from_slice(&fs::read(tune.join("tuning_summary.json")).unwrap()).unwrap();
+    let run = temp_dir("other-kernel-run");
+    fs::write(
+        run.join("session.json"),
+        serde_json::to_vec(&tuned).unwrap(),
+    )
+    .unwrap();
+    for candidate in summary["candidates"].as_array_mut().unwrap() {
+        candidate["run_dir"] = serde_json::to_value(&run).unwrap();
+    }
+    fs::write(
+        tune.join("tuning_summary.json"),
+        serde_json::to_vec(&summary).unwrap(),
+    )
+    .unwrap();
+
+    let rec = build_baseline_tune_recommendation_for_baselines(&baselines, &tune).unwrap();
+
+    assert_ne!(rec.verdict, TuneRecommendationVerdict::Recommended);
+    assert!(
+        rec.warnings.iter().any(|w| w.contains("another kernel")),
+        "{:?}",
+        rec.warnings
+    );
+    for dir in baselines.into_iter().chain([tune, run]) {
+        fs::remove_dir_all(dir).ok();
+    }
+}
