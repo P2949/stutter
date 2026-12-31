@@ -370,6 +370,10 @@ fn installation_is_the_frozen_one(
             .is_none_or(|expected| {
                 installation.launcher_executable_sha256.as_ref() == Some(expected)
             })
+        && intent
+            .game_content_sha256
+            .as_ref()
+            .is_none_or(|expected| installation.content_sha256.as_ref() == Some(expected))
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@ pub(super) fn validate(intent: &ResearchIntentV1) -> anyhow::Result<()> {
     ]
     .into_iter()
     .chain(intent.launcher_executable_sha256.iter())
+    .chain(intent.game_content_sha256.iter())
     .chain(intent.tools.iter().map(|tool| &tool.identity_sha256))
     {
         anyhow::ensure!(

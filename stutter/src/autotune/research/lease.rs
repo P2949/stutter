@@ -56,6 +56,8 @@ pub struct CampaignFacts {
     pub game_executable_sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launcher_executable_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_content_sha256: Option<String>,
     pub build_id: u64,
     pub tools: Vec<ResearchTool>,
     pub validation_override_present: bool,
@@ -82,6 +84,7 @@ impl CampaignFacts {
         anyhow::ensure!(
             self.game_executable_sha256 == intent.game_executable_sha256
                 && self.launcher_executable_sha256 == intent.launcher_executable_sha256
+                && self.game_content_sha256 == intent.game_content_sha256
                 && self.build_id == intent.build_id,
             "BlockedGameUpdate: campaign context mismatch"
         );

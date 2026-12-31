@@ -289,6 +289,7 @@ pub(crate) mod settlement;
 )]
 pub(crate) mod steam_host;
 pub(crate) use later_games::later_games;
+mod game_content;
 mod steam_inventory;
 #[cfg_attr(
     not(test),
@@ -469,13 +470,14 @@ pub struct ResearchIntentV1 {
     pub study_root: Option<StudyRootIdentity>,
     /// The user's selected Steam Client Experimental branch and exact installed package identity.
     pub steam_client: SteamClientIdentity,
-    /// Digest of the declared full Git revision and running binary SHA-256. Build provenance is
-    /// independently qualified at deployment; this digest alone does not prove a clean tree.
+    /// Digest of the declared full Git revision and running binary SHA-256. Build provenance is independently qualified at deployment; this digest alone does not prove a clean tree.
     pub source_sha256: String,
     pub policy_sha256: String,
     pub game_executable_sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launcher_executable_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_content_sha256: Option<String>,
     pub build_id: u64,
     pub tools: Vec<ResearchTool>,
     pub factors: Vec<ResearchFactor>,
@@ -499,8 +501,7 @@ pub struct ResearchIntentV1 {
     /// Only on a confirmation study's intent: the rule its pilot froze, digest-bound before any run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmation_rule: Option<pilot_rule::FrozenConfirmationRule>,
-    /// Only on a feature or action study's intent: the factor or action it switches off and on over
-    /// one fixed Proton build (see `treatment`). Absent otherwise, so existing digests are unchanged.
+    /// Only on a feature or action study's intent: the factor or action it switches off and on over one fixed Proton build (see `treatment`). Absent otherwise, so existing digests are unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub treatment: Option<TreatmentSpec>,
     /// The longest one attempt of a long-profile study may run (CP-LONG, PLAN section 7), authorized
@@ -508,8 +509,7 @@ pub struct ResearchIntentV1 {
     /// attempt. Absent unless the operator authorized a long window, so existing digests are unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub long_attempt_seconds: Option<u32>,
-    /// Only on a child study's intent: whether its arms ran over cold or warm prefixes, observed before
-    /// the study was created and sealed with it (a sidecar label could be edited after the fact).
+    /// Only on a child study's intent: whether its arms ran over cold or warm prefixes, observed before the study was created and sealed with it (a sidecar label could be edited after the fact).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefix_cohort: Option<String>,
     /// Only on a child study's intent: one arm's own shader or media caches were filled and another's empty when

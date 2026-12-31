@@ -28,6 +28,7 @@ pub(super) fn intent() -> ResearchIntentV1 {
         policy_sha256: "b".repeat(64),
         game_executable_sha256: "c".repeat(64),
         launcher_executable_sha256: None,
+        game_content_sha256: None,
         build_id: 1,
         tools: vec![ResearchTool {
             source: ProtonSource::Ge,

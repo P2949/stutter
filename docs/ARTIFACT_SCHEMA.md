@@ -1214,3 +1214,11 @@ or the observed maximum when the percentile falls in the unbounded last bucket. 
 maximum, the `over_*` thresholds and the histogram itself include every received sample (samples lost
 before userspace are reported by the drop counters), so scoring on them
 is not affected by truncation.
+
+## Research intent: installed content
+
+`game_content_sha256` in a research intent freezes the mod and DLC state: a SHA-256 over every file of the game
+installation (relative path, size, modification time; runtime-written caches and logs excluded) and each installed depot
+with its manifest. `stutter research inventory` prints it as the installation's `content_sha256`. Admission, host
+construction and every launch compare it and refuse with `BlockedGameUpdate` when it differs; a symbolic link inside the
+installation is refused.

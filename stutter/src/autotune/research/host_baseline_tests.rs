@@ -14,6 +14,7 @@ fn game(intent: &ResearchIntentV1) -> CyberpunkInstallation {
         manifest_sha256: "m".repeat(64),
         game_executable_sha256: Some(intent.game_executable_sha256.clone()),
         launcher_executable_sha256: None,
+        content_sha256: None,
         entitlement_verified: false,
         native_benchmark_verified: false,
     }

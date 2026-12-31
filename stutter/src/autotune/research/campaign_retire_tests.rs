@@ -32,6 +32,7 @@ fn campaign(last: Option<ResearchPhase>) -> (tempfile::TempDir, std::path::PathB
         policy_sha256: intent.policy_sha256.clone(),
         game_executable_sha256: intent.game_executable_sha256.clone(),
         launcher_executable_sha256: intent.launcher_executable_sha256.clone(),
+        game_content_sha256: intent.game_content_sha256.clone(),
         build_id: intent.build_id,
         tools: intent.tools.clone(),
         validation_override_present: false,

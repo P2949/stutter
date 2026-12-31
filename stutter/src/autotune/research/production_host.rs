@@ -84,6 +84,10 @@ fn qualify(intent: &ResearchIntentV1, inputs: &ProductionHostInputs) -> anyhow::
     );
     anyhow::ensure!(
         installation.build_id == intent.build_id
+            && intent
+                .game_content_sha256
+                .as_ref()
+                .is_none_or(|expected| installation.content_sha256.as_ref() == Some(expected))
             && installation.game_executable_sha256.as_deref()
                 == Some(intent.game_executable_sha256.as_str()),
         "BlockedGameUpdate: the installed game differs from the frozen intent"
@@ -358,6 +362,7 @@ mod tests {
                 manifest_sha256: "d".repeat(64),
                 game_executable_sha256: Some(intent.game_executable_sha256.clone()),
                 launcher_executable_sha256: None,
+                content_sha256: None,
                 entitlement_verified: true,
                 native_benchmark_verified: false,
             },

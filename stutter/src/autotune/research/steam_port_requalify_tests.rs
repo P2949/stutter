@@ -18,6 +18,7 @@ fn frozen() -> (
         manifest_sha256: "d".repeat(64),
         game_executable_sha256: Some("a".repeat(64)),
         launcher_executable_sha256: Some("c".repeat(64)),
+        content_sha256: None,
         entitlement_verified: true,
         native_benchmark_verified: true,
     };

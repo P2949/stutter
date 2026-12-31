@@ -310,6 +310,7 @@ mod tests {
             manifest_sha256: "d".repeat(64),
             game_executable_sha256: Some(EXE.repeat(32)),
             launcher_executable_sha256: None,
+            content_sha256: None,
             entitlement_verified: true,
             native_benchmark_verified: false,
         }

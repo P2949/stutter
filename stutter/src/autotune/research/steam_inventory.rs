@@ -197,6 +197,8 @@ fn parse_manifest(bytes: &[u8]) -> anyhow::Result<CyberpunkInstallation> {
         manifest_sha256: stutter_core::hash::sha256_hex(bytes),
         game_executable_sha256: None,
         launcher_executable_sha256: None,
+        // The manifest's own part; the files are added once the installation directory is open.
+        content_sha256: None,
         entitlement_verified: false,
         native_benchmark_verified: false,
     })
@@ -213,6 +215,9 @@ pub struct CyberpunkInstallation {
     pub game_executable_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launcher_executable_sha256: Option<String>,
+    /// Every installed file and depot (`game_content`): the mod and DLC state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_sha256: Option<String>,
     pub entitlement_verified: bool,
     pub native_benchmark_verified: bool,
 }
@@ -318,6 +323,11 @@ pub fn inspect_cyberpunk_installation(
     };
     installation.game_executable_sha256 = Some(exe_digest);
     installation.launcher_executable_sha256 = launcher.map(|value| value.sha256);
+    let document = super::vdf::VdfDocument::parse(&bytes)?;
+    installation.content_sha256 = Some(super::game_content::fingerprint(
+        &installation_dir,
+        document.root_object()?,
+    )?);
     Ok(installation)
 }
 
