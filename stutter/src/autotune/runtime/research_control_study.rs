@@ -79,9 +79,13 @@ impl ResearchCoordinator {
                 return refusal;
             }
             let detail = format!("{error:#}");
-            let code = if detail.contains("not empty") {
+            // A refusal that names what moved keeps its name; "Blocked…" itself contains "locked".
+            let named = crate::autotune::research::final_bundle::leading_code(&error.to_string());
+            let code = if let Some(code) = named {
+                code
+            } else if detail.contains("not empty") {
                 "UnsafeToResume"
-            } else if detail.contains("locked") {
+            } else if detail.contains("campaign directory is locked") {
                 "CampaignAlreadyOwned"
             } else {
                 "AdmissionRejected"

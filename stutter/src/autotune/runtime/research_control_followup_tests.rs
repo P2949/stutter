@@ -226,3 +226,32 @@ async fn stale_socket_is_recovered_but_a_live_or_non_socket_path_is_preserved() 
     assert!(ResearchServer::bind(dir.path(), tx).await.is_err());
     assert_eq!(std::fs::read(path).unwrap(), b"keep");
 }
+
+#[test]
+fn an_update_seen_at_admission_is_refused_by_its_own_name() {
+    let (intent, facts) = fixture();
+    let mut game = facts.clone();
+    game.build_id += 1;
+    let mut proton = facts.clone();
+    proton.tools[0].identity_sha256 = "f".repeat(64);
+    for (facts, code) in [
+        (game, "BlockedGameUpdate"),
+        (proton, "ProtonIdentityChanged"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut coordinator = ResearchCoordinator::new(
+            Some(dir.path().to_path_buf()),
+            Some(facts),
+            "BlockedHostIdentity",
+        );
+        let refused = send(
+            &mut coordinator,
+            ResearchRequest::Submit {
+                intent: Box::new(intent.clone()),
+            },
+            100,
+        );
+        assert!(refused.contains(code), "{refused}");
+    }
+}
