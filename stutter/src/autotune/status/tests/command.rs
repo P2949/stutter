@@ -69,6 +69,31 @@ fn load_autotune_status_prefers_daemon_state_snapshot_when_present() {
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].candidate_name, "game-ccx");
     assert_eq!(kept[0].action_kind, "cpu_affinity_profile");
+    assert_eq!(kept[0].doubt, None);
+
+    // An entry from another boot, or one never read back, is not shown as an ordinary kept change.
+    for (field, value, doubt) in [
+        (
+            "boot_id",
+            serde_json::json!("00000000-0000-0000-0000-000000000001"),
+            "recorded before this boot",
+        ),
+        (
+            "restore_acknowledged",
+            serde_json::json!(true),
+            "restore sent but never verified",
+        ),
+    ] {
+        let ledger = dir.join("kept-actions.json");
+        let original = fs::read(&ledger).unwrap();
+        let mut changed: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        changed["entries"][0][field] = value;
+        fs::write(&ledger, serde_json::to_vec(&changed).unwrap()).unwrap();
+        let status = load_autotune_status(&history_path).unwrap();
+        assert_eq!(status.kept_actions[0].doubt.as_deref(), Some(doubt));
+        assert!(render_autotune_status_text(&status).contains(doubt));
+        fs::write(&ledger, original).unwrap();
+    }
 
     fs::remove_dir_all(dir).ok();
 }
@@ -89,6 +114,26 @@ fn command_reads_history_file_and_renders_text() {
         status.active_profile.as_deref(),
         Some("game-main-suggested")
     );
+
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn the_panel_does_not_show_a_history_from_before_this_boot_as_current() {
+    let dir = temp_dir("panel-stale");
+    let history_path = dir.join("history.jsonl");
+    let mut file = fs::File::create(&history_path).unwrap();
+    serde_json::to_writer(&mut file, &kept_event()).unwrap();
+    file.write_all(b"\n").unwrap();
+    file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1))
+        .unwrap();
+
+    let snapshot = crate::autotune::tui_panel::load_autotune_tui_panel_snapshot(
+        &history_path,
+        &dir.join("controller_journal.json"),
+    );
+
+    assert_eq!(snapshot.phase, "Cooldown (stale: written before this boot)");
 
     fs::remove_dir_all(dir).ok();
 }

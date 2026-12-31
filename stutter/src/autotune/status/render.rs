@@ -189,10 +189,14 @@ fn format_kept_actions(actions: &[StatusKeptAction]) -> String {
     actions
         .iter()
         .map(|action| {
-            format!(
+            let mut text = format!(
                 "{} action_id={} action_kind={} safety_class={}",
                 action.candidate_name, action.action_id, action.action_kind, action.safety_class
-            )
+            );
+            if let Some(doubt) = &action.doubt {
+                text.push_str(&format!(" ({doubt})"));
+            }
+            text
         })
         .collect::<Vec<_>>()
         .join("; ")

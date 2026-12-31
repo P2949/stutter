@@ -49,4 +49,7 @@ pub struct StatusKeptAction {
     pub action_kind: String,
     pub safety_class: String,
     pub kept_unix_nanos: u128,
+    /// Why the entry cannot be taken as a change now in place, when it cannot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doubt: Option<String>,
 }

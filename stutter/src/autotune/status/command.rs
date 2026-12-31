@@ -98,12 +98,21 @@ pub(crate) fn snapshot_staleness(path: &Path) -> Option<&'static str> {
 /// results that have since been released.
 fn kept_actions_from_ledger(path: &Path) -> anyhow::Result<Vec<StatusKeptAction>> {
     let entries = read_kept_ledger(path)?.entries;
+    let boot = stutter_core::boot::current_boot_id().ok();
     Ok(entries
         .into_iter()
         .map(|entry| {
             let (action_kind, derived_class) =
                 daemon_profile_action_kind_and_safety_class(entry.action_id.as_str());
+            let doubt = if entry.restore_acknowledged {
+                Some("restore sent but never verified")
+            } else if entry.boot_id != boot {
+                Some("recorded before this boot")
+            } else {
+                None
+            };
             StatusKeptAction {
+                doubt: doubt.map(str::to_owned),
                 candidate_name: entry.candidate,
                 action_id: entry.action_id,
                 action_kind,

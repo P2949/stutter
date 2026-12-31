@@ -147,11 +147,13 @@ pub fn why_not_optimize_output_from_explain(
         health: explain.status.current_health.clone(),
         watchdog: explain.status.watchdog.clone(),
         why_no_optimize: explain.status_explanation.why_no_optimize.clone(),
+        // What a daemon that no longer runs had selected is not a current selection.
         planner: explain
             .status
             .state
             .last_decision
             .as_ref()
+            .filter(|_| explain.status.stale.is_none())
             .and_then(|decision| decision.planner.clone()),
         recent_decisions: explain.status.recent_decisions.clone(),
         manual_restore_command: explain.status.manual_restore_command.clone(),

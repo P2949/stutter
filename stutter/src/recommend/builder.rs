@@ -187,15 +187,25 @@ pub fn build_baseline_tune_recommendation_for_baselines_with_options(
     }
     let tail_regression_blocks_recommendation = !worse_tail_metrics.is_empty();
 
+    // A run directory recorded relative to where the tune ran, or since moved, is still beside its summary.
+    let tuned_run_dirs = best_candidates
+        .iter()
+        .map(|run| {
+            let beside = run.run_dir.file_name().map(|name| tune_dir.join(name));
+            beside
+                .filter(|dir| dir.is_dir())
+                .unwrap_or_else(|| run.run_dir.clone())
+        })
+        .collect::<Vec<_>>();
     let host_blocks_recommendation = differing_host(
         &mut warnings,
         &valid_baselines
             .iter()
             .map(|sample| sample.run_dir.as_path())
             .collect::<Vec<_>>(),
-        &best_candidates
+        &tuned_run_dirs
             .iter()
-            .map(|run| run.run_dir.as_path())
+            .map(std::path::PathBuf::as_path)
             .collect::<Vec<_>>(),
     );
 

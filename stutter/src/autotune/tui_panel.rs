@@ -9,7 +9,10 @@ use crate::autotune::{
     },
     history::{AutotuneHistoryEvent, default_autotune_history_path, read_autotune_history_events},
     planner::PlannerSummary,
-    status::{normalized_decision, rollback_available_from_events},
+    status::{
+        daemon_state_path_for_history_path, normalized_decision, rollback_available_from_events,
+        snapshot_staleness,
+    },
 };
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -101,9 +104,17 @@ pub fn load_autotune_tui_panel_snapshot(
         return snapshot;
     };
 
+    // The history of a daemon that no longer runs says what it did, not what is happening.
+    let stale = snapshot_staleness(&daemon_state_path_for_history_path(history_path))
+        .or_else(|| snapshot_staleness(history_path));
+    let phase = match stale {
+        Some(stale) => format!("{:?} (stale: {stale})", last.phase),
+        None => format!("{:?}", last.phase),
+    };
+
     AutotuneTuiPanelSnapshot {
         mode: format!("{:?}", last.mode),
-        phase: format!("{:?}", last.phase),
+        phase,
         current_profile: current_profile_from_events(&history_events)
             .or_else(|| current_profile_from_journal(journal_record.as_ref())),
         baseline_score: latest_baseline_score(&history_events),

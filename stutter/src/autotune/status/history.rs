@@ -179,6 +179,7 @@ fn kept_actions_from_events(events: &[AutotuneHistoryEvent]) -> Vec<StatusKeptAc
             kept.insert(
                 action_id.clone(),
                 StatusKeptAction {
+                    doubt: None,
                     candidate_name: event
                         .decision
                         .candidate_name

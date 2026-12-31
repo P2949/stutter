@@ -89,6 +89,7 @@ fn kept_actions_from_daemon_state(state: &DaemonState) -> Vec<StatusKeptAction> 
         .held_actions
         .iter()
         .map(|held| StatusKeptAction {
+            doubt: None,
             candidate_name: held.candidate_name.clone(),
             action_id: held.action_id.clone(),
             action_kind: held.action_kind.clone(),

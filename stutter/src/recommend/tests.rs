@@ -307,9 +307,15 @@ fn write_tune_with_candidates(
     dir: &Path,
     confidence: RankingConfidence,
     best_score: u64,
-    candidates: Vec<TuneCandidateSummary>,
+    mut candidates: Vec<TuneCandidateSummary>,
 ) {
     fs::create_dir_all(dir).unwrap();
+    // Each tuned run is recorded beside the summary, on the machine the baselines were.
+    for (index, run) in candidates.iter_mut().enumerate() {
+        run.run_dir = dir.join(format!("{}-{index}", run.profile));
+        fs::create_dir_all(&run.run_dir).unwrap();
+        write_baseline(&run.run_dir, run.over_5ms, run.scored_samples);
+    }
     let summary = TuneSummary {
         schema_version: 1,
         tree_pid: 42,

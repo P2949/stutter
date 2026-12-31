@@ -27,8 +27,10 @@ pub fn run_watch_command(
         if index == 0 || input.verbose {
             print!("{}", render_watch_line(&output));
         }
+        // A stale snapshot reports nothing happening now.
         if let Some(notification) = previous
             .as_ref()
+            .filter(|_| output.stale.is_none())
             .and_then(|old| render_watch_notification(old, &signature))
         {
             println!("notification: {notification}");
@@ -115,9 +117,9 @@ pub fn render_watch_line(output: &DaemonStatusOutput) -> String {
         .map(|decision| decision.decision.as_str())
         .unwrap_or("none");
 
-    // With no snapshot read, the default state is not what the daemon is doing.
+    // With no snapshot read, or one a daemon no longer writes, its state is not what a daemon is doing.
     let read = |value: &str| {
-        if output.state_loaded {
+        if output.state_loaded && output.stale.is_none() {
             value.to_owned()
         } else {
             "unknown".to_owned()
@@ -128,8 +130,13 @@ pub fn render_watch_line(output: &DaemonStatusOutput) -> String {
         read(output.state.phase.lifecycle_label()),
     );
     let (workload, action, rollback) = (read(&workload), read(action), read(rollback));
+    let stale = output
+        .stale
+        .as_ref()
+        .map(|reason| format!(" stale=\"{reason}\""))
+        .unwrap_or_default();
     format!(
-        "daemon mode={} phase={} health={} watchdog_ok={} workload={} action={} rollback={} last_decision={} restore=\"{}\"\n",
+        "daemon mode={} phase={} health={} watchdog_ok={} workload={} action={} rollback={} last_decision={}{stale} restore=\"{}\"\n",
         mode,
         phase,
         output.current_health.state.as_str(),
@@ -211,6 +218,11 @@ mod tests {
         let line = render_watch_line(&output);
         println!("LINE: {}", line);
         assert!(line.contains("mode=apply-low-risk phase=apply health=healthy watchdog_ok=true"));
+        output.stale = Some("its writer has exited".to_owned());
+        let line = render_watch_line(&output);
+        assert!(line.contains("mode=unknown phase=unknown"), "{line}");
+        assert!(line.contains("stale=\"its writer has exited\""), "{line}");
+        output.stale = None;
 
         let signature = DaemonWatchSignature::from_output(&output);
         let mut next = signature.clone();
