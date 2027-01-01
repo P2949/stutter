@@ -15,6 +15,11 @@ fn child_receipt_slots_must_join_unique_completed_attempts() {
     assert!(!projection::child_receipt_attempts_match(&child));
     child["completed_attempts"] = Value::Null;
     assert!(!projection::child_receipt_attempts_match(&child));
+    // A try that never completed still left its telemetry.
+    child["completed_attempts"] = serde_json::json!([1]);
+    child["completed_processes"] = serde_json::json!([{ "slot": 1 }]);
+    assert!(projection::child_receipt_attempts_match(&child));
+    child["completed_attempts"] = Value::Null;
     child["completed_processes"] = Value::Null;
     child["telemetry_receipts"] = Value::Null;
     assert!(projection::child_receipt_attempts_match(&child));
@@ -141,7 +146,45 @@ fn process_and_telemetry_projections_reject_duplicate_slots_and_invalid_time_ord
     let mut repeated_attempt = telemetry.clone();
     let receipt = repeated_attempt[0].clone();
     repeated_attempt.as_array_mut().unwrap().push(receipt);
-    assert!(!projection::telemetry_receipts(&repeated_attempt));
+    // A retried slot has one receipt per try; an unmeasured source has no alignment.
+    assert!(projection::telemetry_receipts(&repeated_attempt));
+    let mut produced = telemetry.clone();
+    produced[0]["clock_alignment_ns"] = Value::Null;
+    produced[0]["source_generation"] = 3.into();
+    for verdict in ["ClockUncertain", "TooFewFrames", "Stale", "Lossy"] {
+        produced[0]["frame_verdict"] = verdict.into();
+        assert!(projection::telemetry_receipts(&produced), "{verdict}");
+    }
+    produced[0]["frame_verdict"] = "/home/someone".into();
+    assert!(!projection::telemetry_receipts(&produced));
+
+    // And the observer's own record, unmeasured clock and all.
+    let receipt = crate::autotune::research::telemetry_observer::AttemptTelemetry {
+        attempt: Some(0),
+        pid: stutter_core::ids::Pid::new(7),
+        start_ticks: 9,
+        uid: 1000,
+        frames: 2,
+        delivered_frames: 2,
+        old_epoch_frames: 0,
+        unplaced_rows: 0,
+        replayed_rows: 0,
+        source_bound_to_game: false,
+        dropped_frames: 0,
+        unexplained_gaps: 0,
+        source_healthy: false,
+        snapshots: 1,
+        source_epochs: 1,
+        source_generation: Some(4),
+        frame_seconds: vec![(100, 2)],
+        frame_seconds_truncated: false,
+        competing_targets: 0,
+        clock_alignment_ns: None,
+        frame_verdict: "ClockUncertain",
+    };
+    assert!(projection::telemetry_receipts(&serde_json::json!([
+        receipt
+    ])));
 }
 
 #[test]

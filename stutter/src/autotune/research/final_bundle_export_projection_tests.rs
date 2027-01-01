@@ -215,40 +215,7 @@ fn child_process_and_telemetry_arrays_are_typed_and_identifiers_are_redacted() {
 
 #[test]
 fn action_receipt_thread_maps_and_exit_ids_are_redacted_to_bounded_counts() {
-    let state = json!({
-        "cpus_allowed": "0-3",
-        "cgroup": "/sys/fs/cgroup/stutter",
-        "tasks": { "123": "0-3", "124": "0-3" },
-        "identity": [88, 1000]
-    });
-    let receipt = json!({
-        "transaction": null,
-        "action": "CpuAffinityProfile",
-        "pid": 7,
-        "start_ticks": 9,
-        "uid": 1000,
-        "original": state,
-        "restored": {
-            "cpus_allowed": "0-3",
-            "cgroup": "/sys/fs/cgroup/stutter",
-            "tasks": { "123": "0-3" },
-            "identity": [88, 1000]
-        },
-        "permitted_unix": 100,
-        "applied_unix": 101,
-        "settled_unix": 102,
-        "applied_clock": null,
-        "settled_clock": null,
-        "measure_from_unix": null,
-        "measure_until_unix": null,
-        "measure_from_clock": null,
-        "measure_until_clock": null,
-        "controller_ended": null,
-        "controller_reason": "private diagnostic path /home/alice/state",
-        "controller_evidence": crate::autotune::research::evidence_producers::controller_evidence((4_000_000, 8_000_000)),
-        "peak_tokens": 1,
-        "exited": [124]
-    });
+    let receipt = produced_receipt();
     let child = json!({
         "study": "ab12",
         "profile": null,
@@ -287,10 +254,21 @@ fn action_receipt_thread_maps_and_exit_ids_are_redacted_to_bounded_counts() {
             .1,
     )
     .unwrap();
+    // What the copy holds passes the check that refuses it otherwise.
+    let bytes = serde_json::to_vec(&exported).unwrap();
+    assert!(
+        schema_holds("proton-comparison.json", &bytes),
+        "{exported:#}"
+    );
     let receipt = &exported["child_reports"][0]["action_receipts"][0];
     assert_eq!(receipt["original"]["tasks"]["count"], 2);
     assert_eq!(receipt["original"]["identity"], json!(["<ID>", "<ID>"]));
     assert_eq!(receipt["exited"], json!(["<ID>"]));
+    assert_eq!(receipt["applied"]["root_pid"], "<ID>");
+    assert_eq!(receipt["applied"]["processes"], json!({ "count": 1 }));
+    assert_eq!(receipt["exited_processes"], json!([]));
+    assert!(!exported.to_string().contains("4321"));
+    assert!(!exported.to_string().contains("987654"));
     assert_eq!(receipt["controller_reason"], "ControllerReported");
     assert_eq!(
         receipt["controller_evidence"]["objective"],
@@ -412,4 +390,70 @@ fn capability_matrix_rejects_tampered_control_values_and_invalid_native_modes() 
         "capability-matrix.json",
         &serde_json::to_vec(&native).unwrap()
     ));
+}
+
+/// A receipt as the gate itself writes it, so the export is held to what production produces.
+fn produced_receipt() -> Value {
+    use crate::autotune::research::{
+        ResearchAction,
+        action_child::ChildTarget,
+        action_gate::{ActionReceipt, GateEvidence, KernelState, ProcessKernelState},
+    };
+    let state = |tasks: &[u32]| KernelState {
+        root_pid: Some(4321),
+        cpus_allowed: "0-3".into(),
+        cgroup: "/sys/fs/cgroup/stutter".into(),
+        tasks: tasks.iter().map(|tid| (*tid, "0-3".to_owned())).collect(),
+        processes: [(
+            4321,
+            ProcessKernelState {
+                parent_pid: 4320,
+                start_ticks: 987_654,
+                uid: 1000,
+                cgroup: "/sys/fs/cgroup/stutter".into(),
+            },
+        )]
+        .into(),
+        identity: Some((88, 1000)),
+    };
+    let receipt = ActionReceipt {
+        transaction: None,
+        action: ResearchAction::CpuAffinityProfile,
+        target: ChildTarget {
+            pid: stutter_core::ids::Pid::new(7),
+            start_ticks: 9,
+            uid: 1000,
+        },
+        original: state(&[123, 124]),
+        applied: state(&[123, 124]),
+        restored: state(&[123]),
+        permitted_unix: 100,
+        applied_unix: 101,
+        settled_unix: 102,
+        applied_clock: None,
+        settled_clock: None,
+        measured: None,
+        measure_from_clock: None,
+        measure_until_clock: None,
+        ended: Some((
+            "reverted".into(),
+            "private diagnostic path /home/alice/state".into(),
+            serde_json::to_value(
+                crate::autotune::research::evidence_producers::controller_evidence((
+                    4_000_000, 8_000_000,
+                )),
+            )
+            .unwrap(),
+        )),
+        peak_tokens: 1,
+    };
+    GateEvidence {
+        settled: Vec::new(),
+        clean: true,
+        receipts: vec![receipt],
+        kernel_state_proven: true,
+        superseded_externally: false,
+    }
+    .receipts_json()[0]
+        .clone()
 }

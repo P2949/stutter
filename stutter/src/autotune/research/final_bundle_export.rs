@@ -38,7 +38,8 @@ const REPLACED_KEYS: [(&str, &str); 5] = [
 ];
 
 /// Keys whose numbers identify this machine's processes, users and sessions.
-const NUMERIC_IDENTIFIERS: [&str; 14] = [
+const NUMERIC_IDENTIFIERS: [&str; 15] = [
+    "root_pid",
     "uid",
     "gid",
     "pid",
@@ -120,12 +121,16 @@ pub(super) fn redact_value(value: &mut Value, local: &Local) {
             // Action receipts contain private thread-ID maps and process identity tuples. The redacted
             // projection retains the number of threads and the presence of the identity while removing
             // raw kernel identifiers. Exited thread IDs are similarly replaced in place.
-            if let Some(count) = map
-                .get("tasks")
-                .and_then(Value::as_object)
-                .map(serde_json::Map::len)
-            {
-                map.insert("tasks".to_owned(), json!({ "count": count }));
+            // The process map is keyed by PID in the same way.
+            for key in ["tasks", "processes"] {
+                let count = map
+                    .get(key)
+                    .and_then(Value::as_object)
+                    .filter(|kept| !(kept.len() == 1 && kept.contains_key("count")))
+                    .map(serde_json::Map::len);
+                if let Some(count) = count {
+                    map.insert(key.to_owned(), json!({ "count": count }));
+                }
             }
             if let Some(Value::Array(identity)) = map.get_mut("identity") {
                 for id in identity {
@@ -134,10 +139,12 @@ pub(super) fn redact_value(value: &mut Value, local: &Local) {
                     }
                 }
             }
-            if let Some(Value::Array(exited)) = map.get_mut("exited") {
-                for id in exited {
-                    if id.is_number() {
-                        *id = "<ID>".into();
+            for key in ["exited", "exited_processes"] {
+                if let Some(Value::Array(exited)) = map.get_mut(key) {
+                    for id in exited {
+                        if id.is_number() {
+                            *id = "<ID>".into();
+                        }
                     }
                 }
             }

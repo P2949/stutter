@@ -25,7 +25,8 @@ env_logger = { workspace = true }
 libc = { workspace = true }
 log = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
+# Exact float parsing: verification compares recomputed figures and digests with parsed ones.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 socket2 = { workspace = true }
 inferno = { workspace = true }
 thiserror = { workspace = true }

@@ -99,6 +99,7 @@ pub(super) fn arm_status(status: &str) -> bool {
         "refused_NonPositiveBaseline",
         "refused_NonPositiveCandidate",
         "refused_UnequalPairing",
+        "refused_NoFrozenRule",
     ]
     .contains(&status)
 }
@@ -303,32 +304,47 @@ pub(super) fn telemetry_receipts(value: &Value) -> bool {
         "clock_alignment_ns",
         "frame_verdict",
     ];
+    // What `telemetry_observer::verdict_name` writes, and the states verification adds.
+    const VERDICTS: &[&str] = &[
+        "Eligible",
+        "Ineligible",
+        "Unavailable",
+        "Truncated",
+        "DuplicateProducer",
+        "DuplicateSwapchain",
+        "WrongRenderer",
+        "Lossy",
+        "Stale",
+        "TooFewFrames",
+        "ClockUncertain",
+    ];
     const DELIVERY: &[&str] = &[
         "delivered_frames",
         "old_epoch_frames",
         "unplaced_rows",
         "replayed_rows",
     ];
-    let mut attempts = std::collections::BTreeSet::new();
+    // A retried slot has a receipt for each try, so slots may repeat.
     value.as_array().is_some_and(|rows| {
         rows.iter().all(|row| {
-            object_fields(row, KEYS, DELIVERY)
+            object_fields(row, KEYS, &[DELIVERY, &["source_generation"]].concat())
+                && ["source_generation", "clock_alignment_ns"]
+                    .iter()
+                    .all(|key| row.get(key).is_none_or(|v| is_or_null(v, Value::is_u64)))
+                && is_or_null(&row["attempt"], Value::is_u64)
                 && DELIVERY
                     .iter()
                     .all(|key| row.get(key).is_none_or(Value::is_u64))
                 && [
-                    "attempt",
                     "frames",
                     "dropped_frames",
                     "unexplained_gaps",
                     "snapshots",
                     "source_epochs",
                     "competing_targets",
-                    "clock_alignment_ns",
                 ]
                 .iter()
                 .all(|key| row[*key].is_u64())
-                && attempts.insert(row["attempt"].as_u64().unwrap_or(u64::MAX))
                 && ["pid", "start_ticks", "uid"]
                     .iter()
                     .all(|key| identifier(&row[*key]))
@@ -362,8 +378,7 @@ pub(super) fn telemetry_receipts(value: &Value) -> bool {
                         valid
                     })
                 })
-                && ["Eligible", "Ineligible", "Unavailable", "Truncated"]
-                    .contains(&row["frame_verdict"].as_str().unwrap_or(""))
+                && VERDICTS.contains(&row["frame_verdict"].as_str().unwrap_or(""))
         })
     })
 }
@@ -429,7 +444,8 @@ pub(super) fn child_receipt_attempts_match(row: &Value) -> bool {
             })
         })
     };
-    rows_belong("completed_processes", "slot") && rows_belong("telemetry_receipts", "attempt")
+    // Telemetry is taken for any try whose game was seen, including tries that never completed.
+    rows_belong("completed_processes", "slot")
 }
 
 pub(super) fn study_summaries(value: &Value) -> bool {
@@ -502,7 +518,9 @@ pub(super) fn action_comparisons(value: &Value) -> bool {
                 ],
                 &[],
             ) && row["study"].is_string()
-                && (row["status"] == "MeasuredRunnableLatency"
+                // Null: the study could not be reconstructed, so it has no report and no status.
+                && (row["status"].is_null()
+                    || row["status"] == "MeasuredRunnableLatency"
                     || arm_status(row["status"].as_str().unwrap_or("")))
                 && is_or_null(&row["pairs"], Value::is_u64)
                 && is_or_null(&row["numeric_verdict"], |v| {
@@ -526,7 +544,20 @@ pub(super) fn action_comparisons(value: &Value) -> bool {
 }
 
 fn action_kernel_state(value: &Value) -> bool {
-    object_fields(value, &["cpus_allowed", "cgroup", "tasks", "identity"], &[])
+    object_fields(
+        value,
+        &[
+            "root_pid",
+            "cpus_allowed",
+            "cgroup",
+            "tasks",
+            "processes",
+            "identity",
+        ],
+        &[],
+    ) && is_or_null(&value["root_pid"], identifier)
+        && object_fields(&value["processes"], &["count"], &[])
+        && value["processes"]["count"].is_u64()
         && value["cpus_allowed"].is_string()
         && value["cgroup"].is_string()
         && object_fields(&value["tasks"], &["count"], &[])
@@ -572,6 +603,7 @@ pub(super) fn action_receipts(value: &Value) -> bool {
         "start_ticks",
         "uid",
         "original",
+        "applied",
         "restored",
         "permitted_unix",
         "applied_unix",
@@ -587,6 +619,7 @@ pub(super) fn action_receipts(value: &Value) -> bool {
         "controller_evidence",
         "peak_tokens",
         "exited",
+        "exited_processes",
     ];
     value.as_array().is_some_and(|rows| {
         rows.iter().all(|row| {
@@ -598,6 +631,7 @@ pub(super) fn action_receipts(value: &Value) -> bool {
                     .iter()
                     .all(|key| identifier(&row[*key]))
                 && action_kernel_state(&row["original"])
+                && action_kernel_state(&row["applied"])
                 && action_kernel_state(&row["restored"])
                 && [
                     "permitted_unix",
@@ -643,9 +677,11 @@ pub(super) fn action_receipts(value: &Value) -> bool {
                             &row["controller_evidence"]["magnitude_percent"],
                             Value::is_number,
                         )))
-                && row["exited"]
-                    .as_array()
-                    .is_some_and(|ids| ids.iter().all(|id| id == "<ID>"))
+                && ["exited", "exited_processes"].iter().all(|key| {
+                    row[*key]
+                        .as_array()
+                        .is_some_and(|ids| ids.iter().all(|id| id == "<ID>"))
+                })
         })
     })
 }

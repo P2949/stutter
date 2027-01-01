@@ -566,6 +566,7 @@ pub fn report_is_typed(value: &Value) -> bool {
                 "native_context_consistent_unqualified"
                     | "unqualified_provenance"
                     | "ActionMetricUnavailable"
+                    | "refused_NoFrozenRule"
             ) || refusals
                 .iter()
                 .any(|refused| arm.status == format!("refused_{refused:?}"));
