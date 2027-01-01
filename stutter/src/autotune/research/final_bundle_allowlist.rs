@@ -58,10 +58,11 @@ pub(super) const FILES: [&str; 11] = [
 
 pub(crate) const RESTORE_BASIS: &str = "true only when the campaign planned an action study, every planned action and \
     pressure-control study is shown to have left nothing behind, and no research prefix still carries an unrestored \
-    settings edit. Nothing left behind means: restored, with reconstructed receipts tied to completed attempts treated On and no issued worker token \
-    outstanding; or no mutation, or never started, in a study not called qualified; or blocked or deferred before it \
-    had any study directory. Unknown is false and it is never inferred from other statuses. The receipts are in \
-    action-transactions.json.";
+    settings edit. Nothing left behind means: restored, with reconstructed receipts showing each acted-on process \
+    returned to its original state and no issued worker token outstanding (a qualified study's receipts are also tied \
+    to completed attempts treated On); or no mutation, or never started, in a study not called qualified; or blocked \
+    or deferred before it had any study directory. Unknown is false and it is never inferred from other statuses. The \
+    receipts are in action-transactions.json.";
 
 /// The top-level keys each fixed-shape bundle file may hold; `None` for a name with no fixed shape.
 pub fn schema_keys(name: &str) -> Option<&'static [&'static str]> {
