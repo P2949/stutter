@@ -59,4 +59,15 @@ impl ResearchCoordinator {
     ) {
         self.cooldown = Some(cooldown);
     }
+
+    /// Seal what the controller held, once, in the campaign's directory. Called where a campaign ends; a campaign with
+    /// no directory or no reading leaves none, and its report says unknown.
+    pub(in crate::autotune::runtime) fn seal_cooldown(&self) {
+        let (Some(cooldown), Some(dir)) = (&self.cooldown, self.open_campaign_study_dir()) else {
+            return;
+        };
+        if let Err(error) = crate::autotune::research::cooldown_record::seal(&dir, cooldown) {
+            log::warn!("controller cooldown was not sealed: {error:#}");
+        }
+    }
 }

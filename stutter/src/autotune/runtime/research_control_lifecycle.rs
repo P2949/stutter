@@ -62,6 +62,7 @@ impl ResearchCoordinator {
             }
         };
         let report_persisted = self.driver.is_some().then(|| self.persist_report());
+        self.seal_cooldown();
         let report_failed = report_persisted == Some(false);
         let phase = if cause.is_some_and(|class| {
             class != crate::autotune::research::driver::FailureClass::Integrity
@@ -154,6 +155,7 @@ impl ResearchCoordinator {
             }
         };
         let report_persisted = self.driver.is_some().then(|| self.persist_report());
+        self.seal_cooldown();
         let report_failed = report_persisted == Some(false);
         let phase = if cause == Some(crate::autotune::research::driver::FailureClass::Integrity) {
             ResearchPhase::Aborted

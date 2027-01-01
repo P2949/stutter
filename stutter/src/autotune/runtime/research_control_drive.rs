@@ -515,6 +515,7 @@ impl ResearchCoordinator {
                 return;
             }
         }
+        self.seal_cooldown();
         self.settle_terminal(terminal, code, cause);
     }
 

@@ -43,4 +43,17 @@ fn each_cooling_action_is_counted_once_with_its_longest_wait() {
     let snapshot = CooldownSnapshot::of(None, &memory, 50 * SECOND);
     assert_eq!(snapshot.actions_cooling, 1);
     assert_eq!(snapshot.longest_action_remaining_seconds, Some(20));
+    // A later result with no cooldown supersedes the earlier one: nothing holds the action back any more.
+    memory.record_result(CandidateResultRecordInput {
+        candidate: &second,
+        context: &context,
+        now_unix_nanos: 2_000,
+        result: CandidateMemoryResult::Kept,
+        diagnostic_baseline_raw_score_total: Some(100),
+        diagnostic_current_raw_score_total: Some(90),
+        rollback_reason: None,
+        cooldown_expires_unix_nanos: None,
+    });
+    let snapshot = CooldownSnapshot::of(None, &memory, 50 * SECOND);
+    assert_eq!(snapshot.actions_cooling, 0, "{snapshot:?}");
 }

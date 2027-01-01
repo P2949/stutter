@@ -470,7 +470,7 @@ fn cooldown(out: &mut String, response: &Value) {
     };
     let _ = writeln!(
         out,
-        "- Cooldown remaining when sealed (unix {}): controller {}, memory hold {}; {} action(s) cooling, longest {}.",
+        "- Cooldown remaining when sealed (unix {}): controller {}, memory hold {}; {} action(s) in a timed cooldown, longest {}.",
         snapshot.captured_unix_seconds,
         left(snapshot.controller_remaining_seconds),
         left(snapshot.held_remaining_seconds),

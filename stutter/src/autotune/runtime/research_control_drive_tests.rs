@@ -114,6 +114,21 @@ fn phase(coordinator: &ResearchCoordinator) -> Option<ResearchPhase> {
         .map(|active| active.lease.phase())
 }
 
+fn cooling() -> crate::autotune::research::cooldown_record::CooldownSnapshot {
+    crate::autotune::research::cooldown_record::CooldownSnapshot::of(
+        Some(290_000_000_000),
+        &Default::default(),
+        200_000_000_000,
+    )
+}
+
+fn sealed_cooldown(
+    coordinator: &ResearchCoordinator,
+) -> Option<crate::autotune::research::cooldown_record::CooldownSnapshot> {
+    let dir = coordinator.open_campaign_study_dir()?;
+    crate::autotune::research::cooldown_record::sealed(&dir, crate::syscall::geteuid())
+}
+
 fn finished_schedule_is_blocked_until_verified(report_conflict: bool) {
     let campaign = tempfile::tempdir().unwrap();
     let study = tempfile::tempdir().unwrap();
@@ -304,11 +319,13 @@ fn active_budget_exhaustion_preserves_a_partial_report() {
     assert!(reply.contains("await_safe_window"), "{reply}");
     coordinator.drive_attempts(101);
     coordinator.drive_attempts(103);
+    coordinator.set_controller_cooldown(cooling());
     coordinator.drive_attempts(104);
     assert_eq!(
         coordinator.terminal.as_ref().unwrap().code,
         "ActiveBudgetExceeded"
     );
+    assert_eq!(sealed_cooldown(&coordinator), Some(cooling()));
     let report = send(&mut coordinator, ResearchRequest::Report {}, 105);
     assert!(report.contains("\"attempts_sealed\":1"), "{report}");
     assert_eq!(script.lock().unwrap().launches, 1);
@@ -356,11 +373,14 @@ fn cancelling_a_driven_attempt_aborts_the_host_and_settles_aborted() {
     );
     coordinator.drive_attempts(101);
     assert_eq!(phase(&coordinator), Some(ResearchPhase::Launching));
+    coordinator.set_controller_cooldown(cooling());
     let reply = send(&mut coordinator, ResearchRequest::Cancel {}, 102);
     assert!(reply.contains("CancellationRequested"), "{reply}");
     coordinator.drive_attempts(103);
     coordinator.drive_attempts(104);
     assert_eq!(script.lock().unwrap().aborts, 1);
+    // A cancelled campaign never finalizes, and still states what the controller held.
+    assert_eq!(sealed_cooldown(&coordinator), Some(cooling()));
     assert_eq!(script.lock().unwrap().launches, 1);
     assert_eq!(
         coordinator.terminal.as_ref().unwrap().phase,

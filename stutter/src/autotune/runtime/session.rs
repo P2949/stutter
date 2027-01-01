@@ -327,8 +327,10 @@ pub async fn run_autotune_controller_session(
     } else {
         Ok(research_coordinator.take())
     };
+    let cooldown = runtime.cooldown_snapshot();
     let management_result = match management_result {
         Ok(Some(mut coordinator)) => match tokio::task::spawn_blocking(move || {
+            coordinator.set_controller_cooldown(cooldown);
             let now =
                 (crate::audit::unix_nanos_now() / 1_000_000_000).min(u128::from(u64::MAX)) as u64;
             coordinator.shutdown_driver(now)

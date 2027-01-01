@@ -88,7 +88,7 @@ fn the_sealed_cooldown_reaches_the_report_and_the_restore_proof_and_absence_says
         (
             sealed,
             true,
-            "controller 90 s, memory hold none; 2 action(s) cooling, longest 60 s",
+            "controller 90 s, memory hold none; 2 action(s) in a timed cooldown, longest 60 s",
         ),
         (
             response(),
