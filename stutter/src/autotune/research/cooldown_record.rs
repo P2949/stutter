@@ -21,6 +21,9 @@ pub(crate) struct CooldownSnapshot {
     pub held_remaining_seconds: Option<u64>,
     pub actions_cooling: u64,
     pub longest_action_remaining_seconds: Option<u64>,
+    /// Tokens the privileged worker had issued and not restored when asked as the campaign ended (PLAN: zero
+    /// outstanding at campaign close); `None` when it could not be asked or did not say, which is not zero.
+    pub outstanding_root_tokens: Option<u64>,
 }
 
 impl CooldownSnapshot {
@@ -60,6 +63,7 @@ impl CooldownSnapshot {
             held_remaining_seconds: remaining(memory.held_until_unix_nanos),
             actions_cooling: actions.len() as u64,
             longest_action_remaining_seconds: actions.values().copied().max(),
+            outstanding_root_tokens: None,
         }
     }
 }

@@ -81,7 +81,7 @@ fn the_sealed_cooldown_reaches_the_report_and_the_restore_proof_and_absence_says
     let mut sealed = response();
     sealed["controller_cooldown"] = json!({
         "captured_unix_seconds": 100, "controller_remaining_seconds": 90, "held_remaining_seconds": null,
-        "actions_cooling": 2, "longest_action_remaining_seconds": 60 });
+        "actions_cooling": 2, "longest_action_remaining_seconds": 60, "outstanding_root_tokens": 0 });
     let mut invented = response();
     invented["controller_cooldown"] = json!({ "note": "none" });
     for (response, carried, said) in [
@@ -105,6 +105,9 @@ fn the_sealed_cooldown_reaches_the_report_and_the_restore_proof_and_absence_says
             build(&typed_report(), &response).into_iter().collect();
         let proof: Value = serde_json::from_slice(&files["restore-proof.json"]).unwrap();
         assert_eq!(!proof["controller_cooldown"].is_null(), carried, "{proof}");
+        // Unknown is null, never the zero the requirement asks for.
+        assert_eq!(proof["outstanding_root_tokens"] == 0, carried, "{proof}");
+        assert_eq!(proof["outstanding_root_tokens"].is_null(), !carried);
         assert!(
             allowlist::typed_projection_holds("restore-proof.json", &proof),
             "{proof}"

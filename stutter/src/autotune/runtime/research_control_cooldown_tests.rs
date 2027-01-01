@@ -63,7 +63,12 @@ fn a_campaign_ended_by_recovery_seals_the_cooldown_and_a_finished_one_is_not_add
     assert_eq!(recovered.terminal_code, Some("InterruptedBeforeDispatch"));
     assert!(recovered.ended_now);
     restarted.finish_recovery(Ok(recovered));
+    // No worker to ask: the count is unknown, not zero.
     assert_eq!(sealed(), Some(cooldown));
+    std::fs::remove_file(study_dir.join(crate::autotune::research::cooldown_record::FILE)).unwrap();
+    restarted.set_retire_token_witness(Some(Box::new(|| Ok(2))));
+    restarted.seal_cooldown();
+    assert_eq!(sealed().unwrap().outstanding_root_tokens, Some(2));
 
     // Found already finished at a later start: nothing is written into it.
     std::fs::remove_file(study_dir.join(crate::autotune::research::cooldown_record::FILE)).unwrap();

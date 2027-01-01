@@ -93,7 +93,7 @@ pub(super) fn started_tries(campaign: &File, uid: u32) -> anyhow::Result<(Vec<St
 
 impl ResearchCoordinator {
     /// The worker's outstanding token count, read now.
-    fn fresh_worker_tokens(&self) -> anyhow::Result<usize> {
+    pub(super) fn fresh_worker_tokens(&self) -> anyhow::Result<usize> {
         if let Some(witness) = &self.retire_tokens {
             return witness();
         }

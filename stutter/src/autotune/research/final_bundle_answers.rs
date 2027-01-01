@@ -477,6 +477,14 @@ fn cooldown(out: &mut String, response: &Value) {
         snapshot.actions_cooling,
         left(snapshot.longest_action_remaining_seconds),
     );
+    let _ = writeln!(
+        out,
+        "- Root tokens issued and not restored when the campaign ended: {}.",
+        snapshot.outstanding_root_tokens.map_or_else(
+            || "unknown (the worker could not be asked)".to_owned(),
+            |count| count.to_string()
+        ),
+    );
 }
 
 fn not_measured(out: &mut String) {

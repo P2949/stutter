@@ -97,7 +97,12 @@ pub fn schema_keys(name: &str) -> Option<&'static [&'static str]> {
             "raw_files_verified",
             "raw_native_files",
         ],
-        "restore-proof.json" => &["basis", "controller_cooldown", "restoration_verified"],
+        "restore-proof.json" => &[
+            "basis",
+            "controller_cooldown",
+            "outstanding_root_tokens",
+            "restoration_verified",
+        ],
         // The flat campaign report, `ResearchReportV1`; the optional keys appear only when it carries them.
         "report.json" => &[
             "arms",
@@ -469,6 +474,8 @@ pub(super) fn typed_projection_holds_with_local(
                     value.is_null()
                         || crate::autotune::research::cooldown_record::typed(Some(value)).is_some()
                 })
+                && field("outstanding_root_tokens")
+                    .is_some_and(|value| value.is_null() || value.is_u64())
         }
         "verify-result.json" => {
             [

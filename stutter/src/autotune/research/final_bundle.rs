@@ -531,6 +531,10 @@ pub fn build(report: &Value, response: &Value) -> Vec<(&'static str, Vec<u8>)> {
                 "controller_cooldown": crate::autotune::research::cooldown_record::typed(
                     response.get("controller_cooldown"),
                 ),
+                "outstanding_root_tokens": crate::autotune::research::cooldown_record::typed(
+                    response.get("controller_cooldown"),
+                )
+                .and_then(|snapshot| snapshot.outstanding_root_tokens),
             })),
         ),
         ("verify-result.json", pretty(&verdict)),

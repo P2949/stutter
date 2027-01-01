@@ -73,7 +73,12 @@ impl ResearchCoordinator {
         let (Some(cooldown), Some(dir)) = (&self.cooldown, self.open_campaign_study_dir()) else {
             return;
         };
-        if let Err(error) = crate::autotune::research::cooldown_record::seal(&dir, cooldown) {
+        let mut cooldown = *cooldown;
+        cooldown.outstanding_root_tokens = self
+            .fresh_worker_tokens()
+            .ok()
+            .and_then(|count| u64::try_from(count).ok());
+        if let Err(error) = crate::autotune::research::cooldown_record::seal(&dir, &cooldown) {
             log::warn!("controller cooldown was not sealed: {error:#}");
         }
     }
