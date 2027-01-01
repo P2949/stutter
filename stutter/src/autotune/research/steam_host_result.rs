@@ -75,6 +75,7 @@ impl<P: SteamPort> SteamAttemptHost<P> {
                         code: "UndeclaredInstrumentation".into(),
                     }
                 } else {
+                    self.gpu_load.settle(&completion);
                     Progress::Finished {
                         evidence: Box::new(AttemptEvidenceV1 {
                             identity: None,

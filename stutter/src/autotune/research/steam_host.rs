@@ -141,6 +141,7 @@ pub struct SteamAttemptHost<P: SteamPort> {
     display_at_launch: Option<String>,
     /// The game process's CPU time as last read while it lived; a result can arrive after it has exited.
     game_cpu_ticks: Option<u64>,
+    gpu_load: super::gpu_load::GpuLoad,
     /// The running study's declared managed capture, the attempt's own capture, and whether it is bound to the game.
     instrumentation: Option<super::managed_capture::InstrumentationContractV1>,
     capture: Option<super::managed_capture::AttemptCaptureV1>,
@@ -288,6 +289,7 @@ impl<P: SteamPort> SteamAttemptHost<P> {
             suspend: Default::default(),
             display_at_launch: None,
             game_cpu_ticks: None,
+            gpu_load: Default::default(),
             instrumentation: None,
             capture: None,
             capture_bound: false,
@@ -376,6 +378,7 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
         let mut end = super::thermal::read(&self.hwmon_root);
         self.sample_game_cpu();
         end.game_cpu_ticks = self.game_cpu_ticks;
+        end.gpu_busy_percent = self.gpu_load.median();
         Some(super::thermal::ThermalContext { start, limit, end })
     }
 
@@ -531,6 +534,7 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
         self.tool_dir = Some(tool_dir);
         self.suspend.arm();
         self.game_cpu_ticks = None;
+        self.gpu_load.clear();
         // A frozen display is what the result is held to even if it cannot be read either time.
         let frozen = context.intent.display_sha256.clone();
         self.display_at_launch = frozen.or_else(|| self.port.display_sha256());
@@ -593,6 +597,9 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
             GameState::Running => {
                 self.bind_capture();
                 self.sample_game_cpu();
+                if let Some(sys) = self.hwmon_root.ancestors().nth(2) {
+                    self.gpu_load.sample(sys);
+                }
                 return Progress::Running;
             }
             GameState::Starting => return Progress::Running,

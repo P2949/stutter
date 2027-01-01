@@ -34,6 +34,7 @@ fn gate() -> ThermalGate {
 const NO_LIMITS: ThermalReading = ThermalReading {
     cpu_mc: None,
     gpu_mc: None,
+    gpu_busy_percent: None,
     cpu_sensor: None,
     gpu_sensor: None,
     cpu_policy: None,

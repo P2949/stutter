@@ -222,6 +222,7 @@ fn the_report_schema_is_the_report_structs_own_keys() {
         arms: Vec::new(),
         treatment: None,
         primary_metric: None,
+        gpu_load: None,
     };
     let value = serde_json::to_value(&report).unwrap();
     let listed = schema_keys("report.json").unwrap();
@@ -239,6 +240,7 @@ fn the_report_schema_is_the_report_structs_own_keys() {
         absent,
         [
             &"failures",
+            &"gpu_load",
             &"primary_metric",
             &"treatment",
             &"unqualified_evidence"

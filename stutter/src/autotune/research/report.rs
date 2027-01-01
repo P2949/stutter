@@ -83,6 +83,9 @@ pub struct ResearchReportV1 {
     /// average FPS (results recorded before tail statistics existed, or without a known frame population).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary_metric: Option<String>,
+    /// Whether the scene was GPU-bound where this study measured it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_load: Option<super::gpu_load::GpuLoadSummary>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -229,6 +232,7 @@ pub fn build_report(
             arms: Vec::new(),
             primary_metric: None,
             treatment: None,
+            gpu_load: None,
         });
     }
     // The primary metric is chosen once, from the sealed evidence, before any comparison is read.
@@ -254,6 +258,7 @@ pub fn build_report(
             arms: vec![result],
             primary_metric: metric_label(metric),
             treatment: intent.treatment,
+            gpu_load: super::gpu_load::summarize(evidence.values()),
         });
     }
     let blocks = schedule.len() / arms.len();
@@ -346,6 +351,7 @@ pub fn build_report(
         arms: results,
         primary_metric: metric_label(metric),
         treatment: None,
+        gpu_load: super::gpu_load::summarize(evidence.values()),
     })
 }
 

@@ -96,7 +96,7 @@ pub fn schema_keys(name: &str) -> Option<&'static [&'static str]> {
             "raw_native_files",
         ],
         "restore-proof.json" => &["basis", "restoration_verified"],
-        // The flat campaign report, `ResearchReportV1`; the two optional keys appear only when it carries them.
+        // The flat campaign report, `ResearchReportV1`; the optional keys appear only when it carries them.
         "report.json" => &[
             "arms",
             "attempts_completed",
@@ -104,6 +104,7 @@ pub fn schema_keys(name: &str) -> Option<&'static [&'static str]> {
             "attempts_sealed",
             "control",
             "failures",
+            "gpu_load",
             "intent_sha256",
             "primary_metric",
             "schema_version",

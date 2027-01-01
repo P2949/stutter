@@ -150,6 +150,7 @@ pub(crate) mod launch_txn;
 mod lease;
 mod phase;
 pub use phase::ResearchPhase;
+pub(crate) mod gpu_load;
 pub(crate) mod lease_inspect;
 pub(crate) mod loaded_runtime;
 pub(crate) mod long_host;

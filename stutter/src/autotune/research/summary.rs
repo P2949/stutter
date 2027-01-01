@@ -98,6 +98,7 @@ mod tests {
                 rule_sha256: None,
             }],
             primary_metric: None,
+            gpu_load: None,
             treatment: None,
         }
     }

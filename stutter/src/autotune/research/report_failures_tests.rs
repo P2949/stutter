@@ -140,6 +140,7 @@ fn a_report_sealed_before_the_list_existed_still_reconstructs() {
         arms: Vec::new(),
         treatment: None,
         primary_metric: None,
+        gpu_load: None,
     };
     let old = as_sealed(report.clone(), 2);
     assert_eq!((old.schema_version, old.failures.len()), (2, 0));

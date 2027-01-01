@@ -38,6 +38,7 @@ pub(super) fn typed_report() -> Value {
         arms: Vec::new(),
         treatment: None,
         primary_metric: None,
+        gpu_load: None,
     })
     .unwrap()
 }
