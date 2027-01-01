@@ -25,9 +25,8 @@ const DIMENSIONS: [&str; 11] = [
     "action_effect",
     "restore",
 ];
-const VALUES: [&str; 9] = [
+const VALUES: [&str; 8] = [
     "Verified",
-    "Invalid",
     "Unverified",
     "Unknown",
     "Inapplicable",
@@ -41,7 +40,9 @@ const VALUES: [&str; 9] = [
 struct Measured<'a> {
     report: &'a Value,
     runtime_matched: bool,
-    qualified: bool,
+    /// The verdict may be published: a qualified holdout that reproduced its confirmation. A pilot has no
+    /// frozen rule, a confirmation alone may be contradicted, and a matched study's control is not Valve's.
+    replicated: bool,
 }
 
 fn measured<'a>(
@@ -75,7 +76,12 @@ fn measured<'a>(
             baseline.then(|| Measured {
                 report,
                 runtime_matched: child["runtime_matched"] == true,
-                qualified: study["result"] == "qualified",
+                replicated: study["result"] == "qualified"
+                    && study["stage"]["stage"] == "holdout"
+                    && matches!(
+                        child["replication"].as_str(),
+                        Some("reproduced" | "reproduced_null")
+                    ),
             })
         })
         .collect()
@@ -104,13 +110,14 @@ fn perf_evidence(items: &[Measured], build: &str) -> &'static str {
     if !items.is_empty() && items.iter().all(|item| item.report["control"] == build) {
         return "Inapplicable";
     }
-    // Only a qualified study's verdict counts, and the latest planned one stands.
-    let verdict = items
+    // Several replicated holdouts must agree; their order says nothing.
+    let mut verdicts = items
         .iter()
-        .rev()
-        .filter(|item| item.qualified)
-        .find_map(|item| arm(item.report, build)?["numeric_verdict"].as_str());
-    match verdict {
+        .filter(|item| item.replicated)
+        .filter_map(|item| arm(item.report, build)?["numeric_verdict"].as_str());
+    let first = verdicts.next();
+    let agreed = first.filter(|first| verdicts.all(|other| other == *first));
+    match agreed {
         Some("improved") => "Improved",
         Some("regressed") => "Regressed",
         Some("equivalent") => "Equivalent",
@@ -127,30 +134,25 @@ fn cell(studies: &[&Value], response: &Value, build: &str, profile: &str) -> Val
     } else {
         "Verified"
     };
-    let activated = if ran.is_empty() {
-        "Unverified"
-    } else if ran.iter().all(|item| item.runtime_matched) {
-        "Verified"
-    } else {
-        "Invalid"
-    };
-    let functional = if activated == "Verified" {
+    // An unmatched flag covers the whole study and includes an unobserved runtime, so it proves no mismatch.
+    let activated = if !ran.is_empty() && ran.iter().all(|item| item.runtime_matched) {
         "Verified"
     } else {
         "Unverified"
     };
-    let failed = ran.iter().any(|item| {
+    // A failure names a slot, not a build, so a study with any failure says nothing either way; that includes a
+    // study in which this build never completed.
+    let failed = items.iter().any(|item| {
         item.report["failures"]
             .as_array()
             .is_some_and(|failures| !failures.is_empty())
     });
-    // A failure names a slot, not a build, so a study with any failure says nothing either way.
     let stable = if ran.is_empty() || failed {
         "Unknown"
     } else {
         "Verified"
     };
-    let restore = if response["verdict"]["restoration_verified"] == true {
+    let restore = if !items.is_empty() && response["verdict"]["restoration_verified"] == true {
         "Verified"
     } else {
         "Unknown"
@@ -159,7 +161,7 @@ fn cell(studies: &[&Value], response: &Value, build: &str, profile: &str) -> Val
         present,
         present,
         activated,
-        functional,
+        activated,
         stable,
         perf_evidence(&items, build),
         "Unverified",
