@@ -58,7 +58,8 @@ pub(super) const FILES: [&str; 11] = [
 
 pub(crate) const RESTORE_BASIS: &str = "true only when every planned action study qualified with a verified child whose \
     kernel-state receipts are each attributable to a completed attempt treated On, \
-    every treated attempt carries one, and no research prefix still carries an \
+    every treated attempt carries one, the worker reported no issued token outstanding when each such study closed, \
+    and no research prefix still carries an \
     unrestored settings edit; unknown is false and it is never inferred from other \
     statuses. The receipts are in action-transactions.json.";
 
