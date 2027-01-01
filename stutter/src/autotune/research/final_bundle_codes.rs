@@ -1,7 +1,7 @@
 //! The table behind `final_bundle_blockers`.
 
 /// `(this build's code, the plan's name, what must be true before trying again)`.
-pub(super) const CODES: [(&str, Option<&str>, &str); 124] = [
+pub(super) const CODES: [(&str, Option<&str>, &str); 125] = [
     (
         "DisplayChanged",
         None,
@@ -151,6 +151,11 @@ pub(super) const CODES: [(&str, Option<&str>, &str); 124] = [
         "BlockedNoSeparateCores",
         None,
         "a game whose allowed CPUs leave at least one physical core outside them",
+    ),
+    (
+        "BlockedNoSwitch",
+        None,
+        "a launch path that can switch the factor",
     ),
     (
         "BlockedNoLongAttemptAuthorization",

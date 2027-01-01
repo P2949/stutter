@@ -72,6 +72,12 @@ fn has_qualifiable_build(factor: ResearchFactor) -> bool {
         })
 }
 
+fn has_switch(factor: ResearchFactor) -> bool {
+    features::ALL_SOURCES
+        .iter()
+        .any(|source| features::factor_env(*source, factor, true).is_ok())
+}
+
 /// The plan's own cells that are covered by catalog entry, never by running the game.
 const CATALOG_ONLY: [(&str, &str); 5] = [
     (
@@ -149,6 +155,8 @@ pub(crate) fn matrix(studies: &[&Value], response: &Value) -> Value {
                 Some(factor) if feature_proof::backend(factor).is_none() => {
                     "BlockedNoFunctionalWitness"
                 }
+                // A witness without a switch makes no study: Gamescope wraps the launch.
+                Some(factor) if !has_switch(factor) => "BlockedNoSwitch",
                 // A witness exists, but no build both takes the switch and can prove what it did.
                 Some(factor) if !has_qualifiable_build(factor) => "BlockedNoQualifiableBuild",
                 Some(_) => "StudyWithBackendWitness",
@@ -208,6 +216,7 @@ mod tests {
         };
         // GE takes the FSR4 switch but cannot prove the upgrade; the others take no switch.
         assert_eq!(row("CP-FSR-GE")["capability"], "BlockedNoQualifiableBuild");
+        assert_eq!(row("CP-GAMESCOPE")["capability"], "BlockedNoSwitch");
         let ntsync = row("CP-NTSYNC-GE/CA/C3/EM");
         assert_eq!(ntsync["capability"], "StudyWithBackendWitness");
         assert_eq!(

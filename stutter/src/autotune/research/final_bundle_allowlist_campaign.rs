@@ -357,6 +357,7 @@ pub(crate) fn advanced_case_projection(
         "BlockedNoFunctionalWitness",
         "StudyWithBackendWitness",
         "BlockedNoQualifiableBuild",
+        "BlockedNoSwitch",
     ];
     const WHY: &[&str] = &[
         "no witness: pointer capture, window behaviour and IME need physical observation",
