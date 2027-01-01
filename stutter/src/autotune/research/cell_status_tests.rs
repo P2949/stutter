@@ -10,6 +10,8 @@ struct Child {
     failures: bool,
     pairs: u64,
     verdict: &'static str,
+    verified: bool,
+    control: &'static str,
 }
 
 const HOLDOUT: Child = Child {
@@ -19,6 +21,8 @@ const HOLDOUT: Child = Child {
     failures: false,
     pairs: 3,
     verdict: "improved",
+    verified: true,
+    control: "valve_stable",
 };
 
 fn grid_of(children: &[Child]) -> Vec<Value> {
@@ -34,9 +38,9 @@ fn grid_of(children: &[Child]) -> Vec<Value> {
         .iter()
         .enumerate()
         .map(|(at, child)| {
-            json!({ "study": format!("{at:04}"), "reconstruction": true, "raw_files_verified": true,
+            json!({ "study": format!("{at:04}"), "reconstruction": true, "raw_files_verified": child.verified,
                 "problem": null, "runtime_matched": child.matched, "replication": child.replication,
-                "report": { "control": "valve_stable",
+                "report": { "control": child.control,
                     "failures": if child.failures { json!([{}]) } else { json!([]) },
                     "arms": [{ "source": "ge", "pairs": child.pairs, "numeric_verdict": child.verdict }] } })
         })
@@ -92,7 +96,15 @@ fn only_a_replicated_holdout_gives_a_verdict() {
             ..HOLDOUT
         },
         Child {
-            replication: Some("not_reproduced"),
+            replication: Some("contradicted"),
+            ..HOLDOUT
+        },
+        Child {
+            control: "cachy_os",
+            ..HOLDOUT
+        },
+        Child {
+            verified: false,
             ..HOLDOUT
         },
     ] {
@@ -132,6 +144,17 @@ fn an_unmatched_runtime_is_unproven_and_any_failure_unsettles_stability() {
         },
     ]);
     assert_eq!(row(&failed, "ge", "cpu")["stable"], "Unknown");
+    // So does one that failed before completing anything, which never verifies.
+    let reset = Child {
+        failures: true,
+        pairs: 0,
+        verified: false,
+        ..HOLDOUT
+    };
+    assert_eq!(
+        row(&grid_of(&[HOLDOUT, reset]), "ge", "cpu")["stable"],
+        "Unknown"
+    );
 }
 
 #[test]

@@ -43,6 +43,9 @@ struct Measured<'a> {
     /// The verdict may be published: a qualified holdout that reproduced its confirmation. A pilot has no
     /// frozen rule, a confirmation alone may be contradicted, and a matched study's control is not Valve's.
     replicated: bool,
+    /// Reconstructed, with its native files replayed. Only such a study supports a positive claim; one that
+    /// is not still counts its failures, as one that failed before completing anything never verifies.
+    verified: bool,
 }
 
 fn measured<'a>(
@@ -56,11 +59,6 @@ fn measured<'a>(
         .map_or(&[][..], Vec::as_slice);
     children
         .iter()
-        .filter(|child| {
-            child["reconstruction"] == true
-                && child["raw_files_verified"] == true
-                && child["problem"].is_null()
-        })
         .filter_map(|child| {
             let name = child["study"].as_str()?;
             let study = studies.iter().find(|study| {
@@ -76,8 +74,16 @@ fn measured<'a>(
             baseline.then(|| Measured {
                 report,
                 runtime_matched: child["runtime_matched"] == true,
+                verified: child["reconstruction"] == true
+                    && child["raw_files_verified"] == true
+                    && child["problem"].is_null(),
+                // Without a viable Valve build two forks are compared, and the verdict is not against stock.
                 replicated: study["result"] == "qualified"
                     && study["stage"]["stage"] == "holdout"
+                    && matches!(
+                        report["control"].as_str(),
+                        Some("valve_stable" | "valve_experimental")
+                    )
                     && matches!(
                         child["replication"].as_str(),
                         Some("reproduced" | "reproduced_null")
@@ -127,7 +133,9 @@ fn perf_evidence(items: &[Measured], build: &str) -> &'static str {
 }
 
 fn cell(studies: &[&Value], response: &Value, build: &str, profile: &str) -> Value {
-    let items = measured(studies, response, build, profile);
+    let (items, unverified): (Vec<_>, Vec<_>) = measured(studies, response, build, profile)
+        .into_iter()
+        .partition(|item| item.verified);
     let ran: Vec<&Measured> = items.iter().filter(|item| completed(item, build)).collect();
     let present = if items.is_empty() {
         "Unknown"
@@ -142,7 +150,7 @@ fn cell(studies: &[&Value], response: &Value, build: &str, profile: &str) -> Val
     };
     // A failure names a slot, not a build, so a study with any failure says nothing either way; that includes a
     // study in which this build never completed.
-    let failed = items.iter().any(|item| {
+    let failed = items.iter().chain(&unverified).any(|item| {
         item.report["failures"]
             .as_array()
             .is_some_and(|failures| !failures.is_empty())
