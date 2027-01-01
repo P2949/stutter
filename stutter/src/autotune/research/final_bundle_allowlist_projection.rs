@@ -559,7 +559,7 @@ fn action_kernel_state(value: &Value) -> bool {
         && object_fields(&value["processes"], &["count"], &[])
         && value["processes"]["count"].is_u64()
         && value["cpus_allowed"].is_string()
-        && value["cgroup"].is_string()
+        && value["cgroup"] == "<CGROUP>"
         && object_fields(&value["tasks"], &["count"], &[])
         && value["tasks"]["count"].is_u64()
         && value["identity"]

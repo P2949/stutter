@@ -29,7 +29,9 @@ const SECRET_KEYS: [&str; 5] = [
 const SECRET_TEXT_KEYS: [&str; 2] = ["token", "ticket"];
 /// Key names that hold a Steam account number, as text or as a number.
 const ACCOUNT_KEYS: [&str; 4] = ["accountid", "account_id", "steamid", "steam_id"];
-const REPLACED_KEYS: [(&str, &str); 5] = [
+const REPLACED_KEYS: [(&str, &str); 6] = [
+    // `/proc/<pid>/cgroup` as read: it names the user and often a process, and reads as a private path.
+    ("cgroup", "<CGROUP>"),
     ("boot_id", "<BOOT>"),
     ("session_id", "<SESSION>"),
     ("cmdline", "<COMMAND>"),

@@ -269,6 +269,8 @@ fn action_receipt_thread_maps_and_exit_ids_are_redacted_to_bounded_counts() {
     assert_eq!(receipt["exited_processes"], json!([]));
     assert!(!exported.to_string().contains("4321"));
     assert!(!exported.to_string().contains("987654"));
+    assert!(!exported.to_string().contains("user.slice"));
+    assert_eq!(receipt["applied"]["cgroup"], "<CGROUP>");
     assert_eq!(receipt["controller_reason"], "ControllerReported");
     assert_eq!(
         receipt["controller_evidence"]["objective"],
@@ -399,10 +401,11 @@ fn produced_receipt() -> Value {
         action_child::ChildTarget,
         action_gate::{ActionReceipt, GateEvidence, KernelState, ProcessKernelState},
     };
-    let state = |tasks: &[u32]| KernelState {
+    let state = |tasks: &[u32]| {
+        KernelState {
         root_pid: Some(4321),
         cpus_allowed: "0-3".into(),
-        cgroup: "/sys/fs/cgroup/stutter".into(),
+        cgroup: "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-steam-4321.scope".into(),
         tasks: tasks.iter().map(|tid| (*tid, "0-3".to_owned())).collect(),
         processes: [(
             4321,
@@ -410,11 +413,12 @@ fn produced_receipt() -> Value {
                 parent_pid: 4320,
                 start_ticks: 987_654,
                 uid: 1000,
-                cgroup: "/sys/fs/cgroup/stutter".into(),
+                cgroup: "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-steam-4321.scope".into(),
             },
         )]
         .into(),
         identity: Some((88, 1000)),
+    }
     };
     let receipt = ActionReceipt {
         transaction: None,
