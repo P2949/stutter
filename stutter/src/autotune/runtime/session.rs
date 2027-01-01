@@ -239,6 +239,7 @@ pub async fn run_autotune_controller_session(
                         || runtime.has_kept_actions()
                         || runtime.controller_state().active_experiment.is_some(),
                 );
+                coordinator.set_controller_cooldown(runtime.cooldown_snapshot());
                 coordinator.finish_recovery(result);
                 if coordinator.host_refresh_complete() && host_context_refresh.active() {
                     host_context_refresh.stop();

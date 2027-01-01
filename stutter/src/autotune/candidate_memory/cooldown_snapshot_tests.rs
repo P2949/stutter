@@ -56,4 +56,29 @@ fn each_cooling_action_is_counted_once_with_its_longest_wait() {
     });
     let snapshot = CooldownSnapshot::of(None, &memory, 50 * SECOND);
     assert_eq!(snapshot.actions_cooling, 0, "{snapshot:?}");
+    // The same action measured without one in another context does not lift the wait held in this one.
+    let other = CandidateContextHashInput {
+        situation: crate::autotune::situation::SituationKind::IoPressure,
+        ..context.clone()
+    };
+    for (context, now, until) in [(&context, 3_000, Some(90 * SECOND)), (&other, 4_000, None)] {
+        memory.record_result(CandidateResultRecordInput {
+            candidate: &first,
+            context,
+            now_unix_nanos: now,
+            result: CandidateMemoryResult::Reverted,
+            diagnostic_baseline_raw_score_total: Some(100),
+            diagnostic_current_raw_score_total: Some(120),
+            rollback_reason: None,
+            cooldown_expires_unix_nanos: until,
+        });
+    }
+    assert!(
+        memory
+            .cooldown_remaining_for_workload_action(&first, &context, 50 * SECOND)
+            .is_some()
+    );
+    let snapshot = CooldownSnapshot::of(None, &memory, 50 * SECOND);
+    assert_eq!(snapshot.actions_cooling, 1, "{snapshot:?}");
+    assert_eq!(snapshot.longest_action_remaining_seconds, Some(40));
 }

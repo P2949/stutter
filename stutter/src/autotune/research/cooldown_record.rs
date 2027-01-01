@@ -31,8 +31,9 @@ impl CooldownSnapshot {
                 .filter(|left| *left > 0)
                 .map(|left| u64::try_from(left.div_ceil(1_000_000_000)).unwrap_or(u64::MAX))
         };
-        // One figure per action, from what the gates consult: the latest record of the action, and the latest memory of
-        // it in each workload. A bar after too many unsuccessful trials is not timed and is not counted.
+        // One figure per action, from what the gates consult: the latest record of the action, and every workload memory
+        // of it (one is stored per context it was measured in, and each holds the action back there). A bar after too
+        // many unsuccessful trials is not timed and is not counted.
         let mut actions = std::collections::BTreeMap::new();
         let records = memory.records.iter().filter_map(|record| {
             let latest = memory.last_for_action(&record.action_id)?;
@@ -41,21 +42,12 @@ impl CooldownSnapshot {
                 latest.cooldown_expires_unix_nanos,
             ))
         });
-        let mut latest_of_workload = std::collections::BTreeMap::new();
-        for record in &memory.workload_actions {
-            let key = (record.action_id.to_string(), record.workload_hash.clone());
-            let seen = (
-                record.last_seen_unix_nanos,
+        let workloads = memory.workload_actions.iter().map(|record| {
+            (
+                record.action_id.to_string(),
                 record.cooldown_until_unix_nanos,
-            );
-            let latest = latest_of_workload.entry(key).or_insert(seen);
-            if seen.0 >= latest.0 {
-                *latest = seen;
-            }
-        }
-        let workloads = latest_of_workload
-            .into_iter()
-            .map(|((action, _), (_, until))| (action, until));
+            )
+        });
         for (action, until) in records.chain(workloads) {
             if let Some(left) = remaining(until) {
                 let longest = actions.entry(action).or_insert(0);

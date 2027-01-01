@@ -60,6 +60,13 @@ impl ResearchCoordinator {
         self.cooldown = Some(cooldown);
     }
 
+    /// Only an ending recovery itself made: an already finished campaign's artifacts are not added to.
+    pub(super) fn seal_cooldown_if_ended_by(&self, recovery_code: Option<&'static str>) {
+        if recovery_code.is_some() {
+            self.seal_cooldown();
+        }
+    }
+
     /// Seal what the controller held, once, in the campaign's directory. Called where a campaign ends; a campaign with
     /// no directory or no reading leaves none, and its report says unknown.
     pub(in crate::autotune::runtime) fn seal_cooldown(&self) {

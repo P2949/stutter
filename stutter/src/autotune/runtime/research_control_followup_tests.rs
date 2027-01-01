@@ -292,3 +292,5 @@ fn a_compositor_lost_while_paused_is_still_known_after_it_reconnects() {
     ));
     assert!(observe(&mut coordinator, DesktopIdleObservation::Unknown));
 }
+#[path = "research_control_cooldown_tests.rs"]
+mod cooldown_tests;
