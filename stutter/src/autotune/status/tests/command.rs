@@ -177,12 +177,14 @@ fn a_snapshot_written_before_this_boot_is_called_stale_whatever_its_writer_says(
         .write(&DaemonState::default())
         .unwrap();
     let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
-    fs::File::options()
-        .write(true)
-        .open(&path)
-        .unwrap()
-        .set_modified(long_ago)
-        .unwrap();
+    for file in [&path, &history_path] {
+        fs::File::options()
+            .write(true)
+            .open(file)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+    }
 
     let status = load_autotune_status(&history_path).unwrap();
     assert!(

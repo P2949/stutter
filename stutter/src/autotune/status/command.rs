@@ -71,7 +71,13 @@ fn newest_history(own: PathBuf, service: Option<PathBuf>) -> PathBuf {
 
 pub fn load_autotune_status(history_path: &Path) -> anyhow::Result<AutotuneStatus> {
     let daemon_state_path = daemon_state_path_for_history_path(history_path);
-    if daemon_state_path.exists() {
+    // The snapshot is only written on faults and recovery: once ticks have moved the history on, it is old news.
+    let modified = |path: &Path| {
+        std::fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .ok()
+    };
+    if daemon_state_path.exists() && modified(&daemon_state_path) >= modified(history_path) {
         let state = match load_daemon_state(&daemon_state_path) {
             Ok(state) => state,
             // A snapshot this build cannot read (another schema, a torn file) is not a status:
@@ -186,6 +192,28 @@ mod history_choice_tests {
             .unwrap();
         assert_eq!(newest_history(own.clone(), Some(service)), own);
         assert_eq!(newest_history(own.clone(), None), own);
+    }
+
+    #[test]
+    fn a_snapshot_older_than_the_history_is_not_the_status() {
+        let root = tempfile::tempdir().unwrap();
+        let history = root.path().join("history.jsonl");
+        let snapshot = daemon_state_path_for_history_path(&history);
+        std::fs::write(&snapshot, "not a snapshot").unwrap();
+        std::fs::write(&history, "").unwrap();
+        let earlier = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        let age = |path: &Path| {
+            let file = std::fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(earlier).unwrap();
+        };
+        age(&snapshot);
+        let status = load_autotune_status(&history).unwrap();
+        assert!(!status.last_decision.contains("unusable"), "{status:?}");
+
+        std::fs::write(&snapshot, "not a snapshot").unwrap();
+        age(&history);
+        let status = load_autotune_status(&history).unwrap();
+        assert!(status.last_decision.contains("unusable"), "{status:?}");
     }
 
     #[test]
