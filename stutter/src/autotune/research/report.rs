@@ -641,7 +641,9 @@ fn one_runtime_per_build(
 /// A monitoring study changes nothing of the game, so both its sides must have mapped one runtime.
 fn runtime_arms(intent: &ResearchIntentV1) -> Result<Option<Vec<super::Treatment>>, ()> {
     match intent.treatment {
-        Some(super::TreatmentSpec::Factor(super::ResearchFactor::StutterObservation)) => Ok(None),
+        Some(super::TreatmentSpec::Factor(factor)) if super::monitor_switch::monitors(factor) => {
+            Ok(None)
+        }
         Some(super::TreatmentSpec::Factor(_)) => match super::treatment::treatments_of(intent) {
             Ok(Some(arms)) => Ok(Some(arms)),
             _ => Err(()),

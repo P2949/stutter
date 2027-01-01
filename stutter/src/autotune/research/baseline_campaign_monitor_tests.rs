@@ -2,13 +2,16 @@
 //! as the resident session does between events.
 
 use super::*;
-use crate::autotune::research::{
-    ResearchFactor,
-    child_verify::verify_children,
-    driver::Step,
-    monitor_switch::{FILE, SharedMonitorSwitch},
-    native_settings::NativeValue,
-    profile_mappings::Mappings,
+use crate::{
+    autotune::research::{
+        ResearchFactor,
+        child_verify::verify_children,
+        driver::Step,
+        monitor_switch::{FILE, SharedMonitorSwitch},
+        native_settings::NativeValue,
+        profile_mappings::Mappings,
+    },
+    session_events::MonitorEvent,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -22,13 +25,17 @@ enum Session {
 }
 
 fn campaign() -> (Six, SharedMonitorSwitch) {
+    campaign_of(ResearchFactor::StutterObservation)
+}
+
+fn campaign_of(factor: ResearchFactor) -> (Six, SharedMonitorSwitch) {
     let switch: SharedMonitorSwitch = Default::default();
     // With the resident observer, as the real funnel has: an off attempt leaves it nothing to window.
     let run = six_arm_campaign_of(
         Some(Default::default()),
         Some(switch.clone()),
         SETTINGS,
-        |parent| parent.factors = vec![ResearchFactor::StutterObservation],
+        |parent| parent.factors = vec![factor],
         |hook| hook,
     );
     (run, switch)
@@ -44,15 +51,27 @@ fn drive(run: &mut Six, switch: &SharedMonitorSwitch, session: Session, ticks: u
         }
         let mut switch = switch.lock().unwrap();
         let wanted = switch.wanted_off();
-        if session != Session::Ignores && wanted != switch.observed().off {
-            if wanted {
+        let arm = switch.wanted_arm();
+        let observed = switch.observed();
+        if session != Session::Ignores {
+            if wanted && !observed.off {
                 switch.stopped();
-            } else {
-                switch.restarted();
+            } else if !wanted && (observed.off || observed.arm != arm) {
+                switch.restarted(arm);
             }
         }
         if !switch.observed().off || session == Session::Leaks {
             switch.interval();
+            // A probe that is on delivers; one that leaks delivers whatever it was told.
+            if switch
+                .observed()
+                .arm
+                .is_some_and(|arm| arm.on || session == Session::Leaks)
+            {
+                switch.saw(&MonitorEvent::GpuEngineSample {
+                    sample: Default::default(),
+                });
+            }
         }
     }
     false
@@ -124,6 +143,47 @@ fn intervals_arriving_while_the_monitor_is_said_to_be_stopped_prove_nothing() {
             Some(StudyResult::Unqualified),
             "FeatureActivationUnproven".to_owned()
         )
+    );
+}
+
+#[test]
+fn a_probe_study_restarts_the_monitor_per_side_and_qualifies_on_the_probe_s_own_events() {
+    let (mut run, switch) = campaign_of(ResearchFactor::ObserveGpuSampling);
+    assert!(drive(&mut run, &switch, Session::Follows, 40_000));
+    assert_eq!(
+        monitoring_study(&run),
+        (Some(StudyResult::Qualified), String::new()),
+        "{:?}",
+        run.driver.dispositions()
+    );
+    // Back to the session's own configuration, never stopped for the study.
+    let state = switch.lock().unwrap().observed();
+    assert!(!state.off && state.probe_events > 0, "{state:?}");
+    assert_eq!(switch.lock().unwrap().wanted_arm(), None);
+    assert_eq!(problems(&run), 0);
+}
+
+#[test]
+fn a_probe_that_delivers_while_off_proves_nothing() {
+    let (mut run, switch) = campaign_of(ResearchFactor::ObserveGpuSampling);
+    assert!(drive(&mut run, &switch, Session::Leaks, 40_000));
+    assert_eq!(
+        monitoring_study(&run),
+        (
+            Some(StudyResult::Unqualified),
+            "FeatureActivationUnproven".to_owned()
+        )
+    );
+}
+
+#[test]
+fn a_probe_study_launches_nothing_while_the_monitor_has_not_taken_up_its_arm() {
+    let (mut run, switch) = campaign_of(ResearchFactor::ObserveGpuSampling);
+    assert!(!drive(&mut run, &switch, Session::Ignores, 4_000));
+    assert_eq!(monitoring_study(&run).0, None);
+    assert!(
+        switch.lock().unwrap().wanted_arm().is_some(),
+        "still asking"
     );
 }
 
@@ -202,7 +262,7 @@ fn a_study_that_runs_out_of_active_budget_asks_the_monitor_back() {
             if wanted {
                 switch.stopped();
             } else {
-                switch.restarted();
+                switch.restarted(None);
             }
         }
         if !switch.observed().off {
@@ -432,7 +492,7 @@ fn a_study_with_nothing_left_to_launch_does_not_wait_for_the_monitor() {
             if switch.wanted_off() {
                 switch.stopped();
             } else {
-                switch.restarted();
+                switch.restarted(None);
             }
         }
         if !switch.observed().off {

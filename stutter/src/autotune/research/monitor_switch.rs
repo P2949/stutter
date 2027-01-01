@@ -13,17 +13,20 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    ResearchFactor, ResearchIntentV1, Treatment,
+    ResearchFactor, ResearchIntentV1, Treatment, TreatmentSpec,
     child_study::{ChildStudy, Stage},
     functional_probe::Functional,
+    monitor_probe::{MonitorProbe, ProbeArm},
     report::AttemptEvidenceV1,
 };
+use crate::session_events::MonitorEvent;
 
 pub(crate) const FILE: &str = "observation-switch.json";
 
 #[derive(Debug, Default)]
 pub struct MonitorSwitch {
     wanted_off: bool,
+    wanted_arm: Option<ProbeArm>,
     state: Observed,
 }
 
@@ -38,6 +41,9 @@ pub struct Observed {
     pub intervals: u64,
     /// A stop or restart did not complete; nothing is switched again.
     pub failed: bool,
+    /// The probe the monitor now delivering was started with, and how many of that probe's events it delivered in all.
+    pub arm: Option<ProbeArm>,
+    pub probe_events: u64,
 }
 
 pub type SharedMonitorSwitch = Arc<Mutex<MonitorSwitch>>;
@@ -59,9 +65,24 @@ impl MonitorSwitch {
         self.state.off = true;
     }
 
-    pub fn restarted(&mut self) {
+    pub fn want_arm(&mut self, arm: Option<ProbeArm>) {
+        self.wanted_arm = arm;
+    }
+
+    pub fn wanted_arm(&self) -> Option<ProbeArm> {
+        self.wanted_arm
+    }
+
+    pub fn restarted(&mut self, arm: Option<ProbeArm>) {
         self.state.off = false;
+        self.state.arm = arm;
         self.state.restarts += 1;
+    }
+
+    pub(crate) fn saw(&mut self, event: &MonitorEvent) {
+        if self.state.arm.is_some_and(|arm| arm.probe.sees(event)) {
+            self.state.probe_events += 1;
+        }
     }
 
     pub fn interval(&mut self) {
@@ -82,6 +103,10 @@ pub(crate) struct Mark {
     pub intervals: u64,
     /// The controller process's CPU time in clock ticks; absent when it could not be read, never zero for that.
     pub controller_cpu_ticks: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arm: Option<ProbeArm>,
+    #[serde(default)]
+    pub probe_events: u64,
 }
 
 impl Mark {
@@ -91,6 +116,8 @@ impl Mark {
             generation: observed.restarts,
             intervals: observed.intervals,
             controller_cpu_ticks,
+            arm: observed.arm,
+            probe_events: observed.probe_events,
         }
     }
 }
@@ -108,11 +135,21 @@ pub(crate) struct AttemptObservation {
 
 impl AttemptObservation {
     /// In its side's state at both ends, one generation throughout, counters that did not run backwards, and intervals
-    /// exactly where the side has them.
-    fn sound(&self) -> bool {
-        let off = self.treatment == Treatment::Off;
+    /// exactly where the side has them. A probe study runs the monitor on both sides: its probe is set to the side's at both
+    /// ends, and the probe's events are there exactly where the probe is.
+    fn sound(&self, probe: Option<MonitorProbe>) -> bool {
+        let on = self.treatment == Treatment::On;
+        let off = probe.is_none() && !on;
+        let arm = probe.map(|probe| ProbeArm { probe, on });
         self.launch.off == off
             && self.seal.off == off
+            && self.launch.arm == arm
+            && self.seal.arm == arm
+            && self
+                .seal
+                .probe_events
+                .checked_sub(self.launch.probe_events)
+                .is_some_and(|seen| (seen > 0) == (probe.is_some() && on))
             && self.launch.generation == self.seal.generation
             && self.duration_ms > 0
             && self
@@ -136,7 +173,8 @@ pub(crate) fn record_bytes(rows: &[AttemptObservation]) -> anyhow::Result<Vec<u8
 
 /// The slots proven to have run with the monitor stopped, when the whole record is sound: exactly one row for each
 /// completed slot and none besides, each on its scheduled side and sound, counters not running backwards from one
-/// attempt to the next, and both sides present. Anything else proves nothing.
+/// attempt to the next, and both sides present. Anything else proves nothing. A probe study stops no side's monitor, so
+/// its sound record names no slot.
 pub(crate) fn off_slots(
     bytes: &[u8],
     completed: &BTreeSet<u32>,
@@ -147,13 +185,18 @@ pub(crate) fn off_slots(
     let by_slot: BTreeMap<u32, &AttemptObservation> =
         rows.iter().map(|row| (row.slot, row)).collect();
     let exact = by_slot.len() == rows.len() && by_slot.keys().eq(completed.iter());
+    let probe = match intent.treatment {
+        Some(TreatmentSpec::Factor(factor)) => MonitorProbe::of(factor),
+        _ => None,
+    };
     let sound = by_slot
         .values()
-        .all(|row| schedule.get(row.slot as usize) == Some(&row.treatment) && row.sound());
+        .all(|row| schedule.get(row.slot as usize) == Some(&row.treatment) && row.sound(probe));
     let ordered: Vec<_> = by_slot.values().collect();
     let monotonic = ordered.windows(2).all(|pair| {
         pair[0].seal.generation <= pair[1].launch.generation
             && pair[0].seal.intervals <= pair[1].launch.intervals
+            && pair[0].seal.probe_events <= pair[1].launch.probe_events
     });
     let both = [Treatment::Off, Treatment::On]
         .iter()
@@ -161,7 +204,7 @@ pub(crate) fn off_slots(
     (exact && sound && monotonic && both).then(|| {
         by_slot
             .values()
-            .filter(|row| row.treatment == Treatment::Off)
+            .filter(|row| row.launch.off)
             .map(|row| row.slot)
             .collect()
     })
@@ -180,12 +223,17 @@ pub(super) fn off_slots_in(
 
 /// A factor whose proof is the study's own record, not a mapped backend: a game setting or the monitor itself.
 pub(super) fn proven_by_record(factor: ResearchFactor) -> bool {
-    factor == ResearchFactor::StutterObservation || super::native_settings::is_native(factor)
+    monitors(factor) || super::native_settings::is_native(factor)
+}
+
+/// A factor whose treatment is the resident monitor: stopped or running, or one of its probes.
+pub(super) fn monitors(factor: ResearchFactor) -> bool {
+    factor == ResearchFactor::StutterObservation || MonitorProbe::of(factor).is_some()
 }
 
 /// Whether the study switches the monitor.
 pub(super) fn observes(study: &ChildStudy) -> bool {
-    study.stage == Stage::Feature(ResearchFactor::StutterObservation)
+    matches!(study.stage, Stage::Feature(factor) if monitors(factor))
 }
 
 /// The activation, function and stage evidence of a study proven by its own record, from sealed files alone, so the live

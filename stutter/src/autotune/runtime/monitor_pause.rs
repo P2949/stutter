@@ -13,7 +13,10 @@ use tokio::{
 };
 
 use crate::{
-    autotune::{research::monitor_switch::SharedMonitorSwitch, runtime::AutotuneRuntime},
+    autotune::{
+        research::{monitor_probe::ArmCell, monitor_switch::SharedMonitorSwitch},
+        runtime::AutotuneRuntime,
+    },
     session_events::MonitorEvent,
 };
 
@@ -274,6 +277,7 @@ async fn drain(live: &mut Live) {
 pub(super) fn follow<S>(
     monitor: &mut PausableMonitor<S>,
     switch: Option<&SharedMonitorSwitch>,
+    running: &ArmCell,
     runtime: &mut AutotuneRuntime,
 ) where
     S: FnMut(mpsc::Sender<MonitorEvent>, oneshot::Receiver<()>) -> Task,
@@ -290,25 +294,33 @@ pub(super) fn follow<S>(
         }
         return;
     }
-    if wanted_off {
-        if monitor.ready() && !runtime.holds_action() {
-            monitor.begin_pause();
-        }
-        if monitor.stopped()
-            && let Some(switch) = switch.as_mut()
+    let wanted_arm = switch.as_ref().and_then(|switch| switch.wanted_arm());
+    let mut armed = running
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if monitor.stopped() {
+        if let Some(switch) = switch.as_mut()
             && !switch.observed().off
         {
             switch.stopped();
         }
-    } else {
-        if monitor.stopped() && monitor.begin_resume() {
-            runtime.monitor_restarted();
+        if !wanted_off {
+            // The start closure reads the cell.
+            *armed = wanted_arm;
+            drop(armed);
+            if monitor.begin_resume() {
+                runtime.monitor_restarted();
+            }
         }
-        if monitor.ready()
-            && let Some(switch) = switch.as_mut()
+    } else if monitor.ready() {
+        if wanted_off || *armed != wanted_arm {
+            if !runtime.holds_action() {
+                monitor.begin_pause();
+            }
+        } else if let Some(switch) = switch.as_mut()
             && switch.observed().off
         {
-            switch.restarted();
+            switch.restarted(*armed);
         }
     }
 }

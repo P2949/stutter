@@ -166,6 +166,7 @@ pub(crate) mod long_session;
 mod machine_check;
 pub(crate) mod managed_capture;
 pub(crate) mod metric_plan;
+pub(crate) mod monitor_probe;
 pub(crate) mod monitor_switch;
 mod mounts;
 pub(crate) mod native_context;

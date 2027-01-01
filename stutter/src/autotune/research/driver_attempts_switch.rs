@@ -3,8 +3,10 @@
 
 use super::*;
 use crate::autotune::research::{
+    TreatmentSpec,
     action_gate::TokenProbe,
     journal::AttemptOutcome,
+    monitor_probe::{MonitorProbe, ProbeArm},
     monitor_switch::{self, AttemptObservation, Mark},
 };
 
@@ -36,6 +38,7 @@ impl DriverStudyAttempts {
     pub(super) fn release_monitor(&self) {
         if let Some(Ok(mut switch)) = self.observation.switch.as_ref().map(|s| s.lock()) {
             switch.want_off(false);
+            switch.want_arm(None);
         }
     }
 
@@ -67,24 +70,28 @@ impl DriverStudyAttempts {
         }
     }
 
-    /// Ask for the monitor state the next launch needs and say whether it is there. Only a monitoring study's off side
-    /// runs without the monitor, and that only while the worker is known to hold no token.
-    fn monitor_ready(&self, off_side: bool) -> anyhow::Result<bool> {
+    /// Ask for the monitor state the next launch needs and say whether it is there. Only an observation study's off side
+    /// runs without the monitor, and a probe study runs it with that side's probe; the monitor is stopped or restarted
+    /// only while the worker is known to hold no token.
+    fn monitor_ready(&self, off_side: bool, arm: Option<ProbeArm>) -> anyhow::Result<bool> {
         let Some(monitored) = &self.observation.switch else {
             return Ok(true);
         };
-        let cleared = !off_side
+        let mut monitored = monitored
+            .lock()
+            .map_err(|_| anyhow::anyhow!("the monitor switch is poisoned"))?;
+        let observed = monitored.observed();
+        let cleared = !(off_side || observed.arm != arm)
             || self
                 .observation
                 .tokens
                 .as_ref()
                 .is_some_and(|tokens| tokens() == Some(0));
-        let mut monitored = monitored
-            .lock()
-            .map_err(|_| anyhow::anyhow!("the monitor switch is poisoned"))?;
         monitored.want_off(off_side && cleared);
-        let observed = monitored.observed();
-        Ok(cleared && !observed.failed && observed.off == off_side)
+        if cleared {
+            monitored.want_arm(arm);
+        }
+        Ok(cleared && !observed.failed && observed.off == off_side && observed.arm == arm)
     }
 
     /// One driver tick. Before a launch is armed, the study's lease fence runs and, for a treatment study, `switch`
@@ -115,8 +122,17 @@ impl DriverStudyAttempts {
         // needs. A tick that would not launch (a health stop, a passed deadline, a cancellation, a spent budget, a finished
         // schedule) asks for the monitor back but does not wait for it.
         if upcoming.is_some() {
-            let off_side = launching && observing && side == Some(super::super::Treatment::Off);
-            if !self.monitor_ready(off_side)?
+            let probe = match driver.intent().treatment {
+                Some(TreatmentSpec::Factor(factor)) => MonitorProbe::of(factor),
+                _ => None,
+            };
+            let measured = side.filter(|_| launching && observing);
+            let arm = probe.zip(measured).map(|(probe, side)| ProbeArm {
+                probe,
+                on: side == super::super::Treatment::On,
+            });
+            let off_side = probe.is_none() && measured == Some(super::super::Treatment::Off);
+            if !self.monitor_ready(off_side, arm)?
                 && launching
                 && !expired
                 && !self.host.health_blocked()

@@ -326,6 +326,9 @@ pub(crate) fn advanced_case_projection(
         "CP-HDR/GE-HDRFORCE/EM-HDR",
         "CP-VRR/CAP",
         "CP-OBS-OVERHEAD",
+        "CP-OBS-OVERHEAD/GPU-SAMPLING",
+        "CP-OBS-OVERHEAD/DRM-FENCE",
+        "CP-OBS-OVERHEAD/KMS-TIMING",
     ];
     const SOURCES: &[&str] = &[
         "valve_stable",
@@ -349,6 +352,9 @@ pub(crate) fn advanced_case_projection(
         "native_upscaler",
         "native_frame_generation",
         "stutter_observation",
+        "observe_gpu_sampling",
+        "observe_drm_fence",
+        "observe_kms_timing",
     ];
     const CAPABILITIES: &[&str] = &[
         "NoStudyInThisBuild",

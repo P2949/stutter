@@ -374,6 +374,9 @@ pub(super) fn typed_projection_holds_with_local(
                                     "NativeUpscaler",
                                     "NativeFrameGeneration",
                                     "StutterObservation",
+                                    "ObserveGpuSampling",
+                                    "ObserveDrmFence",
+                                    "ObserveKmsTiming",
                                 ]
                                 .contains(&row["factor"].as_str().unwrap_or(""))
                                 && [

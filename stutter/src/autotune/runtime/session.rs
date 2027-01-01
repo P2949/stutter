@@ -165,9 +165,12 @@ pub async fn run_autotune_controller_session(
         (None, Some(stop_tx))
     };
 
+    let monitor_arm = crate::autotune::research::monitor_probe::ArmCell::default();
+    let armed = monitor_arm.clone();
     let mut monitor = PausableMonitor::start(
         move |event_tx, stop_rx| {
-            let config = monitor_config.clone();
+            let config =
+                crate::autotune::research::monitor_probe::configured(&monitor_config, &armed);
             tokio::spawn(async move {
                 crate::session::run_monitor(config, None, Some(event_tx), Some(stop_rx)).await
             })
@@ -182,7 +185,7 @@ pub async fn run_autotune_controller_session(
         if let Some(coordinator) = research_coordinator.as_ref() {
             monitor_switch = coordinator.monitor_switch();
         }
-        monitor_pause::follow(&mut monitor, monitor_switch.as_ref(), &mut runtime);
+        monitor_pause::follow(&mut monitor, monitor_switch.as_ref(), &monitor_arm, &mut runtime);
         #[cfg(feature = "wayland-probe")]
         if let Some(coordinator) = research_coordinator.as_mut() {
             research_idle.set_target(coordinator.desktop_idle_target());
@@ -285,10 +288,11 @@ pub async fn run_autotune_controller_session(
         runtime.research_campaign_active = _research_server.is_some()
             && research_coordinator.as_ref().is_none_or(|coordinator| coordinator.owns_action_slot());
         install_research_observers(&mut runtime, research_coordinator.as_ref());
-        if matches!(event, MonitorEvent::Interval { .. })
-            && let Some(Ok(mut switch)) = monitor_switch.as_ref().map(|switch| switch.lock())
-        {
-            switch.interval();
+        if let Some(Ok(mut switch)) = monitor_switch.as_ref().map(|switch| switch.lock()) {
+            if matches!(event, MonitorEvent::Interval { .. }) {
+                switch.interval();
+            }
+            switch.saw(&event);
         }
         runtime.on_event(event)?;
         event_loop_iterations = event_loop_iterations.saturating_add(1);

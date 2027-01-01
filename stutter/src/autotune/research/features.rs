@@ -29,6 +29,10 @@ pub enum ResearchFactor {
     NativeFrameGeneration,
     /// Stutter's own monitor, stopped (off) or running (on) (`monitor_switch`).
     StutterObservation,
+    /// One probe of the running monitor, off or on (`monitor_probe`).
+    ObserveGpuSampling,
+    ObserveDrmFence,
+    ObserveKmsTiming,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,7 +77,9 @@ pub fn factor_env(
         // A setting of the game itself: both sides run the same environment (`native_settings`).
         NativeUpscaler | NativeFrameGeneration => Ok(Env::new()),
         // The controller's own state, not the game's.
-        StutterObservation => Ok(Env::new()),
+        StutterObservation | ObserveGpuSampling | ObserveDrmFence | ObserveKmsTiming => {
+            Ok(Env::new())
+        }
         WineWayland if custom(source) => Ok(env(&[(
             "PROTON_ENABLE_WAYLAND",
             if on { "1" } else { "0" },

@@ -6,10 +6,12 @@
 use ResearchFactor as F;
 use serde_json::{Value, json};
 
-use crate::autotune::research::{ResearchFactor, feature_proof, features, native_settings};
+use crate::autotune::research::{
+    ResearchFactor, feature_proof, features, monitor_switch, native_settings,
+};
 
 /// `(test ids, the factor a study of this build switches for it)`; `None`: no study of this build runs the case.
-const CASES: [(&str, Option<ResearchFactor>); 20] = [
+const CASES: [(&str, Option<ResearchFactor>); 23] = [
     ("CP-W-GE/CA/C3/EM", Some(F::WineWayland)),
     ("CP-VLL-CA/C3", Some(F::Vkd3dLowLatency)),
     ("CP-NTSYNC-GE/CA/C3/EM", Some(F::NtSync)),
@@ -30,6 +32,9 @@ const CASES: [(&str, Option<ResearchFactor>); 20] = [
     ("CP-HDR/GE-HDRFORCE/EM-HDR", Some(F::Hdr)),
     ("CP-VRR/CAP", None),
     ("CP-OBS-OVERHEAD", Some(F::StutterObservation)),
+    ("CP-OBS-OVERHEAD/GPU-SAMPLING", Some(F::ObserveGpuSampling)),
+    ("CP-OBS-OVERHEAD/DRM-FENCE", Some(F::ObserveDrmFence)),
+    ("CP-OBS-OVERHEAD/KMS-TIMING", Some(F::ObserveKmsTiming)),
 ];
 
 /// Why this build runs no study of a case that has no factor, so that no row is left merely absent.
@@ -151,7 +156,7 @@ pub(crate) fn matrix(studies: &[&Value], response: &Value) -> Value {
                 None => "NoStudyInThisBuild",
                 // Proven by the settings file of each side and the game's own report, not by a mapped backend.
                 Some(factor) if native_settings::is_native(factor) => "StudyWithGameReport",
-                Some(ResearchFactor::StutterObservation) => "StudyWithMonitorRecord",
+                Some(factor) if monitor_switch::monitors(factor) => "StudyWithMonitorRecord",
                 Some(factor) if feature_proof::backend(factor).is_none() => {
                     "BlockedNoFunctionalWitness"
                 }
@@ -241,7 +246,11 @@ mod tests {
                 assert!(row["why"].is_string(), "{row}");
             }
         }
-        assert_eq!(matrix["rows"].as_array().unwrap().len(), 20);
+        assert_eq!(matrix["rows"].as_array().unwrap().len(), 23);
+        assert_eq!(
+            row("CP-OBS-OVERHEAD/DRM-FENCE")["capability"],
+            "StudyWithMonitorRecord"
+        );
     }
 
     /// Per-source outcomes for the FSR4 replacement factor: each source is blocked for its own named reason, and a factor
