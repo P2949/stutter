@@ -26,9 +26,14 @@ pub fn daemon_state_path_for_history_path(history_path: &Path) -> PathBuf {
 }
 
 pub fn autotune_status_command(input: AutotuneStatusCommandInput) -> anyhow::Result<()> {
-    let history_path = input
-        .history_path
-        .unwrap_or_else(default_autotune_history_path);
+    let history_path = input.history_path.unwrap_or_else(|| {
+        let own = default_autotune_history_path();
+        let user = std::env::var("USER").unwrap_or_default();
+        let chosen = newest_history(own, service_history_path(&user));
+        // On stderr, so that `--json` stays one document.
+        eprintln!("reading {}", chosen.display());
+        chosen
+    });
     let status = load_autotune_status(&history_path)?;
 
     if input.json {
@@ -38,6 +43,30 @@ pub fn autotune_status_command(input: AutotuneStatusCommandInput) -> anyhow::Res
     }
 
     Ok(())
+}
+
+/// Where the bounded service for `user` keeps its history: the unit template gives it a home of its own.
+fn service_history_path(user: &str) -> Option<PathBuf> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    (!user.is_empty() && user.chars().all(plain)).then(|| {
+        PathBuf::from(format!(
+            "/var/lib/stutter/autotune-{user}/.local/state/stutter/autotune/history.jsonl"
+        ))
+    })
+}
+
+/// Whichever history was written last. An operator asking about the service would otherwise be shown their own,
+/// usually empty, home.
+fn newest_history(own: PathBuf, service: Option<PathBuf>) -> PathBuf {
+    let written = |path: &Path| {
+        std::fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .ok()
+    };
+    match service {
+        Some(service) if written(&service) > written(&own) => service,
+        _ => own,
+    }
 }
 
 pub fn load_autotune_status(history_path: &Path) -> anyhow::Result<AutotuneStatus> {
@@ -134,4 +163,36 @@ fn written_before_this_boot(path: &Path) -> bool {
             .find_map(|line| line.strip_prefix("btime ")?.trim().parse::<u64>().ok())
     });
     matches!((written, booted), (Some(written), Some(booted)) if written.as_secs() < booted)
+}
+
+#[cfg(test)]
+mod history_choice_tests {
+    use super::*;
+
+    #[test]
+    fn the_history_written_last_is_read_and_an_unreadable_service_is_not() {
+        let root = tempfile::tempdir().unwrap();
+        let (own, service) = (root.path().join("own"), root.path().join("service"));
+        assert_eq!(newest_history(own.clone(), Some(service.clone())), own);
+        std::fs::write(&service, "").unwrap();
+        assert_eq!(newest_history(own.clone(), Some(service.clone())), service);
+        std::fs::write(&own, "").unwrap();
+        let earlier = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(&service)
+            .unwrap()
+            .set_modified(earlier)
+            .unwrap();
+        assert_eq!(newest_history(own.clone(), Some(service)), own);
+        assert_eq!(newest_history(own.clone(), None), own);
+    }
+
+    #[test]
+    fn a_user_name_that_is_not_one_path_part_names_no_service() {
+        assert!(service_history_path("p2949").is_some());
+        for user in ["", "..", "a/b"] {
+            assert_eq!(service_history_path(user), None, "{user:?}");
+        }
+    }
 }
