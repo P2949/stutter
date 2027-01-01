@@ -34,7 +34,16 @@ impl UnixSocketPrivilegedActionService {
         &self,
         request: PrivilegedWorkerRequest,
     ) -> anyhow::Result<PrivilegedWorkerResponse> {
-        let deadline = Instant::now() + REQUEST_TIMEOUT;
+        self.call_worker_within(request, REQUEST_TIMEOUT, FINAL_REPLY_TIMEOUT)
+    }
+
+    fn call_worker_within(
+        &self,
+        request: PrivilegedWorkerRequest,
+        request_timeout: Duration,
+        reply_timeout: Duration,
+    ) -> anyhow::Result<PrivilegedWorkerResponse> {
+        let deadline = Instant::now() + request_timeout;
         let stream =
             super::worker_protocol::connect(self.socket_path(), deadline).with_context(|| {
                 format!(
@@ -43,7 +52,19 @@ impl UnixSocketPrivilegedActionService {
                 )
             })?;
         super::worker_protocol::write_frame(&stream, &request, deadline)?;
-        read_response(&stream, self.socket_path(), FINAL_REPLY_TIMEOUT)
+        read_response(&stream, self.socket_path(), reply_timeout)
+    }
+
+    /// As `outstanding_tokens` for a caller that only states the figure and must not be held by a busy worker:
+    /// neither the request nor the reply is waited for longer than `limit`.
+    pub fn outstanding_tokens_within(&self, limit: Duration) -> anyhow::Result<usize> {
+        match self.call_worker_within(PrivilegedWorkerRequest::FenceStatus, limit, limit)? {
+            PrivilegedWorkerResponse::FenceStatus { report } => report
+                .outstanding_tokens
+                .ok_or_else(|| anyhow::anyhow!("worker did not report an issued-token count")),
+            response @ PrivilegedWorkerResponse::Error { .. } => Err(response.into_error()),
+            other => Err(unexpected_response_error(other)),
+        }
     }
 
     /// Asks the bounded worker to settle every token it issued; returns how many were outstanding.

@@ -69,6 +69,21 @@ fn a_campaign_ended_by_recovery_seals_the_cooldown_and_a_finished_one_is_not_add
     restarted.set_retire_token_witness(Some(Box::new(|| Ok(2))));
     restarted.seal_cooldown();
     assert_eq!(sealed().unwrap().outstanding_root_tokens, Some(2));
+    // The first seal stands.
+    restarted.set_retire_token_witness(Some(Box::new(|| Ok(0))));
+    restarted.seal_cooldown();
+    assert_eq!(sealed().unwrap().outstanding_root_tokens, Some(2));
+
+    // A worker that takes the request and never answers leaves the count unknown, and does not hold the ending.
+    std::fs::remove_file(study_dir.join(crate::autotune::research::cooldown_record::FILE)).unwrap();
+    let socket = campaign.path().join("worker.sock");
+    let _silent = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    restarted.set_retire_token_witness(None);
+    restarted.set_settlement_socket(Some(socket));
+    let asked = std::time::Instant::now();
+    restarted.seal_cooldown();
+    assert!(asked.elapsed() < std::time::Duration::from_secs(20));
+    assert_eq!(sealed(), Some(cooldown));
 
     // Found already finished at a later start: nothing is written into it.
     std::fs::remove_file(study_dir.join(crate::autotune::research::cooldown_record::FILE)).unwrap();

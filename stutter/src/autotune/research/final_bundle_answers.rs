@@ -479,7 +479,7 @@ fn cooldown(out: &mut String, response: &Value) {
     );
     let _ = writeln!(
         out,
-        "- Root tokens issued and not restored when the campaign ended: {}.",
+        "- Root tokens issued and not restored when sealed: {}.",
         snapshot.outstanding_root_tokens.map_or_else(
             || "unknown (the worker could not be asked)".to_owned(),
             |count| count.to_string()

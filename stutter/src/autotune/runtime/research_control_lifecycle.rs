@@ -221,8 +221,8 @@ impl ResearchCoordinator {
         self.pending_terminal = None;
         self.active = None;
         self.driver = None;
-        self.seal_cooldown();
         self.settle_confinement();
+        self.seal_cooldown();
         Ok(())
     }
 }

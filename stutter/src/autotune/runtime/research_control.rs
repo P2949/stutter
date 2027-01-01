@@ -355,10 +355,11 @@ impl ResearchCoordinator {
                     },
                 ),
             });
-            self.seal_cooldown_if(recovered.ended_now);
+
             self.terminal_recheck_pending = lease.phase() == ResearchPhase::Completed
                 || (lease.phase() == ResearchPhase::Blocked && self.terminal_preparation_exists());
             self.settle_confinement();
+            self.seal_cooldown_if(recovered.ended_now);
         } else {
             let deadline_unix_seconds = lease.deadline_unix_seconds();
             self.active = Some(ActiveCampaign {

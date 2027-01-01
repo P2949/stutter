@@ -1123,8 +1123,8 @@ when it cannot be made safely it holds only `refused.json`, which names files an
 `restore-proof.json` holds `restoration_verified`, `basis` and `controller_cooldown`: null when unknown, else
 `captured_unix_seconds`, `controller_remaining_seconds`, `held_remaining_seconds`, `actions_cooling` and
 `longest_action_remaining_seconds` and `outstanding_root_tokens` (tokens the privileged worker had issued and not
-restored, null when it could not be asked), as sealed once in the campaign's `controller-cooldown.json` where it
-ended. `restore-proof.json` repeats `outstanding_root_tokens` beside it.
+restored when the snapshot was sealed; null when it could not be asked within 2 s), as sealed once in the
+campaign's `controller-cooldown.json` while it finalized or where it otherwise ended. `restore-proof.json` repeats `outstanding_root_tokens` beside it.
 
 Each child row of `source-integrity.json` and of the report may carry `signals`, one row per signal of each attempt
 with sealed evidence (PLAN.md 7.1): `slot`, `signal`, `provider`, `clock`, `unit`, `population`, `floor`, `dropped`,

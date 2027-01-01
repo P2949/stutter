@@ -515,7 +515,6 @@ impl ResearchCoordinator {
                 return;
             }
         }
-        self.seal_cooldown();
         self.settle_terminal(terminal, code, cause);
     }
 
@@ -528,6 +527,7 @@ impl ResearchCoordinator {
         // The driver restores what it holds as it goes; what it could not is taken up from the record.
         self.driver = None;
         self.settle_confinement();
+        self.seal_cooldown();
         if let Some(active) = self.active.take() {
             self.terminal = Some(TerminalCampaign {
                 phase,

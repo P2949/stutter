@@ -67,16 +67,22 @@ impl ResearchCoordinator {
         }
     }
 
-    /// Seal what the controller held, once, in the campaign's directory. Called where a campaign ends; a campaign with
-    /// no directory or no reading leaves none, and its report says unknown.
+    /// Seal what the controller held, once, in the campaign's directory. Called where a campaign ends, after its
+    /// confinement is released (the finalization bundle is written first, so a finished campaign seals there); a
+    /// campaign with no directory or no reading leaves none, and its report says unknown.
     pub(in crate::autotune::runtime) fn seal_cooldown(&self) {
+        use std::os::fd::AsFd;
         let (Some(cooldown), Some(dir)) = (&self.cooldown, self.open_campaign_study_dir()) else {
             return;
         };
+        // The first seal stands, so the worker is not asked again for one that would be thrown away.
+        let file = crate::autotune::research::cooldown_record::FILE;
+        if crate::syscall::openat_nofollow(dir.as_fd(), file).is_ok() {
+            return;
+        }
         let mut cooldown = *cooldown;
         cooldown.outstanding_root_tokens = self
-            .fresh_worker_tokens()
-            .ok()
+            .stated_worker_tokens()
             .and_then(|count| u64::try_from(count).ok());
         if let Err(error) = crate::autotune::research::cooldown_record::seal(&dir, &cooldown) {
             log::warn!("controller cooldown was not sealed: {error:#}");
