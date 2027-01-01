@@ -251,6 +251,7 @@ pub(crate) fn verify_child(
         derived_from(&child, parent, name),
         "the child intent is not the campaign's own intent with only its arms, budget and binding changed"
     );
+    super::study_records::check(dir, uid)?;
     // Rebuild the report from the sealed journal and evidence and compare it to the stored one.
     let report = serde_json::to_value(load_and_verify(dir, uid)?)?;
     let journal = ResearchJournal::open(

@@ -1184,6 +1184,8 @@ a schema change that has not been documented.
 - Action studies: `action-latency.json` (paired runnable-latency populations), `controller-journal.json` and
   `controller-journal-evicted.json` (the controller's own transaction records), `mutation-ledger.json`,
   `action-receipts.json`, `action-abstention.json`, `planner-observation.json`, `unsealed-action-provenance.json`.
+- Frozen study records: `intent.json`, `design.json`, `source-and-host.json`, `scheduler-plan.json`,
+  `eligibility-matrix.json` and `manifest.json` (the digests of the other five, checked by research verification).
 - Pressure control: `pressure-control.json`, `pressure-control-evidence.json`, and the read-only owner review
   `platform-machine-check-baseline.json`.
 - Feature, initialization and settings studies: `feature-observation.json`, `feature-proof.json`,

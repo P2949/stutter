@@ -272,9 +272,9 @@ impl DriverStudyAttempts {
         let journal_dir = create_dir(&study_dir, "journal")?;
         let dispatch = create_dir(&study_dir, "dispatch")?;
         let evidence = create_dir(&study_dir, "evidence")?;
-        // The child's own frozen intent, so a verifier can rebuild its schedule and report exactly as
-        // it does for a whole campaign (`report_store::load_and_verify` on this directory).
+        // The child's own frozen intent: a verifier rebuilds its schedule and report from it (`load_and_verify`).
         write_new(&study_dir, "intent.json", &serde_json::to_vec(&intent)?)?;
+        super::study_records::write(&study_dir, intent.uid, &intent, study)?;
         self.mark_export_start(study, &study_dir)?;
         // The cache cohort the arms ran in (PLAN D6, section 6.1), recorded beside the study so a
         // cold and a warm study are never mistaken for one another in the bundle.

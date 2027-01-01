@@ -205,6 +205,7 @@ mod platform_evidence;
 mod platform_pressure;
 pub(crate) mod procedure;
 pub(crate) mod process_placement;
+pub(crate) mod study_records;
 pub use gpu_health::state_blocked as gpu_state_blocked;
 pub use platform_pressure::cpu_pressure_refusal_on_host;
 mod capture_subset;
