@@ -76,6 +76,35 @@ fn a_changed_intent_changes_every_study_digest() {
 }
 
 #[test]
+fn six_pairs_are_planned_only_when_the_whole_funnel_still_fits() {
+    let confirmatory = |studies: &[ChildStudy]| -> Vec<u32> {
+        studies
+            .iter()
+            .filter(|study| matches!(study.stage, Stage::Confirm | Stage::Holdout))
+            .map(|study| study.min_attempts)
+            .collect()
+    };
+    let mut intent = intent();
+    intent.max_attempts = 1_000;
+    let wide = plan(&intent).unwrap();
+    assert!(confirmatory(&wide).iter().all(|attempts| *attempts == 12));
+    let total: u32 = wide.iter().map(|study| study.min_attempts).sum();
+
+    intent.max_attempts = total;
+    assert!(
+        confirmatory(&plan(&intent).unwrap())
+            .iter()
+            .all(|attempts| *attempts == 12)
+    );
+    intent.max_attempts = total - 1;
+    assert!(
+        confirmatory(&plan(&intent).unwrap())
+            .iter()
+            .all(|attempts| *attempts == 8)
+    );
+}
+
+#[test]
 fn studies_that_do_not_fit_are_deferred_not_dropped() {
     let mut intent = intent();
     intent.factors = vec![ResearchFactor::NtSync];

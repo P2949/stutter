@@ -46,7 +46,7 @@ fn record() -> Value {
         "study_attempts": [
             child_study::PILOT_RUNS_PER_ARM,
             child_study::CONFIRM_ATTEMPTS,
-            child_study::HOLDOUT_ATTEMPTS,
+            child_study::PREFERRED_CONFIRM_ATTEMPTS,
             child_study::FEATURE_ATTEMPTS,
             child_study::ACTION_ATTEMPTS,
             child_study::PRESSURE_ATTEMPTS,
@@ -92,7 +92,7 @@ mod tests {
             json!({
                 "family_alpha": 0.05, "min_effect_percent": 2.0, "equivalence_margin_percent": 1.0,
                 "effect_over_cv": 2, "effect_floor_bp": 100, "max_cv_bp": 1000, "min_action_pairs": 3,
-                "min_pilot_runs": 3, "study_attempts": [3, 8, 8, 8, 8, 2],
+                "min_pilot_runs": 3, "study_attempts": [3, 8, 12, 8, 8, 2],
                 "thermal_max_wait_ms": 900_000, "thermal_steady_samples": 3,
                 "thermal_steady_spread_mc": 1500, "thermal_steady_spacing_ms": 5000,
                 "thermal_limit_margin_mc": 5000,

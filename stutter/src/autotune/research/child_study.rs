@@ -121,10 +121,13 @@ impl ChildStudy {
     }
 }
 
-/// AB/BA confirmation needs at least four independent pairs, so eight attempts.
+/// AB/BA confirmation needs at least four independent pairs, so eight attempts. Six pairs are planned instead when the
+/// whole funnel still fits the intent's attempts with every confirmatory study that size (PLAN 3.2: generally six
+/// when achievable).
+pub(super) const PREFERRED_CONFIRM_ATTEMPTS: u32 = 12;
 pub(super) const PILOT_RUNS_PER_ARM: u32 = 3;
 pub(super) const CONFIRM_ATTEMPTS: u32 = 8;
-pub(super) const HOLDOUT_ATTEMPTS: u32 = 8;
+
 pub(super) const FEATURE_ATTEMPTS: u32 = 8;
 pub(super) const ACTION_ATTEMPTS: u32 = 8;
 /// One block: the untreated attempt and the loaded one.
@@ -161,6 +164,19 @@ fn study(
 /// The ordered funnel for one intent: screens, pilots, confirmations, the supported-action study when the
 /// intent authorizes an action, then one study per declared factor on the CPU profile.
 pub fn plan(intent: &ResearchIntentV1) -> anyhow::Result<Vec<ChildStudy>> {
+    let preferred = plan_with(intent, PREFERRED_CONFIRM_ATTEMPTS)?;
+    let needed = preferred.iter().fold(0_u32, |total, study| {
+        total.saturating_add(study.min_attempts)
+    });
+    if needed <= intent.max_attempts {
+        return Ok(preferred);
+    }
+    plan_with(intent, CONFIRM_ATTEMPTS)
+}
+
+/// The funnel with every confirmatory study (confirmation, its held-out repetition and the matched comparison) at
+/// `confirmatory` attempts.
+fn plan_with(intent: &ResearchIntentV1, confirmatory: u32) -> anyhow::Result<Vec<ChildStudy>> {
     let digest = intent.digest()?;
     let tools = u32::try_from(intent.tools.len())?;
     anyhow::ensure!(tools >= 2, "a comparison needs at least two eligible tools");
@@ -184,24 +200,12 @@ pub fn plan(intent: &ResearchIntentV1) -> anyhow::Result<Vec<ChildStudy>> {
     }
     for profile in [Profile::Cpu, Profile::Gpu] {
         let deps = dependency_digests(&studies, profile, Stage::Confirm);
-        studies.push(study(
-            &digest,
-            profile,
-            Stage::Confirm,
-            CONFIRM_ATTEMPTS,
-            deps,
-        )?);
+        studies.push(study(&digest, profile, Stage::Confirm, confirmatory, deps)?);
     }
     // The held-out repetition of each profile's confirmation, before anything is built on it.
     for profile in [Profile::Cpu, Profile::Gpu] {
         let deps = dependency_digests(&studies, profile, Stage::Holdout);
-        studies.push(study(
-            &digest,
-            profile,
-            Stage::Holdout,
-            HOLDOUT_ATTEMPTS,
-            deps,
-        )?);
+        studies.push(study(&digest, profile, Stage::Holdout, confirmatory, deps)?);
     }
     // The explicit CA↔C3 matched comparison study (PLAN §3.1).
     if intent
@@ -218,7 +222,7 @@ pub fn plan(intent: &ResearchIntentV1) -> anyhow::Result<Vec<ChildStudy>> {
             &digest,
             Profile::Cpu,
             Stage::MatchedCachyOs,
-            CONFIRM_ATTEMPTS,
+            confirmatory,
             deps,
         )?);
     }
