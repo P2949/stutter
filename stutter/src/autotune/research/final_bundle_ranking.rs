@@ -13,7 +13,7 @@ fn rate(figures: &Value, count: &str, of: &str) -> Option<f64> {
     Some(figures[count].as_f64()? / total)
 }
 
-const AXES: [Axis; 10] = [
+const AXES: [Axis; 8] = [
     (
         "FPS variation across runs",
         |f| f["fps_variation_percent"].as_f64(),
@@ -28,16 +28,6 @@ const AXES: [Axis; 10] = [
             Some(f["mean_fps"]["mean"].as_f64()? / watts)
         },
         true,
-    ),
-    (
-        "CPU busy outside the game",
-        |f| f["outside_cpu_percent"]["mean"].as_f64(),
-        false,
-    ),
-    (
-        "other foreground work's runnable delay",
-        |f| f["foreground_p99_ms"]["mean"].as_f64(),
-        false,
     ),
     ("mean FPS", |f| f["mean_fps"]["mean"].as_f64(), true),
     (

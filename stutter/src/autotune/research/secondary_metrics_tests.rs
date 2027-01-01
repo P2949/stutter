@@ -84,6 +84,15 @@ fn figures_come_from_their_own_population_or_are_absent() {
                          "gpu_power_limited": false } });
     let seen = summarize(&records, &evidence, &tallied(&[window])).unwrap();
     assert_eq!(seen["ge"]["stutter_p99_frame_ms"]["mean"], 12.5);
+    // The redacted export accepts what this produces, means and all, and nothing of another shape.
+    assert!(is_typed(&seen), "{seen}");
+    assert!(is_typed(&none), "{none}");
+    let mut bare = seen.clone();
+    bare["ge"]["stutter_p99_frame_ms"] = json!(12.5);
+    assert!(!is_typed(&bare));
+    let mut extra = seen.clone();
+    extra["ge"]["stutter_p99_frame_ms"]["path"] = json!("/home/someone");
+    assert!(!is_typed(&extra));
     assert_eq!(seen["ge"]["thermal_degraded_windows"], 1);
     assert_eq!(seen["ge"]["cpu_power_limited_windows"], 0);
     assert_eq!(summarize(&[], &evidence, &BTreeMap::new()), None);

@@ -274,9 +274,7 @@ pub(super) fn observation(value: &Value) -> bool {
         && value["kernel_probe_cpu"] == "Unavailable"
 }
 
-#[path = "final_bundle_allowlist_secondary.rs"]
-mod secondary_figures;
-pub(super) use secondary_figures::secondary;
+pub(super) use crate::autotune::research::planner_observation::secondary::is_typed as secondary;
 
 #[path = "final_bundle_allowlist_latency.rs"]
 mod latency;

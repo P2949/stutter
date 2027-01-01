@@ -182,7 +182,7 @@ mod tests;
 
 /// The secondary figures of a study, per build.
 #[path = "secondary_metrics.rs"]
-mod secondary;
+pub(crate) mod secondary;
 
 /// What a child study's own files describe beside its result, for the final report: the mapped files that told a
 /// feature's treatments apart, and what the planner evaluated, proposed and was denied across the study's resident

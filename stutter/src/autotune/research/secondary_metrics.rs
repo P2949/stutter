@@ -41,10 +41,10 @@ struct Build {
     peak_gpu_mc: Option<i32>,
     outside_cpu_percent: Vec<f64>,
     gpu_watts: Vec<f64>,
-    foreground_p99_ms: Vec<f64>,
 }
 
-/// The host's CPU busy time over the attempt that was not the game process's, as a share of all CPU time.
+/// The host's CPU busy time over the attempt that was not the game process's, as a share of all CPU time. That
+/// includes wineserver and the other Wine processes the build itself needs, so it is shown and not ranked.
 fn outside_cpu_percent(thermal: &ThermalContext) -> Option<f64> {
     let (start, end) = (thermal.start, thermal.end);
     let busy = end.cpu_busy_ticks?.checked_sub(start.cpu_busy_ticks?)?;
@@ -75,7 +75,6 @@ fn mean(values: &[f64]) -> Value {
 struct Tally {
     observed: u64,
     stutter_p99_ms: Vec<f64>,
-    foreground_p99_ms: Vec<f64>,
     thermal_degraded: u64,
     cpu_power_limited: u64,
     gpu_power_limited: u64,
@@ -111,11 +110,7 @@ fn add_window(tallies: &mut BTreeMap<Incarnation, Tally>, window: &Value) {
     {
         tally.stutter_p99_ms.push(tail);
     }
-    if let Some(tail) = guards["foreground_p99_ms"].as_f64()
-        && guards["foreground_samples"].as_u64().is_some_and(|n| n > 0)
-    {
-        tally.foreground_p99_ms.push(tail);
-    }
+
     tally.thermal_degraded += u64::from(guards["thermal_degraded"] == true);
     tally.cpu_power_limited += u64::from(guards["cpu_power_limited"] == true);
     tally.gpu_power_limited += u64::from(guards["gpu_power_limited"] == true);
@@ -167,7 +162,7 @@ fn summarize(
         if let Some(tally) = sealed.get(&index).and_then(|process| windows.get(process)) {
             build.observed_windows += tally.observed;
             build.stutter_p99_ms.extend(&tally.stutter_p99_ms);
-            build.foreground_p99_ms.extend(&tally.foreground_p99_ms);
+
             build.thermal_degraded += tally.thermal_degraded;
             build.cpu_power_limited += tally.cpu_power_limited;
             build.gpu_power_limited += tally.gpu_power_limited;
@@ -195,7 +190,6 @@ fn summarize(
                     "fps_variation_percent": variation_percent(&build.fps),
                     "outside_cpu_percent": mean(&build.outside_cpu_percent),
                     "gpu_watts": mean(&build.gpu_watts),
-                    "foreground_p99_ms": mean(&build.foreground_p99_ms),
                 }),
             )
         })
@@ -240,6 +234,50 @@ pub(super) fn of(dir: &File, uid: u32) -> Option<Value> {
         windows.clear();
     }
     summarize(&records, &evidence, &windows)
+}
+
+/// Whether `value` is the shape `of` produces: the redacted export takes nothing else. A mean is its value and the
+/// number of runs behind it.
+pub(crate) fn is_typed(value: &Value) -> bool {
+    const COUNTS: [&str; 3] = ["attempts_sealed", "attempts_failed", "observed_windows"];
+    const MEANS: [&str; 6] = [
+        "mean_fps",
+        "one_percent_low_fps",
+        "game_p99_frame_ms",
+        "stutter_p99_frame_ms",
+        "outside_cpu_percent",
+        "gpu_watts",
+    ];
+    const NUMBERS: [&str; 1] = ["fps_variation_percent"];
+    const OPTIONAL_COUNTS: [&str; 5] = [
+        "thermal_degraded_windows",
+        "cpu_power_limited_windows",
+        "gpu_power_limited_windows",
+        "peak_cpu_millidegrees",
+        "peak_gpu_millidegrees",
+    ];
+    let mean = |value: &Value| {
+        value.as_object().is_some_and(|mean| {
+            mean.len() == 2
+                && mean.get("mean").is_some_and(Value::is_number)
+                && mean.get("runs").is_some_and(Value::is_u64)
+        })
+    };
+    let Some(builds) = value.as_object() else {
+        return false;
+    };
+    builds.values().all(|row| {
+        row.as_object().is_some_and(|row| {
+            let all = |keys: &[&str], holds: &dyn Fn(&Value) -> bool| {
+                keys.iter().all(|key| row.get(*key).is_some_and(holds))
+            };
+            row.len() == COUNTS.len() + MEANS.len() + NUMBERS.len() + OPTIONAL_COUNTS.len()
+                && all(&COUNTS, &Value::is_u64)
+                && all(&MEANS, &|value| value.is_null() || mean(value))
+                && all(&NUMBERS, &|value| value.is_null() || value.is_number())
+                && all(&OPTIONAL_COUNTS, &|value| value.is_null() || value.is_u64())
+        })
+    })
 }
 
 #[cfg(test)]
