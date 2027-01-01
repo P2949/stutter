@@ -217,6 +217,7 @@ impl GameFacts for ProcfsGameFacts {
             super::loaded_runtime::content_digest(&bytes, |path, inode| {
                 super::feature_proof::mapped_file_sha256(pid, path, inode)
             });
+        runtime.placement = super::process_placement::ProcessPlacement::read(&self.proc_root, pid);
         Ok(Some(runtime))
     }
 

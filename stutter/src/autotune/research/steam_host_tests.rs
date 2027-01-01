@@ -336,6 +336,7 @@ fn a_result_carries_the_binding_of_the_mapped_runtime_to_the_arms_own_installati
         instrumentation_loaded: false,
         instrumentation: crate::autotune::research::loaded_runtime::InstrumentationObservation::NotObservedInQualifiedCapture,
         instrumentation_layers: Default::default(),
+        placement: Default::default(),
     }
     };
     let binding_for = |receipt: Option<LoadedRuntime>| {
