@@ -163,6 +163,10 @@ fn a_restarted_coordinator_retires_only_a_settled_interrupted_attempt_and_blocks
     let mut settled_restart = restart(witnesses(true));
     let result = settled_restart.prepare_recovery(103).unwrap().run();
     assert!(result.is_ok(), "{:?}", result.as_ref().err());
+    assert!(
+        result.as_ref().is_ok_and(|recovered| recovered.ended_now),
+        "a launched attempt's campaign ended by this recovery"
+    );
     assert_eq!(std::fs::read(&settings).unwrap(), original);
     assert!(!crate::autotune::research::profile_applier::pending_snapshot(&settings));
     settled_restart.finish_recovery(result);
@@ -202,6 +206,7 @@ fn a_restarted_coordinator_retires_only_a_settled_interrupted_attempt_and_blocks
     let mut retiring = restart(witnesses(true));
     let recovered = retiring.prepare_recovery(104).map(|job| job.run());
     if let Some(result) = recovered {
+        assert!(!result.as_ref().is_ok_and(|found| found.ended_now));
         retiring.finish_recovery(result);
     }
     retiring.set_retire_token_witness(Some(Box::new(|| Ok(0))));

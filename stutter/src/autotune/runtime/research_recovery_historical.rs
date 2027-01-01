@@ -62,6 +62,7 @@ impl RecoveryJob {
         let receipt =
             historical::settle(&lease, &study, uid, witnesses, self.now).map_err(pending)?;
         Ok(RecoveredCampaign {
+            ended_now: false,
             facts: None,
             lease: None,
             historical: Some(receipt),

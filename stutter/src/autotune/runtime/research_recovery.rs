@@ -49,6 +49,8 @@ pub(super) struct RecoveredCampaign {
         Option<crate::autotune::research::lease_inspect::historical::HistoricalSettlementV1>,
     pub(super) study_dir: Option<PathBuf>,
     pub(super) terminal_code: Option<&'static str>,
+    /// This very recovery took an open campaign to its end: it was not terminal before and is now.
+    pub(super) ended_now: bool,
 }
 
 fn recover_completed_or_report(
@@ -92,6 +94,22 @@ fn has_prepared_finalization(
 
 impl RecoveryJob {
     pub(super) fn run(self) -> anyhow::Result<RecoveredCampaign> {
+        // Read before recovery moves anything; a lease that cannot be read is not called open.
+        let open =
+            crate::autotune::research::lease_inspect::inspect(&self.dir, crate::syscall::geteuid())
+                .is_ok_and(|before| !before.terminal);
+        let mut recovered = self.recover()?;
+        recovered.ended_now = open
+            && recovered.lease.as_ref().is_some_and(|lease| {
+                matches!(
+                    lease.phase(),
+                    ResearchPhase::Completed | ResearchPhase::Blocked | ResearchPhase::Aborted
+                )
+            });
+        Ok(recovered)
+    }
+
+    fn recover(self) -> anyhow::Result<RecoveredCampaign> {
         let dir = crate::syscall::open_dir_no_symlinks(&self.dir)?;
         if crate::autotune::research::lease_inspect::historical::is_legacy(
             &File::from(dir.try_clone()?),
@@ -172,6 +190,7 @@ impl RecoveryJob {
             // coordinator reserves the action slot until its released artifacts are replayed.
             open_campaign(&lease, self.study_dir.as_deref())?;
             return Ok(RecoveredCampaign {
+                ended_now: false,
                 facts: self.facts,
                 lease: Some(lease),
                 historical: None,
@@ -193,6 +212,7 @@ impl RecoveryJob {
             lease.advance(ResearchPhase::Restoring, self.now)?;
             lease.advance(ResearchPhase::Blocked, self.now)?;
             return Ok(RecoveredCampaign {
+                ended_now: false,
                 facts: self.facts,
                 lease: Some(lease),
                 historical: None,
@@ -211,6 +231,7 @@ impl RecoveryJob {
             let terminal_code =
                 recover_launched(&mut lease, self.study_dir.as_deref(), factory, self.now)?;
             return Ok(RecoveredCampaign {
+                ended_now: false,
                 facts: self.facts,
                 lease: Some(lease),
                 historical: None,
@@ -244,6 +265,7 @@ impl RecoveryJob {
                 Err(error) => return Err(error),
             };
             return Ok(RecoveredCampaign {
+                ended_now: false,
                 facts: self.facts,
                 lease: Some(lease),
                 historical: None,
@@ -289,6 +311,7 @@ impl RecoveryJob {
             "UnsafeToResume: unsupported recovered phase"
         );
         Ok(RecoveredCampaign {
+            ended_now: false,
             facts: self.facts,
             lease: Some(lease),
             historical: None,

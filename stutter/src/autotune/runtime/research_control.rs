@@ -355,7 +355,7 @@ impl ResearchCoordinator {
                     },
                 ),
             });
-            self.seal_cooldown_if_ended_by(recovered.terminal_code);
+            self.seal_cooldown_if(recovered.ended_now);
             self.terminal_recheck_pending = lease.phase() == ResearchPhase::Completed
                 || (lease.phase() == ResearchPhase::Blocked && self.terminal_preparation_exists());
             self.settle_confinement();

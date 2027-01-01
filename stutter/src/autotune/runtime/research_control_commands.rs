@@ -61,8 +61,8 @@ impl ResearchCoordinator {
     }
 
     /// Only an ending recovery itself made: an already finished campaign's artifacts are not added to.
-    pub(super) fn seal_cooldown_if_ended_by(&self, recovery_code: Option<&'static str>) {
-        if recovery_code.is_some() {
+    pub(super) fn seal_cooldown_if(&self, ended_now: bool) {
+        if ended_now {
             self.seal_cooldown();
         }
     }

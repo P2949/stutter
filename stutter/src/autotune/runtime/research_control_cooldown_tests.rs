@@ -61,6 +61,7 @@ fn a_campaign_ended_by_recovery_seals_the_cooldown_and_a_finished_one_is_not_add
     restarted.set_controller_cooldown(cooldown);
     let recovered = restarted.prepare_recovery(102).unwrap().run().unwrap();
     assert_eq!(recovered.terminal_code, Some("InterruptedBeforeDispatch"));
+    assert!(recovered.ended_now);
     restarted.finish_recovery(Ok(recovered));
     assert_eq!(sealed(), Some(cooldown));
 
@@ -69,8 +70,11 @@ fn a_campaign_ended_by_recovery_seals_the_cooldown_and_a_finished_one_is_not_add
     drop(restarted);
     let mut again = coordinator();
     again.set_controller_cooldown(cooldown);
-    if let Some(job) = again.prepare_recovery(103) {
-        again.finish_recovery(job.run());
-    }
+    let job = again
+        .prepare_recovery(103)
+        .expect("a finished campaign is looked at again");
+    let found = job.run();
+    assert!(!found.as_ref().is_ok_and(|found| found.ended_now));
+    again.finish_recovery(found);
     assert_eq!(sealed(), None);
 }

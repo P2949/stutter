@@ -53,6 +53,7 @@ impl ResearchCoordinator {
                 true
             }
             Ok(RecoveredCampaign {
+                ended_now: false,
                 historical: Some(receipt),
                 study_dir,
                 ..
