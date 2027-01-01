@@ -254,4 +254,7 @@ pub(super) fn annotate(row: &mut Value, child: &Value, study: Option<&&&Value>) 
     if let Some(secondary) = child.pointer("/described/secondary") {
         row["secondary"] = secondary.clone();
     }
+    if let Some(signals) = child.pointer("/described/signals") {
+        row["signals"] = signals.clone();
+    }
 }

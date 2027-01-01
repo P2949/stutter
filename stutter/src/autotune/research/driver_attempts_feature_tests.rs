@@ -235,6 +235,22 @@ fn each_attempts_telemetry_receipt_is_kept_beside_its_study() {
     assert_eq!(receipts[0]["frames"], 2_400);
     assert_eq!(receipts[0]["source_bound_to_game"], true);
     assert_eq!(receipts[0]["frame_verdict"], "Eligible");
+    // The signal rows read the study directory the driver itself wrote.
+    let dir = File::open(root.path().join("studies").join(&study.study_sha256[..16])).unwrap();
+    let signals = crate::autotune::research::signals::of(&dir, crate::syscall::geteuid())
+        .expect("sealed evidence");
+    assert!(
+        crate::autotune::research::signals::is_typed(&signals),
+        "{signals}"
+    );
+    let frames = signals
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["slot"] == 0 && row["signal"] == "frames")
+        .expect("the first attempt's frame row");
+    assert_eq!(frames["quality"], "Eligible");
+    assert_eq!(frames["population"], 2_400);
 }
 
 #[test]

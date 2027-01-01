@@ -205,6 +205,7 @@ pub(in crate::autotune::research) fn child_rows(value: &Value, with_report: bool
         "observation",
         "planner",
         "secondary",
+        "signals",
     ];
     value.as_array().is_some_and(|rows| {
         rows.iter().all(|row| {
@@ -302,6 +303,7 @@ pub(in crate::autotune::research) fn child_rows(value: &Value, with_report: bool
                 && optional("observation", observation)
                 && optional("planner", planner)
                 && optional("secondary", secondary)
+                && optional("signals", crate::autotune::research::signals::is_typed)
         })
     })
 }

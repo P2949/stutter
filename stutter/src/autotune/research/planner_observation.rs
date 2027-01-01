@@ -228,6 +228,9 @@ pub fn described(studies: &std::fs::File, name: &str, uid: u32) -> Option<serde_
     if let Some(secondary) = secondary::of(&dir, uid) {
         out.insert("secondary".into(), secondary);
     }
+    if let Some(signals) = super::signals::of(&dir, uid) {
+        out.insert("signals".into(), signals);
+    }
     (!out.is_empty()).then(|| out.into())
 }
 

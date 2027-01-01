@@ -289,6 +289,7 @@ pub(crate) mod scheduler;
 mod session_env;
 pub(crate) mod session_host;
 pub(crate) mod settlement;
+pub(crate) mod signals;
 #[cfg_attr(
     not(test),
     expect(

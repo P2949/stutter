@@ -1124,6 +1124,11 @@ when it cannot be made safely it holds only `refused.json`, which names files an
 `captured_unix_seconds`, `controller_remaining_seconds`, `held_remaining_seconds`, `actions_cooling` and
 `longest_action_remaining_seconds`, as sealed once in the campaign's `controller-cooldown.json` where it ended.
 
+Each child row of `source-integrity.json` and of the report may carry `signals`, one row per signal of each attempt
+with sealed evidence (PLAN.md 7.1): `slot`, `signal`, `provider`, `clock`, `unit`, `population`, `floor`, `dropped`,
+`quality` and `source_epoch`. A figure nothing sealed is null and its quality `Unavailable`, never zero;
+`driver_present_timing` reads `NotRequested`.
+
 `report.json` (`ResearchReportV1`, schema 3) lists each attempt that did not complete as a `FailedAttemptV1`
 (`slot_index`, `attempt`, `code`, `failure_code`), where `failure_code` is PLAN.md's name for the code or null when
 the plan has none. A report sealed at schema 2 has no list and still reconstructs. `excluded-and-blocked.json` holds the

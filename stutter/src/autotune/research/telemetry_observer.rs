@@ -93,6 +93,21 @@ pub struct AttemptTelemetry {
     pub frame_verdict: &'static str,
 }
 
+/// What `verdict_name` writes, and the states verification adds.
+pub(crate) const VERDICTS: [&str; 11] = [
+    "Eligible",
+    "Ineligible",
+    "Unavailable",
+    "Truncated",
+    "DuplicateProducer",
+    "DuplicateSwapchain",
+    "WrongRenderer",
+    "Lossy",
+    "Stale",
+    "TooFewFrames",
+    "ClockUncertain",
+];
+
 fn verdict_name(verdict: FrameVerdict) -> &'static str {
     match verdict {
         FrameVerdict::Eligible => "Eligible",

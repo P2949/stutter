@@ -305,20 +305,7 @@ pub(super) fn telemetry_receipts(value: &Value) -> bool {
         "clock_alignment_ns",
         "frame_verdict",
     ];
-    // What `telemetry_observer::verdict_name` writes, and the states verification adds.
-    const VERDICTS: &[&str] = &[
-        "Eligible",
-        "Ineligible",
-        "Unavailable",
-        "Truncated",
-        "DuplicateProducer",
-        "DuplicateSwapchain",
-        "WrongRenderer",
-        "Lossy",
-        "Stale",
-        "TooFewFrames",
-        "ClockUncertain",
-    ];
+    use crate::autotune::research::telemetry_observer::VERDICTS;
     const DELIVERY: &[&str] = &[
         "delivered_frames",
         "old_epoch_frames",
