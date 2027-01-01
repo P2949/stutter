@@ -76,6 +76,45 @@ fn the_redacted_matrix_and_integrity_index_keep_only_bounded_study_and_raw_verif
 }
 
 #[test]
+fn the_sealed_cooldown_reaches_the_report_and_the_restore_proof_and_absence_says_unknown() {
+    use crate::autotune::research::final_bundle::feature::{allowlist, answers};
+    let mut sealed = response();
+    sealed["controller_cooldown"] = json!({
+        "captured_unix_seconds": 100, "controller_remaining_seconds": 90, "held_remaining_seconds": null,
+        "actions_cooling": 2, "longest_action_remaining_seconds": 60 });
+    let mut invented = response();
+    invented["controller_cooldown"] = json!({ "note": "none" });
+    for (response, carried, said) in [
+        (
+            sealed,
+            true,
+            "controller 90 s, memory hold none; 2 action(s) cooling, longest 60 s",
+        ),
+        (
+            response(),
+            false,
+            "was not sealed for this campaign and is unknown here",
+        ),
+        (
+            invented,
+            false,
+            "was not sealed for this campaign and is unknown here",
+        ),
+    ] {
+        let files: std::collections::BTreeMap<_, _> =
+            build(&typed_report(), &response).into_iter().collect();
+        let proof: Value = serde_json::from_slice(&files["restore-proof.json"]).unwrap();
+        assert_eq!(!proof["controller_cooldown"].is_null(), carried, "{proof}");
+        assert!(
+            allowlist::typed_projection_holds("restore-proof.json", &proof),
+            "{proof}"
+        );
+        let text = answers::section(&response);
+        assert!(text.contains(said), "{text}");
+    }
+}
+
+#[test]
 fn advanced_case_rows_reject_substituted_reasons_and_inconsistent_build_lists() {
     let files: std::collections::BTreeMap<_, _> =
         build(&typed_report(), &response()).into_iter().collect();

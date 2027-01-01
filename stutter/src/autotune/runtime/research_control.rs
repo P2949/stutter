@@ -120,6 +120,7 @@ pub(super) struct ResearchCoordinator {
     recovery_attempted: bool,
     terminal_probe_attempted: bool,
     mutable_action_present: bool,
+    cooldown: Option<crate::autotune::research::cooldown_record::CooldownSnapshot>,
     host_factory: Option<HostFactory>,
     /// Present only when the child-study funnel mode is enabled; absent runs the flat schedule.
     funnel_builder: Option<FunnelBuilder>,
@@ -203,6 +204,7 @@ impl ResearchCoordinator {
             recovery_attempted: false,
             terminal_probe_attempted: false,
             mutable_action_present,
+            cooldown: None,
             launch_gate_enforced: !cfg!(test),
             host_factory: None,
             funnel_builder: None,

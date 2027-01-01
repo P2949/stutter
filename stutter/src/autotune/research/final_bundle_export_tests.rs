@@ -215,7 +215,8 @@ fn a_key_outside_a_files_own_schema_refuses_the_copy() {
         "restore-proof.json",
         serde_json::to_vec(&json!({
             "basis": crate::autotune::research::final_bundle::feature::allowlist::RESTORE_BASIS,
-            "restoration_verified": true
+            "restoration_verified": true,
+            "controller_cooldown": null
         }))
         .unwrap(),
     )];

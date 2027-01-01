@@ -383,6 +383,7 @@ impl ResearchCoordinator {
                     "raw_native_files": raw,
                     "child_studies": studies,
                     "child_reports": children,
+                    "controller_cooldown": crate::autotune::research::cooldown_record::sealed(&dir, uid),
                     // This is the exact native value/quality-mode identity frozen in the
                     // campaign intent; the redacted capability projection validates it again.
                     "native_setting_values": intent.as_ref().map(|intent| &intent.native_values),

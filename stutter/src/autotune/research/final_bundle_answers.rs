@@ -450,9 +450,32 @@ fn restoration(out: &mut String, response: &Value, rows: &[Value]) {
         out,
         "- Receipts whose action the controller decided to keep: {kept}."
     );
+    cooldown(out, response);
     out.push_str(
-        "- Remaining controller cooldown is not carried by this bundle and is unknown here.\n\
-         - Files outside the research prefixes and the actions above were not compared: their state is not attested.\n",
+        "- Files outside the research prefixes and the actions above were not compared: their state is not attested.\n",
+    );
+}
+
+fn cooldown(out: &mut String, response: &Value) {
+    let Some(snapshot) =
+        crate::autotune::research::cooldown_record::typed(response.get("controller_cooldown"))
+    else {
+        out.push_str(
+            "- Remaining controller cooldown was not sealed for this campaign and is unknown here.\n",
+        );
+        return;
+    };
+    let left = |seconds: Option<u64>| {
+        seconds.map_or_else(|| "none".to_owned(), |seconds| format!("{seconds} s"))
+    };
+    let _ = writeln!(
+        out,
+        "- Cooldown remaining when sealed (unix {}): controller {}, memory hold {}; {} action(s) cooling, longest {}.",
+        snapshot.captured_unix_seconds,
+        left(snapshot.controller_remaining_seconds),
+        left(snapshot.held_remaining_seconds),
+        snapshot.actions_cooling,
+        left(snapshot.longest_action_remaining_seconds),
     );
 }
 

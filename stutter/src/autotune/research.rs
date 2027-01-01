@@ -35,6 +35,7 @@ mod child_verify_rules;
 pub(crate) mod confined_read;
 pub(crate) mod control_socket;
 pub(crate) mod controller_provenance;
+pub(crate) mod cooldown_record;
 #[cfg_attr(
     not(test),
     expect(

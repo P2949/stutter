@@ -411,6 +411,11 @@ impl ResearchCoordinator {
             // The fault matrix is put together here from the campaign's own records, before the decision that reads it.
             self.assemble_fault_matrix(now);
             self.seal_end_hardware(uid);
+            if let Some(cooldown) = &self.cooldown
+                && let Err(error) = crate::autotune::research::cooldown_record::seal(&dir, cooldown)
+            {
+                log::warn!("controller cooldown was not sealed: {error:#}");
+            }
             // The protected-state seal is part of this durable preterminal step: written once, here, while the lease is
             // still held, before the evidence that reads it and bound by digest into the decision below.
             let intent_for_seal = self

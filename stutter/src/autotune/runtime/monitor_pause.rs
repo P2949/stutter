@@ -14,7 +14,10 @@ use tokio::{
 
 use crate::{
     autotune::{
-        research::{monitor_probe::ArmCell, monitor_switch::SharedMonitorSwitch},
+        research::{
+            cooldown_record::CooldownSnapshot, monitor_probe::ArmCell,
+            monitor_switch::SharedMonitorSwitch,
+        },
         runtime::AutotuneRuntime,
     },
     session_events::MonitorEvent,
@@ -331,6 +334,14 @@ impl AutotuneRuntime {
         self.has_active_experiment()
             || self.has_kept_actions()
             || self.controller_state().active_experiment.is_some()
+    }
+
+    pub(super) fn cooldown_snapshot(&self) -> CooldownSnapshot {
+        CooldownSnapshot::of(
+            self.controller.state.cooldown_until_unix_nanos,
+            &self.controller.state.candidate_memory,
+            crate::audit::unix_nanos_now(),
+        )
     }
 
     /// A new monitor counts time and losses from its own start: nothing measured before it joins what follows.

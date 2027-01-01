@@ -446,6 +446,8 @@ fn spawn_research_work(
     work: impl FnOnce(&mut super::research_control::ResearchCoordinator, u64) + Send + 'static,
 ) -> tokio::task::JoinHandle<super::research_control::ResearchCoordinator> {
     runtime.research_campaign_active = true;
+    // Work handed off may finalize the campaign, which seals what the controller holds now.
+    coordinator.set_controller_cooldown(runtime.cooldown_snapshot());
     tokio::task::spawn_blocking(move || {
         let now = (crate::audit::unix_nanos_now() / 1_000_000_000).min(u128::from(u64::MAX)) as u64;
         work(&mut coordinator, now);

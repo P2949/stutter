@@ -528,6 +528,9 @@ pub fn build(report: &Value, response: &Value) -> Vec<(&'static str, Vec<u8>)> {
             pretty(&json!({
                 "restoration_verified": verdict.get("restoration_verified"),
                 "basis": feature::allowlist::RESTORE_BASIS,
+                "controller_cooldown": crate::autotune::research::cooldown_record::typed(
+                    response.get("controller_cooldown"),
+                ),
             })),
         ),
         ("verify-result.json", pretty(&verdict)),

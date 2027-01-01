@@ -172,6 +172,13 @@ fn finished_schedule_is_blocked_until_verified(report_conflict: bool) {
         crate::autotune::research::report_store::write_new(&dir, "report.json", b"conflict")
             .unwrap();
     }
+    // What the session loop hands over with the work that finalizes.
+    let cooldown = crate::autotune::research::cooldown_record::CooldownSnapshot::of(
+        Some(290_000_000_000),
+        &Default::default(),
+        200_000_000_000,
+    );
+    coordinator.set_controller_cooldown(cooldown);
     coordinator.drive_attempts(200);
     assert_eq!(script.lock().unwrap().launches, 8);
     assert!(coordinator.active.is_none());
@@ -214,6 +221,18 @@ fn finished_schedule_is_blocked_until_verified(report_conflict: bool) {
         .unwrap(),
     )
     .unwrap();
+    // Sealed by the finalization itself, and the report it writes and later verifies carries it.
+    assert_eq!(
+        crate::autotune::research::cooldown_record::sealed(&dir, crate::syscall::geteuid()),
+        Some(cooldown)
+    );
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(
+            &coordinator.report_response(true, crate::syscall::geteuid())
+        )
+        .unwrap()["controller_cooldown"]["controller_remaining_seconds"],
+        90
+    );
     assert_eq!(prepared["target_phase"], "blocked");
     assert_eq!(receipt["terminal_phase"], "blocked");
     let report = send(&mut coordinator, ResearchRequest::Report {}, 201);

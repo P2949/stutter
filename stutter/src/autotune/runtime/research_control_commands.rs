@@ -51,3 +51,12 @@ impl ResearchCoordinator {
         self.status()
     }
 }
+
+impl ResearchCoordinator {
+    pub(in crate::autotune::runtime) fn set_controller_cooldown(
+        &mut self,
+        cooldown: crate::autotune::research::cooldown_record::CooldownSnapshot,
+    ) {
+        self.cooldown = Some(cooldown);
+    }
+}
