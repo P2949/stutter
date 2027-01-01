@@ -10,10 +10,10 @@ use super::{
 
 #[path = "child_verify_evidence.rs"]
 mod evidence;
-use evidence::frames_in_window;
+
 #[cfg(test)]
 use evidence::unsealed_covered;
-pub(super) use evidence::{processes_of, settlement_of};
+pub(super) use evidence::{processes_of, receipt_eligible, settlement_of, window_frames};
 
 pub(super) fn valid_study_dir_name(name: &str) -> bool {
     name.len() == 16
@@ -554,6 +554,7 @@ pub(super) fn telemetry_summary(children: &[ChildVerification]) -> Option<(u32, 
             let mine: Vec<_> = receipts
                 .iter()
                 .filter(|item| item["attempt"].as_u64() == Some(u64::from(*index)))
+                .copied()
                 .collect();
             // The receipt must be about the very process the sealed native completion names:
             // matching only the attempt number would let another process's receipt stand in.
@@ -567,16 +568,7 @@ pub(super) fn telemetry_summary(children: &[ChildVerification]) -> Option<(u32, 
                 .completed_processes
                 .iter()
                 .find(|process| process.slot == *index);
-            if let [only] = mine.as_slice()
-                && only["frame_verdict"] == "Eligible"
-                && only["source_bound_to_game"] == true
-                && process.is_some_and(|process| {
-                    only["pid"].as_u64() == Some(u64::from(process.pid.as_u32()))
-                        && only["start_ticks"].as_u64() == Some(process.start_ticks)
-                        && only["uid"].as_u64() == Some(u64::from(process.uid))
-                        && frames_in_window(only, process) >= super::quality::MIN_DIRECT_FRAMES
-                })
-            {
+            if receipt_eligible(&mine, process) {
                 eligible = eligible.saturating_add(1);
             }
         }

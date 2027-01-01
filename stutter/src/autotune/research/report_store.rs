@@ -18,7 +18,9 @@ use super::{
     report::{AttemptEvidenceV1, ResearchReportV1, build_report},
 };
 
-const MAX_FILE: u64 = 64 * 1024;
+/// The largest sealed record. A study's telemetry receipts list every second that had frames, and the bundle files
+/// repeat each child's receipts, so a real campaign's records run to megabytes.
+const MAX_FILE: u64 = 64 * 1024 * 1024;
 
 /// Canonical campaign-scoped baseline name; the full intent digest prevents cross-campaign reuse.
 pub(crate) fn baseline_name(kind: &str, campaign: &str) -> anyhow::Result<String> {
@@ -579,7 +581,7 @@ mod budget_tests {
         );
         // A first write succeeds, and an oversized record is refused before anything is written.
         write_once_same(&dir, "planner.json", uid, b"x").unwrap();
-        let huge = vec![0_u8; 70_000];
+        let huge = vec![0_u8; usize::try_from(super::MAX_FILE).unwrap() + 1];
         assert!(write_once_same(&dir, "big.json", uid, &huge).is_err());
         assert!(!tmp.path().join("big.json").exists());
     }

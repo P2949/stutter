@@ -52,19 +52,27 @@ pub fn write_within(
     let bundle = File::from(crate::syscall::openat_dir_nofollow(dir.as_fd(), &name)?);
     let uid = crate::syscall::geteuid();
     for (file, bytes) in &files {
-        match write_new(&bundle, file, bytes) {
-            Ok(()) => {}
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists) =>
-            {
+        // A file already there is compared, not published over: a refused publication keeps its temporary, and a
+        // bundle holding anything beside its own files no longer verifies.
+        match crate::syscall::openat_nofollow(bundle.as_fd(), file) {
+            Ok(_) => {
                 anyhow::ensure!(
                     super::super::report_store::read_private(&bundle, file, uid)? == *bytes,
                     "{name}/{file} differs from the verification it claims to record"
                 );
+                // A replay by an earlier build left its refused temporary here, which no verification accepts.
+                super::super::atomic_recovery::remove_uncommitted_temp(
+                    &bundle,
+                    &format!(".{file}.tmp"),
+                    file,
+                    uid,
+                    bytes.len() as u64,
+                )?;
             }
-            Err(error) => return Err(error),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                write_new(&bundle, file, bytes)?;
+            }
+            Err(error) => return Err(error.into()),
         }
     }
     feature::export::beside(dir, &files, name)

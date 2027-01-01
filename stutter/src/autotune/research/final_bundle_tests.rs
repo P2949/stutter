@@ -511,14 +511,6 @@ fn a_numeric_improvement_of_an_unqualified_action_study_is_not_a_demonstrated_be
 }
 
 #[test]
-fn every_bundle_file_fits_the_private_store_record_limit_with_the_real_ledger() {
-    // The store refuses a record over 64 KiB, and a refused bundle ends a campaign as unverifiable.
-    for (name, bytes) in build(&typed_report(), &typed_report()) {
-        assert!(bytes.len() < 60 * 1024, "{name} is {} bytes", bytes.len());
-    }
-}
-
-#[test]
 fn only_the_dossiers_the_campaigns_own_record_names_with_a_digest_read_as_observed() {
     let table = |response: Value| -> Value {
         let files = build(&typed_report(), &response);

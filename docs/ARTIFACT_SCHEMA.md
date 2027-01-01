@@ -1126,8 +1126,9 @@ when it cannot be made safely it holds only `refused.json`, which names files an
 
 Each child row of `source-integrity.json` and of the report may carry `signals`, one row per signal of each attempt
 with sealed evidence (PLAN.md 7.1): `slot`, `signal`, `provider`, `clock`, `unit`, `population`, `floor`, `dropped`,
-`quality` and `source_epoch`. A figure nothing sealed is null and its quality `Unavailable`, never zero;
-`driver_present_timing` reads `NotRequested`.
+`quality`, `source_epoch` and `reason`. A figure nothing sealed is null and its quality `Unavailable`, never zero. The
+frame population counts the frames inside the attempt's own window; the scheduler, CPU, GPU and pressure rows come
+from the raw resident windows; `driver_present_timing` is `Unavailable` with the reason `NotRequested`.
 
 `report.json` (`ResearchReportV1`, schema 3) lists each attempt that did not complete as a `FailedAttemptV1`
 (`slot_index`, `attempt`, `code`, `failure_code`), where `failure_code` is PLAN.md's name for the code or null when

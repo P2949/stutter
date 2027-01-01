@@ -249,8 +249,9 @@ fn each_attempts_telemetry_receipt_is_kept_beside_its_study() {
         .iter()
         .find(|row| row["slot"] == 0 && row["signal"] == "frames")
         .expect("the first attempt's frame row");
-    assert_eq!(frames["quality"], "Eligible");
-    assert_eq!(frames["population"], 2_400);
+    // This fixture seals no native result, so no completed process is named and the verifier would not count the receipt.
+    assert_eq!(frames["quality"], "Unattested");
+    assert!(frames["population"].is_null());
 }
 
 #[test]

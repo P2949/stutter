@@ -7,26 +7,45 @@ use super::*;
 /// outside the window and are left out: only seconds wholly inside count, never more than the window held. A malformed,
 /// duplicated or unordered bucket list is not evidence at all and counts none; nothing is salvaged from it.
 pub(super) fn frames_in_window(receipt: &serde_json::Value, process: &AttemptProcess) -> u64 {
-    if receipt["frame_seconds_truncated"] != false {
-        return 0;
-    }
-    let Some(buckets) = receipt["frame_seconds"].as_array() else {
-        return 0;
+    window_frames(receipt, process).unwrap_or(0)
+}
+
+/// Whether the receipts naming one attempt make its frames a measurement: exactly one receipt, eligible, about the very
+/// process the sealed result names and holding the floor inside its window. The signal rows use the same rule.
+pub fn receipt_eligible(mine: &[&serde_json::Value], process: Option<&AttemptProcess>) -> bool {
+    let [only] = mine else {
+        return false;
     };
+    only["frame_verdict"] == "Eligible"
+        && only["source_bound_to_game"] == true
+        && process.is_some_and(|process| {
+            only["pid"].as_u64() == Some(u64::from(process.pid.as_u32()))
+                && only["start_ticks"].as_u64() == Some(process.start_ticks)
+                && only["uid"].as_u64() == Some(u64::from(process.uid))
+                && frames_in_window(only, process) >= super::super::quality::MIN_DIRECT_FRAMES
+        })
+}
+
+/// The receipt's frames inside the process's own window; `None` when its buckets cannot show a count.
+pub fn window_frames(receipt: &serde_json::Value, process: &AttemptProcess) -> Option<u64> {
+    if receipt["frame_seconds_truncated"] != false {
+        return None;
+    }
+    let buckets = receipt["frame_seconds"].as_array()?;
     let mut parsed = Vec::with_capacity(buckets.len());
     for bucket in buckets {
         let Some([second, count]) = bucket.as_array().map(Vec::as_slice) else {
-            return 0;
+            return None;
         };
         let (serde_json::Value::Number(second), serde_json::Value::Number(count)) = (second, count)
         else {
-            return 0;
+            return None;
         };
         let (Some(second), Some(count)) = (second.as_u64(), count.as_u64()) else {
-            return 0;
+            return None;
         };
         if parsed.last().is_some_and(|(last, _)| *last >= second) {
-            return 0;
+            return None;
         }
         parsed.push((second, count));
     }
@@ -36,7 +55,7 @@ pub(super) fn frames_in_window(receipt: &serde_json::Value, process: &AttemptPro
         .iter()
         .try_fold(0u64, |total, (_, count)| total.checked_add(*count));
     if bucketed.is_none() || receipt["frames"].as_u64() != bucketed {
-        return 0;
+        return None;
     }
     let (first_whole, last_whole) = (
         process.started_unix.saturating_add(1),
@@ -46,7 +65,6 @@ pub(super) fn frames_in_window(receipt: &serde_json::Value, process: &AttemptPro
         .iter()
         .filter(|(second, _)| (first_whole..=last_whole).contains(second))
         .try_fold(0u64, |total, (_, count)| total.checked_add(*count))
-        .unwrap_or(0)
 }
 
 /// The game process of every completed attempt, from its sealed record: a native completion's process, or a

@@ -69,3 +69,71 @@ fn asked_for(
     write_within(handle, &typed_report(), &response(), allow).unwrap();
     asked.get()
 }
+
+/// A refused bundle ends a campaign as unverifiable, so the rows of a long campaign (each child's receipts list every
+/// second that had frames) must be written, copied redacted and read back.
+#[test]
+fn a_long_campaigns_bundle_is_written_and_verified_with_every_childs_frame_seconds() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let handle = std::fs::File::open(dir.path()).unwrap();
+    // The observer's own receipt shape: the redacted copy takes no other.
+    let receipts: Vec<_> = (0..40)
+        .map(
+            |attempt| crate::autotune::research::telemetry_observer::AttemptTelemetry {
+                attempt: Some(attempt),
+                pid: 7.into(),
+                start_ticks: 9,
+                uid: 1000,
+                frames: 180 * 120,
+                delivered_frames: 180 * 120,
+                old_epoch_frames: 0,
+                unplaced_rows: 0,
+                replayed_rows: 0,
+                source_bound_to_game: true,
+                dropped_frames: 0,
+                unexplained_gaps: 0,
+                source_healthy: true,
+                snapshots: 1,
+                source_epochs: 1,
+                source_generation: None,
+                frame_seconds: (0..180).map(|n| (1_800_000_000 + n, 120)).collect(),
+                frame_seconds_truncated: false,
+                competing_targets: 0,
+                clock_alignment_ns: Some(1),
+                frame_verdict: "Eligible",
+            },
+        )
+        .collect();
+    let mut full = response();
+    full["child_reports"] = json!({
+        "children": [{
+            "study": "1111111111111111", "reconstruction": true, "raw_files_verified": true, "problem": null,
+            "telemetry_receipts": receipts, "completed_attempts": [], "completed_processes": []
+        }],
+        "missing": []
+    });
+    let files = super::build(&typed_report(), &full);
+    assert!(files.iter().any(|(_, bytes)| bytes.len() > 256 * 1024));
+    let name = write_within(&handle, &typed_report(), &full, &|_| Ok(())).unwrap();
+    // What an earlier build's replay left behind is cleared by the next one.
+    let left = dir.path().join(&name).join(".report.json.tmp");
+    std::fs::write(&left, b"{").unwrap();
+    std::fs::set_permissions(&left, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(
+        write_within(&handle, &typed_report(), &full, &|_| Ok(())).unwrap(),
+        name
+    );
+    assert!(!left.exists());
+    super::verify_written(
+        &handle,
+        crate::syscall::geteuid(),
+        &typed_report(),
+        &full,
+        &name,
+    )
+    .unwrap();
+}
