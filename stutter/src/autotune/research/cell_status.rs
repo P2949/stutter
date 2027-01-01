@@ -43,6 +43,8 @@ struct Measured<'a> {
     /// The verdict may be published: a qualified holdout that reproduced its confirmation. A pilot has no
     /// frozen rule, a confirmation alone may be contradicted, and a matched study's control is not Valve's.
     replicated: bool,
+    /// A qualified confirmation, which a holdout's replication is measured against.
+    confirmation: bool,
     /// Reconstructed, with its native files replayed. Only such a study supports a positive claim; one that
     /// is not still counts its failures, as one that failed before completing anything never verifies.
     verified: bool,
@@ -77,6 +79,8 @@ fn measured<'a>(
                 verified: child["reconstruction"] == true
                     && child["raw_files_verified"] == true
                     && child["problem"].is_null(),
+                confirmation: study["result"] == "qualified"
+                    && study["stage"]["stage"] == "confirm",
                 // Without a viable Valve build two forks are compared, and the verdict is not against stock.
                 replicated: study["result"] == "qualified"
                     && study["stage"]["stage"] == "holdout"
@@ -115,6 +119,10 @@ fn perf_evidence(items: &[Measured], build: &str) -> &'static str {
     // The control is what the others are compared with; it has no verdict of its own.
     if !items.is_empty() && items.iter().all(|item| item.report["control"] == build) {
         return "Inapplicable";
+    }
+    // A replication of a confirmation that does not itself verify reproduces nothing.
+    if !items.iter().any(|item| item.confirmation) {
+        return "Unverified";
     }
     // Several replicated holdouts must agree; their order says nothing.
     let mut verdicts = items

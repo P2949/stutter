@@ -14,6 +14,12 @@ struct Child {
     control: &'static str,
 }
 
+const CONFIRM: Child = Child {
+    stage: "confirm",
+    replication: None,
+    ..HOLDOUT
+};
+
 const HOLDOUT: Child = Child {
     stage: "holdout",
     replication: Some("reproduced"),
@@ -60,7 +66,7 @@ fn row<'a>(rows: &'a [Value], build: &str, profile: &str) -> &'a Value {
 
 #[test]
 fn a_replicated_holdout_speaks_for_its_own_builds_and_profile_only() {
-    let rows = grid_of(&[HOLDOUT]);
+    let rows = grid_of(&[CONFIRM, HOLDOUT]);
     let ge = row(&rows, "ge", "cpu");
     assert_eq!(ge["activated"], "Verified");
     assert_eq!(ge["stable"], "Verified");
@@ -109,11 +115,20 @@ fn only_a_replicated_holdout_gives_a_verdict() {
         },
     ] {
         assert_eq!(
-            row(&grid_of(&[weak]), "ge", "cpu")["perf_evidence"],
+            row(&grid_of(&[CONFIRM, weak]), "ge", "cpu")["perf_evidence"],
             "Unverified"
         );
     }
+    let damaged = Child {
+        verified: false,
+        ..CONFIRM
+    };
+    assert_eq!(
+        row(&grid_of(&[damaged, HOLDOUT]), "ge", "cpu")["perf_evidence"],
+        "Unverified"
+    );
     let disagreeing = grid_of(&[
+        CONFIRM,
         HOLDOUT,
         Child {
             verdict: "regressed",
