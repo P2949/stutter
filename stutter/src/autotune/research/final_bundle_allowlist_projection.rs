@@ -274,48 +274,9 @@ pub(super) fn observation(value: &Value) -> bool {
         && value["kernel_probe_cpu"] == "Unavailable"
 }
 
-pub(super) fn secondary(value: &Value) -> bool {
-    let Some(builds) = value.as_object() else {
-        return false;
-    };
-    const KEYS: &[&str] = &[
-        "attempts_sealed",
-        "attempts_failed",
-        "mean_fps",
-        "one_percent_low_fps",
-        "game_p99_frame_ms",
-        "stutter_p99_frame_ms",
-        "observed_windows",
-        "thermal_degraded_windows",
-        "cpu_power_limited_windows",
-        "gpu_power_limited_windows",
-        "peak_cpu_millidegrees",
-        "peak_gpu_millidegrees",
-    ];
-    builds.values().all(|row| {
-        object_fields(row, KEYS, &[])
-            && ["attempts_sealed", "attempts_failed", "observed_windows"]
-                .iter()
-                .all(|key| row[*key].is_u64())
-            && [
-                "mean_fps",
-                "one_percent_low_fps",
-                "game_p99_frame_ms",
-                "stutter_p99_frame_ms",
-            ]
-            .iter()
-            .all(|key| is_or_null(&row[*key], Value::is_number))
-            && [
-                "thermal_degraded_windows",
-                "cpu_power_limited_windows",
-                "gpu_power_limited_windows",
-                "peak_cpu_millidegrees",
-                "peak_gpu_millidegrees",
-            ]
-            .iter()
-            .all(|key| is_or_null(&row[*key], Value::is_u64))
-    })
-}
+#[path = "final_bundle_allowlist_secondary.rs"]
+mod secondary_figures;
+pub(super) use secondary_figures::secondary;
 
 #[path = "final_bundle_allowlist_latency.rs"]
 mod latency;

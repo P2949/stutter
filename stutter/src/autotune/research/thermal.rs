@@ -25,6 +25,9 @@ pub struct ThermalReading {
     /// On the end reading only: the median GPU busy share over the benchmark's own window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu_busy_percent: Option<u8>,
+    /// On the end reading only: the GPU's median power draw over the same window, in milliwatts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_power_mw: Option<u32>,
     /// Which hwmon device and channel the CPU reading came from (a digest of driver name, device path and channel), so
     /// readings from different sensors are never read as one series. Absent from older records.
     #[serde(default, skip_serializing_if = "Option::is_none")]

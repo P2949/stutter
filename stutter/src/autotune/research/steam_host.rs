@@ -379,6 +379,7 @@ impl<P: SteamPort> AttemptHost for SteamAttemptHost<P> {
         self.sample_game_cpu();
         end.game_cpu_ticks = self.game_cpu_ticks;
         end.gpu_busy_percent = self.gpu_load.median();
+        end.gpu_power_mw = self.gpu_load.power_mw();
         Some(super::thermal::ThermalContext { start, limit, end })
     }
 

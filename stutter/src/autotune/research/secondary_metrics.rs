@@ -22,6 +22,7 @@ use super::super::{
     report::AttemptEvidenceV1,
     report_store::{read_evidence, read_private},
     resident_observer::{WINDOWS_FILE, archive},
+    thermal::ThermalContext,
 };
 
 #[derive(Default)]
@@ -38,6 +39,28 @@ struct Build {
     gpu_power_limited: u64,
     peak_cpu_mc: Option<i32>,
     peak_gpu_mc: Option<i32>,
+    outside_cpu_percent: Vec<f64>,
+    gpu_watts: Vec<f64>,
+    foreground_p99_ms: Vec<f64>,
+}
+
+/// The host's CPU busy time over the attempt that was not the game process's, as a share of all CPU time.
+fn outside_cpu_percent(thermal: &ThermalContext) -> Option<f64> {
+    let (start, end) = (thermal.start, thermal.end);
+    let busy = end.cpu_busy_ticks?.checked_sub(start.cpu_busy_ticks?)?;
+    let total = end.cpu_total_ticks?.checked_sub(start.cpu_total_ticks?)?;
+    let outside = busy.checked_sub(end.game_cpu_ticks?)?;
+    (total > 0).then(|| outside as f64 * 100.0 / total as f64)
+}
+
+/// The sample standard deviation of the runs as a percentage of their mean; one run shows no variation.
+fn variation_percent(values: &[f64]) -> Value {
+    if values.len() < 2 {
+        return Value::Null;
+    }
+    let mean = values.iter().sum::<f64>() / values.len() as f64;
+    let squares: f64 = values.iter().map(|value| (value - mean).powi(2)).sum();
+    json!((squares / (values.len() - 1) as f64).sqrt() * 100.0 / mean)
 }
 
 fn mean(values: &[f64]) -> Value {
@@ -52,6 +75,7 @@ fn mean(values: &[f64]) -> Value {
 struct Tally {
     observed: u64,
     stutter_p99_ms: Vec<f64>,
+    foreground_p99_ms: Vec<f64>,
     thermal_degraded: u64,
     cpu_power_limited: u64,
     gpu_power_limited: u64,
@@ -86,6 +110,11 @@ fn add_window(tallies: &mut BTreeMap<Incarnation, Tally>, window: &Value) {
         && guards["frame_samples"].as_u64().is_some_and(|n| n > 0)
     {
         tally.stutter_p99_ms.push(tail);
+    }
+    if let Some(tail) = guards["foreground_p99_ms"].as_f64()
+        && guards["foreground_samples"].as_u64().is_some_and(|n| n > 0)
+    {
+        tally.foreground_p99_ms.push(tail);
     }
     tally.thermal_degraded += u64::from(guards["thermal_degraded"] == true);
     tally.cpu_power_limited += u64::from(guards["cpu_power_limited"] == true);
@@ -127,11 +156,18 @@ fn summarize(
             if let Some(thermal) = item.thermal {
                 build.peak_cpu_mc = build.peak_cpu_mc.max(thermal.end.cpu_mc);
                 build.peak_gpu_mc = build.peak_gpu_mc.max(thermal.end.gpu_mc);
+                build
+                    .outside_cpu_percent
+                    .extend(outside_cpu_percent(&thermal));
+                build
+                    .gpu_watts
+                    .extend(thermal.end.gpu_power_mw.map(|mw| f64::from(mw) / 1000.0));
             }
         }
         if let Some(tally) = sealed.get(&index).and_then(|process| windows.get(process)) {
             build.observed_windows += tally.observed;
             build.stutter_p99_ms.extend(&tally.stutter_p99_ms);
+            build.foreground_p99_ms.extend(&tally.foreground_p99_ms);
             build.thermal_degraded += tally.thermal_degraded;
             build.cpu_power_limited += tally.cpu_power_limited;
             build.gpu_power_limited += tally.gpu_power_limited;
@@ -156,6 +192,10 @@ fn summarize(
                     "gpu_power_limited_windows": guarded(build.gpu_power_limited),
                     "peak_cpu_millidegrees": build.peak_cpu_mc,
                     "peak_gpu_millidegrees": build.peak_gpu_mc,
+                    "fps_variation_percent": variation_percent(&build.fps),
+                    "outside_cpu_percent": mean(&build.outside_cpu_percent),
+                    "gpu_watts": mean(&build.gpu_watts),
+                    "foreground_p99_ms": mean(&build.foreground_p99_ms),
                 }),
             )
         })
