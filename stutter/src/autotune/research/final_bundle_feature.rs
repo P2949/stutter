@@ -110,11 +110,10 @@ fn presented_rate(effect: Value) -> Value {
 /// A feature study's four states apart, from its recorded reason and effect: configured (its two treatments were
 /// planned), activated (the treatment reached the game), functional (the feature was shown working; a game-reported
 /// selection is only that, not proof of the algorithm or quality mode), measured (a performance comparison exists).
-fn states(row: &Value, reason: &str, selection_only: bool) -> Value {
+fn states(row: &Value, reason: &str, witness: &str) -> Value {
     let qualified = row["study_result"] == "qualified" && row["problem"].is_null();
     let (activated, functional) = match reason {
-        _ if qualified && selection_only => (Some(true), "GameReportedSelectionOnly"),
-        _ if qualified => (Some(true), "BackendWitnessedOnly"),
+        _ if qualified => (Some(true), witness),
         "FeatureActivatedButNotFunctional" => (Some(true), "No"),
         "FeatureNotObservable" | "FeatureFunctionalUnproven" => (Some(true), "Unknown"),
         "FeatureActivationUnproven" => (Some(false), "Unknown"),
@@ -126,6 +125,28 @@ fn states(row: &Value, reason: &str, selection_only: bool) -> Value {
         "functional": functional,
         "measured": row["feature_effect"]["numeric_verdict"].is_string(),
     })
+}
+
+/// Both sides ran the monitor, one with the probe: the comparison is that probe's cost, and no backend is witnessed.
+pub(super) const PROBE_EVIDENCE: &str = "MonitorRecordedProbeOffAndOnTheEffectIsThatProbesOverhead";
+
+fn is_observation(study: Option<&&&Value>) -> bool {
+    study.is_some_and(|study| study["stage"].get("stutter_observation").is_some())
+}
+
+/// The probe factors, by the names a study's stage carries.
+pub(super) const PROBE_FACTORS: [&str; 4] = [
+    "observe_gpu_sampling",
+    "observe_drm_fence",
+    "observe_kms_timing",
+    "observe_cpu_perf",
+];
+
+fn probe_of(study: Option<&&&Value>) -> Option<&'static str> {
+    let study = study?;
+    PROBE_FACTORS
+        .into_iter()
+        .find(|name| study["stage"].get(name).is_some())
 }
 
 /// What a redacted copy may still name: a closed list, so an unknown local name refuses the copy.
@@ -175,11 +196,12 @@ pub(super) fn annotate(row: &mut Value, child: &Value, study: Option<&&&Value>) 
                 .iter()
                 .any(|name| study["stage"].get(name).is_some())
         });
-        let monitor =
-            study.is_some_and(|study| study["stage"].get("stutter_observation").is_some());
-        row["feature_evidence"] = if monitor {
+        row["feature_evidence"] = if is_observation(study) {
             // Off is the monitor stopped, so the comparison beside this row is Stutter's own cost on the game.
             "MonitorRecordedStoppedAndRunningTheEffectIsTheObservationOverhead"
+        } else if probe_of(study).is_some() {
+            row["observed_probe"] = probe_of(study).into();
+            PROBE_EVIDENCE
         } else if setting {
             "GameReportedSettingInUseNotAMeasuredEffectAndNotAProtonComparison"
         } else {
@@ -211,7 +233,14 @@ pub(super) fn annotate(row: &mut Value, child: &Value, study: Option<&&&Value>) 
             .and_then(|study| study["reason"].as_str())
             .unwrap_or_default()
             .to_owned();
-        row["feature_states"] = states(row, &reason, selection);
+        let witness = if is_observation(study) || probe_of(study).is_some() {
+            "MonitorRecordOnly"
+        } else if selection {
+            "GameReportedSelectionOnly"
+        } else {
+            "BackendWitnessedOnly"
+        };
+        row["feature_states"] = states(row, &reason, witness);
     }
     if let Some(work) = child.pointer("/described/outside_work") {
         row["outside_work"] = work.clone();

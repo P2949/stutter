@@ -30,6 +30,49 @@ fn only_a_qualified_feature_child_without_a_problem_carries_the_backend_in_use_n
 }
 
 #[test]
+fn a_probe_study_is_a_monitor_record_with_a_recommendation_and_the_export_takes_its_row() {
+    let mut stage = json!({"stage": "feature"});
+    stage["observe_drm_fence"] = Value::Null;
+    for (verdict, said) in [
+        ("equivalent", "may be enabled"),
+        ("no_useful_effect", "may be enabled"),
+        ("regressed", "keep it off"),
+        ("inconclusive", "no recommendation"),
+        ("improved", "no recommendation"),
+    ] {
+        let response = json!({
+            "child_studies": [{ "study_sha256": "f1".repeat(32), "profile": "gpu", "stage": stage,
+                "result": "qualified" }],
+            "child_reports": { "children": [
+                { "study": "f1f1f1f1f1f1f1f1", "reconstruction": true, "raw_files_verified": true, "problem": null,
+                  "report": { "arms": [{ "status": "native_context_consistent_unqualified", "numeric_verdict": verdict,
+                    "pairs": 4 }] } },
+            ] },
+        });
+        let rows = child_rows(&response, false);
+        assert_eq!(
+            rows[0]["feature_evidence"],
+            "MonitorRecordedProbeOffAndOnTheEffectIsThatProbesOverhead"
+        );
+        assert_eq!(rows[0]["observed_probe"], "observe_drm_fence");
+        assert_eq!(rows[0]["feature_states"]["functional"], "MonitorRecordOnly");
+        let answers = crate::autotune::research::final_bundle::feature::answers::section(&response);
+        assert!(
+            answers.contains("observe_drm_fence: ") && answers.contains(said),
+            "{verdict}: {answers}"
+        );
+        assert!(
+            crate::autotune::research::final_bundle::feature::allowlist::child_rows(
+                &Value::Array(rows.clone()),
+                false
+            ),
+            "{}",
+            rows[0]
+        );
+    }
+}
+
+#[test]
 fn a_qualified_feature_child_states_its_own_measured_effect_or_why_it_has_none() {
     let study = |id: &str, result: &str| json!({ "study_sha256": id.repeat(32), "profile": "gpu", "stage": {"stage": "feature"}, "result": result });
     let response = json!({

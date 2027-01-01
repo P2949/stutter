@@ -178,7 +178,7 @@ use projection::{
     integration_coverage, mapped_difference, object_fields, observation, outside_work, planner,
     prefix_cohort, secondary, study_summaries, telemetry_receipts,
 };
-fn child_rows(value: &Value, with_report: bool) -> bool {
+pub(in crate::autotune::research) fn child_rows(value: &Value, with_report: bool) -> bool {
     const KEYS: &[&str] = &[
         "study",
         "profile",
@@ -197,6 +197,7 @@ fn child_rows(value: &Value, with_report: bool) -> bool {
         "report",
         "frame_population",
         "feature_evidence",
+        "observed_probe",
         "feature_effect",
         "mapped_difference",
         "feature_states",
@@ -287,8 +288,12 @@ fn child_rows(value: &Value, with_report: bool) -> bool {
                         "MonitorRecordedStoppedAndRunningTheEffectIsTheObservationOverhead",
                         "GameReportedSettingInUseNotAMeasuredEffectAndNotAProtonComparison",
                         "BackendWitnessedInUseNotAMeasuredEffect",
+                        "MonitorRecordedProbeOffAndOnTheEffectIsThatProbesOverhead",
                     ]
                     .contains(&value.as_str().unwrap_or(""))
+                })
+                && optional("observed_probe", |value| {
+                    super::PROBE_FACTORS.contains(&value.as_str().unwrap_or(""))
                 })
                 && optional("feature_effect", feature_effect)
                 && optional("mapped_difference", mapped_difference)
@@ -377,6 +382,7 @@ pub(super) fn typed_projection_holds_with_local(
                                     "ObserveGpuSampling",
                                     "ObserveDrmFence",
                                     "ObserveKmsTiming",
+                                    "ObserveCpuPerf",
                                 ]
                                 .contains(&row["factor"].as_str().unwrap_or(""))
                                 && [

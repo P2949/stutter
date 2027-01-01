@@ -143,6 +143,24 @@ fn tools_and_features(out: &mut String, rows: &[Value]) {
                 .as_str()
                 .unwrap_or("none, so activation is not established"),
         );
+        if let Some(probe) = row["observed_probe"].as_str() {
+            let _ = writeln!(out, "  - {probe}: {}.", recommendation(row));
+        }
+    }
+}
+
+/// What one probe's overhead study recommends for enabling it (PLAN CP-OBS-OVERHEAD). Only a verified, qualified
+/// comparison recommends anything.
+fn recommendation(row: &Value) -> &'static str {
+    let verdict = row["feature_effect"]["numeric_verdict"].as_str();
+    match verdict.filter(|_| qualified(row)) {
+        Some("equivalent" | "no_useful_effect") => {
+            "its overhead stayed within the study's margin, so it may be enabled when its evidence is wanted"
+        }
+        Some("regressed") => {
+            "it costs measurably, so keep it off unless a diagnosis needs its evidence"
+        }
+        _ => "its overhead is not resolved, so no recommendation is made",
     }
 }
 

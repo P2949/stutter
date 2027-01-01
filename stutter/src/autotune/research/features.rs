@@ -33,6 +33,7 @@ pub enum ResearchFactor {
     ObserveGpuSampling,
     ObserveDrmFence,
     ObserveKmsTiming,
+    ObserveCpuPerf,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,9 +78,8 @@ pub fn factor_env(
         // A setting of the game itself: both sides run the same environment (`native_settings`).
         NativeUpscaler | NativeFrameGeneration => Ok(Env::new()),
         // The controller's own state, not the game's.
-        StutterObservation | ObserveGpuSampling | ObserveDrmFence | ObserveKmsTiming => {
-            Ok(Env::new())
-        }
+        StutterObservation | ObserveGpuSampling | ObserveDrmFence | ObserveKmsTiming
+        | ObserveCpuPerf => Ok(Env::new()),
         WineWayland if custom(source) => Ok(env(&[(
             "PROTON_ENABLE_WAYLAND",
             if on { "1" } else { "0" },

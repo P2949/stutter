@@ -178,6 +178,7 @@ pub(super) fn feature_states(value: &Value) -> bool {
             "No",
             "GameReportedSelectionOnly",
             "BackendWitnessedOnly",
+            "MonitorRecordOnly",
         ]
         .contains(&value["functional"].as_str().unwrap_or(""))
         && value["measured"].is_boolean()

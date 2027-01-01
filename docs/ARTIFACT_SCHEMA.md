@@ -1181,7 +1181,7 @@ a schema change that has not been documented.
 - Resident observation: `resident-windows.json` (raw windows, chunked), `resident-observation.json`,
   `resident-guard-events.json` (the raw events behind each guard fact), `observation-switch.json` (monitor off and on, or one of its
   probes off and on, for the overhead studies: rows of `slot`, `treatment`, `launch`, `seal`, `duration_ms`; a probe
-  study's `launch`/`seal` also carry `arm` (`probe`: `gpu_sampling`, `drm_fence` or `kms_timing`, and `on`) and
+  study's `launch`/`seal` also carry `arm` (`probe`: `gpu_sampling`, `drm_fence`, `kms_timing` or `cpu_perf`, and `on`) and
   `probe_events`).
 - Action studies: `action-latency.json` (paired runnable-latency populations), `controller-journal.json` and
   `controller-journal-evicted.json` (the controller's own transaction records), `mutation-ledger.json`,

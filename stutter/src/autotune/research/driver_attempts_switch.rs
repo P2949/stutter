@@ -34,11 +34,19 @@ impl DriverStudyAttempts {
         self
     }
 
-    /// Nothing more is measured: the monitor is wanted running again.
+    /// Nothing more is measured: the monitor is wanted running again. A running monitor is restarted back to the
+    /// session's own configuration only while the worker is known to hold no token; else it keeps the study's probe.
     pub(super) fn release_monitor(&self) {
+        let cleared = self
+            .observation
+            .tokens
+            .as_ref()
+            .is_some_and(|tokens| tokens() == Some(0));
         if let Some(Ok(mut switch)) = self.observation.switch.as_ref().map(|s| s.lock()) {
             switch.want_off(false);
-            switch.want_arm(None);
+            if cleared {
+                switch.want_arm(None);
+            }
         }
     }
 

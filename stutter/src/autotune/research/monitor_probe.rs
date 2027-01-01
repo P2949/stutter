@@ -15,6 +15,7 @@ pub enum MonitorProbe {
     GpuSampling,
     DrmFence,
     KmsTiming,
+    CpuPerf,
 }
 
 /// The probe a study is about and whether the monitor in question has it.
@@ -34,6 +35,7 @@ impl MonitorProbe {
             ResearchFactor::ObserveGpuSampling => Some(Self::GpuSampling),
             ResearchFactor::ObserveDrmFence => Some(Self::DrmFence),
             ResearchFactor::ObserveKmsTiming => Some(Self::KmsTiming),
+            ResearchFactor::ObserveCpuPerf => Some(Self::CpuPerf),
             _ => None,
         }
     }
@@ -43,6 +45,12 @@ impl MonitorProbe {
             Self::GpuSampling => matches!(event, MonitorEvent::GpuEngineSample { .. }),
             Self::DrmFence => matches!(event, MonitorEvent::DrmFenceEvent { .. }),
             Self::KmsTiming => matches!(event, MonitorEvent::KmsFlipEvent { .. }),
+            // The counters have no event of their own: they arrive in the interval records of the sampled tasks.
+            Self::CpuPerf => matches!(
+                event,
+                MonitorEvent::Interval { records, .. }
+                    if records.iter().any(|record| record.cpu_perf.is_some())
+            ),
         }
     }
 }
@@ -60,6 +68,7 @@ pub(crate) fn configured(base: &Arc<MonitorConfig>, arm: &ArmCell) -> Arc<Monito
         MonitorProbe::GpuSampling => config.probes.gpu_engine_sampling = on,
         MonitorProbe::DrmFence => config.probes.drm_fence_latency = on,
         MonitorProbe::KmsTiming => config.probes.kms_timing = on,
+        MonitorProbe::CpuPerf => config.probes.cpu_perf = on,
     }
     Arc::new(config)
 }

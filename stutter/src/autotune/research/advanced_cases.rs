@@ -11,7 +11,7 @@ use crate::autotune::research::{
 };
 
 /// `(test ids, the factor a study of this build switches for it)`; `None`: no study of this build runs the case.
-const CASES: [(&str, Option<ResearchFactor>); 23] = [
+const CASES: [(&str, Option<ResearchFactor>); 25] = [
     ("CP-W-GE/CA/C3/EM", Some(F::WineWayland)),
     ("CP-VLL-CA/C3", Some(F::Vkd3dLowLatency)),
     ("CP-NTSYNC-GE/CA/C3/EM", Some(F::NtSync)),
@@ -35,11 +35,16 @@ const CASES: [(&str, Option<ResearchFactor>); 23] = [
     ("CP-OBS-OVERHEAD/GPU-SAMPLING", Some(F::ObserveGpuSampling)),
     ("CP-OBS-OVERHEAD/DRM-FENCE", Some(F::ObserveDrmFence)),
     ("CP-OBS-OVERHEAD/KMS-TIMING", Some(F::ObserveKmsTiming)),
+    ("CP-OBS-OVERHEAD/PMU", Some(F::ObserveCpuPerf)),
+    ("CP-OBS-OVERHEAD/WAYLAND", None),
 ];
 
 /// Why this build runs no study of a case that has no factor, so that no row is left merely absent.
 fn why_no_study(cases: &str) -> &'static str {
     match cases {
+        "CP-OBS-OVERHEAD/WAYLAND" => {
+            "no producer: the presentation probe reads a cooperative client's log and a native game writes none"
+        }
         "CP-EM-WAYLAND-UI" => {
             "no witness: pointer capture, window behaviour and IME need physical observation"
         }
@@ -246,7 +251,7 @@ mod tests {
                 assert!(row["why"].is_string(), "{row}");
             }
         }
-        assert_eq!(matrix["rows"].as_array().unwrap().len(), 23);
+        assert_eq!(matrix["rows"].as_array().unwrap().len(), 25);
         assert_eq!(
             row("CP-OBS-OVERHEAD/DRM-FENCE")["capability"],
             "StudyWithMonitorRecord"

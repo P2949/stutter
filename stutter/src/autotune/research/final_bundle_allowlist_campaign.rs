@@ -329,6 +329,8 @@ pub(crate) fn advanced_case_projection(
         "CP-OBS-OVERHEAD/GPU-SAMPLING",
         "CP-OBS-OVERHEAD/DRM-FENCE",
         "CP-OBS-OVERHEAD/KMS-TIMING",
+        "CP-OBS-OVERHEAD/PMU",
+        "CP-OBS-OVERHEAD/WAYLAND",
     ];
     const SOURCES: &[&str] = &[
         "valve_stable",
@@ -355,6 +357,7 @@ pub(crate) fn advanced_case_projection(
         "observe_gpu_sampling",
         "observe_drm_fence",
         "observe_kms_timing",
+        "observe_cpu_perf",
     ];
     const CAPABILITIES: &[&str] = &[
         "NoStudyInThisBuild",
@@ -367,6 +370,7 @@ pub(crate) fn advanced_case_projection(
     ];
     const WHY: &[&str] = &[
         "no witness: pointer capture, window behaviour and IME need physical observation",
+        "no producer: the presentation probe reads a cooperative client's log and a native game writes none",
         "MissingInputHardware: needs a matching controller; no hardware is bought for it",
         "no witness that the launch path applies Wine fullscreen FSR to this game",
         "no witness that the game uses a compatible AGS API; the flag alone is not support",
