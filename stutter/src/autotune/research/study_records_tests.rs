@@ -30,6 +30,13 @@ fn the_records_are_written_under_their_plan_names_and_a_changed_one_is_found() {
         assert!(root.path().join(name).is_file(), "{name}");
     }
     check(&dir, uid).expect("as written");
+    let design: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.path().join("design.json")).expect("design"))
+            .expect("json");
+    assert_eq!(
+        design["seed"].as_str(),
+        intent.digest().expect("digest").get(..16)
+    );
     std::fs::write(root.path().join("design.json"), b"{}").expect("change");
     assert!(check(&dir, uid).is_err());
     std::fs::remove_file(root.path().join("design.json")).expect("remove");

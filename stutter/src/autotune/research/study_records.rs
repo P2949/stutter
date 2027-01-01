@@ -27,7 +27,8 @@ fn design(intent: &ResearchIntentV1, study: &ChildStudy) -> anyhow::Result<Value
         "study_sha256": study.study_sha256,
         "profile": study.profile,
         "stage": study.stage,
-        "seed": study.study_sha256.get(..16),
+        // What the schedule is seeded from (`build_schedule`): the child intent, not the study's own digest.
+        "seed": intent.digest()?.get(..16),
         "min_attempts": study.min_attempts,
         "max_attempts": intent.max_attempts,
         "treatment": intent.treatment,
