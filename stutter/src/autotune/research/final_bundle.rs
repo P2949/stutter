@@ -465,6 +465,7 @@ pub fn build(report: &Value, response: &Value) -> Vec<(&'static str, Vec<u8>)> {
                 "effective_graphics": super::effective_graphics::summarize(response),
                 "child_studies": study_summaries(&studies(response)),
                 "advanced_cases_3_2": super::crosswalk::advanced_cases::matrix(&studies(response), response),
+                "cell_status": super::crosswalk::cell_status::grid(&studies(response), response),
             })),
         ),
         (

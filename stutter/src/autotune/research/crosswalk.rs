@@ -415,6 +415,8 @@ pub const OBSERVATIONS_FILE: &str = "crosswalk-observations.json";
 
 #[path = "advanced_cases.rs"]
 pub(crate) mod advanced_cases;
+#[path = "cell_status.rs"]
+pub(crate) mod cell_status;
 
 #[cfg(test)]
 mod tests {

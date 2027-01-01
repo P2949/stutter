@@ -323,6 +323,7 @@ fn capability_feature_rows_accept_only_frozen_source_factor_and_disposition_code
         fsr4["disposition"] = disposition.into();
         json!({
             "advanced_cases_3_2": crate::autotune::research::crosswalk::advanced_cases::matrix(&[], &json!({})),
+            "cell_status": crate::autotune::research::crosswalk::cell_status::grid(&[], &serde_json::Value::Null),
             "child_studies": [],
             "effective_graphics": {
                 "confirmed": 0, "contradicted": 0, "unproven": 0, "not_specified": 0,

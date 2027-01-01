@@ -70,6 +70,7 @@ pub fn schema_keys(name: &str) -> Option<&'static [&'static str]> {
         "crosswalk-34.json" => &["crosswalk_34", "gate_scope"],
         "capability-matrix.json" => &[
             "advanced_cases_3_2",
+            "cell_status",
             "child_studies",
             "effective_graphics",
             "feature_controls",
@@ -340,6 +341,8 @@ pub(super) fn typed_projection_holds_with_local(
             field("advanced_cases_3_2")
                 .is_some_and(|value| advanced_case_projection(value, local))
                 && field("child_studies").is_some_and(study_summaries)
+                && field("cell_status")
+                    .is_some_and(crate::autotune::research::crosswalk::cell_status::is_grid)
                 && field("effective_graphics").is_some_and(projection::effective_graphics)
                 && field("feature_dispositions").is_some_and(|value| {
                     value == &Value::Array(super::dispositions())

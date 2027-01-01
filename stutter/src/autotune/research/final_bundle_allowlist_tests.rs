@@ -271,6 +271,7 @@ fn capability_feature_projection_matches_the_typed_catalog() {
         .collect();
     let matrix = serde_json::json!({
         "advanced_cases_3_2": crate::autotune::research::crosswalk::advanced_cases::matrix(&[], &Value::Null),
+        "cell_status": crate::autotune::research::crosswalk::cell_status::grid(&[], &serde_json::Value::Null),
         "child_studies": [],
         "effective_graphics": {
             "confirmed": 0, "contradicted": 0, "unproven": 0, "not_specified": 0,
