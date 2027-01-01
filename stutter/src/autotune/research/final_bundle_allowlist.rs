@@ -56,12 +56,12 @@ pub(super) const FILES: [&str; 11] = [
     "verify-result.json",
 ];
 
-pub(crate) const RESTORE_BASIS: &str = "true only when every planned action study qualified with a verified child whose \
-    kernel-state receipts are each attributable to a completed attempt treated On, \
-    every treated attempt carries one, the worker reported no issued token outstanding when each such study closed, \
-    and no research prefix still carries an \
-    unrestored settings edit; unknown is false and it is never inferred from other \
-    statuses. The receipts are in action-transactions.json.";
+pub(crate) const RESTORE_BASIS: &str = "true only when the campaign planned an action study, every planned action and \
+    pressure-control study is shown to have left nothing behind, and no research prefix still carries an unrestored \
+    settings edit. Nothing left behind means: restored, with reconstructed receipts tied to completed attempts treated On and no issued worker token \
+    outstanding; or no mutation, or never started, in a study not called qualified; or blocked or deferred before it \
+    had any study directory. Unknown is false and it is never inferred from other statuses. The receipts are in \
+    action-transactions.json.";
 
 /// The top-level keys each fixed-shape bundle file may hold; `None` for a name with no fixed shape.
 pub fn schema_keys(name: &str) -> Option<&'static [&'static str]> {

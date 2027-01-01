@@ -38,7 +38,8 @@ impl GpuLoad {
         }
     }
 
-    /// The median over the benchmark's frames, which ended when the result arrived.
+    /// The median over the benchmark's frames. `completed_unix_nanos` is when the game was first seen gone, which on
+    /// this route follows the benchmark's end closely; a game that lingered would pull its menu into the window.
     pub fn settle(&mut self, completion: &CyberpunkBenchmarkCompletion) {
         self.median = completion.context.as_ref().and_then(|context| {
             let seconds = context.frame_count as f64 / completion.metrics.average_fps;
