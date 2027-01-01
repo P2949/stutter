@@ -1,5 +1,7 @@
 use super::*;
-use crate::autotune::research::{ProtonSource, ResearchTool, tests::intent as base_intent};
+use crate::autotune::research::{
+    ProtonSource, ResearchTool, fault_matrix::ObligationPlanV1, tests::intent as base_intent,
+};
 
 fn intent() -> ResearchIntentV1 {
     let mut intent = base_intent();
@@ -84,24 +86,37 @@ fn six_pairs_are_planned_only_when_the_whole_funnel_still_fits() {
             .map(|study| study.min_attempts)
             .collect()
     };
+    let sized = |intent: &ResearchIntentV1| {
+        let sizes = confirmatory(&plan(intent).unwrap());
+        assert!(sizes.windows(2).all(|pair| pair[0] == pair[1]), "{sizes:?}");
+        sizes[0]
+    };
     let mut intent = intent();
-    intent.max_attempts = 1_000;
+    intent.deadline_unix_seconds = intent.issued_unix_seconds + 43_200;
+    (
+        intent.max_attempts,
+        intent.max_active_seconds,
+        intent.max_attempt_seconds,
+    ) = (1_000, 28_800, 60);
+    assert_eq!(sized(&intent), 12);
     let wide = plan(&intent).unwrap();
-    assert!(confirmatory(&wide).iter().all(|attempts| *attempts == 12));
     let total: u32 = wide.iter().map(|study| study.min_attempts).sum();
+    let reserved = ObligationPlanV1::for_intent(&intent)
+        .unwrap()
+        .reserved_attempts;
 
-    intent.max_attempts = total;
-    assert!(
-        confirmatory(&plan(&intent).unwrap())
-            .iter()
-            .all(|attempts| *attempts == 12)
-    );
-    intent.max_attempts = total - 1;
-    assert!(
-        confirmatory(&plan(&intent).unwrap())
-            .iter()
-            .all(|attempts| *attempts == 8)
-    );
+    // The funnel, the fault slots and the two transient retries must all fit.
+    intent.max_attempts = total + reserved + 2;
+    assert_eq!(sized(&intent), 12);
+    intent.max_attempts -= 1;
+    assert_eq!(sized(&intent), 8);
+
+    // So must the funnel's active time, not only its attempts.
+    intent.max_attempts = 1_000;
+    let mut seconds = intent.clone();
+    seconds.max_active_seconds =
+        u32::try_from(estimated_active_seconds(&wide, &intent)).unwrap() / 2;
+    assert_eq!(sized(&seconds), 8);
 }
 
 #[test]

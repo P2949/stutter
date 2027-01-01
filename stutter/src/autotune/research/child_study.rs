@@ -122,9 +122,11 @@ impl ChildStudy {
 }
 
 /// AB/BA confirmation needs at least four independent pairs, so eight attempts. Six pairs are planned instead when the
-/// whole funnel still fits the intent's attempts with every confirmatory study that size (PLAN 3.2: generally six
-/// when achievable).
+/// whole funnel, every confirmatory study that size, still fits what the intent leaves for science (PLAN 3.2:
+/// generally six when achievable): its attempts with the transient retries spare, and its active time.
 pub(super) const PREFERRED_CONFIRM_ATTEMPTS: u32 = 12;
+/// The transient retries PLAN 6.3 permits, kept spare before the larger size is chosen.
+const RETRY_HEADROOM: u32 = 2;
 pub(super) const PILOT_RUNS_PER_ARM: u32 = 3;
 pub(super) const CONFIRM_ATTEMPTS: u32 = 8;
 
@@ -165,10 +167,16 @@ fn study(
 /// intent authorizes an action, then one study per declared factor on the CPU profile.
 pub fn plan(intent: &ResearchIntentV1) -> anyhow::Result<Vec<ChildStudy>> {
     let preferred = plan_with(intent, PREFERRED_CONFIRM_ATTEMPTS)?;
-    let needed = preferred.iter().fold(0_u32, |total, study| {
+    // The fault slots take their attempts and time first: they are not the funnel's to spend.
+    let obligations = super::fault_matrix::ObligationPlanV1::for_intent(intent)?;
+    let attempts = preferred.iter().fold(RETRY_HEADROOM, |total, study| {
         total.saturating_add(study.min_attempts)
     });
-    if needed <= intent.max_attempts {
+    let seconds =
+        estimated_active_seconds(&preferred, intent).saturating_add(TERMINAL_RESERVE_SECONDS);
+    if attempts <= obligations.scientific_attempt_limit(intent)
+        && seconds <= u64::from(obligations.scientific_active_seconds(intent))
+    {
         return Ok(preferred);
     }
     plan_with(intent, CONFIRM_ATTEMPTS)
